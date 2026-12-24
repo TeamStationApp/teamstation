@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { ScoringPlayerSearchField } from '../scoring/ScoringPlayerSearchField'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { SearchField } from './SearchField'
 
 let root: Root | undefined
 afterEach(async () => {
@@ -19,6 +20,7 @@ const room = (): HTMLElement => clear()!.parentElement!
 
 describe('the clear button of a search field', () => {
   for (const [name, Field] of [
+    ['the app’s', SearchField],
     ['the scoring sheet’s', ScoringPlayerSearchField]
   ] as const)
     it(`opens room as it fades in, and closes it as it fades out, in ${name}`, async () => {

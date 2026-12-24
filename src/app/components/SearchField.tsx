@@ -1,13 +1,9 @@
 import React from 'react'
-import {
-  Pressable,
-  TextInput,
-  type TextInputKeyPressEvent,
-  View
-} from 'react-native'
+import { TextInput, type TextInputKeyPressEvent, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { CLEAR_GAP, ClearButton } from './ClearButton'
 import { LocationPill } from './LocationPill'
 
 /** The field's height before it is measured. */
@@ -80,22 +76,13 @@ export function SearchField({
         returnKeyType="search"
         style={styles.input}
       />
-      {value !== '' && !disabled && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Clear search"
-          onPress={() => {
-            onChangeText('')
-          }}
-          style={styles.clear}
-        >
-          <ButtonIcon
-            name="close"
-            size={1.125}
-            color={theme.secondaryTextColor}
-          />
-        </Pressable>
-      )}
+      <ClearButton
+        shown={value !== '' && !disabled}
+        color={theme.secondaryTextColor}
+        onPress={() => {
+          onChangeText('')
+        }}
+      />
     </View>
   )
 }
@@ -107,7 +94,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingRight: 4,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    gap: 8,
+    gap: CLEAR_GAP,
     borderRadius: SEARCH_FIELD_HEIGHT / 2,
     borderWidth: 1,
     borderColor: theme.defaultBorderColor,
@@ -132,11 +119,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.inputTextColor,
     fontFamily: theme.regularTextFont,
     fontSize: 16
-  },
-  clear: {
-    width: 44,
-    height: 44,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const
   }
 }))
