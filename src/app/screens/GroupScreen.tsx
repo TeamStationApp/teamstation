@@ -15,6 +15,7 @@ import {
 import type { TabCorrection } from '../chat/AgeGate'
 import type { ChatLink } from '../chat/ChatLinks'
 import { Button, Screen } from '../components'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -68,10 +69,6 @@ export interface GroupScreenProps {
   onOpenSeason?: (seasonId: string) => void
   /** A league's Create Season, for its admins. */
   onCreateSeason?: (league: GroupRef) => void
-  /** A league's player assessments, for those who may open them. */
-  onAssessments?: (league: GroupRef) => void
-  /** A league's drafts, for those who may open them. */
-  onDrafts?: (league: GroupRef) => void
   /** A league's Auto-Scheduler, for its admins. */
   onAutoScheduler?: (league: GroupRef) => void
   onOpenRequest?: (id: string) => void
@@ -170,8 +167,6 @@ function GroupContent({
   onCreateExternal,
   onOpenSeason,
   onCreateSeason,
-  onAssessments,
-  onDrafts,
   onAutoScheduler,
   onOpenRequest,
   onOpenGame,
@@ -227,8 +222,15 @@ function GroupContent({
     }
   }, [client, kind, id, begin])
   useNoticedRead(useScreenScope(load, client))
+  // The words, a failure and the page give way to each other in place.
+  const faded = (state: string, body: React.ReactNode): React.ReactElement => (
+    <InPlaceFade id={state} fill>
+      {body}
+    </InPlaceFade>
+  )
   if (detail == null)
-    return (
+    return faded(
+      error === '' ? 'loading' : 'failed',
       <Screen>
         {error === '' ? (
           <Text style={styles.hint}>Loading…</Text>
@@ -262,7 +264,8 @@ function GroupContent({
     })
   }
   if (group.kind === 'division') {
-    return (
+    return faded(
+      'page',
       <DivisionPresentation
         client={client}
         division={{
@@ -371,7 +374,8 @@ function GroupContent({
       />
     )
   }
-  return (
+  return faded(
+    'page',
     <LeaguePage
       client={client}
       detail={detail}
@@ -382,8 +386,6 @@ function GroupContent({
       onCreateExternal={onCreateExternal}
       onOpenSeason={onOpenSeason}
       onCreateSeason={onCreateSeason}
-      onAssessments={onAssessments}
-      onDrafts={onDrafts}
       onAutoScheduler={onAutoScheduler}
       onOpenPlayer={
         onOpenPlayer == null

@@ -53,10 +53,11 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   notifications: () => [],
   leagueAssessments: frame => [
     frame.leagueId,
+    frame.seasonId,
     frame.recordId,
     frame.page ?? 'overview'
   ],
-  leagueDrafts: frame => [frame.leagueId, frame.recordId],
+  leagueDrafts: frame => [frame.leagueId, frame.seasonId, frame.recordId],
   autoScheduler: frame => [frame.leagueId],
   fieldManager: frame => [frame.leagueId],
   divisionPractices: frame => [frame.leagueId, frame.divisionId],

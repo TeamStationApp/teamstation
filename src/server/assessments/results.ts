@@ -8,6 +8,7 @@ import {
 import { notFound } from '../../common/errors'
 import type {
   AssessmentDetail,
+  AssessmentList,
   AssessmentPlayer,
   AssessmentResult,
   AssessmentResults,
@@ -68,7 +69,8 @@ function summary(
 /**
  * The league's assessments the actor may see, all of them for its
  * administrators and their own for an assessor, newest first; with `states`,
- * only those in one of them, and with `seasonId` only that season's. Each
+ * only those in one of them, and with `seasonId` only that season's, which
+ * the answer then names. Each
  * says whether the actor is one of its assessors and may still rate
  * (`assigned`, the detail's rule): one eligibility read for the list and one
  * correlated `exists` per row, never a read per assessment.
@@ -79,10 +81,11 @@ export async function listAssessments(
   leagueId: string,
   states?: readonly AssessmentState[],
   seasonId?: string
-): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> {
+): Promise<AssessmentList> {
   const access = await seasonAssessmentAccess(db, actor, { leagueId, seasonId })
   if (!access.view) throw notFound()
-  if (seasonId != null) await leagueSeason(db, leagueId, seasonId)
+  const season =
+    seasonId == null ? undefined : await leagueSeason(db, leagueId, seasonId)
   const eligible =
     (await db
       .selectFrom('users')
@@ -145,6 +148,7 @@ export async function listAssessments(
     : undefined
   return {
     canAdmin: access.admin,
+    ...(season == null ? {} : { season }),
     assessments: records.map(a => ({
       ...summary(
         a,

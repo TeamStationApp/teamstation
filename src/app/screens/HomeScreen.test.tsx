@@ -21,6 +21,7 @@ import { asDivisionGame, asTeamSummary, asUserMatch } from '../../common/api'
 import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { copyOf } from '../../test/fadingCopy'
 import { playedFromStart } from '../../test/liveJoin'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
@@ -92,6 +93,12 @@ async function storedHomePhone(
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
+/** Until the page's loading words, drawn over it, have faded out. */
+const pageFaded = async (): Promise<void> => {
+  await act(async () => {
+    await delay(300)
+  })
 }
 
 /**
@@ -582,9 +589,18 @@ describe('the home screen', function () {
         })
     })
     expect(text()).equals('Loading…')
+    const loading = [...document.querySelectorAll('[dir="auto"]')].find(
+      node => node.textContent === 'Loading…'
+    )!
+    expect(copyOf(loading).leaving).equals(false)
     await act(async () => {
       finish([team('tem_hawks', 'Alta Hawks')])
       await delay(10)
+    })
+    // It gives way to the page in place.
+    expect(copyOf(loading).leaving).equals(true)
+    await act(async () => {
+      await delay(300)
     })
     expect(text()).not.includes('Loading…')
     expect(text()).includes('Alta Hawks')
@@ -643,6 +659,7 @@ describe('the home screen', function () {
       }
     })
     expect(text()).includes('The server answered 500')
+    await pageFaded()
     expect(text()).not.includes('Loading…')
   })
 
@@ -1452,6 +1469,7 @@ function assessmentRow(
     assigned,
     id,
     leagueId,
+    season: { id: 'szn_spring', name: 'Spring 2026' },
     name,
     state,
     version: 1,
@@ -1474,7 +1492,7 @@ function draftRow(
     id,
     leagueId,
     name,
-    divisionId: 'sea_spring',
+    season: { id: 'szn_spring', name: 'Spring 2026' },
     state,
     version: 1,
     pickOrder: 'snake'
@@ -1532,9 +1550,9 @@ describe('the home screen’s assessments and drafts', function () {
     )
     // An assigned open assessment, and the live and the paused draft.
     expect(runRows()).deep.equals([
-      'Run Assessment, Saturday tryouts',
-      'Run Draft, Spring draft',
-      'Run Draft, Fall draft'
+      'Run Assessment, Saturday tryouts · Spring 2026',
+      'Run Draft, Spring draft · Spring 2026',
+      'Run Draft, Fall draft · Spring 2026'
     ])
     // Two list requests for the league, each asking only for what Home
     // shows, and no assessment read for whether this person rates.
@@ -1553,8 +1571,8 @@ describe('the home screen’s assessments and drafts', function () {
         ),
         label
       ).not.equals(null)
-    await press(labelled('Run Assessment, Saturday tryouts'))
-    await press(labelled('Run Draft, Fall draft'))
+    await press(labelled('Run Assessment, Saturday tryouts · Spring 2026'))
+    await press(labelled('Run Draft, Fall draft · Spring 2026'))
     expect(calls.runs).deep.equals([
       ['assessment', 'lea_alta', 'sat'],
       ['draft', 'lea_alta', 'd_paused']
@@ -1583,8 +1601,8 @@ describe('the home screen’s assessments and drafts', function () {
     expect(calls.asked).includes('assessments lea_alta')
     expect(calls.asked).includes('drafts lea_alta')
     expect(runRows()).deep.equals([
-      'Run Assessment, Bay tryouts',
-      'Run Draft, Bay draft'
+      'Run Assessment, Bay tryouts · Spring 2026',
+      'Run Draft, Bay draft · Spring 2026'
     ])
     expect(text()).not.includes('No league')
   })
@@ -1640,7 +1658,7 @@ describe('the home screen’s assessments and drafts', function () {
     await act(async () => {
       await delay(20)
     })
-    expect(runRows()).deep.equals(['Run Draft, Spring draft'])
+    expect(runRows()).deep.equals(['Run Draft, Spring draft · Spring 2026'])
     const asked = calls.asked.length
     // The draft opens over Home, finishes there, and another one starts.
     homeShown = false
@@ -1656,7 +1674,7 @@ describe('the home screen’s assessments and drafts', function () {
     await act(async () => {
       await delay(EXIT_MS + 100)
     })
-    expect(runRows()).deep.equals(['Run Draft, Autumn draft'])
+    expect(runRows()).deep.equals(['Run Draft, Autumn draft · Spring 2026'])
     // Once a return: the league's two lists.
     expect(calls.asked).length(asked + 2)
   })
@@ -1688,7 +1706,7 @@ describe('the home screen’s assessments and drafts', function () {
     })
     expect(calls.listed).length(2)
     expect([await back(), await back()]).deep.equals([0, 0])
-    expect(runRows()).deep.equals(['Run Draft, Spring draft'])
+    expect(runRows()).deep.equals(['Run Draft, Spring draft · Spring 2026'])
     later = RUNS_FRESH_MS - 1
     expect(await back()).equals(0)
     later = RUNS_FRESH_MS
@@ -1945,6 +1963,7 @@ describe('the home screen’s create cards', function () {
       groups: async () => [],
       teams: async () => [team('tem_rookies', 'Demo Rookies')]
     })
+    await pageFaded()
     const page = text()
     largeCard('Create League')
     largeCard('Create Division')
@@ -1972,6 +1991,7 @@ describe('the home screen’s create cards', function () {
       groups: async () => [league('lea_demo', 'Demo League')],
       divisions: async () => [division('sea_spring', 'Demo Spring')]
     })
+    await pageFaded()
     const page = text()
     largeCard('Create Team')
     expect(page.indexOf('YOUR LEAGUES')).lessThan(
