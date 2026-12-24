@@ -13,6 +13,56 @@ export interface GoldenOptions {
   /** Above the default only with a `reason`. Lint rejects anything above 1%. */
   maxDifferingPercent?: number
   reason?: string
+  /**
+   * Leaves an iPhone's status bar out of the comparison: its clock, signal,
+   * battery and link back to another app are the phone's, not the app's. The
+   * other surfaces compare the whole screen.
+   */
+  excludeIosStatusBar?: boolean
+}
+
+/** A box in a screenshot's own pixels. */
+export interface PixelBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * How tall an iPhone's status bar is, in points, by its portrait window: iOS's
+ * top safe area. Mason reports a phone's size but not its safe area.
+ */
+const IPHONE_STATUS_BARS = new Map([
+  ['390x844', 47],
+  ['393x852', 59],
+  ['402x874', 62],
+  ['430x932', 59],
+  ['440x956', 62]
+])
+
+/**
+ * The status bar's box in `frame`, a PNG of the screen of a phone of
+ * `deviceClass`, at the frame's own scale. Undefined where there is none: off
+ * iOS, and in landscape, where an iPhone hides it.
+ */
+export function iosStatusBarBox(
+  deviceClass: string,
+  frame: Uint8Array
+): PixelBox | undefined {
+  const size = /^ios-.*-(\d+)x(\d+)-[^-]+$/.exec(deviceClass)
+  if (size == null) return undefined
+  // A PNG's first chunk holds its width and height, as big-endian words.
+  const header = new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+  const width = header.getUint32(16)
+  if (width > header.getUint32(20)) return undefined
+  const points = IPHONE_STATUS_BARS.get(`${size[1]}x${size[2]}`)
+  if (points == null)
+    throw new HarnessError(
+      `excludeIosStatusBar: no status bar height for ${deviceClass}; add its size to IPHONE_STATUS_BARS`
+    )
+  const scale = width / Number(size[1])
+  return { x: 0, y: 0, width, height: Math.round(points * scale) }
 }
 
 export type VisualVerdictName = 'pass' | 'fail' | 'unbaselined'
@@ -21,6 +71,8 @@ export interface VisualVerdict {
   verdict: VisualVerdictName
   key: string
   mask: unknown[]
+  /** The boxes left out of the comparison, in the capture's pixels. */
+  exclude?: PixelBox[]
   capturePath?: string
   goldenPath?: string
   sha256?: string
@@ -80,6 +132,8 @@ export interface DirCompareInputs {
   golden: GoldenOptions
   /** The runner's folder of goldens, `<goldensDir>/<goldenKey>.png`. */
   goldensDir: string
+  /** Boxes to leave out of the comparison, in the capture's pixels. */
+  exclude?: PixelBox[]
   /** On the web, the indices of the drawn elements a CSS selector matches. */
   drawn?: (css: string) => Promise<number[]>
 }
@@ -110,6 +164,7 @@ export async function compareGoldenInDir(
     verdict: 'unbaselined',
     key,
     mask,
+    ...(inputs.exclude == null ? {} : { exclude: inputs.exclude }),
     capturePath: capture
   }
   const read = (data: ScreenshotData | undefined): VisualVerdict => ({
@@ -137,6 +192,9 @@ export async function compareGoldenInDir(
     const reply = await device.assertScreenshot({
       path: expected,
       mask,
+      ...(inputs.exclude == null
+        ? {}
+        : { regions: { exclude: inputs.exclude } }),
       requireBaseline: true,
       captureOut: capture,
       thresholdPercentage:
