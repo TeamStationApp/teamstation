@@ -114,9 +114,10 @@ type SizeWatcher = new (
 /** The most lines the field grows to before it scrolls. */
 export const FIELD_MAX_LINES = 6
 
-// The field's height, and the microphone's place in its row, move as the rows
-// beside them do (`Reveal`). The viewer's setting has already chosen this
-// motion (`useMotionPreference`).
+// The field's height, and the microphone's place in its row, move for as long
+// as the rows beside them do (`Reveal`), but start faster: the field keeps up
+// with lines however fast they are typed. The viewer's setting has already
+// chosen this motion (`useMotionPreference`).
 const GROW = {
   duration: 220,
   easing: EASE_OUT,

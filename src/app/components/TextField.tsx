@@ -10,6 +10,7 @@ import {
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { FadeSlot } from './FadeSlot'
 import type { IconName } from './Icon'
 
 export interface TextFieldProps {
@@ -268,7 +269,13 @@ export function TextField(props: TextFieldProps): React.ReactElement {
             props.locked === true && styles.inputLocked
           ]}
         />
-        {value !== '' && props.locked !== true && (
+        {/* A Clear disc there when the field is first drawn stands; one that
+            comes with the first key fades in, and out as the field is
+            cleared. */}
+        <FadeSlot
+          shown={value !== '' && props.locked !== true}
+          style={styles.clearSlot}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Clear ${label}`}
@@ -291,7 +298,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
               color={theme.clearIconColor}
             />
           </Pressable>
-        )}
+        </FadeSlot>
       </View>
       {error != null && <Text style={styles.error}>{error}</Text>}
     </View>
@@ -374,9 +381,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center'
   },
   leading: { position: 'absolute', left: theme.rem(1), zIndex: 1 },
-  clear: {
+  // Where the Clear disc sits, over the field's right end.
+  clearSlot: {
     position: 'absolute',
-    right: theme.rem(theme.spaceSmRem),
+    right: theme.rem(theme.spaceSmRem)
+  },
+  clear: {
     width: theme.rem(1.375),
     height: theme.rem(1.375),
     borderRadius: theme.rem(0.6875),

@@ -39,6 +39,8 @@ export interface SheetProps {
   bottom?: number
   /** The sheet's own look: its colour, border, padding and gaps. */
   style?: StyleProp<ViewStyle>
+  /** Once a sheet hidden while drawn has gone from the screen (`Modal`). */
+  onDismiss?: () => void
   testID?: string
   children: React.ReactNode
 }
@@ -68,6 +70,7 @@ function NativeSlideSheet(
     claims,
     bottom,
     style,
+    onDismiss,
     testID,
     children
   } = props
@@ -82,6 +85,7 @@ function NativeSlideSheet(
       animationType={reduced ? 'fade' : 'slide'}
       visible
       claims={claims}
+      onDismiss={onDismiss}
       onRequestClose={() => {
         close?.()
       }}
@@ -126,6 +130,7 @@ function KeptSheet(
     claims,
     bottom,
     style,
+    onDismiss,
     testID,
     children
   } = props
@@ -149,6 +154,7 @@ function KeptSheet(
       animationType="none"
       visible={present}
       claims={claims}
+      onDismiss={onDismiss}
       onRequestClose={() => {
         close?.()
       }}

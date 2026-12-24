@@ -10,6 +10,7 @@ import {
 } from 'react-native'
 
 import { pass } from '../../test/easedIn'
+import { propsOf } from '../../test/fiberProps'
 import { PhoneDefensiveField } from '../../test/phoneDefensiveField'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -733,6 +734,36 @@ describe('native roster responder', function () {
     expect(engine.sources.size).equals(0)
     expect(engine.targets.size).equals(0)
   })
+  it('empties a row’s name once it holds no drag, which Android otherwise keeps reading, and gives none to a row never named', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const named = (): string[] =>
+      propsOf<{ accessibilityLabel?: string }>(View).flatMap(
+        props => props.accessibilityLabel ?? []
+      )
+    const draw = async (label?: string): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <RosterContext.Provider value={engine}>
+              <RosterDrag targetId="division-0" label={label}>
+                <span>Spring</span>
+              </RosterDrag>
+            </RosterContext.Provider>
+          </ThemeProvider>
+        )
+      })
+    }
+    await draw()
+    expect(named()).deep.equals([])
+    await draw('Reorder Spring')
+    expect(named()).deep.equals(['Reorder Spring'])
+    await draw()
+    expect(named()).deep.equals([''])
+  })
+
   it('names the insertion line as its list asks, for a list that is not a lineup', async function () {
     const engine = new RosterGesture(() => undefined)
     const host = document.createElement('div')

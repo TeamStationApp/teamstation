@@ -400,6 +400,76 @@ describe('shared roster dragging', function () {
     engine.cancel()
   })
 
+  describe('division rows, which abut', function () {
+    const HEIGHT = 72
+    const TOP = 100
+    /** Drags the row at `from` of three and answers where a release at `y` drops it. */
+    const dropped = async (
+      from: number,
+      y: number
+    ): Promise<{ hover?: string; drops: string[] }> => {
+      const engine = new RosterGesture(() => undefined)
+      const drops: string[] = []
+      const rect = (index: number): typeof box => ({
+        x: 0,
+        y: TOP + index * HEIGHT,
+        width: 300,
+        height: HEIGHT
+      })
+      for (let index = 0; index < 3; index++) {
+        engine.sources.set(String(index), {
+          measure: async () => rect(index),
+          content: null
+        })
+        engine.targets.set(`division-${index}`, {
+          measure: async () => rect(index),
+          insertion: 'row',
+          drop: (_, edge) => drops.push(`${index} ${edge}`)
+        })
+      }
+      const start = { x: 20, y: rect(from).y + HEIGHT / 2 }
+      engine.begin(from + 1, 'Row', start, String(from))
+      await engine.move({ x: 40, y: start.y })
+      await engine.move({ x: 40, y })
+      const hover =
+        engine.preview?.target == null
+          ? undefined
+          : `${engine.preview.target.slice(9)} ${engine.preview.edge}`
+      await engine.release({ x: 40, y })
+      return { hover, drops }
+    }
+    for (const from of [0, 1, 2]) {
+      const others = [0, 1, 2].filter(index => index !== from)
+      it(`takes row ${from + 1} into the half of the row drawn under it`, async function () {
+        for (const [place, index] of others.entries()) {
+          // Drawn with the lifted row closed: the others stand on each other.
+          const top = TOP + place * HEIGHT
+          for (const [at, edge] of [
+            [1, 'before'],
+            [21, 'before'],
+            [HEIGHT / 2 - 1, 'before'],
+            [HEIGHT / 2 + 1, 'after'],
+            [HEIGHT - 1, 'after']
+          ] as const) {
+            const wanted = `${index} ${edge}`
+            const { hover, drops } = await dropped(from, top + at)
+            expect(hover, `hover ${wanted} at ${at}`).equals(wanted)
+            expect(drops, `drop ${wanted} at ${at}`).deep.equals([wanted])
+          }
+        }
+      })
+      it(`takes row ${from + 1} into the gap below the last as the end`, async function () {
+        const end = TOP + 2 * HEIGHT
+        for (const at of [1, HEIGHT / 2, HEIGHT - 1])
+          expect((await dropped(from, end + at)).drops).deep.equals([
+            `${others[1]} after`
+          ])
+        // Past the list nothing takes it.
+        expect((await dropped(from, end + HEIGHT + 20)).drops).deep.equals([])
+      })
+    }
+  })
+
   it('leaves a fixed target where it is when a card above it lifts', async function () {
     const engine = new RosterGesture(() => undefined)
     // The pitcher's card, and the catcher's spot below it on the field.
