@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { eventually } from '../../../core/readback'
 import {
   defineHarness,
   type HarnessContext,
@@ -1001,13 +1002,15 @@ export default defineHarness({
         'placed-again',
         {
           readBack: async () => {
-            // The recalculated preview's own words: the one before it, still
-            // drawn until it has loaded, placed every team.
-            await shown(page, 'Some teams placed again')
+            // The preview before it, still drawn until this one has loaded,
+            // is a game short: the one rejected.
+            await eventually(async () => {
+              expect((await boxTexts(page)).length).equals(count)
+            })
+            await shown(page, 'Publish this option')
             expect(await disabled(page, 'Recalculate')).equals(true)
             const again = await storedPreview(sql, recalculated)
             expect(again.options[0].games.length).equals(count)
-            expect((await boxTexts(page)).length).equals(count)
           }
         },
         m
