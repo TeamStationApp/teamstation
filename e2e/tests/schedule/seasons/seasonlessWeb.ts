@@ -29,7 +29,11 @@ export const WORLD = 'seasonless-league'
 export const PHONE = { width: 390, height: 844 }
 export const WIDE = { width: 1280, height: 800 }
 
-export { motionClean, type Session } from '../../../rigs/motionSession'
+export {
+  motionClean,
+  overlayScrollbars,
+  type Session
+} from '../../../rigs/motionSession'
 
 /** The seeded world, as a scenario reads it. */
 export interface Seasonless {
