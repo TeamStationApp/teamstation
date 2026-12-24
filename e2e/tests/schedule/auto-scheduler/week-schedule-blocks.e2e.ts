@@ -1,15 +1,22 @@
 import { expect } from 'chai'
 
+import {
+  dragStep,
+  minutesOf
+} from '../../../../src/app/components/weekScheduleGeometry'
+import { clockLabel, compactClockLabel } from '../../../../src/common/clockText'
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { VenueDetail, WeekdayHours } from '../../../../src/common/venues'
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { readTextField } from '../../../core/typeInto'
 import {
   filmed,
   motion,
@@ -1038,6 +1045,34 @@ function percent(point: Point, screen: Box): string {
   return `${x}%,${y}%`
 }
 
+/**
+ * What Monday's end field shows on the phone: the raw tree's, by the field's
+ * id, else by its label. The commands' own tree gives a field no text.
+ */
+async function mondayEndField(m: any): Promise<string | undefined> {
+  return (
+    (await readTextField(m, 'week-end-mon')) ??
+    (await readTextField(m, `${FIELD_WEEK}: Monday ends`))
+  )
+}
+
+/** Monday's end in Field 1's saved hours, `HH:MM`. */
+async function savedMondayEnd(
+  ctx: HarnessContext,
+  ids: StageIds
+): Promise<string> {
+  const [row] = await sqlRows(
+    ctx,
+    'select windows from venue_fields where id = $1',
+    [must(ids.field, 'Field 1')]
+  )
+  const [window] = row.windows as Array<{ hours: WeekdayHours[] }>
+  return must(
+    window.hours.find(({ weekday }) => weekday === 1)?.end,
+    'saved hours on Monday'
+  )
+}
+
 /** E22, in the phone app on the `setup` stage. */
 async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
   const { m, ids, visit } = await openStageApp(ctx, 'setup')
@@ -1098,6 +1133,26 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
     holdDuration: 300
   })
   await m.waitForAnimationToEnd()
+  // What the person sees is what is kept: the block, the field and the saved
+  // hours hold one time, wherever the drag landed.
+  await ctx.checkpoint(
+    'hold-drags-agree',
+    {
+      readBack: async () => {
+        await eventually(async () => {
+          const end = await savedMondayEnd(ctx, ids)
+          expect(await endText(), 'the block, to the saved end').equals(
+            clockLabel(end)
+          )
+          expect(await mondayEndField(m), 'the field, to the saved end').equals(
+            compactClockLabel(end)
+          )
+          expect(minutesOf(end) % dragStep(5), `${end} is on a snap`).equals(0)
+        })
+      }
+    },
+    m
+  )
   await ctx.checkpoint(
     'hold-drags-end',
     {
