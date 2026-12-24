@@ -547,16 +547,18 @@ export interface ReaderNaming {
 /**
  * `publicFormats` for these people, with the ones `reader` may read in full
  * (`fullNamesFor`) named in full, and everyone's public label kept beside.
- * `grants` is the reader's own `fullNameGrants`, when the caller holds them.
+ * `grants` is the reader's own `fullNameGrants`, when the caller holds them;
+ * `readsFull` is whom of them it has found the reader may read in full.
  */
 export async function readerNaming(
   db: Db,
   people: readonly PublicPerson[],
   reader: Reader | undefined,
-  options: { grants?: FullNameGrants } = {}
+  options: { grants?: FullNameGrants; readsFull?: Iterable<string> } = {}
 ): Promise<ReaderNaming> {
   const { shown, formats, full } = await readerFormats(db, people, {
     reader,
+    ...(options.readsFull == null ? {} : { readsFull: options.readsFull }),
     ...(options.grants == null ? {} : { grants: options.grants })
   })
   const names = formatForReader(

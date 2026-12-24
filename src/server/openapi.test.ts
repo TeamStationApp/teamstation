@@ -818,6 +818,34 @@ describe('the API document', function () {
     expect(
       paths['/seasons/{seasonId}/division-order'].put.description
     ).includes('keeps its position')
+    const players = paths['/seasons/{seasonId}/players']
+    expect(Object.keys(players).sort()).deep.equals(['get', 'post'])
+    expect(
+      players.get.parameters.map(
+        (parameter: { name: string }) => parameter.name
+      )
+    ).deep.equals(['seasonId', 'q', 'cursor', 'limit'])
+    expect(
+      players.get.responses[200].content['application/json'].schema.required
+    ).deep.equals(['items', 'nextCursor', 'prevCursor', 'anchorId', 'counts'])
+    expect(schemaOf(players.post).required).deep.equals(['userId'])
+    expect(Object.keys(players.post.responses)).includes.members(['200', '201'])
+    const removal = paths['/seasons/{seasonId}/players/{userId}'].delete
+    expect(removal.description).includes('409')
+    for (const operation of [players.get, players.post, removal]) {
+      expect(operation.security).deep.equals([{ bearer: [] }])
+      expect(operation.description).includes('administrators')
+      expect(Object.keys(operation.responses)).includes.members([
+        '401',
+        '403',
+        '404'
+      ])
+    }
+    expect(
+      paths['/users'].get.parameters.map(
+        (parameter: { name: string }) => parameter.name
+      )
+    ).includes('forSeason')
 
     // A parent link's attach names the league season the division joins.
     const action = schemaOf(paths['/parent-previews'].post).properties.actions

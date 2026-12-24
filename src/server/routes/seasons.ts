@@ -1,15 +1,22 @@
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import { badRequest, unauthorized } from '../../common/errors'
+import {
+  badRequest,
+  conflict,
+  notFound,
+  unauthorized
+} from '../../common/errors'
 import { asRetryKey } from '../../common/groupCreation'
 import {
+  asAddSeasonPlayer,
   asCreateSeason,
   asUpdateSeason,
   MOST_SEASONS
 } from '../../common/seasons'
+import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
-import { lockKeys } from '../db/advisoryLocks'
+import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
@@ -17,6 +24,13 @@ import { requireGroupAdmin, requireSeasonAdmin } from '../groups/rights'
 import type { MediaContext } from '../media/mediaContext'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import {
+  enrollInSeason,
+  inSeason,
+  removeFromSeason,
+  seasonPlayer,
+  seasonPlayerPage
+} from '../seasons/players'
 import {
   copyDivisions,
   createSeason,
@@ -28,6 +42,8 @@ import {
   sortDivisions,
   updateSeason
 } from '../seasons/seasons'
+import { nameAskOf } from '../users/namePages'
+import { isLeaguePerson } from '../users/seasonCandidates'
 
 function clean<T>(fn: (raw: unknown) => T, raw: unknown): T {
   try {
@@ -63,7 +79,8 @@ function countAsked(
  * administrators make, edit, sort, copy and delete them. A season's writes
  * hold the parent graph's lock, as every change to what a league holds does,
  * and those that write the league's division order hold its umpire lock too,
- * as the umpire priority save does.
+ * as the umpire priority save does. Who plays in it is for its league's
+ * administrators alone (`seasonPlayerPage`).
  *
  * A 1.x app's `GET /seasons` and `POST /seasons` meant divisions; the 1.x
  * filter (`legacySeasons.ts`) answers those before they reach here, and lets
@@ -227,6 +244,74 @@ export function seasonRoutes(
         await sortDivisions(trx, seasonId, leagueId, req.body?.divisionIds)
       })
       res.json(await seasonDetail(db, media.space, seasonId, actor))
+    })
+  )
+
+  // A season's players are children: only its league's administrators read
+  // who is in it, or how many. An add and a removal tell no open screen,
+  // since the season's own page is anybody's and would show that they came.
+  router.get(
+    '/seasons/:seasonId/players',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = actorOf(req)
+      const seasonId = String(req.params.seasonId)
+      const ask = nameAskOf(req.query, 'cursor')
+      await requireSeasonAdmin(db, actor, seasonId)
+      res.json(await seasonPlayerPage(db, actor, media.space, seasonId, ask))
+    })
+  )
+
+  // Its writes share the parent graph's lock, so the season stays while they
+  // run, and the player lock, so no merge moves the person between the check
+  // and the write.
+  router.post(
+    '/seasons/:seasonId/players',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = actorOf(req)
+      const seasonId = String(req.params.seasonId)
+      const { userId } = clean(asAddSeasonPlayer, req.body)
+      const added = await atomic(db, async trx => {
+        await lockKeysShared(trx, ['creation:parent-graph'])
+        await lockPlayerEdits(trx)
+        const leagueId = await requireSeasonAdmin(trx, actor, seasonId)
+        // Nobody the league does not know is brought in by an id alone.
+        if (
+          !(await isLeaguePerson(trx, leagueId, userId)) &&
+          !(await inSeason(trx, seasonId, [userId])).has(userId)
+        )
+          throw notFound('Choose a player of this league')
+        return await enrollInSeason(trx, seasonId, [userId])
+      })
+      const player = await seasonPlayer(
+        db,
+        actor,
+        media.space,
+        seasonId,
+        userId
+      )
+      if (player == null) throw notFound()
+      res.status(added.length > 0 ? 201 : 200).json(player)
+    })
+  )
+
+  router.delete(
+    '/seasons/:seasonId/players/:userId',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = actorOf(req)
+      const seasonId = String(req.params.seasonId)
+      const userId = String(req.params.userId)
+      await atomic(db, async trx => {
+        await lockKeysShared(trx, ['creation:parent-graph'])
+        await lockPlayerEdits(trx)
+        await requireSeasonAdmin(trx, actor, seasonId)
+        if (await removeFromSeason(trx, seasonId, userId)) return
+        if ((await inSeason(trx, seasonId, [userId])).has(userId))
+          throw conflict('Remove them from their team instead')
+      })
+      res.status(204).end()
     })
   )
 
