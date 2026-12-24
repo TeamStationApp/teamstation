@@ -5,7 +5,9 @@ import { expect } from 'chai'
 import type { Notification } from '../../../../src/common/notifications'
 import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { eventually, readJson } from '../../../core/readback'
-import { defineE2e } from '../../../core/spec'
+import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
+import { exists } from '../../../core/webReads'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
 
 const PENDING = '/api/v1/me/notifications'
@@ -19,6 +21,156 @@ const PENDING = '/api/v1/me/notifications'
 const menuRow = (label: string): { css: string } => ({
   css: `[data-testid="header-menu-panel"] [role="button"][aria-label="${label}"]`
 })
+
+/** What the page says of its title: on the page, and in the header. */
+interface Titles {
+  /** How much of the page's own title shows below the header, 0 to 1. */
+  page: number
+  /** How strongly the header draws its copy, 0 to 1. */
+  header: number
+  /** Whether the header has a title of its own beside the copy. */
+  own: boolean
+  /** Where the page's title and its mode pills end, from the window's top. */
+  titleBottom: number
+  pillsBottom: number
+}
+
+async function titlesOf(session: WebSession): Promise<Titles> {
+  return await session.web.evaluate(() => {
+    const said = [...document.querySelectorAll<HTMLElement>('body *')].filter(
+      node =>
+        node.childElementCount === 0 &&
+        node.textContent === 'Notifications' &&
+        node.getBoundingClientRect().width > 0 &&
+        getComputedStyle(node).visibility !== 'hidden'
+    )
+    const copy = document.querySelector('#headerHandoff')
+    const isCopy = (node: Element): boolean =>
+      node.closest('#headerHandoff') !== null
+    const page = said.find(node => node.getAttribute('role') === 'heading')
+    const pill = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].find(node => node.textContent === 'History')
+    const box = page === undefined ? null : page.getBoundingClientRect()
+    // The header is 48 px of glass over the top of the page.
+    const shown =
+      box === null ? 0 : (box.bottom - Math.max(box.top, 48)) / box.height
+    return {
+      page: Math.max(0, shown),
+      header: said.some(isCopy) ? Number(getComputedStyle(copy!).opacity) : 0,
+      own: said.some(node => node !== page && !isCopy(node)),
+      titleBottom: box === null ? 0 : box.bottom,
+      pillsBottom: pill === undefined ? 0 : pill.getBoundingClientRect().bottom
+    }
+  })
+}
+
+/** Moves the page's scroller by `px` over a few frames, as a finger does. */
+async function scrollPage(session: WebSession, px: number): Promise<void> {
+  await session.web.evaluate((far: number) => {
+    let scroller: HTMLElement | null =
+      document.querySelector('[role="heading"]')
+    while (
+      scroller !== null &&
+      !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+    )
+      scroller = scroller.parentElement
+    scroller!.scrollBy({ top: far, behavior: 'smooth' })
+  }, px)
+  await session.m.waitForAnimationToEnd()
+}
+
+/**
+ * Notifications' title: once on the page at its top, handed to the header as
+ * the page scrolls up, and handed back when a mode with less in it clamps the
+ * page to its top. A single notice's header says Notifications.
+ */
+async function titleHandoff(ctx: E2eContext): Promise<void> {
+  await ctx.fixture('pending-history')
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const { m } = session
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('empty', m)
+  await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+  await m.assertVisible({ text: 'No approvals are waiting for you.' })
+  const says = async (page: number, header: number): Promise<void> => {
+    await eventually(async () => {
+      const titles = await titlesOf(session)
+      expect(titles.page, 'the title on the page').closeTo(page, 0.02)
+      expect(titles.header, 'its copy in the header').closeTo(header, 0.02)
+      expect(titles.own, 'another title in the header').equals(false)
+    })
+  }
+  await recordScreen(m, ctx.runDir, 'notifications-title', async () => {
+    await m.tapOn({ text: '^History$' })
+    await eventually(async () => {
+      expect(
+        await exists(session, '[data-testid^="notification-row-"]')
+      ).equals(true)
+    })
+    await m.waitForAnimationToEnd()
+    await ctx.checkpoint(
+      'title-on-page',
+      {
+        expect: [{ text: '^Notifications$' }],
+        readBack: async () => {
+          await says(1, 0)
+        }
+      },
+      m
+    )
+    // Just past the hand-off, which ends 24 px after the title has gone: the
+    // pills are still partly in view.
+    const { titleBottom } = await titlesOf(session)
+    await scrollPage(session, titleBottom - 48 + 26)
+    await ctx.checkpoint(
+      'title-in-header',
+      {
+        expect: [{ text: '^Notifications$' }],
+        readBack: async () => {
+          await says(0, 1)
+          expect((await titlesOf(session)).pillsBottom).above(60)
+        }
+      },
+      m
+    )
+    await m.tapOn({ text: '^Pending$' })
+    await m.assertVisible({ text: 'No approvals are waiting for you.' })
+    await m.waitForAnimationToEnd()
+    await ctx.checkpoint(
+      'title-handed-back',
+      {
+        expect: [{ text: 'No approvals are waiting for you.' }],
+        readBack: async () => {
+          await says(1, 0)
+        }
+      },
+      m
+    )
+    await m.tapOn({ text: '^History$' })
+    await m.waitForAnimationToEnd()
+    await m.tapOn({
+      css: '[data-testid^="notification-row-"] [role="button"]',
+      timeout: 30000
+    })
+    await eventually(async () => {
+      expect(await session.web.url()).match(/\/notifications\/.+/)
+    })
+    await m.waitForAnimationToEnd()
+    await ctx.checkpoint(
+      'one-notice',
+      {
+        expect: [{ text: '^Notifications$' }],
+        readBack: async () => {
+          expect((await titlesOf(session)).own).equals(true)
+        }
+      },
+      m
+    )
+  })
+  await session.close()
+}
 
 export default defineE2e({
   id: 'app-shell/notifications/pending-history',
@@ -45,6 +197,7 @@ export default defineE2e({
   manual: false,
   sendsNoMail: true,
   scenarios: {
+    'title-handoff': titleHandoff,
     'resolved-history': async ctx => {
       const world = await ctx.fixture('pending-history')
       const { signInTestAccount } =
