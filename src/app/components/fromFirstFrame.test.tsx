@@ -42,6 +42,29 @@ describe('an animation that starts with the first frame drawn', function () {
     expect(early[2], 'under way by the second frame').above(0)
   })
 
+  it('loses none of itself to a slow commit whose frame was stamped before it was over, in step with all it set', function () {
+    const running = [1000, 1080].map(setAt => {
+      const animation = (fromFirstFrame(fade()) as unknown as () => Running)()
+      animation.onStart(animation, 0, setAt)
+      animation.onFrame(animation, setAt)
+      return animation
+    })
+    const [first, second, third, last] = [1004, 1104, 1120, 1300].map(now =>
+      running.map(animation => {
+        animation.onFrame(animation, now)
+        return animation.current
+      })
+    )
+    expect([first, last]).deep.equals([
+      [0, 0],
+      [1, 1]
+    ])
+    for (const [earlier, later] of [second, third]) {
+      expect(earlier).equals(later)
+      expect(earlier).within(0.01, 0.5)
+    }
+  })
+
   it('is left as it is on a phone', function () {
     const { OS } = Platform
     try {
