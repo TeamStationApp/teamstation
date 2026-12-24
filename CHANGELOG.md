@@ -233,6 +233,7 @@
 - changed: Player Assessments and Draft open from the bottom of a season's page, for whoever may open one, and are gone from the league's page. Each lists that season's own, which its address names, and Create makes one in it; Back from an assessment or a draft opened by its link leads to that list, the season and the league
 - changed: Home's Run Assessment and Run Draft rows name the season after the assessment or draft
 - changed: Home, a league's and a division's page, and the league's Seasons tab cross-fade from loading or an error to what they show, and the seasons See more adds grow in
+- changed: With no signal, a league's divisions, a season's page and a season's lists of assessments and drafts show at once what the phone last read. The phone keeps no season's players, and no assessment or draft itself: with no signal those say so
 - changed: An open draft board asks only whether anything changed, and reads itself again when something did, so a draft that many coaches watch stays quick
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar

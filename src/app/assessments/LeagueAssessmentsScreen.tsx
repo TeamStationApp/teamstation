@@ -9,6 +9,10 @@ import type {
   RegistrationRow
 } from '../../common/assessmentEnrollment'
 import { HttpError } from '../../common/errors'
+import {
+  asAssessmentList,
+  assessmentsPath
+} from '../../common/leagueAssessmentClient'
 import type {
   AssessmentDetail,
   AssessmentList,
@@ -36,6 +40,7 @@ import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
 import { randomUuid } from '../stream/randomUuid'
+import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { AssessmentEntry } from './AssessmentEntry'
@@ -249,7 +254,24 @@ export function LeagueAssessmentsScreen({
           )
     try {
       if (recordId == null) {
-        const collection = await api.list(leagueId, { season: seasonId })
+        // What the phone stored of the list paints while the read is out.
+        const stored = new StoredFirst()
+        stored
+          .paint(
+            client,
+            assessmentsPath(leagueId, { season: seasonId }),
+            asAssessmentList,
+            value => {
+              setList(shown => shown ?? value)
+            },
+            () => alive.current && seq.current === generation
+          )
+          .catch(() => undefined)
+        const collection = await api
+          .list(leagueId, { season: seasonId })
+          .finally(() => {
+            stored.answered()
+          })
         if (alive.current && seq.current === generation) setList(collection)
       } else if (page === 'results' || page === 'entry') {
         // Entry draws the reader's own readings alone.
@@ -314,7 +336,7 @@ export function LeagueAssessmentsScreen({
       }
       throw e
     }
-  }, [api, leagueId, seasonId, recordId, page, listRole])
+  }, [client, api, leagueId, seasonId, recordId, page, listRole])
   const readSeason = info?.season.id
   useEffect(() => {
     if (readSeason != null) onSeason?.(readSeason)
