@@ -768,6 +768,12 @@ export async function answerPracticeLimit(
  * time limit. At it the build asks: continue gives the week in progress a new
  * limit from where it stopped, use keeps what it has and solves no later week,
  * and cancel, as the session's abort, is the `canceled` failure.
+ *
+ * A stage of a week stopped at its limit starts its search over from the best
+ * it found, so one that needs longer than the limit on this device would stop
+ * there for ever. A continue that stops in the stage it went on with is
+ * therefore followed by one with twice its time, until the stage is settled;
+ * the next stage and the next week have the one limit again.
  */
 export async function runPracticeBuild(
   input: PracticeInput,
@@ -800,6 +806,7 @@ export async function runPracticeBuild(
     let from: Pick<PracticeWeekRequest, 'stage' | 'start'> = {}
     let solves = 0
     for (;;) {
+      const given = left
       const started = now()
       const answer = readPracticeWeek(
         await solve(JSON.stringify({ ...request, ...from, limitMs: left }))
@@ -825,13 +832,15 @@ export async function runPracticeBuild(
         )
         if (choice === 'cancel') throw canceled()
         if (choice === 'continue') {
-          left = limitMs
+          left = from.stage === stage ? 2 * given : limitMs
           from = { stage, start: chosen }
           continue
         }
         stopped = true
       }
       onSolved?.(week, solves)
+      // What a longer try did not use is not the next week's.
+      left = Math.min(left, limitMs)
       return { chosen, stage, stopped }
     }
   }
