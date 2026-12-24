@@ -817,6 +817,56 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(told.shrinking.value).equals(false)
       expect(told.held.value).equals(0)
     })
+
+    it('draws the page again with each scroll under a pinned head, and only with the room open', async () => {
+      const shared = <T,>(value: T): { value: T } => ({ value })
+      const told = {
+        held: shared(0),
+        shrinking: shared(false),
+        pinned: shared(60),
+        lead: shared(undefined)
+      }
+      const seen: string[] = []
+      const colour = (): string => scroller().style.borderTopColor
+      const scrolled = async (y: number): Promise<void> => {
+        await act(async () => {
+          scrollTo(y)
+        })
+        await run(40)
+        if (seen.at(-1) !== colour()) seen.push(colour())
+      }
+      await mount(
+        { low: { y: 600, h: 48 } },
+        { keyboardRoom: told as unknown as KeyboardRoom }
+      )
+      seen.push(colour())
+      await scrolled(20)
+      // No room, so nothing moves the head but the finger.
+      expect(seen).length(1)
+      await focus('low')
+      await show(500)
+      seen.splice(0, seen.length, colour())
+      await scrolled(300)
+      await scrolled(320)
+      await scrolled(340)
+      expect(seen).length(4)
+      // Never a colour that shows.
+      for (const one of seen) expect(one).matches(/, 0\)$/)
+      await scrolled(340)
+      expect(seen).length(4)
+    })
+
+    it('leaves a page without a pinned head as it is', async () => {
+      await mount({ low: { y: 600, h: 48 } })
+      await focus('low')
+      await show(500)
+      const before = scroller().style.borderTopColor
+      await act(async () => {
+        scrollTo(300)
+      })
+      await run(40)
+      expect(scroller().style.borderTopColor).equals(before)
+    })
   })
 
   describe('a field taller than the space', function () {
