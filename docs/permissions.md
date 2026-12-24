@@ -128,6 +128,7 @@ Notes on the table:
 
   A songkeeper or videographer holds a role on the team but reads short names like everyone else.
 
+- **A season's players.** A league's admins alone see everybody in one of its seasons, on a team or not, and the league's people they may add to it. They read those players' full names there, also of somebody on no team (`adminReadsInFull` in `src/server/seasons/players.ts`). Nobody else gets a name or a count.
 - **Scorekeepers keep the roster.** A scorekeeper may be the only person maintaining a team's roster, so they edit its players' names, jerseys, positions, bats and throws and see their full names, as a coach does. That is the whole of it: inviting guardians and managing people and roles stay with admins, coaches and assistants.
 
 - **Guardians decide who else becomes one.** An admin, coach or assistant of a team the player plays on invites or approves the player's **first** guardian only. Once the player has a guardian, only their guardians and the player say who else becomes one. See [section 5](#5-guardians).
