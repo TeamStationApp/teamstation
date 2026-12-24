@@ -11,6 +11,7 @@ import {
   findById,
   flatten,
   missingPeople,
+  noticeIn,
   resultRows,
   rowInside,
   swipeUpFromRow,
@@ -266,9 +267,22 @@ export default defineHarness({
         timeout: 15000
       })
       await m.tapOn({ id: 'add-people-submit' })
-      await m.assertVisible({ text: addedNotice(2, 0), timeout: 20000 })
+      // The notice is drawn about 2 s after the tap and is gone a few
+      // seconds later (row 14's recording on an iPhone with iOS 27): an
+      // assertion that starts after the tap's own settle can miss all of
+      // it. The tree is read from the tap on, every 250 ms for 10 s; the
+      // checkpoint then reads the members back, as the notice has left.
+      const noticeBy = Date.now() + 10000
+      let noticed = false
+      while (!noticed && Date.now() < noticeBy) {
+        noticed = noticeIn((await m.hierarchy()) as ViewNode, 2, 0)
+        if (!noticed) await pause(250)
+      }
+      expect(noticed, `the notice "${addedNotice(2, 0)}" after Add`).equals(
+        true
+      )
       await ctx.checkpoint('accounts-added', {
-        expect: [{ text: addedNotice(2, 0) }],
+        expect: [{ id: 'add-people-submit', absent: true }],
         readBack: async () => {
           const api = await personApi(
             ctx.stack.origin.replace(/\/+$/, ''),

@@ -107,6 +107,23 @@ export function addedNotice(added: number, invited: number): string {
   return `.*Added ${added}, invited ${invited}.*`
 }
 
+/**
+ * Whether the tree holds the notice Add People shows once it has added
+ * `added` accounts and invited `invited`, in any node's text or label.
+ */
+export function noticeIn(
+  root: ViewNode | undefined,
+  added: number,
+  invited: number
+): boolean {
+  const notice = new RegExp(addedNotice(added, invited))
+  return flatten(root).some(node =>
+    [node.text, node.accessibilityText].some(
+      value => value != null && notice.test(value)
+    )
+  )
+}
+
 /** Every `userId` named anywhere in an answer. */
 export function userIdsIn(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(userIdsIn)
