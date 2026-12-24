@@ -97,8 +97,9 @@ export default defineHarness({
       await ctx.checkpoint('team-batting-scrolled', {
         expect: [{ text: 'PIK' }],
         readBack: async () => {
-          expect(batting.reached, 'PIK scrolled into view').equals(true)
-          expect(batting.held, 'Mookie Betts stays at the left').equals(true)
+          expect(batting, "Mookie Betts's table scrolled to PIK").deep.equals(
+            []
+          )
         }
       })
       // He bats as well: on a short phone his batting row is on screen here.
@@ -109,8 +110,9 @@ export default defineHarness({
       await ctx.checkpoint('team-pitching-scrolled', {
         expect: [{ text: 'BAA' }],
         readBack: async () => {
-          expect(pitching.reached, 'BAA scrolled into view').equals(true)
-          expect(pitching.held, 'Tyler Glasnow stays at the left').equals(true)
+          expect(pitching, "Tyler Glasnow's table scrolled to BAA").deep.equals(
+            []
+          )
         }
       })
       // A name opens the player.
@@ -134,8 +136,7 @@ export default defineHarness({
       await ctx.checkpoint('division-batting-scrolled', {
         expect: [{ text: 'PIK' }],
         readBack: async () => {
-          expect(batting.reached, 'PIK scrolled into view').equals(true)
-          expect(batting.held, 'Juan Soto stays at the left').equals(true)
+          expect(batting, "Juan Soto's table scrolled to PIK").deep.equals([])
         }
       })
     },
@@ -145,13 +146,13 @@ export default defineHarness({
       const route = `/games/${world.ids.boxScoreGame}?tab=boxScore`
       await phone.open(route, '.*Batting.*')
       await ctx.checkpoint('box-score', { expect: [{ text: '.*Batting.*' }] })
-      const batting = await phone.sideways('Juan Soto', 'AVG')
+      // Batting fits a phone's width; pitching runs past it by a column.
+      const pitching = await phone.sideways('Gerrit Cole', 'S')
       const totals = (await phone.nodes()).filter(n => n.text === 'Totals')
       await ctx.checkpoint('box-score-scrolled', {
-        expect: [{ text: 'AVG' }],
+        expect: [{ text: 'Gerrit Cole' }],
         readBack: async () => {
-          expect(batting.reached, 'AVG scrolled into view').equals(true)
-          expect(batting.held, 'Juan Soto stays at the left').equals(true)
+          expect(pitching, "Gerrit Cole's table scrolled to S").deep.equals([])
           expect(
             totals.length,
             'Totals rows under batting and pitching'
@@ -238,8 +239,7 @@ export default defineHarness({
       await ctx.checkpoint('player-career-scrolled', {
         expect: [{ text: 'PIK' }],
         readBack: async () => {
-          expect(batting.reached, 'PIK scrolled into view').equals(true)
-          expect(batting.held, 'Ravens stays at the left').equals(true)
+          expect(batting, "Ravens' table scrolled to PIK").deep.equals([])
         }
       })
     },

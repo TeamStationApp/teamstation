@@ -8,18 +8,22 @@ import {
   alongRow,
   centreOf,
   type Clearance,
+  clearOfAppBars,
   clearOfBars,
-  clearOfTabBar,
   downPage,
   findText,
   flatten,
-  heldLeft,
+  inCard,
+  middleOf,
   type Node,
   READER_LAYOUT,
   reads,
   type Room,
   type Screen,
   screenOf,
+  sidewaysFaults,
+  type TableView,
+  tableView,
   towardMiddle,
   withRoom
 } from './statsPhoneLogic'
@@ -38,16 +42,17 @@ export interface StatsPhone {
   /**
    * What counts as on the page: in Safari what is clear of the page's own
    * header and tab bar, measured in `nodes`; in the app the layout's, less
-   * what the tab bar covers; the layout's on a page with no such bars.
+   * what its header, docked section strip and tab bar cover; on a page with
+   * no such bars, the layout's.
    */
   clearIn: (nodes: Node[]) => Clearance
   find: (text: string, last?: boolean) => Promise<Node | undefined>
   /** Opens `route` (`/teams/x?tab=stats`) and waits for `text`. */
   open: (route: string, text: string) => Promise<void>
   /**
-   * Scrolls the page until `text` is on screen: down, then back up, or in
-   * Safari, whose hierarchy holds the whole page, straight to it, with
-   * `room` beside it.
+   * Scrolls the page until `text` is on screen with `room` beside it:
+   * straight to it where the hierarchy holds it off the screen, as Safari's
+   * always does; otherwise down, then, in the app, back up.
    */
   reach: (text: string, last?: boolean, room?: Room) => Promise<Node>
   /** One swipe up (`down`) or down the page. */
@@ -62,25 +67,47 @@ export interface StatsPhone {
     options?: { tries?: number; from?: number; to?: number; last?: boolean }
   ) => Promise<boolean>
   /**
-   * Swipes the table whose rows include `name` right to left, along that
-   * row, until `last` is on screen: whether it is, and whether the name is
-   * still at the left of the screen.
+   * Swipes the row `name` at `y` right to left until the head of its table's
+   * column `label` is in view, and proves the move by where the head and the
+   * name stood before and after (`sidewaysFaults`). `start` is an earlier
+   * scroll of the same table, whose beginning counts as before.
+   */
+  scrollTable: (
+    name: string,
+    y: number,
+    label: string,
+    options?: { tries?: number; from?: number; to?: number; start?: TableStart }
+  ) => Promise<TableScroll>
+  /**
+   * Brings the row `name` on screen and scrolls its table to the column
+   * `label` (`scrollTable`): what went wrong, or nothing.
    */
   sideways: (
     name: string,
-    last: string,
+    label: string,
     lastRow?: boolean
-  ) => Promise<{ reached: boolean; held: boolean }>
+  ) => Promise<string[]>
   /** Taps the middle of a node found on screen. */
   tap: (node: Node) => Promise<void>
   /** Scrolls `text` clear of the bars, waits until it rests, and taps it. */
   tapClear: (text: string, last?: boolean) => Promise<void>
 }
 
+/** A table's page before its first swipe, and where its row was. */
+export interface TableStart {
+  nodes: Node[]
+  y: number
+}
+
+export interface TableScroll {
+  faults: string[]
+  start: TableStart
+}
+
 export interface StatsPhoneLayout {
   /**
    * What counts as on the page where no bar is measured: in the app all but
-   * the tab bar's place, and in Safari a page with no tab bar.
+   * the bars' places, and in Safari a page with no tab bar.
    */
   clear: (native: boolean) => Clearance
   /** Where a page swipe runs, as a share of the width. */
@@ -116,7 +143,7 @@ export async function statsPhone(
   const screen = screenOf(await nodes())
   const clear = layout.clear(native)
   const clearIn = (all: Node[]): Clearance =>
-    (native ? clearOfTabBar : clearOfBars)(all, screen, clear)
+    (native ? clearOfAppBars : clearOfBars)(all, screen, clear)
   const find = async (
     text: string,
     last = false
@@ -140,28 +167,17 @@ export async function statsPhone(
       await m.assertVisible({ text, timeout: 20000 })
     },
     reach: async (text, last = false, room = {}) => {
-      if (!native) {
-        const scrollX = layout.scrollX(screen)
-        for (let i = 0; i < 16; i++) {
-          const all = await nodes()
-          const bars = clearIn(all)
-          const roomy = withRoom(bars, room)
-          const node = findText(all, text, screen, roomy, last)
-          if (node != null) return node
-          const there = all.filter(n => n.bounds != null && reads(n, text))
-          const target = last ? there.at(-1) : there[0]
-          if (target == null) await page(true)
-          else
-            await m.swipe(towardMiddle(target.bounds!, screen, bars, scrollX))
-        }
-        expect.fail(`Could not scroll to ${text}`)
+      const scrollX = layout.scrollX(screen)
+      for (let i = 0; i < 16; i++) {
+        const all = await nodes()
+        const bars = clearIn(all)
+        const node = findText(all, text, screen, withRoom(bars, room), last)
+        if (node != null) return node
+        const there = all.filter(n => n.bounds != null && reads(n, text))
+        const target = last ? there.at(-1) : there[0]
+        if (target == null) await page(!native || i < 8)
+        else await m.swipe(towardMiddle(target.bounds!, screen, bars, scrollX))
       }
-      for (const down of [true, false])
-        for (let i = 0; i < 8; i++) {
-          const node = await find(text, last)
-          if (node != null) return node
-          await page(down)
-        }
       expect.fail(`Could not scroll to ${text}`)
     },
     page,
@@ -171,12 +187,23 @@ export async function statsPhone(
         await m.swipe(alongRow(screen, y, from, to))
       return (await find(label, last)) != null
     },
-    sideways: async (name, last, lastRow = false) => {
+    scrollTable: async (name, y, label, options = {}) => {
+      const { tries = 10, from = 0.8, to = 0.4 } = options
+      let all = await nodes()
+      const start = options.start ?? { nodes: all, y }
+      const view = (): TableView => tableView(all, name, label, y)
+      for (let i = 0; i < tries && !inCard(view().head, screen); i++) {
+        await m.swipe(alongRow(screen, y, from, to))
+        all = await nodes()
+      }
+      const before = tableView(start.nodes, name, label, start.y)
+      return { faults: sidewaysFaults(label, before, view(), screen), start }
+    },
+    sideways: async (name, label, lastRow = false) => {
       // The table's head, a row or two above, must be clear of the bars too.
       const row = await phone.reach(name, lastRow, { above: 72 })
-      const y = row.bounds!.y + row.bounds!.height / 2
-      const reached = await phone.swipeRowUntil(y, last, { last: lastRow })
-      return { reached, held: heldLeft(await find(name, lastRow), screen) }
+      return (await phone.scrollTable(name, middleOf(row.bounds!), label))
+        .faults
     },
     tap: async node => {
       await m.tapOn({ point: centreOf(node) })

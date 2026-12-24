@@ -57,6 +57,22 @@ export interface Room {
 }
 
 /**
+ * The foot of the page's header, whose controls start no lower than `from`,
+ * or of the section strip where that is docked under it; 0 without a header.
+ */
+function headerFoot(nodes: Node[], from: number): number {
+  const feet = (named: RegExp, lowest: number): number[] =>
+    nodes.flatMap(({ text, bounds }) =>
+      bounds != null && named.test(text ?? '') && bounds.y <= lowest
+        ? [bounds.y + bounds.height]
+        : []
+    )
+  const header = Math.max(0, ...feet(/^(Back$|Account, )/, from))
+  if (header === 0) return 0
+  return Math.max(header, ...feet(/^\w+ sections$/, header + 2))
+}
+
+/**
  * The page's own bars in a phone's browser, from its hierarchy: `top` is the
  * foot of the header, or of the section strip where that is docked under it;
  * `foot` is the top of the tab bar. Undefined on a page with no tab bar, such
@@ -77,18 +93,8 @@ export function pageBars(
     homes.some(home => home.y === search.y && home.height === search.height)
   )
   if (bar == null) return undefined
-  const feet = (named: RegExp, from: number): number[] =>
-    nodes.flatMap(({ text, bounds }) =>
-      bounds != null && named.test(text ?? '') && bounds.y <= from
-        ? [bounds.y + bounds.height]
-        : []
-    )
-  const header = Math.max(0, ...feet(/^(Back$|Account, )/, bar.y / 2))
-  if (header === 0) return undefined
-  return {
-    top: Math.max(header, ...feet(/^\w+ sections$/, header + 2)),
-    foot: bar.y
-  }
+  const top = headerFoot(nodes, bar.y / 2)
+  return top === 0 ? undefined : { top, foot: bar.y }
 }
 
 /** What is clear of the page's own bars, or `otherwise` where it has none. */
@@ -103,19 +109,24 @@ export function clearOfBars(
 }
 
 /**
- * What is clear of the app's own tab bar, from its hierarchy: the layout's
- * `clear`, ending at the bar's top edge where that is higher. The bar is a
- * phone's `TabBar` element, lower once a scroll has made it small; without
- * one, `clear` itself.
+ * What is clear of the app's own bars, from its hierarchy: the layout's
+ * `clear`, ending at the tab bar's top edge where that is higher, and
+ * starting at the foot of the header, or of the section strip once that is
+ * docked under it. The tab bar is a phone's `TabBar` element, lower once a
+ * scroll has made it small; without one, `clear` itself.
  */
-export function clearOfTabBar(
+export function clearOfAppBars(
   nodes: Node[],
   screen: Screen,
   clear: Clearance
 ): Clearance {
   const bar = nodes.find(node => node.type === 'TabBar')?.bounds
-  if (bar == null || screen.height - bar.y <= clear.bottom) return clear
-  return { ...clear, bottom: screen.height - bar.y }
+  if (bar == null) return clear
+  return {
+    ...clear,
+    top: Math.max(clear.top, headerFoot(nodes, bar.y / 2)),
+    bottom: Math.max(clear.bottom, screen.height - bar.y)
+  }
 }
 
 /** `clear`, less the room a node needs beside its own height. */
@@ -256,6 +267,100 @@ export function heldLeft(
   share = 0.3
 ): boolean {
   return node?.bounds != null && node.bounds.x < screen.width * share
+}
+
+/** The page's margin, where a table's card, and so its figures, are cut. */
+const PAGE_SIDE = 16
+
+/** Whether a column's head is within a table's card, side to side. */
+export function inCard(head: Bounds | undefined, screen: Screen): boolean {
+  return (
+    head != null &&
+    head.x >= PAGE_SIDE &&
+    head.x + head.width <= screen.width - PAGE_SIDE
+  )
+}
+
+/** Where a table's row and one of its columns stand. */
+export interface TableView {
+  /** The column's head. */
+  head?: Bounds
+  /** The row's frozen name. */
+  name?: Bounds
+}
+
+/**
+ * The row `name` nearest `y`, and the head of its table's column `label`.
+ * A phone's hierarchy gives a head no role or id, only its text, which the
+ * key under the table has as well: the head is the nearest node reading it
+ * above the row, on the screen or not.
+ */
+export function tableView(
+  nodes: Node[],
+  name: string,
+  label: string,
+  y: number
+): TableView {
+  const boxes = (counts: (node: Node) => boolean): Bounds[] =>
+    nodes.flatMap(node =>
+      node.bounds != null && counts(node) ? [node.bounds] : []
+    )
+  const off = (box: Bounds): number => Math.abs(middleOf(box) - y)
+  const row = boxes(node => reads(node, name)).sort(
+    (one, other) => off(one) - off(other)
+  )[0]
+  const middle = row == null ? y : middleOf(row)
+  const head = boxes(node => node.text === label)
+    .filter(box => box.y + box.height <= middle)
+    .sort((one, other) => other.y - one.y)[0]
+  return { head, name: row }
+}
+
+/**
+ * The frozen name of the row at `y`: the leftmost short node level with it
+ * that is not a figure, which has no letters, or a label with commas
+ * (`Casey M, IP, 0.0`).
+ */
+export function rowName(nodes: Node[], y: number): string | undefined {
+  return nodes
+    .filter(
+      ({ text, bounds }) =>
+        /^[^,]*[a-z]/i.test(text ?? '') &&
+        !text!.includes(', ') &&
+        bounds != null &&
+        bounds.x >= 0 &&
+        bounds.height < 60 &&
+        Math.abs(middleOf(bounds) - y) < 10
+    )
+    .sort((one, other) => one.bounds!.x - other.bounds!.x)[0]?.text
+}
+
+/**
+ * Why a table did not scroll sideways to the column `label` with its names
+ * held, from where they stood before the swipes and after; none when it did.
+ */
+export function sidewaysFaults(
+  label: string,
+  before: TableView,
+  after: TableView,
+  screen: Screen
+): string[] {
+  const faults: string[] = []
+  if (before.head == null) faults.push(`no head ${label} above the row`)
+  else if (inCard(before.head, screen))
+    faults.push(`${label} was in view before any swipe`)
+  if (!inCard(after.head, screen)) faults.push(`${label} is not in view`)
+  if (
+    before.head != null &&
+    after.head != null &&
+    after.head.x >= before.head.x
+  )
+    faults.push(`the table did not move: ${label} is still at ${after.head.x}`)
+  if (before.name == null || after.name == null)
+    faults.push("the row's name is not there")
+  else if (Math.abs(after.name.x - before.name.x) > 2)
+    faults.push(`the name moved from ${before.name.x} to ${after.name.x}`)
+  return faults
 }
 
 /**
