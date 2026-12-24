@@ -188,7 +188,7 @@ export async function tileBeside(
   name: string,
   picture: string
 ): Promise<{ pictures: string[]; letters: string[] }> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (wanted: string, address: string) => {
       const leaf = Array.from(
         document.querySelectorAll<HTMLElement>('body *')

@@ -31,11 +31,11 @@ function fakeWeb(html: string): WebSession {
       height
     }
   }
-  const page = {
+  const read = {
     evaluate: async (fn: unknown, ...args: unknown[]) =>
       await win.eval(`(${String(fn)})`)(...args)
   }
-  return { page } as unknown as WebSession
+  return { web: read } as unknown as WebSession
 }
 
 /** Rows as the app draws them: the name in a box of its own beside the tile. */
