@@ -7,6 +7,7 @@ import {
   findById,
   flatten,
   missingPeople,
+  noticeIn,
   resultRows,
   rowInside,
   swipeUpFromRow,
@@ -108,6 +109,19 @@ describe('addPeopleLogic', function () {
     expect(
       new RegExp(addedNotice(2, 0)).test('Demo Hawks: Added 2, invited 0 — A')
     ).equals(true)
+  })
+
+  it('finds the notice in any node’s text or label, and only that count', function () {
+    const notice = 'Demo Hawks: Added 2, invited 0 — A B, C D'
+    const tree = (node: ViewNode): ViewNode => ({
+      id: 'root',
+      children: [{ text: 'Team Settings' }, { children: [node] }]
+    })
+    expect(noticeIn(tree({ text: notice }), 2, 0)).equals(true)
+    expect(noticeIn(tree({ accessibilityText: notice }), 2, 0)).equals(true)
+    expect(noticeIn(tree({ text: notice }), 1, 0)).equals(false)
+    expect(noticeIn(tree({ text: 'Team Management' }), 2, 0)).equals(false)
+    expect(noticeIn(undefined, 2, 0)).equals(false)
   })
 
   it('collects the people an answer names, however deep', function () {
