@@ -8,11 +8,11 @@ import type { Database } from '../db/database'
 import type { DraftRow } from './turns'
 
 /**
- * What an open board's poll sends back, so that the server can say that
- * nothing changed without reading the board again. It is made of versions
- * that only go up, and covers whatever a write to a draft of the season, or
- * to an assessment the pool came from, changes. What it does not cover (a
- * name, a roster, a closed account) reaches an open board within
+ * What an open board's poll sends back, so that the server can say that nothing
+ * changed without reading the board again. It is made of versions that only go
+ * up, and of the league's age cutoff, and covers whatever a write to a draft of
+ * the season, or to an assessment the pool came from, changes. What it does not
+ * cover (a name, a roster, a closed account) reaches an open board within
  * `WHOLE_AFTER_MS`; a pick checks all of it again itself.
  */
 export const WHOLE_AFTER_MS = 60_000
@@ -44,7 +44,10 @@ export async function ratingsToken(
   ])
 }
 
-/** The whole board as this reader sees it: its ratings, and every pick of the season. */
+/**
+ * The whole board as this reader sees it: its ratings, every pick of the
+ * season, and the cutoff its players' league ages are worked out from.
+ */
 export async function boardToken(
   db: Kysely<Database>,
   actor: Actor,
@@ -53,15 +56,21 @@ export async function boardToken(
   ratings: string
 ): Promise<string> {
   const drafts = await db
-    .selectFrom('league_drafts')
-    .select(['id', 'version'])
-    .where('season_id', '=', draft.season_id)
-    .orderBy('id')
+    .selectFrom('league_drafts as d')
+    .innerJoin('leagues as l', 'l.id', 'd.league_id')
+    .select([
+      'd.id',
+      'd.version',
+      sql<string | null>`l.league_age_cutoff::text`.as('cutoff')
+    ])
+    .where('d.season_id', '=', draft.season_id)
+    .orderBy('d.id')
     .execute()
   return digest([
     actor.userId,
     canAdmin,
     ratings,
+    drafts[0]?.cutoff ?? null,
     drafts.map(row => [row.id, row.version])
   ])
 }
