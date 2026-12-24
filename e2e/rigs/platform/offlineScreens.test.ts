@@ -4,6 +4,9 @@ import { describe, it } from 'mocha'
 import {
   clearOfKeyboard,
   enterPlayerName,
+  OFFLINE_MASK,
+  offlineGolden,
+  offlineMasks,
   OfflinePhone
 } from './offlineScreens'
 
@@ -220,6 +223,71 @@ describe('the offline screens rig', function () {
       const phone = new OfflinePhone({} as any, m, 'app', 'ios', {} as any)
       await phone.tapTopButton(/^Create Player$/)
       expect(taps).deep.equals([{ point: '197,559' }])
+    })
+  })
+
+  describe('offline goldens', function () {
+    const CLOCK = String(OFFLINE_MASK[0].text)
+    const DAY = String(OFFLINE_MASK[1].text)
+    const MONTH = String(OFFLINE_MASK[2].text)
+    const at = (
+      y: number
+    ): { x: number; y: number; width: number; height: number } => ({
+      x: 16,
+      y,
+      width: 200,
+      height: 20
+    })
+
+    it('masks each varying text where it is drawn, and asks for none that is not', function () {
+      // An iPhone's tree: no status bar, the game's day on screen twice and
+      // its month only below the screen, in the scroll view.
+      const root = {
+        bounds: { x: 0, y: 0, width: 393, height: 852 },
+        children: [
+          { text: 'Sat 6:30 PM vs Herons', bounds: at(200) },
+          { accessibilityText: 'Sat, Dec 12', bounds: at(400) },
+          { text: 'Dec 19 at Owls', bounds: at(1200) },
+          { text: 'Ball', bounds: at(600) }
+        ]
+      }
+      expect(offlineMasks(root)).deep.equals([
+        { text: DAY, index: '0' },
+        { text: DAY, index: '1' },
+        { text: MONTH, index: '0' }
+      ])
+    })
+
+    it('masks the clock where the tree has a status bar, and every node of a root that has no bounds', function () {
+      expect(
+        offlineMasks({
+          children: [{ text: '9:41' }, { text: 'Thu' }]
+        })
+      ).deep.equals([
+        { text: CLOCK, index: '0' },
+        { text: DAY, index: '0' }
+      ])
+      expect(
+        offlineMasks({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children: [
+            { text: '9:41' },
+            { text: '9:42', bounds: { x: 0, y: 0, width: 0, height: 0 } }
+          ]
+        })
+      ).deep.equals([])
+    })
+
+    it("reads the device's screen, and lets the status bar's clock differ", async function () {
+      const golden = await offlineGolden({
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 393, height: 852 },
+          children: [{ text: '10:05', bounds: at(10) }]
+        })
+      })
+      expect(golden.mask).deep.equals([{ text: CLOCK, index: '0' }])
+      expect(golden.maxDifferingPercent).equals(0.5)
+      expect(golden.reason).contains('status bar')
     })
   })
 })
