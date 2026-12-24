@@ -30,6 +30,7 @@ export const COALESCE_MS = 3000
 export interface ScreenScopeNotice {
   gameId?: string
   byPost?: boolean
+  ofGames?: boolean
 }
 
 /** The part of the client a screen's load reads through. */
@@ -62,6 +63,14 @@ export interface ScreenScopeGateOptions extends ScreenScopeTimers {
    * read it already.
    */
   passes?: (notice: ScreenScopeNotice) => boolean
+  /**
+   * The first read goes as the screen enters, without waiting for the
+   * acknowledgement. That one reads once more, as every acknowledgement
+   * does: it carries nothing that says whether a write came between the two,
+   * and the first read may have failed. Two reads an opening, then, where
+   * waiting for the acknowledgement takes one.
+   */
+  readAtOnce?: boolean
   /** A load that threw. The gate goes on; the screen shows its own error. */
   onError?: (error: unknown) => void
 }
@@ -100,6 +109,7 @@ export class ScreenScopeGate {
   private readonly coalesceMs: number
   private readonly onError: (error: unknown) => void
   private readonly passes: (notice: ScreenScopeNotice) => boolean
+  private readonly readAtOnce: boolean
   private readonly setTimer: (run: () => void, ms: number) => unknown
   private readonly clearTimer: (timer: unknown) => void
   private readonly now: () => number
@@ -136,6 +146,7 @@ export class ScreenScopeGate {
     this.coalesceMs = options.coalesceMs ?? COALESCE_MS
     this.onError = options.onError ?? (() => undefined)
     this.passes = options.passes ?? (() => false)
+    this.readAtOnce = options.readAtOnce === true
     this.setTimer =
       options.setTimer ?? ((run, ms) => globalThis.setTimeout(run, ms))
     this.clearTimer =
@@ -175,6 +186,7 @@ export class ScreenScopeGate {
     if (
       this.direct ||
       this.acked ||
+      this.readAtOnce ||
       this.unreachable ||
       this.client?.offline === true
     ) {

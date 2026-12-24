@@ -54,6 +54,7 @@ import {
 import { publicNames, teamsFormattedBy } from '../groups/playerNamePrivacy'
 import {
   discoverGroups,
+  divisionBrief,
   groupDetail,
   publicGroup
 } from '../groups/publicSummary'
@@ -823,6 +824,12 @@ export function groupRoutes(
       `/${collection}/:id`,
       withAsync(async (req, res) => {
         const id = typeof req.params.id === 'string' ? req.params.id : ''
+        if (kind === 'division' && req.query.view != null) {
+          if (req.query.view !== 'brief')
+            throw badRequest('view must be brief when provided')
+          res.json(await divisionBrief(db, id, media.space, req.actor))
+          return
+        }
         res.json(await groupDetail(db, { kind, id }, media.space, req.actor))
       })
     )

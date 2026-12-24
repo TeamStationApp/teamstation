@@ -595,7 +595,20 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
       get: {
         summary:
           'Public minimal group profile with optional current management capability',
-        parameters: [parameter('id')],
+        parameters: [
+          parameter('id'),
+          ...(collection === 'divisions'
+            ? [
+                {
+                  name: 'view',
+                  in: 'query',
+                  description:
+                    '`brief` answers the division alone, `{ group, parents, canSeePeople }`, each as the whole answer has it, and reads none of its teams or games: for a page that has those already. Any other value is a 400. Left out, the whole answer.',
+                  schema: { type: 'string', enum: ['brief'] }
+                }
+              ]
+            : [])
+        ],
         description:
           'Only group identity, locality, true parents, competition membership, shortened staff names, published schedule and aggregate results. Each of a team\u2019s `staff` carries its account `userId`, which alone picks their tile\u2019s colour, and nothing else of theirs. No roster, statistics, other user IDs, contacts, full staff surname, events or media. `nonMemberView` is true on a team for anybody signed in who is not a member of it, following it or not, whose private team reads are the non-member view; false for members, for nobody signed in, and on every division and league. `canManagePeople` is true for its administrators, coaches and assistants, who open anybody on its people list and give or take away every role there but Admin; `canSeePeople` for its members and role holders, who read that list; `canManageRoster`, on a team only, for its administrators, coaches, assistants and scorekeepers, who add and create its players. For an administrator of a division or team, `playingTimeRules` is its own Playing Time Rules or null; a team\u2019s also has `divisionPlayingTimeRules`, `{ division: { id, name }, rules }` from the latest-starting managing division with rules, or null. Nobody else is sent either field. A division\u2019s `group` carries `leagueId` and `leaguePictureUrl`, its league\u2019s signed picture (null without one), which the division is drawn with when its own `imageUrl` is null; `leaguePictureUrl` is null on a team or a league. A division\u2019s `group` also carries its `season`, `{ id, name }` (null for a division in no season), and `datesOverridden`, true when its dates are its own rather than its season\u2019s; every other group has a null `season` and `datesOverridden` false. `canChangeSeason` is true on a division with a league for a signed-in administrator of that league, who adds it to one of the league\u2019s seasons or takes it out (`seasonId` on `PUT /groups/division/{id}`); false for anybody else, for an API token, and on a league-less division, a team or a league.',
         responses

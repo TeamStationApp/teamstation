@@ -164,10 +164,12 @@ import {
 import { asPracticeSettings, type PracticeSettings } from './practiceSettings'
 import {
   asEditableGroup,
+  asGroupBrief,
   asGroupDetail,
   asPublicGame,
   asPublicGroup,
   asSearchRow,
+  type GroupBrief,
   type GroupDetail,
   type PublicGame,
   type PublicGroup,
@@ -6162,6 +6164,19 @@ export class TeamStationClient {
 
   async group(ref: GroupRef): Promise<GroupDetail> {
     return await this.request('GET', groupPath(ref), asGroupDetail)
+  }
+
+  /**
+   * A division alone: its league and season, and whether this viewer reads its
+   * people, without its teams or games. A server that does not know the view
+   * answers `group`'s whole detail, which holds the same.
+   */
+  async divisionBrief(id: string): Promise<GroupBrief> {
+    return await this.request(
+      'GET',
+      `${groupPath({ kind: 'division', id })}?view=brief`,
+      asGroupBrief
+    )
   }
 
   async createGroup(body: CreateGroup): Promise<{

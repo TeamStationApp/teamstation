@@ -198,6 +198,30 @@ describe('announcing screen scope changes', function () {
     await heardNamed({ teamId: 'tem_notes_a' }, count)
   })
 
+  it('announces a division’s notice as one of its games only when every note of it was', async function () {
+    const count = heard.length
+    const { sent } = await recordStatements(async () => {
+      await db.transaction().execute(async trx => {
+        await announceNotedScopes(trx, [
+          { divisionId: 'sea_games', ofGames: true },
+          { divisionId: 'sea_games', ofGames: true },
+          { divisionId: 'sea_left', ofGames: true },
+          { divisionId: 'sea_left' },
+          { divisionId: 'sea_joined' },
+          { divisionId: 'sea_joined', ofGames: true }
+        ])
+      })
+    })
+    expect(notifies(sent)).deep.equals([
+      [
+        { divisionId: 'sea_games', ofGames: true },
+        { divisionId: 'sea_left' },
+        { divisionId: 'sea_joined' }
+      ]
+    ])
+    await heardNamed({ divisionId: 'sea_joined' }, count)
+  })
+
   it('notes nothing for a post that names no id', async function () {
     const count = heard.length
     const { sent } = await recordStatements(async () => {
@@ -402,8 +426,8 @@ describe('announcing screen scope changes', function () {
         { gameId: games.cbInB },
         { teamId: teams.b1 },
         { teamId: teams.c1 },
-        { divisionId: world.b },
-        { divisionId: world.c }
+        { divisionId: world.b, ofGames: true },
+        { divisionId: world.c, ofGames: true }
       ])
     })
 
@@ -413,7 +437,7 @@ describe('announcing screen scope changes', function () {
         { gameId: games.cdInD },
         { teamId: teams.d1 },
         { teamId: teams.c1 },
-        { divisionId: world.d }
+        { divisionId: world.d, ofGames: true }
       ])
     })
 
@@ -441,8 +465,8 @@ describe('announcing screen scope changes', function () {
           { gameId: games.cdInD },
           { teamId: teams.d1 },
           { teamId: teams.c1 },
-          { divisionId: world.d },
-          { divisionId: world.c }
+          { divisionId: world.d, ofGames: true },
+          { divisionId: world.c, ofGames: true }
         ])
       } finally {
         await db
