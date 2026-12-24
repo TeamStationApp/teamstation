@@ -553,6 +553,7 @@
   "src/app/navigation/routes.ts:1358",
   "src/app/scheduling/schedulerRun.test.ts",
   "src/app/scheduling/schedulerRun.ts",
+  "src/app/scoring/SortGrip.test.tsx:115",
   "src/app/screens/AutoSchedulerScreen.test.tsx:29",
   "src/app/screens/AutoSchedulerScreen.test.tsx:144",
   "src/app/screens/AutoSchedulerScreen.test.tsx:145",
