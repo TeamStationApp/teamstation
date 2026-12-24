@@ -2745,7 +2745,18 @@ describe('the Auto-Scheduler setup', () => {
     await change([])
     expect(card()).equals(undefined)
     expect(text()).includes('No early warnings.')
-    await change([none])
+    await act(async () => {
+      draw([none])
+    })
+    // In one box, which grows once: the note goes over the card, taking no
+    // room of its own.
+    let over: HTMLElement | null = drawn('No early warnings.')
+    while (over != null && over.style.position !== 'absolute')
+      over = over.parentElement
+    expect(over?.parentElement?.textContent).equals(
+      `Must fix: ${none.message}No early warnings.`
+    )
+    await settle(600)
     expect(card()).equals(`Must fix: ${none.message}`)
     expect(text()).not.includes('No early warnings.')
   })

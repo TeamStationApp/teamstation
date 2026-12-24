@@ -64,7 +64,7 @@ import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import type { SpreadsheetHandle } from '../components/SpreadsheetTable'
-import { WarningLines } from '../components/WarningLines'
+import { linesSize, WarningCard } from '../components/WarningLines'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
@@ -1643,9 +1643,8 @@ function RunRows({
 }
 
 /**
- * The early warnings: the yellow card, or that there are none, each growing
- * in as the other shrinks out. A line that comes or goes in the card moves
- * the ones under it.
+ * The early warnings: the yellow card, or that there are none, one fading over
+ * the other in a box that grows or shrinks once between them.
  */
 export function EarlyWarnings({
   checks,
@@ -1655,20 +1654,21 @@ export function EarlyWarnings({
   gap: number
 }): React.ReactElement {
   const styles = getStyles(useTheme())
+  const lines = checks.map(check => ({
+    key: `${check.divisionId}:${check.kind}:${check.message}`,
+    text: `${check.blocking ? 'Must fix: ' : ''}${check.message}`
+  }))
+  const none = lines.length === 0
   return (
-    <>
-      <MovedReveal shown={checks.length === 0} gapBefore={gap}>
-        <Text style={styles.meta}>No early warnings.</Text>
-      </MovedReveal>
-      <WarningLines
-        testID="early-warnings"
-        gap={gap}
-        lines={checks.map(check => ({
-          key: `${check.divisionId}:${check.kind}:${check.message}`,
-          text: `${check.blocking ? 'Must fix: ' : ''}${check.message}`
-        }))}
-      />
-    </>
+    <MovedReveal resizes size={linesSize(lines)} gapBefore={gap}>
+      <CrossFade id={none ? 'none' : 'card'}>
+        {none ? (
+          <Text style={styles.meta}>No early warnings.</Text>
+        ) : (
+          <WarningCard testID="early-warnings" lines={lines} />
+        )}
+      </CrossFade>
+    </MovedReveal>
   )
 }
 
