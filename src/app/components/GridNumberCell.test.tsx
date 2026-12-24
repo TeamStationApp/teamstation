@@ -6,13 +6,13 @@ import { Keyboard, Platform, View } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
-  KEYBOARD_GAP,
   nextGridCell,
   NUMBER_COLUMNS,
   type NumberColumn,
   numberRefusal,
   useGridNumberEditor
 } from './GridNumberCell'
+import { KEYBOARD_GAP } from './keyboardGap'
 
 type Values = Record<string, Record<NumberColumn, number>>
 

@@ -101,6 +101,9 @@ export default defineHarness({
     'A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app',
   kind: 'e2e',
   covers: [
+    'src/app/components/SuccessToast.tsx',
+    'src/app/components/keyboardGap.ts',
+    'src/app/components/noticeKeyboard.native.ts',
     'src/app/scoring/ExistingPlayerSheet.tsx',
     'src/app/scoring/PlayerEntrySheet.tsx',
     'src/app/scoring/RosterEditor.tsx',
@@ -289,11 +292,23 @@ export default defineHarness({
           ),
           'the notice names him'
         ).equals(true)
+        const toast = nodes.find(node => node.id === 'notice-toast')?.bounds
+        const foot = (toast?.y ?? NaN) + (toast?.height ?? NaN)
         if (ios) {
-          expect(
-            nodes.some(node => node.id === 'inputView'),
-            'the keyboard is back'
-          ).equals(true)
+          // The keyboard's frame: its `Keyboard` node is only the keys.
+          const keyboard = nodes.find(node => node.id === 'inputView')?.bounds
+          expect(keyboard, 'the keyboard is back').not.equals(undefined)
+          expect(keyboard!.y - foot, 'its room over the keyboard').within(
+            76,
+            84
+          )
+        } else {
+          // Behind the keyboard it stands at about 0.87 of the window, and
+          // lifted twice at about 0.25.
+          const window = Math.max(
+            ...nodes.map(node => node.bounds?.height ?? 0)
+          )
+          expect(foot / window, 'its place in the window').within(0.45, 0.75)
         }
       }, 15000)
       if (!ios) {

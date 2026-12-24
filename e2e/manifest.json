@@ -40934,6 +40934,9 @@
       "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
       "kind": "e2e",
       "covers": [
+        "src/app/components/SuccessToast.tsx",
+        "src/app/components/keyboardGap.ts",
+        "src/app/components/noticeKeyboard.native.ts",
         "src/app/scoring/ExistingPlayerSheet.tsx",
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",
@@ -40999,6 +41002,9 @@
       "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
       "kind": "e2e",
       "covers": [
+        "src/app/components/SuccessToast.tsx",
+        "src/app/components/keyboardGap.ts",
+        "src/app/components/noticeKeyboard.native.ts",
         "src/app/scoring/ExistingPlayerSheet.tsx",
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",
@@ -41064,6 +41070,9 @@
       "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
       "kind": "e2e",
       "covers": [
+        "src/app/components/SuccessToast.tsx",
+        "src/app/components/keyboardGap.ts",
+        "src/app/components/noticeKeyboard.native.ts",
         "src/app/scoring/ExistingPlayerSheet.tsx",
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",
@@ -41129,6 +41138,9 @@
       "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
       "kind": "e2e",
       "covers": [
+        "src/app/components/SuccessToast.tsx",
+        "src/app/components/keyboardGap.ts",
+        "src/app/components/noticeKeyboard.native.ts",
         "src/app/scoring/ExistingPlayerSheet.tsx",
         "src/app/scoring/PlayerEntrySheet.tsx",
         "src/app/scoring/RosterEditor.tsx",

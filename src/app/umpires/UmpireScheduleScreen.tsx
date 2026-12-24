@@ -42,6 +42,7 @@ import { Button, TextWidthButton } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { TimePicker } from '../components/EventScheduleFields'
 import { GroupEmblem } from '../components/GroupEmblem'
+import { KEYBOARD_GAP } from '../components/keyboardGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd, PagedListStart } from '../components/PagedListEnd'
 import { usePageScroll } from '../components/pageScroll'
@@ -645,7 +646,7 @@ export function UmpireScheduleScreen({
       if (Platform.OS === 'web') return
       scroll.current?.scrollResponderScrollNativeHandleToKeyboard(
         input,
-        16,
+        KEYBOARD_GAP,
         true
       )
     },

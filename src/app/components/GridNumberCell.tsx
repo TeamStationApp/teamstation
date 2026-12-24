@@ -19,6 +19,7 @@ import {
   GAME_MINUTES,
   MAX_GAMES
 } from '../../common/seasonScheduling'
+import { KEYBOARD_GAP } from './keyboardGap'
 import { useWideTableHold, type WideTableSpan } from './WideTable'
 
 /** A season setting the grid edits in place, as a bare number. */
@@ -116,9 +117,6 @@ export function nextGridCell(
 }
 
 type Input = React.ComponentRef<typeof TextInput>
-
-/** The space an open cell keeps above the keyboard's top edge. */
-export const KEYBOARD_GAP = 16
 
 /**
  * Asks the screen to scroll an open cell `KEYBOARD_GAP` above the keyboard,
