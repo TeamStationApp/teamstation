@@ -15,6 +15,28 @@
   if (!reference)
     window.history.replaceState(null, '', '/games/' + game + '/score')
   const documentId = crypto.randomUUID()
+  // Diagnostic variants of the scoring document, one per page load.
+  const variant = query.get('variant') ?? 'none'
+  const VARIANTS = {
+    none: '',
+    htmlDvh: 'html.scoring-viewport{height:100dvh!important}',
+    htmlLvh: 'html.scoring-viewport{min-height:100lvh!important}',
+    bodyLvh: 'html.scoring-viewport,html.scoring-viewport body{height:auto!important;min-height:100lvh!important}',
+    bodyScrolls: 'html.scoring-viewport body{overflow:visible!important}',
+    overscrollAuto: 'html.scoring-viewport{overscroll-behavior:auto!important}',
+    htmlClip: 'html.scoring-viewport{overflow:hidden!important}',
+    rootFixed: 'html.scoring-viewport #root{position:fixed!important;top:0;left:0;right:0}',
+    scrollBack: ''
+  }
+  const extra = document.createElement('style')
+  extra.textContent = VARIANTS[variant] ?? ''
+  document.head.append(extra)
+  if (variant === 'scrollBack') {
+    const back = () => window.scrollTo(0, 0)
+    window.visualViewport.addEventListener('resize', back)
+    window.visualViewport.addEventListener('scroll', back)
+    window.addEventListener('resize', back)
+  }
   const probe = document.createElement('div')
   probe.style.cssText =
     'position:fixed;top:0;left:0;height:100svh;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);box-sizing:border-box'
@@ -107,6 +129,21 @@
       }),
       documentId,
       width: window.innerWidth,
+      variant,
+      diag: {
+        at: Date.now(),
+        scrollY: window.scrollY,
+        innerHeight: window.innerHeight,
+        vvTop: viewport?.offsetTop,
+        vvPageTop: viewport?.pageTop,
+        vvHeight: viewport?.height,
+        client: document.documentElement.clientHeight,
+        scrollHeight: document.documentElement.scrollHeight,
+        html: document.documentElement.getBoundingClientRect().toJSON(),
+        body: document.body.getBoundingClientRect().toJSON(),
+        bodyScroll: document.body.scrollTop,
+        bodyScrollHeight: document.body.scrollHeight
+      },
       small: probe.getBoundingClientRect().height,
       top,
       bottom,
