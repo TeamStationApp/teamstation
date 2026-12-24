@@ -54,6 +54,7 @@ import {
   tapLastLabel,
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
+import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
 
 /**
  * Builds of several leagues together, on the `run-leagues` world.
@@ -821,15 +822,39 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       // Found on the search screen, it is in every step on the way back.
       await tapUncovered(web.m, '[data-testid="search-leagues"]')
       await at(web.page, /\/scheduler\/leagues$/)
-      await web.m.inputText({ text: `Northside ${world.nonce}` })
+      // With Reduce Motion on, what was in the run fades out where it was as
+      // the leagues found come in over it, and in below them: its heading,
+      // held where it can't be seen, lies over the first league found. Put in
+      // whole, as a paste is, the name is one search with one answer: typed,
+      // each letter's own may be drawn first, and the heading then goes from
+      // below that answer's leagues, over none of them.
+      const name = `Northside ${world.nonce}`
+      if (reduced) {
+        await holdUnseen(web, 'In this schedule')
+        // The screen puts the cursor in its field as it opens.
+        await web.page.waitForFunction(
+          () =>
+            document.activeElement !== null &&
+            document.activeElement.tagName === 'INPUT',
+          { timeout: 15000 }
+        )
+        await web.page.keyboard.sendCharacter(name)
+      } else await web.m.inputText({ text: name })
+      const add = labelCss(`Add Northside ${world.nonce}`)
       await labelled(web, `Add Northside ${world.nonce}`)
-      await tapUncovered(web.m, labelCss(`Add Northside ${world.nonce}`))
       // The film sees the league's grid come in, back on the steps.
       const letIn =
         s.filming === true
           ? await setupHeld(s, setupPath(leagueOf(world, 'northside')))
           : undefined
+      if (reduced) {
+        expect(
+          await tapUnderHeld(web, add),
+          'what took the tap on the league found'
+        ).equals(`Add Northside ${world.nonce}`)
+      } else await tapUncovered(web.m, add)
       await labelled(web, `Remove Northside ${world.nonce}`)
+      if (reduced) await letGo(web)
       await web.page.goBack()
       await at(web.page, /\/scheduler$/)
       if (letIn !== undefined) {
