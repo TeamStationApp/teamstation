@@ -118,6 +118,30 @@ export function highest(nodes: ViewNode[], text: string): ViewNode | undefined {
     .sort((one, other) => one.bounds!.y - other.bounds!.y)[0]
 }
 
+/** How far down a phone's screen the glass header reaches, at most, in points. */
+const HEADER_BOTTOM = 112
+
+/**
+ * Where a page's title `text` stands on the screen: on the page, below the
+ * header, or in the header. A header's copy is in the tree however faint it
+ * is, so beside a title on the page it says nothing; the recording does.
+ */
+export function titlePlace(
+  nodes: ViewNode[],
+  text: string
+): 'page' | 'header' | 'none' {
+  const screen = screenOf(nodes)
+  const middles = nodes
+    .filter(node => node.text === text && node.bounds != null)
+    .map(
+      ({ bounds }) =>
+        (bounds!.y + bounds!.height / 2 - screen.y) / scaleOf(nodes)
+    )
+    .filter(y => y > 0 && y < screen.height / scaleOf(nodes))
+  if (middles.some(y => y > HEADER_BOTTOM)) return 'page'
+  return middles.length > 0 ? 'header' : 'none'
+}
+
 /**
  * The place of a game in the world's seed, from any id that holds the
  * world's game id (`schedule-rsvps-<game>`, `umpire-game-<game>`), or NaN.

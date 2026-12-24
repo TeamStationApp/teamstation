@@ -5,6 +5,7 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import {
   acrossScreen,
   byId,
@@ -32,6 +33,7 @@ import {
   scaleOf,
   screenOf,
   THEN_BY,
+  titlePlace,
   travel,
   travelPoints,
   type ViewNode,
@@ -410,8 +412,29 @@ async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
   expect(opening[0], `reminders come first, in ${opening.join(' ')}`).equals(
     firstReminder
   )
-  await tap(m, 'Dismiss')
-  await pause(1200)
+  // The title stands on the page at its top, in the header once the page has
+  // scrolled a little, and somewhere once History has replaced a shorter list.
+  // How it fades from one to the other is judged from the recording.
+  const title = async (): Promise<string> =>
+    titlePlace(await settled(m), 'Notifications')
+  await recordScreen(m, ctx.runDir, 'notifications-title', async () => {
+    expect(await title(), 'at rest').equals('page')
+    await m.swipe({ start: '50%, 62%', end: '50%, 50%', duration: 900 })
+    expect(await title(), 'scrolled').equals('header')
+    await tapAt(m, highest(await all(m), 'History')!.bounds!)
+    await visible(m, 'History')
+    expect(['page', 'header'], 'History, pressed while scrolled').includes(
+      await title()
+    )
+    await toPills()
+    await tapAt(m, highest(await all(m), 'Pending')!.bounds!)
+    await m.assertVisible({ id: firstReminder, timeout: 30000 })
+    await toPills()
+    expect(await title(), 'Pending again').equals('page')
+    await tap(m, 'Dismiss')
+    await pause(1200)
+    expect(await title(), 'a reminder dismissed').equals('page')
+  })
   expect(await rowsOnShow(), 'the dismissed row leaves').not.includes(
     opening[0]
   )
