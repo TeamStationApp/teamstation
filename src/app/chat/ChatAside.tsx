@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -37,8 +37,24 @@ export function ChatAside(props: AsideProps): React.ReactElement | null {
   useEffect(() => {
     first.current = false
   }, [])
+  // On a phone a row that has never shown or hidden them pays for no motion;
+  // the browser's keep their hover through it.
+  const stood = useRef(Platform.OS !== 'web' && props.shown)
+  const last = useRef(props.children)
+  if (props.shown) last.current = props.children
+  else stood.current = false
+  if (stood.current)
+    return <View style={{ flexShrink: 0 }}>{props.children}</View>
   if (!drawn || (rest && !props.shown)) return null
-  return <Aside {...props} comes={!first.current && !rest} onGone={gone} />
+  return (
+    <Aside
+      {...props}
+      comes={props.shown && !first.current && !rest}
+      onGone={gone}
+    >
+      {last.current}
+    </Aside>
+  )
 }
 
 function Aside(

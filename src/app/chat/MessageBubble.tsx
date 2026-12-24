@@ -473,7 +473,7 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
             }}
           >
             {!message.mine && (
-              <BubbleLane eases>
+              <BubbleLane>
                 <ChatCrossfade id={sender}>
                   <Text style={styles.sender}>{sender}</Text>
                 </ChatCrossfade>
@@ -587,16 +587,15 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
                 {Platform.OS === 'web' && (
                   <View ref={footerEnd} style={styles.footerEnd} />
                 )}
-                <ChatCrossfade
-                  id={props.pinned === true ? 'pinned' : undefined}
+                <ChatFooterPart
+                  shown={props.pinned === true}
+                  end={footerEnd}
+                  beside={footerParts}
+                  style={styles.meta}
+                  label={lstrings.chat_message_pinned}
                 >
-                  <Text
-                    style={styles.meta}
-                    accessibilityLabel={lstrings.chat_message_pinned}
-                  >
-                    ⌖ {lstrings.chat_pinned}
-                  </Text>
-                </ChatCrossfade>
+                  {`⌖ ${lstrings.chat_pinned}`}
+                </ChatFooterPart>
                 <ChatFooterPart
                   end={footerEnd}
                   beside={footerParts}
@@ -604,15 +603,14 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
                 >
                   {clock(message.sentAt)}
                 </ChatFooterPart>
-                <ChatCrossfade id={edited ? 'edited' : undefined}>
-                  <ChatFooterPart
-                    end={footerEnd}
-                    beside={footerParts}
-                    style={styles.meta}
-                  >
-                    {lstrings.chat_edited}
-                  </ChatFooterPart>
-                </ChatCrossfade>
+                <ChatFooterPart
+                  shown={edited}
+                  end={footerEnd}
+                  beside={footerParts}
+                  style={styles.meta}
+                >
+                  {lstrings.chat_edited}
+                </ChatFooterPart>
                 <ChatCrossfade id={readWords}>
                   <Text style={styles.meta}>{readWords}</Text>
                 </ChatCrossfade>

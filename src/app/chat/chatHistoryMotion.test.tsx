@@ -8,6 +8,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { Reveal, RevealAtRest } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { AttachmentView } from './AttachmentView'
+import { ChatAside } from './ChatAside'
 import { type HistoryChange, historyChange } from './chatHistoryChange'
 import {
   all,
@@ -30,10 +31,12 @@ import {
   render,
   reveal,
   sizes,
+  STEP,
   step,
   watch,
   watchUntil
 } from './chatMotion.test.helpers'
+import { ChatSlide } from './ChatSlide'
 import { chat, member, message, view } from './chatViews.test.helpers'
 import { MessageActions } from './MessageActions'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
@@ -228,6 +231,76 @@ describe('chat history motion', () => {
       expect(fade()).equals(1)
       await page.update({ messages: posts(31) })
       expect(fade()).equals(1)
+    })
+
+    /** A follower whose draft, `tall` high, clears with its message. */
+    const sendTall = async (): Promise<{
+      page: ReturnType<typeof conversation>
+      send: () => Promise<void>
+    }> => {
+      let answer: () => void = () => {}
+      const page = conversation({ messages: posts(20) })
+      page.engine.sendText = async () => {
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        return undefined
+      }
+      await page.show({
+        draft: { text: 'Bring the green bases', picked: [], scrollOffset: 0 }
+      })
+      await open(page)
+      await layOut(get('chat-composer-band'), 200)
+      await page.scrollTo(page.history().scrollHeight)
+      await settle()
+      return {
+        page,
+        send: async () => {
+          await press(labelled(lstrings.chat_send))
+          await act(async () => {
+            answer()
+          })
+          await layOut(get('chat-composer-band'), 60)
+        }
+      }
+    }
+    it('eases the room of its own draft closed, never dropping the rows by it', async () => {
+      const { page, send } = await sendTall()
+      const from = page.place('msg_20')
+      await send()
+      const places = await watch(() => page.place('msg_20'))
+      // Drawn where they were, and down to their place by the band's change.
+      expect(places[0]).within(from - 1, from + 110)
+      rises(places.filter(at => at > from + 1 && at < from + 139))
+      expect(places.at(-1)).closeTo(from + 140, 1)
+      // No draft of its own closing: down with the band at once.
+      await layOut(get('chat-composer-band'), 200)
+      await settle(600)
+      const before = page.place('msg_20')
+      await layOut(get('chat-composer-band'), 60)
+      for (const at of await watch(() => page.place('msg_20'), 200))
+        expect(at).closeTo(before + 140, 1)
+    })
+
+    it('with Reduce Motion on, keeps its draft’s room until the rows have faded out', async () => {
+      await prefer(true)
+      const { page, send } = await sendTall()
+      const from = page.place('msg_20')
+      await send()
+      expect(page.place('msg_20')).closeTo(from, 1)
+      await page.update({ messages: posts(21) })
+      const seenAt = await watch(() => ({
+        opacity: fade(),
+        at: page.place('msg_20')
+      }))
+      for (const { opacity, at } of seenAt)
+        if (opacity > 0.02 && opacity < 0.98)
+          expect(
+            [from, seenAt.at(-1)!.at].some(y => Math.abs(y - at) < 1)
+          ).equals(true)
+      expect(seenAt.some(({ opacity }) => opacity < 0.1)).equals(true)
+      expect(fade()).equals(1)
+      expect(seenAt.at(-1)!.at).closeTo(from + 140 - STEP, 1)
     })
 
     it('comes at rest while a menu is open', async () => {
@@ -495,14 +568,59 @@ describe('chat history motion', () => {
     it('stands on a phone at its width in pixels, from which it eases', async () => {
       platform('ios')
       layWidths()
-      await render(bubble({ mine: true }))
-      await layOut(frame(), 60)
       const long = 'Bring water and the green bases'
-      expect(frame().style.width).equals('360px')
-      await render(bubble({ mine: true, body: long }))
       const to = 8 * long.length + 24
-      const steps = await watchUntil(wide, () => Math.abs(wide() - to) < 0.5)
-      falls(steps.filter(at => at < 360))
+      // At rest, and changed before the rows have come to rest.
+      for (const rests of [true, false]) {
+        await render(
+          <React.Fragment key={String(rests)}>
+            {bubble({ mine: true })}
+          </React.Fragment>
+        )
+        await layOut(frame(), 60)
+        expect(frame().style.width, 'one layout as it is drawn').equals('')
+        if (rests) {
+          await settle()
+          expect(frame().style.width).equals('360px')
+        }
+        expect(frame().style.overflowY).not.equals('hidden')
+        await render(
+          <React.Fragment key={String(rests)}>
+            {bubble({ mine: true, body: long })}
+          </React.Fragment>
+        )
+        expect(frame().style.overflowY, 'cut only as it eases').equals('hidden')
+        const steps = await watchUntil(wide, () => Math.abs(wide() - to) < 0.5)
+        falls(steps.filter(at => at < 360))
+        await settle(100)
+        expect(frame().style.overflowY).not.equals('hidden')
+      }
+    })
+
+    it('draws what stands beside it on a phone with no motion until that changes', async () => {
+      platform('ios')
+      layWidths()
+      // What slides on the web is a plain view there.
+      await render(
+        <ChatSlide container={{ current: null }}>
+          <Text testID="slid">Bring water</Text>
+        </ChatSlide>
+      )
+      expect(get('slid').closest('[style*="transform"]')).equals(null)
+      const beside = (shown: boolean): React.ReactElement => (
+        <ChatAside shown={shown} gap={4} side="left">
+          <Text testID="more">•••</Text>
+        </ChatAside>
+      )
+      await render(beside(true))
+      expect(get('more').closest('[style*="opacity"]')).equals(null)
+      await render(beside(false))
+      const leaving = get('more')
+      falls((await watch(() => seen(leaving), 160)).filter(at => at < 1))
+      await settle()
+      expect(find('more')).equals(undefined)
+      await render(beside(true))
+      rises((await watch(() => seen(find('more')), 200)).filter(at => at > 0))
     })
 
     it('turns muted as its content shrinks away for its status, and back', async () => {
@@ -578,6 +696,38 @@ describe('chat history motion', () => {
       expect(
         get('chat-avatar-lane-msg_1').querySelector('[style*="FadeIn"]')
       ).not.equals(null)
+    })
+
+    it('slides its pinned mark over as what it stands beside comes', async () => {
+      let at = 100
+      put(window.HTMLElement.prototype, 'getBoundingClientRect', {
+        value(this: HTMLElement) {
+          const mark = this.textContent === `⌖ ${lstrings.chat_pinned}`
+          const shift = /translateX\((-?[\d.]+)px\)/.exec(this.style.transform)
+          return new window.DOMRect(
+            mark ? at + Number(shift?.[1] ?? 0) : 0,
+            0,
+            40,
+            20
+          )
+        }
+      })
+      await render(bubble({ mine: true }, { pinned: true }))
+      const mark = saying(`⌖ ${lstrings.chat_pinned}`)[0]
+      const x = (): number =>
+        Number(
+          /translateX\((-?[\d.]+)px\)/.exec(
+            mark.closest<HTMLElement>('[style*="translateX"]')?.style
+              .transform ?? ''
+          )?.[1] ?? 0
+        )
+      expect(x()).equals(0)
+      at = 60
+      await render(bubble({ mine: true, edited: true }, { pinned: true }))
+      const ways = await watch(x, 300)
+      expect(ways[0], 'from where it stood').within(5, 40)
+      falls(ways.filter(way => way > 0))
+      expect(ways.at(-1)).equals(0)
     })
 
     it('crossfades its sender’s name and its quote’s words, and the quote goes with a deletion', async () => {

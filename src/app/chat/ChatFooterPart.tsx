@@ -10,6 +10,7 @@ import Animated from 'react-native-reanimated'
 
 import { useRevealAtRest } from '../components/Reveal'
 import { useLaneStands } from './BubbleFrame'
+import { ChatCrossfade } from './ChatCrossfade'
 import { useSlide } from './chatMotion'
 import { ChatSlide } from './ChatSlide'
 
@@ -24,24 +25,38 @@ export function ChatFooterPart(props: {
   /** Names what it stands beside. */
   beside: string
   style: StyleProp<TextStyle>
+  /** Whether it is there, for one that fades in and out; one without always is. */
+  shown?: boolean
+  /** Said in place of its words by a screen reader. */
+  label?: string
   children: string
 }): React.ReactElement {
   const slide = useSlide(props.beside)
   const rest = useRevealAtRest()
   // Until the lane has its lasting width, a new place in it is no move.
   const stands = useLaneStands()
-  if (Platform.OS === 'web')
-    return (
-      <ChatSlide container={props.end}>
-        <Text style={props.style}>{props.children}</Text>
-      </ChatSlide>
+  const words = (
+    <Text style={props.style} accessibilityLabel={props.label}>
+      {props.children}
+    </Text>
+  )
+  const id = props.shown === true ? 'shown' : undefined
+  if (Platform.OS === 'web') {
+    const part = <ChatSlide container={props.end}>{words}</ChatSlide>
+    return props.shown == null ? (
+      part
+    ) : (
+      <ChatCrossfade id={id}>{part}</ChatCrossfade>
     )
-  return (
-    <Animated.Text
-      style={props.style}
-      layout={stands && !rest ? slide : undefined}
-    >
+  }
+  const layout = stands && !rest ? slide : undefined
+  return props.shown == null ? (
+    <Animated.Text style={props.style} layout={layout}>
       {props.children}
     </Animated.Text>
+  ) : (
+    <ChatCrossfade id={id} layout={layout}>
+      {words}
+    </ChatCrossfade>
   )
 }

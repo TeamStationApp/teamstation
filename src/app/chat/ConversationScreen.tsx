@@ -70,7 +70,8 @@ import type { PickedFile, PickSource, StagedFile } from './chatFileTypes'
 import {
   type DrawnHistory,
   type HistoryChange,
-  historyChange
+  historyChange,
+  SENT_MS
 } from './chatHistoryChange'
 import {
   type ChatHistoryHandle,
@@ -661,6 +662,7 @@ export function ConversationScreen(
           nextView.current = undefined
           if (latest == null || !mounted.current) return
           arrive()
+          setHeldEnd(undefined)
           setResting('all')
           setView(latest)
         })
@@ -888,6 +890,48 @@ export function ConversationScreen(
       props.active !== false && mentionChoosing == null && reacting == null
   })
   const { endPadding, managesEndInset } = keyboard
+  // Until when a shorter composer band is a sent draft's room closing.
+  const sentUntil = useRef(0)
+  // With Reduce Motion on, that room stays until the rows have faded out for
+  // the message, which then takes their new places with them.
+  const [heldEnd, setHeldEnd] = useState<number>()
+  useEffect(() => {
+    if (heldEnd == null) return
+    // No message came: the rows move unseen all the same.
+    const timer = setTimeout(() => {
+      crossfadeHistory.current(() => {
+        setHeldEnd(undefined)
+      })
+    }, SENT_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [heldEnd])
+  const contentBottom = Math.max(viewport.contentBottom, heldEnd ?? 0)
+  /** A follower's own message is on its way, and its draft about to clear. */
+  const draftSent = (): void => {
+    if (!followsNewest()) return
+    sentUntil.current = Date.now() + SENT_MS
+    if (!reducedNow.current) keyboard.easeEnd?.()
+    // The phones' list pads its own end (`onComposerLayout`).
+    else if (!managesEndInset) setHeldEnd(contentBottom)
+  }
+  const endedAt = useRef(contentBottom)
+  useLayoutEffect(() => {
+    const gone = endedAt.current - contentBottom
+    endedAt.current = contentBottom
+    if (
+      gone <= 0 ||
+      managesEndInset ||
+      reducedNow.current ||
+      Date.now() >= sentUntil.current ||
+      !followsNewest()
+    )
+      return
+    // The end has dropped by as much as the offset could: the rows are drawn
+    // where they were, and ease down as their message grows them up.
+    slideHistory.current(-Math.min(gone, Math.max(0, scrolled.current.offset)))
+  }, [contentBottom, managesEndInset])
   // Clearance the list keeps as a scroll inset instead of content padding.
   const insetOutsideContent = useCallback(
     (contentBottom: number): number =>
@@ -2453,7 +2497,7 @@ export function ConversationScreen(
   }, [menu, view?.messages, props.active, theme, syncLiveEdge])
   const previousClearances = useRef({
     top: viewport.readableTop,
-    bottom: viewport.contentBottom,
+    bottom: contentBottom,
     keyboard: viewport.softwareKeyboardOpen,
     drawer: composerOverlay
   })
@@ -2637,21 +2681,21 @@ export function ConversationScreen(
     const previous = previousClearances.current
     previousClearances.current = {
       top: viewport.readableTop,
-      bottom: viewport.contentBottom,
+      bottom: contentBottom,
       keyboard: viewport.softwareKeyboardOpen,
       drawer: composerOverlay
     }
     // An end inset outside the scroll content (native) still ends the history.
     if (scrolled.current.content > 0)
       scrolled.current.content +=
-        insetOutsideContent(viewport.contentBottom) -
+        insetOutsideContent(contentBottom) -
         insetOutsideContent(previous.bottom)
     // A follower may read a little short of the end, by the threshold at most:
     // taken to it as the band first moves, the rows ease there.
     const actual =
       Platform.OS === 'web' &&
       growing.current == null &&
-      previous.bottom !== viewport.contentBottom &&
+      previous.bottom !== contentBottom &&
       previous.top === viewport.readableTop &&
       readsAtEnd()
         ? readMessageScrollPosition(scroller.current, new Map())
@@ -2661,13 +2705,13 @@ export function ConversationScreen(
         ? 0
         : actual.geometry.content -
           // A browser has already cut an offset its shorter content cannot reach.
-          Math.max(0, viewport.contentBottom - previous.bottom) -
+          Math.max(0, contentBottom - previous.bottom) -
           actual.geometry.height -
           actual.offset
-    if (previous.bottom !== viewport.contentBottom && readsAtEnd()) holdGrowth()
+    if (previous.bottom !== contentBottom && readsAtEnd()) holdGrowth()
     if (
       previous.top === viewport.readableTop &&
-      (previous.bottom === viewport.contentBottom || managesEndInset)
+      (previous.bottom === contentBottom || managesEndInset)
     ) {
       // The list's own end inset grew: a saved reader held short of its place
       // can reach it now. A keyboard or drawer lifts the end on its own, also
@@ -2675,7 +2719,7 @@ export function ConversationScreen(
       // keyboard grows the end as it closes).
       const kept = heldShort.current
       if (
-        viewport.contentBottom > previous.bottom &&
+        contentBottom > previous.bottom &&
         kept != null &&
         restoreAnchor.current?.id === kept.id &&
         !viewport.softwareKeyboardOpen &&
@@ -2757,7 +2801,7 @@ export function ConversationScreen(
     }
   }, [
     viewport.readableTop,
-    viewport.contentBottom,
+    contentBottom,
     viewport.softwareKeyboardOpen,
     composerOverlay,
     theme,
@@ -3476,6 +3520,7 @@ export function ConversationScreen(
       return await engine.sendText(conversationId, body, quote)
     }
     const finish = (success: boolean, error?: unknown): void => {
+      if (success && submitted.editing == null) draftSent()
       const next = draftOwner.finish(conversationId, submission, success, error)
       if (
         success &&
@@ -4394,7 +4439,7 @@ export function ConversationScreen(
               styles.messages,
               {
                 paddingTop: viewport.contentTop - rowGap,
-                paddingBottom: keyboard.endPadding(viewport.contentBottom),
+                paddingBottom: keyboard.endPadding(contentBottom),
                 paddingLeft: Math.max(margin, insets.left),
                 paddingRight: Math.max(margin, insets.right)
               }
@@ -4536,8 +4581,7 @@ export function ConversationScreen(
               if (!paneActive.current && growing.current == null) return
               // The reader's extent includes the end clearance wherever the
               // platform keeps it: content padding, or the scroll view's inset.
-              const height =
-                contentHeight + insetOutsideContent(viewport.contentBottom)
+              const height = contentHeight + insetOutsideContent(contentBottom)
               // The content changed: a reader held for the end inset stays
               // where the list put it.
               if (height !== scrolled.current.content)

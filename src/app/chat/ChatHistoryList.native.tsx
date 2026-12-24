@@ -19,17 +19,21 @@ import {
 import {
   type SharedValue,
   useDerivedValue,
-  useSharedValue
+  useSharedValue,
+  withTiming
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 // A phone-only module, so it takes the phone's owner by name.
 import { useKeyboardControllerOwner } from '../components/keyboardControllerOwner.native'
+import { SENT_MS } from './chatHistoryChange'
 import type {
   ChatHistoryHandle,
   ChatHistoryKeyboard,
   ChatHistoryKeyboardOptions,
   ChatHistoryListProps
 } from './chatHistoryListTypes'
+import { eased } from './chatMotion'
 
 export type { ChatHistoryHandle } from './chatHistoryListTypes'
 
@@ -213,8 +217,14 @@ export function useChatHistoryKeyboard(
       heldInset.value = null
     }
   }, [options.attachmentHandoff, heldInset])
+  // What is left of the room a sent draft gave up, easing away.
+  const closing = useSharedValue(0)
+  const easesUntil = useRef(0)
+  const band = useRef<number | undefined>(undefined)
   const endInset = useDerivedValue(
-    () => heldInset.value ?? contentInsetEndAdjustment.value + clearance.value
+    () =>
+      heldInset.value ??
+      contentInsetEndAdjustment.value + clearance.value + closing.value
   )
   const scrollTarget = useRef<ChatHistoryHandle | null>(null)
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({
@@ -241,9 +251,24 @@ export function useChatHistoryKeyboard(
       holdingInset.current = true
       heldInset.value = contentInsetEndAdjustment.value + clearance.value
     },
+    easeEnd: () => {
+      easesUntil.current = Date.now() + SENT_MS
+    },
     onComposerLayout: event => {
       // The drawer replaces the keyboard inset already held by the scroll view.
-      if (!holdingInset.current) onComposerLayout(event)
+      if (holdingInset.current) return
+      const { height } = event.nativeEvent.layout
+      const gone = (band.current ?? height) - height
+      band.current = height
+      if (gone > 0 && Date.now() < easesUntil.current) {
+        const timing = eased(220)
+        scheduleOnUI(() => {
+          'worklet'
+          closing.value += gone
+          closing.value = withTiming(0, timing)
+        })
+      }
+      onComposerLayout(event)
     },
     listProps: {
       // Read only by the scroll view's worklets.

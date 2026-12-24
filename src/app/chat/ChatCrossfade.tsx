@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -18,6 +19,7 @@ const itself = (id: string): string => id
 interface CrossfadeProps {
   id: string | undefined
   style?: StyleProp<ViewStyle>
+
   children: React.ReactNode
 }
 
@@ -29,6 +31,7 @@ interface CrossfadeProps {
  */
 export function ChatCrossfade({
   inTurn = false,
+  layout,
   ...props
 }: CrossfadeProps & {
   /**
@@ -37,17 +40,25 @@ export function ChatCrossfade({
    * once.
    */
   inTurn?: boolean
+  /** On a phone, its own move as what is beside it comes or goes. */
+  layout?: BaseAnimationBuilder
 }): React.ReactElement {
   const reduced = useMotionPreference(true)
   if (inTurn && reduced) return <InTurn {...props} />
-  return Platform.OS === 'web' ? <AtOnce {...props} /> : <Native {...props} />
+  if (Platform.OS === 'web') return <AtOnce {...props} />
+  return <Native {...props} layout={layout} />
 }
 
 /**
  * On a phone Reanimated itself fades out what is taken away, where it stood,
  * so what is on show costs no more than a view: a history row has several.
  */
-function Native({ id, style, children }: CrossfadeProps): React.ReactElement {
+function Native({
+  id,
+  style,
+  layout,
+  children
+}: CrossfadeProps & { layout?: BaseAnimationBuilder }): React.ReactElement {
   const rest = useRevealAtRest()
   const drawn = useRef(false)
   const last = useRef(id)
@@ -66,6 +77,7 @@ function Native({ id, style, children }: CrossfadeProps): React.ReactElement {
           key={id}
           entering={comes.current ? FADE_IN : undefined}
           exiting={rest ? undefined : FADE_OUT}
+          layout={layout}
           style={style}
         >
           {children}

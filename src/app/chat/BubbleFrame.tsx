@@ -40,6 +40,30 @@ export function bubbleSides(theme: Theme, mine: boolean): number {
   return 2 * (theme.rem(PADDING_REM) + (mine ? 0 : RECEIVED_BORDER))
 }
 
+/**
+ * On a phone, the bubbles drawn since the rows last came to rest, each to take
+ * its lanes: a second render and layout, which none pays for while a list is
+ * flung or a conversation opens.
+ */
+const waiting = new Set<() => void>()
+let quiet: ReturnType<typeof setTimeout> | undefined
+/** How long none has been drawn for before those drawn take their lanes. */
+const QUIET_MS = 300
+
+function whenQuiet(settle: () => void): () => void {
+  waiting.add(settle)
+  clearTimeout(quiet)
+  quiet = setTimeout(() => {
+    const now = [...waiting]
+    waiting.clear()
+    // One render draws them all.
+    for (const one of now) one()
+  }, QUIET_MS)
+  return () => {
+    waiting.delete(settle)
+  }
+}
+
 interface Lane {
   node: React.RefObject<HostView | null>
   /** What stands between it and the bubble's own padding. */
@@ -204,17 +228,26 @@ export function BubbleFrame(props: {
       : { backgroundColor, width: width.value }
   })
 
-  // On a phone it stands at its width in pixels from its second layout on, and
-  // what it holds in lanes as wide as a bubble may be. So a render that
-  // changes what it holds is drawn at the old width, and says the new one.
+  // On a phone it stands at its width in pixels once the rows have come to
+  // rest, or in the first render to change what it holds, and what it holds in
+  // lanes as wide as a bubble may be. So a render that changes what it holds
+  // is drawn at the old width, and says the new one.
   const [stands, setStands] = useState<{ max: number; width: number }>()
-  const base = !web && stands?.max === maxWidth ? stands.width : undefined
-  const [least, setLeast] = useState<number>()
+  const laid = useRef<{ max: number; width: number } | undefined>(undefined)
   // What it was last sent to, and whether by a shared value, which then holds.
   const target = useRef<number | undefined>(undefined)
   const owned = useRef(false)
   const last = useRef(content)
   const changed = last.current !== content
+  if (
+    !web &&
+    changed &&
+    laid.current?.max === maxWidth &&
+    stands?.max !== maxWidth
+  )
+    setStands(laid.current)
+  const base = !web && stands?.max === maxWidth ? stands.width : undefined
+  const [least, setLeast] = useState<number>()
   // On the web, the width it was last painted at.
   const from = useRef(0)
   if (web && changed) from.current = widthOf(node.current)
@@ -222,6 +255,12 @@ export function BubbleFrame(props: {
   const easing = useRef(false)
   const report = useRef(onWidth)
   report.current = onWidth
+  // On a phone, whether it eases there, cutting off what is beyond it. At rest
+  // nothing is, and a rounded cut is drawn apart from the list, row by row.
+  const [cuts, setCuts] = useState(false)
+  const whole = useCallback((at: number): void => {
+    if (at === run.current) setCuts(false)
+  }, [])
   const letGo = useCallback((): void => {
     easing.current = false
     const box = node.current as unknown as HTMLElement | null
@@ -282,9 +321,16 @@ export function BubbleFrame(props: {
     const to = Math.min(maxWidth, natural + sides)
     if (width.value === NEVER || !owned.current) width.value = target.current
     owned.current = true
+    unsettled.current?.()
+    const moves = !reduced && !rest && Math.abs(to - target.current) > 0.5
     target.current = to
     setLeast(to - sides)
-    width.value = reduced || rest ? to : withTiming(to, eased(220))
+    setCuts(moves)
+    width.value = moves
+      ? withTiming(to, eased(220), done => {
+          if (done === true) scheduleOnRN(whole, at)
+        })
+      : to
   })
   // A window turned or resized: laid out afresh, at rest.
   useLayoutEffect(() => {
@@ -312,6 +358,19 @@ export function BubbleFrame(props: {
     },
     [sides, maxWidth, width]
   )
+  // Takes its lanes, at the width it was last laid out at.
+  const unsettled = useRef<(() => void) | undefined>(undefined)
+  const settle = useCallback((): void => {
+    if (laid.current == null) return
+    setStands(laid.current)
+    setLeast(laid.current.width - sides)
+  }, [sides])
+  useEffect(
+    () => () => {
+      unsettled.current?.()
+    },
+    []
+  )
   const room = base == null ? undefined : maxWidth - sides
   // Measured with nothing holding it: a shorter text makes a narrower bubble.
   const filled = changed ? undefined : least
@@ -328,9 +387,14 @@ export function BubbleFrame(props: {
     }
     if (fixed || base != null) return
     target.current = next
-    if (owned.current) width.value = next
-    setStands({ max: maxWidth, width: next })
-    setLeast(next - sides)
+    laid.current = { max: maxWidth, width: next }
+    if (owned.current) {
+      width.value = next
+      settle()
+    } else {
+      unsettled.current?.()
+      unsettled.current = whenQuiet(settle)
+    }
   }
   return (
     <LanesContext.Provider value={lanes}>
@@ -341,7 +405,7 @@ export function BubbleFrame(props: {
         style={[
           styles.bubble,
           !mine && styles.theirs,
-          !web && { overflow: 'hidden' as const },
+          cuts && { overflow: 'hidden' as const },
           base != null && { width: base },
           animated
         ]}

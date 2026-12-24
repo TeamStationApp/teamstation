@@ -3,6 +3,9 @@ import type { MessageView } from './engine/apply'
 /** More messages than this in one render come with the history's crossfade. */
 export const MANY_AT_ONCE = 10
 
+/** A sent draft's room closes, and its message comes, well within this. */
+export const SENT_MS = 500
+
 /** What the history has drawn of its conversation so far. */
 export interface DrawnHistory {
   ids: Set<string>

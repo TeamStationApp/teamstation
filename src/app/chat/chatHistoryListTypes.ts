@@ -111,6 +111,11 @@ export interface ChatHistoryKeyboardOptions {
 
 export interface ChatHistoryKeyboard {
   holdKeyboardInset?: () => void
+  /**
+   * For the next moment the composer's shorter band eases the end of the list
+   * down, rather than dropping it: a sent draft's whole room closes at once.
+   */
+  easeEnd?: () => void
   composerRef: React.RefObject<React.ComponentRef<typeof View> | null>
   onComposerLayout: (event: LayoutChangeEvent) => void
   /** Spread into the list as its `keyboard` prop. */
