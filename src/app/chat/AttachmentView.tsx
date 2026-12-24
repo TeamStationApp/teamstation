@@ -1,12 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Image, Pressable, Text, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View
+} from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import type { AttachmentRef } from '../../common/chatContent'
 import { ButtonIcon } from '../components/ButtonIcon'
+import type { IconName } from '../components/Icon'
+import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ChatCrossfade } from './ChatCrossfade'
 import type { MessagePressGesture } from './chatInteractionModel'
 import { placeholderSize, sizeLabel } from './chatModel'
+import { eased } from './chatMotion'
+import { ChatScale } from './ChatScale'
 import { ChatVideo } from './ChatVideo'
 import type { ChatScreenEngine } from './screenEngine'
 
@@ -97,6 +115,34 @@ function useOpened(
   }
 }
 
+/** What fades in over what stands in its place, once it is `ready`. */
+function FadesOver(props: {
+  ready: boolean
+  /** Once it covers what was there. */
+  onCovers?: () => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const { ready, onCovers } = props
+  const opacity = useSharedValue(0)
+  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const covers = useRef(onCovers)
+  covers.current = onCovers
+  const covered = useCallback(() => {
+    covers.current?.()
+  }, [])
+  useEffect(() => {
+    if (!ready) return
+    opacity.value = withTiming(1, eased(180), done => {
+      if (done === true) scheduleOnRN(covered)
+    })
+  }, [ready, opacity, covered])
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, animated]}>
+      {props.children}
+    </Animated.View>
+  )
+}
+
 /**
  * One attachment in a bubble. A picture shows at once as a neutral box of
  * its own proportions, then its decrypted self. A video shows its name
@@ -151,6 +197,7 @@ function PictureAttachment(
   )
     displayed.current = { attachment, uri, loaded: false }
   const image = displayed.current
+  const [ready, setReady] = useState<string>()
   useEffect(() => {
     let live = true
     if (uri != null)
@@ -171,22 +218,26 @@ function PictureAttachment(
       style={[styles.picture, size]}
       accessibilityLabel={attachment.fileName}
     >
-      {uri != null ? (
-        <Image
-          accessibilityLabel={attachment.fileName}
-          source={{ uri }}
-          style={size}
-          resizeMode="cover"
-          onLoad={() => {
-            image.loaded = true
-          }}
-          onError={() => {
-            image.loaded = false
-          }}
-        />
-      ) : failed ? (
+      <ChatScale shown={failed && uri == null} from={1} fadesIn>
         <Text style={styles.failed}>{lstrings.chat_attachment_failed}</Text>
-      ) : null}
+      </ChatScale>
+      {uri != null && (
+        <FadesOver key={uri} ready={ready === uri}>
+          <Image
+            accessibilityLabel={attachment.fileName}
+            source={{ uri }}
+            style={size}
+            resizeMode="cover"
+            onLoad={() => {
+              image.loaded = true
+              setReady(uri)
+            }}
+            onError={() => {
+              image.loaded = false
+            }}
+          />
+        </FadesOver>
+      )}
     </View>
   )
 }
@@ -207,46 +258,113 @@ function VideoAttachment(props: AttachmentViewProps): React.ReactElement {
           maxWidth,
           theme.rem(20)
         )
-  if (uri != null) {
-    return (
-      <ChatVideo
-        uri={uri}
-        width={size.width}
-        height={size.height}
-        label={attachment.fileName}
-      />
-    )
-  }
+  const opening = wanted && !failed
+  const [covered, setCovered] = useState<string>()
+  // The box gives way to the player over it, each on the same timing.
+  const under = useSharedValue(1)
+  const box = useAnimatedStyle(() => ({ opacity: under.value }))
+  const opened = uri != null
+  useEffect(() => {
+    under.value = opened ? withTiming(0, eased(180)) : 1
+  }, [opened, under])
   return (
-    <Pressable
-      {...props.messageGesture?.pressProps}
-      accessibilityRole="button"
-      accessibilityLabel={sprintf(
-        lstrings.chat_open_attachment,
-        attachment.fileName
+    <View style={size}>
+      {(uri == null || covered !== uri) && (
+        <Animated.View
+          style={[box, opened && { pointerEvents: 'none' as const }]}
+          aria-hidden={opened}
+        >
+          <Pressable
+            {...props.messageGesture?.pressProps}
+            accessibilityRole="button"
+            accessibilityLabel={sprintf(
+              lstrings.chat_open_attachment,
+              attachment.fileName
+            )}
+            onPress={event => {
+              if (props.messageGesture?.canOpen(event) === false) return
+              setWanted(true)
+            }}
+            style={[styles.picture, styles.video, size]}
+          >
+            <BusyIcon busy={opening} name="play_circle" sizeRem={2.5} />
+            <Text style={styles.name} numberOfLines={1}>
+              {attachment.fileName}
+            </Text>
+            {/* A failure can take a second line, and the name above moves. As
+                wide as the box, it keeps the words that leave in their place. */}
+            <View style={styles.across}>
+              <Reveal resizes>
+                <ChatCrossfade id={failed ? 'failed' : 'size'}>
+                  <Text style={[styles.size, styles.centred]}>
+                    {failed
+                      ? lstrings.chat_attachment_failed
+                      : sizeLabel(attachment.size)}
+                  </Text>
+                </ChatCrossfade>
+              </Reveal>
+            </View>
+          </Pressable>
+        </Animated.View>
       )}
-      onPress={event => {
-        if (props.messageGesture?.canOpen(event) === false) return
-        setWanted(true)
+      {uri != null && (
+        <FadesOver
+          key={uri}
+          ready
+          onCovers={() => {
+            setCovered(uri)
+          }}
+        >
+          <ChatVideo
+            uri={uri}
+            width={size.width}
+            height={size.height}
+            label={attachment.fileName}
+          />
+        </FadesOver>
+      )}
+    </View>
+  )
+}
+
+/** An icon that crossfades into a spinner and back, in a slot of its size. */
+function BusyIcon(props: {
+  busy: boolean
+  name: IconName
+  sizeRem?: number
+}): React.ReactElement {
+  const { busy, name, sizeRem = 1.25 } = props
+  const theme = useTheme()
+  const side = theme.rem(sizeRem)
+  return (
+    <View
+      style={{
+        width: side,
+        height: side,
+        alignItems: 'center',
+        justifyContent: 'center'
       }}
-      style={[styles.picture, styles.video, size]}
     >
-      {wanted && !failed ? (
-        <ActivityIndicator color={theme.secondaryTextColor} />
-      ) : (
-        <ButtonIcon
-          name="play_circle"
-          size={2.5}
-          color={theme.secondaryTextColor}
-        />
-      )}
-      <Text style={styles.name} numberOfLines={1}>
-        {attachment.fileName}
-      </Text>
-      <Text style={styles.size}>
-        {failed ? lstrings.chat_attachment_failed : sizeLabel(attachment.size)}
-      </Text>
-    </Pressable>
+      {[false, true].map(spins => (
+        <ChatScale
+          key={String(spins)}
+          shown={busy === spins}
+          from={1}
+          fadesIn
+          style={{ position: 'absolute' }}
+        >
+          {spins ? (
+            <ActivityIndicator color={theme.secondaryTextColor} />
+          ) : (
+            <ButtonIcon
+              name={name}
+              size={sizeRem}
+              color={theme.secondaryTextColor}
+            />
+          )}
+        </ChatScale>
+      ))}
+    </View>
   )
 }
 
@@ -258,6 +376,9 @@ function FileAttachment(
   const styles = getStyles(theme)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  // The words of a failure wrap in the width the row has: it keeps it.
+  const words = useRef<React.ComponentRef<typeof View>>(null)
+  const [width, setWidth] = useState<number>()
   return (
     <Pressable
       {...props.messageGesture?.pressProps}
@@ -277,6 +398,8 @@ function FileAttachment(
             )
           })
           .catch(() => {
+            const now = words.current?.getBoundingClientRect().width ?? 0
+            if (now > 0) setWidth(now)
             setFailed(true)
           })
           .finally(() => {
@@ -285,20 +408,24 @@ function FileAttachment(
       }}
       style={styles.file}
     >
-      {busy ? (
-        <ActivityIndicator color={theme.secondaryTextColor} />
-      ) : (
-        <ButtonIcon name="description" color={theme.secondaryTextColor} />
-      )}
-      <View style={styles.fileText}>
+      <BusyIcon busy={busy} name="description" />
+      <View
+        ref={words}
+        collapsable={false}
+        style={[styles.fileText, failed && { width }]}
+      >
         <Text style={styles.name} numberOfLines={1}>
           {attachment.fileName}
         </Text>
-        <Text style={styles.size}>
-          {failed
-            ? lstrings.chat_attachment_failed
-            : sizeLabel(attachment.size)}
-        </Text>
+        <Reveal resizes>
+          <ChatCrossfade id={failed ? 'failed' : 'size'}>
+            <Text style={styles.size}>
+              {failed
+                ? lstrings.chat_attachment_failed
+                : sizeLabel(attachment.size)}
+            </Text>
+          </ChatCrossfade>
+        </Reveal>
       </View>
     </Pressable>
   )
@@ -325,6 +452,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingHorizontal: theme.rem(theme.spaceSmRem),
     paddingVertical: theme.rem(theme.spaceXsRem)
   },
+  across: { alignSelf: 'stretch' },
+  centred: { textAlign: 'center' },
   fileText: {
     flexShrink: 1
   },

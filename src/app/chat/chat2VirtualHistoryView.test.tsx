@@ -28,7 +28,10 @@ import type { ChatScreenEngine } from './screenEngine'
  * measured header clearance, and the viewport is 844px tall.
  */
 const ROW = 64
-const STEP = ROW + 8
+/** What a row carries above it, the first from the content's own padding. */
+const GAP = 8
+const STEP = ROW + GAP
+
 const TOP = 64
 const VIEWPORT = 844
 
@@ -83,17 +86,20 @@ function browserLayout(order: () => string[]): {
       (history()?.firstElementChild as HTMLElement | null)?.style.paddingTop ??
         ''
     )
-    return Number.isFinite(padding) ? padding : TOP
+    return Number.isFinite(padding) ? padding + GAP : TOP
   }
   const rowTop = (id: string): number =>
     top() + header.height + order().indexOf(id) * STEP
   const place = (node: HTMLElement): DOMRect | undefined => {
-    // The list's container around a row carries the gap below it.
-    const child = (node.firstElementChild as HTMLElement | null)?.dataset
-      ?.testid
+    // The list's container around a row holds the gap above it.
+    const inside = node.firstElementChild as HTMLElement | null
+    const child =
+      inside?.dataset?.testid ??
+      (inside?.firstElementChild as HTMLElement | null)?.dataset?.testid
     const contained = /^chat-message-row-(.+)$/.exec(child ?? '')
-    if (contained != null && order().includes(contained[1]))
-      return rect(rowTop(contained[1]) - scrollTop(), STEP)
+    if (contained != null && order().includes(contained[1])) {
+      return rect(rowTop(contained[1]) - GAP - scrollTop(), STEP)
+    }
     const id = node.dataset?.testid
     if (id == null) return undefined
     if (id === 'chat-viewport' || id === 'chat-message-history')
@@ -557,7 +563,10 @@ describe('virtualized chat message history', function () {
     const control = [
       ...host!.querySelectorAll<HTMLElement>('[role="button"]')
     ].find(node => node.textContent === 'Load earlier messages')!
-    const headerNode = control.parentElement
+    expect(control).not.equals(undefined)
+    const headerNode = host!.querySelector(
+      '[data-testid="chat-history-header"]'
+    )
     const headerLayout = async (height: number): Promise<void> => {
       layout.header.height = height
       await act(async () => {
@@ -700,10 +709,15 @@ function listLayout(heights: Map<string, number>): {
   const history = (): HTMLElement | null =>
     document.querySelector('[data-testid="chat-message-history"]')
   const scrollTop = (): number => history()?.scrollTop ?? 0
+  /** The row within its container, below the gap it carries above it. */
+  const rowIn = (container: Element): HTMLElement | null =>
+    (container.firstElementChild?.firstElementChild as HTMLElement | null) ??
+    null
+
   const containerOf = (node: Element): HTMLElement | null => {
     for (let at: Element | null = node; at != null; at = at.parentElement) {
       const row = /^chat-message-row-(.+)$/.exec(
-        (at.firstElementChild as HTMLElement | null)?.dataset?.testid ?? ''
+        rowIn(at)?.dataset?.testid ?? ''
       )
       if (row != null && (at as HTMLElement).style.top !== '')
         return at as HTMLElement
@@ -711,11 +725,10 @@ function listLayout(heights: Map<string, number>): {
     return null
   }
   const idOf = (container: HTMLElement): string =>
-    (container.firstElementChild as HTMLElement).dataset.testid!.slice(
-      'chat-message-row-'.length
-    )
+    rowIn(container)!.dataset.testid!.slice('chat-message-row-'.length)
   const contentTop = (container: HTMLElement): number =>
-    TOP + Number.parseFloat(container.style.top)
+    TOP - GAP + Number.parseFloat(container.style.top)
+  const rowTop = (container: HTMLElement): number => contentTop(container) + GAP
   const bounds = Object.getOwnPropertyDescriptor(
     HTMLElement.prototype,
     'getBoundingClientRect'
@@ -731,8 +744,8 @@ function listLayout(heights: Map<string, number>): {
     if (container == null) return original.call(this)
     const height = heights.get(idOf(container)) ?? ROW
     return container === this
-      ? rect(contentTop(container) - scrollTop(), height + 8)
-      : rect(contentTop(container) - scrollTop(), height)
+      ? rect(contentTop(container) - scrollTop(), height + GAP)
+      : rect(rowTop(container) - scrollTop(), height)
   }
   stops.push(() => {
     if (bounds == null)
@@ -760,12 +773,7 @@ function listLayout(heights: Map<string, number>): {
         _relative: unknown,
         success: (x: number, y: number, width: number, height: number) => void
       ) => {
-        success(
-          0,
-          contentTop(container),
-          360,
-          heights.get(idOf(container)) ?? ROW
-        )
+        success(0, rowTop(container), 360, heights.get(idOf(container)) ?? ROW)
       }
     }
   })
@@ -780,7 +788,7 @@ function listLayout(heights: Map<string, number>): {
         `[data-testid="chat-message-row-${id}"]`
       )
       const container = row == null ? null : containerOf(row)
-      return container == null ? undefined : contentTop(container) - scrollTop()
+      return container == null ? undefined : rowTop(container) - scrollTop()
     }
   }
 }
@@ -1871,6 +1879,8 @@ describe('virtualized jump past unread targets', function () {
   })
 
   it('counts only where the reader lands or drags through held, late and plain jumps', async function () {
+    // Every kind of jump one after another, each past whole screens of rows.
+    this.timeout(60000)
     await jumpSequence()
   })
 })

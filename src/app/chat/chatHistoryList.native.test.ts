@@ -26,6 +26,17 @@ describe('native virtualized chat history', function () {
   const providers: Array<{ enabled: boolean }> = []
   let listProps: Record<string, unknown> = {}
   const calls: string[] = []
+  const motion = { reduced: false }
+  const eased: Array<{ from: number; to: number; duration: number }> = []
+  const endInset = (): number =>
+    (listProps.contentInsetEndAdjustment as { value: number }).value
+  const layoutOf = (
+    height: number
+  ): Parameters<ChatHistoryKeyboard['onComposerLayout']>[0] => {
+    const event = Object.create(null)
+    event.nativeEvent = { layout: { height } }
+    return event
+  }
   const listeners: Array<() => void> = []
   const endListeners = new Set<(atEnd: boolean) => void>()
   let atEnd = false
@@ -88,8 +99,17 @@ describe('native virtualized chat history', function () {
         get value() {
           return derive()
         }
-      })
+      }),
+      // What is given back is drawn step by step: seen here as it begins.
+      withTiming: (to: number, { duration }: { duration: number }) => {
+        eased.push({ from: endInset(), to, duration })
+        return to
+      }
     })
+    stand('../components/useMotionPreference', {
+      useMotionPreference: () => motion.reduced
+    })
+    stand('./chatMotion', { eased: (duration: number) => ({ duration }) })
     stand('react-native-keyboard-controller', {
       KeyboardProvider: (props: {
         enabled: boolean
@@ -241,8 +261,7 @@ describe('native virtualized chat history', function () {
   it('holds the existing keyboard inset while the source panel replaces the keyboard', async function () {
     const { element, state } = harness()
     await mount(element)
-    const layout: Parameters<ChatHistoryKeyboard['onComposerLayout']>[0] =
-      Object.create(null)
+    const layout = layoutOf(56)
     state.keyboard.current!.holdKeyboardInset!()
     await mount(harness({ attachmentHandoff: true }).element)
     expect((listProps.freeze as { value: boolean }).value).equals(true)
@@ -255,6 +274,33 @@ describe('native virtualized chat history', function () {
     expect((listProps.freeze as { value: boolean }).value).equals(false)
     state.keyboard.current!.onComposerLayout(layout)
     expect(calls.includes('composer layout')).equals(true)
+  })
+
+  it('takes each step of the composer’s band on the UI thread, and a drawer at once', async function () {
+    const { element, state } = harness()
+    await mount(element)
+    const keyboard = state.keyboard.current!
+    keyboard.onComposerLayout(layoutOf(60))
+    expect(eased, 'the first measure').deep.equals([])
+    expect(endInset()).equals(160)
+    keyboard.onComposerLayout(layoutOf(118))
+    keyboard.onComposerLayout(layoutOf(100))
+    expect(eased).deep.equals([
+      { from: 160, to: 118, duration: 180 },
+      { from: 218, to: 100, duration: 180 }
+    ])
+    expect(endInset()).equals(200)
+    expect(calls.at(-1)).equals('composer layout')
+    eased.length = 0
+    keyboard.onComposerLayout(layoutOf(400))
+    expect(eased).deep.equals([])
+    expect(endInset()).equals(500)
+    motion.reduced = true
+    await mount(harness({}).element)
+    keyboard.onComposerLayout(layoutOf(400))
+    state.keyboard.current!.onComposerLayout(layoutOf(350))
+    expect(eased).deep.equals([])
+    motion.reduced = false
   })
 
   it('releases an Android source-panel handoff after the controller delivers its last animation frame', async function () {
@@ -293,8 +339,7 @@ describe('native virtualized chat history', function () {
     })
     expect(state.keyboard.current!.managesEndInset).equals(true)
     expect(state.keyboard.current!.endPadding(169)).equals(0)
-    const layout: Parameters<ChatHistoryKeyboard['onComposerLayout']>[0] =
-      Object.create(null)
+    const layout = layoutOf(56)
     state.keyboard.current!.onComposerLayout(layout)
     expect(calls).deep.equals(['composer layout'])
     const render = listProps.renderItem as (info: {

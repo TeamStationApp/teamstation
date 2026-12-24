@@ -9,7 +9,7 @@ import {
   LinearTransition
 } from 'react-native-reanimated'
 
-import { useMovedTransition } from './presenceMotion'
+import { afterDrawn, useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -108,9 +108,9 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
 }
 
 /** Has Reveal run as on a phone; the function returned puts the web back. */
-function onPhone(): () => void {
+function onPhone(phone: 'ios' | 'android' = 'ios'): () => void {
   const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
-  Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+  Object.defineProperty(Platform, 'OS', { ...os, value: phone })
   return () => {
     Object.defineProperty(Platform, 'OS', os)
   }
@@ -262,7 +262,11 @@ describe('Reveal, moving', () => {
     expect(outer()!.style.marginBottom).equals('-16px')
     await layOut(30)
     await wait(60)
+    const before = parseFloat(heightOf())
     await layOut(60)
+    // Not a frame of it stands still as it is sent further.
+    await wait(20)
+    expect(parseFloat(heightOf())).greaterThan(before + (60 - before) * 0.25)
     await wait(80)
     expect(parseFloat(heightOf())).greaterThan(30)
     await wait(300)
@@ -402,6 +406,124 @@ describe('Reveal, on the phones', () => {
   let restore: () => void = () => undefined
   afterEach(() => {
     restore()
+  })
+
+  it('on Android has what comes wait with what goes in the same render, never both whole', async () => {
+    await prefer(false)
+    const page = laidOutAsDrawn({ r: 52, s: 30 })
+    const back = onPhone('android')
+    restore = () => {
+      back()
+      page()
+    }
+    const view = (first: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="r" shown={first}>
+          <Text>Composer</Text>
+        </Reveal>
+        <Reveal testID="s" shown={!first}>
+          <Text>Banner</Text>
+        </Reveal>
+      </>
+    )
+    await render(view(true))
+    await wait(50)
+    const real = globalThis.requestAnimationFrame
+    let frames: FrameRequestCallback[] = []
+    globalThis.requestAnimationFrame = callback => frames.push(callback)
+    const drawnAt: Array<{ goes: number; comes: number }> = []
+    try {
+      await render(view(false))
+      for (let i = 0; i < 6; i++) {
+        await wait(16)
+        const due = frames
+        frames = []
+        await act(async () => {
+          for (const one of due) one(performance.now())
+        })
+        const [goes, comes] = ['r', 's'].map(id => parseFloat(heightOf(id)))
+        drawnAt.push({
+          goes: Number.isFinite(goes) ? goes : 52,
+          comes: Number.isFinite(comes) ? comes : 0
+        })
+      }
+    } finally {
+      globalThis.requestAnimationFrame = real
+      for (const one of frames) real(one)
+    }
+    for (const { goes, comes } of drawnAt)
+      expect(comes === 0 || goes < 52, JSON.stringify(drawnAt)).equals(true)
+    expect(drawnAt.at(-1)!.goes, 'on its way').below(52)
+    await wait(600)
+    expect(outer('r')).equals(null)
+    expect(opacityOf('s')).equals(1)
+    expect(heightOf('s')).not.equals('0px')
+  })
+
+  it('starts an ease at once on an iPhone, asking nothing a shared value may not tell there yet, and on Android unless it was overtaken', async () => {
+    let started = 0
+    const start = (): void => {
+      started++
+    }
+    restore = onPhone()
+    afterDrawn(() => false, start)
+    expect(started).equals(1)
+    restore()
+    restore = onPhone('android')
+    afterDrawn(() => false, start)
+    await wait(80)
+    expect(started, 'overtaken').equals(1)
+    afterDrawn(() => true, start)
+    expect(started, 'not before it is drawn').equals(1)
+    await wait(80)
+    expect(started).equals(2)
+  })
+
+  it('goes on Android from the frame after the render that sends it is drawn, unless it is on again by then', async () => {
+    await prefer(false)
+    const page = laidOutAsDrawn({ r: 52 })
+    const back = onPhone('android')
+    restore = () => {
+      back()
+      page()
+    }
+    // The page draws a frame only as the test lets it.
+    const real = globalThis.requestAnimationFrame
+    let frames: FrameRequestCallback[] = []
+    const held = (callback: FrameRequestCallback): number =>
+      frames.push(callback)
+    const draw = async (): Promise<void> => {
+      const due = frames
+      frames = []
+      await act(async () => {
+        for (const one of due) one(performance.now())
+      })
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(true))
+    await wait(50)
+    globalThis.requestAnimationFrame = held
+    try {
+      await render(view(false))
+      await wait(120)
+      expect(['auto', '52px', '']).includes(heightOf())
+      expect(opacityOf()).equals(1)
+      await render(view(true))
+      while (frames.length > 0 && frames.length < 50) await draw()
+    } finally {
+      globalThis.requestAnimationFrame = real
+      for (const one of frames) real(one)
+    }
+    await wait(400)
+    expect(outer(), 'on again').not.equals(null)
+    expect(opacityOf()).equals(1)
+    await render(view(false))
+    await wait(500)
+    expect(outer()).equals(null)
   })
 
   it('asked to resize, stands at its children’s height, so that a render that changes it is drawn at the old one and eases to the new, then moves with them between renders', async () => {
@@ -550,8 +672,16 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    // Cut, and its children measured however little room it has.
+    // Nothing is cut at rest.
+    expect(outer()!.style.overflowY).equals('visible')
+    heights.r = 60
+    await render(view('Two lines'))
+    await wait(40)
+    // Cut as it eases, its children measured however little room it has.
     expect(outer()!.style.overflowY).equals('scroll')
+    await wait(400)
+    expect(heightOf()).equals('60px')
+    expect(outer()!.style.overflowY).equals('visible')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)

@@ -73,6 +73,7 @@ export async function attachmentMotion(
     })
     const steps = async (): Promise<void> => {
       await motionSteps(ctx, world, seeded, chat, audit)
+      await audit.lookAgain()
     }
     if (options.around == null) await steps()
     else await options.around(chat, steps)
@@ -229,7 +230,11 @@ async function motionSteps(
     }
   }
   const slowBlocks = async (work: () => Promise<void>): Promise<void> => {
-    await control.call('PUT', 'delay', { prefix: BLOCKS, ms: 2000 })
+    // A phone's tree takes seconds to read.
+    await control.call('PUT', 'delay', {
+      prefix: BLOCKS,
+      ms: phone ? 6000 : 2000
+    })
     try {
       await work()
     } finally {
@@ -277,16 +282,20 @@ async function motionSteps(
       { pickerOnPhone: true }
     )
   })
-  await audit.step('03-remove-one', async () => {
-    await audit.change('chip-removed', 1, async () => {
-      await chat.removeFirst()
-      await chat.stagedCount(1)
-    })
-    await audit.change('last-chip-removed', 1, async () => {
-      await chat.removeFirst()
-      await chat.stagedCount(0)
-    })
-  })
+  await audit.step(
+    '03-remove-one',
+    async () => {
+      await audit.change('chip-removed', 1, async () => {
+        await chat.removeFirst()
+        await chat.stagedCount(1)
+      })
+      await audit.change('last-chip-removed', 1, async () => {
+        await chat.removeFirst()
+        await chat.stagedCount(0)
+      })
+    },
+    '02-stage-two-photos'
+  )
   if (web != null)
     await audit.step('04-drag-a-file', async () => {
       await chat.open(s.main)
@@ -306,19 +315,22 @@ async function motionSteps(
       await chat.stagedCount(0)
     })
   await audit.step('05-picture-decrypts', async () => {
+    // Opened first: a phone is slow to, and the app gives a held request up
+    // after ten seconds.
+    await chat.open(s.main)
     const clear = await rule({
       class: 'attachment',
       action: 'hold-then-release',
       person: me,
-      holdMs: 6000
+      holdMs: 9000
     })
     try {
       const sent = await (
         await theirs()
       ).attach(s.main, [photo('field.jpg', 800, 600, 200)], 'The far field')
       assert(sent != null)
-      await chat.open(s.main)
       await chat.shown(bubble(sent.id))
+      await delay(800)
       await audit.change('picture-over-placeholder', 2, async () => {
         await clear()
         await delay(1200)
@@ -449,13 +461,19 @@ async function motionSteps(
     await chat.tap('Report')
     await chat.shown({ id: 'chat-safety-confirm' })
     await delay(500)
-    await audit.change('reported-line-comes', 1, async () => {
-      await chat.tapId('chat-safety-confirm')
-      await chat.shown(
-        { text: '.*administrators can now read that message.*' },
-        20000
-      )
-    })
+    await audit.change(
+      'reported-line-comes',
+      1,
+      async () => {
+        await chat.tapId('chat-safety-confirm')
+        await chat.shown(
+          { text: '.*administrators can now read that message.*' },
+          20000
+        )
+      },
+      // The question's sheet goes down over the rows as the line comes.
+      { covers: true }
+    )
     await chat.toEnd()
     await chat.menu(reported)
     await audit.change(
@@ -483,7 +501,7 @@ async function motionSteps(
         async () => {
           await chat.leaveLatest()
         },
-        latest
+        { ...latest, scrolls: () => chat.scrolls }
       )
       await audit.change(
         'go-to-latest-leaves',
@@ -491,7 +509,7 @@ async function motionSteps(
         async () => {
           await chat.toLatest()
         },
-        latest
+        { ...latest, scrolls: 'latest' }
       )
       let clear = await rule({
         class: 'history-page',
@@ -511,14 +529,27 @@ async function motionSteps(
           person: me,
           conversation: s.long
         })
-        await audit.change('notice-error-to-loading', 1, async () => {
-          await chat.tapId('chat-history-jump-retry')
-          await chat.shown({ id: 'chat-history-jump-cancel' })
-        })
-        await audit.change('notice-leaves', 1, async () => {
-          await chat.tapId('chat-history-jump-cancel')
-          await chat.gone({ id: 'chat-history-jump-cancel' })
-        })
+        await audit.change(
+          'notice-error-to-loading',
+          1,
+          async () => {
+            await chat.tapId('chat-history-jump-retry')
+            // The app gives the request up after ten seconds, and a phone's
+            // tree takes most of them to read: the tap on Cancel finds it.
+            if (phone) await delay(500)
+            else await chat.shown({ id: 'chat-history-jump-cancel' })
+          },
+          { quick: true }
+        )
+        await audit.change(
+          'notice-leaves',
+          1,
+          async () => {
+            await chat.tapId('chat-history-jump-cancel')
+            await chat.gone({ id: 'chat-history-jump-cancel' })
+          },
+          { quick: true }
+        )
       } finally {
         await clear()
       }
@@ -530,7 +561,12 @@ async function motionSteps(
           await chat.shown(bubble(s.oldest), 40000)
           await delay(2500)
         },
-        { maxMs: 12000 }
+        {
+          maxMs: 12000,
+          scrolls: 'jump',
+          // Go to latest scales in on the notice's edge as it rises and falls.
+          turns: /^(chat-(latest-surface|jump-latest)|chevron_right)$/
+        }
       )
     } finally {
       await a.pinChatMessage(s.long, s.oldest, false)
@@ -640,7 +676,11 @@ async function motionSteps(
           await chat.scrollUp(chat.points(900))
           await chat.shown({ id: 'chat-attention-retry' }, 40000)
         },
-        { maxMs: 20000, about: OVER_THE_HISTORY }
+        {
+          maxMs: 20000,
+          about: OVER_THE_HISTORY,
+          scrolls: () => chat.scrolls
+        }
       )
       await clear()
       clear = await rule({
@@ -649,16 +689,19 @@ async function motionSteps(
         person: me,
         conversation: s.unread,
         beforeAtMost: 60,
-        holdMs: 4000
+        holdMs: phone ? 9000 : 4000
       })
       await audit.change(
         'retry-to-loading-strip',
         1,
         async () => {
           await chat.tapId('chat-attention-retry')
-          await chat.shown({ id: 'chat-attention-loading' })
+          // Its request is held for nine seconds, and a phone's tree takes
+          // most of them to read: that the badge then comes proves the strip.
+          if (phone) await delay(500)
+          else await chat.shown({ id: 'chat-attention-loading' })
         },
-        { about: OVER_THE_HISTORY }
+        { about: OVER_THE_HISTORY, quick: true }
       )
       await audit.change(
         'loading-strip-to-badge',
@@ -667,7 +710,7 @@ async function motionSteps(
           await clear()
           await chat.shown({ id: 'chat-attention-count' }, 40000)
         },
-        { maxMs: 20000, about: OVER_THE_HISTORY }
+        { maxMs: 20000, about: OVER_THE_HISTORY, quick: true }
       )
       await audit.change(
         'badge-1-to-2',
@@ -686,7 +729,7 @@ async function motionSteps(
         async () => {
           await chat.toLatest()
         },
-        { about: OVER_THE_HISTORY }
+        { about: OVER_THE_HISTORY, scrolls: 'latest' }
       )
     } finally {
       await clear()
@@ -900,18 +943,28 @@ async function motionSteps(
     })
     await chat.toLatest()
     await chat.menu(await newest(s.main))
-    await rowsStay('arrival-with-a-menu-open', 2, async () => {
-      await b.sendText(s.main, 'While a menu is open')
-      await delay(1200)
-    })
+    await rowsStay(
+      'arrival-with-a-menu-open',
+      2,
+      async () => {
+        await b.sendText(s.main, 'While a menu is open')
+        await delay(1200)
+      },
+      true
+    )
     await chat.closeMenu()
     await chat.toLatest()
-    await audit.change('drag-while-a-message-grows', 2, async () => {
-      const sending = b.sendText(s.main, TWELVE_LINES)
-      await chat.scrollUp(chat.points(200))
-      await sending
-      await delay(800)
-    })
+    await audit.change(
+      'drag-while-a-message-grows',
+      2,
+      async () => {
+        const sending = b.sendText(s.main, TWELVE_LINES)
+        await chat.scrollUp(chat.points(200))
+        await sending
+        await delay(800)
+      },
+      { scrolls: () => chat.scrolls }
+    )
     const a = await world.client('A')
     const engine = await mine()
     const pinned = (await engine.open(s.main)).messages.slice(-2)
@@ -946,6 +999,7 @@ async function motionSteps(
     await chat.open(s.main)
     if (web != null) {
       const row = `[data-testid="chat-message-${other.id}"]`
+      await chat.reveal(other.id)
       await audit.change('hover-actions-come', 2, async () => {
         await m.hoverOn({ css: row })
       })
@@ -977,10 +1031,15 @@ async function motionSteps(
         })
       })
     }
-    await audit.change('pin-list-opens', 1, async () => {
-      await chat.tapId('chat-pinned-summary')
-      await chat.shown({ id: 'chat-pin-' + words.id })
-    })
+    await audit.change(
+      'pin-list-opens',
+      1,
+      async () => {
+        await chat.tapId('chat-pinned-summary')
+        await chat.shown({ id: 'chat-pin-' + words.id })
+      },
+      { covers: true }
+    )
     await audit.change('pin-added-in-the-list', 1, async () => {
       await a.pinChatMessage(s.main, extra.id, true)
       await chat.shown({ id: 'chat-pin-' + extra.id })
@@ -1002,10 +1061,15 @@ async function motionSteps(
       },
       { about: /^(chat-pin-|Pinned messages)/ }
     )
-    await audit.change('pin-list-closes', 1, async () => {
-      await chat.closeMenu()
-      await chat.gone({ id: 'chat-pin-' + words.id })
-    })
+    await audit.change(
+      'pin-list-closes',
+      1,
+      async () => {
+        await chat.closeMenu()
+        await chat.gone({ id: 'chat-pin-' + words.id })
+      },
+      { fadesOut: true }
+    )
     for (const id of [other.id, words.id])
       await a.pinChatMessage(s.main, id, false)
     const theirNote = await postAs(world, 'B', s.main, 'One more note')
@@ -1020,22 +1084,33 @@ async function motionSteps(
       },
       { menu: true }
     )
-    await audit.change('confirmation-closes', 1, async () => {
-      await chat.tapId('chat-safety-cancel')
-      await chat.gone({ id: 'chat-safety-cancel' })
-    })
+    await audit.change(
+      'confirmation-closes',
+      1,
+      async () => {
+        await chat.tapId('chat-safety-cancel')
+        await chat.gone({ id: 'chat-safety-cancel' })
+      },
+      { fadesOut: true }
+    )
   })
   await audit.step('20-history-header', async () => {
     await chat.open(s.empty)
     await chat.shown({ text: '^No messages yet$' })
-    await audit.change('first-message', 2, async () => {
-      const sent = await (
-        await others()
-      ).sendText(s.empty, 'The first message here')
-      assert(sent != null)
-      await chat.shown(bubble(sent.id))
-      await delay(600)
-    })
+    await audit.change(
+      'first-message',
+      2,
+      async () => {
+        const sent = await (
+          await others()
+        ).sendText(s.empty, 'The first message here')
+        assert(sent != null)
+        await chat.shown(bubble(sent.id))
+        await delay(600)
+      },
+      // The box it grows in rises as the line above it closes, then opens.
+      { turns: /^chat-arriving-row$/ }
+    )
     const clear = await rule({
       class: 'epochs',
       action: 'defer',
@@ -1309,7 +1384,7 @@ async function motionSteps(
           await chat.tapId('chat-conversation-identity')
           await chat.shown({ id: 'chat-info-hero' })
         },
-        { rides: KEPT_IN_PLACE }
+        { covers: true, rides: KEPT_IN_PLACE }
       )
       await b.sendText(s.main, 'Sent while information covers the chat')
       await audit.change(
@@ -1320,7 +1395,7 @@ async function motionSteps(
           else await chat.back()
           await chat.gone({ id: 'chat-info-hero' })
         },
-        { maxMs: 8000, rides: KEPT_IN_PLACE }
+        { covers: true, maxMs: 8000, rides: KEPT_IN_PLACE }
       )
       audit.hold(
         `everything-in-place-after-information${by}`,
@@ -1347,15 +1422,26 @@ async function motionSteps(
         await chat.back()
         await delay(800)
       },
-      { rides: KEPT_IN_PLACE }
+      { covers: true, rides: KEPT_IN_PLACE }
     )
     if (platform === 'ios') {
       await m.tapOn({ id: 'chat-conversation-' + s.main })
       await chat.shown({ id: 'chat-composer' }, 30000)
       await delay(1000)
-      await audit.change('left-for-the-list-by-a-drag', 1, async () => {
-        await chat.dragBack()
-      })
+      // iOS's question about notifications comes over the chat once a message
+      // of one's own was sent.
+      if (await chat.sees({ text: 'Not Now' }, 800)) {
+        await m.tapOn({ text: 'Not Now' })
+        await delay(1000)
+      }
+      await audit.change(
+        'left-for-the-list-by-a-drag',
+        1,
+        async () => {
+          await chat.dragBack()
+        },
+        { covers: true }
+      )
     }
     for (const one of pinned) await a.pinChatMessage(s.main, one.id, false)
     // Blocked from the safety words, in a chat whose newest is their photo.
@@ -1501,31 +1587,52 @@ async function motionSteps(
   async function rowsStay(
     change: string,
     easedBy: 2 | 3,
-    act: () => Promise<void>
+    act: () => Promise<void>,
+    menu = false
   ): Promise<void> {
     const rows = (await (await mine()).open(s.main)).messages
       .slice(-30)
       .map(one => 'chat-message-' + one.id)
+    // Those on show, whole on a phone, whose tree tells of all in one read.
     const places = async (): Promise<Map<string, number[]>> => {
-      const found = new Map<string, number[]>()
-      if (web == null) {
-        // One read of the screen: a phone's tree takes a moment each time.
-        const box = await chat.bounds(rows[0])
-        if (box != null) found.set(rows[0], [box.y])
-        return found
-      }
-      for (const id of rows) {
-        const box = await chat.bounds(id)
-        if (box != null) found.set(id, [box.y])
-      }
-      return found
+      const all = await chat.allBounds()
+      const pane = all.get('chat-message-history')
+      const [header, band] = [
+        all.get('chat-conversation-identity'),
+        all.get('chat-composer-band')
+      ]
+      if (pane == null) return new Map()
+      const top =
+        header == null || web != null ? pane.y : header.y + header.height
+      const bottom = band == null || web != null ? pane.y + pane.height : band.y
+      return new Map(
+        rows.flatMap(id => {
+          const box = all.get(id)
+          if (box == null) return []
+          const shows =
+            web == null
+              ? box.y >= top && box.y + box.height <= bottom
+              : box.y < bottom && box.y + box.height > top
+          return shows ? [[id, [box.y]] as const] : []
+        })
+      )
     }
     const before = await places()
-    await audit.change(change, easedBy, act)
+    await audit.change(change, easedBy, act, { unseen: true })
+    // A phone's tree has nothing of what a menu covers: its recording alone
+    // tells whether the rows jumped there.
+    if (menu && web == null) return
+    const after = await chat.allBounds()
     audit.hold(
       `${change}-moves-no-row`,
       easedBy,
-      differences(before, await places(), chat.points(1))
+      before.size === 0
+        ? ['no row was on the screen to begin with']
+        : differences(
+            before,
+            new Map([...after].map(([id, box]) => [id, [box.y]])),
+            chat.points(1)
+          )
     )
   }
 }

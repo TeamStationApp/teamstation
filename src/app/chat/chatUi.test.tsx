@@ -1647,17 +1647,24 @@ describe('a swipe to reply', function () {
       onFinalize: () => void
     }
     const shift = (): string => node.parentElement!.style.transform
+    const until = async (place: string): Promise<void> => {
+      for (let tick = 0; tick < 50 && !shift().includes(place); tick++)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+      expect(shift()).contains(place)
+    }
     await act(async () => {
       config.onUpdate({ translationX: 40 })
     })
     expect(started).equals(1)
-    expect(shift()).contains('translateX(40px)')
+    await until('translateX(40px)')
     await act(async () => {
       config.onDeactivate({ translationX: 500, canceled: false })
       config.onFinalize()
     })
     expect(replies).equals(1)
-    expect(shift()).contains('translateX(0px)')
+    await until('translateX(0px)')
   })
 
   it('follows the finger, replies past the threshold, and springs back', function () {
@@ -1667,7 +1674,8 @@ describe('a swipe to reply', function () {
       dx => moved.push(dx),
       () => {
         replies += 1
-      }
+      },
+      () => moved.push(0)
     )
     pan.onUpdate({ translationX: -30 })
     pan.onUpdate({ translationX: 40 })
