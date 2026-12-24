@@ -11,6 +11,12 @@
 // runs; each further `ctx.browser()` leases one more. Every lease is renewed
 // at two thirds of its window and released, by its lease, when the session
 // closes or the run ends, which frees the browser for the row's next lease.
+//
+// The mesh runs more than one Chromium build, and a golden's class carries
+// Chrome's major (goldens.ts browserClassOf), so a golden row leases only
+// browsers of GOLDEN_CHROMIUM_BUILD: its need carries the build (goldenNeed),
+// and a row whose build no free browser runs waits for one, as for a held
+// browser, never taking another build.
 import {
   isExcluded,
   isFree,
@@ -19,6 +25,13 @@ import {
   nodeOf
 } from './mesh.mjs'
 import { Blocked } from './secrets.mjs'
+
+/**
+ * The one Chromium build (Chrome's major, as the mesh lists it in a
+ * browser's `model`) every golden row's mesh browser runs: the build its
+ * `-mesh` pins were taken on. The one place the repo names it.
+ */
+export const GOLDEN_CHROMIUM_BUILD = '158'
 
 /** The Blocked reason's prefix for a browser row the mesh cannot serve. */
 export const BROWSER_GAP = 'runner:needs-mason-browser'
@@ -49,6 +62,25 @@ export function featuresFor(need) {
 export const featureText = features =>
   features.length === 0 ? 'generic' : features.join('+')
 
+/**
+ * A golden row's browser need: the need (generic when none), held to
+ * GOLDEN_CHROMIUM_BUILD.
+ */
+export const goldenNeed = need => ({
+  role: 'browser',
+  needs: [],
+  ...need,
+  build: GOLDEN_CHROMIUM_BUILD
+})
+
+/** What a need asks for, as a Blocked reason or a log line names it: its features, and its build when it has one. */
+const needText = (features, build) =>
+  `${featureText(features)}${build == null ? '' : `@chromium-${build}`}`
+
+/** A browser's Chromium build: Chrome's major in the `model` the mesh lists (`Chrome/158.0.…`), as browserClassOf reads it. */
+export const buildOf = device =>
+  /\/(\d+)\./.exec(String(device?.model ?? ''))?.[1]
+
 /** Whether the device is one of the mesh's browsers. */
 export const isBrowser = device =>
   device?.platform === 'web' && device?.kind === 'browser'
@@ -64,23 +96,30 @@ const featuresOf = device =>
  * browser was free. A need for a decoder takes a GPU browser: Mason's
  * decoding browsers all carry `gpu`, so those rows' class is always `-gpu`.
  */
-const serves = (device, features) =>
+const serves = (device, features, build) =>
   features.every(feature => featuresOf(device).includes(feature)) &&
-  (features.length > 0 || !featuresOf(device).includes('gpu'))
+  (features.length > 0 || !featuresOf(device).includes('gpu')) &&
+  (build == null || buildOf(device) === build)
 
 /**
  * The free browsers that serve `features` (serves), best first: the
- * fewest features beyond those asked, then the node with fewer active
- * leases, then the id. `taken` are ids this run already holds; `excluded`
- * (mesh.mjs excludedSet) are never candidates.
+ * fewest features beyond those asked, then, for a row with no `build` (not a
+ * golden row), browsers of another build than GOLDEN_CHROMIUM_BUILD, so plain
+ * rows leave the pinned build to golden rows and take it only when nothing
+ * else is free, then the node with fewer active leases, then the id. `taken`
+ * are ids this run already holds; `excluded` (mesh.mjs excludedSet) are
+ * never candidates; with a `build` (a golden row's), only browsers of that
+ * Chromium build are.
  */
 export function browserCandidates(
   devices,
   features,
-  { taken = new Set(), excluded } = {}
+  { taken = new Set(), excluded, build } = {}
 ) {
   const counts = leasesByHub(devices)
   const extra = device => featuresOf(device).length - features.length
+  const pinned = device =>
+    build == null && buildOf(device) === GOLDEN_CHROMIUM_BUILD ? 1 : 0
   return devices
     .filter(
       device =>
@@ -88,30 +127,39 @@ export function browserCandidates(
         isFree(device) &&
         !taken.has(device.id) &&
         !isExcluded(device, excluded) &&
-        serves(device, features)
+        serves(device, features, build)
     )
     .sort(
       (a, b) =>
         extra(a) - extra(b) ||
+        pinned(a) - pinned(b) ||
         (counts.get(nodeOf(a)) ?? 0) - (counts.get(nodeOf(b)) ?? 0) ||
         String(a.id).localeCompare(String(b.id))
     )
 }
 
-/** Why no browser of the mesh's listing can serve these features: the Blocked reason, naming every browser listed. */
-const noBrowser = (listed, features, excluded) => {
+/**
+ * Why no browser of the mesh's listing can serve these features: the
+ * Blocked reason, naming every browser listed, with its build when the need
+ * holds one (a golden row's).
+ */
+const noBrowser = (listed, features, excluded, build) => {
   const browsers = listed.filter(isBrowser)
-  return `${BROWSER_GAP}:${featureText(features)}: no free Mason browser carries ${featureText(features)} (the mesh lists ${browsers.length === 0 ? 'no browser' : browsers.map(device => `${device.id}${featuresOf(device).length === 0 ? '' : ` [${featuresOf(device).join(', ')}]`}${isFree(device) ? '' : ' (held)'}`).join(', ')}${excluded == null || excluded.size === 0 ? '' : `; excluded: ${[...excluded].join(', ')}`})`
+  const what =
+    build == null
+      ? featureText(features)
+      : `${featureText(features)} on Chromium ${build} (a golden row runs only on GOLDEN_CHROMIUM_BUILD)`
+  return `${BROWSER_GAP}:${needText(features, build)}: no free Mason browser carries ${what} (the mesh lists ${browsers.length === 0 ? 'no browser' : browsers.map(device => `${device.id}${build == null ? '' : ` chromium-${buildOf(device) ?? 'unknown'}`}${featuresOf(device).length === 0 ? '' : ` [${featuresOf(device).join(', ')}]`}${isFree(device) ? '' : ' (held)'}`).join(', ')}${excluded == null || excluded.size === 0 ? '' : `; excluded: ${[...excluded].join(', ')}`})`
 }
 
-/** The mesh's browsers that serve the features and are not excluded or already this run's, held or free. */
-const carriers = (listed, features, { taken, excluded } = {}) =>
+/** The mesh's browsers that serve the features (and build) and are not excluded or already this run's, held or free. */
+const carriers = (listed, features, { taken, excluded, build } = {}) =>
   listed.filter(
     device =>
       isBrowser(device) &&
       !(taken?.has(device.id) ?? false) &&
       !isExcluded(device, excluded) &&
-      serves(device, features)
+      serves(device, features, build)
   )
 
 /**
@@ -122,9 +170,10 @@ const carriers = (listed, features, { taken, excluded } = {}) =>
  */
 export function browserGap(listed, need, { taken, excluded } = {}) {
   const features = featuresFor(need)
-  return carriers(listed, features, { taken, excluded }).length > 0
+  const build = need?.build
+  return carriers(listed, features, { taken, excluded, build }).length > 0
     ? undefined
-    : noBrowser(listed, features, excluded)
+    : noBrowser(listed, features, excluded, build)
 }
 
 /**
@@ -137,7 +186,9 @@ export function browserGap(listed, need, { taken, excluded } = {}) {
  * features), and otherwise takes the usual ranking; later leases ignore it.
  * `claimedElsewhere()` names the browsers a sweep claimed for its other
  * rows: no lease takes one of them (it waits instead, naming them), read
- * afresh on each try, so a browser is free once its claim drops.
+ * afresh on each try, so a browser is free once its claim drops. A need
+ * with a `build` (goldenNeed) leases only browsers of that build, and waits
+ * for one as for a held browser, never taking another build.
  */
 export function browserPool(
   maestro,
@@ -158,6 +209,8 @@ export function browserPool(
   } = {}
 ) {
   const features = featuresFor(need)
+  const build = need?.build
+  const asked = needText(features, build)
   const held = []
   let first
   let closed = false
@@ -174,12 +227,16 @@ export function browserPool(
     for (;;) {
       if (closed)
         throw new Blocked(
-          `${BROWSER_GAP}:${featureText(features)}: the run let its browsers go before this one was leased`
+          `${BROWSER_GAP}:${asked}: the run let its browsers go before this one was leased`
         )
       const listed = await maestro.devices()
       // Every lease leaves the browsers the sweep's other rows claimed to them, read afresh each time.
       const others = new Set([...claimedElsewhere()].map(String))
-      const free = browserCandidates(listed, features, { taken, excluded })
+      const free = browserCandidates(listed, features, {
+        taken,
+        excluded,
+        build
+      })
       const ranked = free.filter(device => !others.has(String(device.id)))
       // Free browsers that serve this row, passed over only for another row's claim: named while waiting and when blocked.
       const claimedText =
@@ -211,15 +268,15 @@ export function browserPool(
       })
       if (leased != null) break
       if (
-        carriers(listed, features, { taken, excluded }).length === 0 ||
+        carriers(listed, features, { taken, excluded, build }).length === 0 ||
         clock() >= until
       )
         throw new Blocked(
-          `${noBrowser(listed, features, excluded)}${claimedText}`
+          `${noBrowser(listed, features, excluded, build)}${build != null && clock() >= until && waitMinutes > 0 ? `; waited ${waitMinutes} min for one, and took no other build` : ''}${claimedText}`
         )
       if (!said)
         say(
-          `no free Mason browser carries ${featureText(features)} yet${claimedText}; waiting up to ${waitMinutes} min`
+          `no free Mason browser carries ${asked} yet${claimedText}; waiting up to ${waitMinutes} min`
         )
       said = true
       await sleep(pollMs)
@@ -229,7 +286,7 @@ export function browserPool(
     if (closed) {
       await leased.release()
       throw new Blocked(
-        `${BROWSER_GAP}:${featureText(features)}: the run let its browsers go while ${id} was being leased`
+        `${BROWSER_GAP}:${asked}: the run let its browsers go while ${id} was being leased`
       )
     }
     taken.add(id)
@@ -259,7 +316,7 @@ export function browserPool(
       }
     }
     held.push(browser)
-    say(`browser: ${featureText(features)} ${id} leased`)
+    say(`browser: ${asked} ${id} leased`)
     return browser
   }
   return {

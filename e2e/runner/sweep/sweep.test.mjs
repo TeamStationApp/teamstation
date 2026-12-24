@@ -33,6 +33,7 @@ import { fakeRemoteFor, startFakeMason } from '../mason/fakeMason.mjs'
 import { fakeRemote } from '../mason/fakeRemote.mjs'
 import { masonMachines } from '../mason/machines.mjs'
 import { execFile, remote } from '../mason/remote.mjs'
+import { GOLDEN_CHROMIUM_BUILD } from '../meshBrowsers.mjs'
 import { Blocked } from '../secrets.mjs'
 import { labelFromBranch } from '../stacks/names.mjs'
 import {
@@ -46,6 +47,7 @@ import {
   PRINCIPAL
 } from '../test/fakes.mjs'
 import {
+  browserNeedOf,
   dealLongestFirst,
   expectedSeconds,
   itemsOf,
@@ -1216,6 +1218,62 @@ describe('the sweep scheduler', () => {
         seconds: 0
       }
     )
+  })
+
+  it('G6 golden build: a golden item claims only a browser of the pinned Chromium build, and waits for one while another build is free; a plain item takes either', async () => {
+    const other = `Chrome/${Number(GOLDEN_CHROMIUM_BUILD) + 1}.0.8200.0`
+    const pinned = meshBrowser('browser-generic-2', {
+      model: `Chrome/${GOLDEN_CHROMIUM_BUILD}.0.8127.0`,
+      lease: { id: 'another-lane' }
+    })
+    const devices = [meshBrowser('browser-generic-1', { model: other }), pinned]
+    const items = itemsOf(
+      [
+        scenario('a/x/golden#s', { minutes: 5 }),
+        scenario('a/x/plain#s', { minutes: 3 })
+      ],
+      { golden: id => id === 'a/x/golden#s' }
+    )
+    assert.deepEqual(
+      items.map(item => [keyOf(item), item.golden === true]),
+      [
+        ['a/x/golden#s@web-chromium', true],
+        ['a/x/plain#s@web-chromium', false]
+      ]
+    )
+    assert.equal(browserNeedOf(items[0]).build, GOLDEN_CHROMIUM_BUILD)
+    assert.equal(browserNeedOf(items[1]).build, undefined)
+    const sweep = pass(items, { devices, browserSlots: 2 })
+    await sweep.tick()
+    // The pinned build is held: the golden row waits, and the plain row starts on the other build.
+    assert.deepEqual(
+      sweep.started.map(row => row.key),
+      ['a/x/plain#s@web-chromium']
+    )
+    assert.equal(
+      sweep.handed.get('a/x/plain#s@web-chromium').browser,
+      'browser-generic-1@node-m'
+    )
+    Object.assign(devices[0], {
+      lease: { id: 'lease-plain' },
+      available: false
+    })
+    sweep.handed
+      .get('a/x/plain#s@web-chromium')
+      .onBrowser('browser-generic-1@node-m')
+    // The pinned build frees: the golden row starts on it.
+    delete pinned.lease
+    pinned.available = true
+    sweep.poll()
+    await sweep.tick()
+    assert.equal(sweep.started.at(-1).key, 'a/x/golden#s@web-chromium')
+    assert.equal(
+      sweep.handed.get('a/x/golden#s@web-chromium').browser,
+      'browser-generic-2@node-m'
+    )
+    await sweep.done('a/x/plain#s@web-chromium')
+    await sweep.done('a/x/golden#s@web-chromium')
+    assert.equal((await sweep.run).length, 2)
   })
 
   it('U6 claim: keeps a claim on a browser listed not ready, attached or busy without a lease, and drops it once the browser is listed leased', async () => {

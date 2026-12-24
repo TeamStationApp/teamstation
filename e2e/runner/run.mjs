@@ -146,6 +146,8 @@ import { createFallback } from './fallback.mjs'
 import {
   acceptGoldens,
   checkAccept,
+  goldenRows,
+  noMeshPinNote,
   prefetch,
   readSuite,
   scenarioPrefix,
@@ -180,7 +182,7 @@ import {
   webcamCropOf,
   webcamGap
 } from './mesh.mjs'
-import { browserGap, browserPool } from './meshBrowsers.mjs'
+import { browserGap, browserPool, goldenNeed } from './meshBrowsers.mjs'
 import { requirePushed } from './pushed.mjs'
 import {
   Blocked,
@@ -1196,6 +1198,19 @@ async function runScoped(options, deps, containment) {
       dir: goldensDir,
       say
     })
+    // A golden row's mesh browser runs the pinned Chromium build only: its need carries the build (meshBrowsers.mjs goldenNeed).
+    const goldenRow =
+      wantsBrowser &&
+      goldenRows(checkout, { accept: options.acceptGoldens ?? [] })(scenarioId)
+    const browserNeed = goldenRow
+      ? goldenNeed(surfaceNeeds.browser)
+      : surfaceNeeds.browser
+    // Pins of other classes only (a Mac's, say): no mesh browser matches them, so the row says why it ends unbaselined.
+    const noMeshPin =
+      wantsBrowser && !goldenRow
+        ? noMeshPinNote(checkout, suite, scenarioId)
+        : null
+    if (noMeshPin != null) say(noMeshPin)
 
     // 5 the Mason client, before any lease, connected to the target only when the surface has a device role.
     const { Mason, root, version } = (deps.loadMasonClient ?? loadMasonClient)()
@@ -1283,7 +1298,7 @@ async function runScoped(options, deps, containment) {
     if (wantsBrowser) {
       const noBrowser = browserGap(
         listing ?? (await maestro.devices()),
-        surfaceNeeds.browser,
+        browserNeed,
         { taken: new Set(options.avoid ?? []), excluded }
       )
       if (noBrowser != null) throw new Blocked(noBrowser)
@@ -1806,29 +1821,25 @@ async function runScoped(options, deps, containment) {
     const daemonName = `e2e-run-${runId}`
     if (wantsBrowser) {
       // The mesh's browsers, leased for this row; the first now, so a row no browser can serve stops here.
-      const pool = (deps.browserPool ?? browserPool)(
-        maestro,
-        surfaceNeeds.browser,
-        {
-          ttlSec: config.leaseSeconds,
-          holder,
-          excluded,
-          taken,
-          // A browser another holder has frees up: waited for as long as a device role waits.
-          waitMinutes: config.deviceWaitMinutes,
-          // The browser a sweep claimed for this row, tried first.
-          ...(options.preferBrowser == null
-            ? {}
-            : { prefer: options.preferBrowser }),
-          // The browsers the sweep claimed for its other rows: no lease of the run takes one.
-          ...(options.claimedElsewhere == null
-            ? {}
-            : { claimedElsewhere: options.claimedElsewhere }),
-          clock,
-          sleep,
-          say
-        }
-      )
+      const pool = (deps.browserPool ?? browserPool)(maestro, browserNeed, {
+        ttlSec: config.leaseSeconds,
+        holder,
+        excluded,
+        taken,
+        // A browser another holder has frees up: waited for as long as a device role waits.
+        waitMinutes: config.deviceWaitMinutes,
+        // The browser a sweep claimed for this row, tried first.
+        ...(options.preferBrowser == null
+          ? {}
+          : { prefer: options.preferBrowser }),
+        // The browsers the sweep claimed for its other rows: no lease of the run takes one.
+        ...(options.claimedElsewhere == null
+          ? {}
+          : { claimedElsewhere: options.claimedElsewhere }),
+        clock,
+        sleep,
+        say
+      })
       // A pool closed by a stop refuses to lease, and gives back a lease it was granted while closing.
       releases.push(async () => await pool.close())
       const first = await pool.open()

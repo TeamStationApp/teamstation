@@ -7,11 +7,18 @@ import {
   browserCandidates,
   browserGap,
   browserPool,
+  buildOf,
   featuresFor,
   featureText,
+  GOLDEN_CHROMIUM_BUILD,
+  goldenNeed,
   isBrowser
 } from './meshBrowsers.mjs'
 import { fakeMaestro, meshBrowser, meshDevice } from './test/fakes.mjs'
+
+/** A Chromium build other than the pinned one, and a model of the pinned one, as the mesh lists them. */
+const OTHER = String(Number(GOLDEN_CHROMIUM_BUILD) + 1)
+const PINNED_MODEL = `Chrome/${GOLDEN_CHROMIUM_BUILD}.0.8127.0`
 
 /** Timers that never fire: a lease's renewal is not this test's. */
 const timers = {
@@ -597,5 +604,173 @@ describe('mesh browsers', () => {
     // With generic-3 still held and generic-1 free again, the third lease ranks as usual too.
     assert.equal((await pool.lease()).id, 'browser-generic-1@node-m')
     await pool.close()
+  })
+  it('G2 golden build: reads a browser build from its model, and a golden need holds the need to the pinned build', () => {
+    assert.equal(
+      buildOf(meshBrowser('b', { model: `Chrome/${OTHER}.0.8200.12` })),
+      OTHER
+    )
+    assert.equal(buildOf(meshBrowser('b', { model: '' })), undefined)
+    assert.equal(buildOf({}), undefined)
+    assert.deepEqual(goldenNeed(undefined), {
+      role: 'browser',
+      needs: [],
+      build: GOLDEN_CHROMIUM_BUILD
+    })
+    assert.deepEqual(goldenNeed({ role: 'browser', needs: ['gpu'] }), {
+      role: 'browser',
+      needs: ['gpu'],
+      build: GOLDEN_CHROMIUM_BUILD
+    })
+    // The features a golden need asks for are the need's own.
+    assert.deepEqual(
+      featuresFor(goldenNeed({ role: 'browser', needs: ['gpu'] })),
+      ['gpu']
+    )
+  })
+
+  it('G3 golden build: offers and answers no gap only for browsers of the build, and names each build when none serves', () => {
+    const other = { model: `Chrome/${OTHER}.0.8200.0` }
+    const devices = [
+      meshBrowser('browser-generic-1', other),
+      meshBrowser('browser-generic-2', { model: PINNED_MODEL }),
+      meshBrowser('browser-gpu-1', { ...other, features: ['gpu'] })
+    ]
+    // Without a build, both builds are candidates; with one, only that build.
+    assert.deepEqual(
+      browserCandidates(devices, []).map(device => device.id),
+      ['browser-generic-1@node-m', 'browser-generic-2@node-m']
+    )
+    assert.deepEqual(
+      browserCandidates(devices, [], { build: GOLDEN_CHROMIUM_BUILD }).map(
+        device => device.id
+      ),
+      ['browser-generic-2@node-m']
+    )
+    assert.deepEqual(
+      browserCandidates(devices, [], { build: '160' }).map(device => device.id),
+      []
+    )
+    assert.equal(browserGap(devices, goldenNeed(undefined)), undefined)
+    // The GPU browser runs the other build: a golden GPU row has no browser, and the reason names every build.
+    assert.equal(
+      browserGap(devices, goldenNeed({ role: 'browser', needs: ['gpu'] })),
+      `runner:needs-mason-browser:gpu@chromium-${GOLDEN_CHROMIUM_BUILD}: no free Mason browser carries gpu on Chromium ${GOLDEN_CHROMIUM_BUILD} (a golden row runs only on GOLDEN_CHROMIUM_BUILD) (the mesh lists browser-generic-1@node-m chromium-${OTHER}, browser-generic-2@node-m chromium-${GOLDEN_CHROMIUM_BUILD}, browser-gpu-1@node-m chromium-${OTHER} [gpu])`
+    )
+    // A non-golden GPU row still has one.
+    assert.equal(
+      browserGap(devices, { role: 'browser', needs: ['gpu'] }),
+      undefined
+    )
+  })
+
+  it('G8 golden build: a plain row ranks another build ahead of the pinned one and takes the pinned one only when nothing else is free; a golden row still takes the pinned build', () => {
+    const pinnedFirst = [
+      meshBrowser('browser-generic-1', { model: PINNED_MODEL }),
+      meshBrowser('browser-generic-2', { model: `Chrome/${OTHER}.0.8200.0` })
+    ]
+    // The pinned browser sorts first by id; a plain row still gets the other build.
+    assert.deepEqual(
+      browserCandidates(pinnedFirst, []).map(device => device.id),
+      ['browser-generic-2@node-m', 'browser-generic-1@node-m']
+    )
+    assert.deepEqual(
+      browserCandidates(pinnedFirst, [], { build: GOLDEN_CHROMIUM_BUILD }).map(
+        device => device.id
+      ),
+      ['browser-generic-1@node-m']
+    )
+    // With only the pinned build free, a plain row takes it.
+    assert.deepEqual(
+      browserCandidates(pinnedFirst, [], {
+        taken: new Set(['browser-generic-2@node-m'])
+      }).map(device => device.id),
+      ['browser-generic-1@node-m']
+    )
+    // Fewer extra features still ranks first: a plain GPU row's pinned plain-GPU browser beats another build's GPU browser with more features.
+    const gpu = [
+      meshBrowser('browser-gpu-1', {
+        model: `Chrome/${OTHER}.0.8200.0`,
+        features: ['gpu', 'videoDecode']
+      }),
+      meshBrowser('browser-gpu-2', { model: PINNED_MODEL, features: ['gpu'] })
+    ]
+    assert.deepEqual(
+      browserCandidates(gpu, ['gpu']).map(device => device.id),
+      ['browser-gpu-2@node-m', 'browser-gpu-1@node-m']
+    )
+  })
+
+  it('G4 golden build: waits for a held browser of the build while another build is free, and leases the build once it frees', async () => {
+    const pinned = meshBrowser('browser-generic-2', {
+      model: PINNED_MODEL,
+      lease: { holder: 'another-lane' }
+    })
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1', { model: `Chrome/${OTHER}.0.8200.0` }),
+        pinned
+      ]
+    })
+    let now = 0
+    const slept = []
+    const said = []
+    const pool = browserPool(maestro, goldenNeed(undefined), {
+      ttlSec: 600,
+      holder: 'e2e-run r1',
+      timers,
+      waitMinutes: 20,
+      clock: () => now,
+      sleep: async ms => {
+        slept.push(ms)
+        now += ms
+        delete pinned.lease
+        pinned.available = true
+      },
+      say: line => said.push(line)
+    })
+    const leased = await pool.open()
+    assert.equal(leased.id, 'browser-generic-2@node-m')
+    assert.equal(leased.version, PINNED_MODEL)
+    assert.deepEqual(slept, [15_000])
+    assert.ok(
+      said.includes(
+        `no free Mason browser carries generic@chromium-${GOLDEN_CHROMIUM_BUILD} yet; waiting up to 20 min`
+      ),
+      said.join('\n')
+    )
+    // The free browser of the other build was never asked for.
+    assert.deepEqual(
+      maestro.calls.filter(call => call[0] === 'lease'),
+      [['lease', 'browser-generic-2@node-m', 600]]
+    )
+    await pool.close()
+  })
+
+  it('G5 golden build: stops waiting at the deadline, Blocked naming the build and the wait, never leasing the other build', async () => {
+    const maestro = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1', { model: `Chrome/${OTHER}.0.8200.0` }),
+        meshBrowser('browser-generic-2', {
+          model: PINNED_MODEL,
+          lease: { holder: 'another-lane' }
+        })
+      ]
+    })
+    let now = 0
+    const pool = browserPool(maestro, goldenNeed(undefined), {
+      ttlSec: 600,
+      timers,
+      waitMinutes: 1,
+      clock: () => now,
+      sleep: async ms => {
+        now += ms
+      }
+    })
+    await assert.rejects(pool.open(), {
+      name: 'Blocked',
+      message: `runner:needs-mason-browser:generic@chromium-${GOLDEN_CHROMIUM_BUILD}: no free Mason browser carries generic on Chromium ${GOLDEN_CHROMIUM_BUILD} (a golden row runs only on GOLDEN_CHROMIUM_BUILD) (the mesh lists browser-generic-1@node-m chromium-${OTHER}, browser-generic-2@node-m chromium-${GOLDEN_CHROMIUM_BUILD} (held)); waited 1 min for one, and took no other build`
+    })
+    assert.ok(!maestro.calls.some(call => call[0] === 'lease'))
   })
 })
