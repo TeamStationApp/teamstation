@@ -5,7 +5,7 @@ import React, {
   useImperativeHandle,
   useRef
 } from 'react'
-import { ScrollView, type ScrollViewProps, StyleSheet } from 'react-native'
+import { ScrollView, type ScrollViewProps } from 'react-native'
 
 import type {
   ChatHistoryHandle,
@@ -58,10 +58,35 @@ function scrollNodeTo(
   node?.scrollTo({ x: 0, y: options.y, animated: options.animated })
 }
 
+const HOLDS_ALL = { size: true, data: true }
+const HOLDS_SIZES = { size: true, data: false }
+
+/** Whether a new list only adds rows after those of the one before it. */
+function onlyAppends<T>(
+  before: readonly T[],
+  next: readonly T[],
+  keyOf: (item: T) => string
+): boolean {
+  const last = before.length - 1
+  return (
+    last >= 0 &&
+    next.length > last &&
+    keyOf(before[0]) === keyOf(next[0]) &&
+    keyOf(before[last]) === keyOf(next[last])
+  )
+}
+
 export function ChatHistoryList<T>(
   props: ChatHistoryListProps<T>
 ): React.ReactElement {
   const list = useRef<LegendListRef>(null)
+  const rows = useRef({ data: props.data, moved: true })
+  if (rows.current.data !== props.data)
+    rows.current = {
+      data: props.data,
+      moved: !onlyAppends(rows.current.data, props.data, props.keyOf)
+    }
+  const rowsMoved = rows.current.moved
   const pinned = useRef({ keys: '', version: 0 })
   const pinnedVersion = (keys: string[] | undefined): number => {
     const joined = (keys ?? []).join('\n')
@@ -69,9 +94,23 @@ export function ChatHistoryList<T>(
       pinned.current = { keys: joined, version: pinned.current.version + 1 }
     return pinned.current.version
   }
-  const gap = useRef(0)
-  const gapValue = Number(StyleSheet.flatten(props.contentContainerStyle)?.gap)
-  gap.current = Number.isFinite(gapValue) ? gapValue : 0
+  /**
+   * How much longer than its rows their box is drawn: as the padding above
+   * them shrinks, Legend List adds what it was to the box for 16 ms. The end
+   * is not in there, where nothing shows under the newest message.
+   */
+  const pastTheRows = (): number => {
+    const state = list.current?.getState()
+    const last = data.current.length - 1
+    if (state == null || last < 0) return 0
+    // Read from the page: what the list says of it is drawn a moment later.
+    const row = state.elementAtIndex(last) as unknown as HTMLElement | null
+    const box = parseFloat(row?.parentElement?.style.height ?? '')
+    const end = state.positionAtIndex(last) + state.sizeAtIndex(last)
+    return Number.isFinite(box) && Number.isFinite(end) ? box - end : 0
+  }
+  const data = useRef(props.data)
+  data.current = props.data
   const scroll = (): ScrollNode | undefined =>
     (list.current?.getNativeScrollRef() as ScrollNode | null) ?? undefined
   useImperativeHandle(
@@ -85,17 +124,20 @@ export function ChatHistoryList<T>(
         scrollNodeTo(scroll(), options)
       },
       scrollToEnd: options => {
-        scroll()?.scrollToEnd(options)
+        const node = scroll()
+        if (node == null) return
+        const extra = pastTheRows()
+        if (extra < 1) node.scrollToEnd(options)
+        else
+          scrollNodeTo(node, {
+            y: node.scrollHeight - node.clientHeight - extra,
+            animated: options?.animated
+          })
       },
       reportRowHeight: (key, height) => {
         // React Native Web observes the row as the list does; whichever
-        // reports first places the rows below it. A row's container also
-        // carries the gap below it.
-        if (height > 0)
-          list.current?.setItemSize(key, {
-            width: 0,
-            height: height + gap.current
-          })
+        // reports first places the rows below it.
+        list.current?.setItemSize(key, { width: 0, height })
       },
       getNativeScrollRef: () => scroll() as never,
       getInnerViewRef: () => scroll()?.getInnerViewNode?.() as never,
@@ -106,13 +148,54 @@ export function ChatHistoryList<T>(
   )
   const positions = useRef(props.onPositions)
   positions.current = props.onPositions
-  useEffect(
-    () =>
-      list.current?.getState().listen('lastPositionUpdate', () => {
+  const placed = useRef(props.onPlaced)
+  placed.current = props.onPlaced
+  useEffect(() => {
+    const state = list.current?.getState()
+    if (state == null) return
+    // The list draws the places in a microtask of its own.
+    const drawn = (): void => {
+      queueMicrotask(() => {
+        queueMicrotask(() => placed.current?.())
+      })
+    }
+    const unlisten = [
+      state.listen('lastPositionUpdate', () => {
         positions.current?.()
+        drawn()
       }),
+      // It moves the offset by a change of its header's height, no row placed.
+      state.listen('headerSize', drawn)
+    ]
+    return () => {
+      for (const stop of unlisten) stop()
+    }
+  }, [])
+  const extent = useRef(props.onExtent)
+  extent.current = props.onExtent
+  // What the rows on show, and those below them, have grown by since the list
+  // last said its extent. For one that grows above the reader (an older row
+  // measured for the first time) the list moves the offset itself.
+  const grown = useRef(0)
+  const onItemSizeChanged = useCallback(
+    (change: { index: number; previous: number; size: number }) => {
+      if (change.index >= (list.current?.getState().start ?? 0))
+        grown.current += change.size - change.previous
+    },
     []
   )
+
+  useEffect(() => {
+    return list.current?.getState().listen('totalSize', () => {
+      const by = grown.current
+      grown.current = 0
+      // The list draws its new extent in a microtask of its own.
+      if (by > 0)
+        queueMicrotask(() => {
+          queueMicrotask(() => extent.current?.(by))
+        })
+    })
+  }, [])
   const {
     listRef: _listRef,
     renderItem,
@@ -124,6 +207,8 @@ export function ChatHistoryList<T>(
     header,
     footer,
     onPositions: _onPositions,
+    onExtent: _onExtent,
+    onPlaced: _onPlaced,
     keyboard: _keyboard,
     onLayout,
     onContentSizeChange,
@@ -206,8 +291,11 @@ export function ChatHistoryList<T>(
       ListFooterComponent={footer}
       // A browser shows a new page's rows at the old offset until the reader
       // is corrected; the list holds its first visible row in the same commit.
-      maintainVisibleContentPosition={{ size: true, data: true }}
+      // Only then: after a change it holds so, it places the rows below one
+      // that resizes a frame late for a while.
+      maintainVisibleContentPosition={rowsMoved ? HOLDS_ALL : HOLDS_SIZES}
       recycleItems={false}
+      onItemSizeChanged={onItemSizeChanged}
       // Supported on the web, though its web typing omits it.
       {...scrollComponent}
     />
