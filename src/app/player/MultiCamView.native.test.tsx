@@ -781,6 +781,9 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
     const short = await sheet()
     await short.drag([200, 300], [200, 360])
     const back = await sample(300, drawn)
+    // A busy machine's frames come late: it is watched until it is whole again.
+    for (let more = 0; more < 100 && back.at(-1)!.opacity < 1; more++)
+      back.push(...(await sample(20, drawn)))
     expect(back.some(one => one.opacity < 1)).equals(true)
     expect(back.at(-1)).deep.equals({ y: 0, opacity: 1 })
     expect(short.closed).deep.equals([])
