@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { exists, expression, waitForExpression } from '../../../core/webReads'
 import { plainPicture, tileBeside } from '../../../rigs/platform/displayNames'
 import {
   apiAs,
@@ -17,6 +18,7 @@ import {
   dragAbove,
   type DropAt,
   dropOn,
+  focus,
   hasNamed,
   into,
   kindPill,
@@ -56,12 +58,12 @@ import {
  * - `league-teams`: Lakeside LL's Teams tab lists its nineteen teams, the
  *   most recent first, a placeholder in no division among them: five, then
  *   fifteen, then all as More is pressed, which keeps its focus and the
- *   page's place. On a phone, in a wide window and with Reduce Motion.
+ *   page's place. On a phone and in a wide window.
  * - `add-and-remove-season`: Majors joins Spring 2027 from its settings and
  *   leaves it keeping the season's dates; 10U is refused, naming Owls; a
  *   rename's "Name saved" overlays the page, and the name's Clear, pressed
  *   from the keyboard, leaves focus in the field; the picture sheet and the Add a
- *   team sheet rise and leave down. Once more with Reduce Motion.
+ *   team sheet rise and leave down.
  * - `orgs-tabs`: the Division and Team pills and Orgs tabs, and for a
  *   division's staff the People pill and the Orgs row arriving when a held
  *   group read answers.
@@ -71,22 +73,25 @@ import {
  *   with No season, and skips the photo step; from Home it keeps it.
  * - `long-season-list`: with twenty-five seasons, Add to season, Choose a
  *   season and Copy divisions from each open a scene of their own, its title
- *   and Cancel staying while every season scrolls into reach, on a phone, in
- *   a wide window and with Reduce Motion.
+ *   and Cancel staying while every season scrolls into reach, on a phone and
+ *   in a wide window.
+ * - `season-add-existing`: the Season screen's Add Division pill, Add
+ *   existing division's "In Riverside LL" section and its search, Sort, and
+ *   Lakeside LL's See more.
  * - `rows-scroll-by-touch`: on a phone's screen, a finger that starts on a
  *   division row scrolls the Season screen and Umpire requirements, for an
  *   administrator and for a visitor, and in Sort it does not.
  * - `sort-drops-land`: in Sort on the Season screen and Umpire requirements,
- *   with a mouse and with a finger, a division dropped on a row's upper half
- *   lands before it, on its lower half after it, and below the last row at
- *   the end, wherever the row is drawn once the lifted one has closed.
- * - `season-add-existing`: the Season screen's Add Division pill, Add
- *   existing division's "In Riverside LL" section and its search, Sort, and
- *   Lakeside LL's See more.
+ *   with a mouse, a division dropped on a row's upper half lands before it,
+ *   on its lower half after it, and below the last row at the end, wherever
+ *   the row is drawn once the lifted one has closed.
+ * - `sort-drops-land-touch`: the same drops with a finger.
  *
- * Every state change is wrapped in `checkMotion`; each report and its strip
- * go to the run directory's `motion`, and the plan's proof frames beside
- * them.
+ * Each but the last three has a sibling ending `-motion`, which takes the same
+ * steps with every state change in `checkMotion`, each report and its strip in
+ * the run directory's `motion`; those of `league-teams`,
+ * `add-and-remove-season` and `long-season-list` go once more with Reduce
+ * Motion. The plan's proof frames go to the run directory.
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
@@ -151,7 +156,8 @@ async function divisionsTab(
       const before = (await labelsOnTop(s.web, l => l.startsWith('Open ')))
         .length
       await pressNamed(s.web, 'See more')
-      await s.web.page.waitForFunction(
+      await waitForExpression(
+        s.web,
         `Array.from(document.querySelectorAll('[aria-label^="Open "]')).filter(n => n.getClientRects().length > 0).length > ${before}`,
         { timeout: 15000 }
       )
@@ -159,10 +165,13 @@ async function divisionsTab(
 }
 
 /** E1. */
-async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function leagueListsSeasonless(
+  ctx: HarnessContext,
+  checked: boolean
+): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
-  const admin = await session(ctx, 'leagueAdmin', WIDE)
+  const admin = await session(w, 'leagueAdmin', WIDE)
   await open(admin, leaguePath(ids.riverside), n('Riverside LL'))
   await kindPill(admin.web, 'League')
   await tabsRead(admin.web, [
@@ -186,7 +195,9 @@ async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
     ).deep.equals(order)
   })
   // Each seasonless division with its team count.
-  const counts = (await admin.web.page.evaluate(`(() => {
+  const counts = await expression<Record<string, string>>(
+    admin.web,
+    `(() => {
     const out = {}
     for (const node of Array.from(document.querySelectorAll('[aria-label^="Open "]'))) {
       if (node.getClientRects().length === 0) continue
@@ -194,7 +205,8 @@ async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
       out[node.getAttribute('aria-label')] = String(row.innerText)
     }
     return out
-  })()`)) as Record<string, string>
+  })()`
+  )
   expect(counts[`Open ${n('10U')}`], '10U').includes('1 team')
   expect(counts[`Open ${n('Majors')}`], 'Majors').includes('0 teams')
   expect(counts[`Open ${n('Minors')}`], 'Minors').includes('1 team')
@@ -217,7 +229,7 @@ async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
   motionClean(admin)
 
   // The People tab: Admins and Staff alone, on a phone.
-  const phone = await session(ctx, 'leagueAdmin', PHONE)
+  const phone = await session(w, 'leagueAdmin', PHONE)
   await open(phone, leaguePath(ids.riverside), n('Riverside LL'))
   await pressNamed(phone.web, 'People')
   await shows(phone.web, 'Admins')
@@ -234,7 +246,7 @@ async function leagueListsSeasonless(ctx: HarnessContext): Promise<void> {
   await shot(phone, 'league-people-after.png')
 
   // Minors' own admin sees the league's divisions but no Auto-Scheduler.
-  const division = await session(ctx, 'divisionAdmin', WIDE)
+  const division = await session(w, 'divisionAdmin', WIDE)
   await divisionsTab(division, w, ids.riverside, n('Riverside LL'))
   await labelled(division.web, `Open ${n('Minors')}`)
   await ctx.checkpoint('league-divisions-not-admin', {
@@ -256,8 +268,11 @@ const LAKESIDE_TEAM_NAMES = [
 ]
 
 /** The League page's Teams tab: the order, and five, fifteen, then all. */
-async function leagueTeams(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function leagueTeams(
+  ctx: HarnessContext,
+  checked: boolean
+): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
   const all = LAKESIDE_TEAM_NAMES.map(name => `Open ${n(name)}`)
   for (const [size, reduced, frame] of [
@@ -265,7 +280,8 @@ async function leagueTeams(ctx: HarnessContext): Promise<void> {
     [WIDE, false, 'league-teams-wide'],
     [PHONE, true, 'league-teams-reduced']
   ] as const) {
-    const s = await session(ctx, 'lakesideAdmin', size, reduced)
+    if (reduced && !checked) continue
+    const s = await session(w, 'lakesideAdmin', size, { reduced })
     const { web } = s
     const listed = async (count: number): Promise<void> => {
       await eventually(async () => {
@@ -326,7 +342,8 @@ async function leagueTeams(ctx: HarnessContext): Promise<void> {
     }
     await more(15)
     expect(
-      await web.page.evaluate(
+      await expression(
+        web,
         `document.activeElement.getAttribute('aria-label')`
       ),
       'More keeps the focus'
@@ -349,7 +366,7 @@ async function leagueTeams(ctx: HarnessContext): Promise<void> {
  */
 async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
   const { ctx, ids, n } = w
-  const s = await session(ctx, 'leagueAdmin', PHONE, reduced)
+  const s = await session(w, 'leagueAdmin', PHONE, { reduced })
   const { web } = s
   const proof = async (file: string): Promise<void> => {
     if (!reduced) await shot(s, file)
@@ -450,15 +467,18 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
 
   // A rename's "Name saved" rises over the page; nothing on it moves.
   const steady = [`Add to season, Reports to its league with no season`]
-  const before = await boundsOf(web, steady)
+  const before = await boundsOf(web, steady, true)
   await fill(web, 'Name', n('Majors 2'))
   await motion(s, 'Name saved rises over the page', async () => {
     await pressNamed(web, 'Save name')
     await shows(web, 'Name saved')
+    // Read while it is up: it leaves by itself.
+    const under = await boundsOf(web, steady, true)
+    expect(
+      under,
+      `rows under the toast: ${JSON.stringify([before, under])}`
+    ).deep.equals(before)
   })
-  expect(await boundsOf(web, steady), 'rows under the toast').deep.equals(
-    before
-  )
   await eventually(async () => {
     const [row] = await rows(ctx, 'select name from divisions where id = $1', [
       ids.majors
@@ -468,8 +488,8 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
   // Clear, reached and pressed from the keyboard, hands its focus straight
   // to the field, so the field was never left.
   const clearName = '[aria-label="Clear Name"]'
-  await web.page.focus(clearName)
-  await web.page.evaluate(() => {
+  await focus(web, clearName)
+  await web.web.evaluate(() => {
     document.addEventListener(
       'focusin',
       event => {
@@ -481,9 +501,9 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
       { once: true }
     )
   })
-  await web.page.keyboard.press('Enter')
+  await web.m.pressKey({ key: 'enter' })
   await eventually(async () => {
-    const focus = await web.page.evaluate(() => {
+    const focus = await web.web.evaluate(() => {
       const node = document.activeElement
       return {
         on: node === null ? null : node.getAttribute('aria-label'),
@@ -561,11 +581,14 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
 }
 
 /** E2. */
-async function addAndRemoveSeason(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function addAndRemoveSeason(
+  ctx: HarnessContext,
+  checked: boolean
+): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   await seasonMoves(w, false)
   // Minors' own admin may not move it: no season row.
-  const minors = await session(ctx, 'divisionAdmin', PHONE)
+  const minors = await session(w, 'divisionAdmin', PHONE)
   await open(minors, settingsPath(w.ids.minors), 'Time frame')
   await ctx.checkpoint('no-season-row', {
     expect: [{ text: 'Time frame' }],
@@ -575,14 +598,14 @@ async function addAndRemoveSeason(ctx: HarnessContext): Promise<void> {
       expect(text).not.includes('remove from season')
     }
   })
-  await seasonMoves(w, true)
+  if (checked) await seasonMoves(w, true)
 }
 
 /** E3 on the web. */
-async function orgsTabs(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function orgsTabs(ctx: HarnessContext, checked: boolean): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
-  const s = await session(ctx, 'leagueAdmin', PHONE)
+  const s = await session(w, 'leagueAdmin', PHONE)
   const { web } = s
   // 12U: the Division pill, its season row, Orgs last.
   await open(s, divisionPath(ids.twelveU), n('12U'))
@@ -603,19 +626,22 @@ async function orgsTabs(ctx: HarnessContext): Promise<void> {
   })
   await shot(s, 'division-hero-after.png')
   // The season link is 44 pixels high to a finger, all of it its own.
-  const target = (await web.page.evaluate(`(() => {
+  const target = await expression<{
+    width: number
+    height: number
+    top: boolean
+    bottom: boolean
+  } | null>(
+    web,
+    `(() => {
     const link = Array.from(document.querySelectorAll('[aria-label="Open season ${SPRING}"]')).find(n => n.getClientRects().length > 0)
     if (link == null) return null
     const r = link.getBoundingClientRect()
     const x = r.left + r.width / 2
     const own = y => link.contains(document.elementFromPoint(x, y))
     return { width: r.width, height: r.height, top: own(r.top + 1), bottom: own(r.bottom - 1) }
-  })()`)) as {
-    width: number
-    height: number
-    top: boolean
-    bottom: boolean
-  } | null
+  })()`
+  )
   expect(target?.height, JSON.stringify(target)).at.least(44)
   expect(target?.top, JSON.stringify(target)).equals(true)
   expect(target?.bottom, JSON.stringify(target)).equals(true)
@@ -703,7 +729,7 @@ async function orgsTabs(ctx: HarnessContext): Promise<void> {
   motionClean(s)
 
   // 12U's staff: People joins the strip when the held division read answers.
-  const member = await session(ctx, 'divisionMember', PHONE)
+  const member = await session(w, 'divisionMember', PHONE)
   // Held for whoever reads the group: no one else reads 12U or 10U while it
   // is, and a rule naming a person misses when the stack cannot tell whose
   // request it is.
@@ -730,7 +756,8 @@ async function orgsTabs(ctx: HarnessContext): Promise<void> {
       'People joins the strip, Orgs moving along',
       async () => {
         await release(held12)
-        await member.web.page.waitForFunction(
+        await waitForExpression(
+          member.web,
           `Array.from(document.querySelectorAll('[role="tab"]')).some(n => String(n.textContent).trim() === 'People')`,
           { timeout: 30000 }
         )
@@ -774,8 +801,11 @@ async function seasonRows(s: Session, names: string[]): Promise<string[]> {
 }
 
 /** E4. */
-async function homeSeasons(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function homeSeasons(
+  ctx: HarnessContext,
+  checked: boolean
+): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
   const seasons = [
     'Fall 2026',
@@ -786,7 +816,7 @@ async function homeSeasons(ctx: HarnessContext): Promise<void> {
     'Spring 2024',
     'Winter 2027'
   ]
-  const s = await session(ctx, 'homeUser', PHONE)
+  const s = await session(w, 'homeUser', PHONE)
   const { web } = s
   await shows(web, 'Seasons')
   await labelled(web, 'More seasons')
@@ -828,16 +858,16 @@ async function homeSeasons(ctx: HarnessContext): Promise<void> {
   // From the keyboard, Enter on More and Enter again on the Less it becomes:
   // one button, which keeps the focus.
   const focused = async (): Promise<string | null> =>
-    await web.page.evaluate(() =>
+    await web.web.evaluate(() =>
       document.activeElement === null
         ? null
         : document.activeElement.getAttribute('aria-label')
     )
-  await web.page.focus('[aria-label="More seasons"]')
-  await web.page.keyboard.press('Enter')
+  await focus(web, '[aria-label="More seasons"]')
+  await web.m.pressKey({ key: 'enter' })
   await labelled(web, 'Spring 2024, 1 division')
   expect(await focused()).equals('Less seasons')
-  await web.page.keyboard.press('Enter')
+  await web.m.pressKey({ key: 'enter' })
   await labelled(web, 'Spring 2024, 1 division', true)
   expect(await focused()).equals('More seasons')
   // Divisions' More and Less are their own, and move too.
@@ -867,7 +897,7 @@ async function homeSeasons(ctx: HarnessContext): Promise<void> {
     `/me/follows/division/${ids.twelveU}`
   )
   expect(follow.status, JSON.stringify(follow.body)).equals(200)
-  const admin = await session(ctx, 'divisionAdmin', PHONE)
+  const admin = await session(w, 'divisionAdmin', PHONE)
   await shows(admin.web, n('Minors'))
   await labelled(admin.web, `${SPRING}, 1 division`, true, 3000)
   await motion(
@@ -927,11 +957,14 @@ async function anyPreset(s: Session): Promise<void> {
 }
 
 /** E5. */
-async function createInLeague(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function createInLeague(
+  ctx: HarnessContext,
+  checked: boolean
+): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
   const picture = await leaguePicture(w)
-  const s = await session(ctx, 'leagueAdmin', PHONE)
+  const s = await session(w, 'leagueAdmin', PHONE)
   const { web } = s
   await divisionsTab(s, w, ids.riverside, n('Riverside LL'), false)
   await motion(
@@ -946,9 +979,10 @@ async function createInLeague(ctx: HarnessContext): Promise<void> {
   await shows(web, `Reports to ${n('Riverside LL')} directly.`)
   await pressNamed(web, 'No season')
   await pathMatches(web, /^\/create\/division/)
-  const placeholder = await web.page.$eval(
-    '[aria-label="Division name"]',
-    node => node.getAttribute('placeholder')
+  const placeholder = await web.web.evaluate(() =>
+    document
+      .querySelector('[aria-label="Division name"]')!
+      .getAttribute('placeholder')
   )
   expect(placeholder).equals('Majors, Minors, AAA, AA, 10U, 11U')
   await shot(s, 'create-division-after.png')
@@ -1012,26 +1046,30 @@ async function typeOn(
 ): Promise<void> {
   const bare = `[aria-label="${label}"]:is(input, textarea)`
   const top = `[data-scene-role="top"] ${bare}`
-  const selector = (await web.page.$(top)) != null ? top : bare
+  const selector = (await exists(web, top)) ? top : bare
   // The field has kept its focus since it was filled, its caret after what it
   // holds: End makes sure of it, where a tap would put it where it landed.
   await web.m.pressKey({ key: 'End' })
   await web.m.inputText({ text: more })
-  await web.page
-    .waitForFunction(
+  await web.web
+    .waitFor(
       // No `??` or `?.` in here: this runs in the page, which has no helper
       // for them.
       (css: string, wanted: string) => {
         const input = document.querySelector<HTMLInputElement>(css)
         return input !== null && input.value === wanted
       },
-      { timeout: 10000, polling: 100 },
+      { timeout: 10000, pollMs: 100 },
       selector,
       value
     )
     .catch(async (error: unknown) => {
-      const read = await web.page.$$eval(bare, nodes =>
-        nodes.map(node => (node as HTMLInputElement).value)
+      const read = await web.web.evaluate(
+        (css: string) =>
+          Array.from(document.querySelectorAll<HTMLInputElement>(css)).map(
+            node => node.value
+          ),
+        bare
       )
       throw new Error(
         `${label} read ${JSON.stringify(read)} by ${selector}, wanted ${value}: ${String(error)}`
@@ -1040,10 +1078,13 @@ async function typeOn(
 }
 
 /** E6. */
-async function seasonAddExisting(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function seasonAddExisting(
+  ctx: HarnessContext,
+  checked: boolean
+): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
-  const s = await session(ctx, 'leagueAdmin', PHONE)
+  const s = await session(w, 'leagueAdmin', PHONE)
   const { web } = s
   const seasonPath = `/seasons/${ids.spring2027}`
   await open(s, seasonPath, SPRING)
@@ -1081,7 +1122,7 @@ async function seasonAddExisting(ctx: HarnessContext): Promise<void> {
   })
   await shows(web, `${n('Majors')} takes this season’s dates.`)
   await shot(s, 'season-add-existing-after.png')
-  const wide = await session(ctx, 'leagueAdmin', WIDE)
+  const wide = await session(w, 'leagueAdmin', WIDE)
   await open(wide, seasonPath, SPRING)
   await pressNamed(wide.web, 'Add Division')
   await pressNamed(wide.web, 'Add existing division')
@@ -1157,7 +1198,8 @@ async function seasonAddExisting(ctx: HarnessContext): Promise<void> {
     'Sort grows the grips in and swaps the header pills',
     async () => {
       await pressNamed(web, 'Sort divisions')
-      await web.page.waitForFunction(
+      await waitForExpression(
+        web,
         `document.querySelectorAll('[data-roster-grip]').length === 2`,
         { timeout: 15000 }
       )
@@ -1196,7 +1238,8 @@ async function seasonAddExisting(ctx: HarnessContext): Promise<void> {
     'Done shrinks the grips and fades the header pills back',
     async () => {
       await pressNamed(web, 'Done sorting divisions')
-      await web.page.waitForFunction(
+      await waitForExpression(
+        web,
         `document.querySelectorAll('[data-roster-grip]').length === 0`,
         { timeout: 15000 }
       )
@@ -1288,7 +1331,9 @@ async function pickerDrawn(s: Session): Promise<{
   labels: string[]
   shown: string[]
 }> {
-  return (await s.web.page.evaluate(`(() => {
+  return await expression(
+    s.web,
+    `(() => {
     const scenes = Array.from(document.querySelectorAll('[data-testid="season-picker"]'))
       .filter(node => node.getClientRects().length > 0)
     const scene = scenes[scenes.length - 1]
@@ -1309,12 +1354,16 @@ async function pickerDrawn(s: Session): Promise<{
         return at !== null && node.contains(at)
       }).map(node => node.getAttribute('aria-label'))
     }
-  })()`)) as Awaited<ReturnType<typeof pickerDrawn>>
+  })()`
+  )
 }
 
 /** A league with more seasons than a screen holds, in each season picker. */
-async function longSeasonList(ctx: HarnessContext): Promise<void> {
-  const w = await seasonlessOf(ctx)
+async function longSeasonList(
+  ctx: HarnessContext,
+  checked: boolean
+): Promise<void> {
+  const w = await seasonlessOf(ctx, checked)
   const { ids, n } = w
   // Two a year before Spring 2027, back to 2015.
   const past: string[] = []
@@ -1349,7 +1398,8 @@ async function longSeasonList(ctx: HarnessContext): Promise<void> {
     [WIDE, false, 'season-list-wide'],
     [PHONE, true, 'season-list-reduced']
   ] as const) {
-    const s = await session(ctx, 'leagueAdmin', size, reduced)
+    if (reduced && !checked) continue
+    const s = await session(w, 'leagueAdmin', size, { reduced })
     const { web } = s
     /**
      * The picker `opens` puts up: the whole window, every one of `wanted`
@@ -1444,7 +1494,9 @@ async function longSeasonList(ctx: HarnessContext): Promise<void> {
 
 /** How far the page on top is scrolled, and how far it can be. */
 async function scrolled(s: Session): Promise<{ at: number; room: number }> {
-  return (await s.web.page.evaluate(`(() => {
+  return await expression(
+    s.web,
+    `(() => {
     const row = Array.from(document.querySelectorAll('[aria-label^="Open "], [data-testid^="division-priority-row-"]'))
       .find(node => node.getClientRects().length > 0)
     for (let at = row; at; at = at.parentElement) {
@@ -1454,17 +1506,21 @@ async function scrolled(s: Session): Promise<{ at: number; room: number }> {
     }
     const page = document.scrollingElement
     return { at: page.scrollTop, room: page.scrollHeight - page.clientHeight }
-  })()`)) as { at: number; room: number }
+  })()`
+  )
 }
 
 /** One quick stroke up with a finger, starting on the middle of a row. */
 async function flickRow(s: Session, css: string): Promise<void> {
-  const from = (await s.web.page.evaluate(`(() => {
+  const from = await expression<{ x: number; y: number } | null>(
+    s.web,
+    `(() => {
     const rows = Array.from(document.querySelectorAll(${JSON.stringify(css)}))
       .map(node => node.getBoundingClientRect())
       .filter(box => box.height > 0 && box.top > 350 && box.bottom < 740)
     return rows.length === 0 ? null : { x: Math.round(rows[0].x + rows[0].width / 2), y: Math.round(rows[0].y + rows[0].height / 2) }
-  })()`)) as { x: number; y: number } | null
+  })()`
+  )
   expect(from, `a row of ${css} on screen`).not.equals(null)
   const { m } = s.web
   await m.pointerDown({ ...from!, pointerType: 'touch' })
@@ -1502,7 +1558,7 @@ async function rowsScrollByTouch(ctx: HarnessContext): Promise<void> {
   }
   const row = '[aria-label^="Open Lakeside Clinic"]'
   for (const role of ['lakesideAdmin', 'homeUser']) {
-    const s = await session(ctx, role, PHONE, false, true)
+    const s = await session(w, role, PHONE, { touch: true })
     await open(s, `/seasons/${clinics}`, 'Clinics')
     await labelled(s.web, `Open ${n('Lakeside Clinic 05')}`)
     await settle(s.web)
@@ -1536,9 +1592,12 @@ async function rowsScrollByTouch(ctx: HarnessContext): Promise<void> {
 
 /**
  * Every drop a Sort takes lands where its rows are drawn: on the Season
- * screen and Umpire requirements, with a mouse and with a finger.
+ * screen and Umpire requirements, with a mouse or with a finger.
  */
-async function sortDropsLand(ctx: HarnessContext): Promise<void> {
+async function sortDropsLand(
+  ctx: HarnessContext,
+  pointerType: 'mouse' | 'touch'
+): Promise<void> {
   const w = await seasonlessOf(ctx)
   const { ids, n } = w
   // A season of three of Lakeside LL's clinics, and Riverside LL's three
@@ -1595,39 +1654,52 @@ async function sortDropsLand(ctx: HarnessContext): Promise<void> {
     [1, 2, 'lower'],
     [1, 0, 'upper']
   ]
-  for (const pointerType of ['mouse', 'touch'] as const)
-    for (const { screen, role, path, names } of screens) {
-      const touch = pointerType === 'touch'
-      const s = await session(ctx, role, PHONE, false, touch)
-      await open(s, path, names[0])
-      await pressNamed(s.web, 'Sort divisions')
-      await s.web.page.waitForFunction(
-        `document.querySelectorAll('[data-roster-grip]').length === ${names.length}`,
-        { timeout: 15000 }
-      )
-      await settle(s.web)
-      for (const [from, onto, at] of drops) {
-        const before = await sortedNames(s.web, names)
-        expect(before, 'every row is listed').length(names.length)
-        const moving = before[from]
-        const rest = before.filter(name => name !== moving)
-        const target = onto < 0 ? rest[rest.length - 1] : before[onto]
-        const wanted = [...rest]
-        wanted.splice(
-          rest.indexOf(target) + (at === 'upper' ? 0 : 1),
-          0,
-          moving
-        )
-        await dropOn(s.web, moving, target, at, pointerType)
-        const drop = `${screen}, ${pointerType}: ${moving} on ${target}, ${at}`
-        await eventually(async () => {
-          expect(await sortedNames(s.web, names), drop).deep.equals(wanted)
-        }, 5000)
-      }
-      await ctx.checkpoint(`sorted-${screen}-${pointerType}`, {
-        expect: [{ text: holding(names[0]) }]
-      })
+  for (const { screen, role, path, names } of screens) {
+    const s = await session(w, role, PHONE, {
+      touch: pointerType === 'touch'
+    })
+    await open(s, path, names[0])
+    await pressNamed(s.web, 'Sort divisions')
+    await waitForExpression(
+      s.web,
+      `document.querySelectorAll('[data-roster-grip]').length === ${names.length}`,
+      { timeout: 15000 }
+    )
+    await settle(s.web)
+    for (const [from, onto, at] of drops) {
+      const before = await sortedNames(s.web, names)
+      expect(before, 'every row is listed').length(names.length)
+      const moving = before[from]
+      const rest = before.filter(name => name !== moving)
+      const target = onto < 0 ? rest[rest.length - 1] : before[onto]
+      const wanted = [...rest]
+      wanted.splice(rest.indexOf(target) + (at === 'upper' ? 0 : 1), 0, moving)
+      await dropOn(s.web, moving, target, at, pointerType)
+      const drop = `${screen}, ${pointerType}: ${moving} on ${target}, ${at}`
+      await eventually(async () => {
+        expect(await sortedNames(s.web, names), drop).deep.equals(wanted)
+      }, 5000)
     }
+    await ctx.checkpoint(`sorted-${screen}-${pointerType}`, {
+      expect: [{ text: holding(names[0]) }]
+    })
+  }
+}
+
+type Steps = (ctx: HarnessContext, checked: boolean) => Promise<void>
+
+/** A scenario that takes `steps` and leaves their motion unchecked. */
+function unchecked(steps: Steps): (ctx: HarnessContext) => Promise<void> {
+  return async ctx => {
+    await steps(ctx, false)
+  }
+}
+
+/** Its sibling: the same steps with each change in `checkMotion`, and again under Reduce Motion where `steps` says so. */
+function withMotion(steps: Steps): (ctx: HarnessContext) => Promise<void> {
+  return async ctx => {
+    await steps(ctx, true)
+  }
 }
 
 export default defineHarness({
@@ -1691,15 +1763,28 @@ export default defineHarness({
   faults: ['api-500', 'wrong-data', 'hidden-element', 'blank-screen'],
   manual: false,
   scenarios: {
-    'league-lists-seasonless': leagueListsSeasonless,
-    'league-teams': leagueTeams,
-    'add-and-remove-season': addAndRemoveSeason,
-    'orgs-tabs': orgsTabs,
-    'home-seasons': homeSeasons,
-    'create-in-league': createInLeague,
-    'season-add-existing': seasonAddExisting,
-    'long-season-list': longSeasonList,
+    'league-lists-seasonless': unchecked(leagueListsSeasonless),
+    'league-lists-seasonless-motion': withMotion(leagueListsSeasonless),
+    'league-teams': unchecked(leagueTeams),
+    'league-teams-motion': withMotion(leagueTeams),
+    'add-and-remove-season': unchecked(addAndRemoveSeason),
+    'add-and-remove-season-motion': withMotion(addAndRemoveSeason),
+    'orgs-tabs': unchecked(orgsTabs),
+    'orgs-tabs-motion': withMotion(orgsTabs),
+    'home-seasons': unchecked(homeSeasons),
+    'home-seasons-motion': withMotion(homeSeasons),
+    'create-in-league': unchecked(createInLeague),
+    'create-in-league-motion': withMotion(createInLeague),
+    'season-add-existing': unchecked(seasonAddExisting),
+    'season-add-existing-motion': withMotion(seasonAddExisting),
+    'long-season-list': unchecked(longSeasonList),
+    'long-season-list-motion': withMotion(longSeasonList),
     'rows-scroll-by-touch': rowsScrollByTouch,
-    'sort-drops-land': sortDropsLand
+    'sort-drops-land': async ctx => {
+      await sortDropsLand(ctx, 'mouse')
+    },
+    'sort-drops-land-touch': async ctx => {
+      await sortDropsLand(ctx, 'touch')
+    }
   }
 })

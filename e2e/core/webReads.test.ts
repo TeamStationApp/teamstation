@@ -5,7 +5,13 @@ import { fakeWeb, here } from '../rigs/umpires/web.test'
 import * as settingsScreens from '../tests/account/settings/settingsScreens'
 import { isWaitTimeout } from './masonPage'
 import { isAssertion } from './result'
-import { brokenRead, exists, expression, waitForCss } from './webReads'
+import {
+  brokenRead,
+  exists,
+  expression,
+  waitForCss,
+  waitForExpression
+} from './webReads'
 
 /** What `run` throws, or undefined when it does not. */
 async function thrown(run: Promise<unknown>): Promise<any> {
@@ -90,6 +96,27 @@ describe('webReads: the generic page readers', function () {
       )
     ).deep.equals({ count: 2 })
     expect(await expression(web, 'window.nothingHere')).equals(null)
+  })
+
+  it('waitForExpression resolves once the expression is truthy, and rejects with a WaitTimeout when it never is', async function () {
+    const web = fakeWeb('<p>1</p>')
+    const answer = web.m.evalBrowserScript
+    web.m.evalBrowserScript = async (step: { script: string }) => {
+      if (web.clock.now >= 500)
+        web.dom.window.document.body.innerHTML = '<p>1</p><p>2</p>'
+      return await answer(step)
+    }
+    await waitForExpression(web, 'document.querySelectorAll("p").length === 2')
+    expect(web.clock.now).equals(500)
+
+    const never = fakeWeb('')
+    const error = await thrown(
+      waitForExpression(never, 'document.title === "x"', { timeout: 1000 })
+    )
+    expect(isWaitTimeout(error)).equals(true)
+    expect(error.lastError).equals(undefined)
+    expect(String(error)).contains('document.title === "x"')
+    expect(never.clock.now).equals(1000)
   })
 
   it('a broken expression read throws expression: …, the test breaking', async function () {

@@ -142,7 +142,7 @@ async function act(run: Direct, label: string): Promise<void> {
 /** The id of the notification the page moved to. */
 async function notificationId(run: Direct): Promise<string> {
   await pathMatches(run.web, /^\/notifications\//)
-  return pathOf(run.web).split('/').pop()!
+  return (await pathOf(run.web)).split('/').pop()!
 }
 
 /** A placeholder team Demo Regular holds, made through the API as the admin. */
