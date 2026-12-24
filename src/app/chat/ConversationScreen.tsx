@@ -225,6 +225,10 @@ const FOLLOW_THRESHOLD = 48
  * between two scroll events (100 ms), so the last of them has arrived.
  */
 export const GROWTH_QUIET_MS = 250
+/** A phone's rows this far from the end, in points, are seen to jump there. */
+const FOLLOW_STEP = 8
+/** How long an opened history may still be measuring its first rows. */
+export const OPENING_MS = 500
 
 /** How often, and how many times, Android is asked again for an offset. */
 const ASK_AGAIN_MS = 40
@@ -1201,6 +1205,72 @@ export function ConversationScreen(
   const followEnd = useCallback((): void => {
     scroller.current?.scrollToEnd({ animated: false })
   }, [])
+  const opened = useRef<{ id: string; at: number } | undefined>(undefined)
+  /**
+   * Takes a following reader to the end the content has just grown to. A phone
+   * is told of the growth by JavaScript, all at once when that was busy, so a
+   * step a person would see is eased, and one already on its way goes on to
+   * the new end. What the opening still measures, more than a screen, and
+   * Reduce Motion go there at once.
+   */
+  const followGrowth = useRef<() => void>(() => {})
+  // Where a follower was last taken, until the list hears of that scroll.
+  const taken = useRef<{ heard: number | undefined; at: number } | undefined>(
+    undefined
+  )
+  followGrowth.current = () => {
+    if (opened.current?.id !== conversationId)
+      opened.current = { id: conversationId, at: Date.now() }
+    const { content, height } = scrolled.current
+    const to = Math.max(0, content - height)
+    const heard = scroller.current?.state()?.scroll
+    const from =
+      readerEase.current?.at ??
+      (taken.current != null && taken.current.heard === heard
+        ? taken.current.at
+        : (heard ?? scrolled.current.offset))
+    const land = (): void => {
+      if (readerEase.current != null) {
+        stopEase.current()
+        scrolled.current.offset = to
+      }
+      taken.current = { heard: scroller.current?.state()?.scroll, at: to }
+    }
+    if (
+      Platform.OS === 'web' ||
+      reducedNow.current ||
+      !paneActive.current ||
+      menuReading.current != null ||
+      height <= 0 ||
+      Date.now() - opened.current.at < OPENING_MS ||
+      to - from > height ||
+      (readerEase.current == null && to - from <= FOLLOW_STEP) ||
+      to <= from
+    ) {
+      followEnd()
+      land()
+      return
+    }
+    readerEase.current = {
+      at: from,
+      dirty: readerEase.current?.dirty === true
+    }
+    historyMotion.easeOffset(
+      from,
+      to,
+      y => {
+        if (readerEase.current == null) return
+        readerEase.current.at = y
+        scroller.current?.scrollTo({ y, animated: false })
+      },
+      () => {
+        const dirty = readerEase.current?.dirty === true
+        // Not to the end: the content may have grown again, untold as yet.
+        land()
+        if (dirty) restoreForGeometry.current()
+      }
+    )
+  }
   const syncLiveEdge = useCallback((): void => {
     // Message actions lift the reader without moving it.
     if (menuReading.current != null) return
@@ -4612,7 +4682,7 @@ export function ConversationScreen(
               if (growing.current != null) {
                 scrolled.current.content = height
                 holdGrowth()
-                followEnd()
+                followGrowth.current()
                 return
               }
               acknowledgeInitialFollow()
@@ -4741,7 +4811,7 @@ export function ConversationScreen(
                   initialFollow.current)
               if (following) {
                 if (content !== 0 && height !== content) holdGrowth()
-                followEnd()
+                followGrowth.current()
               } else recaptureLiveAnchor()
             }}
           />

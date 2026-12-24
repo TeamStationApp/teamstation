@@ -34,6 +34,7 @@ import {
   sizes,
   STEP,
   step,
+  VIEWPORT,
   watch,
   watchUntil
 } from './chatMotion.test.helpers'
@@ -233,6 +234,85 @@ describe('chat history motion', () => {
       expect(fade()).equals(1)
       await page.update({ messages: posts(31) })
       expect(fade()).equals(1)
+    })
+
+    it('eases a phone’s follower to an end told of all at once, on to each later one', async () => {
+      const page = await following(20)
+      platform('ios')
+      await page.show({ active: true })
+      const told = async (): Promise<void> => {
+        await layOut(
+          page.history().firstElementChild as HTMLElement,
+          page.history().scrollHeight
+        )
+      }
+      const at = (): number => page.history().scrollTop
+      const end = (): number => page.history().scrollHeight - VIEWPORT
+      // A phone's list hears where every scroll took it.
+      const rest = async (): Promise<void> => {
+        await settle()
+        await act(async () => {
+          page.history().dispatchEvent(new window.Event('scroll'))
+        })
+        await settle(150)
+      }
+      await settle(200)
+      await told()
+      await rest()
+      expect(at()).equals(end())
+      // Every place it is put at, however late the page is read.
+      const put: number[] = []
+      const placed = Object.getOwnPropertyDescriptor(
+        page.history(),
+        'scrollTop'
+      )!
+      Object.defineProperty(page.history(), 'scrollTop', {
+        configurable: true,
+        get: () => placed.get!.call(page.history()) as number,
+        set(this: HTMLElement, next: number) {
+          placed.set!.call(this, next)
+          put.push(this.scrollTop)
+        }
+      })
+      for (const count of [21, 22]) {
+        await page.update({ messages: posts(count) })
+        await told()
+        await settle(60)
+      }
+      await settle()
+      expect(put).deep.equals([...put].sort((a, b) => a - b))
+      expect(new Set(put).size, 'a step a frame').above(5)
+      expect(at()).equals(end())
+      // Taken over by the reader on the way: left where they put it.
+      await page.update({ messages: posts(23) })
+      await told()
+      await page.scrollTo(300)
+      await settle()
+      expect(at()).equals(300)
+      // More than a screen: there at once.
+      await page.scrollTo(end())
+      await rest()
+      await page.update({ messages: posts(33) })
+      await told()
+      expect(at()).equals(end())
+    })
+
+    it('takes a phone’s follower to the end at once with Reduce Motion on', async () => {
+      await prefer(true)
+      const page = await following(20)
+      platform('ios')
+      await page.show({ active: true })
+      await settle(200)
+      for (const count of [20, 21]) {
+        await page.update({ messages: posts(count) })
+        await settle(400)
+        const { scrollHeight } = page.history()
+        await layOut(
+          page.history().firstElementChild as HTMLElement,
+          scrollHeight
+        )
+        expect(page.history().scrollTop).equals(scrollHeight - VIEWPORT)
+      }
     })
 
     /** A follower whose draft, `tall` high, clears with its message. */
