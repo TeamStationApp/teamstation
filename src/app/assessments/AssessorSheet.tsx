@@ -20,6 +20,7 @@ import {
   combinedReadingText
 } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
+import { ChangingText } from '../components/ChangingText'
 import { Expanding } from '../components/Expanding'
 import { Sheet } from '../components/Sheet'
 import { useTheme } from '../theme/ThemeContext'
@@ -282,9 +283,14 @@ export function AssessorSheet({
                     </UmpireCell>
                     {columns.map(({ rating, width: w }) => (
                       <UmpireCell key={rating.id} compact divided width={w}>
-                        {rating.type === 'text'
-                          ? (obs.note ?? 'N/A')
-                          : assessmentReadingText(obs.scores[rating.id])}
+                        <ChangingText
+                          style={s.tableText}
+                          text={
+                            rating.type === 'text'
+                              ? (obs.note ?? 'N/A')
+                              : assessmentReadingText(obs.scores[rating.id])
+                          }
+                        />
                       </UmpireCell>
                     ))}
                     <UmpireCell compact width={switchWidth}>
@@ -314,12 +320,17 @@ export function AssessorSheet({
                   <UmpireCell compact divided key={rating.id} width={w}>
                     {rating.type !== 'text' && (
                       <>
-                        <Text style={[s.tableText, s.tableHeading]}>
-                          {combinedReadingText(player, rating.id)}
-                        </Text>
-                        <Text style={s.tableHint}>
-                          {count} {count === 1 ? 'contributor' : 'contributors'}
-                        </Text>
+                        <ChangingText
+                          style={[s.tableText, s.tableHeading]}
+                          text={combinedReadingText(player, rating.id)}
+                        />
+                        <ChangingText
+                          style={s.tableHint}
+                          text={
+                            count +
+                            (count === 1 ? ' contributor' : ' contributors')
+                          }
+                        />
                       </>
                     )}
                   </UmpireCell>

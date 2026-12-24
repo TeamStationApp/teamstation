@@ -1,6 +1,6 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
 
-import { badRequest, notFound } from '../../common/errors'
+import { badRequest, conflict, notFound } from '../../common/errors'
 import type { SeasonPlayer, SeasonPlayerPage } from '../../common/seasons'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -109,6 +109,11 @@ function accountsOf(userIds: readonly string[]): RawBuilder<unknown> {
         join users u on u.merged_into = a.id
         where u.merged_into is not null
     )`
+}
+
+/** The open account of each of these people, whichever of theirs is asked by. */
+function openAccountsOf(userIds: readonly string[]): RawBuilder<unknown> {
+  return sql`with recursive ${accountsOf(userIds)} select id from survivors`
 }
 
 /** Which of these people are in the season, by the ids they were asked by. */
@@ -267,6 +272,71 @@ export function offeredPeople(
       seasonId,
       kind === 'draft' ? { rostered: false } : {}
     )}) p where not exists (select 1 from taken t where t.id = p.id)`
+}
+
+/** Who of those offered to add: these people, or everybody but these. */
+export type SeasonChoice = { playerIds: string[] } | { exceptIds: string[] }
+
+/** The most ids one add names, of those to add or to leave out. */
+export const SEASON_CHOICE_MAX = 5000
+
+/**
+ * What an add from the season asks for: `{ playerIds }`, or
+ * `{ all: true, exceptIds }` for everybody offered at that moment.
+ */
+export function seasonChoiceOf(body: Record<string, unknown>): SeasonChoice {
+  const { playerIds, all, exceptIds } = body
+  const idsOf = (value: unknown): string[] => {
+    if (
+      !Array.isArray(value) ||
+      value.some(id => typeof id !== 'string' || id === '')
+    )
+      throw badRequest('Choose each player by id')
+    if (value.length > SEASON_CHOICE_MAX)
+      throw badRequest(
+        `Choose at most ${SEASON_CHOICE_MAX.toLocaleString('en-US')} players at a time`
+      )
+    return [...new Set(value as string[])]
+  }
+  if (all === true) {
+    if (playerIds !== undefined)
+      throw badRequest('Choose players or everybody, not both')
+    return { exceptIds: idsOf(exceptIds ?? []) }
+  }
+  if ((all !== undefined && all !== false) || exceptIds !== undefined)
+    throw badRequest('Only everybody can be added with exceptions')
+  const chosen = idsOf(playerIds)
+  if (chosen.length === 0) throw badRequest('Choose at least one player')
+  return { playerIds: chosen }
+}
+
+/**
+ * The ids an add from the season puts in its assessment or draft: whom it
+ * offers (`offeredPeople`), narrowed to the choice, as one query to insert
+ * from. Somebody chosen whom it no longer offers is left out.
+ */
+export function chosenPeople(
+  seasonId: string,
+  offer: SeasonOffer,
+  choice: SeasonChoice
+): RawBuilder<unknown> {
+  const among =
+    'playerIds' in choice
+      ? sql`o.id in (${openAccountsOf(choice.playerIds)})`
+      : sql`o.id not in (${openAccountsOf(choice.exceptIds)})`
+  return sql`select o.id from (${offeredPeople(seasonId, offer)}) o where ${among}`
+}
+
+/** 409 when somebody chosen one by one has left the season since. */
+export async function requireChosenInSeason(
+  db: Kysely<Database>,
+  seasonId: string,
+  choice: SeasonChoice
+): Promise<void> {
+  if (!('playerIds' in choice)) return
+  const held = await inSeason(db, seasonId, choice.playerIds)
+  if (held.size < choice.playerIds.length)
+    throw conflict('A player you chose is no longer in this season')
 }
 
 interface PlayerRow extends NameRow {

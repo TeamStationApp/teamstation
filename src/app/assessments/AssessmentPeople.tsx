@@ -112,6 +112,7 @@ export const AssessmentPeople = memo(function AssessmentPeople({
   title,
   addLabel,
   onAdd,
+  onAddFromSeason,
   people,
   details,
   numbered,
@@ -125,6 +126,8 @@ export const AssessmentPeople = memo(function AssessmentPeople({
   addLabel: string
   /** Opens the page that adds people, for who may. */
   onAdd?: () => void
+  /** Opens the page that adds players of its season, for who may. */
+  onAddFromSeason?: () => void
   people: readonly ListedPerson[]
   /** Their pictures and lines; null until they have been read. */
   details: ReadonlyMap<string, PoolDetail> | null
@@ -194,6 +197,13 @@ export const AssessmentPeople = memo(function AssessmentPeople({
     >
       <UmpireHeading>{title}</UmpireHeading>
       {onAdd != null && <Button label={addLabel} onPress={onAdd} />}
+      {onAddFromSeason != null && (
+        <Button
+          kind="secondary"
+          label="Add players from the season"
+          onPress={onAddFromSeason}
+        />
+      )}
       <Expanding
         testID="assessment-people"
         open={onNumber != null || (people.length > 0 && !waiting)}
