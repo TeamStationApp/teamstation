@@ -95,13 +95,16 @@ const SHOWN_ROWS = `${shownCss('[data-testid="Edit roster players"]')} > div > d
 
 /** The coach's roster cards, each its box, by name, in order. */
 async function rows(web: MasonPage): Promise<Array<Box & { name: string }>> {
+  // No `?.` or `??` in the page: sucrase turns them into helpers it lacks.
   return await web.evaluate((selector: string) => {
     const round = (value: number): number => Math.round(value * 100) / 100
     return Array.from(document.querySelectorAll(selector)).map(one => {
       const box = one.getBoundingClientRect()
+      const labelled = one.querySelector('[aria-label]')
+      let name = ''
+      if (labelled !== null) name = String(labelled.getAttribute('aria-label'))
       return {
-        name:
-          one.querySelector('[aria-label]')?.getAttribute('aria-label') ?? '',
+        name,
         x: round(box.left),
         y: round(box.top),
         width: round(box.width),

@@ -41,7 +41,10 @@ export interface Frame {
   items: Sampled[]
 }
 
-/** Starts reading every frame in the page. Runs in the page. */
+/**
+ * Starts reading every frame in the page. Runs in the page, so no `?.` or
+ * `??` here or in `stopFrames`: sucrase turns them into helpers the page lacks.
+ */
 function startFrames(spec: FrameSpec): boolean {
   const page = window as any
   const run: { frames: Frame[]; on: boolean } = { frames: [], on: true }
@@ -56,11 +59,18 @@ function startFrames(spec: FrameSpec): boolean {
     }
     return round(product)
   }
-  const nameOf = (one: Element, at: number): string =>
-    one.getAttribute('aria-label') ??
-    one.querySelector('[aria-label]')?.getAttribute('aria-label') ??
-    one.getAttribute('data-testid') ??
-    String(at)
+  const nameOf = (one: Element, at: number): string => {
+    const own = one.getAttribute('aria-label')
+    if (own !== null) return own
+    const labelled = one.querySelector('[aria-label]')
+    if (labelled !== null) {
+      const inner = labelled.getAttribute('aria-label')
+      if (inner !== null) return inner
+    }
+    const id = one.getAttribute('data-testid')
+    if (id !== null) return id
+    return String(at)
+  }
   const loop = (): void => {
     if (!run.on) return
     const items: Sampled[] = []
@@ -70,11 +80,13 @@ function startFrames(spec: FrameSpec): boolean {
       const seen = new Map<string, number>()
       found.forEach((one, at) => {
         const own = nameOf(one, at)
-        const times = seen.get(own) ?? 0
+        const had = seen.get(own)
+        const times = typeof had === 'number' ? had : 0
         seen.set(own, times + 1)
         const unique = times === 0 ? own : `${own}~${times}`
         const box = one.getBoundingClientRect()
-        const left = (one as HTMLElement).style?.left
+        const { style } = one as HTMLElement
+        const left = typeof style === 'object' ? String(style.left) : ''
         items.push({
           name: found.length > 1 ? `${name}#${unique}` : name,
           x: round(box.left),
@@ -83,7 +95,7 @@ function startFrames(spec: FrameSpec): boolean {
           height: round(box.height),
           opacity: drawn(one),
           leaving: one.closest('[aria-hidden="true"]') != null,
-          ...(left?.endsWith('px')
+          ...(left.endsWith('px')
             ? { left: round(Number.parseFloat(left)) }
             : {})
         })
