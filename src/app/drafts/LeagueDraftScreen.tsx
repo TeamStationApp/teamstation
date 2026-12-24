@@ -261,54 +261,62 @@ export function LeagueDraftScreen({
     if (active.current)
       setError(e instanceof Error ? e.message : 'Could not refresh the draft.')
   }
-  const load = useCallback(async () => {
-    const revision = ++seq.current
-    try {
-      if (recordId == null) {
-        // What the phone stored of the list paints while the read is out.
-        const stored = new StoredFirst()
-        stored
-          .paint(
-            client,
-            draftsPath(leagueId, { season: seasonId }),
-            asDraftList,
-            value => {
-              setList(shown => shown ?? value)
-            },
-            () => active.current && revision === seq.current
-          )
-          .catch(() => undefined)
-        const r = await api.list(leagueId, { season: seasonId }).finally(() => {
-          stored.answered()
-        })
-        if (active.current && revision === seq.current) setList(r)
-      } else {
-        const r =
-          held.current?.id === recordId
-            ? await api.boardSince(leagueId, recordId, held.current.token)
-            : await api.board(leagueId, recordId)
-        if (!active.current || revision !== seq.current || r == null) return
-        held.current = r.token == null ? null : { id: recordId, token: r.token }
-        // A poll mostly reads the board unchanged: the board drawn is kept,
-        // so the page and its pool are not drawn again for the same data.
-        setBoard(previous => (sameBoard(previous, r) ? previous : r))
+  // Only the page's own poll may be told that nothing changed: after a change
+  // made here, and on coming back to the page, the board is read whole.
+  const load = useCallback(
+    async (poll = false) => {
+      const revision = ++seq.current
+      try {
+        if (recordId == null) {
+          // What the phone stored of the list paints while the read is out.
+          const stored = new StoredFirst()
+          stored
+            .paint(
+              client,
+              draftsPath(leagueId, { season: seasonId }),
+              asDraftList,
+              value => {
+                setList(shown => shown ?? value)
+              },
+              () => active.current && revision === seq.current
+            )
+            .catch(() => undefined)
+          const r = await api
+            .list(leagueId, { season: seasonId })
+            .finally(() => {
+              stored.answered()
+            })
+          if (active.current && revision === seq.current) setList(r)
+        } else {
+          const r =
+            poll && held.current?.id === recordId
+              ? await api.boardSince(leagueId, recordId, held.current.token)
+              : await api.board(leagueId, recordId)
+          if (!active.current || revision !== seq.current || r == null) return
+          held.current =
+            r.token == null ? null : { id: recordId, token: r.token }
+          // A poll mostly reads the board unchanged: the board drawn is kept,
+          // so the page and its pool are not drawn again for the same data.
+          setBoard(previous => (sameBoard(previous, r) ? previous : r))
+        }
+      } catch (e) {
+        if (!active.current || revision !== seq.current) return
+        if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
+          held.current = null
+          setBoard(null)
+          setManual(null)
+          setQuery('')
+          setList(null)
+          setCreate(null)
+          setPick(null)
+          setControl(null)
+          setSection(null)
+        }
+        throw e
       }
-    } catch (e) {
-      if (!active.current || revision !== seq.current) return
-      if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
-        held.current = null
-        setBoard(null)
-        setManual(null)
-        setQuery('')
-        setList(null)
-        setCreate(null)
-        setPick(null)
-        setControl(null)
-        setSection(null)
-      }
-      throw e
-    }
-  }, [client, api, leagueId, seasonId, recordId])
+    },
+    [client, api, leagueId, seasonId, recordId]
+  )
   const readSeason = board?.season.id
   useEffect(() => {
     if (readSeason != null) onSeason?.(readSeason)
@@ -321,7 +329,7 @@ export function LeagueDraftScreen({
   useEffect(() => {
     active.current = true
     let refreshing = false
-    const refresh = (): void => {
+    const refresh = (poll = false): void => {
       if (
         !shown ||
         saving.current ||
@@ -332,7 +340,7 @@ export function LeagueDraftScreen({
       )
         return
       refreshing = true
-      load()
+      load(poll)
         .catch(fail)
         .finally(() => {
           refreshing = false
@@ -340,7 +348,11 @@ export function LeagueDraftScreen({
     }
     refresh()
     const timer =
-      recordId != null && shown ? setInterval(refresh, 4000) : undefined
+      recordId != null && shown
+        ? setInterval(() => {
+            refresh(true)
+          }, 4000)
+        : undefined
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') refresh()
     })
@@ -1424,7 +1436,9 @@ export function LeagueDraftScreen({
             label="Refresh"
             kind="text"
             onPress={() => {
-              run(load)
+              run(async () => {
+                await load()
+              })
             }}
           />
         </View>
