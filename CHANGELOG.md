@@ -35,6 +35,7 @@
 - changed: Test infrastructure: browser end-to-end rows run on browsers leased from the shared Mason device mesh by what the page needs (a GPU, video decoding), never on the machine running the tests; a test that still reads the page through the old browser connection, resizes the page, or needs an emulation the mesh browsers lack is recorded as blocked, naming what it waits for
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
+- added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
@@ -73,6 +74,7 @@
 - fixed: Scoring: at a large text size on a phone, every row of the outcome menus and More can be reached: the menu stays above its button and scrolls, by a swipe or by holding a drag near its top or bottom
 - fixed: Scoring: on an iPhone at a large text size, one more swipe in an outcome menu or in More that is already at its end no longer scores the row under the finger
 - fixed: Scoring: in a browser window too short for a play menu or More, every row can be reached: the menu scrolls by a swipe or by holding a drag near its top or bottom
+- fixed: Dictation: "no 6-4-3 double play" scores one out, not two
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame

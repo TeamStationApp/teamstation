@@ -1500,6 +1500,82 @@ const BLAKE = 2
       expect(resultType(actions), JSON.stringify(actions)).equals('field_out')
     })
 
+    for (const said of [
+      '5-4 double play.',
+      '5-4 double play, batter safe at first.'
+    ])
+      it(`puts the runners from second and first out: ${said}`, async function () {
+        const { actions } = decided(
+          await say(
+            'scoring',
+            hawksBatting({
+              batter: indigo,
+              next: alex,
+              first: casey,
+              second: blake
+            }),
+            said
+          )
+        )
+        expect(
+          movements(actions)
+            .filter(move => move.out === true)
+            .map(move => `${move.runner} ${move.to}`)
+            .sort(),
+          JSON.stringify(actions)
+        ).deep.equals([`${BLAKE} 3B`, `${CASEY} 2B`])
+        expect(resultType(actions), JSON.stringify(actions)).equals(
+          'fielders_choice'
+        )
+      })
+
+    it('puts one runner out when the 5-4 double play is tried and not turned', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({
+            batter: indigo,
+            next: alex,
+            first: casey,
+            second: blake
+          }),
+          'They try for the 5-4 double play but only get the runner at third.'
+        )
+      )
+      expect(
+        movements(actions)
+          .filter(move => move.out === true)
+          .map(move => `${move.runner} ${move.to}`),
+        JSON.stringify(actions)
+      ).deep.equals([`${BLAKE} 3B`])
+    })
+
+    it('puts the runner from third and the batter out on a 1-2-3 double play', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({
+            batter: indigo,
+            next: alex,
+            first: fran,
+            second: blake,
+            third: casey
+          }),
+          '1-2-3 double play.'
+        )
+      )
+      const outs = movements(actions).filter(move => move.out === true)
+      expect(
+        outs.some(move => move.runner === CASEY && move.to === 'home'),
+        JSON.stringify(actions)
+      ).equals(true)
+      expect(
+        outs.every(move => move.runner === CASEY || move.to === '1B'),
+        JSON.stringify(actions)
+      ).equals(true)
+      expect(resultType(actions), JSON.stringify(actions)).equals('field_out')
+    })
+
     it('puts the runner out at home when he tags up on a fly to right', async function () {
       const { actions } = decided(
         await say(
