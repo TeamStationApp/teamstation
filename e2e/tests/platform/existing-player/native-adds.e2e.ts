@@ -407,7 +407,7 @@ export default defineHarness({
           // Out of its place, a row can lie under the floating tab bar.
           const press = placed ? tap : tapAboveTabBar
           await press(m, 'Throws Right')
-          await press(m, 'Save')
+          await tapAboveTabBar(m, 'Save')
           await ctx.checkpoint('player-settings-saved', {
             expect: [{ text: 'Saved.', timeout: 15000 }],
             readBack: async () => {
