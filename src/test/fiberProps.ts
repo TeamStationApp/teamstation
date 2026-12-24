@@ -79,6 +79,9 @@ export function motionAbove(node: Element): {
   // The keyed view itself, above any view it draws its motion through.
   let first: { key: string | null; props: object } | undefined
   for (const at of pathOf(node)) {
+    // Past the view's own element is another view: a table's own fade, say,
+    // around a row that has its motion but no key.
+    if (first != null && at.stateNode instanceof Element) break
     const props = at.memoizedProps as object | null
     if (props == null || !('entering' in props || 'exiting' in props)) continue
     first ??= { key: at.key, props }
