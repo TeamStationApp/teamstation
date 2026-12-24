@@ -10,7 +10,13 @@ import { SceneShownProvider } from '../components/sceneShown'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ChatListScreen } from './ChatListScreen'
-import { chat, member, message, view } from './chatViews.test.helpers'
+import {
+  chat,
+  member,
+  message,
+  untilGone,
+  view
+} from './chatViews.test.helpers'
 import { ChatWorkspace } from './ChatWorkspace'
 import { emptyChatDraft, newChatWorkspaceState } from './chatWorkspaceModel'
 import { ConversationScreen } from './ConversationScreen'
@@ -840,7 +846,10 @@ describe('chat UI follow-up mounted reading session', function () {
       engine.emit({ type: 'conversations' })
       await wait()
     })
-    expect(document.body.textContent).not.contains('Private fixture note')
+    await untilGone(
+      () => document.body.textContent?.includes('Private fixture note'),
+      'The conversation'
+    )
     expect(document.querySelector('[aria-label="Message"]')).equals(null)
   })
 

@@ -13,6 +13,7 @@ import {
   queryExactInput,
   queryExactTap,
   readAndroidComposerKeyboard,
+  readUntilGone,
   tapImportedPhoto,
   tapSectionChip,
   tapSelectAll
@@ -564,5 +565,66 @@ describe('queryExact taps', function () {
       { id: 'chat-composer', text: 'hi' }
     )
     expect(calls).deep.equals([{ point: '195,723' }, { input: { text: 'hi' } }])
+  })
+})
+
+describe('words gone from the whole screen', function () {
+  const history = { id: 'chat-message-history' }
+  const asked = (
+    text: string,
+    timeout = 5000
+  ): { text: string; screen: string; timeout: number } => ({
+    text,
+    screen: 'chat-message-history',
+    timeout
+  })
+  /** Answers each read in turn, and the last one from then on. */
+  const reads = (...screens: unknown[]): (() => Promise<unknown>) => {
+    let at = 0
+    return async () => screens[Math.min(at++, screens.length - 1)]
+  }
+
+  it('reads on while the words are on it, also inside a longer label', async function () {
+    let count = 0
+    const read = reads(
+      [history, { text: 'A probe' }],
+      [history, { text: 'Hugo S, A probe, 3:54 PM' }],
+      [history, { text: 'Message deleted' }]
+    )
+    await readUntilGone(async () => {
+      count += 1
+      return await read()
+    }, asked('A probe'))
+    expect(count).equals(3)
+  })
+
+  it('takes no answer from a read without the screen', async function () {
+    let count = 0
+    const read = reads(undefined, [], [history])
+    await readUntilGone(async () => {
+      count += 1
+      return await read()
+    }, asked('A probe'))
+    expect(count).equals(3)
+  })
+
+  it('finds words a tree writes escaped', async function () {
+    const error = await readUntilGone(
+      reads([history, { text: 'Say "hi"\nnow' }]),
+      asked('Say "hi"\nnow', 1)
+    ).catch((caught: unknown) => caught)
+    expect(String(error)).contains('is still on the screen')
+  })
+
+  it('says which of the two it never saw', async function () {
+    const stays = await readUntilGone(
+      reads([history, { text: 'A probe' }]),
+      asked('A probe', 1)
+    ).catch((caught: unknown) => caught)
+    expect(String(stays)).contains('A probe is still on the screen')
+    const away = await readUntilGone(reads([]), asked('A probe', 1)).catch(
+      (caught: unknown) => caught
+    )
+    expect(String(away)).contains('chat-message-history is not shown')
   })
 })
