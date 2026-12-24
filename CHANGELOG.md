@@ -79,6 +79,8 @@
 - changed: Test infrastructure: browser end-to-end rows run on browsers leased from the shared Mason device mesh by what the page needs (a GPU, video decoding), never on the machine running the tests; a test that still reads the page through the old browser connection, resizes the page, or needs an emulation the mesh browsers lack is recorded as blocked, naming what it waits for
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
+- added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
+- added: The pages of a league, a season, a division and a team show which of them they are
 - added: API: `GET /divisions/{id}?view=brief` answers a division alone, with its league and season and whether you read its people, without its teams and games
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Umpire requirements and the umpire schedule put divisions with no set order by start date, the newest first

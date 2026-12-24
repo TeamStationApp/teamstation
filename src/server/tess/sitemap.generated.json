@@ -360,6 +360,12 @@
           "path": "/divisions/:divisionId?tab=people"
         },
         {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/divisions/:divisionId?tab=orgs"
+        },
+        {
           "param": "when",
           "id": "past",
           "label": "Past",
@@ -1387,6 +1393,12 @@
           "id": "chats",
           "label": "Chats",
           "path": "/teams/:teamId?tab=chats"
+        },
+        {
+          "param": "tab",
+          "id": "orgs",
+          "label": "Orgs",
+          "path": "/teams/:teamId?tab=orgs"
         }
       ],
       "settings": []
