@@ -331,6 +331,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/location/googlePlaces.js',
   'server/location/ipPlaces.js',
   'server/location/places.js',
+  'server/loopTurn.js',
   'server/media/cameras.js',
   'server/media/codecString.js',
   'server/media/deleteVideo.js',
