@@ -304,8 +304,8 @@ function stepsOf(
 
 /**
  * Whether the history's frame, which paints nothing, only takes up a scroll
- * made in the same commit, so that its rows go on with the band's edge. Rows
- * that move further than the band does are drawn off their place.
+ * made in the same commit, so that its rows go on with the band's edge or stay
+ * where they were. Rows that move further are drawn off their place.
  */
 export function carriesItsRows(
   flag: MotionFlag,
@@ -323,7 +323,8 @@ export function carriesItsRows(
   const rows = stepsOf(/^chat-message-row/, at, samples)
   if (band == null || rows.length === 0) return false
   const by = band[1][1] - band[0][1]
-  return rows.every(([from, to]) => Math.abs(to[1] - from[1] - by) <= 2)
+  const ways = rows.map(([from, to]) => to[1] - from[1])
+  return [by, 0].some(way => ways.every(one => Math.abs(one - way) <= 2))
 }
 
 /** How far, and for how many frames, a row may go down with the band. */
@@ -545,6 +546,17 @@ export function paintsNothing(
       })
     )
   }
+  // A new name on the same thing: part way through a fade, it reads as one
+  // that came.
+  if (flag.kind === 'pop-in')
+    return eachOf(flag, id => {
+      const { label, swapOf } = samples.tracks[id]
+      const at = flag.frames.at(-1)!
+      if (swapOf == null || !NAMED_ANEW.test(label)) return false
+      const was = boxesOf(swapOf, samples)[at - 1]
+      const is = boxesOf(id, samples)[at]
+      return was != null && is != null && was[4] > 0.5 && isWithin(is, was)
+    })
   return (
     flag.kind === 'swap' &&
     (flag.elements.every(name => NAMED_ANEW.test(name)) ||
