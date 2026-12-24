@@ -15,7 +15,7 @@ import {
   masonBrowser,
   masonMotionPage,
   type Media,
-  NO_REDUCED_MOTION,
+  motionEmulation,
   parseArgs,
   runJob,
   SETUP,
@@ -32,8 +32,7 @@ type Frames = Array<{ t: number; boxes: Record<string, number[]> }>
 /**
  * A browser whose pages answer each `stop()` with the next of `stops` (the
  * last one repeats): by default `a` snaps (`moves`), or eases a few pixels.
- * Its sessions are numbered in the log as they are opened; `refuse` names
- * a mode it cannot run.
+ * Its sessions are numbered in the log as they are opened.
  */
 function fakeBrowser(
   moves: boolean,
@@ -43,8 +42,7 @@ function fakeBrowser(
       { t: 10, boxes: { a: [0, moves ? 100 : 496, 10, 10, 1, 1] } },
       { t: 30, boxes: { a: [0, moves ? 100 : 492, 10, 10, 1, 1] } }
     ]
-  ],
-  refuse?: 'motion' | 'reduced'
+  ]
 ): { browser: JobBrowser; log: string[] } {
   const log: string[] = []
   let stopped = 0
@@ -61,7 +59,6 @@ function fakeBrowser(
     return undefined
   }
   const browser: JobBrowser = {
-    cannotRun: mode => (mode === refuse ? `no ${mode} here` : null),
     open: async (mode, page) => {
       const session = ++sessions
       log.push(
@@ -335,46 +332,6 @@ describe('motionCli', () => {
     )
   })
 
-  it('fails each step of a mode the browser cannot run, unrun and never clean', async () => {
-    const { browser, log } = fakeBrowser(false, undefined, 'reduced')
-    const lines: string[] = []
-    const results = await runJob(
-      {
-        url: 'u',
-        quietMs: 0,
-        steps: [
-          { label: 'open', act: async () => undefined },
-          {
-            label: 'only motion',
-            modes: ['motion'],
-            act: async () => undefined
-          },
-          { label: 'close', act: async () => undefined }
-        ]
-      },
-      browser,
-      mkdtempSync(join(tmpdir(), 'motion-job-')),
-      ['motion', 'reduced'],
-      line => lines.push(line)
-    )
-    expect(
-      results.map(r => `${r.mode} ${r.label} ${r.error ?? 'ran'}`)
-    ).to.deep.equal([
-      'motion open ran',
-      'motion only motion ran',
-      'motion close ran',
-      'reduced open no reduced here',
-      'reduced close no reduced here'
-    ])
-    expect(lines.slice(3)).to.deep.equal([
-      'ERR  reduced open: no reduced here',
-      'ERR  reduced close: no reduced here'
-    ])
-    // No browser is opened for the mode that cannot run.
-    expect(log.filter(l => l.startsWith('open'))).to.have.length(1)
-    expect(exitCode(results)).to.equal(2)
-  })
-
   it('wraps a script for evalBrowserScript and reads its value back', () => {
     expect(evalBody(' window.__motion.stop(); ')).to.equal(
       'return JSON.stringify({ v: await (\nwindow.__motion.stop()\n) })'
@@ -414,6 +371,12 @@ describe('motionCli', () => {
       artifact: async (path: string) => {
         log.push(`fetch ${path}`)
         return Buffer.from('mp4')
+      },
+      command: async (
+        name: string,
+        emulation: { mediaFeatures: Record<string, string> }
+      ) => {
+        log.push(`${name} ${emulation.mediaFeatures['prefers-reduced-motion']}`)
       },
       openLink: async (url: string) => {
         log.push(`open ${url}`)
@@ -493,8 +456,6 @@ describe('motionCli', () => {
       media,
       '/x'
     )
-    expect(browser.cannotRun('motion')).to.equal(null)
-    expect(browser.cannotRun('reduced')).to.equal(NO_REDUCED_MOTION)
     const session = await browser.open('motion', {
       url: 'https://example.test/a',
       viewport
@@ -519,15 +480,17 @@ describe('motionCli', () => {
       .catch((e: unknown) => (error = e))
     expect((error as Error).message).to.equal('page failed to load')
     expect(log).to.deep.equal([
+      'setDeviceEmulation no-preference',
       'open https://example.test/a',
       'eval other',
       'release',
+      'setDeviceEmulation no-preference',
       'open https://example.test/b',
       'release'
     ])
   })
 
-  it('applies reduced motion in one place once Mason can', async () => {
+  it('sets prefers-reduced-motion for the mode before the page opens', async () => {
     const log: string[] = []
     const target = {
       lease: async () => fakeDevice(log),
@@ -537,11 +500,15 @@ describe('motionCli', () => {
       target,
       'h',
       { frames: () => [], strip: () => undefined },
-      '/x',
-      async () => log.push('reduce')
+      '/x'
     )
-    expect(browser.cannotRun('reduced')).to.equal(null)
     await browser.open('reduced', { url: 'https://example.test/', viewport })
-    expect(log).to.deep.equal(['reduce', 'open https://example.test/'])
+    expect(log).to.deep.equal([
+      'setDeviceEmulation reduce',
+      'open https://example.test/'
+    ])
+    expect(motionEmulation('motion')).to.deep.equal({
+      mediaFeatures: { 'prefers-reduced-motion': 'no-preference' }
+    })
   })
 })
