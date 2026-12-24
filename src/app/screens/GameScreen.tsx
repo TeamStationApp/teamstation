@@ -141,6 +141,7 @@ import { StoredFirst } from '../sync/storedFirst'
 import { useHeldGameControl, usePhoneOffline } from '../sync/useOffline'
 import { cacheStyles, useTheme } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
+import { type BoxNews, makeBoxNews } from './boxNews'
 import { BoxScore } from './BoxScore'
 import { EventInfoTab } from './EventInfoTab'
 import { defaultEventTab, eventEndTime } from './eventTabPolicy'
@@ -723,12 +724,23 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // taking it again would leave a gap no frame covers, and a post in it would be
   // skipped once the subscription is held again.
   const isEvent = game?.eventKind === 'event'
+  /** How many times the box score has had to be read again. */
+  const [boxNews, setBoxNews] = useState(0)
+  /** Decides that, from what the subscription hears and the box answers. */
+  const boxTeller = useRef<BoxNews | null>(null)
   useEffect(() => {
     if (props.socket == null || isEvent) return
     gameHeld.current = 'asked'
+    // The box is read again when its figures are built, not as each play
+    // arrives, and stays on show meanwhile.
+    const teller = makeBoxNews(() => {
+      setBoxNews(count => count + 1)
+    })
+    boxTeller.current = teller
     let unsubscribe: () => void
     try {
       unsubscribe = props.socket.subscribe(gameId, event => {
+        teller.heard(event)
         if (event.type === 'error' || event.type === 'updateRequired') {
           gameHeld.current = 'refused'
           return
@@ -759,8 +771,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               await refreshGame(event.type === 'resync')
             })
             .catch(() => undefined)
-          // The box is read again too, and stays on show meanwhile.
-          setBoxNews(count => count + 1)
         }
       })
     } catch {
@@ -769,6 +779,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
     return () => {
       gameHeld.current = 'asked'
+      teller.stop()
+      boxTeller.current = null
       unsubscribe()
     }
   }, [props.socket, gameId, isEvent, refreshGame])
@@ -826,8 +838,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
   const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
-  /** How many notices the box score has had to be read again for. */
-  const [boxNews, setBoxNews] = useState(0)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
   /**
@@ -1401,6 +1411,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
     client.boxScore(gameId).then(
       rows => {
+        if (boxReading.current === reading) boxTeller.current?.answered(rows)
         answered(() => rows)
       },
       () => {

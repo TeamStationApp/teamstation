@@ -57940,6 +57940,48 @@
       "file": "e2e/tests/scoring/between-pitches/runner-reasons.e2e.ts"
     },
     {
+      "id": "scoring/box-score/last-play#game-page",
+      "title": "A live game's box score shows the last of a quick run of plays with nothing after it, reading once a build",
+      "kind": "e2e",
+      "covers": [
+        "src/server/statsBuilder/builder.ts",
+        "src/server/socket/gameChanges.ts",
+        "src/server/socket/fanout.ts",
+        "src/app/screens/boxNews.ts",
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/GameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "socket-drop",
+        "api-500",
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/box-score/last-play",
+      "file": "e2e/tests/scoring/box-score/last-play.e2e.ts"
+    },
+    {
       "id": "scoring/box-score/pitcher-order#mound-order",
       "title": "The box score lists a side's pitchers in the order they pitched",
       "kind": "e2e",

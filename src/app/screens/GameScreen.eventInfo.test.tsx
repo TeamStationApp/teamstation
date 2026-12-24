@@ -17,7 +17,7 @@ import {
 import { HttpError } from '../../common/errors'
 import { asEventInfo } from '../../common/eventInfo'
 import { eventArrivalTime, eventHeroLines } from '../../common/eventTime'
-import type { GameSocketEvent } from '../../common/gameSocket'
+import type { GameSocketEvent, PlayEditsData } from '../../common/gameSocket'
 import { ACK_GIVE_UP_MS, COALESCE_MS } from '../../common/screenScope'
 import { userIdOfGumbo } from '../../common/userId'
 import {
@@ -38,6 +38,7 @@ import { Reveal } from '../components/Reveal'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { BOX_LATE_MS } from './boxNews'
 import { GameScreen } from './GameScreen'
 
 const notices = new ScreenNotices()
@@ -1095,17 +1096,23 @@ describe('the box score tab as its game is played', () => {
   /** The game on its Box Score tab, each read of the box answered by hand. */
   async function boxPage(): Promise<{
     reads: Read[]
+    /** How many times the game itself has been read. */
+    gameReads: () => number
     hear: (event: Partial<GameSocketEvent>) => Promise<void>
     show: (gameId: string) => Promise<void>
   }> {
     const { client, game } = fixture()
-    client.game = async id => ({
-      ...game,
-      id,
-      status: 'inProgress',
-      hasScoringEvents: true,
-      linescore: { away: side([1]), home: side([0]) }
-    })
+    let gamesRead = 0
+    client.game = async id => {
+      gamesRead++
+      return {
+        ...game,
+        id,
+        status: 'inProgress',
+        hasScoringEvents: true,
+        linescore: { away: side([1]), home: side([0]) }
+      }
+    }
     const reads: Read[] = []
     client.boxScore = async gameId =>
       await new Promise((resolve, reject) => {
@@ -1145,6 +1152,7 @@ describe('the box score tab as its game is played', () => {
     await show('g1')
     return {
       reads,
+      gameReads: () => gamesRead,
       show,
       hear: async event => {
         await act(async () => {
@@ -1180,9 +1188,29 @@ describe('the box score tab as its game is played', () => {
   const says = (words: string): boolean =>
     document.body.textContent!.includes(words)
 
+  /** A `playEdits` that names no edit: the game is to be read again. */
+  const readAgain = (
+    marks: Partial<PlayEditsData> = {}
+  ): Partial<GameSocketEvent> => ({
+    type: 'change',
+    kind: 'playEdits',
+    data: {
+      generation: 0,
+      fromDigest: null,
+      digest: null,
+      namesDigest: null,
+      edits: null,
+      ...marks
+    }
+  })
+  const built: Partial<GameSocketEvent> = {
+    type: 'change',
+    kind: 'boxScore',
+    data: {}
+  }
   const news: Array<[string, Partial<GameSocketEvent>]> = [
-    ['playEdits', { type: 'change', kind: 'playEdits' }],
-    ['game', { type: 'change', kind: 'game' }],
+    ['boxScore', built],
+    ['rename’s', readAgain()],
     ['resync', { type: 'resync' }]
   ]
   for (const [name, event] of news)
@@ -1213,6 +1241,69 @@ describe('the box score tab as its game is played', () => {
       expect(reads).length(3)
       expect(parts()).deep.equals(shown)
     })
+
+  it('reads the game and not the box as a play arrives, and the box once when its figures are built', async () => {
+    const { reads, gameReads, hear } = await boxPage()
+    await answer(reads[0], boxOf(starter))
+    const before = gameReads()
+    await hear({
+      type: 'change',
+      kind: 'playEdits',
+      data: {
+        generation: 0,
+        fromDigest: 'd0',
+        digest: 'd1',
+        namesDigest: 'n0',
+        edits: [{ op: 'remove', atBatIndex: 3 }],
+        currentPlay: null
+      }
+    })
+    await hear({
+      type: 'change',
+      kind: 'game',
+      data: { status: 'inProgress', awayScore: 1, homeScore: 0 }
+    })
+    expect(gameReads()).equals(before + 2)
+    expect(reads).length(1)
+    await hear(built)
+    expect(reads).length(2)
+    expect(gameReads(), 'a build changes only the box').equals(before + 2)
+    await answer(reads[1], boxOf(starter, reliever))
+    expect(says('Remy')).equals(true)
+    expect(reads).length(2)
+  })
+
+  it('reads the game and never the box for a run of radar corrections', async () => {
+    const { reads, gameReads, hear } = await boxPage()
+    await answer(reads[0], boxOf(starter))
+    const before = gameReads()
+    for (let pitch = 0; pitch < 10; pitch++)
+      await hear(readAgain({ speedsOnly: true }))
+    expect(gameReads()).equals(before + 10)
+    expect(reads).length(1)
+  })
+
+  it('reads a box answered as pending again after the late wait, once, when no build is announced', async () => {
+    const waits = heldTimers(BOX_LATE_MS)
+    try {
+      const { reads } = await boxPage()
+      const pending: BoxScore = {
+        ...boxOf(starter),
+        stats: { status: 'pending', detail: null, builtAt: null }
+      }
+      await answer(reads[0], pending)
+      expect(waits.pending()).equals(1)
+      await act(async () => {
+        waits.fire()
+      })
+      expect(reads).length(2)
+      await answer(reads[1], pending)
+      expect(waits.pending()).equals(0)
+      expect(reads).length(2)
+    } finally {
+      waits.restore()
+    }
+  })
 
   it('keeps the box when a read again fails, and reads at the next notice', async () => {
     const { reads, hear } = await boxPage()
@@ -1248,7 +1339,7 @@ describe('the box score tab as its game is played', () => {
     const { reads, hear } = await boxPage()
     await answer(reads[0], boxOf(starter))
     await choose('Info')
-    await hear({ type: 'resync' })
+    await hear(built)
     expect(reads).length(1)
     await choose('Box score')
     expect(reads).length(2)
@@ -1265,7 +1356,7 @@ describe('the box score tab as its game is played', () => {
   it('clears the box at another game’s address, and never draws the first game’s late answer', async () => {
     const { reads, hear, show } = await boxPage()
     await answer(reads[0], boxOf(starter))
-    await hear({ type: 'resync' })
+    await hear(built)
     expect(reads.map(read => read.gameId)).deep.equals(['g1', 'g1'])
     await show('g2')
     expect(says('Blair')).equals(false)
