@@ -15,6 +15,10 @@ interface Clocked {
  * use all of it up before anything is drawn, and the change would snap. The
  * phones run it on a thread that a commit does not hold up, so there it is
  * left as it is.
+ *
+ * All that one commit sets starts in the same frame, so a row that comes takes
+ * just the room of the one that goes. The browser can stamp that frame with a
+ * time in the middle of the commit, before some of them were set.
  */
 export function fromFirstFrame<T>(animation: T): T {
   if (Platform.OS !== 'web') return animation
@@ -23,17 +27,15 @@ export function fromFirstFrame<T>(animation: T): T {
       typeof animation === 'function' ? animation() : animation
     ) as Clocked
     const { onStart, onFrame } = clocked
-    let setAt: number | undefined
+    // Reanimated's first call is made as it is set, the next by a frame.
+    let calls = 0
     clocked.onStart = (self, from, now, before) => {
-      setAt = now
+      calls = 0
       onStart(self, from, now, before)
     }
     clocked.onFrame = (self, now) => {
-      // The first call is made as it is set, not by a frame.
-      if (setAt != null && now > setAt) {
-        setAt = undefined
-        onStart(self, self.current, now, undefined)
-      }
+      calls++
+      if (calls === 2) onStart(self, self.current, now, undefined)
       return onFrame(self, now)
     }
     return clocked
