@@ -28,6 +28,7 @@ import type { TeamStationClient } from '../../common/api'
 import { editableRatingsMessage } from '../../common/draftRatings'
 import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import { asDraftList, draftsPath } from '../../common/leagueDraftClient'
 import {
   type DraftBoard,
   type DraftList,
@@ -83,6 +84,7 @@ import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
 import { randomUuid } from '../stream/randomUuid'
+import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { DraftImports } from './DraftImports'
@@ -263,7 +265,22 @@ export function LeagueDraftScreen({
     const revision = ++seq.current
     try {
       if (recordId == null) {
-        const r = await api.list(leagueId, { season: seasonId })
+        // What the phone stored of the list paints while the read is out.
+        const stored = new StoredFirst()
+        stored
+          .paint(
+            client,
+            draftsPath(leagueId, { season: seasonId }),
+            asDraftList,
+            value => {
+              setList(shown => shown ?? value)
+            },
+            () => active.current && revision === seq.current
+          )
+          .catch(() => undefined)
+        const r = await api.list(leagueId, { season: seasonId }).finally(() => {
+          stored.answered()
+        })
         if (active.current && revision === seq.current) setList(r)
       } else {
         const r =
@@ -291,7 +308,7 @@ export function LeagueDraftScreen({
       }
       throw e
     }
-  }, [api, leagueId, seasonId, recordId])
+  }, [client, api, leagueId, seasonId, recordId])
   const readSeason = board?.season.id
   useEffect(() => {
     if (readSeason != null) onSeason?.(readSeason)
