@@ -784,6 +784,39 @@ describe('Add existing division, from a season', () => {
     }
   })
 
+  it('goes back to the top as a search is answered on a phone, and stays put in a browser', async () => {
+    const os = Platform.OS
+    /** The tops the page is sent to, from here on. */
+    const watched = (): unknown[] => {
+      const tops: unknown[] = []
+      // React Native Web gives its scroller's node a `scrollTo` of its own.
+      const page = [...document.querySelectorAll('*')].find(node =>
+        Object.hasOwn(node, 'scrollTo')
+      )!
+      page.scrollTo = (to?: unknown) => {
+        tops.push((to as { y?: number }).y)
+      }
+      return tops
+    }
+    try {
+      const { api } = seasonClient([])
+      await mount(api, linking('szn_spring'))
+      const browser = watched()
+      await type('maj')
+      await settle(600)
+      expect(browser, 'in a browser').deep.equals([])
+      await act(async () => root?.unmount())
+      ;(Platform as { OS: string }).OS = 'ios'
+      await mount(api, linking('szn_spring'))
+      const phone = watched()
+      await type('maj')
+      await settle(600)
+      expect(phone, 'once a search').deep.equals([0])
+    } finally {
+      ;(Platform as { OS: string }).OS = os
+    }
+  })
+
   it('floats the field at the bottom on a phone, over a list that ends clear of it, and takes it away for the review card', async () => {
     const os = Platform.OS
     ;(Platform as { OS: string }).OS = 'ios'
