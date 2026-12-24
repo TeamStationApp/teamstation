@@ -28,6 +28,18 @@ export interface FollowsTable {
   created_at: Generated<Date>
 }
 
+/**
+ * One slug for each team and each person who is not deleted (160slugs). Its
+ * triggers write it; nothing else does.
+ */
+export interface SlugsTable {
+  slug: string
+  /** Exactly one of `user_id` and `team_id` is set. */
+  user_id: string | null
+  team_id: string | null
+  created_at: Generated<Date>
+}
+
 export interface UsersTable {
   id: string
   /** Original historical identifier, retained for migrated accounts only. */
@@ -1964,6 +1976,7 @@ export interface Database extends DraftTables {
   user_tags: UserTagsTable
   creation_idempotency: CreationIdempotencyTable
   follows: FollowsTable
+  slugs: SlugsTable
   group_requests: GroupRequestsTable
   group_request_sides: GroupRequestSidesTable
   notification_events: NotificationEventsTable
