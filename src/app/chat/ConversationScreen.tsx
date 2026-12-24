@@ -68,6 +68,12 @@ import { ChatDropTarget } from './ChatDropTarget'
 import * as platformFiles from './chatFiles'
 import type { PickedFile, PickSource, StagedFile } from './chatFileTypes'
 import {
+  type DrawnHistory,
+  type HistoryChange,
+  historyChange,
+  SENT_MS
+} from './chatHistoryChange'
+import {
   type ChatHistoryHandle,
   ChatHistoryList,
   useChatHistoryKeyboard
@@ -93,6 +99,7 @@ import {
   typingNames
 } from './chatModel'
 import { useDrawn } from './chatMotion'
+import { ChatScale } from './ChatScale'
 import { getChatStyles } from './chatStyles'
 import { ChatViewport, useChatViewport } from './ChatViewport'
 import {
@@ -116,6 +123,13 @@ import { EmojiPicker } from './EmojiPicker'
 import { type MessageView, reactionKey } from './engine/apply'
 import type { ConversationView, GrantApproval } from './engine/engine'
 import { findOriginal, replyExcerpt } from './engine/reply'
+import { HistoryBubble } from './HistoryBubble'
+import {
+  HeaderPiece,
+  HistoryItems,
+  HistoryRow,
+  RestingRow
+} from './HistoryPieces'
 import { historyStatusText, sendStatusText } from './historyStatus'
 import { MentionPicker } from './MentionPicker'
 import { MessageBubble } from './MessageBubble'
@@ -211,6 +225,10 @@ const FOLLOW_THRESHOLD = 48
  * between two scroll events (100 ms), so the last of them has arrived.
  */
 export const GROWTH_QUIET_MS = 250
+/** An iPhone's rows this far from the end, in points, are seen to jump there. */
+const FOLLOW_STEP = 8
+/** How long an opened history may still be measuring its first rows. */
+export const OPENING_MS = 500
 
 /** How often, and how many times, Android is asked again for an offset. */
 const ASK_AGAIN_MS = 40
@@ -237,6 +255,49 @@ function endJumpLanding(
 }
 
 const keyOfMessage = (message: MessageView): string => message.id
+const keyOfNotice = (notice: Notice): string => notice.key
+const keyOfApproval = (approval: GrantApproval): string =>
+  String(approval.requestId)
+const NO_NOTICES: Notice[] = []
+
+/** Rows that change out of sight, or all of them, which are faded out. */
+type Resting = ReadonlySet<string> | 'all'
+const NONE_REST: Resting = new Set<string>()
+
+/** How long the rows a view changes out of sight take to be drawn again. */
+const RESTING_MS = 100
+
+/** How long an arriving row may take to be drawn by the list, to grow in. */
+const ARRIVAL_MS = 1000
+
+/** Names what a row draws that can change its size. */
+function rowContent(
+  view: ConversationView,
+  message: MessageView,
+  notices: Notice[] | undefined
+): string {
+  return JSON.stringify([
+    message.status,
+    message.body,
+    message.edited,
+    message.senderName,
+    message.attachments.length,
+    message.preview == null
+      ? undefined
+      : [
+          message.preview.url,
+          message.preview.title,
+          message.preview.description
+        ],
+    message.quote == null
+      ? undefined
+      : [message.quote.status, message.quote.authorName, message.quote.snippet],
+    message.sentBeforeSafetyNumberChange,
+    message.readBy.length,
+    view.pins?.some(pin => pin.messageId === message.id),
+    notices?.map(keyOfNotice)
+  ])
+}
 
 /** How long after the banner has gone the composer has its whole height. */
 const SWAP_REST_MS = 50
@@ -345,6 +406,8 @@ export function ConversationScreen(
   reducedNow.current = reducedMotion
   const slideHistory = useRef(historyMotion.slide)
   slideHistory.current = historyMotion.slide
+  const crossfadeHistory = useRef(historyMotion.crossfade)
+  crossfadeHistory.current = historyMotion.crossfade
 
   const [localDraftOwner] = useState(() => {
     const state = newChatWorkspaceState()
@@ -386,6 +449,12 @@ export function ConversationScreen(
   const bodyRefs = useRef(new Map<string, React.ComponentRef<typeof View>>())
   const refreshAttention = useRef<(manual?: boolean) => void>(() => {})
   const committed = useRef(0)
+  /** The pane the rows are read in, on the screen now. */
+  const readerPane = (): DOMRect | undefined =>
+    (Platform.OS === 'web'
+      ? scroller.current?.getNativeScrollRef()
+      : viewport.frame.current
+    )?.getBoundingClientRect()
   const publishView = (next: ConversationView | undefined): void => {
     const pending = new Set(
       latestView.current?.messages
@@ -424,16 +493,14 @@ export function ConversationScreen(
         scroller.current,
         messageRefs.current
       )
-      const pane =
-        Platform.OS === 'web'
-          ? undefined
-          : viewport.frame.current?.getBoundingClientRect()
+      const pane = readerPane()
       const offset =
         physical?.offset ??
         scroller.current?.state()?.scroll ??
         scrolled.current.offset
-      // Native layout can shift between the last throttled scroll event and
-      // decryption. Capture the mounted rows in the same frame as the reader.
+      // Layout can shift between the last throttled scroll event, or a row's
+      // last measure in a browser, and decryption. Capture the mounted rows in
+      // the same frame as the reader.
       const positions =
         pane == null || pane.height === 0
           ? messagePositions.current
@@ -481,15 +548,150 @@ export function ConversationScreen(
         }
       }
     }
-    setView(
+    showView(
       next == null
         ? undefined
         : projectAttentionHistory(next, attentionSession.current)
     )
   }
+  // Every message drawn since the conversation opened: one drawn before never
+  // arrives again.
+  const drawnHistory = useRef<DrawnHistory>({ ids: new Set(), newest: 0 })
+  const settledHistory = useRef(false)
+  // Messages about to grow in, until when each may be drawn first to do so.
+  const arriving = useRef(new Map<string, number>())
+  const growingRows = useRef(new Set<string>())
+  // The view the history's crossfade is about to put on show.
+  const nextView = useRef<ConversationView | undefined>(undefined)
+  const [resting, setResting] = useState<Resting>(NONE_REST)
+  useEffect(() => {
+    if (resting === NONE_REST) return
+    // The list draws its rows again a render or two after this one.
+    const timer = setTimeout(() => {
+      setResting(NONE_REST)
+    }, RESTING_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [resting])
+  /** The reader is at the newest message, and nothing else holds them. */
+  const followsNewest = (): boolean =>
+    restoreAnchor.current == null &&
+    restoreTarget.current == null &&
+    measuringJump.current == null &&
+    prepend.current == null &&
+    readsAtEnd()
+  /** How the messages of a view take the place of those on show. */
+  const changeTo = (next: ConversationView): HistoryChange => {
+    const current = nextView.current ?? latestView.current
+    const { height, content, hasPosition } = scrolled.current
+    settledHistory.current ||=
+      drawnHistory.current.ids.size > 0 &&
+      !initialFollow.current &&
+      height > 0 &&
+      content > 0 &&
+      (hasPosition || Platform.OS !== 'web') &&
+      restoreAnchor.current == null &&
+      restoreTarget.current == null
+    return historyChange({
+      drawn: drawnHistory.current,
+      next: next.messages,
+      saysNone: current?.messages.length === 0 && !current.earlierLost,
+      answered: answered.current,
+      settled: settledHistory.current,
+      follows: followsNewest(),
+      short: height > 0 && content > 0 && content - height < 1
+    })
+  }
+  /**
+   * The rows that a view changes out of sight. As it changes several, which
+   * unlocks a history, so are those that start above what a reader further up
+   * reads: they would push it down for as long as they grew.
+   */
+  const outOfSight = (next: ConversationView): Resting => {
+    const current = latestView.current
+    const pane = viewport.frame.current?.getBoundingClientRect()
+    if (current == null || pane == null || pane.height <= 0) return NONE_REST
+    const before = noticesIn(current)
+    const after = noticesIn(next)
+    const was = new Map(
+      current.messages.map((message, index) => [message.id, index] as const)
+    )
+    const changed: Array<{ id: string; box: DOMRect }> = []
+    next.messages.forEach((message, index) => {
+      const row = messageRefs.current.get(message.id)
+      const old = was.get(message.id)
+      if (row == null || old == null) return
+      if (
+        rowContent(current, current.messages[old], before.get(old)) ===
+        rowContent(next, message, after.get(index))
+      )
+        return
+      const box = row.getBoundingClientRect()
+      if (box.height > 0) changed.push({ id: message.id, box })
+    })
+    const reads = pane.top + readableTop.current
+    const above = changed.length > 1 && !readsAtEnd()
+    const found = changed.filter(
+      ({ box }) =>
+        box.bottom <= pane.top ||
+        box.top >= pane.bottom ||
+        (above && box.top < reads - 0.5)
+    )
+    return found.length === 0 ? NONE_REST : new Set(found.map(({ id }) => id))
+  }
+  const showView = (next: ConversationView | undefined): void => {
+    if (next == null) {
+      nextView.current = undefined
+      setView(undefined)
+      return
+    }
+    if (nextView.current != null) {
+      // The rows are fading out: this is what they fade in with.
+      nextView.current = next
+      return
+    }
+    const change = changeTo(next)
+    const arrive = (): void => {
+      if (change.how !== 'arrive') return
+      const until = Date.now() + ARRIVAL_MS
+      for (const id of change.ids) arriving.current.set(id, until)
+    }
+    if (
+      change.how === 'crossfade' ||
+      // With Reduce Motion on, the rows an arrival moves change place unseen.
+      (change.how === 'arrive' && reducedNow.current)
+    ) {
+      // Nobody is there to see it, and a hidden page draws no frames.
+      if (readableNow()) {
+        nextView.current = next
+        crossfadeHistory.current(() => {
+          const latest = nextView.current
+          nextView.current = undefined
+          if (latest == null || !mounted.current) return
+          arrive()
+          setHeldEnd(undefined)
+          setResting('all')
+          setView(latest)
+        })
+        return
+      }
+    } else arrive()
+    setResting(outOfSight(next))
+    setView(next)
+  }
   const [view, setView] = useState<ConversationView | undefined>(undefined)
   useLayoutEffect(() => {
     committed.current += 1
+    if (view == null) return
+    const { current: drawn } = drawnHistory
+    for (const message of view.messages) {
+      // The list gives a row it has not measured its estimated height.
+      if (!drawn.ids.has(message.id) && arriving.current.has(message.id))
+        scroller.current?.reportRowHeight(message.id, 0)
+      drawn.ids.add(message.id)
+      drawn.newest = Math.max(drawn.newest, message.seq)
+    }
   }, [view])
   const latestView = useRef<ConversationView | undefined>(undefined)
   latestView.current = view
@@ -696,6 +898,49 @@ export function ConversationScreen(
       props.active !== false && mentionChoosing == null && reacting == null
   })
   const { endPadding, managesEndInset } = keyboard
+  // Until when a shorter composer band is a sent draft's room closing.
+  const sentUntil = useRef(0)
+  // With Reduce Motion on, that room stays until the rows have faded out for
+  // the message, which then takes their new places with them.
+  const [heldEnd, setHeldEnd] = useState<number>()
+  useEffect(() => {
+    if (heldEnd == null) return
+    // No message came: the rows move unseen all the same.
+    const timer = setTimeout(() => {
+      crossfadeHistory.current(() => {
+        setHeldEnd(undefined)
+      })
+    }, SENT_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [heldEnd])
+  const contentBottom = Math.max(viewport.contentBottom, heldEnd ?? 0)
+  /** A follower's own message is on its way, and its draft about to clear. */
+  const draftSent = (): void => {
+    if (!followsNewest()) return
+    sentUntil.current = Date.now() + SENT_MS
+    // The phones' list pads its own end (`onComposerLayout`).
+    if (reducedNow.current && !managesEndInset) setHeldEnd(contentBottom)
+  }
+  const endedAt = useRef(contentBottom)
+  useLayoutEffect(() => {
+    const gone = endedAt.current - contentBottom
+    endedAt.current = contentBottom
+    if (
+      gone <= 0 ||
+      managesEndInset ||
+      reducedNow.current ||
+      Date.now() >= sentUntil.current ||
+      !followsNewest()
+    )
+      return
+    // The end has dropped by as much as the offset could: the rows are drawn
+    // where they were, and ease down as their message grows them up. That is
+    // the emptied field's one step; the band then closes the rest eased.
+    sentUntil.current = 0
+    slideHistory.current(-Math.min(gone, Math.max(0, scrolled.current.offset)))
+  }, [contentBottom, managesEndInset])
   // Clearance the list keeps as a scroll inset instead of content padding.
   const insetOutsideContent = useCallback(
     (contentBottom: number): number =>
@@ -735,6 +980,9 @@ export function ConversationScreen(
   const scroller = useRef<ChatHistoryHandle>(null)
   // Rows above the virtualized history: banners and the earlier-page control.
   const historyHeader = useRef(0)
+  // The gap each row and each piece of the header carries above it, the first
+  // one's taken from the clearance above the history.
+  const rowGap = theme.rem(theme.spaceSmRem)
   // Rows kept mounted off screen: a jump's target while it is measured.
   const [mountedTarget, setMountedTarget] = useState<string>()
   // Where the list is, to keep it on the newest message while the person
@@ -961,6 +1209,73 @@ export function ConversationScreen(
   const followEnd = useCallback((): void => {
     scroller.current?.scrollToEnd({ animated: false })
   }, [])
+  const opened = useRef<{ id: string; at: number } | undefined>(undefined)
+  /**
+   * Takes a following reader to the end the content has just grown to. An
+   * iPhone is told of the growth by JavaScript, all at once when that was busy,
+   * so a step a person would see is eased, and one already on its way goes on
+   * to the new end. What the opening still measures, more than a screen, and
+   * Reduce Motion go there at once; so does Android, whose own scrolling
+   * already keeps up, and which an ease beside it would only make waver.
+   */
+  const followGrowth = useRef<() => void>(() => {})
+  // Where a follower was last taken, until the list hears of that scroll.
+  const taken = useRef<{ heard: number | undefined; at: number } | undefined>(
+    undefined
+  )
+  followGrowth.current = () => {
+    if (opened.current?.id !== conversationId)
+      opened.current = { id: conversationId, at: Date.now() }
+    const { content, height } = scrolled.current
+    const to = Math.max(0, content - height)
+    const heard = scroller.current?.state()?.scroll
+    const from =
+      readerEase.current?.at ??
+      (taken.current != null && taken.current.heard === heard
+        ? taken.current.at
+        : (heard ?? scrolled.current.offset))
+    const land = (): void => {
+      if (readerEase.current != null) {
+        stopEase.current()
+        scrolled.current.offset = to
+      }
+      taken.current = { heard: scroller.current?.state()?.scroll, at: to }
+    }
+    if (
+      Platform.OS !== 'ios' ||
+      reducedNow.current ||
+      !paneActive.current ||
+      menuReading.current != null ||
+      height <= 0 ||
+      Date.now() - opened.current.at < OPENING_MS ||
+      to - from > height ||
+      (readerEase.current == null && to - from <= FOLLOW_STEP) ||
+      to <= from
+    ) {
+      followEnd()
+      land()
+      return
+    }
+    readerEase.current = {
+      at: from,
+      dirty: readerEase.current?.dirty === true
+    }
+    historyMotion.easeOffset(
+      from,
+      to,
+      y => {
+        if (readerEase.current == null) return
+        readerEase.current.at = y
+        scroller.current?.scrollTo({ y, animated: false })
+      },
+      () => {
+        const dirty = readerEase.current?.dirty === true
+        // Not to the end: the content may have grown again, untold as yet.
+        land()
+        if (dirty) restoreForGeometry.current()
+      }
+    )
+  }
   const syncLiveEdge = useCallback((): void => {
     // Message actions lift the reader without moving it.
     if (menuReading.current != null) return
@@ -1786,6 +2101,38 @@ export function ConversationScreen(
     }
     return true
   }
+  /**
+   * On the web, keeps the reader of an unlocked history on their row before the
+   * frame that moved it is painted. The list holds the first row in its view,
+   * which runs up behind the header: the rows there grow as they unlock, and
+   * would push down all that shows until the restoration has measured them.
+   */
+  const holdRecovered = (): void => {
+    const saved = settlingAnchor.current?.anchor
+    const anchor = restoreAnchor.current
+    if (
+      Platform.OS !== 'web' ||
+      saved == null ||
+      anchor?.id !== saved.id ||
+      !mounted.current ||
+      !paneActive.current ||
+      !widthLayoutReady() ||
+      readerEase.current != null ||
+      menuReading.current != null ||
+      measuringJump.current != null
+    )
+      return
+    const row = messageRefs.current.get(anchor.id)?.getBoundingClientRect()
+    const pane = readerPane()
+    const at = scroller.current?.getNativeScrollRef()?.scrollTop
+    if (row == null || pane == null || at == null || row.height <= 0) return
+    const drift = row.top - pane.top - anchor.relativeY
+    if (Math.abs(drift) <= 0.5) return
+    const target = Math.max(0, at + drift)
+    restoreTarget.current = target
+    scrolled.current.offset = target
+    scroller.current?.scrollTo({ y: target, animated: false })
+  }
   const settleRestoredAnchor = (): void => {
     if (settleTimer.current != null) return
     settleTimer.current = setTimeout(() => {
@@ -2258,7 +2605,7 @@ export function ConversationScreen(
   }, [menu, view?.messages, props.active, theme, syncLiveEdge])
   const previousClearances = useRef({
     top: viewport.readableTop,
-    bottom: viewport.contentBottom,
+    bottom: contentBottom,
     keyboard: viewport.softwareKeyboardOpen,
     drawer: composerOverlay
   })
@@ -2442,21 +2789,21 @@ export function ConversationScreen(
     const previous = previousClearances.current
     previousClearances.current = {
       top: viewport.readableTop,
-      bottom: viewport.contentBottom,
+      bottom: contentBottom,
       keyboard: viewport.softwareKeyboardOpen,
       drawer: composerOverlay
     }
     // An end inset outside the scroll content (native) still ends the history.
     if (scrolled.current.content > 0)
       scrolled.current.content +=
-        insetOutsideContent(viewport.contentBottom) -
+        insetOutsideContent(contentBottom) -
         insetOutsideContent(previous.bottom)
     // A follower may read a little short of the end, by the threshold at most:
     // taken to it as the band first moves, the rows ease there.
     const actual =
       Platform.OS === 'web' &&
       growing.current == null &&
-      previous.bottom !== viewport.contentBottom &&
+      previous.bottom !== contentBottom &&
       previous.top === viewport.readableTop &&
       readsAtEnd()
         ? readMessageScrollPosition(scroller.current, new Map())
@@ -2466,13 +2813,13 @@ export function ConversationScreen(
         ? 0
         : actual.geometry.content -
           // A browser has already cut an offset its shorter content cannot reach.
-          Math.max(0, viewport.contentBottom - previous.bottom) -
+          Math.max(0, contentBottom - previous.bottom) -
           actual.geometry.height -
           actual.offset
-    if (previous.bottom !== viewport.contentBottom && readsAtEnd()) holdGrowth()
+    if (previous.bottom !== contentBottom && readsAtEnd()) holdGrowth()
     if (
       previous.top === viewport.readableTop &&
-      (previous.bottom === viewport.contentBottom || managesEndInset)
+      (previous.bottom === contentBottom || managesEndInset)
     ) {
       // The list's own end inset grew: a saved reader held short of its place
       // can reach it now. A keyboard or drawer lifts the end on its own, also
@@ -2480,7 +2827,7 @@ export function ConversationScreen(
       // keyboard grows the end as it closes).
       const kept = heldShort.current
       if (
-        viewport.contentBottom > previous.bottom &&
+        contentBottom > previous.bottom &&
         kept != null &&
         restoreAnchor.current?.id === kept.id &&
         !viewport.softwareKeyboardOpen &&
@@ -2562,7 +2909,7 @@ export function ConversationScreen(
     }
   }, [
     viewport.readableTop,
-    viewport.contentBottom,
+    contentBottom,
     viewport.softwareKeyboardOpen,
     composerOverlay,
     theme,
@@ -2606,7 +2953,8 @@ export function ConversationScreen(
     let opened = false
     let opening = false
     let tries = 0
-    setView(undefined)
+    // On a return the conversation stands as it was until it is read again.
+    if (engine.view(conversationId) == null) showView(undefined)
     setFailed(false)
     const waiting = (): GrantApproval[] =>
       approvalsIn(engine.approvals(), conversationId, userId)
@@ -2680,7 +3028,7 @@ export function ConversationScreen(
         } else {
           draftOwner.forgetAttention(conversationId)
           attentionSession.current = undefined
-          setView(undefined)
+          showView(undefined)
           setFailed(true)
           setMenu(undefined)
         }
@@ -3105,6 +3453,7 @@ export function ConversationScreen(
       view,
       notices,
       highlight,
+      resting,
       bubbleWidth,
       swipe,
       savingEdit,
@@ -3117,6 +3466,7 @@ export function ConversationScreen(
       view,
       notices,
       highlight,
+      resting,
       bubbleWidth,
       swipe,
       savingEdit,
@@ -3141,20 +3491,46 @@ export function ConversationScreen(
     openLink: (address: string) => void
   }>(undefined)
   if (view == null) initialScrollChosen.current = false
-  if (failed && view == null) {
-    return (
-      <Screen>
-        <Text style={shared.error}>{lstrings.chat_cannot_load}</Text>
-      </Screen>
-    )
-  }
-  if (view == null) {
-    return (
-      <Screen>
-        <Text style={shared.muted}>{lstrings.common_loading}</Text>
-      </Screen>
-    )
-  }
+  /**
+   * The conversation, whole from its first frame since its glass would never
+   * draw under a fading parent, with the line that stood in for it fading out
+   * over it. One lost while it shows fades out under the line that says so.
+   */
+  const screen = (
+    conversation: React.ReactElement | null
+  ): React.ReactElement => (
+    <View style={styles.whole}>
+      <ChatScale
+        shown={conversation != null}
+        from={1}
+        fadesIn={false}
+        style={styles.whole}
+      >
+        {conversation}
+      </ChatScale>
+      <ChatScale
+        shown={conversation == null && !failed}
+        from={1}
+        fadesIn
+        style={styles.over}
+      >
+        <Screen>
+          <Text style={shared.muted}>{lstrings.common_loading}</Text>
+        </Screen>
+      </ChatScale>
+      <ChatScale
+        shown={conversation == null && failed}
+        from={1}
+        fadesIn
+        style={styles.over}
+      >
+        <Screen>
+          <Text style={shared.error}>{lstrings.chat_cannot_load}</Text>
+        </Screen>
+      </ChatScale>
+    </View>
+  )
+  if (view == null) return screen(null)
 
   const send = (): void => {
     const current = engine.view(conversationId)
@@ -3252,6 +3628,7 @@ export function ConversationScreen(
       return await engine.sendText(conversationId, body, quote)
     }
     const finish = (success: boolean, error?: unknown): void => {
+      if (success && submitted.editing == null) draftSent()
       const next = draftOwner.finish(conversationId, submission, success, error)
       if (
         success &&
@@ -3466,7 +3843,7 @@ export function ConversationScreen(
       : (message.senderName ?? lstrings.chat_former_member)
 
   const renderNotice = (notice: Notice): React.ReactElement => (
-    <View key={notice.key} style={styles.notice}>
+    <View style={styles.notice}>
       <Text style={styles.noticeText}>
         {notice.kind === 'lost'
           ? lstrings.chat_earlier_lost
@@ -3772,129 +4149,182 @@ export function ConversationScreen(
     settlingAnchor.current?.anchor === restoreAnchor.current
       ? settlingAnchor.current?.anchor.id
       : undefined
+  // A browser shows the jump in the frame it lands in: with the rows that fill
+  // the pane there, or they would pop in below it some frames on.
+  const targetAt =
+    Platform.OS === 'web' && mountedTarget != null
+      ? view.messages.findIndex(message => message.id === mountedTarget)
+      : -1
+  const { height: shows, content: extent } = scrolled.current
+  // By the height its rows have here on average, none less than a line's.
+  const rowsIn = (points: number): number =>
+    Math.ceil(
+      Math.max(0, points) /
+        Math.max(theme.rem(4), extent / Math.max(1, view.messages.length))
+    )
+  const aroundTarget =
+    targetAt < 0
+      ? mountedTarget == null
+        ? []
+        : [mountedTarget]
+      : view.messages
+          .slice(
+            // Those under the header and the composer show through them.
+            Math.max(0, targetAt - 1 - rowsIn(viewport.readableTop)),
+            targetAt + 1 + rowsIn(shows - viewport.readableTop)
+          )
+          .map(message => message.id)
   const alwaysRender = [
     ...new Set([
       ...(currentMenu == null ? [] : [currentMenu.id]),
       ...(mountedTarget == null || mountedTarget === currentMenu?.id
         ? []
-        : [mountedTarget]),
+        : aroundTarget),
       ...(recoveryRow == null || Platform.OS === 'web' ? [] : [recoveryRow])
     ])
   ]
-  const historyHeaderVisible =
-    view.historyLocked ||
-    sendStatusText(view.sendReadiness) != null ||
-    approvals.length > 0 ||
-    view.unverified ||
-    view.hasEarlier ||
-    (view.messages.length === 0 && !view.earlierLost)
+  const lockedWords =
+    view.historyRecovery == null
+      ? lstrings.chat_history_locked
+      : historyStatusText(view)
+  const sendWords = sendStatusText(view.sendReadiness)
+
+  // Scrolled out of sight, the header changes at once and the list holds the
+  // reader.
+  const headerRests =
+    resting === 'all' ||
+    viewport.contentTop + historyHeader.current - scrolled.current.offset <=
+      viewport.readableTop
   const historyHeaderRow = (
-    <View
-      style={{
-        gap: theme.rem(theme.spaceSmRem),
-        paddingBottom:
-          historyHeaderVisible && view.messages.length > 0
-            ? theme.rem(theme.spaceSmRem)
-            : 0
-      }}
-      onLayout={event => {
-        historyHeader.current = event.nativeEvent.layout.height
-        syncPositions()
-      }}
-    >
-      {view.historyLocked && (
-        <View style={[shared.banner, shared.bannerWarning]}>
-          <Icon name="lock" color={theme.warningColor} />
-          <Text style={shared.bannerText}>
-            {view.historyRecovery == null
-              ? lstrings.chat_history_locked
-              : historyStatusText(view)}
-          </Text>
-          {view.historyRecovery === 'retryableError' && (
-            <Button
-              label={lstrings.common_retry}
-              kind="secondary"
-              compact
-              busy={retryingHistory}
-              disabled={retryingHistory}
-              onPress={() => {
-                setRetryingHistory(true)
-                engine
-                  .refresh()
-                  .catch(() => {
-                    // The history warning remains visible; sending stays independent.
-                  })
-                  .finally(() => {
-                    setRetryingHistory(false)
-                  })
-              }}
-            />
-          )}
-        </View>
-      )}
-      {sendStatusText(view.sendReadiness) != null && (
-        <View style={[shared.banner, shared.bannerWarning]}>
-          <Text style={shared.bannerText}>
-            {sendStatusText(view.sendReadiness)}
-          </Text>
-        </View>
-      )}
-      {approvals.map(approval => (
-        <View key={approval.requestId} style={shared.banner}>
-          <Text style={shared.bannerText}>
-            {sprintf(
-              lstrings.chat_approval_request,
-              approval.name ?? lstrings.chat_former_member
-            )}
-          </Text>
-          <Button
-            label={lstrings.chat_review}
-            kind="secondary"
-            compact
-            onPress={() => {
-              identityPress.current()
-            }}
-          />
-        </View>
-      ))}
-      {view.unverified && (
-        <View style={[shared.banner, shared.bannerWarning]}>
-          <Text style={shared.bannerText}>{lstrings.chat_unverified}</Text>
-        </View>
-      )}
-      {view.hasEarlier && (
-        <Button
-          label={lstrings.chat_load_earlier}
-          kind="text"
-          onPress={() => {
-            atBottom.current = false
-            run(async () => {
-              historyGeneration.current += 1
-              discoveryPaused.current = true
-              setAttentionLoading(false)
-              await loadOlder()
-            })
-          }}
-        />
-      )}
-      {view.messages.length === 0 && !view.earlierLost && (
-        <Text style={[shared.muted, styles.empty]}>
-          {lstrings.chat_no_messages}
-        </Text>
-      )}
-    </View>
-  )
-  const historyFooterRow =
-    notices.get(view.messages.length) == null ? null : (
+    <RestingRow rests={headerRests}>
       <View
-        style={{
-          gap: theme.rem(theme.spaceSmRem),
-          paddingTop: theme.rem(theme.spaceSmRem)
+        testID="chat-history-header"
+        onLayout={event => {
+          historyHeader.current = event.nativeEvent.layout.height
+          syncPositions()
         }}
       >
-        {notices.get(view.messages.length)?.map(renderNotice)}
+        <HeaderPiece shown={view.historyLocked} gap={rowGap} resizes>
+          <View style={[shared.banner, shared.bannerWarning]}>
+            <Icon name="lock" color={theme.warningColor} />
+            <View style={styles.bannerWords}>
+              <ChatCrossfade id={lockedWords}>
+                <Text style={[shared.bannerText, styles.words]}>
+                  {lockedWords}
+                </Text>
+              </ChatCrossfade>
+            </View>
+            <ChatCrossfade
+              id={
+                view.historyRecovery === 'retryableError' ? 'retry' : undefined
+              }
+            >
+              <Button
+                label={lstrings.common_retry}
+                kind="secondary"
+                compact
+                busy={retryingHistory}
+                disabled={retryingHistory}
+                onPress={() => {
+                  setRetryingHistory(true)
+                  engine
+                    .refresh()
+                    .catch(() => {
+                      // The history warning remains visible; sending stays independent.
+                    })
+                    .finally(() => {
+                      setRetryingHistory(false)
+                    })
+                }}
+              />
+            </ChatCrossfade>
+          </View>
+        </HeaderPiece>
+        <HeaderPiece shown={sendWords != null} gap={rowGap} resizes>
+          <View style={[shared.banner, shared.bannerWarning]}>
+            <View style={styles.bannerWords}>
+              <ChatCrossfade id={sendWords}>
+                <Text style={[shared.bannerText, styles.words]}>
+                  {sendWords}
+                </Text>
+              </ChatCrossfade>
+            </View>
+          </View>
+        </HeaderPiece>
+        <HistoryItems
+          items={approvals}
+          keyOf={keyOfApproval}
+          gapAbove={rowGap}
+          resizes
+        >
+          {approval => (
+            <View style={shared.banner}>
+              <Text style={shared.bannerText}>
+                {sprintf(
+                  lstrings.chat_approval_request,
+                  approval.name ?? lstrings.chat_former_member
+                )}
+              </Text>
+              <Button
+                label={lstrings.chat_review}
+                kind="secondary"
+                compact
+                onPress={() => {
+                  identityPress.current()
+                }}
+              />
+            </View>
+          )}
+        </HistoryItems>
+        <HeaderPiece shown={view.unverified} gap={rowGap}>
+          <View style={[shared.banner, shared.bannerWarning]}>
+            <Text style={shared.bannerText}>{lstrings.chat_unverified}</Text>
+          </View>
+        </HeaderPiece>
+        {/* The last page's correction keeps the reader's row where it is, as
+          far as the offset can take the room this gives up; near the top the
+          rows ease over the rest of it. */}
+        <HeaderPiece
+          shown={view.hasEarlier}
+          still={scrolled.current.offset >= historyHeader.current}
+          gap={rowGap}
+        >
+          <Button
+            label={lstrings.chat_load_earlier}
+            kind="text"
+            onPress={() => {
+              atBottom.current = false
+              run(async () => {
+                historyGeneration.current += 1
+                discoveryPaused.current = true
+                setAttentionLoading(false)
+                await loadOlder()
+              })
+            }}
+          />
+        </HeaderPiece>
+        <HeaderPiece
+          shown={view.messages.length === 0 && !view.earlierLost}
+          gap={rowGap}
+        >
+          <Text style={[shared.muted, styles.empty]}>
+            {lstrings.chat_no_messages}
+          </Text>
+        </HeaderPiece>
       </View>
-    )
+    </RestingRow>
+  )
+  const historyFooterRow = (
+    <RestingRow rests={resting === 'all'}>
+      <HistoryItems
+        items={notices.get(view.messages.length) ?? NO_NOTICES}
+        keyOf={keyOfNotice}
+        gapAbove={rowGap}
+      >
+        {renderNotice}
+      </HistoryItems>
+    </RestingRow>
+  )
   acts.current = {
     jumpTo,
     reply,
@@ -3907,91 +4337,117 @@ export function ConversationScreen(
     }
   }
   rows.current = (message, index) => (
-    <View
+    <RestingRow
       key={message.id}
-      testID={`chat-message-row-${message.id}`}
-      ref={node => {
-        if (node == null) messageRefs.current.delete(message.id)
-        else messageRefs.current.set(message.id, node)
-      }}
-      collapsable={false}
-      onLayout={event => {
-        scroller.current?.reportRowHeight(
-          message.id,
-          event.nativeEvent.layout.height
-        )
-        acts.current?.rowPlaced(message.id)
-      }}
+      rests={resting === 'all' || resting.has(message.id)}
     >
-      {notices.get(index)?.map(renderNotice)}
-      <MessageBubble
-        onOpenLink={address => {
-          acts.current?.openLink(address)
+      <HistoryRow
+        gap={rowGap}
+        arrives={() => {
+          const until = arriving.current.get(message.id)
+          arriving.current.delete(message.id)
+          const comes = until != null && Date.now() < until
+          if (comes && !reducedNow.current) growingRows.current.add(message.id)
+          return comes
         }}
-        bodyRef={node => {
-          if (node == null) bodyRefs.current.delete(message.id)
-          else bodyRefs.current.set(message.id, node)
+        onStanding={() => {
+          growingRows.current.delete(message.id)
         }}
-        onBodyLayout={() => {
-          refreshAttention.current()
-        }}
-        message={message}
-        conversation={view.conversation}
-        members={view.members}
-        engine={engine}
-        files={files}
-        maxWidth={bubbleWidth}
-        swipe={swipe && !savingEdit && view.composer === 'enabled'}
-        actions={actionsFor(message, view).filter(
-          action => !savingEdit || action !== 'reply'
-        )}
-        pinned={view.pins?.some(pin => pin.messageId === message.id)}
-        userId={userId}
-        onJump={id => {
-          acts.current?.jumpTo(id)
-        }}
-        highlighted={highlight === message.id}
-        gestureGeneration={gestureGeneration}
-        showSenderAvatar={endsIncomingRun(
-          view.messages,
-          index,
-          notices.has(index + 1)
-        )}
-        onLongPress={(pressed, anchor, source) => {
-          if (actionsFor(pressed, view).length > 0) {
-            initialFollow.current = false
-            endGrowth()
-            stopEase.current()
-            const visible = readMessageScrollPosition(
-              scroller.current,
-              messageRefs.current
-            )
-            menuReading.current = {
-              offset: visible?.offset ?? scrolled.current.offset,
-              top: readableTop.current,
-              anchor: visible?.anchor ?? readingAnchor(messagePositions.current)
-            }
-            scrolled.current.offset = menuReading.current.offset
-            scrolled.current.anchor = menuReading.current.anchor
-            scrolled.current.hasPosition = true
-            scrolled.current.followNewest = false
-            atBottom.current = false
-            setMenu(pressed)
-            setMenuAnchor(anchor)
-            setMenuSource(source)
-          }
-        }}
-        onReact={pressed => {
-          setReacting(pressed)
-        }}
-        onReply={pressed => {
-          acts.current?.reply(pressed)
-        }}
-        onToggleReaction={(pressed, emoji, mine) => {
-          acts.current?.react(pressed, emoji, mine)
-        }}
-      />
-    </View>
+      >
+        <View
+          testID={`chat-message-row-${message.id}`}
+          ref={node => {
+            if (node == null) messageRefs.current.delete(message.id)
+            else messageRefs.current.set(message.id, node)
+          }}
+          collapsable={false}
+          onLayout={event => {
+            const { height } = event.nativeEvent.layout
+            // A row still growing in is as tall as the list sees it drawn.
+            if (height > 0 && !growingRows.current.has(message.id))
+              scroller.current?.reportRowHeight(message.id, height + rowGap)
+            acts.current?.rowPlaced(message.id)
+          }}
+        >
+          <HistoryItems
+            items={notices.get(index) ?? NO_NOTICES}
+            keyOf={keyOfNotice}
+          >
+            {renderNotice}
+          </HistoryItems>
+          <HistoryBubble
+            onOpenLink={address => {
+              acts.current?.openLink(address)
+            }}
+            bodyRef={node => {
+              if (node == null) bodyRefs.current.delete(message.id)
+              else bodyRefs.current.set(message.id, node)
+            }}
+            onBodyLayout={() => {
+              refreshAttention.current()
+            }}
+            message={message}
+            conversation={view.conversation}
+            members={view.members}
+            engine={engine}
+            files={files}
+            maxWidth={bubbleWidth}
+            swipes={swipe}
+            swipe={swipe && !savingEdit && view.composer === 'enabled'}
+            actions={actionsFor(message, view).filter(
+              action => !savingEdit || action !== 'reply'
+            )}
+            pinned={view.pins?.some(pin => pin.messageId === message.id)}
+            userId={userId}
+            onJump={id => {
+              acts.current?.jumpTo(id)
+            }}
+            highlighted={highlight === message.id}
+            gestureGeneration={gestureGeneration}
+            showSenderAvatar={endsIncomingRun(
+              view.messages,
+              index,
+              notices.has(index + 1)
+            )}
+            onLongPress={(pressed, anchor, source) => {
+              const current = latestView.current
+              if (current != null && actionsFor(pressed, current).length > 0) {
+                initialFollow.current = false
+                endGrowth()
+                stopEase.current()
+                const visible = readMessageScrollPosition(
+                  scroller.current,
+                  messageRefs.current
+                )
+                menuReading.current = {
+                  offset: visible?.offset ?? scrolled.current.offset,
+                  top: readableTop.current,
+                  anchor:
+                    visible?.anchor ?? readingAnchor(messagePositions.current)
+                }
+                scrolled.current.offset = menuReading.current.offset
+                scrolled.current.anchor = menuReading.current.anchor
+                scrolled.current.hasPosition = true
+                scrolled.current.followNewest = false
+                atBottom.current = false
+                setMenu(pressed)
+                setMenuAnchor(anchor)
+                setMenuSource(source)
+              }
+            }}
+            onReact={pressed => {
+              setReacting(pressed)
+            }}
+            onReply={pressed => {
+              acts.current?.reply(pressed)
+            }}
+            onToggleReaction={(pressed, emoji, mine) => {
+              acts.current?.react(pressed, emoji, mine)
+            }}
+          />
+        </View>
+      </HistoryRow>
+    </RestingRow>
   )
   const content = (
     <>
@@ -4085,13 +4541,39 @@ export function ConversationScreen(
             estimatedListSize={window}
             drawDistance={theme.rem(24)}
             onPositions={syncPositions}
+            onPlaced={holdRecovered}
+            onExtent={by => {
+              // A step of what grows at the end, before the frame is painted:
+              // the content's own size is only told a frame later.
+              if (
+                Platform.OS === 'web' &&
+                mounted.current &&
+                paneActive.current &&
+                !initialFollow.current &&
+                followsNewest()
+              ) {
+                // Only one who was at the end until this step is taken along.
+                const at = readMessageScrollPosition(
+                  scroller.current,
+                  new Map()
+                )
+                if (at?.geometry == null) return
+                const { content, height } = at.geometry
+                const short = content - height - at.offset - by
+                if (short > FOLLOW_THRESHOLD) return
+                followEnd()
+                // One a little short of the end is eased there as well.
+                if (growing.current == null && !reducedNow.current && short > 1)
+                  slideHistory.current(short)
+              }
+            }}
             keyboard={keyboard.listProps}
             style={styles.fill}
             contentContainerStyle={[
               styles.messages,
               {
-                paddingTop: viewport.contentTop,
-                paddingBottom: keyboard.endPadding(viewport.contentBottom),
+                paddingTop: viewport.contentTop - rowGap,
+                paddingBottom: keyboard.endPadding(contentBottom),
                 paddingLeft: Math.max(margin, insets.left),
                 paddingRight: Math.max(margin, insets.right)
               }
@@ -4233,8 +4715,7 @@ export function ConversationScreen(
               if (!paneActive.current && growing.current == null) return
               // The reader's extent includes the end clearance wherever the
               // platform keeps it: content padding, or the scroll view's inset.
-              const height =
-                contentHeight + insetOutsideContent(viewport.contentBottom)
+              const height = contentHeight + insetOutsideContent(contentBottom)
               // The content changed: a reader held for the end inset stays
               // where the list put it.
               if (height !== scrolled.current.content)
@@ -4247,7 +4728,7 @@ export function ConversationScreen(
               if (growing.current != null) {
                 scrolled.current.content = height
                 holdGrowth()
-                followEnd()
+                followGrowth.current()
                 return
               }
               acknowledgeInitialFollow()
@@ -4376,7 +4857,7 @@ export function ConversationScreen(
                   initialFollow.current)
               if (following) {
                 if (content !== 0 && height !== content) holdGrowth()
-                followEnd()
+                followGrowth.current()
               } else recaptureLiveAnchor()
             }}
           />
@@ -4869,7 +5350,7 @@ export function ConversationScreen(
         {content}
       </Screen>
     )
-  return (
+  return screen(
     <ChatDropTarget
       disabledReason={
         view.composer !== 'enabled' || editing != null || sending
@@ -4885,6 +5366,10 @@ export function ConversationScreen(
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  whole: { flex: 1, minHeight: 0 },
+  over: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
+  bannerWords: { flex: 1 },
+  words: { flex: undefined },
   // The full pane owns its measured content clearances.
   column: {
     flex: 1,
@@ -4901,7 +5386,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(theme.spaceSmRem)
   },
   messages: {
-    gap: theme.rem(theme.spaceSmRem),
     paddingVertical: theme.rem(theme.spaceSmRem)
   },
   empty: {

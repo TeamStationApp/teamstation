@@ -174,6 +174,12 @@ export interface MemberView extends ChatMember {
   safetyNumberChanged: boolean
 }
 
+const sameMember = (one: MemberView, other: MemberView): boolean =>
+  Object.keys(one).length === Object.keys(other).length &&
+  Object.entries(one).every(([key, value]) =>
+    Object.is(value, Reflect.get(other, key))
+  )
+
 /** What the conversation screen draws. */
 export interface ConversationView {
   pins?: ChatPin[]
@@ -950,6 +956,25 @@ export class ChatEngine {
     return view
   }
 
+  /** The members each chat's views last gave. */
+  private readonly given = new Map<string, MemberView[]>()
+
+  /** The same list, member by member, for as long as none has changed. */
+  private membersOf(id: string, next: MemberView[]): MemberView[] {
+    const last = this.given.get(id)
+    const kept = next.map((member, i) => {
+      const before = last?.[i]
+      return before != null && sameMember(before, member) ? before : member
+    })
+    if (
+      kept.length === last?.length &&
+      kept.every((member, i) => member === last[i])
+    )
+      return last
+    this.given.set(id, kept)
+    return kept
+  }
+
   /** A chat as last read, or undefined when it is not in the list. */
   view(conversationId: string): ConversationView | undefined {
     const state = this.memory.state(conversationId)
@@ -1059,10 +1084,13 @@ export class ChatEngine {
               )
           ),
       messages,
-      members: members.map(member => ({
-        ...member,
-        safetyNumberChanged: record?.previousPins[member.userId] != null
-      })),
+      members: this.membersOf(
+        conversationId,
+        members.map(member => ({
+          ...member,
+          safetyNumberChanged: record?.previousPins[member.userId] != null
+        }))
+      ),
       typing: this.blockPolicyPending
         ? []
         : [...state.typing]

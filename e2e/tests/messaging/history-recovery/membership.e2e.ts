@@ -366,7 +366,7 @@ async function nonHolderNotAsked(ctx: HarnessContext): Promise<void> {
   await holder.m.tapOn({ text: 'Approve', timeout: 30000 })
   await r.message(recipient, first)
   await r.message(recipient, third)
-  assert(!(await r.body(recipient)).includes('Locked message'))
+  await r.unlocked(recipient)
   // The request is closed by now: nothing new may appear after recovery.
   await r.open(member, dm.id)
   await r.message(member, third)

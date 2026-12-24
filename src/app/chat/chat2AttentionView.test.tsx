@@ -1717,6 +1717,11 @@ describe('new web reader initial follow acknowledgement', function () {
         await wait()
       })
       await until(() => state.loads === 1)
+      await until(
+        () =>
+          node.querySelector(`[data-testid="chat-message-row-${tail.id}"]`) !=
+          null
+      )
       for (const [id, y] of [
         [current.id, 300],
         [end.id, 2700],
@@ -2687,6 +2692,11 @@ describe('attention public browser scroll ordering', function () {
       readingCallbacks(history).onScroll(nativeEvent(history.scrollTop))
     }
     const place = async (id: string, y: number): Promise<void> => {
+      // It arrives, with Reduce Motion on, as the history fades.
+      await until(
+        () =>
+          node.querySelector(`[data-testid="chat-message-row-${id}"]`) != null
+      )
       const row = node.querySelector<HTMLElement>(
         `[data-testid="chat-message-row-${id}"]`
       )!
@@ -2813,6 +2823,11 @@ describe('attention public browser scroll ordering', function () {
         history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
       }
       const place = async (id: string, y: number): Promise<void> => {
+        // It arrives, with Reduce Motion on, as the history fades.
+        await until(
+          () =>
+            node.querySelector(`[data-testid="chat-message-row-${id}"]`) != null
+        )
         const row = node.querySelector<HTMLElement>(
           `[data-testid="chat-message-row-${id}"]`
         )!
@@ -2931,6 +2946,11 @@ describe('a browser reader at the live edge as its end clearance changes', funct
       history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
     }
     const place = async (id: string, y: number): Promise<void> => {
+      // It arrives, with Reduce Motion on, as the history fades.
+      await until(
+        () =>
+          node.querySelector(`[data-testid="chat-message-row-${id}"]`) != null
+      )
       const row = node.querySelector<HTMLElement>(
         `[data-testid="chat-message-row-${id}"]`
       )!
@@ -3641,9 +3661,9 @@ describe('terminal older pin with late measured pinned clearance', function () {
       const before = body.getBoundingClientRect().top
       expect(before).equals(-1014)
       if (acknowledgement === 'retained header') {
-        expect(history.scrollTop).equals(9742)
-        expect(extent()).equals(10742)
-        expect(owner.draft('cnv_1').scrollOffset).equals(9742)
+        expect(history.scrollTop).equals(9734)
+        expect(extent()).equals(10734)
+        expect(owner.draft('cnv_1').scrollOffset).equals(9734)
         expect(owner.draft('cnv_1').scrollAnchor).deep.equals({
           id: tails[0].id,
           relativeY: 406

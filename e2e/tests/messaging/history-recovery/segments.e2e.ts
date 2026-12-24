@@ -41,7 +41,7 @@ async function automaticRecovery(ctx: HarnessContext): Promise<void> {
   await r.open(holder, dm.id)
   await r.message(holder, second)
   await r.message(recovering, first)
-  assert(!(await r.body(recovering)).includes('Locked message'))
+  await r.unlocked(recovering)
   assert(!(await r.body(holder)).includes('OLD SAFETY WORDS'))
   await r.send(recovering, during)
   await r.message(holder, during)
@@ -106,7 +106,7 @@ async function partialThenComplete(ctx: HarnessContext): Promise<void> {
   await r.open(firstBack, dm.id)
   for (const text of [first, second, third, during])
     await r.message(recipient, text)
-  assert(!(await r.body(recipient)).includes('Locked message'))
+  await r.unlocked(recipient)
   await r.shot(recipient, 'complete-history.png')
   const epochs = await client.chatEpochs(dm.id, 0)
   assert.deepEqual(
@@ -169,7 +169,7 @@ async function prefixHolder(ctx: HarnessContext): Promise<void> {
   const tip = await r.attach('Ha', 'recipient-old')
   await r.open(tip, dm.id)
   for (const text of [first, later, third]) await r.message(recipient, text)
-  assert(!(await r.body(recipient)).includes('Locked message'))
+  await r.unlocked(recipient)
   assert(!(await r.body(tip)).includes('OLD SAFETY WORDS'))
   const after = await client.chatEpochs(dm.id, 0)
   assert.deepEqual(after.epochs, before.epochs)
@@ -357,19 +357,48 @@ async function draftSurvivesRecovery(ctx: HarnessContext): Promise<void> {
       remaining: 0
     })
     await r.shot(holderTwo, 'draft-before-recovery.png')
+    // The row's place as each frame of the recovery is painted: one put back a
+    // moment later was still thrown. An intersection entry's box is taken in
+    // the frame's own rendering, after the page's last correction; a read from
+    // a task beside it can see a layout that no frame has shown.
+    await r.read(
+      holderTwo,
+      `
+      const row=document.querySelector(${scriptLiteral(readerAnchor)});
+      const places=window.recoveryPlaces=[];
+      const frame=()=>{if(window.recoveryPlaces!==places)return;
+        const painted=new IntersectionObserver(entries=>{places.push(row.isConnected?entries[0].boundingClientRect.top:null);painted.disconnect()});
+        painted.observe(row);requestAnimationFrame(frame)};
+      requestAnimationFrame(frame);return true`
+    )
     await faults.control(['clear'])
     await r.message(holderTwo, anchorBody)
     // Let real layout measurements settle after the placeholder height changes.
     await new Promise(resolve => setTimeout(resolve, 500))
     const after = await snapshot()
     await r.shot(holderTwo, 'draft-after-recovery.png')
-    r.record('draft-preservation.json', { before, after })
+    const places = JSON.parse(
+      await r.read(
+        holderTwo,
+        'const places=window.recoveryPlaces;window.recoveryPlaces=undefined;return JSON.stringify(places)'
+      )
+    ) as Array<number | null>
+    r.record('draft-preservation.json', { before, after, places })
     assert.equal(after.draft, draft)
     assert(after.focused && after.attachment)
     assert(after.height > before.height, 'Recovery must resize historical rows')
     assert(
       Math.abs(after.y - before.y) <= 2,
       'Recovery moved the visible reader anchor'
+    )
+    assert(places.length > 0, 'The recovery must be watched frame by frame')
+    const thrown = places.filter(
+      y => y == null || Math.abs(y - before.y) > 2
+    ).length
+    assert.equal(
+      thrown,
+      0,
+      `The reader was off their row in ${thrown} of ${places.length} frames`
     )
     assert.equal(
       after.unread,
@@ -442,7 +471,7 @@ async function retryAfterOutage(ctx: HarnessContext): Promise<void> {
   const recovering = await r.attach('Hk', 'second-holder')
   await r.open(recovering, dm.id)
   await r.message(recovering, first)
-  assert(!(await r.body(recovering)).includes('Locked message'))
+  await r.unlocked(recovering)
   assert(!(await r.body(holder)).includes('OLD SAFETY WORDS'))
   await r.message(holder, during)
   await r.shot(recovering, 'automatic-history.png')

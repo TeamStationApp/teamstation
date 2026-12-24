@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   type GestureResponderEvent,
   Image,
+  Platform,
   Pressable,
   Text,
   View
@@ -16,7 +17,16 @@ import {
   type ChatFileOps,
   type LoadedChatPicture
 } from './AttachmentView'
+import {
+  BUBBLE_GAP_REM,
+  BubbleFrame,
+  BubbleLane,
+  bubbleSides
+} from './BubbleFrame'
+import { ChatAside } from './ChatAside'
 import { ChatAvatar } from './ChatAvatar'
+import { ChatCrossfade } from './ChatCrossfade'
+import { ChatFooterPart } from './ChatFooterPart'
 import { memberIdentity } from './chatIdentityModel'
 import {
   type MessagePressGesture,
@@ -33,6 +43,8 @@ import {
   placeholderSize,
   readLine
 } from './chatModel'
+import { ChatPresence } from './ChatPresence'
+import { ChatScale } from './ChatScale'
 import {
   bindMessageHover,
   immediatePressProps,
@@ -42,7 +54,7 @@ import type { MessageView } from './engine/apply'
 import type { ConversationListItem, MemberView } from './engine/engine'
 import { firstPreviewUrl } from './linkPreview'
 import { MessageActions } from './MessageActions'
-import { ReplyQuote } from './ReplyQuote'
+import { quoteId, ReplyQuote } from './ReplyQuote'
 import type { ChatScreenEngine } from './screenEngine'
 import { SwipeToReply } from './SwipeToReply'
 
@@ -53,7 +65,10 @@ export interface MessageBubbleProps {
   engine: Pick<ChatScreenEngine, 'openAttachment' | 'openPreviewThumbnail'>
   files: ChatFileOps
   maxWidth: number
+  /** Whether a swipe replies now. */
   swipe: boolean
+  /** Whether one ever does here: on a phone. */
+  swipes?: boolean
   onLongPress: (
     message: MessageView,
     anchor?: unknown,
@@ -82,8 +97,8 @@ const clock = (iso: string): string =>
     minute: '2-digit'
   })
 
-const BUBBLE_PADDING_REM = 0.75
-const RECEIVED_BUBBLE_BORDER = 1
+const BUBBLE_ROW_GAP_REM = 0.25
+const AVATAR_REM = 1.75
 
 /** What a message that cannot be read says instead of its words. */
 function statusText(message: MessageView): string | undefined {
@@ -113,18 +128,20 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
   const { message, conversation, members, onLongPress, onReply } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const [laidOutWidth, setLaidOutWidth] = useState<number>()
-  useEffect(() => {
-    setLaidOutWidth(undefined)
-  }, [props.maxWidth])
+  const gap = theme.rem(BUBBLE_GAP_REM)
   // maxWidth caps the complete bubble, so media uses only its inner box.
-  // Adjacent actions can shrink that box further on a narrow viewport.
+  // Adjacent actions can shrink that box further on a narrow viewport. A width
+  // says so only of the content it was laid out with.
+  const laidOutFor = `${message.status}:${props.maxWidth}`
+  const [laidOut, setLaidOut] = useState<{ width: number; of: string }>()
   const attachmentWidth = Math.max(
     0,
-    Math.min(props.maxWidth, laidOutWidth ?? props.maxWidth) -
-      2 *
-        (theme.rem(BUBBLE_PADDING_REM) +
-          (message.mine ? 0 : RECEIVED_BUBBLE_BORDER))
+    Math.min(
+      props.maxWidth,
+      Platform.OS === 'web' && laidOut?.of === laidOutFor
+        ? laidOut.width
+        : props.maxWidth
+    ) - bubbleSides(theme, message.mine)
   )
   const desktop = isFinePointer()
   const BubbleContainer = props.selected === true ? View : Pressable
@@ -324,235 +341,315 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
   const read = message.mine
     ? readLine(message, conversation, members, lstrings.chat_former_member)
     : undefined
+  const readWords =
+    read == null
+      ? undefined
+      : read.kind === 'sent'
+        ? `✓ ${lstrings.chat_sent}`
+        : read.kind === 'count'
+          ? `✓✓ ${sprintf(lstrings.chat_seen_by, read.count)}`
+          : `✓✓ ${sprintf(lstrings.chat_read_by, read.names.join(', '))}`
+  const edited = message.edited && message.status === 'ok'
+  const card = previewAddress == null ? undefined : message.preview
+  const cardId =
+    card == null
+      ? undefined
+      : JSON.stringify([card.url, card.siteName, card.title, card.description])
+  const quote =
+    message.quote == null ? undefined : quoteId(message.quote, props.userId)
+  // Names what the footer's parts stand beside.
+  const footerParts = JSON.stringify([props.pinned === true, edited, readWords])
+  const content = JSON.stringify([
+    sender,
+    said,
+    quote,
+    cardId,
+    message.body,
+    message.attachments.map(attachment => attachment.id),
+    footerParts,
+    message.sentBeforeSafetyNumberChange
+  ])
+  const footerEnd = useRef<React.ComponentRef<typeof View>>(null)
+  const asides = {
+    shown: actions.length > 0,
+    gap: theme.rem(BUBBLE_ROW_GAP_REM)
+  }
 
-  return (
-    <SwipeToReply
-      enabled={props.swipe && message.status === 'ok'}
-      onReply={() => {
-        onReply(message)
-      }}
-      onStart={() => {
-        held.current.cancelled = true
-      }}
+  // Whether there is more than words to it. Read while it can be, so what goes
+  // with a deletion goes as it was drawn.
+  const grouped = useRef(false)
+  if (said == null) grouped.current = message.attachments.length > 0
+  const words = (shown: boolean): React.ReactElement => (
+    <ChatPresence shown={shown} outgoing resizes>
+      <ChatCrossfade id={message.body}>
+        <ChatMessageText
+          body={message.body}
+          style={styles.body}
+          selectable={desktop && props.selected !== true}
+          gesture={messageGesture}
+          onOpen={props.selected === true ? undefined : props.onOpenLink}
+        />
+      </ChatCrossfade>
+    </ChatPresence>
+  )
+  const bubbleRow = (
+    <View
+      ref={row}
+      collapsable={false}
+      testID={`chat-message-${message.id}`}
+      style={[styles.row, message.mine && styles.rowMine]}
     >
-      <View
-        ref={row}
-        collapsable={false}
-        testID={`chat-message-${message.id}`}
-        style={[
-          styles.row,
-          message.mine && styles.rowMine,
-          props.highlighted === true && {
-            backgroundColor: theme.pillBackground,
-            borderRadius: theme.rem(1)
-          }
-        ]}
+      <ChatScale
+        testID={`chat-highlight-${message.id}`}
+        shown={props.highlighted === true}
+        from={1}
+        fadesIn
+        style={styles.highlight}
       >
-        <View style={[styles.bubbleRow, message.mine && styles.bubbleRowMine]}>
-          {desktop &&
-            props.selected !== true &&
-            actions.length > 0 &&
-            message.mine && (
-              <MessageActions
-                visible={hovered}
-                reply={actions.includes('reply')}
-                react={actions.includes('react')}
-                onReply={() => {
-                  onReply(message)
-                }}
-                onReact={() => props.onReact?.(message)}
-                onMore={anchor => {
-                  onLongPress(message, anchor)
-                }}
-              />
-            )}
-          {!message.mine && props.selected !== true && (
-            <View
-              testID={`chat-avatar-lane-${message.id}`}
-              style={styles.avatarLane}
-            >
-              {props.showSenderAvatar !== false && (
-                <ChatAvatar
-                  identity={memberIdentity(
-                    members.find(
-                      member => member.userId === message.senderUserId
-                    )
-                  )}
-                  size={1.75}
-                />
-              )}
-            </View>
-          )}
-          <BubbleContainer
-            ref={bubble}
-            collapsable={false}
-            testID={'chat-bubble-' + message.id}
-            onLayout={event => {
-              const width = event.nativeEvent.layout.width
-              if (width > 0 && Number.isFinite(width))
-                setLaidOutWidth(previous =>
-                  previous != null && Math.abs(previous - width) < 0.5
-                    ? previous
-                    : width
-                )
-            }}
-            {...immediatePressProps}
-            {...messageGesture?.pressProps}
-            // The words inside stay their own elements to a screen reader and
-            // to the UI tests: no label of its own.
-            accessible={false}
-            style={[
-              styles.bubble,
-              message.mine ? styles.bubbleMine : styles.bubbleTheirs,
-              said != null && styles.bubbleMuted,
-              { maxWidth: props.maxWidth },
-              props.selected === true && { width: props.maxWidth }
-            ]}
+        {null}
+      </ChatScale>
+      <View style={[styles.bubbleRow, message.mine && styles.bubbleRowMine]}>
+        {desktop && props.selected !== true && message.mine && (
+          <ChatAside {...asides} side="right">
+            <MessageActions
+              visible={hovered}
+              reply={actions.includes('reply')}
+              react={actions.includes('react')}
+              onReply={() => {
+                onReply(message)
+              }}
+              onReact={() => props.onReact?.(message)}
+              onMore={anchor => {
+                onLongPress(message, anchor)
+              }}
+            />
+          </ChatAside>
+        )}
+        {!message.mine && props.selected !== true && (
+          <View
+            testID={`chat-avatar-lane-${message.id}`}
+            style={styles.avatarLane}
           >
-            {!message.mine && <Text style={styles.sender}>{sender}</Text>}
-            {message.quote != null && (
-              <ReplyQuote
-                quote={message.quote}
-                userId={props.userId}
-                onJump={props.selected === true ? undefined : props.onJump}
-                messageGesture={messageGesture}
-              />
-            )}
-            <View
-              ref={props.bodyRef}
-              collapsable={false}
-              onLayout={props.onBodyLayout}
-              testID={
-                props.selected === true
-                  ? undefined
-                  : `chat-message-body-${message.id}`
-              }
+            <ChatCrossfade
+              id={props.showSenderAvatar === false ? undefined : 'avatar'}
             >
-              {message.preview != null && previewAddress != null && (
-                <ChatLinkPreviewCard
-                  preview={message.preview}
-                  loadThumbnail={props.engine.openPreviewThumbnail}
-                  address={previewAddress}
-                  gesture={messageGesture}
-                  onOpen={
-                    props.selected === true ? undefined : props.onOpenLink
-                  }
+              <ChatAvatar
+                identity={memberIdentity(
+                  members.find(member => member.userId === message.senderUserId)
+                )}
+                size={AVATAR_REM}
+              />
+            </ChatCrossfade>
+          </View>
+        )}
+        <BubbleContainer
+          ref={bubble}
+          collapsable={false}
+          testID={'chat-bubble-' + message.id}
+          {...immediatePressProps}
+          {...messageGesture?.pressProps}
+          // The words inside stay their own elements to a screen reader and
+          // to the UI tests: no label of its own.
+          accessible={false}
+          style={[
+            styles.bubble,
+            { maxWidth: props.maxWidth },
+            props.selected === true && { width: props.maxWidth }
+          ]}
+        >
+          <BubbleFrame
+            content={content}
+            mine={message.mine}
+            muted={said != null}
+            maxWidth={props.maxWidth}
+            fixed={props.selected === true}
+            onWidth={width => {
+              setLaidOut(previous =>
+                previous?.of === laidOutFor &&
+                Math.abs(previous.width - width) < 0.5
+                  ? previous
+                  : { width, of: laidOutFor }
+              )
+            }}
+          >
+            {!message.mine && (
+              <BubbleLane>
+                <ChatCrossfade id={sender}>
+                  <Text style={styles.sender}>{sender}</Text>
+                </ChatCrossfade>
+              </BubbleLane>
+            )}
+            <ChatPresence shown={quote != null} outgoing gapBefore={gap}>
+              {message.quote != null && (
+                <ReplyQuote
+                  quote={message.quote}
+                  userId={props.userId}
+                  onJump={props.selected === true ? undefined : props.onJump}
+                  messageGesture={messageGesture}
                 />
               )}
-              {said != null ? (
-                <Text style={styles.status}>{said}</Text>
-              ) : (
-                message.body !== '' && (
-                  <ChatMessageText
-                    body={message.body}
-                    style={styles.body}
-                    selectable={desktop && props.selected !== true}
-                    gesture={messageGesture}
-                    onOpen={
-                      props.selected === true ? undefined : props.onOpenLink
-                    }
-                  />
-                )
-              )}
-              {message.attachments.map(attachment => {
-                if (props.selected === true) {
-                  const picture = props.pictures?.get(attachment.id)
-                  if (picture?.attachment === attachment && picture.valid()) {
-                    const size = placeholderSize(
-                      picture.width,
-                      picture.height,
-                      attachmentWidth,
-                      theme.rem(20)
-                    )
-                    return (
-                      <Image
-                        key={attachment.id}
-                        accessibilityLabel={attachment.fileName}
-                        source={{ uri: picture.uri }}
-                        style={[
-                          size,
-                          { borderRadius: theme.rem(theme.radiusRem) }
-                        ]}
-                        resizeMode="cover"
-                      />
-                    )
-                  }
-                  return (
-                    <Text key={attachment.id} style={styles.body}>
-                      {messagePreview({
-                        ...message,
-                        body: '',
-                        attachments: [attachment]
-                      })}
-                    </Text>
-                  )
+            </ChatPresence>
+            <BubbleLane>
+              <View
+                ref={props.bodyRef}
+                collapsable={false}
+                onLayout={props.onBodyLayout}
+                testID={
+                  props.selected === true
+                    ? undefined
+                    : `chat-message-body-${message.id}`
                 }
-                return (
-                  <AttachmentView
-                    key={attachment.id}
-                    attachment={attachment}
-                    engine={props.engine}
-                    files={props.files}
-                    maxWidth={attachmentWidth}
-                    messageGesture={messageGesture}
-                    onPicture={picture => {
-                      if (picture == null)
-                        pictures.current.delete(attachment.id)
-                      else pictures.current.set(attachment.id, picture)
-                    }}
-                  />
-                )
-              })}
-            </View>
-            <View style={styles.footer}>
-              {props.pinned === true && (
-                <Text
+              >
+                <ChatPresence shown={card != null} outgoing resizes>
+                  <ChatCrossfade id={cardId}>
+                    {card != null && (
+                      <ChatLinkPreviewCard
+                        preview={card}
+                        loadThumbnail={props.engine.openPreviewThumbnail}
+                        address={previewAddress}
+                        gesture={messageGesture}
+                        onOpen={
+                          props.selected === true ? undefined : props.onOpenLink
+                        }
+                      />
+                    )}
+                  </ChatCrossfade>
+                </ChatPresence>
+                <ChatPresence shown={said != null} outgoing resizes>
+                  <ChatCrossfade id={said}>
+                    <Text style={styles.status}>{said}</Text>
+                  </ChatCrossfade>
+                </ChatPresence>
+                {/* Words alone need no box around their own. */}
+                {grouped.current ? (
+                  <ChatPresence shown={said == null} outgoing>
+                    {words(message.body !== '')}
+                    {message.attachments.map(attachment => {
+                      if (props.selected === true) {
+                        const picture = props.pictures?.get(attachment.id)
+                        if (
+                          picture?.attachment === attachment &&
+                          picture.valid()
+                        ) {
+                          const size = placeholderSize(
+                            picture.width,
+                            picture.height,
+                            attachmentWidth,
+                            theme.rem(20)
+                          )
+                          return (
+                            <Image
+                              key={attachment.id}
+                              accessibilityLabel={attachment.fileName}
+                              source={{ uri: picture.uri }}
+                              style={[
+                                size,
+                                { borderRadius: theme.rem(theme.radiusRem) }
+                              ]}
+                              resizeMode="cover"
+                            />
+                          )
+                        }
+                        return (
+                          <Text key={attachment.id} style={styles.body}>
+                            {messagePreview({
+                              ...message,
+                              body: '',
+                              attachments: [attachment]
+                            })}
+                          </Text>
+                        )
+                      }
+                      return (
+                        <AttachmentView
+                          key={attachment.id}
+                          attachment={attachment}
+                          engine={props.engine}
+                          files={props.files}
+                          maxWidth={attachmentWidth}
+                          messageGesture={messageGesture}
+                          onPicture={picture => {
+                            if (picture == null)
+                              pictures.current.delete(attachment.id)
+                            else pictures.current.set(attachment.id, picture)
+                          }}
+                        />
+                      )
+                    })}
+                  </ChatPresence>
+                ) : (
+                  words(said == null && message.body !== '')
+                )}
+              </View>
+            </BubbleLane>
+            <BubbleLane end eases>
+              <View style={styles.footer}>
+                {Platform.OS === 'web' && (
+                  <View ref={footerEnd} style={styles.footerEnd} />
+                )}
+                <ChatFooterPart
+                  shown={props.pinned === true}
+                  end={footerEnd}
+                  beside={footerParts}
                   style={styles.meta}
-                  accessibilityLabel={lstrings.chat_message_pinned}
+                  label={lstrings.chat_message_pinned}
                 >
-                  ⌖ {lstrings.chat_pinned}
-                </Text>
-              )}
-              <Text style={styles.meta}>{clock(message.sentAt)}</Text>
-              {message.edited && message.status === 'ok' && (
-                <Text style={styles.meta}>{lstrings.chat_edited}</Text>
-              )}
-              {read != null && (
+                  {`⌖ ${lstrings.chat_pinned}`}
+                </ChatFooterPart>
+                <ChatFooterPart
+                  end={footerEnd}
+                  beside={footerParts}
+                  style={styles.meta}
+                >
+                  {clock(message.sentAt)}
+                </ChatFooterPart>
+                <ChatFooterPart
+                  shown={edited}
+                  end={footerEnd}
+                  beside={footerParts}
+                  style={styles.meta}
+                >
+                  {lstrings.chat_edited}
+                </ChatFooterPart>
+                <ChatCrossfade id={readWords}>
+                  <Text style={styles.meta}>{readWords}</Text>
+                </ChatCrossfade>
+              </View>
+            </BubbleLane>
+            <ChatPresence
+              shown={message.sentBeforeSafetyNumberChange}
+              outgoing
+              resizes
+              gapBefore={gap}
+            >
+              <BubbleLane>
                 <Text style={styles.meta}>
-                  {read.kind === 'sent'
-                    ? `✓ ${lstrings.chat_sent}`
-                    : read.kind === 'count'
-                      ? `✓✓ ${sprintf(lstrings.chat_seen_by, read.count)}`
-                      : `✓✓ ${sprintf(lstrings.chat_read_by, read.names.join(', '))}`}
+                  {message.mine
+                    ? lstrings.chat_sent_before_your_change
+                    : sprintf(lstrings.chat_sent_before_change, sender)}
                 </Text>
-              )}
-            </View>
-            {message.sentBeforeSafetyNumberChange && (
-              <Text style={styles.meta}>
-                {message.mine
-                  ? lstrings.chat_sent_before_your_change
-                  : sprintf(lstrings.chat_sent_before_change, sender)}
-              </Text>
-            )}
-          </BubbleContainer>
-          {desktop &&
-            props.selected !== true &&
-            actions.length > 0 &&
-            !message.mine && (
-              <MessageActions
-                visible={hovered}
-                reply={actions.includes('reply')}
-                react={actions.includes('react')}
-                onReply={() => {
-                  onReply(message)
-                }}
-                onReact={() => props.onReact?.(message)}
-                onMore={anchor => {
-                  onLongPress(message, anchor)
-                }}
-              />
-            )}
-          {!desktop && props.selected !== true && actions.length > 0 && (
+              </BubbleLane>
+            </ChatPresence>
+          </BubbleFrame>
+        </BubbleContainer>
+        {desktop && props.selected !== true && !message.mine && (
+          <ChatAside {...asides} side="left">
+            <MessageActions
+              visible={hovered}
+              reply={actions.includes('reply')}
+              react={actions.includes('react')}
+              onReply={() => {
+                onReply(message)
+              }}
+              onReact={() => props.onReact?.(message)}
+              onMore={anchor => {
+                onLongPress(message, anchor)
+              }}
+            />
+          </ChatAside>
+        )}
+        {!desktop && props.selected !== true && (
+          <ChatAside {...asides} side="left">
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={lstrings.chat_more_message_actions}
@@ -565,69 +662,75 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
                 <Text style={styles.meta}>•••</Text>
               </ButtonIcon>
             </Pressable>
-          )}
-        </View>
-        {message.reactions.length > 0 && (
-          <View
-            style={[
-              styles.reactions,
-              message.mine && styles.rowMine,
-              !message.mine &&
-                props.selected !== true && { marginLeft: theme.rem(2) }
-            ]}
-          >
-            {message.reactions.map(reaction =>
-              props.selected === true ? (
-                <View
-                  key={reaction.emoji}
-                  accessible
-                  accessibilityLabel={sprintf(
-                    lstrings.chat_reaction_label,
-                    reaction.emoji,
-                    reaction.userIds.length
-                  )}
-                  style={[
-                    styles.reaction,
-                    reaction.mine && styles.reactionMine
-                  ]}
-                >
-                  <Text style={styles.reactionText}>
-                    {`${reaction.emoji} ${reaction.userIds.length}`}
-                  </Text>
-                </View>
-              ) : (
-                <Pressable
-                  key={reaction.emoji}
-                  {...messageGesture?.pressProps}
-                  accessibilityRole="button"
-                  accessibilityLabel={sprintf(
-                    lstrings.chat_reaction_label,
-                    reaction.emoji,
-                    reaction.userIds.length
-                  )}
-                  accessibilityState={{ selected: reaction.mine }}
-                  onPress={event => {
-                    if (messageGesture?.canOpen(event) === false) return
-                    props.onToggleReaction(
-                      message,
-                      reaction.emoji,
-                      reaction.mine
-                    )
-                  }}
-                  style={[
-                    styles.reaction,
-                    reaction.mine && styles.reactionMine
-                  ]}
-                >
-                  <Text style={styles.reactionText}>
-                    {`${reaction.emoji} ${reaction.userIds.length}`}
-                  </Text>
-                </Pressable>
-              )
-            )}
-          </View>
+          </ChatAside>
         )}
       </View>
+      {message.reactions.length > 0 && (
+        <View
+          style={[
+            styles.reactions,
+            message.mine && styles.rowMine,
+            !message.mine &&
+              props.selected !== true && { marginLeft: theme.rem(2) }
+          ]}
+        >
+          {message.reactions.map(reaction =>
+            props.selected === true ? (
+              <View
+                key={reaction.emoji}
+                accessible
+                accessibilityLabel={sprintf(
+                  lstrings.chat_reaction_label,
+                  reaction.emoji,
+                  reaction.userIds.length
+                )}
+                style={[styles.reaction, reaction.mine && styles.reactionMine]}
+              >
+                <Text style={styles.reactionText}>
+                  {`${reaction.emoji} ${reaction.userIds.length}`}
+                </Text>
+              </View>
+            ) : (
+              <Pressable
+                key={reaction.emoji}
+                {...messageGesture?.pressProps}
+                accessibilityRole="button"
+                accessibilityLabel={sprintf(
+                  lstrings.chat_reaction_label,
+                  reaction.emoji,
+                  reaction.userIds.length
+                )}
+                accessibilityState={{ selected: reaction.mine }}
+                onPress={event => {
+                  if (messageGesture?.canOpen(event) === false) return
+                  props.onToggleReaction(message, reaction.emoji, reaction.mine)
+                }}
+                style={[styles.reaction, reaction.mine && styles.reactionMine]}
+              >
+                <Text style={styles.reactionText}>
+                  {`${reaction.emoji} ${reaction.userIds.length}`}
+                </Text>
+              </Pressable>
+            )
+          )}
+        </View>
+      )}
+    </View>
+  )
+  // The lifted copy has no swipe of its own.
+  if (props.selected === true) return bubbleRow
+  return (
+    <SwipeToReply
+      enabled={props.swipe && message.status === 'ok'}
+      swipes={props.swipes}
+      onReply={() => {
+        onReply(message)
+      }}
+      onStart={() => {
+        held.current.cancelled = true
+      }}
+    >
+      {bubbleRow}
     </SwipeToReply>
   )
 }
@@ -636,10 +739,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
   bubbleRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: theme.rem(0.25),
+    gap: theme.rem(BUBBLE_ROW_GAP_REM),
     maxWidth: '100%'
   },
-  avatarLane: { width: theme.rem(1.75), flexShrink: 0 },
+  // As tall as the avatar, which comes and goes in it.
+  avatarLane: {
+    width: theme.rem(AVATAR_REM),
+    minHeight: theme.rem(AVATAR_REM),
+    flexShrink: 0
+  },
   bubbleRowMine: { justifyContent: 'flex-end' },
   row: {
     alignItems: 'flex-start',
@@ -648,45 +756,22 @@ const getStyles = cacheStyles((theme: Theme) => ({
   rowMine: {
     alignItems: 'flex-end'
   },
-  bubble: {
-    flexShrink: 1,
+  bubble: { flexShrink: 1 },
+  highlight: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
     borderRadius: theme.rem(1),
-    paddingHorizontal: theme.rem(BUBBLE_PADDING_REM),
-    paddingVertical: theme.rem(0.5),
-    gap: theme.rem(0.25)
-  },
-  bubbleMine: {
-    backgroundColor: theme.winBadgeBackground
-  },
-  bubbleTheirs: {
-    backgroundColor: theme.cardBackgroundColor,
-    borderWidth: RECEIVED_BUBBLE_BORDER,
-    borderColor: theme.defaultBorderColor
-  },
-  bubbleMuted: {
-    backgroundColor: theme.containerBackgroundColor
+    backgroundColor: theme.pillBackground,
+    pointerEvents: 'none'
   },
   sender: {
+    alignSelf: 'flex-start',
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.75),
     fontWeight: '600',
-    color: theme.secondaryTextColor
-  },
-  quote: {
-    borderLeftWidth: 3,
-    borderLeftColor: theme.activeColor,
-    paddingLeft: theme.rem(0.5),
-    paddingVertical: theme.rem(0.125)
-  },
-  quoteName: {
-    fontFamily: theme.semiBoldTextFont,
-    fontSize: theme.rem(0.75),
-    fontWeight: '600',
-    color: theme.activeColor
-  },
-  quoteText: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.8125),
     color: theme.secondaryTextColor
   },
   body: {
@@ -706,6 +791,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(0.375),
     justifyContent: 'flex-end'
   },
+  // Its right edge, by which its parts are placed on the web.
+  footerEnd: { position: 'absolute', top: 0, bottom: 0, right: 0, width: 0 },
   meta: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.6875),

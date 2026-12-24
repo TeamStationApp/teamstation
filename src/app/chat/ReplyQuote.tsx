@@ -3,8 +3,23 @@ import { Pressable, Text, View } from 'react-native'
 
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { BubbleLane } from './BubbleFrame'
+import { ChatCrossfade } from './ChatCrossfade'
 import type { MessagePressGesture } from './chatInteractionModel'
 import type { QuoteView } from './engine/apply'
+
+const LINE = 3
+const PADDING_REM = 0.5
+
+/** Names a quote's words: they crossfade as it changes. */
+export function quoteId(quote: QuoteView, userId: string | undefined): string {
+  return JSON.stringify([
+    quote.status === 'unavailable',
+    quote.authorId === userId,
+    quote.authorName,
+    quote.snippet
+  ])
+}
 
 export function ReplyQuote(props: {
   quote: QuoteView
@@ -23,13 +38,19 @@ export function ReplyQuote(props: {
     : props.quote.authorId === props.userId
       ? lstrings.chat_you
       : (props.quote.authorName ?? lstrings.chat_former_member)
+  const words = earlier ? lstrings.chat_quote_show : props.quote.snippet
   const contents = (
-    <>
-      <Text style={styles.name}>{name}</Text>
-      <Text style={styles.text} numberOfLines={3}>
-        {earlier ? lstrings.chat_quote_show : props.quote.snippet}
-      </Text>
-    </>
+    <BubbleLane eases inset={LINE + 2 * theme.rem(PADDING_REM)}>
+      <ChatCrossfade
+        id={quoteId(props.quote, props.userId)}
+        style={styles.words}
+      >
+        <Text style={styles.name}>{name}</Text>
+        <Text style={styles.text} numberOfLines={3}>
+          {words}
+        </Text>
+      </ChatCrossfade>
+    </BubbleLane>
   )
   if (props.onJump == null) return <View style={styles.quote}>{contents}</View>
   return (
@@ -53,14 +74,15 @@ export function ReplyQuote(props: {
 }
 const getStyles = cacheStyles((theme: Theme) => ({
   quote: {
-    borderLeftWidth: 3,
+    borderLeftWidth: LINE,
+    overflow: 'hidden',
     borderLeftColor: theme.activeColor,
     borderRadius: theme.rem(0.375),
     backgroundColor: theme.containerBackgroundColor,
-    paddingHorizontal: theme.rem(0.5),
-    paddingVertical: theme.rem(0.375),
-    gap: theme.rem(0.125)
+    paddingHorizontal: theme.rem(PADDING_REM),
+    paddingVertical: theme.rem(0.375)
   },
+  words: { gap: theme.rem(0.125) },
   name: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.75),
