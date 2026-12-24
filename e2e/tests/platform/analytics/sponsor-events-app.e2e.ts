@@ -41,7 +41,11 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
 
   /**
    * Taps the row until Safari has its address: a tap while an older page of
-   * the Schedule lands can find the row moved from under it.
+   * the Schedule lands can find the row moved from under it. On an iPhone
+   * with iOS 27 the driver's tree can stay the app's while Safari is in
+   * front, so Safari's address is not read there (R6's run: Safari on
+   * example.test, the next try's scroll looking for the row in it): a tap
+   * after which the app's tree shows no row has left the app too.
    */
   const tapRow = async (): Promise<void> => {
     for (let attempt = 1; ; attempt++) {
@@ -58,6 +62,13 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
         })
         return
       } catch (error) {
+        const left: boolean = await device
+          .assertNotVisible({ id: ROW_ID, timeout: 3000 })
+          .then(
+            () => true,
+            () => false
+          )
+        if (left) return
         if (attempt === 3) throw error
       }
     }
