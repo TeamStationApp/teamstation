@@ -126,6 +126,38 @@ describe('golden checkpoints against a goldens directory', function () {
     }
   })
 
+  it('leaves the status bar out on an iPhone when the golden asks, and nowhere else', async function () {
+    const runDir = mkdtempSync(join(tmpdir(), 'cp-status-bar-'))
+    try {
+      const seen: any[] = []
+      const phone = comparing('match')
+      const { assertScreenshot } = phone
+      phone.assertScreenshot = async (options: any) => {
+        seen.push(options.regions)
+        return await assertScreenshot(options)
+      }
+      const size = PNG.sync.read(Buffer.from(await phone.screenshot()))
+      const on = (deviceClass: string): CheckpointTarget => ({
+        ...target(phone),
+        deviceClass
+      })
+      const iphone = 'ios-device-393x852-27'
+      const golden = { excludeIosStatusBar: true }
+      const run = new Checkpoints(env(runDir))
+      await run.check('asked', { golden }, on(iphone))
+      await run.check('unasked', { golden: {} }, on(iphone))
+      await run.check('android', { golden }, on('android-device-1080x2340-36'))
+      const height = Math.round((59 * size.width) / 393)
+      expect(seen).deep.equals([
+        { exclude: [{ x: 0, y: 0, width: size.width, height }] },
+        undefined,
+        undefined
+      ])
+    } finally {
+      rmSync(runDir, { recursive: true, force: true })
+    }
+  })
+
   it('with a handed directory holding the golden, passes a match and fails a differing screen, annotated', async function () {
     const runDir = mkdtempSync(join(tmpdir(), 'cp-golden-'))
     try {
