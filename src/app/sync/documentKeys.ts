@@ -144,6 +144,9 @@ const NETWORK_ONLY: RegExp[] = [
   // The address expires, and the stream does not play offline.
   /^\/videos\/[^/]+\/(playback|wall-timeline)$/,
   /^\/games\/[^/]+\/scoreboard-timeline$/,
+  // Polled with moving cursors: no later read asks for a stored answer, and
+  // one returned offline would be an old poll passed off as fresh.
+  /^\/games\/[^/]+\/game-clock$/,
   /^\/games\/[^/]+\/(live-streams|stream-access)(\/|$)/,
   // One-shot reads: an approval or an invite code is answered once, for
   // the moment it is asked, and a stored answer would offer a decision or a

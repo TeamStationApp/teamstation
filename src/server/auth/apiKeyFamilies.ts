@@ -243,6 +243,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /videos/{videoId}/still',
     'GET /videos/{videoId}/stills/{file}',
     'GET /videos/{videoId}/wall-timeline',
+    'GET /games/{gameId}/game-clock',
     'GET /videos/{videoId}/highlights',
     'GET /videos/{videoId}/download',
     'GET /videos/{videoId}/download/file',

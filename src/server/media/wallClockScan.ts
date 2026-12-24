@@ -10,6 +10,7 @@ import {
   type SeiCodec,
   type WallClockStamp
 } from '../../common/wallClockSei'
+import { KEEP_EVERY_MS } from '../../common/wallTimeline'
 import { MEDIA_PLAYLIST } from './ffmpeg'
 
 /**
@@ -470,8 +471,8 @@ export interface WallPoint {
   corrected: boolean
 }
 
-/** How far apart the kept points are while nothing moves. */
-export const KEEP_EVERY_MS = 500
+/** How far apart the kept points are while nothing moves: the game clock's own. */
+export { KEEP_EVERY_MS }
 /** How far a frame may stray from 1× before it is a point of its own. */
 export const DEPARTURE_MS = 20
 
