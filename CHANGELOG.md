@@ -150,6 +150,11 @@
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
 - changed: TeamStation and TS Cameraman for Android build their releases with R8 in full mode, so their code is optimized and obfuscated
 - fixed: On iPhone and Android, Build works again as soon as a schedule build is canceled, instead of a few seconds later
+- fixed: Scoring: opening a player's settings while the server is busy no longer moves to Videos
+- fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
+- fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
+- fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
+- fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
 
 ## 1.6.2 (2026-12-18)
 

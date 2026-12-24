@@ -986,6 +986,9 @@ describe('the glass tab strip', function () {
     expect(opacity(face('Past', 'idle'))).equals(0)
     expect(opacity(face('All', 'active'))).equals(0)
     expect(opacity(face('All', 'idle'))).equals(1)
+    // Sampled on a held clock: a loaded machine would otherwise skip the
+    // frames where the labels are between their faces.
+    const clock = holdClock()
     await act(async () => {
       tab('All').click()
     })
@@ -996,7 +999,7 @@ describe('the glass tab strip', function () {
     const arriving: number[] = []
     const leaving: number[] = []
     for (let i = 0; i < 25; i++) {
-      await settle(16)
+      await clock.tick(16)
       const pillRight =
         parseFloat(pill().style.left) + parseFloat(pill().style.width)
       const shown = opacity(face('All', 'active'))
@@ -1010,7 +1013,7 @@ describe('the glass tab strip', function () {
     // Neither label swapped in one frame: each passed between its faces.
     expect(arriving.some(value => value > 0 && value < 1)).equals(true)
     expect(leaving.some(value => value > 0 && value < 1)).equals(true)
-    await settle(300)
+    for (let i = 0; i < 20; i++) await clock.tick(16)
     expect(opacity(face('All', 'active'))).equals(1)
     expect(opacity(face('All', 'idle'))).equals(0)
     expect(opacity(face('Past', 'active'))).equals(0)

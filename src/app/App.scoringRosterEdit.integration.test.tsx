@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import React, { act } from 'react'
@@ -5,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 
 import { rosterEditFixture } from '../../e2e/fixtures/scoringRosterEditFixture'
 import { TeamStationClient } from '../common/api'
+import { forbidden, unavailable } from '../common/errors'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { watchOverscroll } from '../test/overscrollStyle'
@@ -82,8 +85,8 @@ const type = async (label: string, value: string): Promise<void> => {
  * check that never holds fails here and stops polling.
  */
 const waitFor = async (check: () => boolean): Promise<void> => {
-  const deadline = Date.now() + 50000
-  while (!check() && Date.now() < deadline) await settle()
+  const deadline = performance.now() + 50000
+  while (!check() && performance.now() < deadline) await settle()
   expect(check()).equals(true)
 }
 /**
@@ -184,6 +187,172 @@ const browserBack = async (): Promise<void> => {
   await act(async () => {
     window.history.back()
   })
+}
+
+/**
+ * Opens Mookie Betts's settings from the roster editor of a loaded machine:
+ * the test has two minutes, and `settingsDrawn` gives up inside them.
+ */
+const SETTINGS_TEST_MS = 120_000
+/** The two reads the settings wait on may take about 25 s each to give up. */
+const SETTINGS_WAIT_MS = 55_000
+
+type Fixture = Awaited<ReturnType<typeof rosterEditFixture>>
+
+const tryAgain = (): HTMLElement | null =>
+  document.querySelector('[role="button"][aria-label="Try again"]')
+const cannotLoad = (): boolean =>
+  document.body.textContent?.includes('Cannot load this player’s settings.') ===
+  true
+
+/**
+ * Waits for the settings to draw after a press made at `pressedAt`, in a test
+ * that ends at `endsAt`. When they do not, it says what the page shows: the
+ * load proof sorts its failures by this line.
+ */
+const settingsDrawn = async (
+  fixture: Fixture,
+  pressedAt: number,
+  endsAt: number
+): Promise<void> => {
+  const drawn = (): boolean =>
+    document.body.textContent?.includes('JERSEY NUMBER') === true
+  const until = Math.min(pressedAt + SETTINGS_WAIT_MS, endsAt - 5000)
+  while (!drawn() && performance.now() < until) await settle()
+  if (drawn()) return
+  const tabs = [
+    ...document.querySelectorAll('[aria-label="Player sections"] [role="tab"]')
+  ]
+  throw new Error(
+    [
+      `SETTINGS NOT DRAWN after ${((performance.now() - pressedAt) / 1000).toFixed(1)} s`,
+      `route ${JSON.stringify(currentRoute())}`,
+      `tab ${tabs.find(tab => tab.getAttribute('aria-selected') === 'true')?.textContent ?? 'none (Settings, or no page)'}`,
+      `error ${cannotLoad()}`,
+      `Try again ${tryAgain() != null}`,
+      `trace ${fixture.trace
+        .slice(-20)
+        .map(line => line.slice(0, 160))
+        .join(' | ')}`
+    ].join('; ')
+  )
+}
+
+type CountedRead = 'roster' | 'myRoles' | 'player'
+
+/**
+ * Counts one of the client's reads from `arm()` on, and has `fails` (given
+ * the read's number, from 1) turn some into a busy server's 503, or into
+ * the error given. The roster editor reads the roles, and then the rosters,
+ * again behind the rows it shows: `arm()` lets those be answered first, or
+ * they would be counted as the player's page's.
+ */
+const countReads = (
+  method: CountedRead,
+  fails: (count: number) => boolean = () => false,
+  error: () => Error = () => unavailable('The server is busy; try again')
+): { count: () => number; arm: () => Promise<void>; restore: () => void } => {
+  const client = TeamStationClient.prototype as unknown as Record<
+    CountedRead,
+    (...args: unknown[]) => Promise<unknown>
+  >
+  const real = {
+    roster: client.roster,
+    myRoles: client.myRoles,
+    player: client.player
+  }
+  let armed = false
+  let count = 0
+  let unanswered = 0
+  for (const name of ['roster', 'myRoles', 'player'] as const)
+    client[name] = async function (this: unknown, ...args) {
+      if (name === method && armed && fails(++count)) throw error()
+      unanswered++
+      try {
+        return await real[name].apply(this, args)
+      } finally {
+        unanswered--
+      }
+    }
+  return {
+    count: () => count,
+    arm: async () => {
+      await waitFor(() => unanswered === 0)
+      armed = true
+    },
+    restore: () => {
+      Object.assign(client, real)
+    }
+  }
+}
+
+/**
+ * From `hold()` on, each wait before a read is asked again ends only when the
+ * test says, and the date moves on by those waits alone: no slow answer uses
+ * up the time the tries may take. Its jitter tells such a wait from every
+ * other timer, which all run as they are: theirs are whole milliseconds, and
+ * the server's connections need them.
+ */
+interface HeldWaits {
+  hold: () => void
+  /** Whether a read waits to be asked again. */
+  held: () => boolean
+  /** Ends the waits held, and has their reads asked again. */
+  end: () => Promise<void>
+  restore: () => void
+}
+const heldWaits = (): HeldWaits => {
+  const realSet = globalThis.setTimeout
+  const realClear = globalThis.clearTimeout
+  const waits = new Map<unknown, { run: () => void; ms: number }>()
+  return {
+    hold: () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() })
+      globalThis.setTimeout = ((
+        run: () => void,
+        ms = 0,
+        ...args: unknown[]
+      ) => {
+        if (Number.isInteger(ms)) return realSet(run, ms, ...args)
+        const timer = {}
+        waits.set(timer, { run, ms })
+        return timer
+      }) as unknown as typeof setTimeout
+      globalThis.clearTimeout = ((timer: ReturnType<typeof setTimeout>) => {
+        if (!waits.delete(timer)) realClear(timer)
+      }) as typeof clearTimeout
+    },
+    held: () => waits.size > 0,
+    end: async () => {
+      const due = [...waits.values()]
+      waits.clear()
+      await act(async () => {
+        for (const { run, ms } of due) {
+          mock.timers.tick(Math.ceil(ms))
+          run()
+        }
+      })
+    },
+    restore: () => {
+      globalThis.setTimeout = realSet
+      globalThis.clearTimeout = realClear
+      mock.timers.reset()
+    }
+  }
+}
+
+/**
+ * Ends each wait between tries, until the page says the settings cannot load
+ * and offers Try again.
+ */
+const triesRunOut = async (waits: HeldWaits): Promise<void> => {
+  const gaveUp = (): boolean => cannotLoad() && tryAgain() != null
+  for (let tries = 0; tries < 10; tries++) {
+    await waitFor(() => gaveUp() || waits.held())
+    if (gaveUp()) return
+    await waits.end()
+  }
+  throw new Error('Still asking after ten tries')
 }
 
 describe('actual App scoring player Settings return', function () {
@@ -623,6 +792,189 @@ describe('actual App scoring player Settings return', function () {
       })
       expect(currentRoute()).deep.equals({ name: 'home' })
     })
+  })
+  it('L1 opens a player’s settings from the roster editor', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    await withScoringApp(async fixture => {
+      await openEditor()
+      await rosterReady()
+      const pressedAt = performance.now()
+      await press('Mookie Betts,')
+      await settingsDrawn(fixture, pressedAt, endsAt)
+    })
+  })
+  for (const [id, whose, failing] of [
+    ['F1', 'the form’s roster read', 1],
+    ['F6', 'the header’s private-name read', 2]
+  ] as const) {
+    it(`${id} draws the settings when ${whose} fails once`, async function () {
+      this.timeout(SETTINGS_TEST_MS)
+      const endsAt = performance.now() + SETTINGS_TEST_MS
+      const reads = countReads('roster', count => count === failing)
+      try {
+        await withScoringApp(async fixture => {
+          await openEditor()
+          await rosterReady()
+          await reads.arm()
+          const pressedAt = performance.now()
+          await press('Mookie Betts,')
+          await settingsDrawn(fixture, pressedAt, endsAt)
+          expect(reads.count()).greaterThanOrEqual(failing)
+        })
+      } finally {
+        reads.restore()
+      }
+    })
+  }
+  it('F2 says the settings cannot load once the roster read keeps failing, and Try again asks afresh', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    const reads = countReads('roster')
+    const waits = heldWaits()
+    try {
+      await withScoringApp(async fixture => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        fixture.rosterFailure(true)
+        waits.hold()
+        await press('Mookie Betts,')
+        await triesRunOut(waits)
+        // Four from the form, and the header's one for the private name.
+        await waitFor(() => reads.count() >= 5)
+        expect(reads.count()).equals(5)
+        expect(waits.held()).equals(false)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 6000))
+        })
+        expect(reads.count()).equals(5)
+        expect(currentRoute()).includes({ name: 'player', tab: 'settings' })
+
+        await press('Try again')
+        await waitFor(() => reads.count() > 5 && !cannotLoad())
+        await triesRunOut(waits)
+        expect(reads.count()).equals(9)
+
+        fixture.rosterFailure(false)
+        const pressedAt = performance.now()
+        await press('Try again')
+        await settingsDrawn(fixture, pressedAt, endsAt)
+        expect(reads.count()).equals(10)
+      })
+    } finally {
+      waits.restore()
+      reads.restore()
+    }
+  })
+  it('F3 draws the settings when the role read fails once', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    const reads = countReads('myRoles', count => count === 1)
+    try {
+      await withScoringApp(async fixture => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        const pressedAt = performance.now()
+        await press('Mookie Betts,')
+        await settingsDrawn(fixture, pressedAt, endsAt)
+        expect(reads.count()).equals(2)
+        expect(currentRoute()).includes({ name: 'player', tab: 'settings' })
+      })
+    } finally {
+      reads.restore()
+    }
+  })
+  it('F4 stays on Settings and says they cannot load once the role read keeps failing, and Try again asks afresh', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    let failing = true
+    const reads = countReads('myRoles', () => failing)
+    const waits = heldWaits()
+    try {
+      await withScoringApp(async fixture => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        waits.hold()
+        await press('Mookie Betts,')
+        await triesRunOut(waits)
+        expect(reads.count()).equals(4)
+        expect(waits.held()).equals(false)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 6000))
+        })
+        expect(reads.count()).equals(4)
+        expect(currentRoute()).includes({ name: 'player', tab: 'settings' })
+
+        await press('Try again')
+        await waitFor(() => reads.count() > 4 && !cannotLoad())
+        await triesRunOut(waits)
+        expect(reads.count()).equals(8)
+
+        failing = false
+        const pressedAt = performance.now()
+        await press('Try again')
+        await settingsDrawn(fixture, pressedAt, endsAt)
+        expect(reads.count()).equals(9)
+        expect(currentRoute()).includes({ name: 'player', tab: 'settings' })
+      })
+    } finally {
+      waits.restore()
+      reads.restore()
+    }
+  })
+  it('F5 goes to Videos when the role read is refused, and asks no more', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const reads = countReads('myRoles', () => true, forbidden)
+    try {
+      await withScoringApp(async () => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        await press('Mookie Betts,')
+        await waitFor(
+          () => document.querySelector('[aria-label="Filter videos"]') != null
+        )
+        expect(currentRoute()).includes({ name: 'player' })
+        expect(currentRoute()).not.includes({ tab: 'settings' })
+        // Longer than the first wait of a read that is asked again.
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 1500))
+        })
+        expect(reads.count()).equals(1)
+        expect(cannotLoad()).equals(false)
+      })
+    } finally {
+      reads.restore()
+    }
+  })
+  it('F7 says over the page, in the shell’s notice, that the player could not be read', async function () {
+    this.timeout(SETTINGS_TEST_MS)
+    const endsAt = performance.now() + SETTINGS_TEST_MS
+    const reads = countReads('player', () => true)
+    try {
+      await withScoringApp(async fixture => {
+        await openEditor()
+        await rosterReady()
+        await reads.arm()
+        const pressedAt = performance.now()
+        await press('Mookie Betts,')
+        const toasts = (): Array<string | null> =>
+          [...document.querySelectorAll('[data-testid="notice-toast"]')].map(
+            toast => toast.textContent
+          )
+        await waitFor(() => toasts().length > 0)
+        expect(toasts()).deep.equals(['The server is busy; try again'])
+        const page = document.querySelector('[data-testid="playerTabContent"]')!
+        expect(page.querySelector('[data-testid="notice-toast"]')).equals(null)
+        await settingsDrawn(fixture, pressedAt, endsAt)
+        expect(cannotLoad()).equals(false)
+      })
+    } finally {
+      reads.restore()
+    }
   })
   it('returns to the roster from each of two visits', async function () {
     await withScoringApp(async () => {
