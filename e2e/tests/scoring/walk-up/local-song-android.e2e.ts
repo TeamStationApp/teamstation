@@ -174,7 +174,24 @@ function walkUpPhone(m: any): {
       await sleep(400)
     }
     await tap(node => node.type === 'Button' && textOf(node) === 'Tigers')
-    await tap(node => node.type === 'View' && textOf(node) === 'Team')
+    // A tap while the team page is still drawing lands but leaves Videos
+    // chosen (Pixel 10, Android 17): tap Team until the tree marks it chosen.
+    const teamTab = (node: Node): boolean =>
+      node.type === 'View' && textOf(node) === 'Team'
+    // Still unchosen after three taps, it fails here, not at the row scroll.
+    const teamChosen = async (): Promise<boolean> =>
+      (await nodes()).some(
+        node =>
+          teamTab(node) &&
+          (node as Node & { selected?: boolean }).selected === true
+      )
+    let chosen = false
+    for (let tries = 0; tries < 3 && !chosen; tries++) {
+      await tap(teamTab)
+      chosen = await teamChosen()
+    }
+    if (!chosen)
+      throw new Error("The team's Team tab never showed as chosen after 3 taps")
     // Centred: scrolled only until shown, the row can stop under the
     // floating tab bar, whose Schedule tab then takes the tap (Galaxy S23).
     await m.scrollUntilVisible({
