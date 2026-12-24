@@ -258,28 +258,56 @@ describe('search socket', function () {
   })
 
   it("carries a division's season and end through its frame", async () => {
-    const { season_id: season } = await f.h.db
-      .selectFrom('divisions')
-      .select('season_id')
+    // League A's administrators put Demo Regular in Spring 2027.
+    const season = 'szn_socket_spring'
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: f.leagueA,
+        name: 'Spring 2027',
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: season })
       .where('id', '=', f.divisionA)
-      .executeTakeFirstOrThrow()
-    const client = await connect()
-    search(client, 1, 'demo')
-    const frame = (await client.next()) as SearchResultsFrame
-    const division = (id: string): SearchResult | undefined =>
-      frame.results.find(
-        result => result.kind === 'division' && result.id === id
-      )
-    // Its own season, named as it is, leaves its league alone on its line.
-    expect(division(f.divisionA)).deep.include({
-      associations: 'Demo League A',
-      season: { id: season, name: 'Demo Regular' },
-      endsOn: '2027-05-31'
-    })
-    expect(division(f.standaloneDivision)).deep.include({
-      season: null,
-      endsOn: '2027-05-31'
-    })
+      .execute()
+    try {
+      const client = await connect()
+      search(client, 1, 'demo')
+      const frame = (await client.next()) as SearchResultsFrame
+      const division = (id: string): SearchResult | undefined =>
+        frame.results.find(
+          result => result.kind === 'division' && result.id === id
+        )
+      // Its season named beside its league on its line.
+      expect(division(f.divisionA)).deep.include({
+        associations: 'Demo League A · Spring 2027',
+        season: { id: season, name: 'Spring 2027' },
+        endsOn: '2027-05-31'
+      })
+      // A league division in no season, and one with no league, have none.
+      expect(division(f.playoffs)).deep.include({
+        associations: 'Demo League A',
+        season: null,
+        endsOn: '2027-05-31'
+      })
+      expect(division(f.standaloneDivision)).deep.include({
+        season: null,
+        endsOn: '2027-05-31'
+      })
+    } finally {
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: null })
+        .where('id', '=', f.divisionA)
+        .execute()
+      await f.h.db.deleteFrom('seasons').where('id', '=', season).execute()
+    }
   })
 
   it('ranks a signed-out reader’s place pills near their forwarded address, looked up once and never logged', async () => {

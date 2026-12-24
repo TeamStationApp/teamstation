@@ -975,7 +975,7 @@ describe('merging two rows that are one team', function () {
         { id: into, name: 'Larks', kind: 'full' }
       ])
       .execute()
-    // Two divisions of one season of the league.
+    // Two divisions the league's administrators put in one season.
     await db
       .insertInto('divisions')
       .values(
@@ -989,15 +989,22 @@ describe('merging two rows that are one team', function () {
         }))
       )
       .execute()
-    const { season_id: season } = await db
-      .selectFrom('divisions')
-      .select('season_id')
-      .where('id', '=', majors)
-      .executeTakeFirstOrThrow()
+    const season = makeId('season')
+    await db
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: 'lea_merge',
+        name: 'Spring 2026',
+        starts_on: '2026-03-01',
+        ends_on: '2026-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
     await db
       .updateTable('divisions')
       .set({ season_id: season })
-      .where('id', '=', minors)
+      .where('id', 'in', [majors, minors])
       .execute()
     await db
       .insertInto('division_teams')

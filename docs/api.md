@@ -25,7 +25,11 @@ collection that already exists**, never a new path:
 - `GET /users?externalId=…` finds people the same way
   ([`src/server/routes/users.ts`](../src/server/routes/users.ts));
 - `GET /teams?externalId=…` finds teams the same way
-  ([`src/server/routes/teams.ts`](../src/server/routes/teams.ts)).
+  ([`src/server/routes/teams.ts`](../src/server/routes/teams.ts));
+
+- `GET /divisions?view=public&league=…` lists every division of a league, in a
+  season or in none, one bounded read
+  ([`src/server/routes/groups.ts`](../src/server/routes/groups.ts)).
 
 So the teams a division holds are `GET /teams?division=…`, not
 `/divisions/:divisionId/opponents`, and a search is `GET /teams?…`, not
@@ -401,7 +405,9 @@ unchanged.
 different fields joined by a comma, first first. The keys are `date` (the
 calendar day in the zone the schedule is shown in), `division` (the division's
 name), `divisionPriority` (the league's division order, with divisions that have none
-after those that have one, by name, both ways) and `certification` (the division's
+after those that have one both ways; those with none run by start date, newest
+first, or oldest first under `-divisionPriority`, one with no start date last
+both ways, then by name) and `certification` (the division's
 required umpire level), each with an optional leading `-` for the other
 direction. `division` and `divisionPriority` are one field. Names compare naturally
 and without case ("U8" before "U10"). The date, start time and game id break

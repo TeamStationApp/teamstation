@@ -23,8 +23,10 @@ import {
  * on the `division-refinements` world, in a browser at 1280×800, as its
  * `admin`:
  *
- * - Demo Playoffs joins Demo Regular's season, and Demo Wolves moves from
- *   Demo Regular to Demo Playoffs, so Demo Regular is C and Demo Playoffs B.
+ * - The league's admin makes a season (`POST /seasons`) and moves Demo
+ *   Regular and Demo Playoffs into it (`PUT /groups/division/:id`), and Demo
+ *   Wolves moves from Demo Regular to Demo Playoffs, so Demo Regular is C and
+ *   Demo Playoffs B.
  * - A C-vs-B game, Demo Comets at home to Demo Wolves, is filed in B and is
  *   final (3–9), with a line for the child, who plays for Demo Comets.
  * - C's schedule lists it, as B's does; the child's line in it counts in C's
@@ -120,13 +122,36 @@ async function crossDivisionGame(
   expect(before, "Demo Comets' standings row").not.equals(undefined)
   expect(before).includes({ w: 2, l: 0 })
 
-  // C and B share Demo Regular's season; Demo Wolves plays in B.
-  await rows(
+  // The league's admin makes a season on C's dates and moves C and B into
+  // it, as counts-in does: a league division is made in no season.
+  const [dates] = await rows(
     ctx,
-    `update divisions set season_id =
-       (select season_id from divisions where id = $1) where id = $2`,
-    [c, b]
+    `select to_char(starts_on, 'YYYY-MM-DD') as "startsOn",
+            to_char(ends_on, 'YYYY-MM-DD') as "endsOn", timezone
+       from divisions where id = $1`,
+    [c]
   )
+  const season = await apiAs(ctx, s.world, 'admin', 'POST', '/seasons', {
+    leagueId: ids.league,
+    name: `Cross division ${s.world.nonce}`,
+    startsOn: dates.startsOn,
+    endsOn: dates.endsOn,
+    timezone: dates.timezone,
+    idempotencyKey: `cross-division-season-${s.world.nonce}`
+  })
+  expect(season.status, 'the season is made').equals(201)
+  for (const division of [c, b]) {
+    const joined = await apiAs(
+      ctx,
+      s.world,
+      'admin',
+      'PUT',
+      `/groups/division/${division}`,
+      { seasonId: season.body.id }
+    )
+    expect(joined.status, 'the division joins the season').equals(200)
+  }
+  // Demo Wolves plays in B.
   await rows(
     ctx,
     `update division_teams set active = false
