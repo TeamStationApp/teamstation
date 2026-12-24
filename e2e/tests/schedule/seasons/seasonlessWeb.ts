@@ -24,6 +24,7 @@ export const WIDE = { width: 1280, height: 800 }
 export {
   motion,
   motionClean,
+  overlayScrollbars,
   type Session,
   session
 } from '../../../rigs/motionSession'
