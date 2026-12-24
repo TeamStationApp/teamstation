@@ -781,9 +781,15 @@ const WEEK_EDGE = [/^\d+[ap]$/, /^week-(end|block)-/]
 
 /**
  * Taps a switch and checks that its thumb is drawn on its way between its two
- * ends: the thumb has no name for `checkMotion` to sample it by.
+ * ends: the thumb has no name for `checkMotion` to sample it by. While the
+ * page is filmed the tap is made and not judged, as `motion` does it: filming
+ * leaves the page too few frames to tell.
  */
-async function thumbTravels(web: WebSession, css: string): Promise<void> {
+async function thumbTravels(
+  s: Session,
+  web: WebSession,
+  css: string
+): Promise<void> {
   await web.page.evaluate((selector: string) => {
     const thumb = document.querySelector(selector)!.previousElementSibling!
     const seen: number[] = []
@@ -797,6 +803,7 @@ async function thumbTravels(web: WebSession, css: string): Promise<void> {
   }, css)
   await tapUncovered(web.m, css)
   await new Promise(resolve => setTimeout(resolve, 600))
+  if (s.filming === true) return
   const seen = await web.page.evaluate(
     () => (window as unknown as { __thumb: number[] }).__thumb
   )
@@ -939,7 +946,7 @@ async function windowSettings(ctx: HarnessContext): Promise<void> {
       )
       await weekSaved(other.web.page)
       for (let taps = 0; taps < 2; taps++)
-        await thumbTravels(other.web, inBlock(1, SAME_DAY))
+        await thumbTravels(s, other.web, inBlock(1, SAME_DAY))
       await motion(
         s,
         'practice window removed',

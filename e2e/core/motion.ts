@@ -567,11 +567,13 @@ export const SAMPLER = `(() => {
     const opacityOf = el => {
       if (!el || el === document.documentElement) return 1
       if (opacity.has(el)) return opacity.get(el)
-      const s = styleOf(el)
-      const o = (s.visibility === 'hidden' ? 0 : Number(s.opacity)) * opacityOf(el.parentElement)
+      const o = Number(styleOf(el).opacity) * opacityOf(el.parentElement)
       opacity.set(el, o)
       return o
     }
+    // How strongly an element is drawn. Its own visibility holds what its
+    // ancestors hide, as a style inherits it, and what it shows again itself.
+    const strengthOf = el => styleOf(el).visibility === 'visible' ? opacityOf(el) : 0
     // Whether an element is the containing block of its fixed descendants.
     const holdsFixed = s => s.transform !== 'none' || s.perspective !== 'none' || s.filter !== 'none' || /paint|layout|strict|content/.test(s.contain || '')
     // The rectangle the viewport and the overflow-clipping ancestors on its
@@ -608,7 +610,7 @@ export const SAMPLER = `(() => {
       const c = clipOf(el)
       const w = Math.max(0, Math.min(c[2], r.right) - Math.max(c[0], r.left))
       const h = Math.max(0, Math.min(c[3], r.bottom) - Math.max(c[1], r.top))
-      const box = [r.left, r.top, r.width, r.height, opacityOf(el), r.width * r.height ? (w * h) / (r.width * r.height) : 0].map(n => Math.round(n * 100) / 100)
+      const box = [r.left, r.top, r.width, r.height, strengthOf(el), r.width * r.height ? (w * h) / (r.width * r.height) : 0].map(n => Math.round(n * 100) / 100)
       if (id === undefined) { unmatched.push([el, named, box]); continue }
       // Its text or name changed: a new track replaces the old one.
       if (tracks[id].label !== named[0] || (tracks[id].content || '') !== named[2]) { ids.delete(el); unmatched.push([el, named, box, id]); continue }
@@ -685,7 +687,7 @@ export const SAMPLER = `(() => {
  * What `checkMotion` needs of a puppeteer page, so a unit test can stand in
  * for one. Puppeteer's `Page` is one as it is: its CDP session types each
  * event's handler and each command's parameters by name, so the session
- * here names the one event and the three commands it uses.
+ * here names the one event and the four commands it uses.
  */
 export interface MotionPage {
   evaluate: (script: string) => Promise<unknown>
@@ -706,6 +708,7 @@ interface CdpLike {
   ) => unknown
   send: (
     method:
+      | 'Page.captureScreenshot'
       | 'Page.startScreencast'
       | 'Page.stopScreencast'
       | 'Page.screencastFrameAck',
@@ -716,6 +719,7 @@ interface CdpLike {
           maxWidth: number
           everyNthFrame: number
         }
+      | { format: 'jpeg'; quality: number }
       | { sessionId: number }
   ) => Promise<unknown>
   detach: () => Promise<unknown>
@@ -738,14 +742,22 @@ export interface CheckOptions extends AnalyzeOptions {
   quietMs?: number
   /** Gives up waiting to settle, before the action and after it, after this long (ms). */
   maxMs?: number
-  /** Keep screencast frames and draw a strip for each flag (default true). */
+  /** Draw a strip when anything is flagged (default true). */
   strip?: boolean
+  /**
+   * Take the strip's frames from a screencast, for a look into a flag
+   * (default: whether `MOTION_FILM=1` is set). Filming slows every frame the
+   * page draws, so a check judged on it can be flagged for the filming.
+   * Without it the page is photographed at rest, before the change and after,
+   * and the frames between are drawn from the samples (`drawnFrames`).
+   */
+  film?: boolean
   /** Throw a MotionError when anything is flagged (default false). */
   strict?: boolean
   /**
-   * Draw the strip for a clean check too, from frames spread over the change
-   * (`spreadFrames`), as proof of the motion; a flagged check keeps the frames
-   * around its flags.
+   * Draw the strip for a clean check too, from frames spread over the
+   * change, as proof of the motion; a flagged check keeps the frames around
+   * its flags.
    */
   stripAlways?: boolean
 }
@@ -761,6 +773,8 @@ export interface MotionReport {
   strip?: string
   /** Why the strip could not be drawn. */
   stripError?: string
+  /** A screencast ran through the check, and slowed what it judged. */
+  filmed?: true
   /**
    * Whether the page went still within `maxMs`, before the action (so the
    * first frame is where things rest) and after it (so the last one is).
@@ -824,35 +838,50 @@ async function settle(
   return false
 }
 
+/** The page as it stands, photographed at its own size, or undefined when it could not be. */
+async function photograph(cdp: CdpLike): Promise<string | undefined> {
+  const shot = (await cdp
+    .send('Page.captureScreenshot', { format: 'jpeg', quality: 70 })
+    .catch(() => undefined)) as { data: string } | undefined
+  return shot?.data
+}
+
 /**
- * Records the page around `act`: the screencast (when `cdp` is given) and
- * the sampler, settled before the action and after it. However it ends, the
- * screencast stops, and a sampler left by a throw is halted, so a failed
- * step leaves nothing running on the page for the next one.
+ * Records the page around `act`: the sampler, settled before the action and
+ * after it, and, when `cdp` is given, a screencast with `film` or else a
+ * photograph at rest before the first sample and after the last. However it
+ * ends, the screencast stops, and a sampler left by a throw is halted, so a
+ * failed step leaves nothing running on the page for the next one.
  */
 async function record(
   page: MotionPage,
   act: () => Promise<unknown>,
   quietMs: number,
   maxMs: number,
-  cdp: CdpLike | undefined
+  cdp: CdpLike | undefined,
+  film: boolean
 ): Promise<{
   raw: MotionSamples
   at: number
   wallAt: number
   settled: MotionReport['settled']
+  rest: { before?: string; after?: string }
 }> {
+  const photo = async (): Promise<string | undefined> =>
+    cdp === undefined || film ? undefined : await photograph(cdp)
   try {
-    await cdp?.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: 70,
-      maxWidth: 480,
-      everyNthFrame: 1
-    })
+    if (film)
+      await cdp?.send('Page.startScreencast', {
+        format: 'jpeg',
+        quality: 70,
+        maxWidth: 480,
+        everyNthFrame: 1
+      })
     await page.evaluate(SAMPLER)
     // What the page load, setup or prepare set moving settles first, so the
     // first sampled frame is where everything rests before the action.
     const before = await settle(page, quietMs, maxMs, Date.now())
+    const start = await photo()
     await page.evaluate('window.__motion.reset()')
     // The action's time on the page's clock and on the wall clock (the screencast's).
     const at = (await page.evaluate('performance.now()')) as number
@@ -860,7 +889,13 @@ async function record(
     await act()
     const after = await settle(page, quietMs, maxMs, Date.now())
     const raw = (await page.evaluate('window.__motion.stop()')) as MotionSamples
-    return { raw, at, wallAt, settled: { before, after } }
+    return {
+      raw,
+      at,
+      wallAt,
+      settled: { before, after },
+      rest: { before: start, after: await photo() }
+    }
   } catch (error) {
     await page
       .evaluate('window.__motion && window.__motion.halt()')
@@ -868,7 +903,7 @@ async function record(
     throw error
   } finally {
     if (cdp !== undefined) {
-      await cdp.send('Page.stopScreencast').catch(() => undefined)
+      if (film) await cdp.send('Page.stopScreencast').catch(() => undefined)
       await cdp.detach().catch(() => undefined)
     }
   }
@@ -888,23 +923,27 @@ export async function checkMotion(
   const quietMs = opts.quietMs ?? 600
   const maxMs = opts.maxMs ?? 6000
   mkdirSync(opts.dir, { recursive: true })
+  const film = opts.film ?? process.env.MOTION_FILM === '1'
   const shots: Array<{ t: number; data: string }> = []
   let cdp: CdpLike | undefined
   if (opts.strip !== false && page.createCDPSession !== undefined) {
     cdp = await page.createCDPSession()
-    cdp.on('Page.screencastFrame', e => {
-      shots.push({ t: (e.metadata.timestamp ?? 0) * 1000, data: e.data })
-      cdp
-        ?.send('Page.screencastFrameAck', { sessionId: e.sessionId })
-        .catch(() => undefined)
-    })
+    if (film) {
+      cdp.on('Page.screencastFrame', e => {
+        shots.push({ t: (e.metadata.timestamp ?? 0) * 1000, data: e.data })
+        cdp
+          ?.send('Page.screencastFrameAck', { sessionId: e.sessionId })
+          .catch(() => undefined)
+      })
+    }
   }
-  const { raw, at, wallAt, settled } = await record(
+  const { raw, at, wallAt, settled, rest } = await record(
     page,
     act,
     quietMs,
     maxMs,
-    cdp
+    cdp,
+    film
   )
   const samples: MotionSamples = {
     ...raw,
@@ -928,18 +967,31 @@ export async function checkMotion(
     flags,
     report: join(opts.dir, `${name}.json`),
     settled,
-    changed
+    changed,
+    ...(film && cdp !== undefined ? { filmed: true } : {})
   }
-  const drawn = flags.length > 0 || opts.stripAlways === true
-  if (drawn && shots.length > 0 && page.browser !== undefined) {
+  const wanted =
+    (flags.length > 0 || opts.stripAlways === true) &&
+    (!film || shots.length > 0)
+  if (wanted && cdp !== undefined && page.browser !== undefined) {
+    const cells = film
+      ? (flags.length > 0
+          ? stripFrames(shots, wallAt, flags)
+          : spreadFrames(shots, wallAt)
+        ).map(f => photoCell(f.data, `${f.ms} ms`))
+      : [
+          photoCell(rest.before, 'screenshot, at rest before'),
+          ...drawnFrames(samples, flags),
+          photoCell(rest.after, 'screenshot, at rest after')
+        ]
     report.strip = join(opts.dir, `${name}-strip.png`)
     await drawStrip(
       page.browser(),
       report.strip,
-      flags.length > 0
-        ? stripFrames(shots, wallAt, flags)
-        : spreadFrames(shots, wallAt),
-      label
+      cells.join(''),
+      label,
+      // A film's frames are small; a desktop's page needs room to be read.
+      !film && samples.viewport.width > 600 ? 480 : 240
     ).catch((error: unknown) => {
       report.strip = undefined
       report.stripError = error instanceof Error ? error.message : String(error)
@@ -1009,23 +1061,90 @@ export function spreadFrames(
   return [...picked].sort((a, b) => a - b).map(i => span[i])
 }
 
+/**
+ * The sampled frames a strip draws, by index, in order: around each flag (the
+ * one before its first, and the two after), or with no flags up to `limit`
+ * spread over the frames in which something changed.
+ */
+export function drawnIndexes(
+  s: MotionSamples,
+  flags: MotionFlag[],
+  limit = 8
+): number[] {
+  const last = s.frames.length - 1
+  const keep = new Set<number>()
+  if (flags.length > 0) {
+    for (const f of flags) {
+      const i = Math.max(1, f.frames[0] + (f.frames.length > 1 ? 1 : 0))
+      for (const k of [i - 1, i, i + 1, i + 2])
+        if (k <= last && keep.size < limit) keep.add(k)
+    }
+  } else {
+    const all = [...seriesOf(s).values()]
+    const moved = s.frames.flatMap((_, i) =>
+      i > 0 && all.some(series => String(series[i]) !== String(series[i - 1]))
+        ? [i]
+        : []
+    )
+    const n = Math.min(limit, moved.length)
+    for (let i = 0; i < n; i++)
+      keep.add(moved[Math.round((i * (moved.length - 1)) / Math.max(1, n - 1))])
+  }
+  return [...keep].sort((a, b) => a - b)
+}
+
+/** What a drawn frame says of itself, across its own picture. */
+export const DRAWN = 'DRAWN from the page’s numbers, not a screenshot'
+
+const escaped = (text: string): string =>
+  text.replace(/[<&]/g, c => (c === '<' ? '&lt;' : '&amp;'))
+
+/**
+ * Pictures of sampled frames, drawn from their boxes: each element seen in
+ * the frame, at its place, size and strength, a text leaf by its words and
+ * any other by its outline, in red when a flag names it. Each picture says
+ * across itself that it is drawn.
+ */
+export function drawnFrames(s: MotionSamples, flags: MotionFlag[]): string[] {
+  const { width, height } = s.viewport
+  const all = seriesOf(s)
+  const named = new Set(flags.flatMap(f => f.elements))
+  return drawnIndexes(s, flags).map(i => {
+    const boxes = Object.entries(s.tracks).flatMap(([id, track]) => {
+      const b = all.get(id)![i]
+      if (!seen(b, s.viewport)) return []
+      const color = named.has(track.label) ? '#d00' : '#333'
+      const [x, y, w, h, strength] = b
+      const words = track.text
+        ? `<text x="${x}" y="${y + h / 2}" dominant-baseline="central" font-size="${round(Math.min(16, h * 0.7))}" fill="${color}">${escaped(track.content ?? track.label)}</text>`
+        : ''
+      return [
+        `<g opacity="${strength}"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${color}" stroke-opacity="${track.text ? 0.15 : 0.5}"/>${words}</g>`
+      ]
+    })
+    const size = round(width / 28)
+    return `<figure><svg viewBox="0 0 ${width} ${height}" style="background:#fffbe6">${boxes.join('')}<rect width="${width}" height="${size * 1.6}" fill="#7a4b00"/><text x="${size / 2}" y="${size * 1.15}" font-size="${size}" fill="#fff">${DRAWN}</text></svg><figcaption>${Math.round(s.frames[i].t)} ms, drawn</figcaption></figure>`
+  })
+}
+
+/** One photograph of the page and its caption, or a cell that says there is none. */
+function photoCell(data: string | undefined, caption: string): string {
+  return data === undefined
+    ? `<figure><figcaption>${caption}: none could be taken</figcaption></figure>`
+    : `<figure><img src="data:image/jpeg;base64,${data}"><figcaption>${caption}</figcaption></figure>`
+}
+
 async function drawStrip(
   browser: { newPage: () => Promise<StripPage> },
   file: string,
-  frames: Array<{ ms: number; data: string }>,
-  label: string
+  cells: string,
+  label: string,
+  width: number
 ): Promise<void> {
   const page = await browser.newPage()
   try {
-    const cells = frames
-      .map(
-        f =>
-          `<figure><img src="data:image/jpeg;base64,${f.data}"><figcaption>${f.ms} ms</figcaption></figure>`
-      )
-      .join('')
-    const esc = label.replace(/[<&]/g, c => (c === '<' ? '&lt;' : '&amp;'))
     await page.setContent(
-      `<html><body style="margin:0;font:12px sans-serif;background:#fff"><div style="padding:4px">${esc}</div><div style="display:flex;gap:4px;align-items:flex-start">${cells}</div><style>figure{margin:0}img{display:block;max-width:240px;border:1px solid #888}</style></body></html>`
+      `<html><body style="margin:0;font:12px sans-serif;background:#fff"><div style="padding:4px">${escaped(label)}</div><div style="display:flex;gap:4px;align-items:flex-start">${cells}</div><style>figure{margin:0}img,svg{display:block;width:${width}px;border:1px solid #888}</style></body></html>`
     )
     await page.screenshot({ path: file, fullPage: true })
   } finally {
