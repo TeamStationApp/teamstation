@@ -241,24 +241,29 @@ const cursorInField = async (s: Session): Promise<boolean> =>
   )
 
 /**
- * What the season and fields cards of a league that joins are called as its
- * divisions load, exactly: no words drawn on them, which are still judged.
+ * What the cards of a league that joins are called, exactly, from its add
+ * button to its season and fields cards, which are called anew as its
+ * divisions load. Names alone: words drawn on them, the league's own name
+ * too, are still judged.
  */
-async function loadedNames(
+async function joiningNames(
   s: Session,
   name: string,
   key: 'eastside' | 'northside',
   ids: World['ids']
-): Promise<string[]> {
+): Promise<Array<{ name: string }>> {
   const { seasons } = await api<{
     seasons: Array<{ id: string; name: string }>
   }>(s.web, 'GET', `/seasons?league=${encodeURIComponent(ids[`${key}League`])}`)
   const season = seasons.find(({ id }) => id === ids[`${key}CurrentSeason`])!
   return [
+    `Add ${name}`,
+    `${name}, added`,
+    name,
     `${name}, ${season.name}`,
     `${name}, ${season.name} · 2 divisions`,
     `${name}, 2 fields`
-  ]
+  ].map(called => ({ name: called }))
 }
 
 async function searchAndRemove(ctx: HarnessContext): Promise<void> {
@@ -274,8 +279,8 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
     const { web } = s
     if (!reduced) await seasonless(s, lakeside)
     const names = {
-      eastside: await loadedNames(s, east, 'eastside', ids),
-      northside: await loadedNames(s, north, 'northside', ids)
+      eastside: await joiningNames(s, east, 'eastside', ids),
+      northside: await joiningNames(s, north, 'northside', ids)
     }
     const changes = async (): Promise<void> => {
       await emptyRun(s, west)
@@ -324,7 +329,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
           await web.page.keyboard.press('Enter')
           await labelled(web, `Remove ${north}`)
         },
-        [`Add ${north}`, `${north}, added`, ...names.northside]
+        names.northside
       )
       await labelled(web, `${north}, added`)
       expect(await cursorInField(s), 'the cursor after Enter').equals(true)
@@ -335,7 +340,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
           await tapUncovered(web.m, labelCss(`Add ${east}`))
           await labelled(web, `Remove ${east}`)
         },
-        [`Add ${east}`, `${east}, added`, ...names.eastside]
+        names.eastside
       )
       expect(await cursorInField(s), 'the cursor after a tap').equals(true)
       expect(
