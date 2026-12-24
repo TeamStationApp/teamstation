@@ -205,6 +205,10 @@ describe('seasonless-league world', function () {
       [`coach ${ids.twelveU}`, `coach ${ids.tenU}`].sort()
     )
     expect(held('homeUser')).deep.equals([])
+    // Lakeside Reserves 1 has its own admin, so it can leave its league.
+    expect(held('classicAdmin')).deep.equals(
+      [`admin ${ids.laborDay}`, `admin ${ids.lakesideReserves1}`].sort()
+    )
     // Home: six seasons in the divisions' order, the followed one left out.
     const home = await homeLists(the(), accounts.homeUser.userId, SPACE)
     expect(home.divisions).length(8)
