@@ -22,6 +22,7 @@ import {
   chatLinkUi,
   revealChatTarget
 } from './messageLinkUi'
+import type { RigScroll } from './motionAudit'
 
 export type Platform = 'ios' | 'android' | 'web'
 type Bounds = NonNullable<PublicNode['bounds']>
@@ -197,6 +198,33 @@ export class MediaTilesChat {
     )?.bounds
   }
 
+  /** Where every named view is on the screen, in one read of it: the first of a name. */
+  async allBounds(): Promise<Map<string, Bounds>> {
+    const all =
+      this.web != null
+        ? await this.web.page.evaluate(() =>
+            Array.from(document.querySelectorAll('[data-testid]')).map(node => {
+              const { x, y, width, height } = node.getBoundingClientRect()
+              return {
+                id: node.getAttribute('data-testid')!,
+                bounds: { x, y, width, height }
+              }
+            })
+          )
+        : flattenPublicHierarchy(await this.m.hierarchy())
+    const found = new Map<string, Bounds>()
+    for (const { id, bounds } of all)
+      if (
+        id != null &&
+        bounds != null &&
+        bounds.width > 0 &&
+        bounds.height > 0 &&
+        !found.has(id)
+      )
+        found.set(id, bounds)
+    return found
+  }
+
   /** A place on a phone's screen as a swipe takes it: shares of the window. */
   share(x: number, y: number): string {
     return `${((100 * x) / this.window.width).toFixed(2)}%,${((100 * y) / this.window.height).toFixed(2)}%`
@@ -210,6 +238,9 @@ export class MediaTilesChat {
   /** How far the history goes for a drag of one, as the last ones showed. */
   private carry = 1
 
+  /** The scrolls made in a browser, for the audit to know its own by. */
+  readonly scrolls: RigScroll[] = []
+
   /** Scrolls the history: `by`, in `bounds`' units, towards older messages. */
   async scrollUp(by: number): Promise<void> {
     const history = await this.bounds('chat-message-history')
@@ -218,15 +249,18 @@ export class MediaTilesChat {
     const x = Math.round(history.x + history.width / 2)
     if (this.web != null) {
       // The app reads the wheel as the person's own scroll, then the scroll.
-      await this.web.page.evaluate(up => {
+      const made = await this.web.page.evaluate(up => {
         const list = Array.from(
           document.querySelectorAll('[data-testid="chat-message-history"]')
         ).find(node => node.getBoundingClientRect().height > 0)!
         list.dispatchEvent(
           new WheelEvent('wheel', { bubbles: true, deltaY: -up })
         )
+        const before = list.scrollTop
         list.scrollBy({ top: -up, behavior: 'instant' })
+        return { at: performance.now(), by: before - list.scrollTop }
       }, by)
+      this.scrolls.push(made)
       await delay(300)
       return
     }

@@ -1,0 +1,621 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import {
+  analyzeMotion,
+  appEase,
+  type Box,
+  type MotionSamples
+} from '../../core/motion'
+import {
+  type ChangeOptions,
+  type EasedBy,
+  historyFlags,
+  isOfflineBar,
+  judgeChange,
+  ownFlags,
+  type Profile,
+  type Recording,
+  rowJumps,
+  shiftOf,
+  verdictOf
+} from './motionAudit'
+
+/**
+ * What the audit's rules let through and what they must not, as made-up
+ * traces: each defect here once passed. A trace is a view's box in each frame,
+ * 16.7 ms apart, or none where it is not on the page.
+ */
+type Tracks = Record<string, (frame: number) => Box | undefined>
+
+const FRAME = 1000 / 60
+/** How much of a 220 ms move is made `frames` after it began. */
+const eased = (frames: number): number => appEase(Math.max(0, frames) * FRAME)
+
+function trace(
+  tracks: Tracks,
+  names: Record<string, { label?: string; content?: string }> = {},
+  n = 30,
+  size = { width: 390, height: 844 }
+): MotionSamples {
+  return {
+    viewport: size,
+    delta: true,
+    tracks: Object.fromEntries(
+      Object.keys(tracks).map(id => [
+        id,
+        {
+          label: names[id]?.label ?? id,
+          text: false,
+          ...(names[id]?.content == null ? {} : { content: names[id].content })
+        }
+      ])
+    ),
+    frames: Array.from({ length: n }, (_, i) => ({
+      t: i * FRAME,
+      boxes: Object.fromEntries(
+        Object.entries(tracks).flatMap(([id, at]) => {
+          const box = at(i)
+          return box == null ? [] : [[id, box]]
+        })
+      ),
+      gone: Object.keys(tracks).filter(
+        id => i > 0 && tracks[id](i) == null && tracks[id](i - 1) != null
+      )
+    }))
+  }
+}
+
+function judge(
+  samples: MotionSamples,
+  easedBy: EasedBy = 2,
+  options: ChangeOptions = {},
+  reduced = false
+): string[] {
+  const flags = analyzeMotion(samples, {
+    easing: appEase,
+    reducedMotion: reduced
+  })
+  return ownFlags(flags, easedBy, options, samples, reduced).map(
+    flag => `${flag.kind} ${flag.elements.join()}`
+  )
+}
+
+const history = (): Box => [0, 0, 390, 844, 1, 1]
+const band = (): Box => [0, 700, 390, 100, 1, 1]
+/** The history's own view, and the composer band over its foot. */
+const page: Tracks = {
+  'chat-message-history': history,
+  'chat-composer-band': band
+}
+/** Rows a step apart, `by` lower in each frame. */
+const rows = (by: (frame: number) => number, count = 7): Tracks =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, row) => [
+      `chat-message-row-${row}`,
+      (i: number): Box => [0, 100 + 70 * row + by(i), 390, 60, 1, 1]
+    ])
+  )
+
+describe('the motion audit of a web page', () => {
+  it('finds a row that is whole in the frame after it mounts at no height', () => {
+    const row = (i: number): Box | undefined =>
+      i < 3 ? undefined : [0, 300, 390, 60, 1, i === 3 ? 0 : 1]
+    expect(
+      judge(
+        trace({
+          ...page,
+          'chat-arriving-row': i =>
+            i < 3
+              ? undefined
+              : [0, 300, 390, i === 3 ? 0 : 60, 1, i === 3 ? 0 : 1],
+          'chat-message-row-1': row
+        })
+      )
+    ).to.include('pop-in chat-message-row-1')
+    // One that grows there passes.
+    expect(
+      judge(
+        trace({
+          ...page,
+          'chat-arriving-row': i =>
+            i < 3 ? undefined : [0, 300, 390, 60 * eased(i - 3), 1, 1],
+          'chat-message-row-1': i =>
+            i < 3 ? undefined : [0, 300, 390, 60, 1, eased(i - 3)]
+        })
+      )
+    ).to.deep.equal([])
+  })
+
+  it('finds a card clipped away in one frame, and lets go what is out of the history’s sight', () => {
+    const cut = (y: number): Tracks => ({
+      ...page,
+      'chat-link-preview': i =>
+        i < 12 ? [20, y, 200, 70, 1, i < 5 ? 1 : 0] : undefined
+    })
+    expect(judge(trace(cut(400)))).to.deep.equal(['pop-out chat-link-preview'])
+    // Behind the composer band.
+    expect(judge(trace(cut(705)))).to.deep.equal([])
+    // What stands in the band is over the rows, not behind it.
+    expect(
+      judge(
+        trace({
+          ...page,
+          'chat-attachment-chip': i =>
+            i < 5 ? [20, 705, 60, 60, 1, 1] : undefined
+        })
+      )
+    ).to.deep.equal(['pop-out chat-attachment-chip'])
+  })
+
+  it('finds a jump whose last part eases, and passes the app’s own curve at any frame rate', () => {
+    const moves = (to: (frame: number) => number): string[] =>
+      judge(
+        trace({
+          ...page,
+          'chat-message-row-1': i => [0, to(i), 390, 60, 1, 1]
+        })
+      )
+    expect(moves(i => (i < 5 ? 600 : 450 - 50 * eased(i - 5)))).to.deep.equal([
+      'snap chat-message-row-1'
+    ])
+    for (const every of [1, 2, 3])
+      expect(
+        moves(i => 600 - 200 * eased(Math.floor(i / every) * every - 5)),
+        `drawn every ${every}`
+      ).to.deep.equal([])
+  })
+
+  it('finds a footer’s time that jumps sideways as the words’ box widens', () => {
+    const footer = (x: (i: number) => number): string[] =>
+      judge(
+        trace(
+          {
+            ...page,
+            'chat-message-body-1': i => [20, 400, i < 5 ? 80 : 180, 20, 1, 1],
+            time: i => [x(i), 424, 40, 12, 1, 1]
+          },
+          { time: { label: '10:34 PM' } }
+        )
+      )
+    expect(footer(i => (i < 5 ? 60 : 160))).to.deep.equal([
+      'snap chat-message-body-1,10:34 PM'
+    ])
+    expect(footer(() => 60)).to.deep.equal([])
+  })
+
+  it('takes only the rig’s own scroll for one: its frame, its way and its distance', () => {
+    const yanked = trace({ ...page, ...rows(i => (i < 10 ? 0 : 240)) })
+    const all = [
+      `snap ${Array.from({ length: 7 }, (_, row) => `chat-message-row-${row}`).join()}`
+    ]
+    const at = 9.5 * FRAME
+    expect(judge(yanked)).to.deep.equal(all)
+    expect(judge(yanked, 2, { scrolls: () => [] })).to.deep.equal(all)
+    for (const scroll of [
+      { at, by: -240 },
+      { at, by: 200 },
+      { at: at + 5 * FRAME, by: 240 }
+    ])
+      expect(judge(yanked, 2, { scrolls: () => [scroll] })).to.deep.equal(all)
+    expect(
+      judge(yanked, 2, { scrolls: () => [{ at, by: 240 }] })
+    ).to.deep.equal([])
+  })
+
+  it('lets a scroll bring rows into view, and pass a name from one row’s to another’s', () => {
+    const samples = trace(
+      {
+        ...page,
+        ...rows(i => (i < 10 ? 0 : 240)),
+        'chat-message-row-new': i =>
+          i < 10 ? undefined : [0, 170, 390, 60, 1, 1],
+        time: i => [i < 10 ? 60 : 90, i < 10 ? 540 : 200, 40, 12, 1, 1]
+      },
+      { time: { label: '10:34 PM' } }
+    )
+    const options = (by: number): ChangeOptions => ({
+      scrolls: () => [{ at: 9.5 * FRAME, by }]
+    })
+    expect(judge(samples, 2, options(240))).to.deep.equal([])
+    expect(judge(samples, 2, options(100))).to.include(
+      'pop-in chat-message-row-new'
+    )
+  })
+
+  it('excuses a jump to a message only until that lights up, and one step to the latest', () => {
+    const jumps = (lights: number): string[] =>
+      judge(
+        trace({
+          ...page,
+          ...rows(i => (i < 10 ? 0 : 400), 3),
+          'chat-highlight-1': i =>
+            i < lights
+              ? undefined
+              : [0, 500, 390, 60, Math.min(1, 0.1 * (i - lights + 1)), 1]
+        }),
+        2,
+        { scrolls: 'jump' }
+      )
+    expect(jumps(12)).to.deep.equal([])
+    expect(jumps(5)).to.have.length(1)
+    const latest = (twice: boolean): string[] =>
+      judge(
+        trace({
+          ...page,
+          ...rows(i => (i < 10 ? 0 : i < 20 || !twice ? -300 : 0), 3)
+        }),
+        2,
+        { scrolls: 'latest' }
+      )
+    expect(latest(false)).to.deep.equal([])
+    expect(latest(true)).to.have.length(1)
+  })
+
+  it('finds a pinned mark that pops into a bubble in a change of the composer’s', () => {
+    const samples = (fades: boolean): MotionSamples =>
+      trace(
+        {
+          ...page,
+          ...rows(() => 0),
+          mark: i =>
+            i < 5
+              ? undefined
+              : [20, 424, 60, 12, fades ? Math.min(1, 0.1 * (i - 4)) : 1, 1]
+        },
+        { mark: { label: 'Pinned message' } }
+      )
+    const found = (fades: boolean): string[] => {
+      const all = samples(fades)
+      return historyFlags(
+        analyzeMotion(all, { easing: appEase }),
+        { menu: true },
+        all
+      ).map(flag => flag.elements.join())
+    }
+    expect(found(false)).to.deep.equal(['Pinned message'])
+    expect(found(true)).to.deep.equal([])
+  })
+
+  it('finds rows that sink with the band and climb back, but for a line in three frames', () => {
+    const sinks = (px: number, turns: number): string[] => {
+      const by = (i: number): number =>
+        i < 3
+          ? 0
+          : i < turns
+            ? px * eased(i - 2)
+            : px - (px + 60) * eased(i - turns + 1)
+      return judge(
+        trace(
+          {
+            ...page,
+            'chat-composer-band': i => [
+              0,
+              600 + px * eased(i - 2),
+              390,
+              100,
+              1,
+              1
+            ],
+            ...rows(by, 2)
+          },
+          {},
+          50
+        )
+      )
+    }
+    expect(sinks(120, 20)).to.deep.equal([
+      'backwards chat-message-row-0',
+      'backwards chat-message-row-1'
+    ])
+    expect(sinks(20, 5)).to.deep.equal([])
+    expect(sinks(20, 12)).to.have.length(2)
+  })
+
+  it('judges each of two elements of one name', () => {
+    const names = { one: { label: '10:34 PM' }, two: { label: '10:34 PM' } }
+    const fading =
+      (y: number) =>
+      (i: number): Box | undefined =>
+        i < 3
+          ? undefined
+          : [20, y, 40, 12, Math.min(1, 0.05 + (i - 3) * 0.12), 1]
+    const both = (two: Tracks[string]): string[] =>
+      judge(trace({ ...page, one: fading(400), two }, names))
+    expect(
+      both(i => (i < 3 ? undefined : [20, 460, 40, 12, 1, 1]))
+    ).to.deep.equal(['pop-in 10:34 PM'])
+    expect(both(fading(460))).to.deep.equal([])
+  })
+
+  it('takes a photo that grows for two things only as it crosses from the band to the history', () => {
+    const photo = (y: number): string[] =>
+      judge(
+        trace(
+          {
+            ...page,
+            photo: i =>
+              i < 8
+                ? [20, i < 5 ? y : y + 40, 60, 60, 1, 1]
+                : [20, 200, 60, 200, 1, 1]
+          },
+          { photo: { label: 'field.jpg' } }
+        )
+      ).filter(flag => flag.startsWith('backwards'))
+    expect(photo(500)).to.deep.equal(['backwards field.jpg'])
+    expect(photo(720)).to.deep.equal([])
+  })
+
+  it('excuses the band’s jump only by as much as the offline bar takes', () => {
+    const lifted = (by: number): string[] =>
+      judge(
+        trace({
+          'chat-message-history': history,
+          'chat-composer-band': i => [0, i < 5 ? 700 : 700 - by, 390, 50, 1, 1],
+          offlineBanner: i => (i < 5 ? undefined : [0, 811, 390, 33, 1, 1])
+        }),
+        1
+      )
+    expect(lifted(33)).to.deep.equal([])
+    expect(lifted(90)).to.deep.equal(['snap chat-composer-band'])
+  })
+
+  it('leaves out the chat list’s own jumps, never one it shares with a row', () => {
+    const wide = (withRow: boolean): string[] =>
+      judge(
+        trace(
+          {
+            'chat-viewport': () => [600, 0, 680, 900, 1, 1],
+            'chat-message-history': () => [600, 0, 680, 900, 1, 1],
+            'chat-composer-band': () => [600, 800, 680, 60, 1, 1],
+            'chat-conversation-cnv_1': i => [
+              256,
+              i < 5 ? 100 : 170,
+              300,
+              60,
+              1,
+              1
+            ],
+            ...(withRow
+              ? {
+                  'chat-message-row-1': (i: number): Box => [
+                    600,
+                    i < 5 ? 100 : 170,
+                    680,
+                    60,
+                    1,
+                    1
+                  ]
+                }
+              : {})
+          },
+          {},
+          30,
+          { width: 1280, height: 900 }
+        )
+      )
+    expect(wide(false)).to.deep.equal([])
+    expect(wide(true)).to.deep.equal([
+      'snap chat-conversation-cnv_1,chat-message-row-1'
+    ])
+  })
+
+  it('lets a card’s words wrap only within the card', () => {
+    const wraps = (card: number): string[] =>
+      judge(
+        trace(
+          {
+            ...page,
+            'chat-link-preview': () => [10, 390, 300, card, 1, 1],
+            title: i => [20, 400, 200, i < 5 ? 20 : 40, 1, 1]
+          },
+          { title: { label: 'Spring practice schedule' } }
+        )
+      )
+    expect(wraps(80)).to.deep.equal([])
+    expect(wraps(30)).to.deep.equal(['snap Spring practice schedule'])
+  })
+
+  describe('with Reduce Motion on', () => {
+    it('takes a fade for lost only in a frame long enough to hold it', () => {
+      const returns = (gap: number): string[] => {
+        const samples = trace({
+          ...page,
+          'chat-send': i => [
+            340,
+            705,
+            40,
+            40,
+            i < 5 ? 1 : Math.min(1, Math.max(0, (i - 5) * 0.2)),
+            1
+          ]
+        })
+        samples.frames.forEach((frame, i) => {
+          if (i >= 5) frame.t += gap
+        })
+        const entered = new Set(['chat-send'])
+        const flags = analyzeMotion(samples, { reducedMotion: true, entered })
+        return ownFlags(flags, 1, {}, samples, true).map(flag => flag.kind)
+      }
+      expect(returns(60)).to.deep.equal([])
+      expect(returns(10)).to.deep.equal(['exit-snap'])
+    })
+
+    it('places at once only what is named so, or stands in what is', () => {
+      const placed = (label: string, y: number): string[] =>
+        judge(
+          trace(
+            {
+              ...page,
+              'chat-message-row-1': i => [0, i < 5 ? 100 : 200, 390, 60, 1, 1],
+              other: i => [20, i < 5 ? y : y + 100, 50, 20, 1, 1]
+            },
+            { other: { label } }
+          ),
+          2,
+          {},
+          true
+        )
+      expect(placed('Practice note', 120)).to.deep.equal([])
+      expect(placed('Load earlier messages', 400)).to.deep.equal([
+        'snap chat-message-row-1,Load earlier messages'
+      ])
+    })
+  })
+})
+
+const dense = (n: number, gap = FRAME / 1000): number[] =>
+  Array.from({ length: n }, (_, i) => i * gap)
+const between = (steps: number[], rest = 20): number[] => [
+  ...Array.from({ length: rest }, () => 0),
+  ...steps,
+  ...Array.from({ length: rest }, () => 0)
+]
+
+describe('the motion audit of a phone’s recording', () => {
+  const verdict = (steps: number[]): string => {
+    const all = between(steps)
+    return verdictOf(all, dense(all.length)).verdict
+  }
+
+  it('finds most of a change in one frame, whatever small thing moves beside it', () => {
+    expect(verdict([10, 1, 0.5, 0.3, 0.2])).to.equal('snaps')
+    expect(verdict([10])).to.equal('snaps')
+    expect(verdict([10, 0.4, 0.4, 0.4, 0.4, 0.4])).to.equal('snaps')
+    expect(verdict([0])).to.equal('unseen')
+  })
+
+  it('passes the app’s curve, also one that lost its first frame or is drawn at half the rate', () => {
+    const curve = (at: number[]): number[] =>
+      at.map((frame, i) => 10 * (eased(frame) - eased(at[i - 1] ?? 0)))
+    expect(verdict(curve([1, 2, 3, 4, 5, 6, 7, 8, 9]))).to.equal('moves')
+    expect(verdict(curve([2, 3, 4, 5, 6, 7, 8, 9]))).to.equal('moves')
+    expect(
+      verdict(curve([2, 4, 6, 8, 10]).flatMap(step => [step, 0]))
+    ).to.equal('moves')
+  })
+
+  it('calls neither what the recording skipped frames by', () => {
+    const steps = between([10, 1])
+    const times = dense(steps.length).map((time, i) =>
+      i >= 20 ? time + 0.1 : time
+    )
+    expect(verdictOf(steps, times).verdict).to.equal('unseen')
+  })
+
+  /** A strip of lines of words, a pattern no two rows share. */
+  const strip = (down = 0): Profile => {
+    const lines = 160
+    const light = (y: number): number => 128 + 90 * Math.sin(y * y * 0.013)
+    return Float32Array.from({ length: lines * 4 }, (_, i) =>
+      light(Math.floor(i / 4) - down + 200)
+    )
+  }
+
+  it('reads how far the rows went between two frames', () => {
+    expect(shiftOf(strip(), strip())).to.equal(0)
+    expect(shiftOf(strip(), strip(23))).to.equal(23)
+    expect(shiftOf(strip(), strip(-40))).to.equal(-40)
+    // Something else is drawn there.
+    const other = strip().map((light, i) => (light * (i % 7)) % 255)
+    expect(shiftOf(strip(), other)).to.equal(undefined)
+  })
+
+  it('finds rows that jump, and passes rows that ease', () => {
+    const ways = (shifts: number[]): string[] => {
+      const all = between(shifts)
+      return rowJumps(all, dense(all.length), 1).jumps
+    }
+    expect(ways([84, 0, 0, -60, -30, -12])).to.have.length(1)
+    const way = Array.from(
+      { length: 12 },
+      (_, i) => 100 * (eased(i + 1) - eased(i))
+    )
+    expect(ways(way)).to.deep.equal([])
+    expect(ways([6])).to.deep.equal([])
+  })
+
+  const recording = (over: Partial<Recording>): Recording => {
+    const frames = over.means?.length ?? 60
+    return {
+      times: dense(frames),
+      means: Array.from({ length: frames }, () => 0),
+      tiles: Array.from({ length: frames }, () => 0),
+      spread: Array.from({ length: frames }, () => 0),
+      lifted: Array.from({ length: frames }, () => false),
+      profiles: Array.from({ length: frames }, () => strip()),
+      lines: 160,
+      height: 480,
+      ...over
+    }
+  }
+  const change = { start: 0.3, end: 1 }
+
+  it('finds a digit by the one place that changed', () => {
+    const tiles = between([4, 3, 2, 1, 1])
+    expect(judgeChange(recording({ tiles }), change).verdict).to.equal('moves')
+    expect(
+      judgeChange(recording({ tiles: between([40]) }), change).verdict
+    ).to.equal('snaps')
+    expect(judgeChange(recording({}), change).verdict).to.equal('unseen')
+    expect(
+      judgeChange(recording({}), { ...change, unseen: true }).verdict
+    ).to.equal('moves')
+  })
+
+  it('finds rows that jump beside something that eases', () => {
+    const means = between([3, 2, 2, 1, 1, 1, 1])
+    const profiles = means.map((_, i) => strip(i < 22 ? 0 : 60))
+    const all = { means, tiles: means.map(by => by * 5), profiles }
+    const strips = { ...change, strip: { top: 0, bottom: 1 } }
+    expect(judgeChange(recording(all), strips).verdict).to.equal('snaps')
+    expect(judgeChange(recording(all), change).verdict).to.equal('moves')
+  })
+
+  it('judges what a photo picker was over from when it has gone', () => {
+    const means = between([30, 30, 0, 0, 5])
+    const spread = means.map(by => (by === 30 ? 1 : 0))
+    const all = recording({ means, tiles: means, spread })
+    expect(judgeChange(all, { ...change, picker: true }).verdict).to.equal(
+      'snaps'
+    )
+  })
+
+  it('leaves out only frames in which the offline bar itself comes or goes', () => {
+    const width = 100
+    const lines = (light: (x: number) => number): Uint8Array =>
+      Uint8Array.from({ length: width * 4 }, (_, i) => light(i % width))
+    expect(
+      isOfflineBar(
+        lines(() => 68),
+        width
+      )
+    ).to.equal(true)
+    // Its words are in its middle.
+    expect(
+      isOfflineBar(
+        lines(x => (x > 40 && x < 60 ? 250 : 68)),
+        width
+      )
+    ).to.equal(true)
+    expect(
+      isOfflineBar(
+        lines(() => 240),
+        width
+      )
+    ).to.equal(false)
+    // A dark keyboard's keys, and a photo dark at one side.
+    expect(
+      isOfflineBar(
+        lines(x => (x % 10 < 5 ? 68 : 110)),
+        width
+      )
+    ).to.equal(false)
+    expect(
+      isOfflineBar(
+        lines(x => (x < 60 ? 68 : 200)),
+        width
+      )
+    ).to.equal(false)
+  })
+})

@@ -73,6 +73,7 @@ export async function attachmentMotion(
     })
     const steps = async (): Promise<void> => {
       await motionSteps(ctx, world, seeded, chat, audit)
+      await audit.lookAgain()
     }
     if (options.around == null) await steps()
     else await options.around(chat, steps)
@@ -277,16 +278,20 @@ async function motionSteps(
       { pickerOnPhone: true }
     )
   })
-  await audit.step('03-remove-one', async () => {
-    await audit.change('chip-removed', 1, async () => {
-      await chat.removeFirst()
-      await chat.stagedCount(1)
-    })
-    await audit.change('last-chip-removed', 1, async () => {
-      await chat.removeFirst()
-      await chat.stagedCount(0)
-    })
-  })
+  await audit.step(
+    '03-remove-one',
+    async () => {
+      await audit.change('chip-removed', 1, async () => {
+        await chat.removeFirst()
+        await chat.stagedCount(1)
+      })
+      await audit.change('last-chip-removed', 1, async () => {
+        await chat.removeFirst()
+        await chat.stagedCount(0)
+      })
+    },
+    '02-stage-two-photos'
+  )
   if (web != null)
     await audit.step('04-drag-a-file', async () => {
       await chat.open(s.main)
@@ -483,7 +488,7 @@ async function motionSteps(
         async () => {
           await chat.leaveLatest()
         },
-        latest
+        { ...latest, scrolls: () => chat.scrolls }
       )
       await audit.change(
         'go-to-latest-leaves',
@@ -491,7 +496,7 @@ async function motionSteps(
         async () => {
           await chat.toLatest()
         },
-        latest
+        { ...latest, scrolls: 'latest' }
       )
       let clear = await rule({
         class: 'history-page',
@@ -532,7 +537,7 @@ async function motionSteps(
         },
         {
           maxMs: 12000,
-          scrolls: true,
+          scrolls: 'jump',
           // Go to latest scales in on the notice's edge as it rises and falls.
           turns: /^(chat-(latest-surface|jump-latest)|chevron_right)$/
         }
@@ -645,7 +650,11 @@ async function motionSteps(
           await chat.scrollUp(chat.points(900))
           await chat.shown({ id: 'chat-attention-retry' }, 40000)
         },
-        { maxMs: 20000, about: OVER_THE_HISTORY }
+        {
+          maxMs: 20000,
+          about: OVER_THE_HISTORY,
+          scrolls: () => chat.scrolls
+        }
       )
       await clear()
       clear = await rule({
@@ -691,7 +700,7 @@ async function motionSteps(
         async () => {
           await chat.toLatest()
         },
-        { about: OVER_THE_HISTORY }
+        { about: OVER_THE_HISTORY, scrolls: 'latest' }
       )
     } finally {
       await clear()
@@ -920,7 +929,7 @@ async function motionSteps(
         await sending
         await delay(800)
       },
-      { scrolls: true }
+      { scrolls: () => chat.scrolls }
     )
     const a = await world.client('A')
     const engine = await mine()
@@ -1523,34 +1532,43 @@ async function motionSteps(
     const rows = (await (await mine()).open(s.main)).messages
       .slice(-30)
       .map(one => 'chat-message-' + one.id)
+    // Those on show, whole on a phone, whose tree tells of all in one read.
     const places = async (): Promise<Map<string, number[]>> => {
-      const found = new Map<string, number[]>()
-      if (web == null) {
-        // One read of the screen: a phone's tree takes a moment each time.
-        const box = await chat.bounds(rows[0])
-        if (box != null) found.set(rows[0], [box.y])
-        return found
-      }
-      const pane = await chat.bounds('chat-message-history')
-      for (const id of rows) {
-        const box = await chat.bounds(id)
-        // A row out of sight may be taken out of the page at any time.
-        if (
-          box != null &&
-          pane != null &&
-          box.y < pane.y + pane.height &&
-          box.y + box.height > pane.y
-        )
-          found.set(id, [box.y])
-      }
-      return found
+      const all = await chat.allBounds()
+      const pane = all.get('chat-message-history')
+      const [header, band] = [
+        all.get('chat-conversation-identity'),
+        all.get('chat-composer-band')
+      ]
+      if (pane == null) return new Map()
+      const top =
+        header == null || web != null ? pane.y : header.y + header.height
+      const bottom = band == null || web != null ? pane.y + pane.height : band.y
+      return new Map(
+        rows.flatMap(id => {
+          const box = all.get(id)
+          if (box == null) return []
+          const shows =
+            web == null
+              ? box.y >= top && box.y + box.height <= bottom
+              : box.y < bottom && box.y + box.height > top
+          return shows ? [[id, [box.y]] as const] : []
+        })
+      )
     }
     const before = await places()
-    await audit.change(change, easedBy, act)
+    await audit.change(change, easedBy, act, { unseen: true })
+    const after = await chat.allBounds()
     audit.hold(
       `${change}-moves-no-row`,
       easedBy,
-      differences(before, await places(), chat.points(1))
+      before.size === 0
+        ? ['no row was on the screen to begin with']
+        : differences(
+            before,
+            new Map([...after].map(([id, box]) => [id, [box.y]])),
+            chat.points(1)
+          )
     )
   }
 }
