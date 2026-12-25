@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { Health } from '../../common/api'
@@ -16,8 +16,11 @@ import {
 import { FakeDictationSocket } from '../../test/dictationFakes'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
+import * as webButton from './DictationButton'
 import { useDictationControls } from './DictationButton'
+import * as nativeButton from './DictationButton.native'
 import type { DictationButtonProps } from './dictationTypes'
 import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
 import { gameFixture } from './isUnscoredGame.test'
@@ -568,6 +571,15 @@ describe('the dictation control', function () {
     await h.render()
     const first = await enable(h)
     await pointer('pointerdown')
+    // Counted from the drop: `act` waits for the log's new line to grow in.
+    let dropped = Date.now()
+    const after = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve =>
+          setTimeout(resolve, dropped + ms - Date.now())
+        )
+      })
+    }
     await act(async () => {
       first.readyState = 3
       first.onclose?.()
@@ -576,26 +588,19 @@ describe('the dictation control', function () {
       'The connection dropped and that was not scored. Say it again.'
     )
     expect(text('Dictation status')).equals('Connecting…')
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 900))
-    })
+    await after(900)
     expect(h.sockets).to.have.length(1)
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 200))
-    })
+    await after(1100)
     expect(h.sockets).to.have.length(2)
     // It fails to open; the next try waits two seconds.
+    dropped = Date.now()
     await act(async () => {
       h.sockets[1].readyState = 3
       h.sockets[1].onclose?.()
     })
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 1500))
-    })
+    await after(1500)
     expect(h.sockets).to.have.length(2)
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 600))
-    })
+    await after(2100)
     expect(h.sockets).to.have.length(3)
     await opened(h.sockets[2])
     expect(h.sockets[2].frames[0]).deep.equals({
@@ -980,14 +985,14 @@ describe('the dictation control', function () {
   })
 
   it('lets the log fade once nothing new has come for a while', async function () {
-    const h = harness(fresh(), { lingerMs: 40 })
+    const h = harness(fresh(), { lingerMs: 400 })
     await h.render()
     const socket = await enable(h)
     await pointer('pointerdown')
     const start = socket.frames.at(-1)!
     // While talking it stays, however long.
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 80))
+      await new Promise(resolve => setTimeout(resolve, 600))
     })
     expect(find('Dictation log')).not.equals(null)
     await pointer('pointerup')
@@ -998,7 +1003,7 @@ describe('the dictation control', function () {
     })
     expect(find('Dictation log')).not.equals(null)
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 600))
+      await new Promise(resolve => setTimeout(resolve, 900))
     })
     expect(find('Dictation log')).equals(null)
     // A new line brings it back.
@@ -1106,11 +1111,20 @@ describe('the dictation control', function () {
     expect(log.textContent).equals(
       'Line drive double.Chase L. line drive double to leftAnn B. scores'
     )
+    const drawn: number[] = []
+    const watch = new window.MutationObserver(() => {
+      drawn.push(Number((log.lastElementChild as HTMLElement).style.opacity))
+    })
+    watch.observe(log, { subtree: true, childList: true, attributes: true })
     // A refusal is a message line.
     await h.render({
       problem: { code: 'illegal', message: 'There is no runner on second' }
     })
     expect(text('Dictation message')).equals('There is no runner on second')
+    // It grew in, sliding the lines above it up rather than jumping them.
+    watch.disconnect()
+    expect(Math.min(...drawn)).lessThan(1)
+    expect(drawn.at(-1)).equals(1)
     // Fixed at four lines tall (the clipping itself is a browser check).
     expect(log.style.height).equals('84px')
     // A dozen entries at most are kept.
@@ -1590,5 +1604,11 @@ describe('the dictation socket address', function () {
       'ws://127.0.0.1:9100/api/v1/dictation'
     )
     expect(dictationUrl('/api/v1')).equals('ws://localhost/api/v1/dictation')
+  })
+})
+
+describe('the dictation button on a phone', function () {
+  it('exports all that the browser one does', function () {
+    expect(nativeButton).to.have.all.keys(Object.keys(webButton))
   })
 })

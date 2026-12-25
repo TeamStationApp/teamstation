@@ -6,6 +6,11 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import {
   battingTotals,
@@ -15,6 +20,7 @@ import {
 } from '../../common/replay/replayBoxScore'
 import { ordinal } from '../../common/scoring/lineup'
 import { scaledSize } from '../components/FrozenNameTable'
+import { useStateMotion } from '../components/stateMotion'
 import { useInsets } from '../platform/safeArea'
 import {
   replayBattingLabels,
@@ -132,21 +138,11 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
     current: boolean,
     cells: React.ReactNode[]
   ): React.ReactElement => (
-    <View
-      key={key}
-      testID={current ? 'replay-box-current' : undefined}
-      style={{
-        flexDirection: 'row',
-        paddingVertical: 4,
-        backgroundColor: current ? surface.active : surface.idle,
-        borderBottomWidth: 1,
-        borderBottomColor: surface.canvas
-      }}
-    >
+    <BoxRow key={key} current={current}>
       {cells.map((cell, index) => (
         <React.Fragment key={index}>{cell}</React.Fragment>
       ))}
-    </View>
+    </BoxRow>
   )
   /** A line's name, which opens them when this reader may. */
   const nameCell = (
@@ -329,5 +325,46 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
       </ScrollView>
       <StatsKey kind="box" columns={replayBoxLabels} color={surface.text} />
     </ScrollView>
+  )
+}
+
+/**
+ * One line of a table. The batter's and the pitcher's on screen are lit, and
+ * the light fades from one line to the next as they change.
+ */
+function BoxRow({
+  current,
+  children
+}: {
+  current: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const motion = useStateMotion()
+  const lit = useSharedValue(current ? 1 : 0)
+  React.useEffect(() => {
+    lit.value = motion.timing(current ? 1 : 0)
+  }, [lit, current, motion])
+  const light = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      lit.value,
+      [0, 1],
+      [surface.idle, surface.active]
+    )
+  }))
+  return (
+    <Animated.View
+      testID={current ? 'replay-box-current' : undefined}
+      style={[
+        {
+          flexDirection: 'row',
+          paddingVertical: 4,
+          borderBottomWidth: 1,
+          borderBottomColor: surface.canvas
+        },
+        light
+      ]}
+    >
+      {children}
+    </Animated.View>
   )
 }

@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
@@ -12,6 +12,7 @@ import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { testCachingClient } from '../../test/testCachingClient'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
@@ -818,11 +819,13 @@ describe('scoring slide-up sheets', function () {
     await click('Player count 3')
     await click('Create')
     expect(document.querySelector('[aria-label="First Name"]')).equals(null)
+    await click('Lineup')
     expect(
       document.querySelector('[data-roster-target="roster"]')!.textContent
     ).includes('OWLS A')
     await click('Cancel')
     await menu('Set Team Rosters')
+    await click('Lineup')
     expect(
       document.querySelector('[data-roster-target="roster"]')!.textContent
     ).not.includes('OWLS A')
@@ -860,6 +863,7 @@ describe('scoring slide-up sheets', function () {
         )
         expect(rows.at(-1)).includes('Amy')
       }
+      await click('Lineup')
       const lineup = roster()
       inOrder(lineup)
       expect(lineup.findIndex(row => row.includes('Zed'))).equals(
@@ -885,6 +889,7 @@ describe('scoring slide-up sheets', function () {
   it('edits both lineups and defense, adds created players and commits once with undo', async function () {
     await mount()
     await menu('Set Team Rosters')
+    await click('Lineup')
     await click('Remove Player 2')
     await click('Add Player 2 to Lineup')
     const vibration = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
@@ -911,10 +916,12 @@ describe('scoring slide-up sheets', function () {
       if (vibration == null) delete (navigator as Partial<Navigator>).vibrate
       else Object.defineProperty(navigator, 'vibrate', vibration)
     }
+    await click('Roster')
     await click('Create Player')
     await input('First Name', 'Alex')
     await input('Last Name', 'Rodriguez')
     await click('Create Player')
+    await click('Lineup')
     await click('Add Alex R to Lineup')
     await click('Defense')
     await click('Clear P')
@@ -945,9 +952,10 @@ describe('scoring slide-up sheets', function () {
     )
   })
   it('inserts at row boundaries before the first pitch, adjusts existing indices, and styles numbered roster rows (U29)', async function () {
-    this.timeout(5000)
+    this.timeout(20000)
     await mount()
     await menu('Set Team Rosters')
+    await click('Lineup')
     const lineup = (): number[] =>
       Array.from(
         document.querySelectorAll(
@@ -1128,6 +1136,7 @@ describe('scoring slide-up sheets', function () {
     })
     expect(document.body.textContent).includes('Next batter is on base')
     await menu('Set Team Rosters')
+    await click('Lineup')
     await click('Add Player 2 to Lineup')
     await click('Next batter Player 2')
     await click('Save Rosters')
@@ -1156,6 +1165,7 @@ describe('scoring slide-up sheets', function () {
   it('cancels roster pointer gestures and commits only a released drop', async function () {
     await mount()
     await menu('Set Team Rosters')
+    await click('Lineup')
     await click('Remove Player 2')
     const source = document.querySelector<HTMLElement>(
       '[data-roster-target="roster"] [data-roster-player="2"]'

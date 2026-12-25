@@ -13,7 +13,12 @@ import { BatIcon } from './BatIcon'
 import { OverrideCountSlider } from './OverrideCountSlider'
 import { overrideDraftOf, overrideHalf } from './overrideModel'
 import { overrideProblem } from './scoringMachine'
-import { ScoringButton, ScoringError, ScoringSheet } from './ScoringSheet'
+import {
+  KeptWhileLeaving,
+  ScoringButton,
+  ScoringError,
+  ScoringSheet
+} from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import type { OverrideDraft, ScoringState } from './scoringTypes'
 
@@ -138,9 +143,132 @@ export function OverridesEditor({
       title="Overrides"
       visible={visible}
       onClose={onClose}
+      over={
+        <ScopedThemeProvider theme={controlsTheme}>
+          <KeptWhileLeaving of={visible ? picker : null}>
+            {(field, open) => (
+              <OverrideNumberPicker
+                visible={open}
+                label={labels[field]}
+                value={draft[field]}
+                inning={field === 'inning'}
+                onClose={() => {
+                  setPicker(null)
+                }}
+                onDone={value => {
+                  setDraft({ ...draft, [field]: value })
+                  setPicker(null)
+                }}
+              />
+            )}
+          </KeptWhileLeaving>
+          <KeptWhileLeaving of={visible ? runnerBase : null}>
+            {(base, open) => (
+              <ScoringSheet
+                visible={open}
+                fullScreen
+                title={['First base', 'Second base', 'Third base'][base]}
+                onClose={() => {
+                  setRunnerBase(null)
+                }}
+              >
+                <ListCard>
+                  {[null, ...team.players].map(id => {
+                    const player =
+                      id == null ? null : session.gameData.players[id]
+                    const label =
+                      player == null
+                        ? 'Empty'
+                        : `${player.fullName}${player.jersey === '' ? '' : ` #${player.jersey}`}`
+                    const disabled =
+                      id != null &&
+                      (id === draft.batter || id === draft.pinchHitter)
+                    return (
+                      <Pressable
+                        key={id ?? 'empty'}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Choose ${['First base', 'Second base', 'Third base'][base]} ${label}`}
+                        accessibilityState={{
+                          disabled,
+                          selected: draft.bases[base] === id
+                        }}
+                        disabled={disabled}
+                        onPress={() => {
+                          setDraft({
+                            ...draft,
+                            bases: draft.bases.map((old, index) =>
+                              index === base
+                                ? id
+                                : id != null && old === id
+                                  ? null
+                                  : old
+                            )
+                          })
+                          setRunnerBase(null)
+                        }}
+                        style={[rowStyle, { opacity: disabled ? 0.45 : 1 }]}
+                      >
+                        <Text style={textStyle}>{label}</Text>
+                      </Pressable>
+                    )
+                  })}
+                </ListCard>
+              </ScoringSheet>
+            )}
+          </KeptWhileLeaving>
+          <KeptWhileLeaving of={visible && batters ? true : null}>
+            {(_batters, open) => (
+              <ScoringSheet
+                visible={open}
+                fullScreen
+                title="Batter"
+                onClose={() => {
+                  setBatters(false)
+                }}
+              >
+                <Text
+                  style={{ ...textStyle, fontFamily: theme.semiBoldTextFont }}
+                >
+                  Skip to Batter
+                </Text>
+                <ListCard>
+                  {team.battingOrder.map((id, index) => playerRow(id, index))}
+                </ListCard>
+                {team.battingOrder.length === 0 && (
+                  <Text style={textStyle}>
+                    Set the batting team's lineup first.
+                  </Text>
+                )}
+                <Text
+                  style={{
+                    ...textStyle,
+                    marginTop: 16,
+                    fontFamily: theme.semiBoldTextFont
+                  }}
+                >
+                  Pinch Hit
+                </Text>
+                {draft.batter == null && (
+                  <Text style={textStyle}>
+                    Choose a lineup batter before selecting a pinch hitter.
+                  </Text>
+                )}
+                <ListCard>
+                  {team.players
+                    .filter(id => !team.battingOrder.includes(id))
+                    .map((id, index) => playerRow(id, index, true))}
+                </ListCard>
+                {team.players.every(id => team.battingOrder.includes(id)) && (
+                  <Text style={textStyle}>No players on the bench.</Text>
+                )}
+              </ScoringSheet>
+            )}
+          </KeptWhileLeaving>
+        </ScopedThemeProvider>
+      }
       footer={
         <View style={{ gap: 12 }}>
-          <ScoringError message={error} />
+          <ScoringError message={error} gap={12} />
           <ScoringButton
             label="Apply Override"
             disabled={error != null || pending}
@@ -234,116 +362,6 @@ export function OverridesEditor({
               </Pressable>
             ))}
           </ListCard>
-          {picker != null && (
-            <OverrideNumberPicker
-              label={labels[picker]}
-              value={draft[picker]}
-              inning={picker === 'inning'}
-              onClose={() => {
-                setPicker(null)
-              }}
-              onDone={value => {
-                setDraft({ ...draft, [picker]: value })
-                setPicker(null)
-              }}
-            />
-          )}
-          {runnerBase != null && (
-            <ScoringSheet
-              fullScreen
-              title={['First base', 'Second base', 'Third base'][runnerBase]}
-              onClose={() => {
-                setRunnerBase(null)
-              }}
-            >
-              <ListCard>
-                {[null, ...team.players].map(id => {
-                  const player =
-                    id == null ? null : session.gameData.players[id]
-                  const label =
-                    player == null
-                      ? 'Empty'
-                      : `${player.fullName}${player.jersey === '' ? '' : ` #${player.jersey}`}`
-                  const disabled =
-                    id != null &&
-                    (id === draft.batter || id === draft.pinchHitter)
-                  return (
-                    <Pressable
-                      key={id ?? 'empty'}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Choose ${['First base', 'Second base', 'Third base'][runnerBase]} ${label}`}
-                      accessibilityState={{
-                        disabled,
-                        selected: draft.bases[runnerBase] === id
-                      }}
-                      disabled={disabled}
-                      onPress={() => {
-                        setDraft({
-                          ...draft,
-                          bases: draft.bases.map((old, index) =>
-                            index === runnerBase
-                              ? id
-                              : id != null && old === id
-                                ? null
-                                : old
-                          )
-                        })
-                        setRunnerBase(null)
-                      }}
-                      style={[rowStyle, { opacity: disabled ? 0.45 : 1 }]}
-                    >
-                      <Text style={textStyle}>{label}</Text>
-                    </Pressable>
-                  )
-                })}
-              </ListCard>
-            </ScoringSheet>
-          )}
-          {batters && (
-            <ScoringSheet
-              fullScreen
-              title="Batter"
-              onClose={() => {
-                setBatters(false)
-              }}
-            >
-              <Text
-                style={{ ...textStyle, fontFamily: theme.semiBoldTextFont }}
-              >
-                Skip to Batter
-              </Text>
-              <ListCard>
-                {team.battingOrder.map((id, index) => playerRow(id, index))}
-              </ListCard>
-              {team.battingOrder.length === 0 && (
-                <Text style={textStyle}>
-                  Set the batting team's lineup first.
-                </Text>
-              )}
-              <Text
-                style={{
-                  ...textStyle,
-                  marginTop: 16,
-                  fontFamily: theme.semiBoldTextFont
-                }}
-              >
-                Pinch Hit
-              </Text>
-              {draft.batter == null && (
-                <Text style={textStyle}>
-                  Choose a lineup batter before selecting a pinch hitter.
-                </Text>
-              )}
-              <ListCard>
-                {team.players
-                  .filter(id => !team.battingOrder.includes(id))
-                  .map((id, index) => playerRow(id, index, true))}
-              </ListCard>
-              {team.players.every(id => team.battingOrder.includes(id)) && (
-                <Text style={textStyle}>No players on the bench.</Text>
-              )}
-            </ScoringSheet>
-          )}
         </View>
       </ScopedThemeProvider>
     </ScoringSheet>
@@ -363,12 +381,14 @@ function RunnerBases({ base }: { base: number }): React.ReactElement {
 }
 
 function OverrideNumberPicker({
+  visible,
   label,
   value,
   inning,
   onClose,
   onDone
 }: {
+  visible: boolean
   label: string
   value: number
   inning: boolean
@@ -379,7 +399,7 @@ function OverrideNumberPicker({
   const [number, setNumber] = useState(Math.min(50, Math.max(min, value)))
   const options = Array.from({ length: 51 - min }, (_, i) => min + i)
   return (
-    <PickerDialog onClose={onClose} scrollable={false}>
+    <PickerDialog visible={visible} onClose={onClose} scrollable={false}>
       <View style={{ alignItems: 'center', gap: 12 }}>
         <View style={{ alignSelf: 'stretch', flexDirection: 'row' }}>
           <Wheel

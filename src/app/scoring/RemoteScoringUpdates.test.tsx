@@ -9,6 +9,8 @@ import {
   host,
   panel,
   render,
+  resume,
+  settle,
   tap,
   unmount
 } from './remoteScoringFixture.test'
@@ -132,14 +134,10 @@ describe('remote scoring update panel', () => {
         lines.dispatchEvent(new window.Event('scroll', { bubbles: true }))
         await new Promise(resolve => setTimeout(resolve, 120))
       })
-    expect(
-      host.querySelector('[aria-label="Follow latest scoring updates"]')
-    ).not.equals(null)
+    expect(resume()).not.equals(null)
     await render(f.game, 'remote-panel-test', 5, true)
     await render(f.game)
-    expect(
-      host.querySelector('[aria-label="Follow latest scoring updates"]')
-    ).equals(null)
+    expect(resume()).equals(null)
   })
   it('resumes following when a paused log is collapsed and reopened', async () => {
     const f = fixture()
@@ -158,14 +156,10 @@ describe('remote scoring update panel', () => {
         lines.dispatchEvent(new window.Event('scroll', { bubbles: true }))
         await new Promise(resolve => setTimeout(resolve, 120))
       })
-    expect(
-      host.querySelector('[aria-label="Follow latest scoring updates"]')
-    ).not.equals(null)
+    expect(resume()).not.equals(null)
     await tap('Collapse scoring updates')
     await tap('Expand scoring updates')
-    expect(
-      host.querySelector('[aria-label="Follow latest scoring updates"]')
-    ).equals(null)
+    expect(resume()).equals(null)
   })
   it('resumes through the down-chevron after the reader pauses', async () => {
     const f = fixture()
@@ -185,13 +179,9 @@ describe('remote scoring update panel', () => {
         await new Promise(resolve => setTimeout(resolve, 120))
       })
     await tap('Follow latest scoring updates')
-    expect(
-      host.querySelector('[aria-label="Follow latest scoring updates"]')
-    ).equals(null)
+    expect(resume()).equals(null)
     await f.update('resumed')
-    expect(
-      host.querySelector('[aria-label="Follow latest scoring updates"]')
-    ).equals(null)
+    expect(resume()).equals(null)
   })
   it('resumes following and hides the chevron when manually scrolled to the bottom', async () => {
     const f = fixture()
@@ -211,8 +201,6 @@ describe('remote scoring update panel', () => {
         await new Promise(resolve => setTimeout(resolve, 120))
       })
     }
-    const resume = (): Element | null =>
-      host.querySelector('[aria-label="Follow latest scoring updates"]')
     const content = lines.firstElementChild as HTMLElement
     const rightPadding = getComputedStyle(content).paddingRight
     await scrollTo(400)
@@ -317,6 +305,7 @@ describe('remote scoring update panel', () => {
     await render(f.game, 'collapse-test')
     await f.update('1')
     await tap('Collapse scoring updates')
+    await settle()
     expect(panel()!.style.width).equals('96px')
     expect(panel()!.textContent).not.contains('Top 1')
     await tap('Dismiss scoring updates')
@@ -340,6 +329,37 @@ describe('remote scoring update panel', () => {
     expect(
       host.querySelector('[aria-label="Expand scoring updates"]')
     ).not.equals(null)
+  })
+  it('fades in and out over the field, and eases its width as it collapses', async () => {
+    const f = fixture()
+    await render(f.game, 'motion-test')
+    const drawn = (): HTMLElement | null =>
+      host.querySelector('[data-testid="remote-scoring-updates"]')
+    const lines = (): HTMLElement | null =>
+      host.querySelector('[data-testid="remote-scoring-update-lines"]')
+    await f.update('first')
+    expect(Number(drawn()!.style.opacity)).lessThan(1)
+    await settle()
+    expect(Number(drawn()!.style.opacity)).equals(1)
+    expect(drawn()!.style.width).equals('369px')
+    await tap('Collapse scoring updates')
+    // Its lines stay as they leave, no narrower, so none wraps anew.
+    expect(lines()).not.equals(null)
+    expect(
+      lines()!.closest<HTMLElement>('[aria-hidden="true"]')!.style.width
+    ).equals('369px')
+    await settle(60)
+    expect(Number.parseFloat(drawn()!.style.width)).within(97, 368)
+    await settle()
+    expect(drawn()!.style.width).equals('96px')
+    expect(drawn()!.style.left).equals('148.5px')
+    expect(lines()).equals(null)
+    await tap('Dismiss scoring updates')
+    // Still drawn as it goes, but out of use.
+    expect(drawn()!.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(drawn()!).pointerEvents).equals('none')
+    await settle()
+    expect(drawn()).equals(null)
   })
   it('clears history on game/account changes and keeps the expanded height fixed', async () => {
     const f = fixture()

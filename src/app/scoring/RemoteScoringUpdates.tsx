@@ -1,10 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { ScoringSession } from '../../common/scoring/session'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { Expanding } from '../components/Expanding'
 import { GlassView } from '../components/GlassView'
+import { useStateMotion } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
+import { FieldMotion } from './FieldMotion'
 import {
   dismissRemoteLog,
   nextRemoteLog,
@@ -42,7 +49,14 @@ function ControlBlur({ id }: { id: string }): React.ReactElement {
   )
 }
 
-/** An information card, not a modal: scoring continues outside its bounds. */
+/** How wide the panel over the field is while it is collapsed. */
+const COLLAPSED_WIDTH = 96
+
+/**
+ * An information card, not a modal: scoring continues outside its bounds.
+ * In the side column it grows open above the box score, which moves with it;
+ * over the field it fades. Collapsing it eases its size too.
+ */
 export function RemoteScoringUpdates(
   props: RemoteScoringUpdatesProps
 ): React.ReactElement | null {
@@ -54,17 +68,6 @@ export function RemoteScoringUpdates(
   const following = useRef(true)
   const lastOffset = useRef(0)
   const [paused, setPaused] = useState(false)
-  const mountScroll = useCallback(
-    (view: React.ComponentRef<typeof ScrollView> | null): void => {
-      scroll.current = view
-      if (view == null) return
-      following.current = true
-      lastOffset.current = 0
-      setPaused(false)
-      view.scrollToEnd({ animated: false })
-    },
-    []
-  )
   const follow = (): void => {
     if (following.current) scroll.current?.scrollToEnd({ animated: true })
   }
@@ -111,40 +114,63 @@ export function RemoteScoringUpdates(
       log.current = undefined
     }
   }, [props.game, props.userId])
-  if (
-    !visible ||
-    props.obscured === true ||
-    entries.length === 0 ||
-    props.frame.lines < 1 ||
-    props.frame.width <= 0
-  )
-    return null
   const { top, left, lines } = props.frame
   const column = props.placement === 'column'
+  const open =
+    visible &&
+    props.obscured !== true &&
+    entries.length > 0 &&
+    lines >= 1 &&
+    props.frame.width > 0
+  // Shown again, or opened up again, it follows the latest line.
+  useEffect(() => {
+    if (!open || collapsed) return
+    following.current = true
+    lastOffset.current = 0
+    setPaused(false)
+    scroll.current?.scrollToEnd({ animated: false })
+  }, [open, collapsed, column])
+  const motion = useStateMotion()
+  /** How far collapsed it is drawn: 0 open, 1 collapsed. */
+  const fold = useSharedValue(collapsed ? 1 : 0)
+  const wasOpen = useRef(open)
+  useEffect(() => {
+    const to = collapsed ? 1 : 0
+    // Only a panel on screen moves; one not drawn yet comes in folded.
+    fold.value = wasOpen.current ? motion.timing(to) : to
+    wasOpen.current = open
+  }, [fold, collapsed, open, motion])
+  const full = props.frame.width
+  const narrow = column ? full : Math.min(COLLAPSED_WIDTH, full)
+  const folding = useAnimatedStyle(() => {
+    const width = full + (narrow - full) * fold.value
+    return column ? {} : { left: left + (full - width) / 2, width }
+  })
+  const turning = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${fold.value * 180 - 90}deg` }]
+  }))
   const visibleLines = column
     ? Math.min(
         lines,
         entries.reduce((total, row) => total + row.lines.length, 0)
       )
     : lines
-  const width =
-    collapsed && !column ? Math.min(96, props.frame.width) : props.frame.width
-  return (
-    <View
-      testID="remote-scoring-updates"
-      style={{
-        position: column ? 'relative' : 'absolute',
-        flexShrink: 0,
-        zIndex: 10,
-        elevation: 10,
-        top,
-        left: left + (props.frame.width - width) / 2,
-        width: column ? '100%' : width,
-        borderRadius: theme.rem(theme.radiusRem),
-        backgroundColor: theme.scoringInstructionBackground,
-        overflow: 'hidden'
-      }}
-    >
+  const card = [
+    {
+      position: column ? ('relative' as const) : ('absolute' as const),
+      flexShrink: 0,
+      zIndex: 10,
+      elevation: 10,
+      top,
+      ...(column ? { left, width: '100%' as const } : {}),
+      borderRadius: theme.rem(theme.radiusRem),
+      backgroundColor: theme.scoringInstructionBackground,
+      overflow: 'hidden' as const
+    },
+    folding
+  ]
+  const contents = (
+    <>
       <View
         pointerEvents="box-none"
         testID="remote-scoring-update-controls"
@@ -186,15 +212,13 @@ export function RemoteScoringUpdates(
           }}
         >
           <ControlBlur id="remote-scoring-collapse-blur" />
-          <View
-            style={{ transform: [{ rotate: collapsed ? '90deg' : '-90deg' }] }}
-          >
+          <Animated.View style={turning}>
             <ButtonIcon
               name="chevron_right"
               size={1.5}
               color={theme.scoringInstructionText}
             />
-          </View>
+          </Animated.View>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -220,9 +244,16 @@ export function RemoteScoringUpdates(
           />
         </Pressable>
       </View>
-      {!collapsed && (
+      {/* At its full width while the card narrows, so no line wraps anew. */}
+      <Expanding
+        open={!collapsed}
+        resize
+        gentleClose
+        inert
+        style={column ? undefined : { width: full, alignSelf: 'center' }}
+      >
         <ScrollView
-          ref={mountScroll}
+          ref={scroll}
           testID="remote-scoring-update-lines"
           onContentSizeChange={follow}
           onLayout={follow}
@@ -279,7 +310,7 @@ export function RemoteScoringUpdates(
             ))
           )}
         </ScrollView>
-      )}
+      </Expanding>
       <View
         pointerEvents="none"
         style={{
@@ -290,7 +321,10 @@ export function RemoteScoringUpdates(
           borderRadius: theme.rem(theme.radiusRem)
         }}
       />
-      {!collapsed && paused && (
+      <FieldMotion
+        open={!collapsed && paused}
+        style={{ position: 'absolute', right: 2, bottom: 2 }}
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Follow latest scoring updates"
@@ -300,9 +334,6 @@ export function RemoteScoringUpdates(
             scroll.current?.scrollToEnd({ animated: true })
           }}
           style={{
-            position: 'absolute',
-            right: 2,
-            bottom: 2,
             width: 44,
             height: 44,
             alignItems: 'center',
@@ -330,7 +361,28 @@ export function RemoteScoringUpdates(
             />
           </View>
         </Pressable>
-      )}
-    </View>
+      </FieldMotion>
+    </>
+  )
+  return column ? (
+    <Expanding
+      testID="remote-scoring-updates"
+      open={open}
+      appear
+      gentleClose
+      inert
+      style={card}
+    >
+      {contents}
+    </Expanding>
+  ) : (
+    <FieldMotion
+      testID="remote-scoring-updates"
+      open={open}
+      pointerEvents="auto"
+      style={card}
+    >
+      {contents}
+    </FieldMotion>
   )
 }
