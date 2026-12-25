@@ -4090,6 +4090,7 @@ export function ConversationScreen(
         view.composer === 'enabled' &&
         props.active !== false && (
           <MentionPicker
+            engine={engine}
             members={view.members}
             error={mentionError}
             onSelect={chooseMention}
