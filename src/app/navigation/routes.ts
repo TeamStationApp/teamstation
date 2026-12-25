@@ -243,6 +243,13 @@ export type Route =
   | { name: 'scoreboardOverride'; gameId: string }
   | { name: 'videos'; when: When }
   | { name: 'schedule'; when: When }
+  /** Practice Scoring: the two teams chosen, then the game between them. */
+  | { name: 'practiceSetup' }
+  /**
+   * The practice game itself, which only this device's memory holds: with
+   * none there, as after a reload, its address opens the setup screen.
+   */
+  | { name: 'practiceGame' }
   | { name: 'account' }
   | { name: 'teamStationTv'; token?: string; server?: string }
   /** Create API key, from Account. */
@@ -685,6 +692,10 @@ export function parseRoute(path: string, search = ''): Route {
       if (parts[1] === 'api-keys' && parts[2] === 'new' && parts.length === 3)
         return { name: 'apiKeyNew' }
       return { name: 'account' }
+    case 'practice-scoring':
+      return id === 'game' && parts.length === 2
+        ? { name: 'practiceGame' }
+        : { name: 'practiceSetup' }
     case 'sign-in':
       return { name: 'signIn', next: safeNext(query.get('next')) }
     case 'i':
@@ -1104,6 +1115,10 @@ export function routePath(route: Route): string {
       return `/games/${route.gameId}/coach/${route.teamId}`
     case 'scoreboardOverride':
       return `/games/${route.gameId}/scoreboard-override`
+    case 'practiceSetup':
+      return '/practice-scoring'
+    case 'practiceGame':
+      return '/practice-scoring/game'
     case 'videos':
       return route.when === 'past' ? '/videos' : `/videos?when=${route.when}`
     case 'schedule':
