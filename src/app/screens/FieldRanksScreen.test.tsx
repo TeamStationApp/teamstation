@@ -25,6 +25,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { NameLine } from '../components/NameLine'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { schedulerRun } from '../scheduling/schedulerRun'
 import { FieldRanksScreen } from './FieldRanksScreen'
@@ -356,6 +357,26 @@ describe('a league’s field priorities', () => {
       runSeasonId: 'szn_a'
     })
     expect(asked).deep.equals([['lea_a', 'szn_a']])
+  })
+
+  it('fades the league’s name in where its line stood empty', async () => {
+    const { client } = fake()
+    let answer: () => void = () => undefined
+    client.group = (async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return { group: { name: 'Demo League A' } }
+    }) as unknown as TeamStationClient['group']
+    await show(client)
+    const named = (): string[] =>
+      propsOf<{ name: string }>(NameLine).map(({ name }) => name)
+    expect(named()).deep.equals([''])
+    await act(async () => {
+      answer()
+    })
+    await settle(50)
+    expect(named()).deep.equals(['Demo League A'])
   })
 
   it('says when the league is no longer in the run, with Back, and no table', async () => {

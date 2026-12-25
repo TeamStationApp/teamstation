@@ -15,6 +15,7 @@ import { Button, Screen, StepHeader } from '../components'
 import { CrossFade } from '../components/CrossFade'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { Moved, MoveScope } from '../components/Moved'
+import { NameLine } from '../components/NameLine'
 import {
   PriorityRankTable,
   rankColumnTitles,
@@ -245,8 +246,7 @@ export function FieldRanksScreen({
           <Text accessibilityRole="header" style={styles.title}>
             {title}
           </Text>
-          {/* Its line is kept while it loads, so nothing below it moves. */}
-          <Text style={styles.meta}>{leagueName}</Text>
+          <NameLine name={leagueName} style={styles.meta} />
         </View>
         <Reveal shown={error !== ''} gapBefore={gap}>
           <View style={styles.failed}>
