@@ -392,7 +392,9 @@ it at the instant of the swap, while the player offers a promise and a callback
 four times a second. When the app comes back to the front the handle plays on,
 from where it stopped, a picture that was playing when the app left, and leaves
 one the viewer or the app had paused as it was; a full-screen tile waits for the
-grid to start it with the others.
+grid to start it with the others. An iPhone's live game can come back playing with
+no picture and no error: when AVPlayer has not said within a second of playing
+that it has a picture to show, the stream is loaded again, once, at that place.
 
 Two things about that are worth knowing before changing it:
 
