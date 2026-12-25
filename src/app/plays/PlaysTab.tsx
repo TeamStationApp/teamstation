@@ -890,8 +890,13 @@ function Disclosure(props: {
     () => settled.current && props.arrivesOpen && !props.there
   )
   const height = useEasedHeight(0)
+  // On the phones with Reduce Motion on, pitches the viewer opens are drawn
+  // some frames after their openness has begun: they fade in once drawn.
+  const [opens] = useState(
+    () => Platform.OS !== 'web' && reduced && unit(progress.value) < 1
+  )
   // With Reduce Motion on, pitches arriving open fade in instead.
-  const fade = useSharedValue(there || (grows && reduced) ? 0 : 1)
+  const fade = useSharedValue(there || opens || (grows && reduced) ? 0 : 1)
   const style = useAnimatedStyle(() => {
     const open = unit(progress.value)
     const full = heightOf(height)
@@ -932,6 +937,12 @@ function Disclosure(props: {
           const first = height.to.value === 0
           if (first && !grows) {
             setHeight(height, measured)
+            if (opens && !there)
+              fade.value = withTiming(1, {
+                duration: 120,
+                easing: Easing.out(Easing.quad),
+                reduceMotion: ReduceMotion.Never
+              })
             const now = unit(progress.value)
             if (there) ease?.(measured, SIZE.duration)
             else if (!reduced && now < 1) ease?.(measured * (1 - now), OPEN_MS)

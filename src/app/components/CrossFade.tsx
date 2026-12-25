@@ -57,6 +57,11 @@ export interface CrossFadeProps {
    */
   rewraps?: boolean
   /**
+   * What changes it can move it as well. On the phones with Reduce Motion on,
+   * the old is then gone at once, not seen to fade where it has not stood.
+   */
+  moves?: boolean
+  /**
    * For a place whose left edge moves as its width does: the edge it is held
    * to. Its width and height then ease from one's to the other's, and what
    * shares its row gives way. It takes no touches of its own.
@@ -242,6 +247,7 @@ function InPlace({
   id,
   resizes = false,
   rewraps = false,
+  moves = false,
   style,
   testID,
   children
@@ -250,7 +256,7 @@ function InPlace({
   'pinned' | 'room' | 'atOnce' | 'size'
 >): React.ReactElement {
   const shown = useRef<Node>(null)
-  const turning = rewraps ? 'always' : resizes ? 'reduced' : undefined
+  const turning = rewraps ? 'always' : resizes || moves ? 'reduced' : undefined
   const { count, leaving, gone } = useTurns(id, children, shown, turning)
   const drawn = (
     <>
