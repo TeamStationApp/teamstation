@@ -1,6 +1,7 @@
-import React from 'react'
+import React, { useCallback, useState } from 'react'
 import { Platform, View } from 'react-native'
 
+import { Reveal } from '../components/Reveal'
 import { SEARCH_FIELD_HEIGHT } from '../components/SearchField'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { KeyboardSpacer, SearchDock } from './SearchDock'
@@ -23,7 +24,8 @@ export function searchFieldOnTop(): boolean {
  * riding the keyboard up and back down (`SearchDock`). Search, Add Player
  * and the group link screen put their field in it. Its parent is the
  * screen's full area, the dock absolutely placed over the foot of what
- * scrolls.
+ * scrolls. The pills grow up out of the field as they come and close back
+ * down as they go, drawn as they last were.
  */
 export function SearchFieldDock({
   bottom,
@@ -47,11 +49,20 @@ export function SearchFieldDock({
   side: { left: number; right: number }
   field: React.ReactElement
   pills?: React.ReactNode
-  /** The dock's height, pills and all, for `SearchFieldClearance`. */
+  /**
+   * The dock's height, pills and all, for `SearchFieldClearance`: on every
+   * frame while the pills come or go.
+   */
   onHeight: (height: number) => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const hasPills = pills != null && pills !== false
+  // The ground stays under the pills until they have gone.
+  const [grounded, setGrounded] = useState(hasPills)
+  if (hasPills && !grounded) setGrounded(true)
+  const clearGround = useCallback(() => {
+    setGrounded(false)
+  }, [])
   return (
     <SearchDock
       bottom={bottom}
@@ -70,8 +81,14 @@ export function SearchFieldDock({
       >
         {/* One tree whether pills show or not: moving the field would
             remount its input, and drop its focus and keyboard. */}
-        <View style={hasPills && styles.dockGround}>
-          {hasPills && <View style={styles.dockPills}>{pills}</View>}
+        <View testID="search-dock-ground" style={grounded && styles.dockGround}>
+          <Reveal
+            shown={hasPills}
+            onGone={clearGround}
+            style={styles.dockPills}
+          >
+            {pills}
+          </Reveal>
           {field}
         </View>
       </View>
