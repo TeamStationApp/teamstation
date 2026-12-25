@@ -146,6 +146,8 @@ function installLayout(): void {
     if (this.style.position === 'sticky') {
       at = Math.max(at, Number.parseFloat(this.style.top))
     }
+    // Where a move under way draws it.
+    at += Number(/(-?\d+)\)$/.exec(this.style.transform)?.[1] ?? 0)
     return {
       top: at,
       bottom: at + place.height,
@@ -457,10 +459,14 @@ describe('the pinned head in a browser', function () {
       LAYOUT.pills.top += 40
       LAYOUT.content.top += 40
       LAYOUT.row.top += 40
-      await act(async () => {
-        for (const watcher of watchers) watcher()
-      })
-      expect(named('pills').style.top).equals(`${HEADER + PIN_AT + 40}px`)
+      // With Reduce Motion on, the pills first fade where they stood.
+      for (const drawn of ['matrix(1, 0, 0, 1, 0, -40)', '']) {
+        named('pills').style.transform = drawn
+        await act(async () => {
+          for (const watcher of watchers) watcher()
+        })
+        expect(named('pills').style.top).equals(`${HEADER + PIN_AT + 40}px`)
+      }
     } finally {
       LAYOUT.pills.top -= 40
       LAYOUT.content.top -= 40
