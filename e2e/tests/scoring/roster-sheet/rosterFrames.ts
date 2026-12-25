@@ -36,16 +36,44 @@ export interface Sampled {
   left?: number
 }
 
+/**
+ * An ancestor of the roster's selectors that draws a vertical scrollbar in a
+ * frame, and what reaches lowest past its bottom: diagnostic, for a frame in
+ * which the selectors narrow by a scrollbar's width.
+ */
+export interface Scroller {
+  /** Its test id, else its tag. */
+  name: string
+  /** The scrollbar's width, in px. */
+  bar: number
+  scrollHeight: number
+  clientHeight: number
+  /** What in it reaches lowest past its bottom, by test id, label or tag. */
+  over?: string
+  /** How far past its bottom that reaches, in px. */
+  by?: number
+  /**
+   * What holds that, up to the scroller: each one's name, height and
+   * overflow, to tell which of them should have clipped it.
+   */
+  path?: string
+}
+
 export interface Frame {
   t: number
   items: Sampled[]
+  /** Only in a frame with one. */
+  scrollers?: Scroller[]
 }
+
+/** The element whose scrolling ancestors each frame reads. */
+const SCROLLED = '[data-testid="Roster selectors"]'
 
 /**
  * Starts reading every frame in the page. Runs in the page, so no `?.` or
  * `??` here or in `stopFrames`: sucrase turns them into helpers the page lacks.
  */
-function startFrames(spec: FrameSpec): boolean {
+function startFrames(spec: FrameSpec, scrolled: string): boolean {
   const page = window as any
   const run: { frames: Frame[]; on: boolean } = { frames: [], on: true }
   page.__rosterFrames = run
@@ -75,6 +103,64 @@ function startFrames(spec: FrameSpec): boolean {
     const id = one.getAttribute('data-testid')
     if (id !== null) return id
     return String(at)
+  }
+  const labelOf = (one: Element): string => {
+    const id = one.getAttribute('data-testid')
+    if (id !== null) return id
+    const label = one.getAttribute('aria-label')
+    if (label !== null) return `${one.tagName.toLowerCase()} "${label}"`
+    return one.tagName.toLowerCase()
+  }
+  /** Each ancestor of `scrolled` that draws a vertical scrollbar now. */
+  const scrollersNow = (): Scroller[] => {
+    const found: Scroller[] = []
+    const start = document.querySelector(scrolled)
+    if (start === null) return found
+    for (
+      let one: Element | null = start.parentElement;
+      one !== null;
+      one = one.parentElement
+    ) {
+      const box = one as HTMLElement
+      const css = getComputedStyle(box)
+      const bar =
+        box.offsetWidth -
+        box.clientWidth -
+        Number.parseFloat(css.borderLeftWidth) -
+        Number.parseFloat(css.borderRightWidth)
+      if (!(bar > 0)) continue
+      const bottom = box.getBoundingClientRect().bottom
+      let lowest: Element | null = null
+      let by = 0
+      for (const inner of Array.from(box.querySelectorAll('*'))) {
+        const past = inner.getBoundingClientRect().bottom - bottom
+        if (past > by) {
+          by = past
+          lowest = inner
+        }
+      }
+      const path: string[] = []
+      for (
+        let up: Element | null = lowest === null ? null : lowest.parentElement;
+        up !== null && up !== box;
+        up = up.parentElement
+      ) {
+        const held = getComputedStyle(up)
+        path.push(
+          `${labelOf(up)} h${round(up.getBoundingClientRect().height)} ${held.overflowY}`
+        )
+      }
+      found.push({
+        name: labelOf(box),
+        bar: round(bar),
+        scrollHeight: box.scrollHeight,
+        clientHeight: box.clientHeight,
+        ...(lowest !== null
+          ? { over: labelOf(lowest), by: round(by), path: path.join(' < ') }
+          : {})
+      })
+    }
+    return found
   }
   const loop = (): void => {
     if (!run.on) return
@@ -106,7 +192,12 @@ function startFrames(spec: FrameSpec): boolean {
         })
       })
     }
-    run.frames.push({ t: round(performance.now()), items })
+    const scrollers = scrollersNow()
+    run.frames.push({
+      t: round(performance.now()),
+      items,
+      ...(scrollers.length > 0 ? { scrollers } : {})
+    })
     requestAnimationFrame(loop)
   }
   requestAnimationFrame(loop)
@@ -164,13 +255,17 @@ function framesText(label: string, frames: Frame[]): string[] {
   const out = [`${label}: ${frames.length} frames`]
   let last = ''
   const t0 = frames[0]?.t ?? 0
-  for (const { t, items } of frames) {
-    const line = items
-      .map(
+  for (const { t, items, scrollers = [] } of frames) {
+    const line = [
+      ...items.map(
         one =>
           `${one.name}${one.leaving ? ' (leaving)' : ''} o${one.opacity.toFixed(2)} [${one.x},${one.y} ${one.width}x${one.height}]${one.left == null ? '' : ` left ${one.left}`}`
+      ),
+      ...scrollers.map(
+        one =>
+          `SCROLLBAR ${one.name} ${one.bar}px ${one.scrollHeight}/${one.clientHeight}${one.over == null ? '' : ` past bottom: ${one.over} by ${one.by}px, in ${one.path}`}`
       )
-      .join(' | ')
+    ].join(' | ')
     if (line !== last)
       out.push(`  ${(t - t0).toFixed(0).padStart(5)} ms  ${line}`)
     last = line
@@ -201,7 +296,7 @@ export async function sampledChange(
   act: () => Promise<unknown>,
   ms = 500
 ): Promise<{ frames: Frame[]; report: MotionReport }> {
-  await web.evaluate(startFrames, spec)
+  await web.evaluate(startFrames, spec, SCROLLED)
   let frames: Frame[] = []
   let report: MotionReport
   try {
