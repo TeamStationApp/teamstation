@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Keyboard, Platform } from 'react-native'
+import { Keyboard, Modal as Native, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import type { TeamStationClient } from '../../common/api'
@@ -53,6 +53,12 @@ import {
   venueField
 } from '../../test/venueDom'
 import { InPlaceFade } from '../components/InPlaceFade'
+import type { AppModalProps } from '../components/Modal'
+import {
+  createModalPresence,
+  type ModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { StepHeader } from '../components/StepHeader'
@@ -341,9 +347,10 @@ async function show(
     pages?: string[]
     /** Each priority table opened: its league and its kind. */
     ranks?: string[][]
-  }
+  },
+  presence?: ModalPresence
 ): Promise<void> {
-  await mount(
+  const screen = (
     <AutoSchedulerScreen
       client={client}
       leagueId="lea_a"
@@ -370,6 +377,15 @@ async function show(
         calls.builds++
       }}
     />
+  )
+  await mount(
+    presence == null ? (
+      screen
+    ) : (
+      <ModalPresenceProvider presence={presence}>
+        {screen}
+      </ModalPresenceProvider>
+    )
   )
   await settle(50)
 }
@@ -2893,6 +2909,66 @@ describe('the Auto-Scheduler setup', () => {
     await settle(20)
     expect(text()).includes('The schedule couldn’t be built')
     expect(text()).includes('The engine stopped')
+  })
+
+  it('on iOS asks about existing games once the build’s window has gone, and builds once the question has', async () => {
+    const was = Platform.OS
+    try {
+      Platform.OS = 'ios'
+      let answer = (): void => undefined
+      const fake = fakeClient(setupOf(), {
+        existing: 2,
+        engine: async () => {
+          await new Promise<void>(resolve => {
+            answer = resolve
+          })
+        }
+      })
+      const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
+      const question = 'These divisions already have 2 upcoming games'
+      /** The server's answer to the build under way. */
+      const answered = async (): Promise<void> => {
+        expect(text()).includes('Building schedule')
+        await act(async () => {
+          answer()
+        })
+        await settle(20)
+      }
+      /** What iOS says of each modal on its way out, once it has gone. */
+      const gone = async (): Promise<void> => {
+        await act(async () => {
+          for (const { visible, onDismiss } of propsOf<AppModalProps>(Native))
+            if (visible === false) onDismiss?.()
+        })
+        await settle(20)
+      }
+      // Nothing here waits for a time: only what iOS says lets a modal come.
+      await show(fake.client, calls, createModalPresence(60_000))
+      // The question comes each time.
+      for (const round of [1, 2]) {
+        await tapText('Build schedule')
+        await answered()
+        expect(fake.builds).length(round * 2 - 1)
+        expect(text(), 'the window is still going').not.includes(question)
+        await gone()
+        expect(text()).includes(question)
+        await press('Replace them')
+        await settle(20)
+        expect(fake.builds, 'the question is still going').length(round * 2 - 1)
+        await gone()
+        expect(fake.builds).length(round * 2)
+        expect(fake.builds.at(-1)).deep.equals({
+          run: runOf('sea_a'),
+          mode: 'full',
+          existing: 'replace'
+        })
+        await answered()
+        await gone()
+        expect(calls.builds, 'the preview opened').equals(round)
+      }
+    } finally {
+      Platform.OS = was
+    }
   })
 
   it('lists games that need rescheduling, and recalculates their teams or everything', async () => {
