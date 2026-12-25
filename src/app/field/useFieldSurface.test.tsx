@@ -78,7 +78,7 @@ describe('field insets', function () {
     // The probe asks the browser for each inset, and draws nothing.
     const probe = document.querySelector<HTMLElement>('[data-field-insets]')
     expect(probe?.getAttribute('style')).includes(
-      'env(safe-area-inset-top, 0px)'
+      'padding-top: var(--field-inset-top, env(safe-area-inset-top, 0px))'
     )
     expect(probe?.getAttribute('style')).includes('visibility: hidden')
   })
@@ -277,6 +277,489 @@ describe('a page that contains the pull', function () {
       ['overscrollBehavior', 'none']
     ])
     expect(overscroll.axes()).deep.equals({ x: 'none', y: 'none' })
+  })
+})
+
+describe('the scorer on a page Safari has scrolled', function () {
+  const OFFSET = '--scoring-viewport-offset'
+  const CARRY = '--scoring-viewport-carry'
+  const { style } = document.documentElement
+  const offset = (): string => style.getPropertyValue(OFFSET)
+  const saved = {
+    scrollY: Object.getOwnPropertyDescriptor(window, 'scrollY'),
+    visualViewport: Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  }
+  let root: Root
+  let host: HTMLElement
+  let viewport: EventTarget | undefined
+  beforeEach(function () {
+    viewport = new window.EventTarget()
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      get: () => viewport
+    })
+    scrolled(0)
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+    for (const key of ['scrollY', 'visualViewport'] as const) {
+      const descriptor = saved[key]
+      if (descriptor == null) Reflect.deleteProperty(window, key)
+      else Object.defineProperty(window, key, descriptor)
+    }
+  })
+  function scrolled(value: number): void {
+    Object.defineProperty(window, 'scrollY', { configurable: true, value })
+  }
+  /** Scrolls the page to `value`, which `target` tells of by a `type` event. */
+  function move(
+    value: number,
+    target: EventTarget = window,
+    type = 'scroll'
+  ): void {
+    scrolled(value)
+    target.dispatchEvent(new window.Event(type))
+  }
+  /** Runs `body` and gives the offsets written meanwhile. */
+  function writesDuring(body: () => void): string[] {
+    const writes: string[] = []
+    const write = style.setProperty.bind(style)
+    Object.defineProperty(style, 'setProperty', {
+      configurable: true,
+      value: (name: string, value: string) => {
+        if (name === OFFSET) writes.push(value)
+        write(name, value)
+      }
+    })
+    try {
+      body()
+    } finally {
+      Reflect.deleteProperty(style, 'setProperty')
+    }
+    return writes
+  }
+  function Surface({
+    mode = 'scoring',
+    active = true
+  }: {
+    mode?: 'field' | 'scoring' | 'contained'
+    active?: boolean
+  }): React.ReactElement {
+    const { ref, root: surface } = useFieldSurface(mode, active)
+    return (
+      <div
+        ref={ref as unknown as React.Ref<HTMLDivElement>}
+        style={surface as React.CSSProperties}
+      />
+    )
+  }
+  const render = async (element: React.ReactElement): Promise<void> => {
+    await act(async () => {
+      root.render(element)
+    })
+  }
+
+  it('follows the scroll from its first paint, by the window and the visual viewport', async function () {
+    scrolled(103)
+    await render(<Surface />)
+    expect(offset()).equals('103px')
+    for (const target of [window, viewport!])
+      for (const type of ['resize', 'scroll'])
+        for (const value of [119, 103, 0]) {
+          move(value, target, type)
+          expect(offset(), type).equals(`${value}px`)
+        }
+    // A keyboard scrolls the page too, and gives it back.
+    const input = document.createElement('input')
+    host.append(input)
+    input.focus()
+    for (const value of [322, 171, 103]) {
+      move(value, viewport)
+      expect(offset()).equals(`${value}px`)
+    }
+    input.remove()
+  })
+
+  it('takes a page pulled past its top as not scrolled, and writes only changes', async function () {
+    await render(<Surface />)
+    expect(
+      writesDuring(() => {
+        move(-40)
+        move(103)
+        move(103, viewport)
+        move(103, window, 'resize')
+        move(-12)
+      })
+    ).deep.equals(['103px', '0px'])
+    expect(offset()).equals('0px')
+  })
+
+  it('goes on following under a page pushed over it', async function () {
+    const html = document.documentElement
+    scrolled(103)
+    await render(<Surface />)
+    await render(<Surface active={false} />)
+    expect(html.classList.contains('scoring-viewport')).equals(false)
+    expect(offset()).equals('103px')
+    move(44)
+    expect(offset()).equals('44px')
+    await render(<Surface />)
+    expect(html.classList.contains('scoring-viewport')).equals(true)
+    expect(offset()).equals('44px')
+  })
+
+  it('leaves nothing behind, and no other surface sets it', async function () {
+    scrolled(103)
+    await render(<Surface />)
+    expect(offset()).equals('103px')
+    await render(<></>)
+    expect(offset()).equals('')
+    const events = (): void => {
+      for (const target of [window, viewport!])
+        for (const type of ['resize', 'scroll'])
+          move(window.scrollY + 1, target, type)
+    }
+    expect(writesDuring(events)).deep.equals([])
+    for (const mode of ['field', 'contained'] as const) {
+      await render(<Surface mode={mode} />)
+      expect(writesDuring(events)).deep.equals([])
+      expect(offset()).equals('')
+    }
+  })
+
+  it('follows by the window alone in a browser with no visual viewport', async function () {
+    viewport = undefined
+    await render(<Surface />)
+    move(119, window, 'resize')
+    expect(offset()).equals('119px')
+    move(103)
+    expect(offset()).equals('103px')
+    await render(<></>)
+    expect(offset()).equals('')
+  })
+
+  it('moves the scorer down by the offset, under a band of grass, and holds its fixed layers', async function () {
+    const styles: Record<string, Record<string, unknown>> = {}
+    function Style({
+      mode
+    }: {
+      mode: 'field' | 'scoring' | 'contained'
+    }): null {
+      styles[mode] = { ...useFieldSurface(mode).root }
+      return null
+    }
+    await render(
+      <>
+        <Style mode="scoring" />
+        <Style mode="field" />
+        <Style mode="contained" />
+      </>
+    )
+    expect(styles.scoring).includes({
+      top: `var(${OFFSET}, 0px)`,
+      left: 0,
+      right: 0,
+      contain: 'paint',
+      // Its own box again, higher by the offset, and by the carry both ways.
+      boxShadow:
+        `0 calc(-1 * (var(${OFFSET}, 0px) + var(${CARRY}, 0px))) 0 0 #4f7938, ` +
+        `0 var(${CARRY}, 0px) 0 0 #4f7938`
+    })
+    expect(styles.scoring).not.has.property('inset')
+    for (const mode of ['field', 'contained']) {
+      expect(styles[mode].inset).equals(0)
+      expect(styles[mode]).not.has.any.keys('top', 'contain', 'boxShadow')
+    }
+  })
+
+  describe('as the toolbar slides', function () {
+    interface Carried {
+      frames: number[]
+      duration: number
+      cancelled: boolean
+      onfinish?: () => void
+    }
+    const html = document.documentElement
+    const carried: Carried[] = []
+    const carry = (): string => style.getPropertyValue(CARRY)
+    let resizes = 0
+    const resized = (): void => {
+      resizes += 1
+    }
+    beforeEach(function () {
+      carried.length = 0
+      resizes = 0
+      layout(641)
+      Object.defineProperty(HTMLElement.prototype, 'animate', {
+        configurable: true,
+        value: (frames: Array<{ transform: string }>, duration: number) => {
+          const animation = {
+            frames: frames.map(({ transform }) =>
+              Number(/^translateY\((.+)px\)$/.exec(transform)?.[1])
+            ),
+            duration,
+            cancelled: false,
+            cancel: () => {
+              animation.cancelled = true
+            }
+          }
+          carried.push(animation)
+          return animation
+        }
+      })
+      window.addEventListener('resize', resized)
+    })
+    afterEach(function () {
+      window.removeEventListener('resize', resized)
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate')
+      Reflect.deleteProperty(html, 'clientHeight')
+    })
+    function layout(value: number): void {
+      Object.defineProperty(html, 'clientHeight', {
+        configurable: true,
+        value
+      })
+    }
+    /** The toolbar hides or shows: the page's height and scroll both change. */
+    function toolbar(height: number, scroll: number): void {
+      layout(height)
+      move(scroll)
+    }
+
+    it('starts a hide where the scorer was, and holds it for the second step', async function () {
+      await render(<Surface />)
+      toolbar(852, 119)
+      expect(offset()).equals('119px')
+      expect(carried).has.length(1)
+      const [{ frames, duration }] = carried
+      expect(duration).equals(1020)
+      expect(frames[0]).equals(-135)
+      expect(frames.at(-1)).equals(0)
+      // Safari's slide is over, and the scorer waits in its last place.
+      expect(frames[40]).closeTo(-16, 0.1)
+      expect(frames.every((y, i) => i === 0 || y >= frames[i - 1])).equals(true)
+      expect(carry()).equals('135px')
+      move(103)
+      expect(offset()).equals('103px')
+      expect(carried).has.length(1)
+      expect(carried[0].cancelled).equals(true)
+      expect(carry()).equals('')
+      // The menus measure again, once, without the transform.
+      expect(resizes).equals(1)
+      move(100)
+      expect(carried).has.length(1)
+      expect(resizes).equals(1)
+    })
+
+    it('lets the hold go when no second step comes', async function () {
+      await render(<Surface />)
+      toolbar(852, 119)
+      carried[0].onfinish?.()
+      expect(carry()).equals('')
+      expect(resizes).equals(1)
+      move(103)
+      expect(carried).has.length(1)
+    })
+
+    it('eases what another second step leaves, and drops the hold for a scroll', async function () {
+      await render(<Surface />)
+      toolbar(852, 119)
+      move(97)
+      expect(carried).has.length(2)
+      expect(carried[0].cancelled).equals(true)
+      expect(carried[1].duration).equals(420)
+      expect(carried[1].frames[0]).equals(6)
+      expect(carried[1].frames.at(-1)).equals(0)
+      expect(carry()).equals('6px')
+      expect(resizes).equals(0)
+      carried[1].onfinish?.()
+      expect(resizes).equals(1)
+      toolbar(641, 0)
+      toolbar(852, 119)
+      expect(carried).has.length(4)
+      move(322)
+      expect(carried).has.length(4)
+      expect(carried[3].cancelled).equals(true)
+      expect(carry()).equals('')
+    })
+
+    it('carries a show down, its band taller until it ends', async function () {
+      layout(852)
+      scrolled(103)
+      await render(<Surface />)
+      expect(carry()).equals('')
+      toolbar(641, 0)
+      const [{ frames, duration }] = carried
+      expect(duration).equals(420)
+      expect(frames[0]).equals(103)
+      expect(frames.at(-1)).equals(0)
+      expect(carry()).equals('103px')
+      carried[0].onfinish?.()
+      expect(carry()).equals('')
+      expect(resizes).equals(1)
+      expect(carried).has.length(1)
+    })
+
+    it('makes the app shell taller for the first 0.1 s of a show only', async function () {
+      const foot = (): string =>
+        style.getPropertyValue('--scoring-viewport-foot')
+      await render(<Surface />)
+      toolbar(852, 119)
+      expect(foot()).equals('')
+      move(103)
+      toolbar(641, 0)
+      expect(foot()).equals('103px')
+      await new Promise(resolve => setTimeout(resolve, 130))
+      expect(foot()).equals('')
+      // The carry goes on.
+      expect(carry()).equals('103px')
+      expect(carried.at(-1)?.cancelled).equals(false)
+      // Scoring left at once leaves nothing behind either.
+      toolbar(852, 119)
+      move(103)
+      toolbar(641, 0)
+      expect(foot()).equals('103px')
+      await render(<></>)
+      expect(foot()).equals('')
+    })
+
+    it('holds the insets through a show, and lets them go after it', async function () {
+      const area: Record<string, string> = {
+        'padding-top': '0px',
+        'padding-bottom': '0px',
+        'padding-left': '47px',
+        'padding-right': '0px'
+      }
+      const held = (): string[] =>
+        ['top', 'bottom', 'left', 'right'].map(side =>
+          style.getPropertyValue(`--field-inset-${side}`)
+        )
+      const none = ['', '', '', '']
+      function Insets(): null {
+        useFieldInsets()
+        return null
+      }
+      const computedStyle = Object.getOwnPropertyDescriptor(
+        window,
+        'getComputedStyle'
+      )
+      const read = window.getComputedStyle.bind(window)
+      Object.defineProperty(window, 'getComputedStyle', {
+        configurable: true,
+        value: (element: Element, pseudo?: string | null) =>
+          element.hasAttribute('data-field-insets')
+            ? { getPropertyValue: (name: string) => area[name] }
+            : read(element, pseudo)
+      })
+      try {
+        await render(
+          <>
+            <Surface />
+            <Insets />
+          </>
+        )
+        toolbar(852, 119)
+        expect(held()).deep.equals(none)
+        move(103)
+        toolbar(641, 0)
+        // What Safari gives for a moment as its toolbar comes back.
+        area['padding-bottom'] = '34px'
+        move(0, viewport, 'resize')
+        expect(held()).deep.equals(['0px', '0px', '47px', '0px'])
+        carried.at(-1)?.onfinish?.()
+        expect(held()).deep.equals(none)
+      } finally {
+        if (computedStyle == null)
+          Reflect.deleteProperty(window, 'getComputedStyle')
+        else Object.defineProperty(window, 'getComputedStyle', computedStyle)
+      }
+    })
+
+    it('carries nothing else', async function () {
+      // Scoring opens on a scrolled page, and the page grows under it.
+      layout(793)
+      scrolled(44)
+      await render(<Surface />)
+      toolbar(852, 103)
+      // A page is pushed over it.
+      toolbar(793, 44)
+      await render(<Surface active={false} />)
+      toolbar(641, 0)
+      toolbar(793, 44)
+      toolbar(641, 0)
+      await render(<Surface />)
+      // A keyboard scrolls a page of the same height, or of one that changed
+      // at offset 0, as in Safari's other layouts.
+      move(219)
+      move(0)
+      layout(800)
+      const input = document.createElement('input')
+      host.append(input)
+      input.focus()
+      move(219)
+      move(0)
+      input.remove()
+      // Too small a step for the toolbar's.
+      toolbar(641, 12)
+      expect(offset()).equals('12px')
+      expect(carried).deep.equals([])
+      expect(resizes).equals(0)
+    })
+
+    it('is dropped when scoring is left', async function () {
+      await render(<Surface />)
+      toolbar(852, 119)
+      await render(<></>)
+      expect(carried[0].cancelled).equals(true)
+      expect(carry()).equals('')
+      expect(offset()).equals('')
+      expect(resizes).equals(0)
+    })
+
+    it('takes the step at once in a browser that cannot animate', async function () {
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate')
+      await render(<Surface />)
+      toolbar(852, 119)
+      expect(offset()).equals('119px')
+      expect(carry()).equals('')
+      move(103)
+      expect(offset()).equals('103px')
+      expect(resizes).equals(0)
+    })
+  })
+
+  it('makes the app shell taller by the offset, and by the foot of a show, only while scoring owns the viewport', function () {
+    const template = readFileSync(resolve('src/app/web/index.html'), 'utf8')
+    const rules = Array.from(
+      template
+        .replaceAll(/\/\*[\s\S]*?\*\//g, '')
+        .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+      ([, selector, body]) => ({
+        selector: selector.trim().replaceAll(/\s+/g, ' '),
+        body
+      })
+    )
+    const shared = rules.findIndex(
+      ({ selector }) =>
+        selector === 'html.scoring-viewport body, html.scoring-viewport #root'
+    )
+    const offsets = rules.flatMap(({ body }, index) =>
+      body.includes(OFFSET) ? [index] : []
+    )
+    expect(shared).at.least(0)
+    expect(offsets).has.length(1)
+    // The two selectors weigh the same, so the later rule is the one used.
+    expect(offsets[0]).greaterThan(shared)
+    expect(rules[offsets[0]].selector).equals('html.scoring-viewport #root')
+    expect(rules[offsets[0]].body).matches(
+      /height: calc\(\s*var\(--scoring-viewport-height\) \+ var\(--scoring-viewport-offset, 0px\) \+\s*var\(--scoring-viewport-foot, 0px\)\s*\);/
+    )
   })
 })
 

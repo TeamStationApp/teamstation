@@ -361,7 +361,8 @@ export function MoreMenu({
               position: 'fixed',
               left:
                 anchor?.triggerLeft ?? 'max(8px, env(safe-area-inset-left))',
-              bottom: menuBottom,
+              // Counted from the window's foot, but laid out from the scorer's.
+              bottom: `calc(${menuBottom}px - var(--scoring-viewport-offset, 0px))`,
               width: panelWidth ?? 'calc(50vw - 16px)',
               maxWidth: 300,
               zIndex: 20

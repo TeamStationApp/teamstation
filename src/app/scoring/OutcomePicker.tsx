@@ -478,7 +478,8 @@ export function OutcomePicker({
             style={{
               right:
                 anchor == null ? 12 : window.innerWidth - anchor.triggerRight,
-              bottom: menuBottom,
+              // Counted from the window's foot, but laid out from the scorer's.
+              bottom: `calc(${menuBottom}px - var(--scoring-viewport-offset, 0px))`,
               width: panelWidth ?? 'min(230px, 46vw)',
               maxHeight: `calc(100dvh - ${menuBottom + 12}px)`
             }}

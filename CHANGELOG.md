@@ -7,6 +7,7 @@
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through
 - fixed: In a chat, holding a message while the keyboard is open shows every action, Delete included, on phones with a tall keyboard; when the actions still do not fit, their list scrolls and shows its scroll bar
+- fixed: Scoring in Safari on an iPhone, with the address bar on Top, stays below the status bar when the toolbar hides, and its buttons take taps where they are drawn
 - added: Test infrastructure: `npm run e2e -- stack up --services viewport-probe` puts the viewport probe pages in the stack's web build, for the tests that read a phone browser's layout through them
 - changed: Test infrastructure: the people tests read their pages through Mason's own steps, so the add-people, guardian, membership, player, roster, team page, team screen, name-privacy and visibility tests and the Home cards tests run on the shared mesh browsers, and a read Mason cannot serve yet names its Mason gap
 - changed: Test infrastructure: the preflight doctor checks a leased shared mesh browser, never one on its own machine, and says it skipped the check when none is free
