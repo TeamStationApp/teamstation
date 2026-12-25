@@ -7,6 +7,7 @@ import {
   type SeasonPlayersWorld,
   seasonPlayersWorld
 } from '../../test/seasonPlayersWorld'
+import { nameCursors } from './namePages'
 import { runSpoken } from './readerNames'
 import {
   isLeaguePerson,
@@ -17,6 +18,7 @@ import {
 describe('who may be added to a season', function () {
   this.timeout(120000)
   let w: SeasonPlayersWorld
+  const cursors = nameCursors('a server secret')
 
   const read = async (
     query: Record<string, unknown> = {},
@@ -27,7 +29,7 @@ describe('who may be added to a season', function () {
         db,
         w.admin,
         w.league,
-        seasonCandidateQueryOf({ forSeason: w.spring, ...query })
+        seasonCandidateQueryOf(cursors, { forSeason: w.spring, ...query })
       )
     )
   const found = async (
@@ -178,7 +180,8 @@ describe('who may be added to a season', function () {
   it('refuses a query it does not take', function () {
     const refused = (query: Record<string, unknown>): void => {
       expect(
-        () => seasonCandidateQueryOf({ forSeason: 'szn_demo', ...query }),
+        () =>
+          seasonCandidateQueryOf(cursors, { forSeason: 'szn_demo', ...query }),
         JSON.stringify(query)
       )
         .throws()
@@ -206,8 +209,8 @@ describe('who may be added to a season', function () {
     ])
       refused(query)
     expect(
-      seasonCandidateQueryOf({ forSeason: 'szn_demo', q: ' mookie ' })
-    ).deep.equals({ seasonId: 'szn_demo', q: 'mookie', limit: 50 })
+      seasonCandidateQueryOf(cursors, { forSeason: 'szn_demo', q: ' mookie ' })
+    ).deep.equals({ seasonId: 'szn_demo', q: 'mookie', limit: 50, cursors })
   })
 
   it('hands on no name in where a page ended', async function () {
@@ -218,7 +221,6 @@ describe('who may be added to a season', function () {
       const cursor = first.nextCursor ?? ''
       const held = Buffer.from(cursor, 'base64url').toString('utf8')
       if (query.q == null) {
-        expect(JSON.parse(held)).deep.equals([judge])
         const next = await read({ ...query, after: cursor })
         expect(next.items.map(one => one.userId)).deep.equals([betts])
       }
