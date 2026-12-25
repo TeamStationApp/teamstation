@@ -786,6 +786,51 @@ describe('Roster tab cards: spacing and motion', function () {
     expect(labelled('99')).length(1)
   })
 
+  it('L7: never draws a name made private, not even in a fading copy', async function () {
+    mount()
+    const props = {
+      unrostered: [] as number[],
+      onRosteredChange: () => undefined
+    }
+    const hidden = (at: EditRosterRow): EditRosterRow => ({
+      ...at,
+      name: at.navigationTitle,
+      sortName: at.navigationTitle
+    })
+    /** Fails if the full name is drawn or labelled anywhere, in any layer. */
+    const unseen = (): void => {
+      expect(host.textContent).not.includes('Mookie Betts')
+      expect(host.querySelector('[aria-label*="Mookie Betts"]')).equals(null)
+    }
+    /** Checks every few frames until any cross-fade has long gone. */
+    const unseenThrough = async (): Promise<void> => {
+      unseen()
+      for (let at = 0; at < EXIT_MS + STALL_MS + SETTLED; at += 40) {
+        await wait(40)
+        unseen()
+      }
+    }
+    await draw(listOf({ rows: [row(1, '1'), row(2, '27')], ...props }))
+    expect(host.textContent).includes('Mookie Betts')
+    // At a label change: the name goes private as the number changes.
+    await draw(
+      listOf({ rows: [hidden(row(1, '1')), hidden(row(2, '99'))], ...props })
+    )
+    await unseenThrough()
+    expect(host.textContent).includes('Mookie B')
+    // During one: a number change is fading when the name goes private.
+    await draw(listOf({ rows: [row(1, '1'), row(2, '27')], ...props }))
+    await wait(EXIT_MS + STALL_MS + SETTLED)
+    await draw(listOf({ rows: [row(1, '1'), row(2, '99')], ...props }))
+    expect(
+      host.querySelector('[aria-hidden="true"] [aria-label*="jersey 27,"]')
+    ).not.equals(null)
+    await draw(
+      listOf({ rows: [hidden(row(1, '1')), hidden(row(2, '99'))], ...props })
+    )
+    await unseenThrough()
+  })
+
   it('L7: names the cards a re-sort carries past others, and raises them while they move', async function () {
     expect(movedKeys(['a', 'b', 'c'], ['a', 'b', 'c'])).deep.equals([])
     expect(movedKeys(['a', 'b', 'c', 'd'], ['b', 'c', 'a', 'd'])).deep.equals([

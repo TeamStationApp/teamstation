@@ -420,10 +420,12 @@ export function EditRosterList({
         {rows.map(row =>
           card(
             row.key,
-            // What a card says changes in place: a new number or name fades
+            // What a card says changes in place: a new number or hand fades
             // in over the old as the card slides to its new place, never
             // swapped in one frame (the switch's state is not part of it).
-            <StateCrossFade id={editRosterLabel(row)}>
+            // A new name draws the card afresh with no fading copy, so a name
+            // made private is never drawn again, not even fading out.
+            <StateCrossFade key={row.name} id={editRosterLabel(row)}>
               <ScoringPlayerCard
                 label={editRosterLabel(row)}
                 trailing={
