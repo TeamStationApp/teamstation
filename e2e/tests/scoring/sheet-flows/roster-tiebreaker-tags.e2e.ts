@@ -12,6 +12,7 @@ import {
   textOf,
   until
 } from '../../../rigs/scoring/scorerSheets'
+import { playerSheetTop } from '../../../rigs/scoring/sheetHeader'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -201,7 +202,7 @@ async function rosterInteractions(run: Sheets): Promise<void> {
 async function overrideAppearance(run: Sheets): Promise<void> {
   const { s } = run
   await s.menu('Overrides')
-  await s.reach('Batter', { foot: 110 })
+  await s.reach('Batter', { above: 'Apply Override' })
   await s.tap('Batter')
   await s.capture('overrides-choice')
   await s.tap('Cancel')
@@ -242,22 +243,27 @@ async function appearance(run: Sheets): Promise<void> {
     'EH'
   ])
     await s.tap('Player position ' + position)
-  await s.reach('Create Placeholder Player', { foot: 110 })
+  await s.reach('Create Placeholder Player')
   await s.tap('Create Placeholder Player')
   await s.shown('Select number of players to create')
   await s.capture('placeholder')
   await s.tap('Cancel')
+  // Reaching Create Placeholder Player scrolled the form, and in Safari First
+  // Name can stop behind the sheet's header: a press there lands on its title
+  // and no field takes the keyboard. Bring it out from under the header first.
+  const formTop = playerSheetTop(await s.nodes())
+  if (formTop != null) await s.reach('First Name', { top: formTop })
   await s.input('First Name', 'Jose')
   await s.input('Last Name', 'Ramirez')
   await s.input('Jersey Number', '11')
   await s.finishKeyboard()
-  await s.reach('Create Player', { foot: 110 })
+  await s.reach('Create Player')
   await s.tap('Create Player')
   // A narrow phone shows the short name the server gives the new player.
   await s.shown('^(Jose|J) Ramirez')
   await s.tap('Create Player')
   await s.finishKeyboard()
-  await s.reach('Create Placeholder Player', { foot: 110 })
+  await s.reach('Create Placeholder Player')
   await s.tap('Create Placeholder Player')
   await s.shown('Select number of players to create')
   await s.tap('Create')
@@ -283,7 +289,7 @@ async function appearance(run: Sheets): Promise<void> {
     await s.tap(label)
     await s.tap(label)
   }
-  await s.reach('Done', { foot: 100 })
+  await s.reach('Done')
   await s.tap('Done')
   await overrideAppearance(run)
 }
