@@ -1,9 +1,13 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { AppRegistry } from 'react-native'
 
+import { ChatOverlayHost } from '../../src/app/chat/ChatOverlayHost'
+import { member } from '../../src/app/chat/chatViews.test.helpers'
+import { MentionPicker } from '../../src/app/chat/MentionPicker'
+import { lstrings } from '../../src/app/locales/strings'
 import { SearchScreen } from '../../src/app/screens/SearchScreen'
 import { ThemeProvider } from '../../src/app/theme/ThemeContext'
-import type { TeamStationClient } from '../../src/common/api'
+import type { SlugPerson, TeamStationClient } from '../../src/common/api'
 import type {
   Location,
   SearchGroupResult,
@@ -31,6 +35,10 @@ declare global {
     refuse: () => void
     /** Drops the search socket, or lets the next one open. */
     online: (on: boolean) => void
+    /** Answers the mention picker's last lookup, or fails it. */
+    person: (name: 'member' | 'stranger' | 'failed') => void
+    /** Puts back a message with room for a member. */
+    room: () => void
   }
 }
 
@@ -127,6 +135,56 @@ const client: Partial<TeamStationClient> = {
 }
 const ignore = (): void => undefined
 
+const members = [
+  member(userIdOfGumbo(2), 'Mookie B', { label: 'Coach' }),
+  member(userIdOfGumbo(4), 'Clayton K', { label: 'Player' }),
+  member(userIdOfGumbo(5), 'Freddie F', { label: 'Player' }),
+  member(userIdOfGumbo(6), 'Shohei O', { label: 'Guardian' })
+]
+/** Settles the picker's last lookup. */
+let asked:
+  | {
+      resolve: (person: SlugPerson) => void
+      reject: (error: Error) => void
+    }
+  | undefined
+window.person = name => {
+  if (name === 'failed') asked?.reject(new Error('Unavailable'))
+  else
+    asked?.resolve(
+      name === 'member'
+        ? { userId: userIdOfGumbo(5), shortName: 'Freddie F' }
+        : { userId: userIdOfGumbo(9), shortName: 'Aaron J' }
+    )
+}
+const engine = {
+  personBySlug: async (): Promise<SlugPerson | undefined> =>
+    await new Promise((resolve, reject) => {
+      asked = { resolve, reject }
+    })
+}
+
+/** The picker of a message with no room left: whoever is chosen is refused. */
+function Mentions(): React.ReactElement {
+  const [error, setError] = useState<string>()
+  window.room = () => {
+    setError(undefined)
+  }
+  return (
+    <ChatOverlayHost>
+      <MentionPicker
+        engine={engine}
+        members={members}
+        error={error}
+        onSelect={() => {
+          setError(lstrings.chat_mention_too_long)
+        }}
+        onClose={ignore}
+      />
+    </ChatOverlayHost>
+  )
+}
+
 const SCREENS: Record<string, () => React.ReactElement> = {
   search: () => (
     <SearchScreen
@@ -136,7 +194,8 @@ const SCREENS: Record<string, () => React.ReactElement> = {
       onOpenPerson={ignore}
       searchSocketFactory={server.factory}
     />
-  )
+  ),
+  mentions: () => <Mentions />
 }
 
 const name = new URLSearchParams(window.location.search).get('screen') ?? ''

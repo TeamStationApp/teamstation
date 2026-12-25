@@ -923,6 +923,8 @@ export const enUs = {
   chat_mention_title: 'Mention a member',
   chat_mention_search: 'Search members',
   chat_mention_none: 'No members found.',
+  chat_mention_looking: 'Looking for that member…',
+  chat_mention_failed: 'The search did not work. Change the text to try again.',
   chat_mention_too_long: 'This mention would make the message too long.',
   chat_pinned_messages: 'Pinned messages',
   chat_no_pinned_messages: 'No pinned messages.',

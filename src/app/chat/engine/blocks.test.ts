@@ -107,6 +107,29 @@ function envelope(
   }
 }
 
+describe('the person a slug names', () => {
+  it('asks the client, and says so when it cannot', async () => {
+    const f = fixture()
+    const asked: string[] = []
+    f.client.personBySlug = async slug => {
+      asked.push(slug)
+      return { userId: peer, shortName: 'Mookie B' }
+    }
+    expect(await f.engine.personBySlug('moob-7k2q9xwd')).deep.equals({
+      userId: peer,
+      shortName: 'Mookie B'
+    })
+    expect(asked).deep.equals(['moob-7k2q9xwd'])
+    Object.assign(f.client, { personBySlug: undefined })
+    let said = ''
+    await f.engine.personBySlug('moob-7k2q9xwd').catch((error: unknown) => {
+      said = String(error)
+    })
+    expect(said).contains('unavailable')
+    f.engine.stop()
+  })
+})
+
 describe('client personal blocking', () => {
   it('fails closed before the first list when blocks cannot be read', async () => {
     const f = fixture()
