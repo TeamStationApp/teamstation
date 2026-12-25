@@ -52,16 +52,12 @@ describe('revealing a field above the keyboard', function () {
     top = 500
   })
   /** The space each scroll asked for, none for a field left alone. */
-  const asked = (input: Input | null, aim?: Reveal.RevealAim): number[] => {
+  const asked = (input: Input | null): number[] => {
     const gaps: number[] = []
-    reveal.revealAboveKeyboard(
-      input,
-      (given, gap) => {
-        expect(given).equals(input)
-        gaps.push(gap)
-      },
-      aim
-    )
+    reveal.revealAboveKeyboard(input, (given, gap) => {
+      expect(given).equals(input)
+      gaps.push(gap)
+    })
     return gaps
   }
 
@@ -70,27 +66,6 @@ describe('revealing a field above the keyboard', function () {
     expect(asked(field(452, 48))).deep.equals([])
     // A point of rounding is not a cover.
     expect(asked(field(453, 48))).deep.equals([])
-  })
-
-  it('counts a given space as part of the field', () => {
-    expect(asked(field(405, 48), { gap: 48 })).deep.equals([])
-    expect(asked(field(406, 48), { gap: 48 })).deep.equals([48])
-  })
-
-  it('aims above the field’s foot, taking what lies below off the space', () => {
-    // A line whose foot is 200 down a field 700 tall.
-    expect(asked(field(100, 700), { gap: 48, foot: 200 })).deep.equals([])
-    expect(asked(field(300, 700), { gap: 48, foot: 200 })).deep.equals([
-      48 - 500
-    ])
-  })
-
-  it('goes back for a top above the place it may not pass, and not for one just inside it', () => {
-    const aim = { gap: 48, top: 0, under: 72 }
-    expect(asked(field(70, 48), aim)).deep.equals([48])
-    expect(asked(field(71, 48), aim)).deep.equals([])
-    // A line lower in the field is still in view.
-    expect(asked(field(20, 48), { ...aim, top: 60 })).deep.equals([])
   })
 
   it('asks nothing with no keyboard or no field', () => {

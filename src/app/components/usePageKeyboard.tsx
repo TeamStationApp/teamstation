@@ -10,14 +10,18 @@ import {
   type GestureResponderEvent,
   Keyboard,
   type LayoutChangeEvent,
+  type NativeSyntheticEvent,
   PixelRatio,
   Platform,
   type ScrollView,
+  Text,
   TextInput,
+  useWindowDimensions,
   type View
 } from 'react-native'
 import Animated, {
   type AnimatedRef,
+  makeMutable,
   ReduceMotion,
   setNativeProps,
   type SharedValue,
@@ -30,14 +34,11 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { useTheme } from '../theme/ThemeContext'
+import { type Theme, useTheme } from '../theme/ThemeContext'
 import { useHeaderSlot } from './headerSlot'
 import { holdHeaderGlass } from './pinnedGlass'
 import { EASE_OUT, FADE_IN_MS, FADE_OUT_MS } from './presenceMotion'
-import {
-  revealAboveKeyboard,
-  scrollPageToKeyboard
-} from './revealAboveKeyboard'
+import { screenReaderOn, watchScreenReader } from './screenReader'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
@@ -54,9 +55,15 @@ export const FIELD_ROOM_REM = 3
  */
 export const MULTILINE_MIN_REM = 6
 
-/** One line of a multiline field, and the field's padding below its last. */
-const LINE_REM = 1.5
+/** A multiline field's padding above its first line and below its last. */
 const PADDING_REM = 0.75
+/** One line of a multiline field, at the phone's own text size. */
+const LINE_REM = 1.5
+/**
+ * A line as laid out, by the text's size in points and the phone's font
+ * scale, which does not multiply it: Android scales large text by less.
+ */
+const lines = new Map<string, number>()
 
 // The motion picks itself from the viewer's setting (`useMotionPreference`),
 // so Reanimated's own reading of it must not skip the motion as well.
@@ -73,7 +80,7 @@ const timing = (
 })
 const OPEN = timing(220)
 const CLOSE_MS = 180
-/** Frames a pinned head is given to hear the closing room's last scroll. */
+/** Frames a pinned head is given to hear the last scroll of a move. */
 const HEAR_FRAMES = 10
 const LEAVE = timing(FADE_OUT_MS)
 const RETURN = timing(FADE_IN_MS)
@@ -88,10 +95,13 @@ const SETTLE_MS = 100
 const SETTLE_LATEST_MS = 1000
 /** How long a reveal waits for a layout that never comes. */
 const ARRIVE_LATEST_MS = 600
+/** How long a focused field waits for a keyboard on the screen. */
+const KEYBOARD_LATEST_MS = 600
 /** With Reduce Motion, how long the page stays out for its move to mount. */
 const SWAP_MS = 64
 
 type Input = React.ComponentRef<typeof TextInput>
+type Host = React.ComponentRef<typeof View>
 type Scroller = React.ComponentRef<typeof ScrollView>
 
 /** What the hook reads of a host node, on the phone as in the DOM. */
@@ -118,11 +128,20 @@ export interface PageKeyboardOptions {
   /** Told of the room, for a head that watches the page's end. */
   keyboardRoom?: KeyboardRoom
   /**
-   * Where a closing room is taking the page next, for a head pinned by a
-   * transform to go by in place of the scroll it has heard of; undefined
-   * while no room moves the page.
+   * Where the keyboard's rise or its closing room is taking the page next,
+   * for a head pinned by a transform to go by in place of the scroll it has
+   * heard of; undefined while neither moves the page.
    */
   lead?: SharedValue<number | undefined>
+  /** The height of what is pinned under the header, without a `keyboardRoom`. */
+  pinned?: SharedValue<number>
+  /** What the tab bar covers at the page's foot, with its margin. */
+  bottom?: number
+  /**
+   * Told of the height of the page's own content, without the room: what a
+   * drag list on the page may scroll through.
+   */
+  contentSized?: (width: number, height: number) => void
 }
 
 /**
@@ -142,14 +161,25 @@ export interface PageKeyboard<T> {
   frame: (column: React.ReactElement) => React.ReactElement
   /** The room below the column, the scroll content's last child. */
   room: React.ReactElement | null
+  /**
+   * For the scroll view. Off on Android, whose own scroll to a focused child
+   * jumps, by where the child was before it had a place and by its edge
+   * instead of the line tapped; the page reveals what takes focus itself,
+   * and lets Android do it where only Android can (`follow`).
+   */
+  scrollsChildToFocus: boolean | undefined
+  /** For the scroll view: on Android the column tells its size instead. */
+  handleContentSize: PageKeyboardOptions['contentSized']
 }
 
 /** What the page and its room say to each other, one object for its life. */
 interface Page {
   scroller: { current: Scroller | null }
   column: HostNode | null
-  focus?: () => void
+  focus?: (event?: NativeSyntheticEvent<unknown>) => void
   touch?: (event: GestureResponderEvent) => void
+  press?: () => void
+  resize?: PageKeyboardOptions['contentSized']
   beside?: FadeWith
 }
 
@@ -183,6 +213,9 @@ export function usePageKeyboard<T>(
     column: null
   }))
   const animated = useAnimatedRef<Animated.ScrollView>()
+  const { contentSized } = options
+  page.resize = contentSized
+  const sized = contentSized != null
   const opacity = useSharedValue(1)
   const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
   const hold = useCallback(
@@ -220,10 +253,17 @@ export function usePageKeyboard<T>(
         page.column = node
       },
       // A text field's focus bubbles here, so no field has to report itself.
-      onFocus: () => page.focus?.(),
-      onTouchEnd: (event: GestureResponderEvent) => page.touch?.(event)
+      onFocus: (event: NativeSyntheticEvent<unknown>) => page.focus?.(event),
+      onTouchStart: () => page.press?.(),
+      onTouchEnd: (event: GestureResponderEvent) => page.touch?.(event),
+      onLayout: sized
+        ? (event: LayoutChangeEvent) => {
+            const { y, width, height } = event.nativeEvent.layout
+            page.resize?.(width, y + height)
+          }
+        : undefined
     }),
-    [page]
+    [page, sized]
   )
   const frame = useCallback(
     (column: React.ReactElement) => (
@@ -243,10 +283,19 @@ export function usePageKeyboard<T>(
     ),
     [faded, hears]
   )
-  if (!android) return { scrollRef: scroller, frame: asItIs, room: null }
+  if (!android)
+    return {
+      scrollRef: scroller,
+      frame: asItIs,
+      room: null,
+      scrollsChildToFocus: undefined,
+      handleContentSize: contentSized
+    }
   return {
     scrollRef: hold,
     frame,
+    scrollsChildToFocus: false,
+    handleContentSize: undefined,
     room: (
       <PageKeyboardRoom
         page={page}
@@ -255,12 +304,14 @@ export function usePageKeyboard<T>(
         centredUnder={options.centredUnder}
         keyboardRoom={options.keyboardRoom}
         lead={options.lead ?? options.keyboardRoom?.lead}
+        pinned={options.pinned ?? options.keyboardRoom?.pinned}
+        bottom={options.bottom}
       />
     )
   }
 }
 
-interface RoomProps extends PageKeyboardOptions {
+interface RoomProps extends Omit<PageKeyboardOptions, 'contentSized'> {
   page: Page
   animated: AnimatedRef<Animated.ScrollView>
   opacity: SharedValue<number>
@@ -271,10 +322,14 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   props: RoomProps
 ): React.ReactElement {
   const { page, animated, opacity, centredUnder, keyboardRoom, lead } = props
+  const { pinned, bottom } = props
   const theme = useTheme()
   const { headerHeight } = useHeaderSlot()
   const reduced = useMotionPreference(true)
+  const { fontScale } = useWindowDimensions()
   const [open, setOpen] = useState(false)
+  const lineKey = `${theme.rem(1)} ${fontScale}`
+  const [, setLine] = useState(lines.get(lineKey))
   const height = useSharedValue(0)
   const top = useSharedValue(0)
   const viewport = useSharedValue(0)
@@ -302,13 +357,18 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
     reduced,
     centredUnder,
     keyboardRoom,
-    lead
+    lead,
+    pinned,
+    bottom,
+    line: lines.get(lineKey) ?? theme.rem(LINE_REM) * Math.max(1, fontScale)
   }
   const latest = useRef(now)
   latest.current = now
   const [keys] = useState(() =>
     pageKeys({
       page,
+      animated,
+      flip,
       opacity,
       height,
       top,
@@ -331,21 +391,58 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
       testID="page-keyboard-room"
       style={[ROOM, style]}
       onLayout={open ? keys.laidOut : undefined}
-    />
+    >
+      {!lines.has(lineKey) && (
+        // Two lines as a multiline field draws them, unseen: the first page
+        // to need them measures them for all.
+        <Text
+          testID="page-keyboard-line"
+          aria-hidden
+          style={[SAMPLE, sampleText(theme)]}
+          onLayout={event => {
+            const line = event.nativeEvent.layout.height / 2
+            if (line <= 0) return
+            lines.set(lineKey, line)
+            setLine(line)
+          }}
+        >
+          {'0\n0'}
+        </Text>
+      )}
+    </Animated.View>
   )
 })
 
 const ROOM = { alignSelf: 'stretch' } as const
+const SAMPLE = {
+  position: 'absolute',
+  opacity: 0,
+  // A field's lines stand this far apart; the font's own padding is only
+  // over the first and under the last.
+  includeFontPadding: false
+} as const
+/** As `TextField`'s text. */
+const sampleText = (
+  theme: Theme
+): { fontFamily: string; fontSize: number } => ({
+  fontFamily: theme.regularTextFont,
+  fontSize: theme.rem(1)
+})
 
 /** What the room's component knows as last rendered. */
-interface Now extends PageKeyboardOptions {
+interface Now extends Omit<PageKeyboardOptions, 'contentSized'> {
   rem: (size: number) => number
   headerHeight: number
   reduced: boolean
+  /** The height of one line of a multiline field. */
+  line: number
 }
 
 interface Parts {
   page: Page
+  animated: AnimatedRef<Animated.ScrollView>
+  /** Which of two unseen colours the page's border has. */
+  flip: SharedValue<boolean>
   opacity: SharedValue<number>
   height: SharedValue<number>
   /** The room's top in the scroll content, as last laid out. */
@@ -360,7 +457,7 @@ interface Parts {
 }
 
 /** Whether `input` is in the page's column, and not in a modal opened there. */
-function belongsTo(input: Input, column: HostNode | null): boolean {
+function belongsTo(input: Host | Input, column: HostNode | null): boolean {
   let node = (input as unknown as HostNode).parentElement
   while (node != null) {
     if (node === column) return true
@@ -368,6 +465,27 @@ function belongsTo(input: Input, column: HostNode | null): boolean {
     node = node.parentElement
   }
   return false
+}
+
+/** What must show of a view that takes focus, and where it may stand. */
+interface Aim {
+  /** The view's top in the page's content. */
+  y: number
+  /** How far below its top the part that must show begins, and ends. */
+  top: number
+  foot: number
+  /** The space to keep under that part. */
+  gap: number
+  /** The window's stretch it must stand in. */
+  under: number
+  limit: number
+  /** Where the page starts in the window, and how far it scrolls. */
+  pageTop: number
+  end: number
+  /** From above, to the stretch's top and not its foot. */
+  nearest: boolean
+  /** With Reduce Motion, unless the text being typed would blink. */
+  fades: boolean
 }
 
 /** One page's keyboard: what it holds between events, and what each does. */
@@ -378,6 +496,8 @@ function pageKeys(parts: Parts): {
 } {
   const {
     page,
+    animated,
+    flip,
     opacity,
     height,
     top,
@@ -388,6 +508,10 @@ function pageKeys(parts: Parts): {
     setOpen
   } = parts
   const density = PixelRatio.get()
+  /** Where a move is taking the page; undefined once it is there. */
+  const going = makeMutable<number | undefined>(undefined)
+  /** Counts the moves: a new one, or a room's resize, ends the last. */
+  const trip = makeMutable(0)
   let attached = false
 
   /** The page's field last focused, and its height as last measured. */
@@ -413,6 +537,10 @@ function pageKeys(parts: Parts): {
   let pending = false
   /** The room was last made smaller, and has not been laid out so yet. */
   let lowered = false
+  /** The field is to be revealed with no keyboard, if none comes. */
+  let bare: ReturnType<typeof setTimeout> | undefined
+  /** Whether Android scrolls the page to a focus or a cursor itself. */
+  let following = false
   let settling: ReturnType<typeof setTimeout> | undefined
   let arriving: ReturnType<typeof setTimeout> | undefined
 
@@ -532,14 +660,21 @@ function pageKeys(parts: Parts): {
       const end = Math.max(0, top.value + next - viewport.value)
       const past = offset.value - end
       height.value = next
-      if (lead != null) lead.value = past > 0 ? end : undefined
+      if (lead != null && going.value == null)
+        lead.value = past > 0 ? end : undefined
       // The head goes by the page's scrolls again once it has heard the last,
       // to the pixel: let go sooner, it would stand off the page by the rest.
       if (done < 1 || (past * density > 0.5 && ++heard < HEAR_FRAMES))
         requestAnimationFrame(step)
-      else if (lead != null) lead.value = undefined
+      else if (lead != null && going.value == null) lead.value = undefined
     }
     requestAnimationFrame(step)
+  }
+  /** A shorter keyboard ended a move on its way: the field is looked at again. */
+  const resume = (): void => {
+    if (held() == null || want === 0) return
+    pending = true
+    if (steady) arrive()
   }
   /**
    * Takes the room to `to`. Only the part of it in view, or that holds a
@@ -556,6 +691,9 @@ function pageKeys(parts: Parts): {
   ): void => {
     'worklet'
     turn.value += 1
+    trip.value += 1
+    const moved = going.value != null
+    going.value = undefined
     if (lead != null) lead.value = undefined
     const from = height.value
     if (to >= from) {
@@ -577,6 +715,7 @@ function pageKeys(parts: Parts): {
     const inView = offset.value + viewport.value - top.value
     const cut = Math.min(from, Math.max(to, free, inView))
     height.value = cut
+    if (moved && to > 0) scheduleOnRN(resume)
     if (cut <= to) return
     if (reduce) scheduleOnRN(swap)
     else lower(to, lead)
@@ -633,6 +772,8 @@ function pageKeys(parts: Parts): {
       const over = y + tallness - screenY
       // A floating or a hardware keyboard covers nothing.
       const covered = over < 1 ? 0 : over
+      clearTimeout(bare)
+      if (covered === 0 && focused) alone()
       viewport.value = tallness
       const go = (free: number): void => {
         const shorter = covered < want - 1
@@ -669,46 +810,236 @@ function pageKeys(parts: Parts): {
   }
 
   /**
+   * Takes the page to `to` on the UI thread, in motion or at once. The place
+   * goes to Android as the page's `contentOffset` with the head's own in the
+   * same commit: a scroll command would move the page on a frame of its own,
+   * and the head, told of it by the scroll's event, a frame after.
+   */
+  const ride = (
+    to: number,
+    atOnce: boolean,
+    lead: SharedValue<number | undefined> | undefined
+  ): void => {
+    'worklet'
+    trip.value += 1
+    const mine = trip.value
+    going.value = to
+    const from = offset.value
+    // Every place the page may be heard at. Anywhere else, a finger has it.
+    const places = [from]
+    let start: number | undefined
+    let heard = 0
+    const step = (now: number): void => {
+      if (trip.value !== mine) return
+      const at = offset.value
+      const taken = !places.some(place => Math.abs(place - at) * density < 2)
+      start ??= now
+      const done = atOnce ? 1 : Math.min(1, (now - start) / OPEN.duration)
+      const eased = done < 1 ? from + (to - from) * EASE_OUT(done) : to
+      const pixel = Math.round(eased * density)
+      const next = pixel / density
+      if (!taken && next !== places[places.length - 1]) {
+        places.push(next)
+        flip.value = !flip.value
+        setNativeProps(animated, {
+          contentOffset: {
+            // Android passes over a place it was last given, wherever the
+            // page has gone since, so no two are the same; and it cuts a part
+            // of a pixel off.
+            x: flip.value ? 0 : 0.01,
+            y: (pixel + 0.25) / density
+          },
+          // As the reaction to the page's scrolls: drawn in this frame.
+          borderTopColor: flip.value ? 'rgba(0, 0, 0, 0)' : 'rgba(1, 1, 1, 0)'
+        })
+        if (lead != null) lead.value = next
+      }
+      if (
+        !taken &&
+        (done < 1 ||
+          (Math.abs(offset.value - next) * density > 0.5 &&
+            ++heard < HEAR_FRAMES))
+      ) {
+        requestAnimationFrame(step)
+        return
+      }
+      going.value = undefined
+      if (lead != null) lead.value = undefined
+    }
+    requestAnimationFrame(step)
+  }
+  /** Takes the page there while it is out. */
+  const swapTo = (to: number): void => {
+    fade(() => {
+      scheduleOnUI(ride, to, true, latest.current.lead)
+    })
+  }
+  /**
+   * Moves the page if what must show does not, judged where the page is, or
+   * is going, as this runs.
+   */
+  const seek = (
+    aim: Aim,
+    lead: SharedValue<number | undefined> | undefined
+  ): void => {
+    'worklet'
+    const at = going.value ?? offset.value
+    const window = aim.y - at + aim.pageTop
+    // A point of rounding is not a cover.
+    const covered = window + aim.foot + aim.gap > aim.limit + 1
+    const gone = window + aim.top < aim.under - 1
+    if (!covered && !gone) return
+    const place =
+      gone && aim.nearest ? aim.top - aim.under : aim.foot + aim.gap - aim.limit
+    const to = Math.max(0, Math.min(aim.end, aim.y + aim.pageTop + place))
+    if (Math.abs(to - at) < 1) return
+    if (aim.fades) scheduleOnRN(swapTo, to)
+    else ride(to, false, lead)
+  }
+
+  /** `view`'s place in the page, and what shows of the page, then `seek`. */
+  const look = (
+    view: Host | Input,
+    aimed: (
+      tall: number
+    ) => Pick<
+      Aim,
+      'top' | 'foot' | 'gap' | 'under' | 'limit' | 'nearest' | 'fades'
+    >,
+    still: () => boolean
+  ): void => {
+    const scroller = page.scroller.current
+    const inner = scroller?.getInnerViewRef()
+    if (scroller == null || inner == null) return
+    scroller.measureInWindow((_x, pageTop, _wide, tallness) => {
+      inner.measureInWindow((_left, _top, _width, content) => {
+        view.measureLayout(inner, (_atX, y, _across, tall) => {
+          if (!attached || !still()) return
+          const aim = aimed(tall)
+          scheduleOnUI(
+            seek,
+            {
+              ...aim,
+              y,
+              pageTop,
+              limit: Math.min(aim.limit, pageTop + tallness),
+              end: Math.max(0, content - tallness)
+            },
+            latest.current.lead
+          )
+        })
+      })
+    })
+  }
+
+  /** The window's place the page's content shows from. */
+  const under = (): number => {
+    const { headerHeight, pinned } = latest.current
+    return headerHeight + (pinned?.value ?? 0)
+  }
+  /** What of the held field, `whole` tall, must show between two places. */
+  const part = (
+    whole: number,
+    space: number,
+    change?: number
+  ): { top: number; foot: number } => {
+    const { rem, line: tallLine } = latest.current
+    if (whole <= space) return { top: 0, foot: whole }
+    if (line == null)
+      return {
+        top: Math.max(0, whole - tallLine - rem(PADDING_REM)),
+        foot: whole
+      }
+    const foot = Math.min(whole, line + tallLine)
+    // The line's own top, and once its lines have moved, no lower than it.
+    const row = Math.floor((line - rem(PADDING_REM)) / tallLine)
+    const top =
+      change == null ? rem(PADDING_REM) + row * tallLine : line - tallLine
+    return { top: Math.max(0, Math.min(top, whole)), foot }
+  }
+
+  /**
    * Scrolls the page so the field, or in one too tall for the space the line
-   * being typed, stands clear of the keyboard; `change` is the field's own
-   * change of height, after which what must show may also have gone up behind
-   * the header.
+   * being typed, stands clear of the keyboard and of the header; `change` is
+   * the field's own change of height.
    */
   function reveal(change?: number): void {
     besidesNow()
     const field = held()
-    const keyboardTop = Keyboard.metrics()?.screenY
-    if (field != null && keyboardTop != null) {
-      const { rem, headerHeight, keyboardRoom, reduced } = latest.current
-      const gap = rem(FIELD_ROOM_REM)
-      const under = headerHeight + (keyboardRoom?.pinned.value ?? 0)
-      const whole = tall ?? 0
-      const fits = whole + gap <= keyboardTop - under
-      const foot =
-        fits || line == null ? undefined : Math.min(whole, line + rem(LINE_REM))
-      const top = fits
-        ? 0
-        : Math.max(
-            0,
-            line == null
-              ? whole - rem(LINE_REM + PADDING_REM)
-              : line - rem(LINE_REM)
-          )
-      revealAboveKeyboard(
+    const limit = Keyboard.metrics()?.screenY
+    if (field != null && limit != null) {
+      const gap = latest.current.rem(FIELD_ROOM_REM)
+      look(
         field,
-        (target, space) => {
-          const scroll = (): void => {
-            scrollPageToKeyboard(page.scroller)(target, space)
-          }
+        whole => ({
+          ...part(whole, limit - under() - gap, change),
+          gap,
+          under: under(),
+          limit,
+          nearest: false,
           // A field growing by a line keeps its foot in place on the screen:
           // a fade would blink the text being typed.
-          if (reduced && !(change != null && change > 0)) fade(scroll)
-          else scroll()
-        },
-        change == null ? { gap, foot } : { gap, foot, top, under }
+          fades: latest.current.reduced && !(change != null && change > 0)
+        }),
+        () => held() === field
       )
+      // Only Android knows where the keyboard's arrows take a cursor.
+      if ((tall ?? 0) + gap > limit - under()) follow(true)
     }
     if (column === 'out') comeBack()
+  }
+
+  /** Whatever took focus, in the page with no keyboard over it. */
+  const show = (view: Host | Input, still: () => boolean): void => {
+    const { bottom = 0, headerHeight, reduced } = latest.current
+    const mine = view === input
+    // A button can stand in what is pinned itself.
+    const over = mine ? under() : headerHeight
+    page.scroller.current?.measureInWindow((_x, y, _wide, tallness) => {
+      const limit = y + tallness - bottom
+      look(
+        view,
+        whole => {
+          const space = limit - over
+          return {
+            ...(whole <= space || (mine && line != null)
+              ? part(whole, space)
+              : { top: 0, foot: Math.min(whole, latest.current.line) }),
+            gap: 0,
+            under: over,
+            limit,
+            nearest: true,
+            fades: reduced
+          }
+        },
+        still
+      )
+    })
+  }
+  /** No keyboard came for the field: a hardware one types in it. */
+  function alone(): void {
+    clearTimeout(bare)
+    const field = held()
+    if (field == null) return
+    show(field, () => held() === field)
+    follow(true)
+  }
+
+  /**
+   * Has Android scroll the page to a focus or a cursor itself, as it does for
+   * a scroll view that says nothing: for a hardware keyboard, whose cursor
+   * and next focus only Android follows, for a keyboard's own arrows in a
+   * field too tall for the space, and for a screen reader, which asks for
+   * what it reads by the same way. Any touch ends it but the reader's.
+   */
+  function follow(on: boolean): void {
+    const now = on || screenReaderOn()
+    if (now === following) return
+    following = now
+    scheduleOnUI(() => {
+      'worklet'
+      setNativeProps(animated, { scrollsChildToFocus: now })
+    })
   }
 
   /** The room has a new place: the field may have changed its height. */
@@ -721,18 +1052,28 @@ function pageKeys(parts: Parts): {
       // A line added or removed at the cursor moves the cursor with it, and
       // never out of the field.
       if (line != null)
-        line = Math.max(
-          Math.min(line, latest.current.rem(LINE_REM)),
-          line + change
-        )
+        line = Math.max(Math.min(line, latest.current.line), line + change)
       size(now)
       if (change !== 0) reveal(change)
     })
   }
 
-  const focus = (): void => {
+  const focus = (event?: NativeSyntheticEvent<unknown>): void => {
     const field = TextInput.State.currentlyFocusedInput() as Input | null
-    if (field == null || !belongsTo(field, page.column)) return
+    const target = event?.target as unknown as Partial<Host> | undefined
+    if (field == null) {
+      // A button or a card: Android gives one focus only for a key.
+      if (
+        typeof target?.measureLayout !== 'function' ||
+        !belongsTo(target as Host, page.column)
+      )
+        return
+      show(target as Host, () => true)
+      follow(true)
+      return
+    }
+    if (!belongsTo(field, page.column)) return
+    clearTimeout(bare)
     input = field
     tall = undefined
     line = tap?.field === field ? tap.y : undefined
@@ -742,7 +1083,12 @@ function pageKeys(parts: Parts): {
       size(now)
       // No keyboardDidShow follows a focus with the keyboard already up.
       if (Keyboard.isVisible()) cover(true)
+      else bare = setTimeout(alone, KEYBOARD_LATEST_MS)
     })
+  }
+
+  const press = (): void => {
+    follow(false)
   }
 
   /** Where a field was tapped. A touch that became a scroll never ends. */
@@ -764,6 +1110,9 @@ function pageKeys(parts: Parts): {
     pending = false
     tap = undefined
     clearTimeout(arriving)
+    clearTimeout(bare)
+    // Still in the field with the keyboard put away: a hardware one may type.
+    follow(held() != null)
     want = 0
     if (!open) return
     lowered = true
@@ -775,7 +1124,12 @@ function pageKeys(parts: Parts): {
       attached = true
       page.focus = focus
       page.touch = touch
+      page.press = press
       page.beside = beside
+      const reader = watchScreenReader(() => {
+        follow(following)
+      })
+      if (screenReaderOn()) follow(true)
       const shown = Keyboard.addListener('keyboardDidShow', () => {
         if (held() != null) cover(false)
       })
@@ -784,11 +1138,15 @@ function pageKeys(parts: Parts): {
         attached = false
         page.focus = undefined
         page.touch = undefined
+        page.press = undefined
         page.beside = undefined
+        reader()
         besides = undefined
         shown.remove()
         hidden.remove()
         turn.value += 1
+        trip.value += 1
+        clearTimeout(bare)
         clearTimeout(settling)
         clearTimeout(arriving)
         clearTimeout(returning)

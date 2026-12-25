@@ -25,7 +25,7 @@ import { useHeaderSlot } from './headerSlot'
 import { useNavAnimatedScroll, useNavCompactScroll } from './navCompact'
 import { pageScroller } from './PageScrollView'
 import { isHandback, markPinned, usePinned } from './pinnedGlass'
-import { glassCarried, glassGrowth } from './pinnedHead'
+import { glassCarried, glassGrowth, IN_STEP } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import { useScreenBottom } from './Screen'
 import type { StickySectionLayoutProps } from './stickySectionLayoutProps'
@@ -56,7 +56,7 @@ export function StickySectionLayout({
   const breakpoint = useBreakpoint()
   const insets = useInsets()
   const scrollY = useSharedValue(0)
-  /** Where a closing keyboard's room takes the page next (`usePageKeyboard`). */
+  /** Where the keyboard takes the page next (`usePageKeyboard`). */
   const lead = useSharedValue<number | undefined>(undefined)
   const sectionTop = useSharedValue(0)
   const sectionHeight = useSharedValue(0)
@@ -80,6 +80,7 @@ export function StickySectionLayout({
   })
   const pageScroll = useComposedEventHandler([handleScroll, forNav])
   const pegStyle = useAnimatedStyle(() => ({
+    ...(lead.value == null ? undefined : IN_STEP),
     transform: [
       {
         translateY: Math.min(
@@ -160,7 +161,11 @@ export function StickySectionLayout({
       height: headerHeight + progress * height
     }
   })
-  const keyboard = usePageKeyboard(scrollRef, { lead }, fadeRef)
+  const keyboard = usePageKeyboard(
+    scrollRef,
+    { lead, bottom, pinned: sectionHeight },
+    fadeRef
+  )
   const Scroller = pageScroller(pagedList)
   return (
     <Scroller
@@ -168,6 +173,7 @@ export function StickySectionLayout({
       style={{ flex: 1, backgroundColor: theme.backgroundColor }}
       onScroll={forNav == null ? handleScroll : pageScroll}
       scrollEventThrottle={16}
+      scrollsChildToFocus={keyboard.scrollsChildToFocus}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       // iOS's answer to the keyboard; on Android the page makes the room

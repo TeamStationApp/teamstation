@@ -88,7 +88,10 @@ export interface ScreenProps {
    * of a drag list: the page stays still under it. On by default.
    */
   scrollEnabled?: boolean
-  /** The height of everything the page scrolls, whenever it changes. */
+  /**
+   * The height of the page's content, whenever it changes: without the room
+   * made for Android's keyboard, as iOS's inset for its own.
+   */
   onContentSizeChange?: (width: number, height: number) => void
   /** A `PagedList` is somewhere on this screen, and follows this scroller. */
   pagedList?: boolean
@@ -245,9 +248,12 @@ export function Screen(props: ScreenProps): React.ReactElement {
   // top of the window and is pushed down by the height the header measured.
   // Anything else and there would be nothing behind the glass to blur.
   const { headerHeight } = useHeaderSlot()
+  const bottom = useScreenBottom()
   const keyboard = usePageKeyboard(scroller, {
     centredUnder: centreContent ? headerHeight : undefined,
-    keyboardRoom
+    keyboardRoom,
+    bottom,
+    contentSized: useActiveRef(onContentSizeChange)
   })
   const observeNavScroll = useNavCompactScroll()
   const input = useNavScrollInput(observeNavScroll, keyboard.scrollRef)
@@ -278,12 +284,10 @@ export function Screen(props: ScreenProps): React.ReactElement {
             }
   )
   const handleLayout = useActiveRef(onLayout)
-  const handleContentSizeChange = useActiveRef(onContentSizeChange)
   const handleScrollBeginDrag = useActiveRef(onScrollBeginDrag)
   // Clear while it slides against another layout of its screen, whose
   // content shows beside its own.
   const clear = usePageSliding()
-  const bottom = useScreenBottom()
 
   if (!scroll && props.overlayContent === true) {
     return (
@@ -345,7 +349,8 @@ export function Screen(props: ScreenProps): React.ReactElement {
             }
       }
       onLayout={handleLayout}
-      onContentSizeChange={handleContentSizeChange}
+      onContentSizeChange={keyboard.handleContentSize}
+      scrollsChildToFocus={keyboard.scrollsChildToFocus}
       scrollEnabled={scrollEnabled}
       scrollEventThrottle={16}
       // Without this the first tap on a button while a field has focus only

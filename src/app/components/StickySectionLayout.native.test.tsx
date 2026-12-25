@@ -12,6 +12,7 @@ import {
 } from 'react-native'
 
 import { transitionOf } from '../../test/handbackTransition'
+import { hearPlaces, standInLayout } from '../../test/placedPage'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { HeaderSlotProvider } from './headerSlot'
 import { usePinned } from './pinnedGlass'
@@ -332,7 +333,9 @@ describe('the native season layout', () => {
       }
       const focused = state.currentlyFocusedInput
       const reduced = Object.getOwnPropertyDescriptors(AccessibilityInfo)
+      let undo = (): void => undefined
       afterEach(() => {
+        undo()
         Platform.OS = os
         Object.defineProperties(AccessibilityInfo, reduced)
         delete (Keyboard as { metrics?: unknown }).metrics
@@ -367,8 +370,10 @@ describe('the native season layout', () => {
           configurable: true,
           value(this: HTMLElement) {
             return this.dataset.testid === 'note'
-              ? { top: 700, left: 0, width: 80, height: 48 }
-              : { top: 0, left: 0, width: 390, height: 800 }
+              ? { top: 892, left: 0, width: 80, height: 48 }
+              : this === byId('page-keyboard-column')?.parentElement
+                ? { top: 0, left: 0, width: 390, height: 1300 }
+                : { top: 0, left: 0, width: 390, height: 800 }
           }
         })
         host = document.createElement('div')
@@ -412,16 +417,31 @@ describe('the native season layout', () => {
           })
           await frames()
         }
-        const asked: number[] = []
-        const page = room.parentElement!.parentElement as unknown as {
-          scrollResponderScrollNativeHandleToKeyboard: (
-            input: unknown,
-            gap: number
-          ) => void
-        }
-        page.scrollResponderScrollNativeHandleToKeyboard = (_input, gap) => {
-          asked.push(gap)
-        }
+        const view = room.parentElement!.parentElement!
+        undo = standInLayout(node =>
+          node.dataset.testid === 'note' ? { top: 892, height: 48 } : undefined
+        )
+        // Each place the page is given, with the section's own as the frame
+        // that gives it ends.
+        const rise: number[] = []
+        const off: number[] = []
+        const by = (): number =>
+          parseFloat(
+            byId('sticky-season-sections').style.transform.replace(
+              /^.*translateY\(/,
+              ''
+            )
+          )
+        hearPlaces(view, y => {
+          rise.push(y)
+          queueMicrotask(() => {
+            requestAnimationFrame(() => {
+              const now = by() + PIN_AT
+              if (now > PIN_AT)
+                off.push(Math.min(...rise.map(one => Math.abs(one - now))))
+            })
+          })
+        })
         const stuck = async (): Promise<string> => {
           await scroll(PIN_AT + 200)
           return byId('sticky-season-sections').style.transform
@@ -449,16 +469,21 @@ describe('the native season layout', () => {
           await frames()
         expect(room.style.height).equals('300px')
         await place()
-        for (let turn = 0; turn < 50 && asked.length === 0; turn++)
+        for (let turn = 0; turn < 80 && rise.at(-1) !== 488; turn++)
           await frames()
-        expect(asked).deep.equals([48])
+        // Past where the section pins.
+        expect(rise.at(-1)).equals(488)
+        expect(rise).length.greaterThan(2)
+        // It goes by the places given: no scroll was heard of on the way.
+        expect(off).length.greaterThan(0)
+        expect(Math.max(...off)).lessThan(1)
+        for (let turn = 0; turn < 8; turn++) await frames()
         await act(async () => {
           resize(390, 1300)
         })
         expect(await stuck()).equals('translateY(200px)')
         // The page scrolled to its end, over the room; from here the section
         // hears of no scroll, and goes by where the closing takes the page.
-        const view = room.parentElement!.parentElement!
         view.scrollTop = 500
         await act(async () => {
           view.dispatchEvent(new window.Event('scroll'))

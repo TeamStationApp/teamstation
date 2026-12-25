@@ -29,6 +29,7 @@ import {
   glassFloor,
   glassGrowth,
   type HeadState,
+  IN_STEP,
   leading,
   pillsOffset,
   type PinnedHead,
@@ -138,7 +139,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    */
   const keyboardHeld = useSharedValue(0)
   const keyboardShrinking = useSharedValue(false)
-  /** Where that room, closing, takes the page next (`KeyboardRoom`). */
+  /** Where the keyboard takes the page next (`KeyboardRoom`). */
   const lead = useSharedValue<number | undefined>(undefined)
 
   /** The head as a tab was selected, until that tab has been anchored. */
@@ -446,6 +447,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   })
 
   const cardStyle = useAnimatedStyle(() => ({
+    ...(lead.value == null ? undefined : IN_STEP),
     transform: [
       {
         translateY: cardOffset(
@@ -553,6 +555,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }
   })
   const pillStyle = useAnimatedStyle(() => ({
+    ...(lead.value == null ? undefined : IN_STEP),
     transform: [
       {
         translateY: pillsOffset(

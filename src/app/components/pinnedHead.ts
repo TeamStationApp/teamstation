@@ -61,6 +61,14 @@ export function leading(state: HeadState, lead: number | undefined): HeadState {
   return lead == null ? state : scrolled(state, lead)
 }
 
+/**
+ * Set beside a head's transform while it goes by a lead. It changes nothing
+ * to see, but a transform alone goes to the phone by a shorter way than the
+ * page's own place, which waits for a commit of React's in progress: with
+ * this, the two always go together.
+ */
+export const IN_STEP = { position: 'relative' } as const
+
 /** How far the card is drawn below where the page would put it. */
 export function cardOffset(state: HeadState): number {
   'worklet'

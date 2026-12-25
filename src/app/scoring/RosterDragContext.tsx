@@ -280,7 +280,10 @@ export function useRosterPageScroll(name: string): RosterPageScroll {
     },
     offset: () => webNode()?.scrollTop ?? offset.value,
     scroll: delta => {
-      const next = Math.max(0, Math.min(max.value, offset.value + delta))
+      const next = Math.max(
+        0,
+        Math.min(Math.max(max.value, offset.value), offset.value + delta)
+      )
       offset.value = next
       ref.current?.scrollTo({ y: next, animated: false })
     },
