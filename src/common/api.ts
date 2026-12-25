@@ -2693,6 +2693,10 @@ export type UserMatch = Omit<
   'recentVideoTeams'
 > & { recentVideoTeams?: Array<{ id: string; name: string }> }
 
+const asSlugPerson = asObject({ userId: asUserId, shortName: asString })
+/** Whom a whole slug names (`GET /users?slug=`), by public short name. */
+export type SlugPerson = ReturnType<typeof asSlugPerson>
+
 /**
  * How each of the ingest's refusals begins, as its `lastError` reads: a codec
  * it cannot store, a codec other than the one the recording began with, a
@@ -7615,6 +7619,16 @@ export class TeamStationClient {
       '/users?guardedBy=me',
       asArray(asUserMatch)
     )
+  }
+
+  /** The person a whole slug names, by public short name, or undefined. */
+  async personBySlug(slug: string): Promise<SlugPerson | undefined> {
+    const people = await this.request(
+      'GET',
+      `/users?slug=${encodeURIComponent(slug)}`,
+      asArray(asSlugPerson)
+    )
+    return people[0]
   }
 
   async divisionGames(divisionId: string): Promise<DivisionGame[]> {
