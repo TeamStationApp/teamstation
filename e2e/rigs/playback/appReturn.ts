@@ -568,6 +568,95 @@ export function stoodStill(
   return { pass: reasons.length === 0, reasons, frame }
 }
 
+/** How soon after the app was shown a paused picture is back after a reload. */
+export const SETTLED_BY_MS = 10_000
+/** How long the reload may show other frames before that, in all. */
+export const WRONG_FRAMES_MS = 1000
+/** How long it then has to stand. */
+export const STANDS_MS = 12_000
+
+export interface StoodAfterReload {
+  pass: boolean
+  reasons: string[]
+  /** When it was back at the paused frame for good, from the app being shown. */
+  settledMs: number | null
+  /** The readings of other frames before that, and how long they stood. */
+  wrong: { count: number; ms: number }
+}
+
+/**
+ * `stoodStill` for a paused picture whose stream was loaded again after the
+ * return, at `reloadedAtMs` by the phone's own event: a reload draws the
+ * stream's newest frame before its seek back lands. It is judged from the
+ * first reading at the paused frame after the reload, which comes within
+ * `SETTLED_BY_MS`; other frames before it stand for `WRONG_FRAMES_MS` at the
+ * most. With no such event (null) it is `stoodStill` and nothing else.
+ */
+export function stoodAfterReload(
+  paused: readonly CounterReading[],
+  after: readonly CounterReading[],
+  platform: keyof typeof REDRAW_FRAMES,
+  shownAtMs: number,
+  reloadedAtMs: number | null
+): StoodAfterReload {
+  const frame = numbered(paused).at(-1)?.frame
+  if (reloadedAtMs == null || frame == null) {
+    const { pass, reasons } = stoodStill(paused, after, platform, shownAtMs)
+    return { pass, reasons, settledMs: null, wrong: { count: 0, ms: 0 } }
+  }
+  const right = (one: CounterReading): boolean =>
+    one.frame != null &&
+    one.frame >= frame &&
+    one.frame <= frame + REDRAW_FRAMES[platform]
+  const settled = after.findIndex(one => one.atMs >= reloadedAtMs && right(one))
+  const wrong = { count: 0, ms: 0 }
+  after.slice(0, settled < 0 ? undefined : settled).forEach((one, i) => {
+    if (one.frame == null || one.atMs < shownAtMs || right(one)) return
+    wrong.count++
+    wrong.ms += (after[i + 1] ?? one).atMs - one.atMs
+  })
+  const reasons: string[] = []
+  if (wrong.ms > WRONG_FRAMES_MS)
+    reasons.push(`showed other frames than ${frame} for ${wrong.ms} ms`)
+  if (settled < 0) {
+    reasons.push(`never came back to frame ${frame} after it was loaded again`)
+    return { pass: false, reasons, settledMs: null, wrong }
+  }
+  const { atMs } = after[settled]
+  const rest = after.slice(settled)
+  const settledMs = atMs - shownAtMs
+  if (settledMs > SETTLED_BY_MS)
+    reasons.push(
+      `came back to frame ${frame} only ${settledMs} ms after the app was shown`
+    )
+  reasons.push(...stoodStill(paused, rest, platform, atMs).reasons)
+  const stoodMs = (numbered(rest).at(-1)?.atMs ?? atMs) - atMs
+  if (stoodMs < STANDS_MS)
+    reasons.push(`seen for only ${stoodMs} ms after it came back`)
+  return { pass: reasons.length === 0, reasons, settledMs, wrong }
+}
+
+/**
+ * What is wrong with where a tap at `tappedAtMs` played a standing picture on
+ * from: before the frame it stood at, or further past it than the time since
+ * the tap could have played, plus a second.
+ */
+export function playedFrom(
+  paused: readonly CounterReading[],
+  seen: readonly CounterReading[],
+  tappedAtMs: number
+): string[] {
+  const stood = numbered(paused).at(-1)
+  const first = numbered(seen)[0]
+  if (stood == null || first == null) return []
+  return misplaced(
+    { ...stood, atMs: tappedAtMs },
+    first,
+    tappedAtMs,
+    tappedAtMs
+  )
+}
+
 /**
  * Whether the picture went on playing while something covered it: the
  * counter moved from the last frame read before to the first read after at

@@ -11,9 +11,11 @@ import {
   movementOf,
   movesAgain,
   onceInPlace,
+  playedFrom,
   playedOn,
   readingLine,
   type ReturnPicture,
+  stoodAfterReload,
   stoodStill,
   tilePlayedOn,
   untilGone
@@ -623,6 +625,111 @@ describe('stoodStill', () => {
       stoodStill([], standing(RETURN, 77, 4), 'ios', RETURN).pass,
       false
     )
+  })
+})
+
+describe('stoodAfterReload', () => {
+  const paused = [at(1, 3600)]
+  /** A reading each 200 ms from `fromMs`, all of one frame. */
+  const shows = (
+    fromMs: number,
+    frame: number | null,
+    ms: number
+  ): CounterReading[] =>
+    Array.from({ length: Math.ceil(ms / 200) }, (_, i) =>
+      at(fromMs + i * 200, frame)
+    )
+  /** Black for 2 s, `flashMs` of the newest frame, then the paused one. */
+  const reloaded = (flashMs: number, stoodMs = 12_400): CounterReading[] => [
+    ...shows(RETURN, null, 2000),
+    ...shows(RETURN + 2000, 10_680, flashMs),
+    ...shows(RETURN + 2000 + flashMs, 3600, stoodMs)
+  ]
+  const judge = (
+    after: CounterReading[],
+    reloadedAtMs: number | null = RETURN + 1500
+  ): ReturnType<typeof stoodAfterReload> =>
+    stoodAfterReload(paused, after, 'ios', RETURN, reloadedAtMs)
+
+  it('passes a 0.4 s flash of another frame while it was loaded again', () => {
+    assert.deepEqual(judge(reloaded(400)), {
+      pass: true,
+      reasons: [],
+      settledMs: 2400,
+      wrong: { count: 2, ms: 400 }
+    })
+    // The picture it replaces may still show the paused frame before that.
+    const before = [at(RETURN + 100, 3600), ...reloaded(400).slice(1)]
+    assert.equal(judge(before).pass, true)
+  })
+
+  it('fails a 1.5 s one', () => {
+    assert.deepEqual(judge(reloaded(1500)).reasons, [
+      'showed other frames than 3600 for 1500 ms'
+    ])
+    assert.equal(judge(reloaded(1000)).pass, true)
+  })
+
+  it('fails a 0.4 s one when nothing was loaded again', () => {
+    assert.match(
+      judge(reloaded(400), null).reasons.join(),
+      /paused at frame 3600, then showed 10680/
+    )
+    assert.equal(judge(reloaded(0), null).pass, true)
+  })
+
+  it('fails another frame after it has settled', () => {
+    const after = [...reloaded(400), at(RETURN + 15_000, 5280)]
+    assert.deepEqual(judge(after).reasons, [
+      'came back at frame 3600, then showed 5280'
+    ])
+  })
+
+  it('fails one that is never back, or late, or not seen for long enough', () => {
+    assert.match(
+      judge([
+        ...shows(RETURN, null, 2000),
+        ...shows(RETURN + 2000, 5280, 12_000)
+      ]).reasons.join(),
+      /never came back to frame 3600 after it was loaded again/
+    )
+    const late = [
+      ...shows(RETURN, null, 10_200),
+      ...shows(RETURN + 10_200, 3600, 12_400)
+    ]
+    assert.deepEqual(judge(late).reasons, [
+      'came back to frame 3600 only 10200 ms after the app was shown'
+    ])
+    assert.deepEqual(judge(reloaded(400, 4000)).reasons, [
+      'seen for only 3800 ms after it came back'
+    ])
+  })
+})
+
+describe('playedFrom', () => {
+  const paused = standing(0, 3600, 4)
+
+  it('passes a tap that plays on from the frame it stood at', () => {
+    assert.deepEqual(
+      playedFrom(paused, playing(RETURN + 400, 3610, 8), RETURN),
+      []
+    )
+  })
+
+  it('fails one that plays on from somewhere else', () => {
+    assert.match(
+      playedFrom(paused, playing(RETURN + 400, 5280, 8), RETURN).join(),
+      /played on from frame 5280, past 3684/
+    )
+    assert.match(
+      playedFrom(paused, playing(RETURN + 400, 3500, 8), RETURN).join(),
+      /played on from frame 3500, before 3600/
+    )
+  })
+
+  it('leaves a picture with no counter to the other judges', () => {
+    assert.deepEqual(playedFrom([], playing(RETURN, 5280, 2), RETURN), [])
+    assert.deepEqual(playedFrom(paused, [], RETURN), [])
   })
 })
 
