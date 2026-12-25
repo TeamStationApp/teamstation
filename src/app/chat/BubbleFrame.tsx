@@ -380,9 +380,12 @@ function EasingFrame(props: FrameProps): React.ReactElement {
       width.value = to
       return
     }
-    afterDrawn(() => {
+    const holds = (): boolean => {
       'worklet'
-      if (turn.value !== at) return
+      return turn.value === at
+    }
+    afterDrawn(holds, () => {
+      'worklet'
       width.value = withTiming(to, timing, done => {
         if (done === true) scheduleOnRN(whole, at)
       })
