@@ -23,6 +23,7 @@ import Animated, {
   type AnimatedRef,
   makeMutable,
   ReduceMotion,
+  scrollTo,
   setNativeProps,
   type SharedValue,
   useAnimatedReaction,
@@ -863,6 +864,9 @@ function pageKeys(parts: Parts): {
         from = at
         places = [from]
         start = now
+        // Android eases a page to its cursor, and would put it back at every
+        // frame until it is done. Only a scroll command ends that.
+        scrollTo(animated, 0, at, false)
       }
       start ??= now
       const done = atOnce ? 1 : Math.min(1, (now - start) / OPEN.duration)

@@ -1002,6 +1002,32 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(strictlyBetween(offsets, 20, 796)).length.greaterThan(2)
     })
 
+    it('ends Android’s own easing of the page to a cursor, and is seen on its way', async () => {
+      await mount({ low: { y: 1200, h: 48 } })
+      await focus('low')
+      // Until a command ends it, each frame puts the page where it has got to.
+      const page = scroller()
+      const command = page.scrollTo.bind(page)
+      const from = performance.now()
+      let easing = true
+      page.scrollTo = ((...to: Parameters<typeof command>) => {
+        easing = false
+        command(...to)
+      }) as typeof page.scrollTo
+      const ease = (): void => {
+        const past = performance.now() - from
+        if (!easing || past > 600) return
+        scrollTo(20 + past / 30)
+        requestAnimationFrame(ease)
+      }
+      requestAnimationFrame(ease)
+      forget()
+      await show(500)
+      expect(easing).equals(false)
+      expect(foot('low')).equals(500 - GAP)
+      expect(strictlyBetween(offsets, 60, 796)).length.greaterThan(2)
+    })
+
     it('looks at the field again when a shorter keyboard ends a rise', async () => {
       await mount({ low: { y: 1200, h: 48 } })
       await focus('low')

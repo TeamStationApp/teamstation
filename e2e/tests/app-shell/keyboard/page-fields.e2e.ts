@@ -1106,11 +1106,15 @@ async function growingField(ctx: HarnessContext): Promise<void> {
       expect(now.y, 'the first line shows').greaterThanOrEqual(under - 2 * dp)
       expect(clearOf(now, kb), 'and the foot').equals(true)
 
-      // Too tall once more, then cleared with the keyboard up.
-      for (let turn = 0; turn < 30 && now.height < space + 24 * dp; turn++) {
+      // Too tall once more, its top past the window's own, where Android eases
+      // the page to the emptied field's cursor; then cleared with the keyboard
+      // up.
+      for (let turn = 0; turn < 30 && now.y > 0; turn++) {
         await lines(1)
         now = await field()
       }
+      await lines(1)
+      now = await field()
       expect(now.y, 'the top is behind the header again').lessThan(under)
       await pause(REST_MS)
       mark('clearing')
