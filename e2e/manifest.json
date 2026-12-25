@@ -8992,6 +8992,55 @@
       "file": "e2e/tests/app-shell/navigation/tab-pop.e2e.ts"
     },
     {
+      "id": "app-shell/navigation/tab-strips-phone#pill-as-it-opens",
+      "title": "Every page with a tab strip opens on an iPhone with the pill behind its first tab",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/GlassView.native.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/GamesFeedScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0.1,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/navigation/tab-strips-phone",
+      "file": "e2e/tests/app-shell/navigation/tab-strips-phone.e2e.ts"
+    },
+    {
       "id": "app-shell/notifications/inbox-resilience#one-entry-per-tap",
       "title": "The inbox keeps one entry per bell tap, its second page, and what it loaded through lost and refused answers",
       "kind": "e2e",
@@ -59966,6 +60015,8 @@
       "title": "The Division and Team Orgs tabs are reachable on the phone app and list the parent league and season",
       "kind": "e2e",
       "covers": [
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/screens/LeaguePage.tsx",
         "src/app/screens/OrgsTab.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/SeasonPicker.tsx",
@@ -60033,6 +60084,8 @@
       "title": "The Division and Team Orgs tabs are reachable on the phone app and list the parent league and season",
       "kind": "e2e",
       "covers": [
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/screens/LeaguePage.tsx",
         "src/app/screens/OrgsTab.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/SeasonPicker.tsx",
@@ -60100,6 +60153,8 @@
       "title": "The Division and Team Orgs tabs are reachable on the phone app and list the parent league and season",
       "kind": "e2e",
       "covers": [
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/screens/LeaguePage.tsx",
         "src/app/screens/OrgsTab.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/SeasonPicker.tsx",
