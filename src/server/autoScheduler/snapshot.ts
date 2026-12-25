@@ -347,11 +347,24 @@ export async function snapshot(
   if (run != null) run.groups = runGroups(run)
   const groups = run?.groups.filter(group => group.interleagueGames > 0) ?? []
   for (const { name, divisionIds, interleagueGames } of groups)
-    for (const { id, name: division, settings } of divisions)
-      if (divisionIds.includes(id) && interleagueGames > settings.regularGames)
+    for (const { id, name: division, league, settings } of divisions)
+      if (
+        divisionIds.includes(id) &&
+        interleagueGames > settings.regularGames
+      ) {
+        // Several leagues may have a division of this name.
+        const its =
+          leagueIds.length === 1
+            ? undefined
+            : await db
+                .selectFrom('leagues')
+                .select('name')
+                .where('id', '=', leagueIds[league])
+                .executeTakeFirst()
         throw badRequest(
-          `${division} plays ${settings.regularGames} games in all, fewer than the ${interleagueGames} interleague games of ${name}.`
+          `${division}${its == null ? '' : ` · ${its.name}`} plays ${settings.regularGames} games in all, fewer than the ${interleagueGames} interleague games of ${name}.`
         )
+      }
   /** Each field's leagues in the run, by the divisions that chose it. */
   const usersOf = new Map<string, Set<number>>()
   for (const { league, settings } of divisions)

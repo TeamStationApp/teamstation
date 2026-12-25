@@ -1541,7 +1541,7 @@ describe('the Auto-Scheduler setup', () => {
       expect(opened.at(-1)?.[0]).equals('preview')
     })
 
-    it('refuses to build a division with more interleague games than games in all, naming it', async () => {
+    it('refuses to build a division with more interleague games than games in all, naming it and its league', async () => {
       const { fake } = run(undefined, [majors(4)])
       await open(fake.client, 'szn_now')
       await tapText('Build schedule')
@@ -1550,7 +1550,7 @@ describe('the Auto-Scheduler setup', () => {
       expect(opened).deep.equals([
         [
           'notice',
-          'Demo Regular: # Interleague is 4, more than its # Total of 3. Raise its # Total, or lower the games of Majors.',
+          'Demo Regular · Demo League A: # Interleague is 4, more than its # Total of 3. Raise its # Total, or lower the games of Majors.',
           'error'
         ]
       ])

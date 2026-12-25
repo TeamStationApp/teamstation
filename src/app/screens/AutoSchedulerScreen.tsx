@@ -553,9 +553,15 @@ export function AutoSchedulerScreen({
       const state = schedulerRun(client, leagueId)
       const { groups } = state
       const leagues = [
-        { id: leagueId, seasonId: season, setup: setupNow.current },
-        ...state.leagues.map(({ leagueId: id, seasonId, setup }) => ({
+        {
+          id: leagueId,
+          name: league.name,
+          seasonId: season,
+          setup: setupNow.current
+        },
+        ...state.leagues.map(({ leagueId: id, name, seasonId, setup }) => ({
           id,
+          name,
           seasonId,
           setup
         }))
@@ -576,7 +582,15 @@ export function AutoSchedulerScreen({
       if (request !== 'practices') {
         const over = overTotal(
           groups,
-          leagues.flatMap(({ divisions }) => divisions)
+          leagues.flatMap(({ name, divisions }) =>
+            divisions.map(division => ({
+              ...division,
+              name:
+                state.leagues.length > 0
+                  ? `${division.name} · ${name}`
+                  : division.name
+            }))
+          )
         )
         if (over != null) {
           notice.current?.(over, 'error')

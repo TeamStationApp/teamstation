@@ -440,7 +440,7 @@ async function tables(ctx: HarnessContext): Promise<void> {
       await pressed(s, 'Build schedule')
       await pageHolds(
         web,
-        'Majors: # Interleague is 3, more than its # Total of 2.'
+        `Majors · Westside ${world.nonce}: # Interleague is 3, more than its # Total of 2.`
       )
       expect(
         await web.page.evaluate(

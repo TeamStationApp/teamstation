@@ -515,6 +515,8 @@ describe('the scheduler input of several leagues', () => {
       query => {
         sql.push(query.sql)
         if (query.sql.includes('from "games"')) return games
+        if (query.sql.includes('from "leagues"'))
+          return [{ name: 'Westside Little League' }]
         if (query.sql.includes('from "division_team_parents"')) return []
         if (
           query.sql.includes('from "teams"') &&
@@ -659,7 +661,7 @@ describe('the scheduler input of several leagues', () => {
     })
     expect(refused).includes({ status: 400 })
     expect(String(refused)).includes(
-      'sea_west plays 4 games in all, fewer than the 5 interleague games of Majors.'
+      'sea_west · Westside Little League plays 4 games in all, fewer than the 5 interleague games of Majors.'
     )
   })
 
