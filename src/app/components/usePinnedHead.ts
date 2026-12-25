@@ -27,6 +27,19 @@ type Node = HTMLElement | null
 const NO_STYLE = {}
 
 /**
+ * How far below its place in the page a band is drawn: a move that fades it
+ * from where it stood (`PillBand`'s `above`) draws it there at first, as its
+ * card's new height has the head measured.
+ */
+function drawnBelow(node: Node): number {
+  if (node == null) return 0
+  // Its last number is the way down.
+  const [, down] =
+    /^matrix\(.*, (-?[\d.]+)\)$/.exec(getComputedStyle(node).transform) ?? []
+  return down == null ? 0 : Number(down)
+}
+
+/**
  * A card that scrolls away under the header and pills that stay pinned under
  * it, with a selected tab scrolled to where it should start without moving
  * either: the browser's half (`usePinnedHead.native.ts` is the phone's).
@@ -152,7 +165,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       const pageTop = page?.getBoundingClientRect().top ?? 0
       const scrollTop = page?.scrollTop ?? 0
       const measured = {
-        pinAt: top(pills.current) - columnTop,
+        pinAt: top(pills.current) - drawnBelow(pills.current) - columnTop,
         rowOffset:
           row.current == null ? 0 : top(row.current) - top(content.current),
         contentBottom:

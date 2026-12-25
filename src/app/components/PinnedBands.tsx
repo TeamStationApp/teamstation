@@ -6,6 +6,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ContentEase } from './contentEase'
 import { useContentInset } from './contentInset'
 import { useHeaderSlot } from './headerSlot'
+import { useMovedBy } from './Moved'
 import type { PinnedHead } from './pinnedHead'
 import {
   useActiveLayout,
@@ -64,15 +65,21 @@ export function PillBand(props: {
   testID?: string
   /** Outside a column with its gaps: none of them to take back. */
   flat?: boolean
+  /**
+   * Names what in the card can change its height. With Reduce Motion on, a
+   * change of it that moves the pills fades them to their new place.
+   */
+  above?: string
   children: React.ReactNode
 }): React.ReactElement {
-  const { part, testID, flat = false, children } = props
+  const { part, testID, flat = false, above = '', children } = props
   const styles = getStyles(useTheme())
   return (
     <Band
       testID={testID}
       ref={useActiveRef(part.ref)}
       onLayout={useActiveRef(part.handleLayout)}
+      layout={useMovedBy(above)}
       style={[
         styles.band,
         styles.pillBand,
@@ -169,9 +176,10 @@ function Band(props: {
   children: React.ReactNode
   ref?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void
+  layout?: React.ComponentProps<typeof Animated.View>['layout']
   style: React.ComponentProps<typeof Animated.View>['style']
 }): React.ReactElement {
-  const { children, testID, ref, onLayout, style } = props
+  const { children, testID, ref, onLayout, layout, style } = props
   const inset = useContentInset()
   const hidden = usePageHeadHidden()
   return (
@@ -179,6 +187,7 @@ function Band(props: {
       testID={testID}
       ref={ref}
       onLayout={onLayout}
+      layout={layout}
       style={[
         {
           marginLeft: -inset.left,

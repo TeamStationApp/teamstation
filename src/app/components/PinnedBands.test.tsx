@@ -1,11 +1,13 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, type LayoutChangeEvent, Text } from 'react-native'
 
+import { mount, preferMotion, unmount } from '../../test/gameFormDom'
+import { movedViews, movingEverything } from '../../test/movedViews'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { PinnedContent } from './PinnedBands'
+import { PillBand, PinnedContent } from './PinnedBands'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
 
@@ -147,5 +149,45 @@ describe('pinned content in pill pages', function () {
       arriving!(layout(8))
     })
     expect(seen.at(-1)).equals(8)
+  })
+})
+
+describe('the band of pills under a card', function () {
+  afterEach(unmount)
+
+  it('fades to where the card’s new height puts it with Reduce Motion on, only as what is above it changes, and goes along with motion', async function () {
+    for (const reduced of [true, false]) {
+      let change: (above: string) => void = () => undefined
+      function Page(): React.ReactElement {
+        const [above, setAbove] = useState('Every team')
+        const [, draw] = useState(0)
+        change = next => {
+          setAbove(next)
+          draw(count => count + 1)
+        }
+        return (
+          <PillBand part={{ style: {} }} above={above}>
+            <Text>Schedule</Text>
+          </PillBand>
+        )
+      }
+      const undo = preferMotion(reduced)
+      await mount(<Page />)
+      const back = movingEverything()
+      try {
+        await act(async () => {
+          change('Every team')
+        })
+        expect(movedViews()).deep.equals([])
+        await act(async () => {
+          change('Every team · published Feb 1')
+        })
+        expect(movedViews()).deep.equals(reduced ? ['Schedule'] : [])
+      } finally {
+        back()
+        undo()
+        await unmount()
+      }
+    }
   })
 })
