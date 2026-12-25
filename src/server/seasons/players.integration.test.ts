@@ -8,7 +8,7 @@ import {
   type SeasonPlayersWorld,
   seasonPlayersWorld
 } from '../../test/seasonPlayersWorld'
-import { encodeNameCursor, nameAskOf } from '../users/namePages'
+import { nameAskOf, nameCursors } from '../users/namePages'
 import { runSpoken } from '../users/readerNames'
 import {
   enrollInSeason,
@@ -22,6 +22,7 @@ import {
 describe('a season’s players', function () {
   this.timeout(120000)
   let w: SeasonPlayersWorld
+  const cursors = nameCursors('a server secret')
 
   const read = async (
     query: Record<string, unknown> = {},
@@ -33,7 +34,7 @@ describe('a season’s players', function () {
         w.admin,
         null,
         w.spring,
-        nameAskOf(query, 'cursor')
+        nameAskOf(cursors, query, 'cursor')
       )
     )
   const listed = async (
@@ -342,6 +343,57 @@ describe('a season’s players', function () {
     expect(ids((await spoken({ q: 'zimmerman' })).items)).deep.equals([last])
   })
 
+  it('goes on from where a page ended, whatever its last person is called since', async function () {
+    const three = await w.people(['Aaron Judge', 'Juan Soto', 'Mookie Betts'])
+    await w.add(w.spring, three)
+    for (const renamed of ['Zack Wheeler', 'Aaron Aaron']) {
+      const first = await read({ limit: '1' })
+      const [last] = first.items
+      await w.db
+        .updateTable('users')
+        .set({ display_name: renamed })
+        .where('id', '=', last.userId)
+        .execute()
+      const next = await read({ cursor: first.nextCursor, limit: '2' })
+      expect(ids(next.items).slice(0, 2)).deep.equals(
+        three.filter(id => id !== last.userId)
+      )
+      await w.db
+        .updateTable('users')
+        .set({ display_name: 'Aaron Judge' })
+        .where('id', '=', last.userId)
+        .execute()
+    }
+  })
+
+  it('refuses a cursor made by hand, so it cannot tell where a stranger’s name sorts', async function () {
+    const mine = await w.person('Mookie Betts')
+    await w.add(w.spring, [mine])
+    const stranger = await w.person('Mike Trout')
+    const place = JSON.stringify([stranger])
+    const madeUp = [
+      Buffer.from(place).toString('base64url'),
+      Buffer.from(JSON.stringify(['mike', stranger])).toString('base64url'),
+      nameCursors('another secret').seal({ sort: 'mike', id: stranger }),
+      nameCursors().seal({ sort: 'mike', id: stranger })
+    ]
+    for (const cursor of madeUp) {
+      const refused = await read({ cursor }).catch((error: unknown) => error)
+      expect(refused).property('status', 400)
+    }
+    // Another worker of the same server opens one.
+    const mikes = { sort: 'mike', id: stranger }
+    expect(
+      nameCursors('a server secret').open(cursors.seal(mikes))
+    ).deep.equals(mikes)
+    // One of the server's own holds neither a name nor its length.
+    const [short, long] = ['al', 'christopher long demo'].map(sort =>
+      cursors.seal({ sort, id: mine })
+    )
+    expect(short.length).equals(long.length)
+    expect(Buffer.from(long, 'base64url').toString('utf8')).not.contains('demo')
+  })
+
   it('runs the same statements for 1,700 players as for three', async function () {
     const hawks = await w.team('Demo Hawks', w.league, w.springDivision)
     const few = await w.people(['Mookie Betts', 'Aaron Judge', 'Juan Soto'])
@@ -359,8 +411,11 @@ describe('a season’s players', function () {
         async cursor =>
           await read({ limit: '100', ...(cursor == null ? {} : { cursor }) })
       )
-      const cursors = encodeNameCursor(all.flat().at(-2)!.userId)
-      return { cursor: cursors, limit: '2' }
+      const id = all.flat().at(-2)!.userId
+      const { rows } = await sql<{ sort: string }>`
+        select ts_name_fold(display_name) as sort from users where id = ${id}
+      `.execute(w.db)
+      return { cursor: cursors.seal({ sort: rows[0].sort, id }), limit: '2' }
     }
     const asked = async (): Promise<number[]> => [
       await statements({ limit: '2' }),

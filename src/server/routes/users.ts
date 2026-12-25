@@ -27,6 +27,7 @@ import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { type NameCursors, nameCursors } from '../users/namePages'
 import { peopleCandidates, peopleQueryOf } from '../users/peopleCandidates'
 import { type Reader, readerOf } from '../users/readerNames'
 import { candidateQueryOf, rosterCandidates } from '../users/rosterCandidates'
@@ -78,7 +79,8 @@ export interface UserMatch {
  */
 export function userRoutes(
   db: Kysely<Database>,
-  space?: SpaceSettings
+  space?: SpaceSettings,
+  cursors: NameCursors = nameCursors()
 ): Router {
   const router = Router()
 
@@ -122,7 +124,7 @@ export function userRoutes(
         return
       }
       if (req.query.forSeason !== undefined) {
-        const ask = seasonCandidateQueryOf(req.query)
+        const ask = seasonCandidateQueryOf(cursors, req.query)
         const leagueId = await requireSeasonAdmin(db, actor, ask.seasonId)
         res.json(await seasonCandidates(db, actor, leagueId, ask, space))
         return
