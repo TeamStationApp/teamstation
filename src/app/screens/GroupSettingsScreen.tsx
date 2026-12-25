@@ -336,6 +336,7 @@ export function GroupSettingsScreen({
               }}
               name={detail.group.name}
               uri={detail.group.imageUrl}
+              slug={detail.slug}
               secondary={
                 kind === 'division'
                   ? dates

@@ -287,9 +287,18 @@ const legacyClientHashesSchema = {
   default: []
 }
 
+/** `slugFor`: on the reads behind a page with a hero card. */
+const personSlugSchema = {
+  type: 'string',
+  description:
+    'The person\u2019s slug, such as moob-7k2q9xwd, for whoever may read ' +
+    'this. Left out for a deleted person, and of an answer to Tess or a ' +
+    'service token.'
+}
+
 const accountResponse = {
   description:
-    'The account identity, password status and accepted email addresses. An answer to Tess or to an API key leaves out `passwordParameters` and `newPasswordSalt`',
+    'The account identity, password status and accepted email addresses. An answer to Tess or to an API key leaves out `passwordParameters` and `newPasswordSalt`, and one to Tess `slug`',
   content: {
     'application/json': {
       schema: {
@@ -304,6 +313,7 @@ const accountResponse = {
         ],
         properties: {
           user: { $ref: '#/components/schemas/User' },
+          slug: personSlugSchema,
           hasPassword: { type: 'boolean' },
           passwordNeedsUpgrade: { type: 'boolean' },
           newPasswordSalt: { type: 'string', pattern: '^[0-9a-f]{32}$' },
@@ -3749,6 +3759,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 }
               }
             },
+            slug: personSlugSchema,
             guardianOf: {
               type: 'array',
               description:
@@ -7828,6 +7839,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                     required: ['userId', 'gumboId', 'name', 'teams'],
                     properties: {
                       userId: userIdSchema,
+                      slug: personSlugSchema,
                       gumboId: nullableGumboIdSchema,
                       name: {
                         type: 'string',
@@ -8476,7 +8488,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             }
           ],
           responses: {
-            200: { description: 'The account, its addresses and affiliations' },
+            200: {
+              description: 'The account, its `slug`, addresses and affiliations'
+            },
             401: errorResponse,
             403: errorResponse,
             404: errorResponse
@@ -8544,8 +8558,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'and so is `guardedBy` beside `externalId`. ' +
             'With `slug` alone, the answer is the one person the whole slug ' +
             'names, `{userId, shortName}` with the public short name, or ' +
-            'nobody; an account that has asked for 60 slugs naming nobody in ' +
-            'ten minutes is then answered only people whose page it may open. ' +
+            'nobody; an account that has asked for 60 slugs in ten minutes ' +
+            'that name nothing the search looks for is then answered only ' +
+            'people whose page it may open. ' +
             'With view=administration, a node ' +
             'administrator instead receives account identity and node/suspension ' +
             'state, filtered by query (name or verified email, or the whole ' +
