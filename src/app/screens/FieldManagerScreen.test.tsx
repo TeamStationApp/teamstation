@@ -225,9 +225,14 @@ describe('one league’s Field Manager', () => {
       ? undefined
       : propsAbove<RevealProps>(node, Reveal)[0].shown
   }
-  /** The "none" note's `Reveal`: the one that eases a change of its height. */
+  /**
+   * The "none" note's `Reveal`: the one that comes and goes, and eases a
+   * change of its height.
+   */
   const note = (): RevealProps | undefined =>
-    propsOf<RevealProps>(Reveal).find(({ resizes }) => resizes === true)
+    propsOf<RevealProps>(Reveal).find(
+      ({ resizes, shown }) => resizes === true && shown != null
+    )
 
   it('names the league, and lists its venues alone until a search', async () => {
     const { client, asked } = fake()
@@ -294,9 +299,20 @@ describe('one league’s Field Manager', () => {
       )[0].id
     expect(named()).deep.equals([''])
     expect(titled('The league’s venues')).equals('The league’s venues')
+    const back = movingEverything()
     await act(async () => {
       answer()
     })
+    back()
+    // A long name moves what is under it: the search, whose words are its
+    // field's own, and the venues.
+    const moved = movedViews()
+    expect(moved.some(words => words.includes('East Park'))).equals(true)
+    expect(
+      document
+        .querySelector('[aria-label="Search venues"]')!
+        .closest('[style*="REA-LAYOUT"]')
+    ).not.equals(null)
     expect(named()).deep.equals(['Eastside'])
     expect(titled('Eastside venues')).equals('Eastside venues')
   })

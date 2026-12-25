@@ -6,7 +6,7 @@ import type { VenueSummary } from '../../common/venues'
 import { Badge, Button, Card, Screen, TextField } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CrossFade } from '../components/CrossFade'
-import { CarriedFade, MoveScope } from '../components/Moved'
+import { CarriedFade, Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { NameLine } from '../components/NameLine'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -180,6 +180,7 @@ export function FieldManagerScreen({
         style={styles.page}
         // What comes and goes above something else on the page.
         arrangement={[
+          leagueName,
           nearbyNote,
           error,
           loading,
@@ -193,14 +194,16 @@ export function FieldManagerScreen({
           </Text>
           {forLeague && <NameLine name={leagueName} style={styles.note} />}
         </View>
-        <TextField
-          label="Search venues"
-          value={query}
-          onChangeText={setQuery}
-          placeholder="A park, school or address"
-          leadingIcon="search"
-          autoCapitalize="words"
-        />
+        <Moved>
+          <TextField
+            label="Search venues"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="A park, school or address"
+            leadingIcon="search"
+            autoCapitalize="words"
+          />
+        </Moved>
         <Reveal shown={nearbyNote} gapBefore={gap}>
           <Text style={styles.note}>
             Allow location access to see claimed venues near you. Your leagues’
@@ -269,7 +272,11 @@ function VenueGroup({
   const { entries, gone } = useLeaving(rows, keyOf)
   return (
     <>
-      <MovedReveal shown={rows.length > 0} style={styles.groupHead}>
+      <MovedReveal
+        shown={rows.length > 0}
+        size={title}
+        style={styles.groupHead}
+      >
         <CarriedFade id={title}>
           <Text accessibilityRole="header" style={styles.groupTitle}>
             {title}

@@ -7,6 +7,8 @@ import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, Screen } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { CrossFade } from '../components/CrossFade'
+import { Moved, MoveScope } from '../components/Moved'
+import { MovedReveal } from '../components/MovedReveal'
 import { NameLine } from '../components/NameLine'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal } from '../components/Reveal'
@@ -81,32 +83,39 @@ export function SeasonPickScreen({
   }, [client, leagueId, seasonLeagueId, runSeasonId])
   return (
     <Screen onScroll={handoff.handleScroll}>
-      <View style={styles.page}>
+      <MoveScope style={styles.page} arrangement={league?.name ?? ''}>
         <View ref={handoff.ref} collapsable={false}>
           <Text accessibilityRole="header" style={styles.title}>
             {TITLE}
           </Text>
           <NameLine name={league?.name ?? ''} style={styles.meta} />
         </View>
-        <Text style={styles.meta}>
-          The Auto-Scheduler works inside one season. Only this season’s
-          divisions are grouped and scheduled.
-        </Text>
+        <Moved>
+          <Text style={styles.meta}>
+            The Auto-Scheduler works inside one season. Only this season’s
+            divisions are grouped and scheduled.
+          </Text>
+        </Moved>
         <Reveal shown={error !== ''} gapBefore={gap} style={styles.page}>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
           <Button label="Back" kind="secondary" onPress={onDone} />
         </Reveal>
-        <Reveal
+        <MovedReveal
           still
           appear
           shown={seasons == null && error === ''}
           gapBefore={gap}
         >
           <ActivityIndicator accessibilityLabel="Loading the seasons" />
-        </Reveal>
-        <Reveal shown={seasons != null} gapBefore={gap} testID="run-seasons">
+        </MovedReveal>
+        <MovedReveal
+          shown={seasons != null}
+          size={String(seasons?.length)}
+          gapBefore={gap}
+          testID="run-seasons"
+        >
           <CardThemeScope>
             <ListCard>
               {seasons?.map(season => {
@@ -139,8 +148,8 @@ export function SeasonPickScreen({
               })}
             </ListCard>
           </CardThemeScope>
-        </Reveal>
-      </View>
+        </MovedReveal>
+      </MoveScope>
     </Screen>
   )
 }

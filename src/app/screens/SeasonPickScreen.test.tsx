@@ -7,6 +7,7 @@ import type { CrossSchedule } from '../../common/divisionScheduling'
 import type { SeasonSummary } from '../../common/seasons'
 import { propsOf } from '../../test/fiberProps'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import { movedViews, movingEverything } from '../../test/movedViews'
 import { CrossFade } from '../components/CrossFade'
 import { ListRow } from '../components/ListRow'
 import { NameLine } from '../components/NameLine'
@@ -143,6 +144,29 @@ describe('the season of an added league', () => {
     // Its name is read after the seasons.
     await settle(50)
     expect(named()).deep.equals(['Eastside'])
+  })
+
+  it('fades what is under the league’s name to where a long one puts it, with Reduce Motion on', async () => {
+    const client = fake(async () => SEASONS)
+    let answer: () => void = () => undefined
+    client.group = (async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return { group: { name: 'Eastside', imageUrl: null, locality: null } }
+    }) as unknown as TeamStationClient['group']
+    await show(client)
+    const back = movingEverything()
+    try {
+      answer()
+      await settle(50)
+      expect(text()).includes('Eastside')
+      const moved = movedViews()
+      expect(moved.some(words => words.includes('one season'))).equals(true)
+      expect(moved.some(words => words.includes('Spring 2027'))).equals(true)
+    } finally {
+      back()
+    }
   })
 
   it('says when the seasons cannot be read, and when the league has none or is no longer in the schedule', async () => {
