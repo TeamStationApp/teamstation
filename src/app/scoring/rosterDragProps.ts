@@ -33,8 +33,24 @@ export interface RosterDragProps {
    */
   insertionLabel?: string
   onDropPlayer?: (id: number, edge?: 'before' | 'after') => void
+  /**
+   * For a list whose rows hold the gap between them (`RosterKeptCards`): told
+   * as a drag lifts the card and puts it down, so its row gives that gap
+   * back. Without it the lifted card takes it back by its own margin.
+   */
+  onLifted?: (lifted: boolean) => void
   children: React.ReactNode
 }
+
+/** The props of a card on its way out: drawn as it was, and of no use. */
+export const rosterCardOut = (props: RosterDragProps): RosterDragProps => ({
+  ...props,
+  targetId: undefined,
+  playerId: undefined,
+  onTap: undefined,
+  onReorder: undefined,
+  onDropPlayer: undefined
+})
 
 export interface RosterGripProps {
   /** "Drag <name>", what a screen reader calls the grip. */

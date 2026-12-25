@@ -42,6 +42,9 @@ export interface RosterPreview extends RosterPoint {
 export const containsRosterPoint = (r: RosterRect, p: RosterPoint): boolean =>
   p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height
 
+/** The longest a lift waits for a list that is still moving. */
+const MOST_WAIT_MS = 220
+
 /** Both platform adapters measure in window coordinates; tokens discard stale measures/releases. */
 export class RosterGesture {
   readonly listeners = new Set<(preview: RosterPreview | null) => void>()
@@ -91,6 +94,14 @@ export class RosterGesture {
     for (const listener of this.heldListeners) listener(held)
   }
 
+  /** When the group's lists have settled, in `Date.now()` milliseconds. */
+  private movingUntil = 0
+
+  /** Told that one of the group's lists moves for `ms` from now. */
+  listMoves(ms: number): void {
+    this.movingUntil = Math.max(this.movingUntil, Date.now() + ms)
+  }
+
   begin(id: number, label: string, point: RosterPoint, source?: string): void {
     this.cancel()
     const drag: NonNullable<RosterGesture['active']> = {
@@ -108,6 +119,12 @@ export class RosterGesture {
       sourceCard == null
         ? Promise.resolve()
         : (async () => {
+            // Measured as the lists come to rest, not where they pass.
+            const wait = Math.min(MOST_WAIT_MS, this.movingUntil - Date.now())
+            if (wait > 0) {
+              await new Promise(resolve => setTimeout(resolve, wait))
+              if (this.active !== drag) return
+            }
             const [rect, targets] = await Promise.all([
               sourceCard.measure(),
               Promise.all(

@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   hold,
   moveTo,
@@ -99,9 +100,11 @@ async function pill(ctx: HarnessContext, size: Size): Promise<void> {
   )
   await shot(s, `roster-pill-${size.width}`)
   // Tapping the right half picks the home team; dragging back picks away.
+  await tap(s, 'Lineup')
+  await rosterPane(s.page, 'Lineup')
   const awayLineup = await lineup(s)
   await tap(s, 'Home Team')
-  await shown(s, '[aria-label="Home Team"][aria-selected="true"]')
+  await rosterPane(s.page, 'Home Team')
   await ctx.checkpoint(
     'home-picked',
     {
@@ -117,7 +120,7 @@ async function pill(ctx: HarnessContext, size: Size): Promise<void> {
   await hold(s, { x: from.x + from.width / 2, y: from.y + from.height / 2 })
   await moveTo(s, { x: to.x + to.width / 2, y: to.y + to.height / 2 }, 8)
   await release(s)
-  await shown(s, '[aria-label="Away Team"][aria-selected="true"]')
+  await rosterPane(s.page, 'Away Team')
   await ctx.checkpoint(
     'away-dragged-back',
     {

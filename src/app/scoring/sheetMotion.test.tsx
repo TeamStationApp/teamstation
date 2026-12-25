@@ -1,0 +1,177 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+
+import { DISMISS_MS } from '../components/modalPresence'
+import { WarningSheet } from '../components/WarningSheet'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { createDevelopmentSession } from './developmentSession'
+import { EventTagEditor } from './EventTagEditor'
+import { HelpSheet } from './HelpSheet'
+import { gameFixture } from './isUnscoredGame.test'
+import { lineupQrFixture4 } from './lineupQr.fixtures'
+import type { LineupQrResult } from './lineupQrImport'
+import { LineupShareSheet } from './LineupShareSheet'
+import { createGuest } from './lineupShareSheet.test'
+import type { QrScannerProps } from './qrScannerProps'
+import { KeptWhileLeaving, swipeCloses } from './ScoringSheet'
+
+let root: Root | undefined
+
+async function draw(node: React.ReactNode): Promise<void> {
+  if (root == null) {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  }
+  await act(async () => {
+    root!.render(<ThemeProvider>{node}</ThemeProvider>)
+  })
+}
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+const text = (): string => String(document.body.textContent)
+const node = (label: string): HTMLElement =>
+  document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+
+afterEach(async function () {
+  await act(async () => {
+    root?.unmount()
+  })
+  root = undefined
+  document.body.innerHTML = ''
+})
+
+/** A camera whose last props a test reads a code through. */
+const camera: { props?: QrScannerProps } = {}
+function Camera(props: QrScannerProps): null {
+  camera.props = props
+  return null
+}
+
+describe('how a sheet of the scoring screen closes', function () {
+  it('keeps a help sheet and a warning drawn as they leave, then draws nothing', async function () {
+    const sheets = (of: string | undefined): React.ReactElement => (
+      <>
+        <KeptWhileLeaving of={of}>
+          {(help, visible) => (
+            <HelpSheet
+              visible={visible}
+              text={help}
+              onClose={() => undefined}
+            />
+          )}
+        </KeptWhileLeaving>
+        <KeptWhileLeaving of={of}>
+          {(message, visible) => (
+            <WarningSheet
+              visible={visible}
+              message={`Careful: ${message}`}
+              actionLabel="OK"
+              onAction={() => undefined}
+              onClose={() => undefined}
+            />
+          )}
+        </KeptWhileLeaving>
+      </>
+    )
+    await draw(sheets('Hold a card to move it.'))
+    expect(text()).includes('Careful: Hold a card')
+    await draw(sheets(undefined))
+    expect(
+      document.querySelector('[data-testid="Help sheet text"]')
+    ).not.equals(null)
+    expect(text()).includes('Careful: Hold a card')
+    await wait(DISMISS_MS + 60)
+    expect(text()).equals('')
+  })
+
+  it('reports a tag that fails to save once its editor is closed', async function () {
+    const failed: string[] = []
+    let refuse: (error: Error) => void = () => undefined
+    const editor = (open: boolean): React.ReactElement => (
+      <KeptWhileLeaving of={open ? { id: 1, tag: null } : undefined}>
+        {(target, visible) => (
+          <EventTagEditor
+            visible={visible}
+            target={
+              target as unknown as React.ComponentProps<
+                typeof EventTagEditor
+              >['target']
+            }
+            loadChoices={async () => ({ recent: ['bunt'], popular: [] })}
+            saveTag={async () => {
+              await new Promise<void>((resolve, reject) => {
+                refuse = reject
+              })
+            }}
+            onClose={() => undefined}
+            onFailed={message => failed.push(message)}
+          />
+        )}
+      </KeptWhileLeaving>
+    )
+    await draw(editor(true))
+    await wait(0)
+    const input = document.querySelector('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )!.set!.call(input, 'great pitch')
+      input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      node('Save tag').click()
+    })
+    await draw(editor(false))
+    await act(async () => {
+      refuse(new Error('No connection'))
+    })
+    expect(failed).has.length(1)
+    await wait(DISMISS_MS + 60)
+    expect(document.querySelector('input')).equals(null)
+  })
+
+  it('loads nothing from a code read after Cancel', async function () {
+    const loaded: LineupQrResult[] = []
+    const share = (visible: boolean): React.ReactElement => (
+      <LineupShareSheet
+        visible={visible}
+        side="away"
+        offer="scan"
+        draft={createDevelopmentSession(gameFixture, [], [])}
+        roster={[]}
+        scanner={Camera}
+        scannerSupported
+        onCreateGuest={createGuest}
+        onImport={result => loaded.push(result)}
+        onClose={() => undefined}
+      />
+    )
+    await draw(share(true))
+    const read = camera.props!.onCode
+    await draw(share(false))
+    await act(async () => {
+      read(lineupQrFixture4.text)
+    })
+    await wait(20)
+    expect(loaded).deep.equals([])
+    // Nor does one it cannot read open a warning over what has closed.
+    await act(async () => {
+      read('not a lineup')
+    })
+    expect(document.querySelectorAll('[aria-modal="true"]').length).at.most(1)
+  })
+
+  it('closes on a long pull or a quick one, and not on a short slow one', function () {
+    expect(swipeCloses(121, 0)).equals(true)
+    expect(swipeCloses(60, 1)).equals(true)
+    expect(swipeCloses(60, 0.2)).equals(false)
+    expect(swipeCloses(10, 2)).equals(false)
+  })
+})

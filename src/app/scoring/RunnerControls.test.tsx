@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { PerspectiveCamera } from 'three'
 
@@ -8,12 +8,14 @@ import { applyAction } from '../../common/scoring/session'
 import { asGameState } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { projectBases } from '../field/baseProjection'
 import { applyFieldCamera } from '../field/cameraModel'
 import type { BaseProjection } from '../field/fieldTypes'
+import { ScoringDecisionSheet } from './EndGameConfirmation'
 import { gameFixture } from './isUnscoredGame.test'
 import { homeDecisionFrame } from './runnerControlLayout'
-import { RunnerControls } from './RunnerControls'
+import { RunnerControls, runnerQuestion } from './RunnerControls'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
@@ -29,22 +31,35 @@ async function render(
     document.body.appendChild(host)
     root = createRoot(host)
   }
+  const dispatch = (event: ScoringEvent): void => {
+    received.push(event)
+  }
   await act(async () => {
     root!.render(
-      <RunnerControls
-        state={state}
-        anchor={anchor}
-        projection={projection}
-        dispatch={event => {
-          received.push(event)
-        }}
-      />
+      <>
+        <RunnerControls
+          state={state}
+          anchor={anchor}
+          projection={projection}
+          dispatch={dispatch}
+        />
+        <ScoringDecisionSheet decision={runnerQuestion(state, dispatch)} />
+      </>
+    )
+  })
+  // What the state before this one drew fades out, and a sheet whose
+  // question has gone slides out.
+  await act(async () => {
+    await new Promise(resolve =>
+      setTimeout(resolve, runnerQuestion(state, dispatch) == null ? 200 : 450)
     )
   })
 }
 async function click(label: string): Promise<void> {
-  const node = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
-  expect(node, label).not.equals(null)
+  const node = Array.from(
+    document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+  ).find(found => found.closest('[aria-hidden="true"]') == null)
+  expect(node, label).not.equals(undefined)
   await act(async () => {
     node!.click()
   })
@@ -250,7 +265,9 @@ describe('runner decisions', function () {
     const receiver = state.session.gameData.players[13].fullName
     await render(state)
     expect(document.body.textContent).contains('Who put out Player 6?')
-    const title = Array.from(document.querySelectorAll<HTMLElement>('*')).find(
+    const title = Array.from(
+      document.querySelectorAll<HTMLElement>('*')
+    ).findLast(
       node =>
         node.childNodes.length === 1 &&
         node.textContent === 'Who put out Player 6?'

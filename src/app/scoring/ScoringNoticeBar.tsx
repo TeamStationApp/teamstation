@@ -1,6 +1,20 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import React, { useLayoutEffect, useState } from 'react'
+import { Platform, Text, View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
+import { DISMISS_MS } from '../components/modalPresence'
+import {
+  easeOutCubic,
+  ENTER_MS,
+  EXIT_MS,
+  REDUCED_MS,
+  useHeld
+} from '../components/stateMotion'
 import type { ScoringFrame } from '../field/scoringFrame'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
@@ -185,79 +199,68 @@ export function ScoringNoticeBar({
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
-  // Progress, rather than pixels, keeps an in-flight slide flush on rotation.
-  const [progress] = useState(() => new Animated.Value(1))
-  const [exiting, setExiting] = useState<Display>()
   const shown = notice != null
-  const last = useRef<Display | undefined>(undefined)
-  useLayoutEffect(() => {
-    if (notice != null) last.current = { notice, compact }
-  }, [notice, compact])
-  useLayoutEffect(() => {
-    if (!shown && !reducedMotion) setExiting(last.current)
-    if (reducedMotion || (!shown && last.current == null)) {
-      progress.setValue(shown ? 0 : 1)
-      setExiting(undefined)
-      if (!shown) last.current = undefined
-      return
-    }
-    const slide = Animated.timing(progress, {
-      toValue: shown ? 0 : 1,
-      duration: 200,
-      useNativeDriver: Platform.OS !== 'web'
-    })
-    slide.start(({ finished }) => {
-      if (finished && !shown) {
-        last.current = undefined
-        setExiting(undefined)
-      }
-    })
-    return () => {
-      slide.stop()
-    }
-  }, [progress, reducedMotion, shown])
-  const current = notice != null ? { notice, compact } : exiting
-  if (current == null) return null
-  const button = notice?.kind === 'held' && held != null
-  const label = (
-    <NoticeText
-      key={`${fieldWidth}:${current.compact ?? current.notice.text}`}
-      {...current}
-      width={fieldWidth}
-    />
+  const exitMs = reducedMotion ? REDUCED_MS : EXIT_MS
+  const current = useHeld<Display>(
+    notice == null ? undefined : { notice, compact },
+    exitMs
   )
+  // A held game's notice goes with its answer, and its sheet slides out after.
+  const button = notice?.kind === 'held' && held != null
+  const control = useHeld(button ? held : undefined, DISMISS_MS)
+  // Progress, rather than pixels, keeps an in-flight slide flush on rotation.
+  const progress = useSharedValue(1)
+  useLayoutEffect(() => {
+    progress.value = withTiming(shown ? 0 : 1, {
+      duration: shown ? (reducedMotion ? REDUCED_MS : ENTER_MS) : exitMs,
+      easing: easeOutCubic,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [progress, shown, reducedMotion, exitMs])
+  const sliding = useAnimatedStyle(() => ({
+    opacity: reducedMotion ? 1 - progress.value : 1,
+    transform: [
+      { translateY: reducedMotion ? 0 : progress.value * stripHeight }
+    ]
+  }))
+  if (current == null && control == null) return null
+  const label =
+    current == null ? null : (
+      <NoticeText
+        key={`${fieldWidth}:${current.compact ?? current.notice.text}`}
+        {...current}
+        width={fieldWidth}
+      />
+    )
   return (
     <Animated.View
       testID={notice?.kind === 'report' ? 'scoringNotice' : undefined}
       pointerEvents={button ? 'box-none' : 'none'}
       accessibilityLiveRegion={notice?.kind === 'report' ? 'polite' : undefined}
+      aria-hidden={shown ? undefined : true}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={{
-        position: 'absolute',
-        left: 0,
-        width: fieldWidth,
-        top: stripTop,
-        height: stripHeight,
-        zIndex: 150,
-        overflow: 'hidden',
-        backgroundColor: theme.scoringNoticeFill,
-        transform: [
-          {
-            translateY: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, stripHeight]
-            })
-          }
-        ]
-      }}
+      style={[
+        {
+          position: 'absolute',
+          left: 0,
+          width: fieldWidth,
+          top: stripTop,
+          height: stripHeight,
+          zIndex: 150,
+          overflow: 'hidden',
+          backgroundColor: theme.scoringNoticeFill
+        },
+        sliding
+      ]}
     >
-      {button ? (
+      {control != null ? (
         <HeldGameNotice
           fill
-          held={held}
+          held={control}
+          gone={!button}
           onSettled={onSettled}
-          testID="heldGameMessage"
+          testID={button ? 'heldGameMessage' : undefined}
         >
           {label}
         </HeldGameNotice>

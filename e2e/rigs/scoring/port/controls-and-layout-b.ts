@@ -9,6 +9,7 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { staying } from '../../staying'
 import { enabled, pressControl } from '../webScorer'
 
 /**
@@ -155,7 +156,7 @@ export async function gone(
 
 /** Whether `css` names anything on the page now. */
 export async function present(s: Screen, css: string): Promise<boolean> {
-  return (await s.page.$(css)) != null
+  return (await s.page.$(staying(css))) != null
 }
 
 /** The box of the first element `css` names. */

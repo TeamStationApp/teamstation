@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
@@ -9,6 +9,7 @@ import { applyAction } from '../../common/scoring/session'
 import { copyState } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { guestRenames } from './guestRenames'
 import { gameFixture } from './isUnscoredGame.test'
@@ -90,11 +91,11 @@ describe('the roster screen for a coach', function () {
     expect(node('Home Team')).equals(null)
     expect(node('Box Score')!.getAttribute('aria-selected')).equals('true')
     expect(host.textContent).includes('Line score here')
-    expect(host.querySelector('[aria-label="Batting lineup"]')).not.equals(null)
-    // The box score has no instruction and no lineup of its own on show.
+    // The box score has no instruction and no lineup of its own.
+    expect(host.querySelector('[aria-label="Batting lineup"]')).equals(null)
     expect(host.textContent).not.includes('Tap to add to lineup.')
     // The footer is on every tab.
-    expect(node('Create Player')).not.equals(null)
+    expect(node('Save Rosters')).not.equals(null)
     await click('Lineup')
     expect(host.textContent).not.includes('Line score here')
     // His own side, though the draft he came back to named the other.
@@ -369,6 +370,7 @@ describe('the roster screen for a coach', function () {
       [[], 'Shohei Ohtani', undefined]
     ] as const) {
       await mount({ state: initialScoringState(named), hiddenTeams: hidden })
+      await click('Lineup')
       expect(node(`Remove ${shown}`), shown).not.equals(null)
       if (gone != null) expect(host.textContent).not.includes(gone)
       await act(async () => {

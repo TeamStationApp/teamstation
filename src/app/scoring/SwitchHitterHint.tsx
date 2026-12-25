@@ -11,15 +11,42 @@ import Animated, {
 
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
+import { FieldMotion } from './FieldMotion'
 import type { ScoreboardBounds } from './InstructionToast'
 
 export function SwitchHitterHint({
+  open = true,
   onDismiss,
   bounds
 }: {
-  onDismiss: () => void
+  /** Whether it is up: it fades in and out in place. */
+  open?: boolean
+  onDismiss?: () => void
   bounds?: ScoreboardBounds
 }): React.ReactElement {
+  return (
+    <FieldMotion
+      open={open}
+      style={{
+        position: 'absolute',
+        // A compact instruction toast lies at the same top and draws above
+        // the controls (zIndex 1); drawn after it at the same level, the hint
+        // stays above it, so its OK is never under the toast.
+        zIndex: 1,
+        top: bounds?.y ?? 75,
+        bottom: 165,
+        left: bounds?.x ?? 12,
+        right: bounds == null ? 12 : undefined,
+        width: bounds?.width,
+        alignItems: 'center'
+      }}
+    >
+      <Hint onDismiss={onDismiss} />
+    </FieldMotion>
+  )
+}
+
+function Hint({ onDismiss }: { onDismiss?: () => void }): React.ReactElement {
   const theme = useTheme()
   const opacity = useSharedValue(1)
   const reduceMotion = useMotionPreference()
@@ -40,22 +67,7 @@ export function SwitchHitterHint({
   }, [opacity, reduceMotion])
 
   return (
-    <View
-      pointerEvents="box-none"
-      style={{
-        position: 'absolute',
-        // A compact instruction toast lies at the same top and draws above
-        // the controls (zIndex 1); drawn after it at the same level, the hint
-        // stays above it, so its OK is never under the toast.
-        zIndex: 1,
-        top: bounds?.y ?? 75,
-        bottom: 165,
-        left: bounds?.x ?? 12,
-        right: bounds == null ? 12 : undefined,
-        width: bounds?.width,
-        alignItems: 'center'
-      }}
-    >
+    <>
       <View
         style={{
           padding: 16,
@@ -108,6 +120,6 @@ export function SwitchHitterHint({
       >
         › › ›
       </Animated.Text>
-    </View>
+    </>
   )
 }
