@@ -43,6 +43,11 @@ const standing = (
 ): CounterReading[] =>
   Array.from({ length: count }, (_, i) => at(fromMs + i * 500, frame))
 
+/** A return on which nothing could be read, watched for 9.5 s. */
+const dark: CounterReading[] = Array.from({ length: 20 }, (_, i) =>
+  at(RETURN + i * 500, null)
+)
+
 const absence = {
   before: playing(13_000, 100, 4), // frame 190 at 14 500
   awayAtMs: 15_500,
@@ -292,6 +297,49 @@ describe('playedOn', () => {
   })
 })
 
+describe('a picture black after the return', () => {
+  const lateFrom = (ms: number): CounterReading[] => [
+    ...dark.filter(one => one.atMs < RETURN + ms),
+    ...playing(RETURN + ms, 200, 30)
+  ]
+
+  it('fails, and says for how long, when it was readable before', () => {
+    const black = ['black or unreadable for 9500 ms after the app was shown']
+    const judged = { ...absence, after: dark }
+    assert.deepEqual(playedOn(judged).reasons, black)
+    assert.deepEqual(tilePlayedOn(judged).reasons, black)
+    assert.deepEqual(
+      movesAgain({ after: dark, samples: [], shownAtMs: RETURN }).reasons,
+      black
+    )
+  })
+
+  it('fails when it is readable only past the budget', () => {
+    const after = lateFrom(4500)
+    const black = /^black or unreadable for 4500 ms after the app was shown/
+    assert.match(playedOn({ ...absence, after }).reasons.join(), black)
+    assert.match(tilePlayedOn({ ...absence, after }).reasons.join(), black)
+    assert.match(
+      movesAgain({ after, samples: [], shownAtMs: RETURN }).reasons.join(),
+      black
+    )
+    assert.doesNotMatch(
+      playedOn({ ...absence, after: lateFrom(4000) }).reasons.join(),
+      /black/
+    )
+  })
+
+  it('is not measured when it was unread before, or no picture was taken', () => {
+    assert.deepEqual(
+      playedOn({ ...absence, before: [], after: dark }).reasons,
+      ['no counter read before leaving', 'no counter read after the return']
+    )
+    assert.deepEqual(playedOn({ ...absence, after: [] }).reasons, [
+      'no counter read after the return'
+    ])
+  })
+})
+
 describe('tilePlayedOn', () => {
   // A Pixel's tile, every 200 ms from 400 ms after the app was shown: it
   // creeps, then catches up in two readings.
@@ -494,31 +542,42 @@ describe('movementOf', () => {
 describe('stoodStill', () => {
   it('passes four readings of the paused frame', () => {
     const after = [at(RETURN, null), ...standing(RETURN, 77, 4)]
-    assert.equal(stoodStill([at(1, 77)], after, 'ios').pass, true)
-    assert.equal(stoodStill([at(1, 77)], after, 'android').pass, true)
+    assert.equal(stoodStill([at(1, 77)], after, 'ios', RETURN).pass, true)
+    assert.equal(stoodStill([at(1, 77)], after, 'android', RETURN).pass, true)
   })
 
   it('lets Android alone come back one frame on, and only stand there', () => {
     const paused = [at(1, 77)]
     const one = standing(RETURN, 78, 4)
-    assert.equal(stoodStill(paused, one, 'android').pass, true)
+    assert.equal(stoodStill(paused, one, 'android', RETURN).pass, true)
     assert.match(
-      stoodStill(paused, one, 'ios').reasons.join(),
+      stoodStill(paused, one, 'ios', RETURN).reasons.join(),
       /paused at frame 77, then showed 78/
     )
     assert.match(
-      stoodStill(paused, standing(RETURN, 79, 4), 'android').reasons.join(),
+      stoodStill(
+        paused,
+        standing(RETURN, 79, 4),
+        'android',
+        RETURN
+      ).reasons.join(),
       /paused at frame 77, then showed 79/
     )
     assert.match(
-      stoodStill(paused, standing(RETURN, 76, 4), 'android').reasons.join(),
+      stoodStill(
+        paused,
+        standing(RETURN, 76, 4),
+        'android',
+        RETURN
+      ).reasons.join(),
       /paused at frame 77, then showed 76/
     )
     assert.match(
       stoodStill(
         paused,
         [...one, at(RETURN + 5000, 79)],
-        'android'
+        'android',
+        RETURN
       ).reasons.join(),
       /came back at frame 78, then showed 79/
     )
@@ -529,15 +588,32 @@ describe('stoodStill', () => {
       stoodStill(
         [at(1, 77)],
         [...standing(RETURN, 77, 4), at(RETURN + 5000, 78)],
-        'ios'
+        'ios',
+        RETURN
       ).reasons.join(),
       /came back at frame 77, then showed 78/
     )
     assert.match(
-      stoodStill([at(1, 77)], standing(RETURN, 77, 3), 'ios').reasons.join(),
+      stoodStill(
+        [at(1, 77)],
+        standing(RETURN, 77, 3),
+        'ios',
+        RETURN
+      ).reasons.join(),
       /only 3/
     )
-    assert.equal(stoodStill([], standing(RETURN, 77, 4), 'ios').pass, false)
+    assert.match(
+      stoodStill([at(1, 77)], dark, 'ios', RETURN).reasons.join(),
+      /^black or unreadable for 9500 ms after the app was shown$/
+    )
+    assert.match(
+      stoodStill([], dark, 'ios', RETURN).reasons.join(),
+      /^no counter read while paused,only 0 readable/
+    )
+    assert.equal(
+      stoodStill([], standing(RETURN, 77, 4), 'ios', RETURN).pass,
+      false
+    )
   })
 })
 
