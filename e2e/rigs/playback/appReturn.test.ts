@@ -708,28 +708,56 @@ describe('stoodAfterReload', () => {
 
 describe('playedFrom', () => {
   const paused = standing(0, 3600, 4)
+  // Filmed from before the tap: standing until RETURN + 1000.
+  const stands = standing(RETURN, 3600, 3)
 
-  it('passes a tap that plays on from the frame it stood at', () => {
+  it('passes a tap that plays on from the frame it stood at, however late the command answers', () => {
     assert.deepEqual(
-      playedFrom(paused, playing(RETURN + 400, 3610, 8), RETURN),
+      playedFrom(paused, [...stands, ...playing(RETURN + 1500, 3620, 8)]),
       []
     )
   })
 
-  it('fails one that plays on from somewhere else', () => {
+  it('allows the film time between the two readings and a second', () => {
+    const next = (frame: number): string[] =>
+      playedFrom(paused, [
+        ...stands,
+        at(RETURN + 1200, null),
+        at(RETURN + 1500, frame)
+      ])
+    assert.deepEqual(next(3690), [])
+    assert.match(next(3691).join(), /from frame 3691, past 3690/)
+  })
+
+  it('fails a jump of two seconds, and one back', () => {
     assert.match(
-      playedFrom(paused, playing(RETURN + 400, 5280, 8), RETURN).join(),
-      /played on from frame 5280, past 3684/
+      playedFrom(paused, [
+        ...stands,
+        ...playing(RETURN + 1500, 3720, 8)
+      ]).join(),
+      /played on from frame 3720, past 3690/
     )
     assert.match(
-      playedFrom(paused, playing(RETURN + 400, 3500, 8), RETURN).join(),
-      /played on from frame 3500, before 3600/
+      playedFrom(paused, [
+        ...stands,
+        ...playing(RETURN + 1500, 3480, 8)
+      ]).join(),
+      /played on from frame 3480, before 3600/
     )
   })
 
-  it('leaves a picture with no counter to the other judges', () => {
-    assert.deepEqual(playedFrom([], playing(RETURN, 5280, 2), RETURN), [])
-    assert.deepEqual(playedFrom(paused, [], RETURN), [])
+  it('has measured nothing without a standing picture before it, or one that moved', () => {
+    const unseen = /not measured: the film does not show frame 3600/
+    assert.match(playedFrom(paused, playing(RETURN, 3610, 8)).join(), unseen)
+    assert.match(playedFrom(paused, dark).join(), unseen)
+    assert.match(
+      playedFrom(paused, stands).join(),
+      /not measured: the film shows no frame that moved/
+    )
+    assert.match(
+      playedFrom([], stands).join(),
+      /not measured: no counter read while paused/
+    )
   })
 })
 
