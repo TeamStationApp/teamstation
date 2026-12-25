@@ -7,6 +7,7 @@ import Animated, {
 } from 'react-native-reanimated'
 
 import type { DraftMetric, DraftPlayerRatings } from '../../common/draftRatings'
+import { compareIds, compareText } from '../../common/nameOrder'
 import { Button, ListCard, ListRow } from '../components'
 import { ChoicePage } from '../components/ChoiceScene'
 import { Expanding } from '../components/Expanding'
@@ -49,14 +50,14 @@ export function sortedPlayers(
       const compared =
         typeof left === 'number'
           ? left - Number(right)
-          : left.localeCompare(String(right))
+          : compareText(left, String(right))
       if (compared !== 0) return descending ? -compared : compared
     }
     if (alphabeticalFallback && sort.length === 1 && sort[0].id === ageField) {
-      const byName = a.name.localeCompare(b.name)
+      const byName = compareText(a.name, b.name)
       if (byName !== 0) return byName
     }
-    return a.userId.localeCompare(b.userId)
+    return compareIds(a.userId, b.userId)
   })
 }
 
