@@ -7,6 +7,7 @@ import {
   type SeasonPlayersWorld,
   seasonPlayersWorld
 } from '../../test/seasonPlayersWorld'
+import { slugFor } from '../slugs/slugs'
 import { nameCursors } from './namePages'
 import { runSpoken } from './readerNames'
 import {
@@ -175,6 +176,35 @@ describe('who may be added to a season', function () {
     await w.db.deleteFrom('memberships').where('user_id', '=', open).execute()
     expect(await found({ q: 'juan' })).deep.equals([open])
     expect(await isLeaguePerson(w.db, w.league, open)).equals(true)
+  })
+
+  it('finds one of them by a whole slug, alone and at any place in the list, and nobody it does not offer', async function () {
+    const [mookie, aaron, inIt, stranger] = await w.people([
+      'Mookie Betts',
+      'Aaron Judge',
+      'Juan Soto',
+      'Mike Trout'
+    ])
+    const old = await w.person('Mookie Betts')
+    const oldSlug = await slugFor(w.db, { kind: 'user', id: old })
+    await w.merge(old, mookie)
+    const slugOf = async (id: string): Promise<string> =>
+      (await slugFor(w.db, { kind: 'user', id }))!
+    const fall = await w.team('Demo Hawks', w.league, w.fallDivision)
+    await w.play(fall, [mookie, aaron, inIt])
+    await w.add(w.spring, [inIt])
+
+    const slug = await slugOf(mookie)
+    const { items, nextCursor } = await read({ q: ` ${slug.toUpperCase()}` })
+    expect(items.map(row => row.userId)).deep.equals([mookie])
+    expect(items[0].matched).deep.equals(slug.split('-'))
+    expect(nextCursor).equals(null)
+    // A merged account's slug still leads to who they are now.
+    expect(await found({ q: oldSlug })).deep.equals([mookie])
+    // In the season already, or not the league's: nobody, as by name.
+    expect(await found({ q: await slugOf(inIt) })).deep.equals([])
+    expect(await found({ q: await slugOf(stranger) })).deep.equals([])
+    expect(await found({ q: slug.slice(0, -1) })).deep.equals([])
   })
 
   it('refuses a query it does not take', function () {

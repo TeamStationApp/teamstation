@@ -16,7 +16,7 @@ import type { SpaceSettings } from '../media/spacesHls'
 import {
   LIVE_USER,
   type NameAsk,
-  namePage,
+  namePageOrSlug,
   type NameRow
 } from '../users/namePages'
 import { readerOf } from '../users/readerNames'
@@ -462,7 +462,8 @@ export function adminReadsInFull(userIds: string[]): string[] | undefined {
  * A page of the season's players by name, each once, with the season's teams
  * they play on and whether they were added straight to it. The first page of
  * the whole list says how many there are; a search does not. With `offer`,
- * only those that assessment or draft may add (`offeredPeople`).
+ * only those that assessment or draft may add (`offeredPeople`). A whole slug
+ * answers the one player of them it names.
  */
 export async function seasonPlayerPage(
   db: Kysely<Database>,
@@ -472,9 +473,9 @@ export async function seasonPlayerPage(
   ask: NameAsk,
   offer?: SeasonOffer
 ): Promise<SeasonPlayerPage> {
-  const page = await namePage<PlayerRow>(
+  const page = await namePageOrSlug<PlayerRow>(
     db,
-    readerOf(actor),
+    actor,
     offer == null ? seasonPeople(seasonId) : offeredPeople(seasonId, offer),
     ask,
     adminReadsInFull
