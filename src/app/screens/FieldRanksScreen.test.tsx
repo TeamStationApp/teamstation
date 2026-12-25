@@ -238,6 +238,14 @@ describe('a league’s field priorities', () => {
     ).includes(
       'Tap on the cell for a division or field to edit its priority ranking. The higher the number, the higher priority a division has to get scheduled for a field. Tap on a field header or a division to see its fields or divisions in ranked order'
     )
+    // In the quiet colour of the line under the title.
+    const colour = (words: string): string =>
+      getComputedStyle(
+        [...document.querySelectorAll('[dir="auto"]')].find(
+          node => node.textContent?.startsWith(words) === true
+        )!
+      ).color
+    expect(colour('Tap on the cell')).equals(colour('Demo League A'))
     expect(numbers('f1')).deep.equals(['1', '1', '1'])
     expect(cell('juniors-f2')).not.equals(null)
     expect(cell('juniors-p1')).equals(null)

@@ -282,7 +282,7 @@ export function FieldRanksScreen({
                 />
               </View>
             </CrossFade>
-            <Text style={styles.note}>
+            <Text style={styles.meta}>
               Tap on the cell for a division or field to edit its priority
               ranking. The higher the number, the higher priority a division has
               to get scheduled for a field. Tap on a field header or a division
@@ -328,11 +328,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
     color: theme.secondaryTextColor
-  },
-  note: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.9375),
-    color: theme.primaryTextColor
   },
   // As tall with Done beside the title as without it.
   heading: { minHeight: 48, justifyContent: 'center' as const },
