@@ -56,6 +56,8 @@ export interface CrossFadeProps {
    * children that can differ in height; not with `pinned`.
    */
   resizes?: boolean
+  /** With `resizes`: its words can wrap anew between renders (`Reveal`). */
+  rewraps?: boolean
   /**
    * For a place whose left edge moves as its width does: the edge it is held
    * to. Its width and height then ease from one's to the other's, and what
@@ -68,8 +70,9 @@ export interface CrossFadeProps {
    */
   room?: number
   /**
-   * A `pinned` one takes each new size at once: for a row whose other side
-   * fades to the width that leaves it (words that would wrap anew on the way).
+   * One pinned to its start or its end takes each new size at once, in the
+   * layout of the render that changes it: for a row whose other side fades to
+   * the width that leaves it, and whose words that render may wrap anew.
    */
   atOnce?: boolean
   /** The size a `pinned` one's children always have; measured otherwise. */
@@ -86,10 +89,12 @@ export interface CrossFadeProps {
  * list can hold one for each thing that may change.
  */
 export function CrossFade(props: CrossFadeProps): React.ReactElement {
-  return props.pinned == null ? (
-    <InPlace {...props} />
+  const { pinned, atOnce = false } = props
+  if (pinned == null) return <InPlace {...props} />
+  return atOnce && pinned !== 'center' ? (
+    <AtOnce {...props} pinned={pinned} />
   ) : (
-    <Pinned {...props} pinned={props.pinned} />
+    <Pinned {...props} pinned={pinned} />
   )
 }
 
@@ -200,6 +205,7 @@ function FadingOut({
 function InPlace({
   id,
   resizes = false,
+  rewraps = false,
   style,
   testID,
   children
@@ -231,12 +237,54 @@ function InPlace({
     </>
   )
   return resizes ? (
-    <Reveal resizes style={style} testID={testID}>
+    <Reveal resizes rewraps={rewraps} style={style} testID={testID}>
       <View>{drawn}</View>
     </Reveal>
   ) : (
     <View style={style} testID={testID}>
       {drawn}
+    </View>
+  )
+}
+
+/** The width of the room a pinned one has to draw in. */
+function useRoom(room: number): number {
+  const theme = useTheme()
+  // The room keeps up with the phone's text size, as the words in it do.
+  return theme.rem(room) * Math.max(1, useWindowDimensions().fontScale)
+}
+
+/** Held at an edge, at the size of what it shows now, in the row's layout. */
+function AtOnce({
+  id,
+  pinned,
+  room = 0,
+  style,
+  testID,
+  children
+}: Omit<CrossFadeProps, 'pinned' | 'resizes' | 'atOnce' | 'size'> & {
+  pinned: 'start' | 'end'
+}): React.ReactElement {
+  const shown = useRef<Node>(null)
+  const { count, leaving, gone } = useTurns(id, children, shown)
+  const width = useRoom(room)
+  return (
+    <View testID={testID} style={[styles.box, styles.untouched, style]}>
+      {leaving.map(each => (
+        <FadingOut
+          key={`leaving ${each.key}`}
+          name={each.key}
+          place={{ ...styles[pinned], width }}
+          onGone={gone}
+        >
+          {each.children}
+        </FadingOut>
+      ))}
+      {id != null && (
+        <Shown key={count} ref={shown} fresh={count > 0}>
+          {children}
+        </Shown>
+      )}
     </View>
   )
 }
@@ -250,15 +298,13 @@ function Pinned({
   id,
   pinned,
   room = 0,
-  atOnce = false,
   size,
   style,
   testID,
   children
-}: Omit<CrossFadeProps, 'pinned' | 'resizes'> & {
+}: Omit<CrossFadeProps, 'pinned' | 'resizes' | 'atOnce'> & {
   pinned: PinnedEdge
 }): React.ReactElement {
-  const theme = useTheme()
   const reduced = useMotionPreference(true)
   const shown = useRef<Node>(null)
   const { count, leaving, gone } = useTurns(id, children, shown)
@@ -273,7 +319,7 @@ function Pinned({
   const fit = (next: BoxSize): void => {
     const changed = sized.current !== undefined && sized.current !== count
     sized.current = count
-    resize(next, changed && !reduced && !atOnce)
+    resize(next, changed && !reduced)
   }
   useLayoutEffect(() => {
     if (sized.current === count) return
@@ -286,10 +332,8 @@ function Pinned({
     const { width, height } = node.getBoundingClientRect()
     fit({ width, height })
   })
-  // The room keeps up with the phone's text size, as the words in it do.
-  const scale = Math.max(1, useWindowDimensions().fontScale)
-  const wide = theme.rem(room) * scale
-  const high = theme.rem(CENTER_HEIGHT) * scale
+  const wide = useRoom(room)
+  const high = useRoom(CENTER_HEIGHT)
   return (
     <Animated.View ref={box} testID={testID} style={[styles.box, style, eased]}>
       <View
@@ -348,6 +392,7 @@ const styles = StyleSheet.create({
   leaving: { position: 'absolute', top: 0, pointerEvents: 'none' },
   across: { left: 0, right: 0 },
   box: { flexShrink: 0 },
+  untouched: { pointerEvents: 'none' },
   room: { position: 'absolute', pointerEvents: 'none' },
   start: { top: 0, left: 0, alignItems: 'flex-start' },
   end: { top: 0, right: 0, alignItems: 'flex-end' },

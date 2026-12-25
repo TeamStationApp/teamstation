@@ -66,12 +66,31 @@ const STRIKEOUT: ScoringAction[] = [
   { type: 'gameFlow', kind: 'closePlay' }
 ]
 
-/** A time zone where `instant` is between 11 PM and midnight. */
-function zoneAtEleven(instant: string): string {
-  const ahead = 23 - new Date(instant).getUTCHours()
+/** A time zone where `instant` is in the hour that starts at `hour`. */
+function zoneAt(hour: number, instant: string | null): string {
+  if (instant == null) throw new Error('the game has no time')
+  const ahead = hour - new Date(instant).getUTCHours()
   const hours = ahead > 12 ? ahead - 24 : ahead
   // These zones are named for the hours to add to reach GMT.
   return `Etc/GMT${hours > 0 ? '-' : '+'}${Math.abs(hours)}`
+}
+
+/**
+ * The time zone of the pages here. The world's games start in the last hour of
+ * the clock, some of them days ago, and take two: there each starts and ends
+ * in one afternoon, whatever the hour, and says its times in one short line.
+ */
+const inAfternoon = (): string => zoneAt(14, new Date().toISOString())
+
+/** How many lines the hero's time takes. */
+async function timeLines(page: WebSession['page']): Promise<number> {
+  return (await page.evaluate(`(() => {
+    const lines = Array.from(document.querySelectorAll('[data-testid="event-hero-time"]'))
+      .filter(node => node.closest('[aria-hidden="true"]') === null);
+    const range = document.createRange();
+    range.selectNodeContents(lines[0]);
+    return new Set(Array.from(range.getClientRects()).map(({ top }) => Math.round(top))).size;
+  })()`)) as number
 }
 
 /** What the hero draws of its date, status and gear past its card's edge. */
@@ -329,6 +348,13 @@ const WIDTHS: HeroWindow[] = [
   { name: '1200', size: { width: 1200, height: 900 }, touch: false }
 ]
 
+/** A narrow phone's. */
+const NARROW: HeroWindow = {
+  name: '360',
+  size: { width: 360, height: 780 },
+  touch: true
+}
+
 /** The stat line and the actions each person has on a game under way. */
 const LABELS: Record<string, string[]> = {
   all: heroLabels(
@@ -365,7 +391,10 @@ async function followsStatus(
     for (const name of ['all', 'member', 'scorer', 'coach'])
       people.push({
         name,
-        session: await windowAs(ctx, name, window, { reducedMotion }),
+        session: await windowAs(ctx, name, window, {
+          reducedMotion,
+          timeZone: inAfternoon()
+        }),
         section: ''
       })
     const open = (
@@ -539,6 +568,144 @@ async function followsStatus(
   } finally {
     for (const { session } of people) await session.close()
   }
+}
+
+/**
+ * A game that ends after midnight says two days in its time, which can take
+ * another line beside a longer status: with the gear (`all`) and without it.
+ */
+async function followsPastMidnight(
+  ctx: HarnessContext,
+  reducedMotion: boolean
+): Promise<void> {
+  const faults: string[] = []
+  const wrapped: string[] = []
+  for (const window of [NARROW, ...WIDTHS]) {
+    const { ids, accounts } = await ctx.fixture('reopen-games')
+    await clearSignInLimits(ctx)
+    const { client }: { client: TeamStationClient } = await apiAs(
+      ctx,
+      accounts.admin
+    )
+    const scorer = (await apiAs(ctx, accounts.scorer))
+      .client as TeamStationClient
+    const { startAt } = await client.game(ids.recordedFinal)
+    const viewers: Viewer[] = []
+    try {
+      for (const name of ['all', 'member'])
+        viewers.push({
+          name,
+          session: await windowAs(ctx, name, window, {
+            reducedMotion,
+            timeZone: zoneAt(23, startAt)
+          }),
+          section: ''
+        })
+      const game = new OpenGame(
+        ctx,
+        `${window.name} past midnight`,
+        reducedMotion,
+        ids.recordedFinal,
+        viewers,
+        faults
+      )
+      // A long name in the box score runs by itself, past any change.
+      await game.open({ all: 'info', member: 'info' })
+      const ended = await settledFinal(game, true)
+      const lines = async (): Promise<number[]> =>
+        await Promise.all(
+          viewers.map(async ({ session }) => await timeLines(session.page))
+        )
+      const onCard = async (when: string): Promise<void> => {
+        for (const { name, session } of viewers)
+          expect(
+            (await outsideCard(session.page)).filter(
+              part => name === 'all' || part !== 'gear'
+            ),
+            `${window.name} ${when}: parts off ${name}'s card`
+          ).deep.equals([])
+      }
+      const before = await lines()
+      await onCard('final')
+      await game.follows(
+        'reopen',
+        async () => {
+          await reopen(client, ids.recordedFinal)
+        },
+        underWay(labelsOf('all', 'member'), {
+          live: true,
+          status: 'IN PROGRESS',
+          stats: true
+        }),
+        { leaving: 'FINAL' }
+      )
+      const after = await lines()
+      await onCard('reopened')
+      after.forEach((count, index) => {
+        if (count !== before[index])
+          wrapped.push(`${window.name} ${viewers[index].name}`)
+      })
+      await game.follows(
+        'end',
+        async () => {
+          await scoreWith(scorer, ids.recordedFinal, [END_GAME])
+        },
+        everyone(viewers, ended)
+      )
+      expect(await lines(), 'the lines it had').deep.equals(before)
+      await onCard('ended')
+
+      // A score alone, whose row for Live comes with its first out.
+      const scoreOnly = new OpenGame(
+        ctx,
+        `${window.name} score only past midnight`,
+        reducedMotion,
+        ids.scoreOnlyFinal,
+        viewers,
+        faults
+      )
+      await scoreOnly.open({ all: 'info', member: 'info' })
+      const scored = await settledFinal(scoreOnly, false)
+      await scoreOnly.follows(
+        'reopen',
+        async () => {
+          await reopen(client, ids.scoreOnlyFinal)
+        },
+        underWay(labelsOf('all', 'member'), {
+          live: false,
+          status: 'live',
+          stats: false
+        }),
+        { leaving: 'FINAL' }
+      )
+      await onCard('score only reopened')
+      await scoreOnly.follows(
+        'out',
+        async () => {
+          await scoreWith(scorer, ids.scoreOnlyFinal, STRIKEOUT)
+        },
+        underWay(labelsOf('all', 'member'), {
+          live: true,
+          status: '',
+          stats: true
+        }),
+        { leaving: 'live' }
+      )
+      await scoreOnly.follows(
+        'end',
+        async () => {
+          await scoreWith(scorer, ids.scoreOnlyFinal, [END_GAME])
+        },
+        everyone(viewers, { ...scored, replay: 'Replay' })
+      )
+      await onCard('score only ended')
+    } finally {
+      for (const { session } of viewers) await session.close()
+    }
+  }
+  // Else nothing here was seen to wrap.
+  expect(wrapped, 'where the time took another line').includes('430 member')
+  expect(faults, 'what jumped').deep.equals([])
 }
 
 /** The hero every viewer of a final game shows, read once it has come. */
@@ -982,7 +1149,7 @@ export default defineHarness({
       const { client } = await apiAs(ctx, accounts.admin)
       const { startAt } = await client.game(ids.recordedFinal)
       const late = await windowAs(ctx, 'all', PHONE, {
-        timeZone: zoneAtEleven(startAt)
+        timeZone: zoneAt(23, startAt)
       })
       try {
         await late.m.openLink({
@@ -1008,11 +1175,19 @@ export default defineHarness({
     'follows-status-reduced': async ctx => {
       for (const window of WIDTHS) await followsStatus(ctx, window, true)
     },
+    'past-midnight': async ctx => {
+      await followsPastMidnight(ctx, false)
+    },
+    'past-midnight-reduced': async ctx => {
+      await followsPastMidnight(ctx, true)
+    },
     // Home's card is the same card, and follows the same way.
     'home-card': async ctx => {
       for (const window of WIDTHS) {
         const world = await ctx.fixture('reopen-games')
-        const session = await windowAs(ctx, 'member', window)
+        const session = await windowAs(ctx, 'member', window, {
+          timeZone: inAfternoon()
+        })
         try {
           await clearSignInLimits(ctx)
           const { client }: { client: TeamStationClient } = await apiAs(

@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import { laidOut } from '../../test/laidOut'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -506,6 +506,7 @@ describe('GameHeroCard', function () {
 
     for (const onSettings of [undefined, () => undefined])
       it(`changes the status in one slot, held to its right edge, ${onSettings == null ? 'without' : 'with'} the gear`, async function () {
+        pane = { x: 0, y: 0, width: 1200, height: 900 }
         await show({ ...final, onSettings })
         const slot = (): HTMLElement => found('game-hero-status')!
         const inner = slot().firstElementChild as HTMLElement
@@ -531,6 +532,40 @@ describe('GameHeroCard', function () {
             inner.getAttribute('style')
           ]).deep.equals(look)
         }
+        pane = null
+      })
+
+    for (const onSettings of [undefined, () => undefined])
+      it(`on a phone changes the status in one slot, what goes held to its right edge, ${onSettings == null ? 'without' : 'with'} the gear`, async function () {
+        pane = { x: 0, y: 0, width: 430, height: 900 }
+        await show({ ...final, onSettings })
+        const slot = found('game-hero-status')!
+        for (const [next, words] of [
+          [{ live: false, status: 'IN PROGRESS' }, 'IN PROGRESS'],
+          [{ live: true, liveLabel: true }, 'live'],
+          [{ live: true, liveLabel: false }, ''],
+          [{ live: false, status: 'FINAL' }, 'FINAL']
+        ] as const) {
+          const before = says(slot)
+          await show({ ...final, onSettings, ...next })
+          expect(found('game-hero-status')).equals(slot)
+          expect(says(slot), words).equals(words)
+          const going = slot.querySelector<HTMLElement>(
+            ':scope > [aria-hidden="true"]'
+          )
+          expect(going?.textContent ?? '').equals(before)
+          if (going != null) {
+            const at = getComputedStyle(going)
+            expect([at.position, at.top, at.right]).deep.equals([
+              'absolute',
+              '0px',
+              '0px'
+            ])
+          }
+          await wait(250)
+          expect(slot.textContent).equals(words)
+        }
+        pane = null
       })
 
     /** The room it keeps, in its own font's line, and the star itself. */
@@ -642,6 +677,154 @@ describe('GameHeroCard', function () {
         } else expect(drawn).deep.equals([date])
         pane = null
       })
+
+    describe('beside a time that takes another line', function () {
+      const lines: GameHeroCardProps = {
+        ...final,
+        date: undefined,
+        dateLines: [
+          'Saturday, December 19',
+          '11:18 PM – Sunday, December 20, 1:18 AM'
+        ]
+      }
+      const longer: GameHeroCardProps = {
+        ...lines,
+        status: 'IN PROGRESS',
+        winner: undefined
+      }
+      /**
+       * A page where the time takes one line beside a status up to 80 px wide
+       * and two beside a longer one, at 20 px a line and 10 px a letter, and
+       * where all below the date stands that much lower.
+       */
+      function wrapping(): void {
+        const proto = window.HTMLElement.prototype
+        const slotWidth = (): number => {
+          const slot = found('game-hero-status')!
+          const own = slot.style.width
+          return own === '' ? says(slot).length * 10 : parseFloat(own)
+        }
+        const tall = (): number => (slotWidth() > 80 ? 60 : 40)
+        const holdsTime = (node: HTMLElement): boolean =>
+          node.querySelector('[data-testid="event-hero-time"]') != null
+        Object.defineProperty(proto, 'offsetHeight', {
+          configurable: true,
+          get(this: HTMLElement) {
+            return holdsTime(this) ? tall() : 20
+          }
+        })
+        Object.defineProperty(proto, 'getBoundingClientRect', {
+          configurable: true,
+          value(this: HTMLElement) {
+            const width = says(this).length * 10
+            return holdsTime(this)
+              ? new window.DOMRect(0, 0, width, tall())
+              : new window.DOMRect(0, tall(), width, 20)
+          }
+        })
+      }
+      /** The box around the date's lines, whose height eases. */
+      const box = (): HTMLElement =>
+        [
+          ...host!.querySelectorAll<HTMLElement>(
+            '[data-testid="event-hero-time"]'
+          )
+        ].find(node => node.closest('[aria-hidden="true"]') == null)!
+          .parentElement!.parentElement!.parentElement!.parentElement!
+
+      for (const width of [360, 430])
+        for (const onSettings of [undefined, () => undefined])
+          it(`eases what is below to its new place, ${width} px wide ${onSettings == null ? 'without' : 'with'} the gear`, async function () {
+            pane = { x: 0, y: 0, width, height: 900 }
+            await show({ ...lines, onSettings })
+            wrapping()
+            // Laid out so before the status changes.
+            await show({ ...lines, onSettings })
+            await wait(350)
+            expect(box().style.height).equals('auto')
+            await show({ ...longer, onSettings })
+            expect(parseFloat(box().style.height)).within(40, 55)
+            await wait(350)
+            expect(box().style.height).equals('auto')
+            await show({ ...lines, onSettings })
+            expect(parseFloat(box().style.height)).within(45, 60)
+            await wait(350)
+            expect(box().style.height).equals('auto')
+            pane = null
+          })
+
+      it('eases it as the status takes its width in a wide window', async function () {
+        pane = { x: 0, y: 0, width: 620, height: 900 }
+        let tall = 40
+        Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', {
+          configurable: true,
+          get: () => tall
+        })
+        const layOut = async (height: number): Promise<void> => {
+          tall = height
+          const inner = box().firstElementChild as HTMLElement & {
+            __reactLayoutHandler?: (event: unknown) => void
+          }
+          await act(async () => {
+            inner.__reactLayoutHandler?.({
+              nativeEvent: { layout: { x: 0, y: 0, width: 300, height } }
+            })
+          })
+        }
+        await show(lines)
+        // A font that comes late moves nothing.
+        await layOut(60)
+        expect(box().style.height).equals('auto')
+        await layOut(40)
+        await show(longer)
+        await layOut(60)
+        expect(parseFloat(box().style.height)).within(40, 55)
+        await wait(350)
+        expect(box().style.height).equals('auto')
+        pane = null
+      })
+
+      for (const width of [430, 1200])
+        it(`with Reduce Motion on draws all below where it was as it fades out, ${width} px wide`, async function () {
+          pane = { x: 0, y: 0, width, height: 900 }
+          await show(lines, true)
+          wrapping()
+          const below = [...found('event-hero')!.children].slice(
+            1
+          ) as HTMLElement[]
+          await show(longer)
+          for (const view of [below[0], below[1], below.at(-1)!])
+            expect(view.style.transform).includes('translateY(-20px)')
+          expect(box().style.height).oneOf(['', 'auto'])
+          await wait(350)
+          for (const view of below)
+            expect(view.style.transform).not.includes('px')
+          pane = null
+        })
+
+      it('on a phone with Reduce Motion on, says that the time was wrapped anew', async function () {
+        const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+        let said = 0
+        const onRewrapped = (): void => {
+          said++
+        }
+        try {
+          Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+          pane = { x: 0, y: 0, width: 430, height: 900 }
+          await show({ ...lines, onRewrapped }, true)
+          wrapping()
+          await show({ ...lines, onRewrapped })
+          said = 0
+          await show({ ...lines, onRewrapped })
+          expect(said).equals(0)
+          await show({ ...longer, onRewrapped })
+          expect(said).equals(1)
+        } finally {
+          Object.defineProperty(Platform, 'OS', os)
+          pane = null
+        }
+      })
+    })
 
     it('cross-fades the status over a poster, and with no date between the two sides', async function () {
       const poster = {

@@ -298,6 +298,36 @@ describe('CrossFade, pinned to an edge', () => {
     expect(place().style.width).equals('64px')
   })
 
+  for (const pinned of ['end', 'start'] as const)
+    it(`asked to be at once, stands in its row's own layout at the size of what it shows, and fades what goes out at its ${pinned}`, async () => {
+      await prefer(false)
+      laidOut()
+      const view = (text: string | null): React.ReactElement =>
+        saying(text, { pinned, room: 16, atOnce: true })
+      await render(view('FINAL'))
+      await render(view('IN PROGRESS'))
+      // No size of its own: the row has the new one as it is laid out.
+      expect(place().style.width).equals('')
+      const shown = place().lastElementChild!
+      expect(shown.textContent).equals('IN PROGRESS')
+      expect(getComputedStyle(shown).position).not.equals('absolute')
+      expect(fadesIn(shown)).equals(true)
+      const [old] = leaving()
+      expect(old.textContent).equals('FINAL')
+      const at = getComputedStyle(old)
+      expect(at.position).equals('absolute')
+      expect(at.width).equals(rem(16))
+      expect([at.left, at.right]).deep.equals(
+        pinned === 'end' ? ['auto', '0px'] : ['0px', 'auto']
+      )
+      await wait(250)
+      expect(words()).equals('IN PROGRESS')
+      expect(leaving()).length(0)
+      await render(view(null))
+      await wait(250)
+      expect(place().childElementCount).equals(0)
+    })
+
   it('takes its new size at once with Reduce Motion on, and only fades', async () => {
     await prefer(true)
     laidOut()

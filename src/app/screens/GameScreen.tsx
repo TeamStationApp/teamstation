@@ -1156,6 +1156,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [playsEmpty, setPlaysEmpty] = useState(false)
   /** The last of them has faded out, and Plays holds only a word. */
   const [playsGone, setPlaysGone] = useState(false)
+  /** How often the hero's date has wrapped anew, on the phones. */
+  const [dateWraps, setDateWraps] = useState(0)
+  const dateRewrapped = useCallback(() => {
+    setDateWraps(count => count + 1)
+  }, [])
   const { pinned, selectTab } = usePinnedTabs({
     head: { headerHeight, handoff: pinnedHandoff },
     ready: game != null,
@@ -2610,6 +2615,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
         replay={replayButton ?? undefined}
+        onRewrapped={dateRewrapped}
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.
@@ -2636,11 +2642,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
 
-  /** The hero's rows that come and go, which move everything below it. */
+  /**
+   * What the hero shows that moves everything below it: its rows that come
+   * and go, and its status, beside which the date may take another line. The
+   * web moves only what has moved; the phones are told that it has.
+   */
   const heroRows = [
     teamStats?.away != null || teamStats?.home != null,
     heroActions.length > 0,
-    replayButton != null
+    replayButton != null,
+    Platform.OS === 'web'
+      ? `${game.isGameLive === true} ${gameStatusLine(game)}`
+      : dateWraps
   ].join()
 
   const pills = gameTabs({ game, now: clockNow })

@@ -370,6 +370,33 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     expect(heightOf()).equals('auto')
   })
 
+  it('eases a height its children take between renders from the one they had only when asked to', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    restore = laidOutAsDrawn(heights)
+    const view = (rewraps: boolean): React.ReactElement => (
+      <Reveal testID="r" rewraps={rewraps}>
+        <Text>Words</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await layOut(60)
+    expect(heightOf()).equals('auto')
+    heights.r = 60
+    await render(view(true))
+    expect(heightOf()).equals('auto')
+    await layOut(80)
+    const start = parseFloat(heightOf())
+    expect(start).within(60, 75)
+    await wait(60)
+    // Wrapped once more on the way, it goes on from where it is.
+    const before = parseFloat(heightOf())
+    await layOut(100)
+    expect(parseFloat(heightOf())).within(before, before + 15)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+  })
+
   it('shrinks from the height its children were last laid out at, though no layout reached it', async () => {
     await prefer(false)
     restore = laidOutAsDrawn({ r: 52 })

@@ -149,6 +149,12 @@ export interface RevealProps {
    * leaves around them there.
    */
   resizes?: boolean
+  /**
+   * On the web too, eases a change its children's height takes between
+   * renders, for words that wrap anew as what stands beside them takes a new
+   * width. (The phones ease it with `resizes`.)
+   */
+  rewraps?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /**
@@ -198,7 +204,7 @@ function Still({
   children
 }: Omit<
   RevealProps,
-  'still' | 'resizes' | 'onShrink'
+  'still' | 'resizes' | 'rewraps' | 'onShrink'
 >): React.ReactElement | null {
   const web = Platform.OS === 'web'
   const [out, setOut] = useState(!shown)
@@ -265,6 +271,7 @@ function Moving({
   appear = false,
   still = false,
   resizes = false,
+  rewraps = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -298,6 +305,8 @@ function Moving({
   if (shown) kept.current = children
   const showing = useRef(shown)
   showing.current = shown
+  const wraps = useRef(rewraps)
+  wraps.current = rewraps
   const ended = useRef(onGone)
   ended.current = onGone
   const shrinks = useRef(onShrink)
@@ -354,7 +363,8 @@ function Moving({
     [height, autoAtRest]
   )
   // A height its children take between renders (one growing inside it, say).
-  // Standing as tall as they are (on the web), it follows them as it is.
+  // Standing as tall as they are (on the web), it follows them as it is,
+  // unless asked to ease that too (`rewraps`).
   // Since it eased a render's change, it moves with them in the same frame,
   // easing only what was left of its own; otherwise it eases to their new
   // height.
@@ -362,14 +372,16 @@ function Moving({
     (next: number) => {
       const was = natural.current
       natural.current = next
-      if (
-        !showing.current ||
-        !movingNow.current ||
-        growing.current ||
-        height.value === AUTO
-      )
+      if (!showing.current || !movingNow.current || growing.current) return
+      if (height.value === AUTO) {
+        if (!wraps.current || was == null || Math.abs(next - was) < 1) return
+        // Before this frame is painted: drawn at the height they had.
+        pin(inner.current, was)
+        height.value = was
+        ease(next)
         return
-      if (sizing.current && was != null) {
+      }
+      if (sizing.current && was != null && !wraps.current) {
         if (Math.abs(next - was) < 0.5) return
         const at = height.value + next - was
         pin(inner.current, at)

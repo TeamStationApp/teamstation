@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
   interpolateColor,
   ReduceMotion,
@@ -20,7 +20,6 @@ import { LivePill } from './LivePill'
 import { MovedReveal } from './MovedReveal'
 import { MovedView } from './MovedView'
 import { EASE_OUT } from './presenceMotion'
-import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { TeamEmblem } from './TeamEmblem'
 import { useBreakpoint } from './useBreakpoint'
@@ -122,6 +121,12 @@ export interface GameHeroCardProps {
    * `actions`, as the card's last row. The home screen leaves this out.
    */
   replay?: HeroReplayButtonProps
+  /**
+   * On the phones with Reduce Motion on, called in the layout of a render
+   * that wrapped the date anew: everything below it has moved. The web sees
+   * that for itself (`MovedView`).
+   */
+  onRewrapped?: () => void
 }
 
 /**
@@ -189,6 +194,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   const winner = pendingApproval ? undefined : providedWinner
   const styles = getStyles(useTheme())
   const narrow = useBreakpoint() === 'phone'
+  const reduced = useMotionPreference(true)
   const hasMeta =
     props.onSettings != null ||
     dateLines != null ||
@@ -199,27 +205,39 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     teamStats != null && (teamStats.away != null || teamStats.home != null)
   const acts = actions != null
 
+  const statusId = live
+    ? liveLabel
+      ? 'live'
+      : null
+    : status === ''
+      ? null
+      : `chip ${status}`
+  const metaTurn = useStatusTurn(statusId, narrow || reduced)
+  const metaLines = useRewrapped(props.onRewrapped)
+  // A status can leave the date another number of lines, moving all below it.
+  const above = String(statusId)
+
   const plain = compact || posterUrl == null || posterUrl === ''
   // The score rows, the stats line and the actions row each end in the card's
   // inset, so the Live / Replay row takes one above only straight under the
   // poster.
   const rows = (
     <>
-      <Reveal shown={counted} style={styles.line}>
+      <MovedReveal shown={counted} arrangement={above} style={styles.line}>
         {teamStats != null && (
           <>
             <StatLines name={awayName} stats={teamStats.away} />
             <StatLines name={homeName} stats={teamStats.home} />
           </>
         )}
-      </Reveal>
-      <MovedReveal shown={acts} arrangement={String(counted)}>
+      </MovedReveal>
+      <MovedReveal shown={acts} arrangement={`${above} ${counted}`}>
         {actions}
       </MovedReveal>
       <MovedReveal
         testID="game-hero-replay-row"
         shown={replay != null}
-        arrangement={`${counted} ${acts}`}
+        arrangement={`${above} ${counted} ${acts}`}
         style={[
           styles.replayRow,
           !plain && !counted && !acts && styles.replayRowAlone
@@ -236,15 +254,6 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     </>
   )
 
-  const statusId = live
-    ? liveLabel
-      ? 'live'
-      : null
-    : status === ''
-      ? null
-      : `chip ${status}`
-  const metaTurn = useStatusTurn(statusId, narrow)
-
   if (plain) {
     // A light card, not the dark panel: the panel was drawn for a screen with
     // nothing else on it, and against a pale background it reads as a hole.
@@ -259,8 +268,8 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
               half somebody is actually looking for.
             */}
             {/* The box that gives way to the status and the gear. */}
-            <View style={styles.metaLines}>
-              <CrossFade id={metaTurn} resizes>
+            <View ref={metaLines} style={styles.metaLines}>
+              <CrossFade id={metaTurn.id} resizes rewraps={metaTurn.turned}>
                 {dateLines != null
                   ? dateLines.map((line, index) => (
                       <Text
@@ -294,7 +303,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
                 id={statusId}
                 pinned="end"
                 room={STATUS_ROOM_REM}
-                atOnce={narrow}
+                atOnce={narrow || reduced}
                 testID="game-hero-status"
               >
                 {/* The gap before the gear comes and goes with the status. */}
@@ -319,7 +328,10 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             </View>
           </View>
         )}
-        <View style={[styles.plain, narrow && styles.plainStacked]}>
+        <MovedView
+          arrangement={above}
+          style={[styles.plain, narrow && styles.plainStacked]}
+        >
           <ScoreLine
             teamId={props.awayTeamId}
             name={awayName}
@@ -355,7 +367,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             stacked={narrow}
             onPress={onOpenHomeTeam}
           />
-        </View>
+        </MovedView>
         {rows}
       </View>
     )
@@ -401,16 +413,41 @@ const NOTE_ROOM_REM = 12
 
 /**
  * Names the date and the ground beside a status, so that they fade to the
- * width a new status leaves them where they may wrap anew (`narrow`) or
- * nothing slides: a name of its own for each status there and while Reduce
- * Motion is on, and the same one otherwise.
+ * width a new status leaves them where they may wrap anew or nothing slides
+ * (`fades`): a name of its own for each status there, and the same one
+ * otherwise. `turned` once the status has changed.
  */
-function useStatusTurn(status: string | null, narrow: boolean): string {
-  const fades = useMotionPreference(true) || narrow
-  const [turn, setTurn] = useState({ status, count: 0 })
+function useStatusTurn(
+  status: string | null,
+  fades: boolean
+): { id: string; turned: boolean } {
+  const [turn, setTurn] = useState({ status, count: 0, turned: false })
   if (turn.status !== status)
-    setTurn({ status, count: fades ? turn.count + 1 : turn.count })
-  return String(turn.count)
+    setTurn({
+      status,
+      count: fades ? turn.count + 1 : turn.count,
+      turned: true
+    })
+  return { id: String(turn.count), turned: turn.turned }
+}
+
+/** For the view around the date: calls `onRewrapped` as its prop says. */
+function useRewrapped(
+  onRewrapped: (() => void) | undefined
+): React.RefObject<React.ComponentRef<typeof View> | null> {
+  const reduced = useMotionPreference(true)
+  const view = useRef<React.ComponentRef<typeof View>>(null)
+  const last = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web' || onRewrapped == null) return
+    const node = view.current as unknown as HTMLElement | null
+    if (node?.offsetParent == null) return
+    const { height } = node.getBoundingClientRect()
+    const was = last.current
+    last.current = height
+    if (reduced && was != null && Math.abs(height - was) >= 1) onRewrapped()
+  })
+  return view
 }
 
 /**
