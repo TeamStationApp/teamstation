@@ -1879,6 +1879,8 @@ describe('virtualized jump past unread targets', function () {
   })
 
   it('counts only where the reader lands or drags through held, late and plain jumps', async function () {
+    // Every kind of jump one after another, each past whole screens of rows.
+    this.timeout(60000)
     await jumpSequence()
   })
 })

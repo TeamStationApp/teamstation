@@ -4118,6 +4118,13 @@ export function ConversationScreen(
     Platform.OS === 'web' && mountedTarget != null
       ? view.messages.findIndex(message => message.id === mountedTarget)
       : -1
+  const { height: shows, content: extent } = scrolled.current
+  // By the height its rows have here on average, none less than a line's.
+  const rowsIn = (points: number): number =>
+    Math.ceil(
+      Math.max(0, points) /
+        Math.max(theme.rem(4), extent / Math.max(1, view.messages.length))
+    )
   const aroundTarget =
     targetAt < 0
       ? mountedTarget == null
@@ -4125,8 +4132,9 @@ export function ConversationScreen(
         : [mountedTarget]
       : view.messages
           .slice(
-            Math.max(0, targetAt - 3),
-            targetAt + Math.ceil(scrolled.current.height / theme.rem(4)) + 1
+            // Those under the header and the composer show through them.
+            Math.max(0, targetAt - 1 - rowsIn(viewport.readableTop)),
+            targetAt + 1 + rowsIn(shows - viewport.readableTop)
           )
           .map(message => message.id)
   const alwaysRender = [
