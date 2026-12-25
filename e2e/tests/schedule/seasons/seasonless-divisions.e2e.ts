@@ -465,11 +465,11 @@ async function seasonMoves(w: Seasonless, reduced: boolean): Promise<void> {
     }
   })
 
-  // A rename's "Name saved" rises over the page; nothing on it moves.
+  // "Name saved" rises and nothing moves, both read as `motion` hides scrollbars.
   const steady = [`Add to season, Reports to its league with no season`]
-  const before = await boundsOf(web, steady, true)
   await fill(web, 'Name', n('Majors 2'))
   await motion(s, 'Name saved rises over the page', async () => {
+    const before = await boundsOf(web, steady, true)
     await pressNamed(web, 'Save name')
     await shows(web, 'Name saved')
     // Read while it is up: it leaves by itself.
