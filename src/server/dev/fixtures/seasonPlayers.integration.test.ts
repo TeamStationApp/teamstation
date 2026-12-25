@@ -12,7 +12,7 @@ import {
 } from '../../../migrate/testDatabase'
 import { type Database, makeDatabase } from '../../db/database'
 import { seasonPlayerPage } from '../../seasons/players'
-import { decodeNameCursor } from '../../users/namePages'
+import { nameCursors } from '../../users/namePages'
 import { seasonCandidates } from '../../users/seasonCandidates'
 import type { FixtureManifest } from './accounts'
 import { refuseRealAddresses } from './baseline'
@@ -79,6 +79,7 @@ describe('season-players world', function () {
         scopes: []
       }
       const people: SeasonPlayer[] = []
+      const cursors = nameCursors()
       let cursor: string | null = null
       let total: number | undefined
       let pages = 0
@@ -91,7 +92,8 @@ describe('season-players world', function () {
           {
             q: '',
             limit: 50,
-            after: cursor == null ? undefined : decodeNameCursor(cursor)
+            after: cursor == null ? undefined : cursors.open(cursor),
+            cursors
           }
         )
         people.push(...page.items)
@@ -131,7 +133,8 @@ describe('season-players world', function () {
       const offered = await seasonCandidates(the(), actor, ids.harbor, {
         seasonId: ids.spring2027,
         q: '',
-        limit: 50
+        limit: 50,
+        cursors: nameCursors()
       })
       expect(offered.items.map(one => one.userId).sort()).deep.equals(
         PAST_PLAYERS.map(name => ids[personKey(name)]).sort()
