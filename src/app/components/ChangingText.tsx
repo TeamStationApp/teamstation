@@ -92,10 +92,13 @@ function TextChange({
   // The old words hold the height until the new ones have been measured.
   const heights = useRef<{ from?: number; to?: number }>({})
   const height = useSharedValue(-1)
+  /** Whether the height eases: a read of `height` here waits for the UI thread. */
+  const started = useRef(false)
   const measured = (which: 'from' | 'to', value: number): void => {
     heights.current[which] ??= value
     const { from: start, to: finish } = heights.current
-    if (height.value >= 0 || start == null || finish == null) return
+    if (started.current || start == null || finish == null) return
+    started.current = true
     height.value = start
     height.value = motion.timing(finish)
   }

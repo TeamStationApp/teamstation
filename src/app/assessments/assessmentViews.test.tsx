@@ -15,7 +15,7 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
-import { Expanding } from '../components/Expanding'
+import { Expanding, MOST_EASED } from '../components/Expanding'
 import { ListCard } from '../components/ListCard'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { StateCrossFade } from '../components/StateCrossFade'
@@ -1854,6 +1854,116 @@ describe('the assessment screens’ shared components and motion', () => {
     expect(keys()[0]).not.eq(body)
     expect(keys()[1]).eq(headings)
     await faded()
+  })
+
+  it('fades the rows as one when a read changes many of them, and draws again only the rows that a read or a scroll touches', async () => {
+    const data = fieldExample()
+    const [one] = data.players
+    data.players = Array.from({ length: 200 }, (_, i) => ({
+      ...one,
+      userId: 'player' + i,
+      name: 'Player ' + i,
+      number: i
+    }))
+    const observed = (count: number, value: number): typeof data => ({
+      ...data,
+      players: data.players.map((p, i) =>
+        i < count ? { ...p, observed: value } : p
+      )
+    })
+    let show: (next: typeof data) => void = () => {}
+    function Page(): React.ReactElement {
+      const [held, setHeld] = React.useState(data)
+      show = setHeld
+      return (
+        <AssessmentResultsView
+          data={held}
+          userId="cal"
+          onInclude={async () => {}}
+          onExport={async () => {}}
+        />
+      )
+    }
+    close = await mountAssessment(<Page />)
+    const keys = (): unknown[] => {
+      const { bodyKey, headingsKey } = table().memoizedProps!
+      return [bodyKey, headingsKey]
+    }
+    const half = (i: number, start = 'View'): Element | null =>
+      document.querySelector(`[aria-label="${start} Player ${i}"]`)
+    /** What each half of a row last drew: another object once drawn again. */
+    const drew = (i: number): unknown[] =>
+      ['View', 'Assessor ratings for'].map(
+        start =>
+          fiberPath(half(i, start)!).findLast(
+            fiber => fiber.memoizedProps?.onOpen != null
+          )!.child!.memoizedProps
+      )
+    /** How many cells fade on their own. */
+    const easing = (): number =>
+      under(table()).filter(
+        fiber => typeof fiber.memoizedProps?.from === 'string'
+      ).length
+    const [body, headings] = keys()
+    const before = [0, 1, 5].map(drew)
+    const view = half(0)
+
+    // The same words read again draw no row again.
+    await act(async () => {
+      show(structuredClone(data))
+    })
+    ;[0, 1, 5].forEach((i, at) => {
+      drew(i).forEach((props, side) => {
+        expect(props, `row ${i}`).eq(before[at][side])
+      })
+    })
+    // A few changed: their cells fade, and only they are drawn again.
+    await act(async () => {
+      show(observed(2, 7))
+    })
+    expect(easing()).eq(2)
+    expect(keys()).deep.eq([body, headings])
+    expect(drew(1)[0]).not.eq(before[1][0])
+    expect(drew(1)[1], 'its number').eq(before[1][1])
+    expect(drew(5)[0]).eq(before[2][0])
+    await wait(ENTER_MS + 1100)
+
+    // Many changed: no cell fades by itself, the rows do as one and stay.
+    await act(async () => {
+      show(observed(MOST_EASED + 1, 8))
+    })
+    expect(easing()).eq(0)
+    expect(keys()[0]).not.eq(body)
+    expect(keys()[1]).eq(headings)
+    await faded()
+    expect(easing()).eq(0)
+    expect(half(0)).eq(view)
+    expect(half(0)!.textContent).contains('8')
+
+    // A scroll brings rows in: no change of words, and the rows that stay
+    // are not drawn again.
+    const [many] = keys()
+    const stays = 15
+    const held = drew(stays)
+    expect(half(190)).eq(null)
+    const scroller = testNode('assessment-table-scroller')
+    const last = Math.max(
+      ...[...document.querySelectorAll('[aria-label^="View Player "]')].map(n =>
+        Number(n.getAttribute('aria-label')!.slice('View Player '.length))
+      )
+    )
+    await act(async () => {
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        value: 12 * 54
+      })
+      scroller.dispatchEvent(new window.Event('scroll'))
+    })
+    expect(half(last + 1)).not.eq(null)
+    expect(keys()[0]).eq(many)
+    drew(stays).forEach((props, side) => {
+      expect(props).eq(held[side])
+    })
   })
 
   it('sorts, filters and switches a column of the results table in place: the rows that stay, and the focused heading, keep their views', async () => {
