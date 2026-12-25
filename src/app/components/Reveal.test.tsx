@@ -15,6 +15,7 @@ import {
 
 import { copyOf } from '../../test/fadingCopy'
 import {
+  FRAME_MS,
   type FrameClock,
   installFrameClock,
   runFrames
@@ -550,6 +551,42 @@ describe('Reveal, on a page laid out as it is drawn', () => {
       expect(faint.some(height => height > 100 && height < 390)).equals(true)
       expect(heightOf()).equals('auto')
     })
+
+  it('comes as evenly as another goes, asked to resize or not, so that what is under both stands', async () => {
+    await prefer(false)
+    const heights = { comes: 70, goes: 70 }
+    restore = laidOutAsDrawn(heights)
+    const view = (published: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="comes" resizes shown={published}>
+          <Text>12 games scheduled.</Text>
+        </Reveal>
+        <Reveal testID="goes" shown={!published}>
+          <Text>Option 1</Text>
+        </Reveal>
+      </>
+    )
+    const clock = installFrameClock()
+    try {
+      await render(view(false))
+      await runFrames(clock, FRAME_MS)
+      await render(view(true))
+      const drawn = (testID: 'comes' | 'goes'): number => {
+        const height = outer(testID)?.style.height
+        return height === 'auto' ? heights[testID] : parseFloat(height ?? '0')
+      }
+      const midway: number[] = []
+      for (let frame = 0; frame < 20; frame++) {
+        expect(drawn('comes') + drawn('goes')).closeTo(70, 0.1)
+        if (drawn('goes') > 5 && drawn('goes') < 65) midway.push(drawn('goes'))
+        await runFrames(clock, FRAME_MS)
+      }
+      expect(midway.length).greaterThan(2)
+      expect([drawn('comes'), drawn('goes')]).deep.equals([70, 0])
+    } finally {
+      clock.restore()
+    }
+  })
 
   it('asked to wait, grows once a card below it that swaps would have faded', async () => {
     await prefer(false)

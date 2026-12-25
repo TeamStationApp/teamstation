@@ -15,6 +15,7 @@ import { useMotionPreference } from './useMotionPreference'
 export function CardSwap({
   holds,
   fill,
+  stays,
   style,
   children
 }: {
@@ -22,6 +23,8 @@ export function CardSwap({
   holds: string
   /** It is as tall as the box `style` gives it (`CrossFade`). */
   fill?: boolean
+  /** What is above it can move it in the same render (`CrossFade`). */
+  stays?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
@@ -30,7 +33,12 @@ export function CardSwap({
   if (card.current.holds !== holds)
     card.current = { holds, swaps: card.current.swaps + (reduced ? 1 : 0) }
   return (
-    <CrossFade id={String(card.current.swaps)} fill={fill} style={style}>
+    <CrossFade
+      id={String(card.current.swaps)}
+      fill={fill}
+      stays={stays}
+      style={style}
+    >
       {children}
     </CrossFade>
   )

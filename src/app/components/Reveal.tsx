@@ -56,9 +56,9 @@ const SIZE = {
   easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
-// What a box that `resizes` or `swaps` grows in: as long as a new card in it
-// fades in (`CrossFade`), so that it uncovers none of it already drawn at full
-// strength.
+// What a box on show that `resizes` or `swaps` grows in: as long as a new card
+// in it fades in (`CrossFade`), so that it uncovers none of it already drawn at
+// full strength.
 const GROW = { ...SIZE, duration: FADE_IN_MS }
 // As long as it takes to open, and slower to start: what sits at its foot is
 // still faint as the box uncovers it, never drawn whole in one frame.
@@ -487,7 +487,9 @@ export function Reveal({
         if (done === true && autoAtRest) height.value = AUTO
       }
       const timed = following && !paced ? withTiming : timing
-      const grows = (resizes || swaps) && to > height.value
+      // One that comes fades in whole, as long as another goes: the two then
+      // move what is under them one way.
+      const grows = (resizes || swaps) && sizing.current && to > height.value
       const easing =
         Platform.OS === 'web' || sizing.current
           ? timed(to, grows ? GROW : SIZE, end)
