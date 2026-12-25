@@ -236,7 +236,7 @@ describe('chat history motion', () => {
       expect(fade()).equals(1)
     })
 
-    it('eases a phone’s follower to an end told of all at once, on to each later one', async () => {
+    it('eases an iPhone’s follower to an end told of all at once, on to each later one', async () => {
       const page = await following(20)
       platform('ios')
       await page.show({ active: true })
@@ -297,23 +297,27 @@ describe('chat history motion', () => {
       expect(at()).equals(end())
     })
 
-    it('takes a phone’s follower to the end at once with Reduce Motion on', async () => {
-      await prefer(true)
-      const page = await following(20)
-      platform('ios')
-      await page.show({ active: true })
-      await settle(200)
-      for (const count of [20, 21]) {
-        await page.update({ messages: posts(count) })
-        await settle(400)
-        const { scrollHeight } = page.history()
-        await layOut(
-          page.history().firstElementChild as HTMLElement,
-          scrollHeight
-        )
-        expect(page.history().scrollTop).equals(scrollHeight - VIEWPORT)
-      }
-    })
+    for (const [os, reduced] of [
+      ['ios', true],
+      ['android', false]
+    ] as const)
+      it(`takes a follower to the end at once on ${os}${reduced ? ' with Reduce Motion on' : ''}`, async () => {
+        await prefer(reduced)
+        const page = await following(20)
+        platform(os)
+        await page.show({ active: true })
+        await settle(200)
+        for (const count of [20, 21]) {
+          await page.update({ messages: posts(count) })
+          await settle(400)
+          const { scrollHeight } = page.history()
+          await layOut(
+            page.history().firstElementChild as HTMLElement,
+            scrollHeight
+          )
+          expect(page.history().scrollTop).equals(scrollHeight - VIEWPORT)
+        }
+      })
 
     /** A follower whose draft, `tall` high, clears with its message. */
     const sendTall = async (): Promise<{

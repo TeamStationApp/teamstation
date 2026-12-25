@@ -225,7 +225,7 @@ const FOLLOW_THRESHOLD = 48
  * between two scroll events (100 ms), so the last of them has arrived.
  */
 export const GROWTH_QUIET_MS = 250
-/** A phone's rows this far from the end, in points, are seen to jump there. */
+/** An iPhone's rows this far from the end, in points, are seen to jump there. */
 const FOLLOW_STEP = 8
 /** How long an opened history may still be measuring its first rows. */
 export const OPENING_MS = 500
@@ -1207,11 +1207,12 @@ export function ConversationScreen(
   }, [])
   const opened = useRef<{ id: string; at: number } | undefined>(undefined)
   /**
-   * Takes a following reader to the end the content has just grown to. A phone
-   * is told of the growth by JavaScript, all at once when that was busy, so a
-   * step a person would see is eased, and one already on its way goes on to
-   * the new end. What the opening still measures, more than a screen, and
-   * Reduce Motion go there at once.
+   * Takes a following reader to the end the content has just grown to. An
+   * iPhone is told of the growth by JavaScript, all at once when that was busy,
+   * so a step a person would see is eased, and one already on its way goes on
+   * to the new end. What the opening still measures, more than a screen, and
+   * Reduce Motion go there at once; so does Android, whose own scrolling
+   * already keeps up, and which an ease beside it would only make waver.
    */
   const followGrowth = useRef<() => void>(() => {})
   // Where a follower was last taken, until the list hears of that scroll.
@@ -1237,7 +1238,7 @@ export function ConversationScreen(
       taken.current = { heard: scroller.current?.state()?.scroll, at: to }
     }
     if (
-      Platform.OS === 'web' ||
+      Platform.OS !== 'ios' ||
       reducedNow.current ||
       !paneActive.current ||
       menuReading.current != null ||
