@@ -332,26 +332,35 @@ async function confirmLow(stage: Stage): Promise<Box> {
   return expect.fail('Confirm new password never came low on the screen')
 }
 
+/**
+ * Both passwords typed, Confirm reached from the first by Tab; then the
+ * keyboard put away and the page dragged, so Confirm stands low again.
+ */
+async function confirmByTab(stage: Stage, shot: string): Promise<Box> {
+  const { m } = stage
+  await tapAboveTabBar(m, 'New password')
+  await keyboardFrame(m)
+  await type(m, NEW_PASSWORD)
+  // The next field, behind the keyboard: the keyboard's own way to it,
+  // which leaves the keyboard up, past the first one's Clear.
+  await m.pressKey({ key: 'tab' })
+  await m.pressKey({ key: 'tab' })
+  await pause(REST_MS)
+  await type(m, NEW_PASSWORD)
+  await pause(REST_MS)
+  await expectConfirmClear(stage, 'with it up', shot)
+  await m.back()
+  await keyboardGone(m)
+  return await confirmLow(stage)
+}
+
 async function lastField(ctx: HarnessContext): Promise<void> {
   const stage = await stageOf(ctx)
   const { m } = stage
   await openForm(stage)
   let keyboard: Box | undefined
   try {
-    await tapAboveTabBar(m, 'New password')
-    await keyboardFrame(m)
-    await type(m, NEW_PASSWORD)
-    // The next field, behind the keyboard: the keyboard's own way to it,
-    // which leaves the keyboard up, past the first one's Clear.
-    await m.pressKey({ key: 'tab' })
-    await m.pressKey({ key: 'tab' })
-    await pause(REST_MS)
-    await type(m, NEW_PASSWORD)
-    await pause(REST_MS)
-    await expectConfirmClear(stage, 'with it up', 'last-field-next.png')
-    await m.back()
-    await keyboardGone(m)
-    const low = await confirmLow(stage)
+    const low = await confirmByTab(stage, 'last-field-next.png')
     const recording = await record(stage, 'account-last-field', async mark => {
       mark('before')
       await tapBox(m, low)
@@ -882,6 +891,11 @@ interface Emails {
   lines: (count: number, word?: string) => Promise<void>
   /** The last line's number. */
   last: () => number
+  /**
+   * Types on until the field's top is past the window's own, where Android
+   * eases the page to an emptied field's cursor.
+   */
+  pastTop: () => Promise<Box>
 }
 
 /** Add People, its E-mail addresses field in the middle of the screen. */
@@ -904,24 +918,30 @@ async function openEmails(stage: Stage): Promise<Emails> {
   )
   if (account == null) throw new Error('no account button in the header')
   let line = 0
+  const field = async (): Promise<Box> =>
+    fieldsOf(await settled(m)).reduce((a, b) => (b.height > a.height ? b : a))
+  const lines = async (count: number, word?: string): Promise<void> => {
+    for (let n = 0; n < count; n++) {
+      line++
+      const own = UNLIKE[line % UNLIKE.length]
+      await m.inputText({
+        text: word == null ? `${own}${line}` : `${word}${line}`
+      })
+      await m.pressKey({ key: 'enter' })
+    }
+    await pause(600)
+  }
   return {
     under: account.y + account.height + 2 * stage.dp,
-    field: async () =>
-      fieldsOf(await settled(m)).reduce((a, b) =>
-        b.height > a.height ? b : a
-      ),
-    lines: async (count, word) => {
-      for (let n = 0; n < count; n++) {
-        line++
-        const own = UNLIKE[line % UNLIKE.length]
-        await m.inputText({
-          text: word == null ? `${own}${line}` : `${word}${line}`
-        })
-        await m.pressKey({ key: 'enter' })
-      }
-      await pause(600)
-    },
-    last: () => line
+    field,
+    lines,
+    last: () => line,
+    pastTop: async () => {
+      for (let turn = 0; turn < 40 && (await field()).y > 0; turn++)
+        await lines(1)
+      await lines(1)
+      return await field()
+    }
   }
 }
 
@@ -1020,7 +1040,7 @@ async function tallField(ctx: HarnessContext): Promise<void> {
 async function growingField(ctx: HarnessContext): Promise<void> {
   const stage = await stageOf(ctx)
   const { m, screen } = stage
-  const { under, field, lines, last } = await openEmails(stage)
+  const { under, field, lines, last, pastTop } = await openEmails(stage)
   const { dp } = stage
   let keyboard: Box | undefined
   /** The field's top at first, and after each line added. */
@@ -1107,15 +1127,8 @@ async function growingField(ctx: HarnessContext): Promise<void> {
       expect(now.y, 'the first line shows').greaterThanOrEqual(under - 2 * dp)
       expect(clearOf(now, kb), 'and the foot').equals(true)
 
-      // Too tall once more, its top past the window's own, where Android eases
-      // the page to the emptied field's cursor; then cleared with the keyboard
-      // up.
-      for (let turn = 0; turn < 30 && now.y > 0; turn++) {
-        await lines(1)
-        now = await field()
-      }
-      await lines(1)
-      now = await field()
+      // Too tall once more, then cleared with the keyboard up.
+      now = await pastTop()
       expect(now.y, 'the top is behind the header again').lessThan(under)
       await pause(REST_MS)
       mark('clearing')
@@ -1259,19 +1272,19 @@ async function removeAnimations(ctx: HarnessContext): Promise<void> {
   let keyboard: Box | undefined
   try {
     await withoutAnimations(stage, async () => {
-      const low = await confirmLow(stage)
+      // The tap asks for the very place the page was given for the Tab.
+      const low = await confirmByTab(stage, 'remove-animations-next.png')
       const recording = await record(stage, 'remove-animations', async mark => {
         mark('before')
         await tapBox(m, low)
-        keyboard = await keyboardFrame(m)
+        await keyboardFrame(m)
         await pause(REST_MS)
         mark('raised')
-        // Nothing is typed in the frames read up to the mark.
-        await pause(REST_MS)
-        await type(m, NEW_PASSWORD)
-        const field = fieldsOf(await settled(m)).at(-1)!
-        expect(clearOf(field, keyboard), 'Confirm is clear').equals(true)
-        await prove(ctx, m, 'remove-animations.png')
+        keyboard = await expectConfirmClear(
+          stage,
+          'tapped',
+          'remove-animations.png'
+        )
         await drag(stage, -60)
         await keyboardGone(m)
         await toPageEnd(stage)
@@ -1285,6 +1298,50 @@ async function removeAnimations(ctx: HarnessContext): Promise<void> {
     })
   } finally {
     keep(stage, 'remove-animations')
+  }
+}
+
+/** A field too tall for the space cleared: the page fades to the empty one. */
+async function removeAnimationsClear(ctx: HarnessContext): Promise<void> {
+  const stage = await stageOf(ctx)
+  const { m } = stage
+  const { under, field, pastTop } = await openEmails(stage)
+  const { dp } = stage
+  try {
+    await withoutAnimations(stage, async () => {
+      const empty = await field()
+      await m.tapOn({ point: at(empty.x + 60 * dp, empty.y + 24 * dp) })
+      const keyboard = await keyboardFrame(m)
+      const tall = await pastTop()
+      expect(tall.y, 'the top is behind the header').lessThan(under)
+      const recording = await record(
+        stage,
+        'remove-animations-clear',
+        async mark => {
+          mark('clearing')
+          await m.tapOn({ text: 'Clear E-mail addresses' })
+          await pause(REST_MS)
+          mark('cleared')
+        }
+      )
+      const now = await field()
+      stage.log.push(
+        `keyboard ${JSON.stringify(keyboard)}, field ${JSON.stringify(tall)}, cleared ${JSON.stringify(now)}`
+      )
+      await prove(ctx, m, 'remove-animations-clear.png')
+      expect(now.y, 'the empty field shows').greaterThanOrEqual(under - 2 * dp)
+      expect(clearOf(now, keyboard), 'all of it').equals(true)
+      const rows = pageRows(stage, recording, keyboard.y)
+      const read = fadeRead(framesOf(recording, 'clearing', 'cleared'), rows)
+      stage.log.push(`the clear: ${JSON.stringify(read)}`)
+      expect(read.least, 'the page is out as it moves').lessThan(0.1)
+      await type(m, 'demo')
+      await ctx.checkpoint('typed-after-faded-clear', {
+        expect: [{ text: 'demo' }]
+      })
+    })
+  } finally {
+    keep(stage, 'remove-animations-clear')
   }
 }
 
@@ -1380,6 +1437,7 @@ export default defineHarness({
   },
   scenarioNeeds: {
     'remove-animations': ['appearance'],
+    'remove-animations-clear': ['appearance'],
     'remove-animations-heads': ['appearance']
   },
   services: [],
@@ -1400,6 +1458,7 @@ export default defineHarness({
     'growing-field': growingField,
     'tall-field': tallField,
     'remove-animations': removeAnimations,
+    'remove-animations-clear': removeAnimationsClear,
     'remove-animations-heads': removeAnimationsHeads
   }
 })
