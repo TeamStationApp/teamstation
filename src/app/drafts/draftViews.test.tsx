@@ -9,6 +9,7 @@ import type {
   DraftMetricSource
 } from '../../common/draftRatings'
 import { conflict, notFound } from '../../common/errors'
+import type { AssessmentSummary } from '../../common/leagueAssessments'
 import {
   type DraftPlacementPreview,
   leagueDraftClient
@@ -3095,6 +3096,51 @@ describe('draft setup lists', () => {
         playerIds: ['ted']
       }
     ])
+  })
+
+  it('offers an assessment of another season that the draft has players of', async () => {
+    const b = board()
+    const named = (id: string, name: string): AssessmentSummary => ({
+      ...fieldExample().assessment,
+      id,
+      name,
+      state: 'open'
+    })
+    const known = b.players.flatMap(p => p.sources.map(a => a.assessmentId))
+    expect(known).not.deep.eq([])
+    const asked: unknown[] = []
+    const client = {
+      assessments: {
+        list: async (_league: string, filter?: { season?: string }) => {
+          asked.push(filter?.season)
+          const own = named('own', 'Own tryout')
+          return {
+            assessments:
+              filter?.season != null
+                ? [own]
+                : [
+                    own,
+                    ...[...new Set(known)].map((id, at) =>
+                      named(id, 'Shared tryout ' + at)
+                    ),
+                    named('stranger', 'Strange tryout')
+                  ]
+          }
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <DraftImports
+        client={client}
+        board={b}
+        onDone={async () => {}}
+        onCancel={() => {}}
+      />
+    )
+    expect(asked).deep.eq([b.season.id, undefined])
+    expect(text()).contains('Own tryout')
+    expect(text()).contains('Shared tryout 0')
+    expect(text()).not.contains('Strange tryout')
   })
 
   it('draws the players of a whole season’s assessment near the screen, and imports them all', async () => {
