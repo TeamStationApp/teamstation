@@ -7,6 +7,10 @@ import type {
   TeamStationClient
 } from '../../common/api'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { HeroSlug, type HeroSlugProps } from '../components/HeroSlug'
+import { outOfReach } from '../components/KeptRows'
+import { PageLine } from '../components/PageLine'
+import { Reveal } from '../components/Reveal'
 import { useSceneShown } from '../components/sceneShown'
 import { useBreakpoint } from '../components/useBreakpoint'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -24,9 +28,24 @@ export interface PersonMessageButtonProps {
   /** The person's name, for the button's label and the picker. */
   name: string
   onOpenChat: (chat: { id: string; title: string }) => void | Promise<void>
+  /**
+   * The person is still being read, so `userId` may yet be another's (a
+   * merged account's): the pill's room is kept and nobody's reach is asked.
+   */
+  reading?: boolean
+  /** The person's slug, at the left of the pill's line (`HeroSlug`). */
+  beside?: Pick<HeroSlugProps, 'slug' | 'room'>
+  /** The gap the card it is drawn in leaves between its children. */
+  gap?: number
 }
 
 /**
+ * The last lines of a person's hero card: their slug (`beside`) with the
+ * Message pill at its right, and above them, across the card, the line that
+ * says why no conversation came of a press. The pill's room is there from the
+ * first frame whether or not a pill comes, on everybody's page but the
+ * viewer's own, so that nothing moves when one does.
+ *
  * The Message pill: a chat icon and "Message" at the size of a people row's
  * role badge (`Badge`, e.g. "League admin"), raised so it reads as a button,
  * with a 44-point target; on a phone, the icon alone. A person the
@@ -39,8 +58,15 @@ export interface PersonMessageButtonProps {
  */
 export function PersonMessageButton(
   props: PersonMessageButtonProps
-): React.ReactElement | null {
-  const { client, userId, name } = props
+): React.ReactElement {
+  const {
+    client,
+    userId,
+    name,
+    reading: unsure = false,
+    beside,
+    gap = 0
+  } = props
   const { access, userId: viewerId } = useChatAge()
   /** No reach can be read for somebody with no age on file. */
   const unread = access === 'ask'
@@ -83,7 +109,7 @@ export function PersonMessageButton(
     setBusy(false)
     setRefused(false)
     setMissed(false)
-    if (unread) return
+    if (unread || unsure) return
     client
       .dmReach(userId)
       .then(found => {
@@ -92,7 +118,7 @@ export function PersonMessageButton(
       .catch(() => {
         if (current()) setMissed(true)
       })
-  }, [client, userId, reading, writing, unread])
+  }, [client, userId, reading, writing, unread, unsure])
   useEffect(() => {
     if (!missed || access !== 'allowed') return
     setMissed(false)
@@ -104,12 +130,15 @@ export function PersonMessageButton(
       })
       .catch(() => undefined)
   }, [missed, access, client, userId, reading])
-  // A sheet asked for by this button goes with it.
+  // A sheet asked for by this button goes with it, and with the person it was
+  // for, as does a press that waits.
   useEffect(
     () => () => {
       asking.current?.()
+      asking.current = undefined
+      setWaiting(undefined)
     },
-    []
+    [userId, unsure]
   )
 
   const start = async (
@@ -205,65 +234,87 @@ export function PersonMessageButton(
     latestMessage.current(waiting)
   }, [access, waiting, shown])
 
-  if (refused)
-    return (
-      <Text accessibilityRole="alert" style={{ color: theme.dangerColor }}>
-        {lstrings.chat_age_not_candidate}
-      </Text>
-    )
-  if (read == null && (!unread || userId === viewerId)) return null
-  return (
-    <View
-      style={{
-        alignItems: 'flex-end',
-        maxWidth: theme.rem(16),
-        gap: theme.rem(theme.spaceSmRem)
-      }}
-    >
-      <Pressable
-        testID="person-message"
-        accessibilityRole="button"
-        accessibilityLabel={
-          name === ''
-            ? lstrings.chat_message
-            : sprintf(lstrings.chat_message_named, name)
-        }
-        accessibilityState={{ disabled: busy || waiting != null }}
-        disabled={busy || waiting != null}
-        hitSlop={
-          iconOnly
-            ? { top: 10, bottom: 10, left: 10, right: 10 }
-            : { top: 10, bottom: 10, left: 4, right: 4 }
-        }
-        onPress={() => {
-          if (read === 'proxies') setPicking(true)
-          else press(userId)
-        }}
-        style={({ pressed }) => [
-          styles.pill,
-          pressed && styles.pressed,
-          iconOnly && styles.iconOnly,
-          (busy || waiting != null) && styles.disabled
-        ]}
-      >
-        <ButtonIcon
-          name="chat"
-          size={0.875}
-          color={theme.neutralBadgeTextColor}
-        />
-        {!iconOnly && (
-          <Text selectable={false} numberOfLines={1} style={styles.label}>
-            {lstrings.chat_message}
-          </Text>
-        )}
-      </Pressable>
-      {failed && (
-        <Text
-          accessibilityRole="alert"
-          style={{ color: theme.dangerColor, textAlign: 'right' }}
-        >
-          {lstrings.chat_new_failed}
+  const own = userId === viewerId
+  const offered = !unsure && !refused && (read != null || (unread && !own))
+  const face = (
+    <>
+      <ButtonIcon
+        name="chat"
+        size={0.875}
+        color={theme.neutralBadgeTextColor}
+      />
+      {!iconOnly && (
+        <Text selectable={false} numberOfLines={1} style={styles.label}>
+          {lstrings.chat_message}
         </Text>
+      )}
+    </>
+  )
+  return (
+    <>
+      <PageLine
+        alert
+        text={
+          refused
+            ? lstrings.chat_age_not_candidate
+            : failed
+              ? lstrings.chat_new_failed
+              : ''
+        }
+        style={styles.error}
+        gap={gap}
+      />
+      {own ? (
+        beside != null && (
+          <HeroSlug of="person" name={name} gap={gap} {...beside} />
+        )
+      ) : (
+        <View testID="person-message-row" style={styles.row}>
+          {beside != null && (
+            <HeroSlug of="person" name={name} slug={beside.slug} room />
+          )}
+          <View testID="person-message-room" style={styles.room}>
+            {/* Never seen: it gives the room the pill's own size. */}
+            <View
+              {...outOfReach(true)}
+              style={[styles.pill, iconOnly && styles.iconOnly, styles.unseen]}
+            >
+              {face}
+            </View>
+            <View style={styles.place}>
+              <Reveal still shown={offered}>
+                <Pressable
+                  testID="person-message"
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    name === ''
+                      ? lstrings.chat_message
+                      : sprintf(lstrings.chat_message_named, name)
+                  }
+                  accessibilityState={{ disabled: busy || waiting != null }}
+                  disabled={busy || waiting != null}
+                  hitSlop={
+                    iconOnly
+                      ? { top: 10, bottom: 10, left: 10, right: 10 }
+                      : { top: 10, bottom: 10, left: 4, right: 4 }
+                  }
+                  onPress={() => {
+                    if (read === 'proxies') setPicking(true)
+                    else press(userId)
+                  }}
+                  style={({ pressed }) => [
+                    styles.pill,
+                    pressed && styles.pressed,
+                    iconOnly && styles.iconOnly,
+                    (busy || waiting != null) && styles.disabled
+                  ]}
+                >
+                  {face}
+                </Pressable>
+              </Reveal>
+            </View>
+          </View>
+        </View>
       )}
       {picking && (
         <GuardianPickerModal
@@ -292,17 +343,33 @@ export function PersonMessageButton(
           }}
         />
       )}
-    </View>
+    </>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  // When large text leaves no room for both on one line, the pill stands on
+  // the line above and the slug keeps the card's corner.
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap-reverse',
+    alignItems: 'center',
+    columnGap: theme.rem(theme.spaceSmRem),
+    rowGap: theme.rem(0.25)
+  },
+  room: { marginLeft: 'auto' },
+  place: { position: 'absolute', top: 0, right: 0 },
+  unseen: { opacity: 0 },
+  error: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.875),
+    color: theme.dangerColor
+  },
   // The role badge's shell and label (`Badge`), on the same neutral colours.
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.rem(0.25),
-    height: theme.rem(1.5),
     minHeight: theme.rem(1.5),
     paddingHorizontal: pillPadding(theme.rem(1.5)),
     borderRadius: theme.radiusPill,
@@ -315,10 +382,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontWeight: '600',
     color: theme.neutralBadgeTextColor
   },
-  // A circle around the icon, the badge's height across.
+  // A circle around the icon, the badge's height across, which grows with it
+  // on a phone set to large text.
   iconOnly: {
-    width: theme.rem(1.5),
-    paddingHorizontal: 0,
+    minWidth: theme.rem(1.5),
+    paddingHorizontal: theme.rem(0.3125),
+    paddingVertical: theme.rem(0.3125),
     justifyContent: 'center'
   },
   pressed: { opacity: 0.85 },

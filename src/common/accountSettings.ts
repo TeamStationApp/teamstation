@@ -16,6 +16,8 @@ export const asAccountSettings = asObject({
     avatarUrl: (raw: unknown): string | null =>
       raw === null ? null : asString(raw)
   }),
+  /** The account's slug. Absent on an older server, and for Tess. */
+  slug: asOptional(asString),
   hasPassword: asBoolean,
   passwordNeedsUpgrade: asOptional(asBoolean, false),
   passwordParameters: asOptional(

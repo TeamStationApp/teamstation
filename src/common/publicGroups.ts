@@ -120,6 +120,8 @@ function asPublicStaff(
 }
 export const asGroupDetail = asObject({
   group: asEditableGroup,
+  /** A team's slug; a league and a season have none, nor do the lists below. */
+  slug: asOptional(asString),
   parents: asArray(asPublicGroup),
   children: asArray(asPublicGroup),
   participatingSeasons: asArray(asPublicGroup),

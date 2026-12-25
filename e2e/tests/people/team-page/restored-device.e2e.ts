@@ -68,6 +68,8 @@ interface Phone {
   /** Types `value` into the field `label`, clearing what it held. */
   input: (label: string, value: string) => Promise<void>
   show: (text: string) => Promise<void>
+  /** Scrolls down to `text`, which a short screen has below the fold. */
+  scrollDownTo: (text: string) => Promise<void>
   /** Back one screen: Android's Back, or the header's Back on iOS, which has none. */
   back: () => Promise<void>
 }
@@ -86,6 +88,9 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
   const appId = ctx.app(appKind(ctx))
   const show = async (text: string): Promise<void> => {
     await m.assertVisible({ text, timeout: 15000 })
+  }
+  const scrollDownTo = async (text: string): Promise<void> => {
+    await m.scrollUntilVisible({ element: { text }, timeout: 15000 })
   }
   const visit = async (path: string): Promise<void> => {
     await openInApp(m, appId, appLink(path))
@@ -238,7 +243,18 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
     else await m.tapOn({ text: '^Back$', timeout: 15000 })
     await m.waitForAnimationToEnd()
   }
-  return { world, ids, hawks: ids.teamAName, m, visit, tap, input, show, back }
+  return {
+    world,
+    ids,
+    hawks: ids.teamAName,
+    m,
+    visit,
+    tap,
+    input,
+    show,
+    scrollDownTo,
+    back
+  }
 }
 
 /** The games and teams of the world, and the placeholders Demo Hawks keep. */
@@ -297,7 +313,7 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
     m
   )
   await p.tap('Schedule')
-  await p.show('Pending approval')
+  await p.scrollDownTo('Pending approval')
   await p.tap('Team')
   await p.tap('Stats')
   await p.tap('Videos')
@@ -362,7 +378,9 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await keyboardAway(m)
   await p.back()
   await p.show(hawks)
-  await p.show('Pending approval')
+  await p.scrollDownTo('Pending approval')
+  // From its top again: the gear is there.
+  await p.visit(`teams/${ids.teamA}?tab=schedule`)
   await p.tap('Manage')
   await p.input('Name', 'Demo Renamed Hawks')
   await keyboardAway(m)
@@ -370,7 +388,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await p.show('Name saved')
   await p.back()
   await p.show('Demo Renamed Hawks')
-  await p.show('Pending approval')
+  await p.scrollDownTo('Pending approval')
   await ctx.checkpoint(
     'renamed',
     {
@@ -384,6 +402,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     },
     m
   )
+  await p.visit(`teams/${ids.teamA}?tab=schedule`)
   await p.tap('Manage')
   await p.input('Name', hawks)
   await keyboardAway(m)

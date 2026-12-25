@@ -185,6 +185,9 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 | `epoch-post`     | `POST /api/v1/chat/conversations/:c/epochs`                                              |
 | `attachment`     | `GET /api/v1/chat/attachments/:id`                                                       |
 | `person-by-slug` | `GET /api/v1/users` with `slug`: the mention picker's lookup of a whole slug             |
+| `player`         | `GET /api/v1/players/:id`, any query: the read behind a Player page                      |
+| `dm-reach`       | `GET /api/v1/chat/dm-reach`: whether the reader may message a person                     |
+| `dm-start`       | `POST /api/v1/chat/dms`: a conversation started from a Message pill or New message       |
 | `socket`         | the upgrade of `/socket`; it takes only `fail`                                           |
 
 - `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute; requests with the same credential that arrive while it asks share that one question. A request it could not name (the API refused, failed or timed out) has no person and meets no person's rule. `conversation` matches only that conversation's path.

@@ -52,6 +52,13 @@ offer them, or else searches as for a name; part of a slug finds nobody by it.
 `[]`: the person a slug names, by public short name, whether or not the asker
 could open their page. An account may ask for 60 slugs that name nothing in ten
 minutes; past that a slug finds it only people it could find anyway.
+Whoever may open a page reads its slug with the page's own answer, as `slug`:
+a team's from `GET /teams/:id`, signed out included, and a person's from
+`GET /players/:userId`, `GET /{teams,seasons,leagues}/:id/people/:userId`,
+`GET /me/account`, `GET /users/:userId/account` and
+`GET /users/:userId/administration`. No list carries one, a league and a season
+have none, and Tess and service tokens are given no person's. Nothing changes a
+slug.
 
 - **Repeat a parameter for several values:** `?season=a&season=b`.
 - **Leaving a parameter out keeps the collection's existing answer.** Adding
