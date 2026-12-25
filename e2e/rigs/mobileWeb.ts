@@ -220,7 +220,7 @@ export async function openMobileBrowser(
  * sign-in and its notification and search-engine choices. Each is answered
  * the way a person who only wants the page would.
  */
-const FIRST_RUN = [
+export const FIRST_RUN = [
   'Use without an account',
   // Chrome 158's "Make Chrome your own" sheet after a cleared start.
   'Stay signed out',

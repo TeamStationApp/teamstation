@@ -1,6 +1,6 @@
 import { BlockedError } from '../../core/result'
 import { hierarchyText } from '../../core/typeInto'
-import { pastFirstRun } from '../mobileWeb'
+import { FIRST_RUN, pastFirstRun } from '../mobileWeb'
 import { safeStroke } from '../swipeSafety'
 
 /**
@@ -86,14 +86,24 @@ const SAFARI_MS = 110_000
 const PICKER_MS = 70_000
 /** From a tap on a row to the end of the look that shows its page: 7 s. */
 const PAGE_MS = 25_000
-/** From a tap on an option to the end of the look that shows it chosen: 5 s. */
+/**
+ * From a tap on an option to the end of the look that shows it chosen: 5 s.
+ * The first look at the setting has as long: a look at both trees took up to
+ * 10 s, so one that fails is followed by another.
+ */
 const READ_BACK_MS = 15_000
 
-// Chrome's two are not measured: no Android phone has timed them yet.
+// Chrome's three are not measured: no Android phone has timed them yet.
 /** Each wait for Chrome's menu button, for its open menu, and for Settings in it. */
 const CHROME_MENU_MS = 10_000
-/** Each wait for Chrome's Address bar row, and for its Top and Bottom. */
-const ADDRESS_BAR_MS = 15_000
+/**
+ * The Address bar row on Chrome's settings page: as long as the slowest iOS
+ * list has. A Chrome without the row is known by the end of its list, so the
+ * budget has to outlast the scroll to that end.
+ */
+const ADDRESS_ROW_MS = SAFARI_MS
+/** From a tap on that row to its Top and Bottom choices at rest. */
+const ADDRESS_CHOICES_MS = 15_000
 
 /** Between two looks at a list, or at a setting, that may still be changing. */
 const LOOK_AGAIN_MS = 300
@@ -107,6 +117,9 @@ function labelOf(platform: 'ios' | 'android', layout: ToolbarLayout): RegExp {
     ? new RegExp(`^${word}$`)
     : new RegExp(`^${word}( address bar)?$`, 'i')
 }
+
+/** The layouts Chrome's Address bar setting lists. */
+const TOOLBAR_CHOICES: ToolbarLayout[] = ['top', 'bottom']
 
 function nodesOf(root: LayoutNode | LayoutNode[] | undefined): LayoutNode[] {
   if (root == null) return []
@@ -125,6 +138,10 @@ function saysOf(node: LayoutNode): string[] {
     attributes.accessibilityText
   ].filter((say): say is string => typeof say === 'string' && say !== '')
 }
+
+/** Whether a node shows or tells any words: its id is not one. */
+const isLabelled = (node: LayoutNode): boolean =>
+  saysOf({ ...node, id: undefined }).length > 0
 
 const ON = new Set<unknown>([true, 'true', '1', 'On', 'Selected', 'selected'])
 
@@ -251,6 +268,8 @@ interface ShownList {
   /** Where across the screen a swipe moves it. */
   x: number
   listed: Listed[]
+  /** Whether it lists a row of its own: a page still loading has none. */
+  hasRows: boolean
 }
 
 /** The list of an iPhone's Settings page, between the bars over it. */
@@ -261,12 +280,14 @@ function settingsList(root: LayoutNode): ShownList | undefined {
   const bars = nodes.flatMap(({ type, bounds }) =>
     type === 'NavigationBar' && sized(bounds) ? [bounds.y + bounds.height] : []
   )
+  const listed = listedIn(root)
   return {
     screen,
     top: Math.max(screen.y, ...bars),
     foot: floatingBarTop(root, screen) ?? screen.y + screen.height,
     x: screen.x + screen.width / 2,
-    listed: listedIn(root)
+    listed,
+    hasRows: listed.some(({ node }) => node.type === 'Cell')
   }
 }
 
@@ -274,13 +295,143 @@ function settingsList(root: LayoutNode): ShownList | undefined {
 const named = (words: string[], none: string): string =>
   words.length === 0 ? none : [...new Set(words)].join(', ')
 
-/** The labels drawn between `top` and `foot`, for a failure to name. */
-function labelsShown(listed: Listed[], top: number, foot: number): string {
-  const labels = listed
-    .filter(({ place }) => place.y + place.height > top && place.y < foot)
-    .map(({ node }) => (node.type === 'Application' ? '' : node.text))
-    .filter((text): text is string => text != null && text !== '')
-  return named(labels.slice(0, 30), 'no label')
+/** What iOS starts the ids of its own rows in Settings with. */
+const SETTINGS_ID = 'com.apple.settings.'
+
+/**
+ * Whether `root` shows the first page of iOS Settings, whose account row is
+ * the account holder's full name. Safari's page has an id of Settings' own
+ * too, so an id tells only where no bar names the page.
+ */
+function isFirstPage(root: LayoutNode): boolean {
+  const nodes = nodesOf(root)
+  const has = (start: string): boolean =>
+    nodes.some(node => node.id?.startsWith(start) === true)
+  const bars = nodes.filter(node => node.type === 'NavigationBar')
+  if (bars.flatMap(saysOf).includes('Settings')) return true
+  if (has(`${SETTINGS_ID}sidebar.`)) return true
+  return (
+    bars.length === 0 &&
+    (has(SETTINGS_ID) ||
+      nodes.some(
+        node => node.type === 'Application' && saysOf(node).includes('Settings')
+      ))
+  )
+}
+
+/**
+ * The name of a row iOS itself puts on Settings' first page, without the
+ * value it shows (a network's name), or undefined for any other node.
+ */
+const systemRow = (node: LayoutNode): string | undefined =>
+  node.type === 'Button' &&
+  node.id?.startsWith(SETTINGS_ID) === true &&
+  !/account/i.test(node.id)
+    ? node.text?.split(',')[0]
+    : undefined
+
+/** The rows of Chrome's own settings page, by the names Chrome publishes. */
+const CHROME_ROWS = [
+  'Google services',
+  'Search engine',
+  'Address bar',
+  'Privacy and security',
+  'Safety check',
+  'Google Password Manager',
+  'Payment methods',
+  'Addresses and more',
+  'Tabs',
+  'Notifications',
+  'Theme',
+  'Appearance',
+  'Homepage',
+  'Toolbar shortcut',
+  'Accessibility',
+  'Site settings',
+  'Languages',
+  'Downloads',
+  'About Chrome',
+  'Developer options'
+]
+
+/** The labels a failure may name on a guarded Android screen. */
+const CHROME_LABELS = new Set(['Settings', ...CHROME_ROWS, ...FIRST_RUN])
+
+const chromeLabel = (node: LayoutNode): string | undefined =>
+  node.text != null &&
+  (CHROME_LABELS.has(node.text) ||
+    isToolbarControl(node) ||
+    TOOLBAR_CHOICES.some(layout =>
+      labelOf('android', layout).test(node.text ?? '')
+    ))
+    ? node.text
+    : undefined
+
+/** A screen that can show an account holder's name or address. */
+interface GuardedScreen {
+  page: string
+  /** What may be named of a node, or undefined when nothing may. */
+  label: (node: LayoutNode) => string | undefined
+}
+
+/**
+ * What of `root` may be named and saved, or undefined when all of it may.
+ * Guarded are the first page of iOS Settings and, on Android, every screen
+ * but a web page in a tab, with or without the open menu: Chrome's settings,
+ * its first-run questions and the account button its new tab page can have
+ * show the account the phone is signed in to, and a window over the tab, as
+ * the notification shade is, can show anyone's. Of a window that is not
+ * Chrome's no label is named.
+ */
+function guardedScreen(root: LayoutNode): GuardedScreen | undefined {
+  if (isFirstPage(root)) return { page: 'Settings', label: systemRow }
+  const open =
+    nodesOf(root).some(node => node.type === 'Application') ||
+    (!isCovered(root) && isPlainTab(root))
+  if (open) return undefined
+  const chromes = new Set(chromeWindows(root).flatMap(nodesOf))
+  return {
+    page: 'not a plain Chrome tab',
+    label: node => (chromes.has(node) ? chromeLabel(node) : undefined)
+  }
+}
+
+/** The labels of `listed` that may be named, and how many others there are. */
+function labelsOf(
+  listed: Listed[],
+  guarded: GuardedScreen | undefined
+): { labels: string[]; others: number } {
+  const labels = new Set<string>()
+  const others = new Set<string>()
+  for (const { node } of listed) {
+    if (node.type === 'Application' || (node.text ?? '') === '') continue
+    const label = guarded == null ? node.text : guarded.label(node)
+    if (label != null) labels.add(label)
+    else others.add(node.text ?? '')
+  }
+  return { labels: [...labels], others: others.size }
+}
+
+/**
+ * The labels of `root` drawn between `top` and `foot`, for a failure to name:
+ * on a guarded screen only those that may be, and how many others there are.
+ */
+function labelsShown(
+  root: LayoutNode,
+  listed: Listed[],
+  top: number,
+  foot: number
+): string {
+  const { labels, others } = labelsOf(
+    listed.filter(
+      ({ place }) => place.y + place.height > top && place.y < foot
+    ),
+    guardedScreen(root)
+  )
+  const shown = labels.slice(0, 30)
+  return others === 0
+    ? named(shown, 'no label')
+    : `${named(shown, 'no known label')}, and ${others} more not named`
 }
 
 /** A list that ended without what was looked for in it. */
@@ -292,7 +443,8 @@ class ListEnded extends Error {}
  * of the bars over the list, and in the same place in two looks running, so
  * a tap does not land on a list still moving. Returns that place and the
  * tree it was read from. Fails at the budget, or once two swipes running
- * move nothing.
+ * move nothing. A list with no row yet is still loading: it is looked at
+ * again, neither swiped nor taken to have ended.
  */
 export async function bringOnScreen(
   m: any,
@@ -316,8 +468,8 @@ export async function bringOnScreen(
       await clock.pause(LOOK_AGAIN_MS)
       continue
     }
-    const { screen, top, foot, x, listed } = list
-    shown = labelsShown(listed, top, foot)
+    const { screen, top, foot, x, listed, hasRows } = list
+    shown = labelsShown(tree, listed, top, foot)
     const found = pick(listed)
     const at = found.find(
       ({ place }) => place.y >= top && place.y + place.height <= foot
@@ -330,6 +482,11 @@ export async function bringOnScreen(
       continue
     }
     last = undefined
+    if (!hasRows) {
+      before = undefined
+      await clock.pause(LOOK_AGAIN_MS)
+      continue
+    }
     const now = JSON.stringify(
       listed.map(({ node, place }) => [node.text, place.y])
     )
@@ -482,13 +639,70 @@ function screenAndBars(root: LayoutNode): {
   }
   return {
     screen,
-    // A taller window of the system's is the notification shade.
     bars: windows.filter(
       window =>
-        (window.bounds?.height ?? 0) < screen.height / 4 &&
+        isBar(window.bounds, screen) &&
         nodesOf(window).some(node => appOf(node) === 'com.android.systemui')
     )
   }
+}
+
+/**
+ * Whether a window of the system's is one of its bars: at an edge of the
+ * screen, which is a side when the phone is, and thin. The bars seen are up
+ * to a 16th of the screen's length. A thicker window is the notification
+ * shade, or a notification that has just come in.
+ */
+function isBar(at: Bounds | undefined, screen: Bounds): boolean {
+  return (
+    sized(at) &&
+    Math.min(at.width, at.height) <
+      Math.max(screen.width, screen.height) / 10 &&
+    (at.x <= 0 ||
+      at.y <= 0 ||
+      at.x + at.width >= screen.width ||
+      at.y + at.height >= screen.height)
+  )
+}
+
+/**
+ * The app whose edge panel handle a Samsung phone lists on every screen.
+ * Joined from its parts: the `no-infra` lint reads a package name with `.app`
+ * in it as a hostname.
+ */
+const EDGE_PANEL_APP = ['com.sec.android', 'app.launcher'].join('.')
+
+/**
+ * Whether a window is that handle, 47 by 352 on a screen of 1080 by 2340
+ * where it was seen. The same app's home screen and open panel are larger.
+ */
+function isEdgePanel(window: LayoutNode, screen: Bounds): boolean {
+  const { width, height } = window.bounds ?? screen
+  const apps = new Set(nodesOf(window).map(appOf))
+  return (
+    apps.has(EDGE_PANEL_APP) &&
+    [...apps].every(app =>
+      [undefined, 'android', EDGE_PANEL_APP].includes(app)
+    ) &&
+    Math.min(width, height) < Math.min(screen.width, screen.height) / 10 &&
+    Math.max(width, height) < Math.max(screen.width, screen.height) / 4
+  )
+}
+
+/**
+ * Whether a window with a label is on an Android screen that is not Chrome's,
+ * a system bar or the edge panel's handle: the notification shade, or a sheet
+ * of another app's.
+ */
+function isCovered(root: LayoutNode): boolean {
+  const { screen, bars } = screenAndBars(root)
+  const known = new Set([...chromeWindows(root), ...bars])
+  return androidWindows(root).some(
+    window =>
+      !known.has(window) &&
+      !isEdgePanel(window, screen) &&
+      nodesOf(window).some(isLabelled)
+  )
 }
 
 /** The windows that hold no other app's ids. A menu's may hold none at all. */
@@ -500,16 +714,17 @@ function chromeWindows(root: LayoutNode): LayoutNode[] {
   )
 }
 
-/** The labels on an Android screen, without the system bars', for a failure to name. */
-function onScreen(root: LayoutNode): string {
+/** What a screen lists, without Android's system bars. */
+function listedOnScreen(root: LayoutNode): Listed[] {
   const { bars } = screenAndBars(root)
-  return labelsShown(
-    androidWindows(root)
-      .filter(window => !bars.includes(window))
-      .flatMap(window => listedIn(window)),
-    -Infinity,
-    Infinity
-  )
+  return androidWindows(root)
+    .filter(window => !bars.includes(window))
+    .flatMap(window => listedIn(window))
+}
+
+/** The labels on a screen, without Android's system bars', for a failure to name. */
+function onScreen(root: LayoutNode): string {
+  return labelsShown(root, listedOnScreen(root), -Infinity, Infinity)
 }
 
 /** `node` as a list, clear of the system bars, which can lie over its ends. */
@@ -523,7 +738,15 @@ function androidList(root: LayoutNode, node: LayoutNode): ShownList {
     if (bar.y <= 0) top = Math.max(top, bar.y + bar.height)
     else foot = Math.min(foot, bar.y)
   }
-  return { screen, top, foot, x: own.x + own.width / 2, listed: listedIn(node) }
+  const listed = listedIn(node)
+  return {
+    screen,
+    top,
+    foot,
+    x: own.x + own.width / 2,
+    listed,
+    hasRows: listed.length > 0
+  }
 }
 
 /**
@@ -533,10 +756,16 @@ function androidList(root: LayoutNode, node: LayoutNode): ShownList {
 const MENU_ITEM =
   /^(New tab|New Incognito tab|History|Bookmarks|Recent tabs|Find in page|Desktop site|Help (&|and) feedback)$/i
 
-/** The nodes of Chrome's own controls, without the web page and the toolbar. */
-function besidePage(node: LayoutNode): LayoutNode[] {
-  if (hasId(node, 'compositor_view_holder', 'control_container')) return []
-  return [node, ...(node.children ?? []).flatMap(besidePage)]
+/** What holds a tab's page: a web page, or one of Chrome's own. */
+const PAGE = 'compositor_view_holder'
+
+/** `node` and the nodes under it, without the parts that have one of `ids`. */
+function without(node: LayoutNode, ...ids: string[]): LayoutNode[] {
+  if (hasId(node, ...ids)) return []
+  return [
+    node,
+    ...(node.children ?? []).flatMap(child => without(child, ...ids))
+  ]
 }
 
 /**
@@ -546,7 +775,7 @@ function besidePage(node: LayoutNode): LayoutNode[] {
  */
 function menuList(root: LayoutNode): ShownList | undefined {
   for (const window of chromeWindows(root)) {
-    const nodes = besidePage(window)
+    const nodes = without(window, PAGE, 'control_container')
     const list = nodes.find(
       node => hasId(node, 'app_menu_list') && sized(node.bounds)
     )
@@ -575,8 +804,63 @@ const menuButton = (root: LayoutNode): Bounds | undefined =>
     .find(node => hasId(node, 'menu_button') && sized(node.bounds))?.bounds
 
 /**
+ * The controls of Chrome's toolbar whose label never holds an account. All
+ * but the last were seen on an Android phone; that one is as Chrome
+ * publishes it.
+ */
+const TOOLBAR_CONTROLS = [
+  'home_button',
+  'location_bar_status_icon',
+  'url_bar',
+  'tab_switcher_button',
+  'menu_button',
+  'new_tab_button'
+]
+/**
+ * The labels known of the toolbar's one changing button. Chrome has shown the
+ * account in that button too, so its id alone does not tell. The first was
+ * seen on an Android phone, the second is as Chrome publishes it.
+ */
+const CHANGING_BUTTON = ['Ask Gemini', 'New tab']
+
+function isToolbarControl(node: LayoutNode): boolean {
+  return (
+    hasId(node, ...TOOLBAR_CONTROLS) ||
+    (hasId(node, 'optional_toolbar_button') &&
+      CHANGING_BUTTON.includes(node.text ?? ''))
+  )
+}
+
+/**
+ * Whether a web page in a Chrome tab is in front, its toolbar shown or
+ * folded, or Chrome's open menu, and nothing that can show an account: every
+ * label of Chrome's own is a known control's or in the menu, and the page
+ * has no node of Chrome's own, as its new tab page does.
+ */
+function isPlainTab(root: LayoutNode): boolean {
+  const menu = menuList(root)
+  const inMenu = new Set(menu?.listed.map(({ node }) => node))
+  const windows = chromeWindows(root)
+  const pages = windows
+    .flatMap(nodesOf)
+    .filter(node => hasId(node, PAGE) && sized(node.bounds))
+  return (
+    (menu != null || pages.length > 0) &&
+    pages
+      .flatMap(page => nodesOf(page.children))
+      .every(node => appOf(node) !== 'com.android.chrome') &&
+    windows
+      .flatMap(window => without(window, PAGE))
+      .every(
+        node => !isLabelled(node) || isToolbarControl(node) || inMenu.has(node)
+      )
+  )
+}
+
+/**
  * The list of a page of Chrome's settings, or undefined while a tab or the
- * menu is still in front, or the page lists nothing yet.
+ * menu is still in front. The list can hold the page's title bar too, so its
+ * rows are the text below that.
  */
 function chromeSettingsList(root: LayoutNode): ShownList | undefined {
   if (menuButton(root) != null || menuList(root) != null) return undefined
@@ -595,9 +879,16 @@ function chromeSettingsList(root: LayoutNode): ShownList | undefined {
     ) ?? largest(windows)
   if (page == null) return undefined
   const list = androidList(root, page)
-  return list.listed.some(({ node }) => (node.text ?? '') !== '')
-    ? list
-    : undefined
+  const bar =
+    list.listed.find(({ node }) => hasId(node, 'action_bar')) ??
+    list.listed.find(({ node }) => node.text === 'Settings')
+  const barFoot = bar == null ? -Infinity : bar.place.y + bar.place.height
+  return {
+    ...list,
+    hasRows: list.listed.some(
+      ({ node, place }) => (node.text ?? '') !== '' && place.y >= barFoot
+    )
+  }
 }
 
 /** Looks until `find` finds something or the budget is spent, and gives the last look. */
@@ -626,10 +917,10 @@ async function openChromeTab(m: any, clock: Clock): Promise<Bounds> {
   await m.launchApp({ appId: 'com.android.chrome', stopApp: true })
   const look = async (): Promise<{ found?: Bounds; tree: LayoutNode }> =>
     await lookFor(m, menuButton, CHROME_MENU_MS, clock)
-  let { found, tree } = await look()
-  if (found != null) return found
+  const first = await look()
+  if (first.found != null) return first.found
   await pastFirstRun(m)
-  ;({ found, tree } = await look())
+  let { found, tree } = await look()
   for (let backs = 0; found == null; backs++) {
     // Back on a first-run screen can close Chrome.
     if (nodesOf(tree).some(node => hasId(node, 'fre_pager', 'terms_accept')))
@@ -686,7 +977,7 @@ async function openChromeAddressBar(m: any, clock: Clock): Promise<LayoutNode> {
     m,
     'Chrome’s Address bar setting',
     labelled('Address bar'),
-    ADDRESS_BAR_MS,
+    ADDRESS_ROW_MS,
     clock,
     chromeSettingsList
   ).catch((error: unknown) => {
@@ -702,9 +993,9 @@ async function openChromeAddressBar(m: any, clock: Clock): Promise<LayoutNode> {
   const { found, tree } = await lookFor(
     m,
     look => {
-      const choices = (['top', 'bottom'] as const)
-        .map(layout => optionPlace(look, 'android', layout))
-        .filter(sized)
+      const choices = TOOLBAR_CHOICES.map(layout =>
+        optionPlace(look, 'android', layout)
+      ).filter(sized)
       const still =
         choices.length === 2 &&
         last.length === 2 &&
@@ -712,7 +1003,7 @@ async function openChromeAddressBar(m: any, clock: Clock): Promise<LayoutNode> {
       last = choices
       return still ? look : undefined
     },
-    ADDRESS_BAR_MS,
+    ADDRESS_CHOICES_MS,
     clock
   )
   if (found != null) return found
@@ -758,6 +1049,8 @@ interface SettingLook {
   /** What each option showed, for a failure to name. */
   options: string
   raw?: string
+  /** Why the raw tree could not be read. */
+  unread?: string
 }
 
 /**
@@ -771,7 +1064,7 @@ async function lookAtSetting(
   from: { tree?: LayoutNode; source?: MarkSource } = {}
 ): Promise<SettingLook> {
   const layouts: ToolbarLayout[] =
-    platform === 'ios' ? PICKER_ORDER : ['top', 'bottom']
+    platform === 'ios' ? PICKER_ORDER : TOOLBAR_CHOICES
   const read = (source: MarkSource, nodes: LayoutNode[]): SettingLook => ({
     source,
     chosen: chosenLayout(nodes, platform, layouts),
@@ -793,14 +1086,45 @@ async function lookAtSetting(
     if (platform === 'android' || from.source != null || look.chosen != null)
       return look
   }
-  const raw = (await hierarchyText(m)) ?? ''
-  return { ...read('raw tree', buttonsInRaw(raw)), raw }
+  // `hierarchyText` drops the driver's error, which a failure here names.
+  let unread = 'it came back empty'
+  const raw = await hierarchyText({
+    hierarchyRaw: async () => {
+      try {
+        return await m.hierarchyRaw()
+      } catch (error) {
+        unread = String(error)
+        throw error
+      }
+    }
+  })
+  return raw == null || raw === ''
+    ? { source: 'raw tree', options: '', unread }
+    : { ...read('raw tree', buttonsInRaw(raw)), raw }
 }
 
 /** Saves a file of the run's evidence, by name. */
 export type SaveEvidence = (name: string, data: string | Buffer) => void
 
-/** Saves what the phone shows, as `<name>.json` and `<name>.png`, and `raw` as `<name>.xml`. */
+/**
+ * A tree as JSON, without the words of the notifications Android's status bar
+ * has icons for: it labels each "<app> notification: <words>".
+ */
+const treeJson = (tree: LayoutNode): string =>
+  JSON.stringify(
+    tree,
+    (_key, value: unknown) =>
+      typeof value === 'string'
+        ? value.replace(/( notification: )[^]+$/, '$1…')
+        : value,
+    2
+  )
+
+/**
+ * Saves what the phone shows, as `<name>.json` and `<name>.png`, and `raw` as
+ * `<name>.xml`. Of a guarded screen it saves the labels that may be named and
+ * the count of the others alone, as `<name>.json`.
+ */
 async function saveScreen(
   m: any,
   name: string,
@@ -808,8 +1132,18 @@ async function saveScreen(
   raw?: string
 ): Promise<void> {
   try {
+    const tree = (await m.hierarchy()) as LayoutNode
+    const guarded = guardedScreen(tree)
+    if (guarded != null) {
+      const { labels, others } = labelsOf(listedOnScreen(tree), guarded)
+      evidence(
+        `${name}.json`,
+        JSON.stringify({ page: guarded.page, labels, others }, null, 2)
+      )
+      return
+    }
     if (raw != null) evidence(`${name}.xml`, raw)
-    evidence(`${name}.json`, JSON.stringify(await m.hierarchy(), null, 2))
+    evidence(`${name}.json`, treeJson(tree))
     evidence(`${name}.png`, Buffer.from(await m.screenshot()))
   } catch {
     // The failure to report is the one being recorded, not its evidence's.
@@ -825,8 +1159,11 @@ async function unreadSetting(
   evidence: SaveEvidence | undefined
 ): Promise<Error> {
   if (evidence != null) await saveScreen(m, name, evidence, look.raw)
+  const what = `could not read which toolbar layout the ${platform === 'ios' ? 'Safari Tabs' : 'Chrome Address bar'} setting has chosen`
   return new Error(
-    `could not read which toolbar layout the ${platform === 'ios' ? 'Safari Tabs' : 'Chrome Address bar'} setting has chosen from the phone’s ${look.source}: ${look.options}`
+    look.unread == null
+      ? `${what} from the phone’s ${look.source}: ${look.options}`
+      : `${what}: the phone’s raw tree could not be read: ${look.unread}`
   )
 }
 
@@ -854,12 +1191,19 @@ export async function setToolbarLayout(
   const { onFound, evidence, clock = REAL_CLOCK } = options
   if (platform === 'android' && layout === 'compact')
     throw new Error('Chrome on Android has no compact toolbar layout')
-  const tree =
+  let tree =
     platform === 'ios'
       ? await openSafariTabs(m, clock)
       : await openChromeAddressBar(m, clock)
   const unread = `toolbar-unread-${layout}`
-  const first = await lookAtSetting(m, platform, { tree })
+  const firstUntil = clock.now() + READ_BACK_MS
+  let first = await lookAtSetting(m, platform, { tree })
+  while (first.chosen == null && clock.now() < firstUntil) {
+    await clock.pause(LOOK_AGAIN_MS)
+    // Read again, since the option is tapped where this tree has it.
+    tree = (await m.hierarchy()) as LayoutNode
+    first = await lookAtSetting(m, platform, { tree })
+  }
   const found = first.chosen
   if (found == null)
     throw await unreadSetting(m, platform, first, unread, evidence)
@@ -887,12 +1231,18 @@ export async function setToolbarLayout(
 /**
  * Runs `body` once per toolbar layout of the phone's browser, set through
  * the phone's settings and named by the layout read back, then puts the
- * phone's own layout back, whether or not `body` passed. A phone that cannot
- * be put back fails the run.
+ * phone's own layout back, whether or not `body` passed. The phone is turned
+ * upright before the first layout and before its own: one that does not turn
+ * for the first fails the run with nothing tapped, and one that cannot be put
+ * back fails it too.
  *
  * Saves `toolbar-original.json` and `settings-before.png` before the first
  * tap, `toolbar-failed.json` and `.png` when a layout fails, before its own
- * is put back, and `settings-after.png` once that reads as chosen again.
+ * is put back, and `settings-after.png` once that reads as chosen again. The
+ * two pictures of the settings are left out when another app's window or the
+ * notification shade is over them. On a screen that can show a person's name
+ * (`guardedScreen`), `toolbar-failed.json` has the labels known to be safe
+ * and the count of the others alone, and there is no picture.
  */
 export async function eachToolbarLayout(
   m: any,
@@ -906,8 +1256,15 @@ export async function eachToolbarLayout(
 ): Promise<void> {
   const { platform, appId, evidence, clock } = phone
   const shoot = async (name: string): Promise<void> => {
+    if (
+      platform === 'android' &&
+      isCovered((await m.hierarchy()) as LayoutNode)
+    )
+      return
     evidence(name, Buffer.from(await m.screenshot()))
   }
+  // The settings are scrolled upright, and a shared phone can be left on its side.
+  await m.setOrientation({ orientation: 'PORTRAIT' })
   let original: ToolbarLayout | undefined
   // The layouts the phone may be in: more than one once a tap was not read back.
   let maybeIn: ToolbarLayout[] = []
@@ -939,8 +1296,23 @@ export async function eachToolbarLayout(
   }
   if (original != null) {
     const own: ToolbarLayout = original
+    // Why the last try could not turn the phone upright.
+    let unturned: unknown[] = []
     const restore = async (): Promise<void> => {
-      await setToolbarLayout(m, platform, own, { evidence, clock })
+      // `body` may have failed sideways.
+      try {
+        await m.setOrientation({ orientation: 'PORTRAIT' })
+        unturned = []
+      } catch (error) {
+        unturned = [error]
+      }
+      await setToolbarLayout(m, platform, own, {
+        evidence,
+        clock,
+        onFound: found => {
+          maybeIn = [...new Set([found, own])]
+        }
+      })
     }
     let restored = false
     try {
@@ -952,11 +1324,12 @@ export async function eachToolbarLayout(
         failures.length === 0 ? '' : `; before that: ${String(failures[0])}`
       failures.unshift(
         new Error(
-          `the phone was left in ${maybeIn.join(' or ')}, its own layout is ${own}: ${String(error)}${during}`,
+          `the phone ${maybeIn.length > 1 ? 'may have been' : 'was'} left in ${maybeIn.join(' or ')}, its own layout is ${own}: ${String(error)}${during}`,
           { cause: failures[0] ?? error }
         )
       )
     }
+    failures.push(...unturned)
     try {
       if (restored) await shoot('settings-after.png')
       await m.launchApp({ appId, stopApp: false })

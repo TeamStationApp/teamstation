@@ -174,8 +174,36 @@ const page = (
 const row = (text: string, y: number, height = 52): LayoutNode => ({
   type: 'Cell',
   bounds: at(16, y, 361, height),
-  children: [{ type: 'Button', text, bounds: at(16, y, 361, height) }]
+  children: [
+    {
+      type: 'Button',
+      id: `com.apple.settings.${text}`,
+      text,
+      bounds: at(16, y, 361, height)
+    }
+  ]
 })
+
+/** The account row of Settings’ first page, under every kind of node and id. */
+const accountRow = (y: number): LayoutNode => {
+  const bounds = at(16, y, 361, 40)
+  return {
+    type: 'Cell',
+    id: 'com.apple.settings.primaryAppleAccount',
+    text: 'Sam Sample, Apple Account',
+    bounds,
+    children: [
+      {
+        type: 'Button',
+        id: 'com.apple.settings.primaryAppleAccount',
+        text: 'Sam Sample, Apple Account',
+        bounds
+      },
+      { type: 'Button', text: 'Sam Sample', bounds },
+      { type: 'StaticText', id: 'Sam Sample', text: 'Sam Sample', bounds }
+    ]
+  }
+}
 
 /** The options as the phone lists them on screen, from the cell’s top. */
 const OPTIONS: Array<[string, Bounds, Bounds]> = [
@@ -248,6 +276,8 @@ class FakePhone {
   marks = true
   visits = 0
   optionTaps = 0
+  /** Whether Settings’ first page has the account holder’s row. */
+  account = false
 
   constructor(chosen: ToolbarLayout = 'compact') {
     this.chosen = chosen
@@ -269,6 +299,10 @@ class FakePhone {
     this.scroll = 0
   }
 
+  async setOrientation(turn: { orientation: string }): Promise<void> {
+    this.calls.push(`turn ${turn.orientation}`)
+  }
+
   async hierarchy(): Promise<LayoutNode> {
     this.time += 2000
     const { row: name, y } = PAGES[this.page]
@@ -278,6 +312,9 @@ class FakePhone {
         this.page,
         // A row far below is not listed at all.
         [
+          ...(this.account && this.page === 'Settings'
+            ? [accountRow(114 - this.scroll)]
+            : []),
           row('General', 150 - this.scroll),
           ...(top < 1000 ? [row(name, top)] : [])
         ],
@@ -478,6 +515,23 @@ describe('bringOnScreen', () => {
     expect(found).deep.equals({ y: 400, swipes: [] })
   })
 
+  it('finds a row of a page whose rows come after several looks', async () => {
+    const loading = page('Settings', [], true)
+    const found = await find('Apps', ...Array(5).fill(loading), settings(400))
+    expect(found).deep.equals({ y: 400, swipes: [] })
+  })
+
+  it('fails at its budget, without a swipe, when no row ever comes', async () => {
+    const { m, clock, swipes } = scripted(page('Apps', [], true))
+    const error = await failureOf(
+      bringOnScreen(m, 'the Safari row', () => [], 10_000, clock)
+    )
+    expect(error.message).equals(
+      'the Safari row was not on screen and at rest within 10 s and 0 swipes, showing no label'
+    )
+    expect(swipes).deep.equals([])
+  })
+
   it('fails at the end of the list, naming what it shows', async () => {
     const { m, clock, swipes } = scripted(
       page('Settings', [row('General', 300), row('Hidden', 900)], true)
@@ -503,6 +557,43 @@ describe('bringOnScreen', () => {
     expect(error.message).equals(
       'the Apps row was not on screen and at rest within 10 s and 5 swipes, showing Row 4'
     )
+  })
+
+  it('names no account holder and no network on Settings’ first page', async () => {
+    const barless = (tree: LayoutNode): LayoutNode => ({
+      ...tree,
+      children: tree.children?.filter(({ type }) => type !== 'NavigationBar')
+    })
+    const first = page(
+      'Settings',
+      [accountRow(130), row('Wi-Fi, Sample Network', 300)],
+      true
+    )
+    const sidebar: LayoutNode = {
+      type: 'CollectionView',
+      id: 'com.apple.settings.sidebar.collectionView',
+      bounds: SCREEN
+    }
+    const leaving = page('Apps', [accountRow(130), row('Wi-Fi', 300)], true)
+    leaving.children?.push(sidebar)
+    const unnamed = barless(page('', [accountRow(130)], true))
+    const unsized = { ...first, bounds: undefined }
+    for (const [tree, shown] of [
+      [first, 'Wi-Fi'],
+      [barless(first), 'Wi-Fi'],
+      [leaving, 'Wi-Fi'],
+      [unnamed, 'no known label'],
+      [unsized, 'Wi-Fi']
+    ] as const) {
+      const { m, clock } = scripted(tree)
+      const error = await failureOf(
+        // Too short for the list to be known to have ended.
+        bringOnScreen(m, 'the Apps row', () => [], 3000, clock)
+      )
+      expect(error.message)
+        .contains('was not on screen and at rest')
+        .match(new RegExp(`showing ${shown}, and 2 more not named$`))
+    }
   })
 })
 
@@ -657,6 +748,51 @@ describe('setToolbarLayout', () => {
     expect(phone.optionTaps).equals(0)
   })
 
+  it('looks again when the raw tree cannot be read once', async () => {
+    const phone = new FakePhone('compact')
+    const read = phone.hierarchyRaw.bind(phone)
+    let reads = 0
+    phone.hierarchyRaw = async () => {
+      if (reads++ > 0) return await read()
+      // The option is tapped where the picker is by the look that is read.
+      phone.scroll += 100
+      throw new Error('socket hang up')
+    }
+    const set = await setToolbarLayout(phone, 'ios', 'top', phone)
+    expect(set).deep.equals({ found: 'compact', now: 'top' })
+    expect(phone.taps).deep.equals(['Apps', 'Safari', 'Top'])
+  })
+
+  it('says why when the raw tree can never be read', async () => {
+    for (const [read, why] of [
+      [
+        async () => {
+          throw new Error('socket hang up')
+        },
+        'Error: socket hang up'
+      ],
+      [async () => Buffer.from(''), 'it came back empty']
+    ] as const) {
+      const phone = new FakePhone('compact')
+      phone.hierarchyRaw = read
+      const saved: string[] = []
+      const error = await failureOf(
+        setToolbarLayout(phone, 'ios', 'top', {
+          clock: phone.clock,
+          evidence: name => saved.push(name)
+        })
+      )
+      expect(error.message).equals(
+        `could not read which toolbar layout the Safari Tabs setting has chosen: the phone’s raw tree could not be read: ${why}`
+      )
+      expect(saved).deep.equals([
+        'toolbar-unread-top.json',
+        'toolbar-unread-top.png'
+      ])
+      expect(phone.taps).deep.equals(['Apps', 'Safari'])
+    }
+  })
+
   it('reports the setting, not its evidence, when that cannot be saved', async () => {
     const phone = new FakePhone()
     phone.marks = false
@@ -696,7 +832,7 @@ const OTHER_WINDOWS: LayoutNode[] = [
     children: [
       {
         type: 'ViewGroup',
-        id: 'com.example.launcher:id/trigger_container',
+        id: 'com.sec.android.app.launcher:id/trigger_container',
         text: 'Edge panels',
         bounds: at(1033, 433, 47, 352)
       }
@@ -716,8 +852,36 @@ const OTHER_WINDOWS: LayoutNode[] = [
   }
 ]
 
+const MENU_BUTTON = 'Customize and control Google Chrome'
+
+/** A control of Chrome's toolbar. */
+const control = (
+  id: string,
+  text: string,
+  x: number,
+  width: number
+): LayoutNode => ({
+  type: 'ImageButton',
+  id: chromeId(id),
+  text,
+  bounds: at(x, 98, width, 168)
+})
+
+/** The toolbar of a tab as the phone lists it, but for its menu button. */
+const TOOLBAR = [
+  control('home_button', 'Open the home page', 0, 144),
+  control('location_bar_status_icon', 'Connection is secure', 156, 72),
+  control('url_bar', 'app.example.com', 240, 396),
+  control('optional_toolbar_button', 'Ask Gemini', 636, 156),
+  control('tab_switcher_button', 'See 3 tabs', 792, 144)
+]
+
 /** A Chrome tab as the phone lists it, its web page saying `words`. */
-const tabWindow = (...words: string[]): LayoutNode => ({
+const tabWindow = (
+  words: string[],
+  toolbar = TOOLBAR,
+  pageId?: string
+): LayoutNode => ({
   type: 'FrameLayout',
   id: chromeId('action_bar_root'),
   bounds: ANDROID,
@@ -728,6 +892,7 @@ const tabWindow = (...words: string[]): LayoutNode => ({
       bounds: at(0, 98, 1080, 2098),
       children: words.map((text, i) => ({
         type: 'TextView',
+        id: pageId,
         text,
         bounds: at(0, 400 + 100 * i, 1080, 80)
       }))
@@ -737,23 +902,77 @@ const tabWindow = (...words: string[]): LayoutNode => ({
       id: chromeId('control_container'),
       bounds: at(0, 98, 1080, 171),
       children: [
+        ...toolbar,
         {
           type: 'FrameLayout',
           id: chromeId('menu_button_wrapper'),
           bounds: at(936, 98, 144, 168),
-          children: [
-            {
-              type: 'ImageButton',
-              id: chromeId('menu_button'),
-              text: 'Customize and control Google Chrome',
-              bounds: at(936, 98, 144, 168)
-            }
-          ]
+          children: [control('menu_button', MENU_BUTTON, 936, 144)]
         }
       ]
     }
   ]
 })
+
+/** `tab` with `words` of Chrome's over its page, its toolbar folded away or not. */
+const coveredWindow = (
+  tab: LayoutNode,
+  folded: boolean,
+  words: string[]
+): LayoutNode => ({
+  ...tab,
+  children: [
+    ...(tab.children ?? []).slice(0, folded ? 1 : 2),
+    ...words.map(text => ({
+      type: 'TextView',
+      text,
+      bounds: at(0, 1800, 1080, 150)
+    }))
+  ]
+})
+
+/**
+ * Chrome's settings page as a phone lists it, its title bar inside the outer
+ * scroll view, or, as `plain`, with no scrolling list and no ids.
+ */
+const titledSettings = (rows: LayoutNode[], plain: boolean): LayoutNode => {
+  const typed = (type: string): string => (plain ? 'FrameLayout' : type)
+  return {
+    type: 'FrameLayout',
+    bounds: ANDROID,
+    children: [
+      {
+        type: typed('ScrollView'),
+        bounds: at(0, 98, 1080, 2098),
+        children: [
+          {
+            type: 'ViewGroup',
+            id: plain ? undefined : chromeId('action_bar'),
+            bounds: at(0, 98, 1080, 168),
+            children: [
+              {
+                type: 'ImageButton',
+                text: 'Navigate up',
+                bounds: at(0, 98, 168, 168)
+              },
+              {
+                type: 'TextView',
+                text: 'Settings',
+                bounds: at(180, 134, 360, 96)
+              },
+              {
+                type: 'Button',
+                text: 'Help & feedback',
+                bounds: at(936, 110, 144, 144)
+              }
+            ]
+          },
+          { type: typed('RecyclerView'), bounds: SETTINGS_AT, children: rows }
+        ]
+      }
+    ]
+  }
+}
 
 /** The rows of a list `scroll` far down, clipped to it as Android lists them. */
 const rowsIn = (
@@ -804,6 +1023,10 @@ type ChromeScreen =
 /** Chrome on an Android phone, driven by what it lists. */
 class FakeChrome {
   time = 0
+  /** How long a look at the screen takes. */
+  lookMs = 500
+  /** When each label was last tapped. */
+  tappedAt: Record<string, number> = {}
   screen: ChromeScreen = 'tab'
   scroll = 0
   chosen: 'Top' | 'Bottom' = 'Top'
@@ -826,6 +1049,22 @@ class FakeChrome {
 
   menuWords = MENU_WORDS
   settingsWords = SETTINGS_WORDS
+  /** How the settings page lists its title bar, if it does. */
+  titled?: 'scrolling' | 'plain'
+  /** Looks at the settings page before its rows are listed. */
+  looksToLoad = 0
+  /** What the first-run screen shows beside its button. */
+  firstRunWords: string[] = []
+  /** Whether the tab is scrolled down, its toolbar folded away. */
+  folded = false
+  /** What Chrome shows over the tab's page. */
+  overPage: string[] = []
+  /** Windows that are not Chrome's, beside those every screen has. */
+  over: LayoutNode[] = []
+  others = OTHER_WINDOWS
+  toolbar = TOOLBAR
+  /** The id of the page's nodes: a web page's have none of Chrome's. */
+  pageId?: string
   choices = ['Top', 'Bottom']
 
   clock: Clock = {
@@ -844,6 +1083,7 @@ class FakeChrome {
     this.calls.push(`launch ${app.stopApp ? 'afresh' : 'again'}`)
     if (!app.stopApp) return
     this.marks = true
+    this.folded = false
     this.go(this.startsOn.shift() ?? 'tab')
   }
 
@@ -868,7 +1108,11 @@ class FakeChrome {
                   { type: 'TextView', text: 'Tab groups', bounds: SCREEN }
                 ]
               }
-            : tabWindow('History', 'Bookmarks')
+            : coveredWindow(
+                tabWindow(['History', 'Bookmarks'], this.toolbar, this.pageId),
+                this.folded,
+                this.overPage
+              )
         ]
       case 'menu':
         return [
@@ -877,16 +1121,19 @@ class FakeChrome {
             this.menuIds.list,
             rowsIn(MENU_AT, this.menuWords, this.scroll, this.menuIds.item)
           ),
-          tabWindow()
+          tabWindow([], this.toolbar)
         ]
-      case 'settings':
+      case 'settings': {
+        const rows =
+          this.looksToLoad > 0
+            ? []
+            : rowsIn(SETTINGS_AT, this.settingsWords, this.scroll)
         return [
-          list(
-            SETTINGS_AT,
-            chromeId('recycler_view'),
-            rowsIn(SETTINGS_AT, this.settingsWords, this.scroll)
-          )
+          this.titled == null
+            ? list(SETTINGS_AT, chromeId('recycler_view'), rows)
+            : titledSettings(rows, this.titled === 'plain')
         ]
+      }
       case 'address':
         return [
           list(
@@ -903,10 +1150,10 @@ class FakeChrome {
           {
             type: 'FrameLayout',
             bounds: ANDROID,
-            children: chromeFirstRun.children?.map(node => ({
-              ...node,
-              bounds: at(0, 1800, 1080, 150)
-            }))
+            children: [
+              ...(chromeFirstRun.children ?? []),
+              ...this.firstRunWords.map(text => ({ type: 'Button', text }))
+            ].map(node => ({ ...node, bounds: at(0, 1800, 1080, 150) }))
           }
         ]
       case 'gone':
@@ -921,13 +1168,20 @@ class FakeChrome {
   }
 
   async hierarchy(): Promise<LayoutNode> {
-    this.time += 500
-    return { type: 'Root', children: [...OTHER_WINDOWS, ...this.windows()] }
+    this.time += this.lookMs
+    const windows = this.windows()
+    if (this.screen === 'settings') this.looksToLoad--
+    return {
+      type: 'Root',
+      children: [...this.others, ...this.over, ...windows]
+    }
   }
 
   async screenshot(): Promise<Uint8Array> {
     return Buffer.from(`shows ${this.chosen}`)
   }
+
+  async setOrientation(): Promise<void> {}
 
   async back(): Promise<void> {
     this.calls.push('back')
@@ -982,6 +1236,7 @@ class FakeChrome {
     // The system bars lie over Chrome's windows.
     const word = [...OTHER_WINDOWS, ...this.windows()].flatMap(hit)[0]?.text
     this.calls.push(`tap ${word}`)
+    this.tappedAt[String(word)] = this.time
     if (word?.startsWith('Customize') === true) {
       if (this.deafMenuTaps-- <= 0)
         this.go(this.screen === 'menu' ? 'tab' : 'menu')
@@ -1001,7 +1256,7 @@ class FakeChrome {
 }
 
 describe('setToolbarLayout on Chrome', () => {
-  const MENU_TAP = 'tap Customize and control Google Chrome'
+  const MENU_TAP = `tap ${MENU_BUTTON}`
   const toBottom = async (
     phone: FakeChrome
   ): Promise<{ found: ToolbarLayout; now: ToolbarLayout }> =>
@@ -1057,7 +1312,7 @@ describe('setToolbarLayout on Chrome', () => {
     expect(error).not.instanceOf(BlockedError)
     expect(error.message)
       .contains('Chrome’s menu did not open')
-      .contains('Customize and control Google Chrome')
+      .contains(MENU_BUTTON)
       .not.contain('6:22')
     expect(phone.count(MENU_TAP)).equals(2)
   })
@@ -1087,7 +1342,7 @@ describe('setToolbarLayout on Chrome', () => {
     stuck.answers = false
     const error = await failureOf(toBottom(stuck))
     expect(error.message).equals(
-      'Chrome’s first-run questions were not answered, showing Edge panels, Accept & continue'
+      'Chrome’s first-run questions were not answered, showing Accept & continue, and 1 more not named'
     )
     expect(stuck.count('back')).equals(0)
   })
@@ -1102,7 +1357,7 @@ describe('setToolbarLayout on Chrome', () => {
     lost.covers = 9
     const error = await failureOf(toBottom(lost))
     expect(error.message).equals(
-      'Chrome shows no menu button after going back 3 times, showing Edge panels, Tab groups'
+      'Chrome shows no menu button after going back 3 times, showing no known label, and 2 more not named'
     )
     expect(lost.count('back')).equals(3)
   })
@@ -1135,6 +1390,291 @@ describe('setToolbarLayout on Chrome', () => {
     expect(saved.at(-1)).equals('settings-after.png')
   })
 
+  describe('on a phone signed in to an account', () => {
+    const ACCOUNT = ['Sam Sample', 'sam@example.com']
+    const CONTROLS = [...TOOLBAR.map(({ text }) => text ?? ''), MENU_BUTTON]
+    /** The error and the evidence of a run whose layout or `body` fails. */
+    const failedRun = async (
+      phone: FakeChrome,
+      body: () => void = () => undefined
+    ): Promise<{ error: Error; saved: Map<string, string> }> => {
+      const saved = new Map<string, string>()
+      const error = await failureOf(
+        eachToolbarLayout(
+          phone,
+          {
+            platform: 'android',
+            appId: 'com.android.chrome',
+            clock: phone.clock,
+            evidence: (name, data) => saved.set(name, data.toString())
+          },
+          async () => {
+            body()
+            throw new Error('no toolbar')
+          }
+        )
+      )
+      return { error, saved }
+    }
+    const expectUnnamed = (
+      { error, saved }: { error: Error; saved: Map<string, string> },
+      labels: string[],
+      others: number
+    ): void => {
+      for (const secret of ACCOUNT)
+        expect(error.message + JSON.stringify([...saved])).not.contain(secret)
+      expect([...saved.keys()]).not.contain('toolbar-failed.png')
+      expect(JSON.parse(saved.get('toolbar-failed.json') ?? '')).deep.equals({
+        page: 'not a plain Chrome tab',
+        labels,
+        others
+      })
+    }
+
+    it('names and saves only known labels of a settings page', async () => {
+      const phone = new FakeChrome()
+      phone.settingsWords = [...ACCOUNT, 'Tabs', 'Theme']
+      const failed = await failedRun(phone)
+      expect(failed.error).instanceOf(BlockedError)
+      expect(failed.error.message).match(
+        /showing Tabs, Theme, and 2 more not named$/
+      )
+      // The edge panel is the third.
+      expectUnnamed(failed, ['Tabs', 'Theme'], 3)
+    })
+
+    it('names and saves only known labels of a first-run sheet', async () => {
+      const phone = new FakeChrome()
+      phone.startsOn = ['first run']
+      phone.answers = false
+      phone.firstRunWords = ['Continue as Sam Sample', 'sam@example.com']
+      const failed = await failedRun(phone)
+      expect(failed.error.message).match(
+        /were not answered, showing Accept & continue, and 3 more not named$/
+      )
+      expectUnnamed(failed, ['Accept & continue'], 3)
+    })
+
+    it('saves only known labels when the body fails on either', async () => {
+      const phone = new FakeChrome()
+      const onSettings = await failedRun(phone, () => {
+        phone.settingsWords = [...ACCOUNT, ...SETTINGS_WORDS]
+        phone.go('settings')
+      })
+      expect(onSettings.error.message).equals('no toolbar')
+      expect(phone.chosen).equals('Top')
+      expectUnnamed(onSettings, SETTINGS_WORDS.slice(0, 12), 3)
+
+      const other = new FakeChrome()
+      other.firstRunWords = ['Continue as Sam Sample', 'sam@example.com']
+      const onFirstRun = await failedRun(other, () => {
+        other.go('first run')
+      })
+      expect(onFirstRun.error.message).equals('no toolbar')
+      expectUnnamed(onFirstRun, ['Accept & continue'], 3)
+    })
+
+    it('saves a tab whole, its toolbar shown or folded', async () => {
+      for (const folded of [false, true]) {
+        const phone = new FakeChrome()
+        const { saved } = await failedRun(phone, () => {
+          phone.go('tab')
+          phone.folded = folded
+        })
+        expect(saved.get('toolbar-failed.json')).contains('"History"')
+        expect([...saved.keys()]).contains('toolbar-failed.png')
+      }
+    })
+
+    /** A window of another app's, saying `words`. */
+    const foreignWindow = (
+      app: string,
+      bounds: Bounds,
+      words: string[]
+    ): LayoutNode => ({
+      type: 'FrameLayout',
+      bounds,
+      children: words.map(text => ({
+        type: 'TextView',
+        id: `${app}:id/title`,
+        text,
+        bounds
+      }))
+    })
+    const SYSTEM = 'com.android.systemui'
+    const LAUNCHER = 'com.sec.android.app.launcher'
+    // Each has a label that would be named were it Chrome's own.
+    const COVERS: Record<string, LayoutNode> = {
+      shade: foreignWindow(SYSTEM, ANDROID, [...ACCOUNT, 'Settings']),
+      'a notification just in': foreignWindow(SYSTEM, at(0, 0, 1080, 420), [
+        ...ACCOUNT,
+        'Settings'
+      ]),
+      'a sheet': foreignWindow(
+        'com.google.android.gms',
+        at(0, 1500, 1080, 696),
+        [...ACCOUNT, 'Not now']
+      ),
+      'a small window': foreignWindow(
+        'com.example.messages',
+        at(1033, 433, 47, 352),
+        [...ACCOUNT, 'Got it']
+      ),
+      'an open edge panel': foreignWindow(LAUNCHER, at(700, 200, 380, 1900), [
+        ...ACCOUNT,
+        'Downloads'
+      ])
+    }
+
+    for (const [what, cover] of Object.entries(COVERS))
+      it(`names and saves no label of ${what} over a plain tab`, async () => {
+        const shut = new FakeChrome()
+        shut.over = [cover]
+        shut.deafMenuTaps = 9
+        const unopened = await failedRun(shut)
+        // The cover's three, the page's two and the edge panel.
+        expect(unopened.error.message)
+          .contains('Chrome’s menu did not open')
+          .contains('and 6 more not named')
+        expectUnnamed(unopened, CONTROLS, 6)
+
+        const phone = new FakeChrome()
+        const onTab = await failedRun(phone, () => {
+          phone.go('tab')
+          phone.over = [cover]
+        })
+        expect(onTab.error.message).equals('no toolbar')
+        expectUnnamed(onTab, CONTROLS, 6)
+        // Still there once the layout is put back, so no picture of that.
+        expect([...onTab.saved.keys()]).deep.equals([
+          'toolbar-original.json',
+          'settings-before.png',
+          'toolbar-failed.json'
+        ])
+      })
+
+    it('takes no picture of the settings with the shade over them', async () => {
+      const phone = new FakeChrome()
+      phone.over = [COVERS.shade]
+      const { saved } = await failedRun(phone)
+      expect([...saved.keys()]).deep.equals([
+        'toolbar-original.json',
+        'toolbar-failed.json'
+      ])
+    })
+
+    it('saves a tab whole on a phone held sideways, its bars at the sides', async () => {
+      const phone = new FakeChrome()
+      phone.setOrientation = async () => {
+        phone.others = OTHER_WINDOWS
+      }
+      const { saved } = await failedRun(phone, () => {
+        phone.go('tab')
+        phone.others = [
+          foreignWindow(SYSTEM, at(0, 0, 2340, 98), ['6:22']),
+          foreignWindow(SYSTEM, at(2196, 0, 144, 1080), ['Home'])
+        ]
+      })
+      expect(saved.get('toolbar-failed.json')).contains('"History"')
+      expect([...saved.keys()]).contains('toolbar-failed.png')
+    })
+
+    it('leaves out the words of a notification in the status bar', async () => {
+      const phone = new FakeChrome()
+      phone.others = [
+        ...OTHER_WINDOWS,
+        foreignWindow(SYSTEM, at(0, 0, 1080, 98), [
+          `Messages notification: ${ACCOUNT.join('\n')}`
+        ])
+      ]
+      const { saved } = await failedRun(phone, () => {
+        phone.go('tab')
+      })
+      expect(saved.get('toolbar-failed.json'))
+        .contains('"Messages notification: …"')
+        .contains('"History"')
+      for (const secret of ACCOUNT)
+        expect(JSON.stringify([...saved])).not.contain(secret)
+    })
+
+    it('saves the open menu whole over a web page', async () => {
+      const phone = new FakeChrome()
+      const { saved } = await failedRun(phone, () => {
+        phone.go('menu')
+      })
+      expect(saved.get('toolbar-failed.json')).contains('"New Incognito tab"')
+      expect([...saved.keys()]).contains('toolbar-failed.png')
+    })
+
+    /** The toolbar with an account button of the given id. */
+    const accountToolbar = (id: string): LayoutNode[] => [
+      ...TOOLBAR.filter(node => node.text !== 'Ask Gemini'),
+      control(id, `Signed in as ${ACCOUNT.join(' ')}`, 636, 156)
+    ]
+
+    it('saves only known labels of a sheet over a tab', async () => {
+      for (const folded of [false, true]) {
+        const phone = new FakeChrome()
+        const failed = await failedRun(phone, () => {
+          phone.go('tab')
+          phone.folded = folded
+          phone.overPage = [...ACCOUNT, 'Not now']
+        })
+        // The page's two and the edge panel are among them.
+        expectUnnamed(failed, [...(folded ? [] : CONTROLS), 'Not now'], 5)
+      }
+    })
+
+    it('leaves out an account button in the toolbar', async () => {
+      const known = CONTROLS.filter(label => label !== 'Ask Gemini')
+      // The toolbar's changing button is known by its label, not its id.
+      for (const id of ['optional_toolbar_button', 'account_button']) {
+        const shut = new FakeChrome()
+        shut.toolbar = accountToolbar(id)
+        shut.deafMenuTaps = 9
+        const unopened = await failedRun(shut)
+        expect(unopened.error.message)
+          .contains('Chrome’s menu did not open')
+          .contains(MENU_BUTTON)
+          .contains('and 4 more not named')
+        expectUnnamed(unopened, known, 4)
+
+        const phone = new FakeChrome()
+        const onTab = await failedRun(phone, () => {
+          phone.toolbar = accountToolbar(id)
+          phone.go('tab')
+        })
+        expect(onTab.error.message).equals('no toolbar')
+        expectUnnamed(onTab, known, 4)
+      }
+    })
+
+    it('leaves out an account button behind the open menu', async () => {
+      const phone = new FakeChrome()
+      phone.toolbar = accountToolbar('optional_toolbar_button')
+      phone.menuWords = ['New tab', 'History', 'Downloads']
+      const failed = await failedRun(phone)
+      expect(failed.error.message).contains(
+        'its Settings item is not in the list'
+      )
+      expect(failed.error.message).contains('showing Downloads, and 2 more')
+      expectUnnamed(
+        failed,
+        ['Downloads', ...CONTROLS.filter(label => label !== 'Ask Gemini')],
+        4
+      )
+    })
+
+    it('saves only known labels of Chrome’s own new tab page', async () => {
+      const phone = new FakeChrome()
+      const failed = await failedRun(phone, () => {
+        phone.go('tab')
+        phone.pageId = chromeId('ntp_content')
+      })
+      expectUnnamed(failed, CONTROLS, 3)
+    })
+  })
+
   it('has no compact layout', async () => {
     const phone = new FakeChrome()
     const error = await failureOf(setToolbarLayout(phone, 'android', 'compact'))
@@ -1152,7 +1692,59 @@ describe('setToolbarLayout on Chrome', () => {
     bare.choices = ['Nothing here']
     const unchosen = await failureOf(toBottom(bare))
     expect(unchosen).instanceOf(BlockedError)
-    expect(unchosen.message).contains('showing Edge panels, Nothing here')
+    expect(unchosen.message).contains(
+      'showing no known label, and 2 more not named'
+    )
+  })
+
+  it('has longer than 15 s to scroll a long settings list', async () => {
+    const long = Array.from({ length: 60 }, (_, i) => `Row ${i}`)
+    const phone = new FakeChrome()
+    phone.lookMs = 2000
+    // The two rows after it keep it clear of the navigation bar.
+    phone.settingsWords = [...long, 'Address bar', 'About', 'Last']
+    await toBottom(phone)
+    expect(phone.chosen).equals('Bottom')
+    expect(phone.tappedAt['Address bar'] - phone.tappedAt.Settings).greaterThan(
+      15_000
+    )
+
+    const without = new FakeChrome()
+    without.lookMs = 2000
+    without.settingsWords = long
+    const error = await failureOf(toBottom(without))
+    expect(error).instanceOf(BlockedError)
+    expect(error.message).contains('has no Address bar setting')
+    expect(without.time - without.tappedAt.Settings).greaterThan(15_000)
+  })
+
+  it('waits for the rows of a settings page still loading', async () => {
+    for (const titled of [undefined, 'scrolling', 'plain'] as const) {
+      const phone = new FakeChrome()
+      phone.titled = titled
+      phone.looksToLoad = 6
+      await toBottom(phone)
+      expect(phone.chosen).equals('Bottom')
+
+      const stuck = new FakeChrome()
+      stuck.titled = titled
+      stuck.looksToLoad = Infinity
+      const error = await failureOf(toBottom(stuck))
+      expect(error).not.instanceOf(BlockedError)
+      expect(error.message).contains(
+        'Chrome’s Address bar setting was not on screen and at rest within 110 s and 0 swipes'
+      )
+      expect(stuck.count('swipe settings')).equals(0)
+    }
+  })
+
+  it('is blocked on a titled page whose rows end without the setting', async () => {
+    for (const titled of ['scrolling', 'plain'] as const) {
+      const phone = new FakeChrome()
+      phone.titled = titled
+      phone.settingsWords = ['Tabs', 'Theme']
+      expect(await failureOf(toBottom(phone))).instanceOf(BlockedError)
+    }
   })
 
   it('fails, not blocked, when the Address bar page does not open', async () => {
@@ -1239,6 +1831,100 @@ describe('eachToolbarLayout', () => {
     expect(saved.at(-1)?.[1]).equals('shows compact')
   })
 
+  it('turns a phone left on its side upright before it opens Settings', async () => {
+    const phone = new FakePhone('compact')
+    let sideways = true
+    const turn = phone.setOrientation.bind(phone)
+    phone.setOrientation = async to => {
+      sideways = to.orientation !== 'PORTRAIT'
+      await turn(to)
+    }
+    const launch = phone.launchApp.bind(phone)
+    phone.launchApp = async app => {
+      expect(sideways).equals(false)
+      await launch(app)
+    }
+    const { error, ran } = await run(phone)
+    expect(error).equals(undefined)
+    expect(ran).deep.equals(['compact', 'bottom', 'top'])
+    expect(phone.calls.slice(0, 2)).deep.equals([
+      'turn PORTRAIT',
+      'launch com.apple.Preferences'
+    ])
+  })
+
+  it('fails with nothing tapped when the phone does not turn at the start', async () => {
+    const phone = new FakePhone('compact')
+    phone.setOrientation = async () => {
+      throw new Error('no turn')
+    }
+    const { error, ran, saved } = await run(phone)
+    expect(error?.message).equals('no turn')
+    expect(phone.calls).deep.equals([])
+    expect(ran).deep.equals([])
+    expect(saved).deep.equals([])
+  })
+
+  it('turns the phone upright before it puts the layout back', async () => {
+    const phone = new FakePhone('compact')
+    let failedAt = 0
+    const { error } = await run(phone, async layout => {
+      if (layout !== 'bottom') return
+      await phone.setOrientation({ orientation: 'LANDSCAPE_LEFT' })
+      failedAt = phone.calls.length
+      throw new Error('no cover')
+    })
+    expect(error?.message).equals('no cover')
+    expect(phone.chosen).equals('compact')
+    const after = phone.calls
+      .slice(failedAt)
+      .filter(call => /^(turn|launch)/.test(call))
+    expect(after).deep.equals([
+      'turn PORTRAIT',
+      'launch com.apple.Preferences',
+      'launch browser'
+    ])
+  })
+
+  it('puts it back though the phone does not turn, and then fails', async () => {
+    const stuck = (): FakePhone => {
+      const phone = new FakePhone('compact')
+      let turns = 0
+      phone.setOrientation = async () => {
+        // It turned for the first layout.
+        if (++turns > 1) throw new Error('no turn')
+      }
+      return phone
+    }
+    const phone = stuck()
+    const { error, saved } = await run(phone)
+    expect(error?.message).equals('no turn')
+    expect(phone.chosen).equals('compact')
+    expect(saved.at(-1)?.[0]).equals('settings-after.png')
+
+    const other = stuck()
+    const failed = await run(other, async () => {
+      throw new Error('no cover')
+    })
+    expect(failed.error?.message).equals('no cover')
+    expect(other.chosen).equals('compact')
+  })
+
+  it('saves no account holder’s name when it fails on Settings’ first page', async () => {
+    const failing = new FakePhone('compact')
+    failing.account = true
+    const { error, saved } = await run(failing, async () => {
+      await failing.launchApp({ appId: 'com.apple.Preferences' })
+      throw new Error('no toolbar')
+    })
+    expect(error?.message).equals('no toolbar')
+    expect(JSON.stringify(saved)).not.contain('Sam Sample')
+    expect(saved.map(([name]) => name)).not.contain('toolbar-failed.png')
+    expect(saved.find(([name]) => name === 'toolbar-failed.json')?.[1]).equals(
+      '{\n  "page": "Settings",\n  "labels": [\n    "General"\n  ],\n  "others": 2\n}'
+    )
+  })
+
   it('puts it back when the first tap is not read back', async () => {
     const phone = new FakePhone('top')
     phone.marksLostAfterTap = true
@@ -1301,7 +1987,19 @@ describe('eachToolbarLayout', () => {
     phone.marksLostAfterTap = true
     const { error } = await run(phone)
     expect(error?.message).contains(
-      'left in top or compact, its own layout is top'
+      'the phone may have been left in top or compact, its own layout is top'
+    )
+  })
+
+  it('names its own layout too once a tap to put it back was not read', async () => {
+    const phone = new FakePhone('compact')
+    phone.brokenVisits.add(5)
+    const { error } = await run(phone, async layout => {
+      phone.marksLostAfterTap = layout === 'top'
+    })
+    expect(phone.visits).equals(5)
+    expect(error?.message).equals(
+      'the phone may have been left in top or compact, its own layout is compact: Error: Settings is gone'
     )
   })
 
