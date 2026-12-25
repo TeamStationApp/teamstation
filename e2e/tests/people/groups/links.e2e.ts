@@ -152,7 +152,7 @@ async function participationInvite(ctx: HarnessContext): Promise<void> {
     )
     await team.press(accept)
     await team.gone(`[aria-label="${accept}"]`)
-    expect(new URL(team.url()).pathname).equals('/notifications')
+    expect(new URL(await team.url()).pathname).equals('/notifications')
     await team.press('History')
     await team.text('Accepted')
     const hostApi = await apiAs(ctx, accounts.hostAdmin)
@@ -199,7 +199,7 @@ async function participationInvite(ctx: HarnessContext): Promise<void> {
       team.m
     )
     // The sheet's Leave reads its whole name; the row's own is labelled.
-    const point = await team.web.page.evaluate((wanted: string) => {
+    const point = await team.web.web.evaluate((wanted: string) => {
       const confirm = [
         ...document.querySelectorAll<HTMLElement>('[role="button"]')
       ].find(
@@ -253,7 +253,7 @@ async function externalCustody(ctx: HarnessContext): Promise<void> {
     await host.press('Use initials')
     await host.press('Create Team')
     await host.text(name)
-    await host.go(new URL(host.url()).pathname + '/settings')
+    await host.go(new URL(await host.url()).pathname + '/settings')
     await host.press('Invite team administrator')
     await host.fill('Administrator email', accounts.standaloneAdmin.email)
     await host.press('Send administrator invitation')
@@ -312,13 +312,13 @@ async function resendExpiry(ctx: HarnessContext): Promise<void> {
     await host.press(`Choose ${ids.standaloneTeamName}`)
     await host.press('Send invitation')
     await host.text('Pending')
-    const old = host.pathId()
+    const old = await host.pathId()
     await host.press('Withdraw invitation')
     await host.text('Cancelled')
     await host.press('Submit again')
     await host.text('Pending')
     await host.waitPath(path => !path.endsWith(old), 'the new request')
-    const fresh = host.pathId()
+    const fresh = await host.pathId()
     expect(fresh).not.equals(old)
     await ctx.checkpoint(
       'resent',
