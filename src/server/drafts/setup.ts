@@ -134,6 +134,26 @@ async function adminSetup(
   return draft
 }
 
+/**
+ * Whether the draft holds players of the assessment. One of another season
+ * then stays open to it: drafts of two divisions could share an assessment
+ * before each belonged to a season, and it went to one of them.
+ */
+async function importedFrom(
+  trx: Transaction<Database>,
+  draftId: string,
+  assessmentId: string
+): Promise<boolean> {
+  const link = await trx
+    .selectFrom('draft_player_sources')
+    .select('user_id')
+    .where('draft_id', '=', draftId)
+    .where('assessment_id', '=', assessmentId)
+    .limit(1)
+    .executeTakeFirst()
+  return link != null
+}
+
 async function preview(
   trx: Transaction<Database>,
   actor: Actor,
@@ -147,7 +167,10 @@ async function preview(
   const results = []
   for (const id of [...assessmentIds].sort()) {
     const record = await lockedAssessment(trx, draft.league_id, id, false)
-    if (record.season_id !== draft.season_id)
+    if (
+      record.season_id !== draft.season_id &&
+      !(await importedFrom(trx, draft.id, id))
+    )
       throw badRequest('Choose assessments of this draft’s season')
     if (record.state === 'setup')
       throw conflict('Choose an open or closed assessment')
