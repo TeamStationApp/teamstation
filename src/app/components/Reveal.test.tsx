@@ -517,6 +517,137 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('auto')
   })
 
+  /** Tells how the box around it is drawn in the commit that draws it. */
+  function Mounted({
+    seen
+  }: {
+    seen: (box: CSSStyleDeclaration) => void
+  }): React.ReactElement {
+    const text = React.useRef<React.ComponentRef<typeof Text>>(null)
+    React.useLayoutEffect(() => {
+      seen(outer()!.style)
+    }, [seen])
+    return <Text ref={text}>Row</Text>
+  }
+
+  it('comes at nothing in the commit that draws it, first drawn gone, come back, or with a height known only later, and always ends whole', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const mounts: string[] = []
+    const seen = ({ height, opacity }: CSSStyleDeclaration): void => {
+      mounts.push(`${height} ${opacity}`)
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Mounted seen={seen} />
+      </Reveal>
+    )
+    const whole = async (): Promise<void> => {
+      await wait(350)
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+    }
+    await render(view(false))
+    await render(view(true))
+    await whole()
+    await render(view(false))
+    await wait(350)
+    expect(outer()).equals(null)
+    // No layout yet, as on a screen not on show: it waits for one.
+    Reflect.deleteProperty(heights, 'r')
+    await render(view(true))
+    await wait(60)
+    expect(heightOf()).equals('0px')
+    await layOut(40)
+    await whole()
+    // Gone at once, never having had a height, and back.
+    await render(<Reveal key="other" testID="r" shown={false} />)
+    await render(view(true))
+    await render(view(false))
+    await render(view(true))
+    heights.r = 40
+    await layOut(40)
+    await whole()
+    // Going and coming before either is over.
+    for (const shown of [false, true, false, true]) {
+      await render(view(shown))
+      await wait(50)
+    }
+    await whole()
+    // The first standing one was drawn so; every other came from nothing.
+    expect(mounts.length).greaterThan(3)
+    expect(new Set(mounts.filter(each => each !== 'auto 1')).size).equals(1)
+    expect(mounts[0]).equals('0px 0')
+  })
+
+  it('first drawn on show, stands whole from the first', async () => {
+    await prefer(false)
+    restore = onPhone()
+    const mounts: string[] = []
+    const seen = ({ height, opacity }: CSSStyleDeclaration): void => {
+      mounts.push(`${height} ${opacity}`)
+    }
+    await render(
+      <Reveal testID="r">
+        <Mounted seen={seen} />
+      </Reveal>
+    )
+    await wait(60)
+    expect(mounts).deep.equals(['auto 1'])
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+  })
+
+  it('comes and goes whole when Reduce Motion is turned on and off while it draws nothing', async () => {
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    let reduced = false
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    const turn = async (on: boolean): Promise<void> => {
+      reduced = on
+      await act(async () => {
+        for (const hear of heard) hear(on)
+      })
+      await wait(60)
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Row</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await wait(0)
+    for (const on of [true, false, true]) {
+      await turn(on)
+      await render(view(true))
+      await wait(350)
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+      await render(view(false))
+      await wait(350)
+      expect(outer()).equals(null)
+    }
+  })
+
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
     const drawn = laidOutAsDrawn(heights)

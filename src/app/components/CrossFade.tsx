@@ -237,7 +237,13 @@ function InPlace({
     </>
   )
   return resizes ? (
-    <Reveal resizes rewraps={rewraps} style={style} testID={testID}>
+    <Reveal
+      resizes
+      rewraps={rewraps}
+      overhang={Math.max(0, ...leaving.map(({ width = 0 }) => width))}
+      style={style}
+      testID={testID}
+    >
       <View>{drawn}</View>
     </Reveal>
   ) : (

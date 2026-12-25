@@ -206,6 +206,47 @@ describe('CrossFade', () => {
   })
 })
 
+describe('CrossFade, on the phones', () => {
+  it('asked to resize, leaves words on their way out the width they had, whatever width the new ones take', async () => {
+    await prefer(false)
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    Object.defineProperty(
+      window.HTMLElement.prototype,
+      'getBoundingClientRect',
+      {
+        configurable: true,
+        value: () => new window.DOMRect(0, 0, 300, 20)
+      }
+    )
+    restore = () => {
+      Object.defineProperty(Platform, 'OS', os)
+      Reflect.deleteProperty(
+        window.HTMLElement.prototype,
+        'getBoundingClientRect'
+      )
+    }
+    const view = (id: string): React.ReactElement => (
+      <CrossFade id={id} resizes testID="words">
+        <Text>{id}</Text>
+      </CrossFade>
+    )
+    const box = (): HTMLElement =>
+      host.querySelector<HTMLElement>('[data-testid="words"]')!
+    const rights = (): string[] => [
+      getComputedStyle(box()).marginRight,
+      getComputedStyle(box().firstElementChild!).paddingRight
+    ]
+    await render(view('one'))
+    expect(rights()).deep.equals(['-8px', '8px'])
+    await render(view('two'))
+    // Past the box's right edge, and as far back inside it.
+    expect(rights()).deep.equals(['-308px', '308px'])
+    await wait(300)
+    expect(rights()).deep.equals(['-8px', '8px'])
+  })
+})
+
 describe('CrossFade, pinned to an edge', () => {
   const rem = (value: number): string => `${tsBallpark.rem(value)}px`
   const inner = (): HTMLElement => place().firstElementChild as HTMLElement

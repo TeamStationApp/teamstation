@@ -161,6 +161,12 @@ export interface RevealProps {
    * width. (The phones ease it with `resizes`.)
    */
   rewraps?: boolean
+  /**
+   * On the phones, with `resizes`: how far past its right edge what it holds
+   * may be drawn, for words on their way out that keep a wider line. The box
+   * would otherwise cut them at its new width.
+   */
+  overhang?: number
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /**
@@ -210,7 +216,7 @@ function Still({
   children
 }: Omit<
   RevealProps,
-  'still' | 'resizes' | 'rewraps' | 'onShrink'
+  'still' | 'resizes' | 'rewraps' | 'overhang' | 'onShrink'
 >): React.ReactElement | null {
   const web = Platform.OS === 'web'
   const [out, setOut] = useState(!shown)
@@ -278,6 +284,7 @@ function Moving({
   still = false,
   resizes = false,
   rewraps = false,
+  overhang = 0,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -337,8 +344,14 @@ function Moving({
   const sizing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
-  const height = useSharedValue(appear && moving ? 0 : AUTO)
-  const opacity = useSharedValue(appear && moving ? 0 : 1)
+  // On the phones, drawing nothing, it is kept at nothing: the view it comes
+  // back in is mounted with what these hold then, a frame before what the
+  // commit that draws it gives them is seen, and would stand there whole.
+  const empties = moving && Platform.OS !== 'web'
+  const empty = moving && (appear || (empties && !shown))
+  const height = useSharedValue(empty ? 0 : AUTO)
+  const opacity = useSharedValue(empty ? 0 : 1)
+  const emptied = useRef(empty)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
   // styles. Its height and opacity are put back first, and a frame later the
@@ -416,6 +429,7 @@ function Moving({
     last.current = { drawn, shown }
     if (Platform.OS !== 'web' && fading.current !== !moving) {
       fading.current = !moving
+      emptied.current = false
       if (moving) fades.value = false
       else
         scheduleOnUI(() => {
@@ -428,12 +442,18 @@ function Moving({
         })
     }
     if (!drawn) {
+      if (empties && !emptied.current) {
+        emptied.current = true
+        height.value = 0
+        opacity.value = 0
+      }
       // Drawn first already gone (an item that left while its list was not
       // drawn), there is nothing to wait for; gone at once, it has gone.
       if (was == null) ended.current?.()
       else if (was.drawn && !out) gone()
       return
     }
+    emptied.current = false
     const now = heightNow(inner.current)
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
@@ -562,6 +582,7 @@ function Moving({
   const place = !shown && !moving ? placeNow(boxOf(inner.current)) : undefined
   const leaving = place == null ? undefined : { ...place, ...OVER_PAGE }
   const room = autoAtRest ? 0 : ROOM
+  const over = autoAtRest ? 0 : overhang
   return (
     <Animated.View
       ref={box}
@@ -580,6 +601,7 @@ function Moving({
           marginBottom: -gapAfter - room,
           marginHorizontal: -room
         },
+        over > 0 && { marginRight: -room - over },
         !shown && { pointerEvents: 'none' },
         leaving,
         moving || Platform.OS !== 'web' ? animated : arrival.style
@@ -593,6 +615,7 @@ function Moving({
             paddingBottom: gapAfter + room,
             paddingHorizontal: room
           },
+          over > 0 && { paddingRight: room + over },
           style
         ]}
         onLayout={onLayout}
