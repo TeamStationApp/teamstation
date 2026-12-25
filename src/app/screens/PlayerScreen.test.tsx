@@ -28,6 +28,7 @@ import type { Role } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
@@ -314,6 +315,63 @@ describe('a player’s tabs', function () {
       await delay(20)
     })
     expect(opened).deep.equals(['cnv_player'])
+  })
+
+  for (const chats of [true, false])
+    it(`keeps the slug’s room from the first frame until the read brings it, ${chats ? 'beside the Message pill' : 'with no pill'}`, async function () {
+      const client = playerClient()
+      const answer = await client.player(userIdOfGumbo(7))
+      let give!: (found: typeof answer) => void
+      client.player = async () =>
+        await new Promise(resolve => {
+          give = resolve
+        })
+      const reached: string[] = []
+      client.dmReach = async id => {
+        reached.push(id)
+        return 'direct'
+      }
+      await render(
+        <PlayerScreen
+          client={client}
+          userId={userIdOfGumbo(7)}
+          onOpenChat={chats ? () => undefined : undefined}
+        />
+      )
+      const line = (): Element | null =>
+        document.querySelector('[data-testid="hero-slug-line"]')
+      const kept = line()
+      expect(heroSlugLines()).deep.equals([
+        { slug: null, copy: null, first: 'copy' }
+      ])
+      expect(reached).deep.equals([])
+      await act(async () => {
+        give({ ...answer, slug: 'jorp-0a1b2c3d' })
+        await delay(30)
+      })
+      expect(line()).equals(kept)
+      expect(heroSlugLines()).deep.equals([
+        {
+          slug: 'jorp-0a1b2c3d',
+          copy: 'Copy the slug of Jordan P',
+          first: 'copy'
+        }
+      ])
+      expect(reached).deep.equals(chats ? [userIdOfGumbo(7)] : [])
+      expect(
+        document.querySelector('[data-testid="person-message"]') != null
+      ).equals(chats)
+    })
+
+  it('draws no slug for a player whose read has none', async function () {
+    await render(
+      <PlayerScreen client={playerClient()} userId={userIdOfGumbo(7)} />
+    )
+    await act(async () => {
+      await delay(600)
+    })
+    expect(text()).includes('Jordan P')
+    expect(heroSlugLines()).deep.equals([])
   })
 
   it('draws its Message action before the age sheet is agreed to', async function () {
