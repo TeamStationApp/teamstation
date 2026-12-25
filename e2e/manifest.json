@@ -6321,6 +6321,70 @@
       "file": "e2e/tests/app-shell/home/cards.e2e.ts"
     },
     {
+      "id": "app-shell/home/list-motion#lists-and-cards",
+      "title": "Home’s lists and cards come, go and move without a snap",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/components/Expanding.tsx",
+        "src/app/components/MotionListCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "home-cards",
+        "home-live-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/home/list-motion",
+      "file": "e2e/tests/app-shell/home/list-motion.e2e.ts"
+    },
+    {
+      "id": "app-shell/home/practice-row#last-row",
+      "title": "Practice Scoring is Home’s last row and opens setup",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/practice/PracticeScoringDrawing.tsx",
+        "src/app/practice/PracticeSetupScreen.tsx",
+        "src/app/navigation/routes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/home/practice-row",
+      "file": "e2e/tests/app-shell/home/practice-row.e2e.ts"
+    },
+    {
       "id": "app-shell/home/runs#rows-and-open",
       "title": "Home’s Run Assessment and Run Draft rows open their screens, read from two state-filtered list requests per league and no record reads",
       "kind": "e2e",
@@ -75105,6 +75169,267 @@
       "sendsNoMail": true,
       "spec": "scoring/position-font-fit/empty-positions",
       "file": "e2e/tests/scoring/position-font-fit/empty-positions.e2e.ts"
+    },
+    {
+      "id": "scoring/practice/ipad#box-score",
+      "title": "The box score beside a practice game follows its plays on an iPad",
+      "kind": "e2e",
+      "covers": [
+        "src/app/practice/**",
+        "src/app/scoring/ScoringSidePanel.tsx",
+        "src/app/replay/ReplayBoxScore.tsx",
+        "src/common/replay/replayBoxScore.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ipad"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/ipad",
+      "file": "e2e/tests/scoring/practice/ipad.e2e.ts"
+    },
+    {
+      "id": "scoring/practice/member-team#pick-and-change",
+      "title": "A practice game with a real team changes its copy only, and every sheet and menu eases",
+      "kind": "e2e",
+      "covers": [
+        "src/app/practice/**",
+        "src/app/scoring/**",
+        "src/app/field/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/member-team",
+      "file": "e2e/tests/scoring/practice/member-team.e2e.ts"
+    },
+    {
+      "id": "scoring/practice/phone#offline-game",
+      "title": "A practice game is played and thrown away on a phone with no network",
+      "kind": "e2e",
+      "covers": [
+        "src/app/practice/**",
+        "src/app/scoring/**",
+        "src/app/field/**",
+        "src/app/App.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/phone",
+      "file": "e2e/tests/scoring/practice/phone.e2e.ts"
+    },
+    {
+      "id": "scoring/practice/placeholder-game#score-and-discard",
+      "title": "A practice game between the built-in teams is scored and thrown away, and nothing is saved",
+      "kind": "e2e",
+      "covers": [
+        "src/app/practice/**",
+        "src/app/scoring/**",
+        "src/app/field/**",
+        "src/app/replay/ReplayBoxScore.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/placeholder-game",
+      "file": "e2e/tests/scoring/practice/placeholder-game.e2e.ts"
+    },
+    {
+      "id": "scoring/practice/setup-motion#rows-and-scene",
+      "title": "Practice Scoring’s setup and its team search change without a snap",
+      "kind": "e2e",
+      "covers": [
+        "src/app/practice/PracticeSetupScreen.tsx",
+        "src/app/practice/PracticeTeamScene.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "home-cards"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/setup-motion",
+      "file": "e2e/tests/scoring/practice/setup-motion.e2e.ts"
+    },
+    {
+      "id": "scoring/practice/voice#lineup-and-plays",
+      "title": "A practice game takes a spoken lineup change, a pitch and a single",
+      "kind": "e2e",
+      "covers": [
+        "src/app/practice/**",
+        "src/app/scoring/RosterChat.tsx",
+        "src/app/scoring/dictationControls.tsx",
+        "src/server/dictation/scopes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "real-dictation"
+      ],
+      "apps": [],
+      "secrets": [
+        "speech"
+      ],
+      "costUsd": 0.1,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/voice",
+      "file": "e2e/tests/scoring/practice/voice.e2e.ts"
     },
     {
       "id": "scoring/prior-runner/send-back#after-pitches-asks-first",

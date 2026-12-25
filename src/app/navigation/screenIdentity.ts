@@ -70,6 +70,9 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   gameReplay: frame => [frame.gameId],
   djGame: frame => [frame.gameId],
   scoreboardOverride: frame => [frame.gameId],
+  practiceSetup: () => [],
+  // Each Start's game is a screen of its own, though they share an address.
+  practiceGame: frame => [String(frame.start)],
   season: frame => [frame.season.id],
   team: frame => [frame.team.id],
   game: frame => [frame.gameId],
@@ -98,11 +101,14 @@ export function screenIdentity(frame: Pushed): string {
 }
 
 /**
- * How a frame comes on. The scorer rises over everything; Add Player's own
- * sheet rises from the bottom, so the screen beneath it stays where it is.
+ * How a frame comes on. The scorer rises over everything, a practice game's
+ * too; Add Player's own sheet rises from the bottom, so the screen beneath it
+ * stays where it is.
  */
 export function presentationOf(frame: Pushed | undefined): Presentation {
-  return frame?.name === 'scoreGame' || frame?.name === 'teamAddPlayer'
+  return frame?.name === 'scoreGame' ||
+    frame?.name === 'practiceGame' ||
+    frame?.name === 'teamAddPlayer'
     ? 'cover'
     : 'push'
 }

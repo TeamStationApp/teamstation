@@ -2,18 +2,8 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import {
-  GAME_SOCKET_PROTOCOL,
-  PROTOCOL_HEADER
-} from '../../../../src/common/gameSocket'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../../../src/common/scoring/teamRecord'
-import type { FixtureManifest } from '../../../core/fixtures'
 import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { isWaitTimeout } from '../../../core/masonPage'
-import { readJson } from '../../../core/readback'
 import {
   defineHarness,
   type HarnessContext,
@@ -24,14 +14,18 @@ import {
   CALLS,
   currentAtBat,
   homeRunAtBat,
-  nextAtBat,
   pitchEvents,
   type Read,
   readsBetween,
   readTiming,
-  scoringPlay,
-  type StoredPlay
+  scoringPlay
 } from '../../../rigs/app-shell/homeLogic'
+import {
+  playsOf,
+  postLive,
+  type Scoring,
+  scoringOf
+} from '../../../rigs/app-shell/homeScoring'
 
 /**
  * Home follows its scope's notices through the gate, on a live game of a
@@ -74,65 +68,6 @@ const COUNT_ONLY: readonly Call[] = [
   'F',
   'F'
 ]
-
-/** The world's game and its scorer, signed in to the API. */
-interface Scoring {
-  origin: string
-  api: string
-  token: string
-  gameId: string
-}
-
-async function scoringOf(
-  ctx: HarnessContext,
-  world: FixtureManifest
-): Promise<Scoring> {
-  const { signInTestAccount } =
-    await import('../../../../src/test/passwordFixtures')
-  const origin = ctx.stack.origin.replace(/\/+$/, '')
-  const api = `${origin}/api/v1`
-  const token = await signInTestAccount(api, world.accounts.scorer)
-  return { origin, api, token, gameId: world.ids.game }
-}
-
-/** The game's stored plays, as the scorer reads them. */
-async function playsOf(
-  scoring: Scoring
-): Promise<ReturnType<typeof nextAtBat>> {
-  const { plays } = (await readJson(
-    scoring.origin,
-    `/api/v1/games/${scoring.gameId}/events`,
-    { headers: { authorization: `Bearer ${scoring.token}` } }
-  )) as { plays: StoredPlay[] }
-  return nextAtBat(plays)
-}
-
-/** A live post of `plays` (and the at-bat in progress), as a scorer sends it. */
-async function postLive(
-  scoring: Scoring,
-  body: { plays: unknown[]; currentPlay?: unknown }
-): Promise<void> {
-  const response = await fetch(
-    `${scoring.api}/games/${scoring.gameId}/events`,
-    {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${scoring.token}`,
-        'content-type': 'application/json',
-        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
-        [SCORING_FEATURE_HEADER]: SCORING_FEATURES
-      },
-      body: JSON.stringify({
-        mode: 'live',
-        source: { system: 'manual' },
-        ...body
-      })
-    }
-  )
-  const text = await response.text()
-  if (response.status !== 200)
-    expect.fail(`a post answered ${response.status} ${text}`)
-}
 
 interface Frame {
   type?: string
