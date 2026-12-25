@@ -12,6 +12,7 @@ import {
   settle,
   unmount
 } from '../../test/gameFormDom'
+import { getTheme } from '../theme/ThemeContext'
 import { PagedListEmpty, PagedListEnd, PagedListStart } from './PagedListEnd'
 
 describe('PagedListEnd', function () {
@@ -60,6 +61,12 @@ describe('PagedListEnd', function () {
       />
     )
     expect(document.body.textContent).includes('Could not load more')
+    const [note] = document.querySelectorAll(
+      '[data-testid="paged-list-end-failed"] [dir="auto"]'
+    )
+    expect(getComputedStyle(note).fontFamily).includes(
+      getTheme().regularTextFont.split(',')[0].replace(/["']/g, '')
+    )
     expect(find('Retry')).not.equals(undefined)
     await press('Retry')
     expect(retried).equals(1)
