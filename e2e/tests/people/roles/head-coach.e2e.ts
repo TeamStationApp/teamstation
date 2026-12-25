@@ -58,9 +58,8 @@ interface Division {
 
 /**
  * Seeds the world and signs its league admin in on a window of `size`. The
- * page observes the network: the scheduler's checks wait for its saves
- * (`waitForNetworkIdle`) and read the publication's answer
- * (`waitForResponse`), which an unobserved page never sees.
+ * page observes the network: the scheduler's checks read the publication's
+ * answer (`waitForResponse`), which an unobserved page never sees.
  */
 async function division(ctx: HarnessContext, size = SIZE): Promise<Division> {
   const world = await ctx.fixture(WORLD)
@@ -361,8 +360,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   await web.visit(schedulerPath(s))
   await web.page.waitForSelector(CONSTRAINT)
   await press(web, CONSTRAINT)
-  await web.page.waitForNetworkIdle()
-  expect(await constraintChecked(web)).equals(false)
+  await constraintSaved(s, false)
 
   const managed = (game: PreviewGame): boolean =>
     [game.homeTeamId, game.awayTeamId].includes(ids.teamA)
@@ -406,8 +404,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   await web.visit(schedulerPath(s))
   await web.page.waitForSelector(CONSTRAINT)
   await press(web, CONSTRAINT)
-  await web.page.waitForNetworkIdle()
-  expect(await constraintChecked(web)).equals(true)
+  await constraintSaved(s, true)
   const protectedPreview = await generate(s)
   for (const option of protectedPreview.options)
     for (const game of option.games.filter(managed))
