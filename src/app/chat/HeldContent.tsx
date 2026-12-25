@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -26,6 +27,7 @@ import Animated, {
 
 import { RevealAtRest, useRevealAtRest } from '../components/Reveal'
 import { type ChatHold, type HoldDoubt, holdShows } from './chatHold'
+import { leaveHidden } from './chatWebInteractions'
 
 /**
  * What the engine may be withholding (words, names, media drawn from a chat's
@@ -60,11 +62,64 @@ const FADE = {
 
 const onWeb = (): boolean => Platform.OS === 'web'
 
-const HeldShown = createContext(true)
+/** What a piece tells what is inside it. */
+interface Around {
+  /** As of this render. */
+  shown: boolean
+  /** As of now, asked of the engine. */
+  shows: () => boolean
+}
+const HeldAround = createContext<Around>({ shown: true, shows: () => true })
 
 /** Whether the content around this shows: false from the render it hides in. */
 export function useHeldShown(): boolean {
-  return useContext(HeldShown)
+  return useContext(HeldAround).shown
+}
+
+/**
+ * Asks whether something of the content around this may be handed to another
+ * app, the clipboard or a download at this moment: it is on show, by the
+ * engine's own answer, and still in the page. Ask right before handing over,
+ * after every step that takes time.
+ */
+export function useMayHandOver(): () => boolean {
+  const now = useContext(HeldAround)
+  const around = useRef(now)
+  around.current = now
+  const live = useRef(false)
+  useLayoutEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+  return useCallback(
+    () => live.current && around.current.shown && around.current.shows(),
+    []
+  )
+}
+
+/**
+ * On the web, what hides is `inert`: opacity hides it from the eye alone, and
+ * `aria-hidden` from nobody while the focus is in it. The keyboard, Copy and
+ * Find then pass it by. The focus rests on the conversation meanwhile, not on
+ * the page's start, and goes back to what had it if that shows again.
+ */
+const inertly = (shown: boolean): object => (shown ? {} : { inert: true })
+
+function useFocusOutside(
+  shown: boolean,
+  rest: (() => unknown) | undefined
+): void {
+  const giveBack = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!onWeb()) return
+    if (!shown) giveBack.current = leaveHidden(rest?.())
+    else {
+      giveBack.current?.()
+      giveBack.current = undefined
+    }
+  }, [shown, rest])
 }
 
 /** A piece of what was drawn from one view, in one render. */
@@ -101,18 +156,26 @@ function usePiece(
   return { shown, fades, hid, rests: !shown || !settled }
 }
 
-/** What a piece tells what is inside it. */
 function Held(props: {
   piece: Piece
+  from: number | undefined
+  /** The engine's answer now. */
+  current: () => HoldDoubt
   children: React.ReactNode
 }): React.ReactElement {
+  const { from, current } = props
+  const { shown } = props.piece
   const rests = useRevealAtRest() || props.piece.rests
+  const around = useMemo(
+    () => ({ shown, shows: () => holdShows(current(), from) }),
+    [shown, current, from]
+  )
   return (
-    <HeldShown.Provider value={props.piece.shown}>
+    <HeldAround.Provider value={around}>
       <RevealAtRest.Provider value={rests}>
         {props.children}
       </RevealAtRest.Provider>
-    </HeldShown.Provider>
+    </HeldAround.Provider>
   )
 }
 
@@ -139,11 +202,21 @@ export function HeldContent(props: {
   const piece = usePiece(doubt, from, hold.front)
   const [web] = useState(onWeb)
   const { shown, fades } = piece
+  useFocusOutside(shown, hold.rest)
   const hides = { 'aria-hidden': !shown, testID }
+  const inside = (
+    <Held piece={piece} from={from} current={hold.current}>
+      {children}
+    </Held>
+  )
   if (web)
     return (
-      <View {...hides} style={[style, webStyle(piece), !shown && untouched]}>
-        <Held piece={piece}>{children}</Held>
+      <View
+        {...hides}
+        {...inertly(shown)}
+        style={[style, webStyle(piece), !shown && untouched]}
+      >
+        {inside}
       </View>
     )
   return (
@@ -157,7 +230,7 @@ export function HeldContent(props: {
           { opacity: shown || fades ? 1 : 0 }
         ]}
       >
-        <Held piece={piece}>{children}</Held>
+        {inside}
       </View>
     </Fading>
   )
@@ -190,6 +263,7 @@ function Fading(props: {
  */
 export interface HeldRows {
   doubt: HoldDoubt
+  current: () => HoldDoubt
   front: () => boolean
   /** When the last hold ended. */
   endedAt: React.RefObject<number>
@@ -221,8 +295,16 @@ export function useHeldRows(
     }
     opacity.value = fadeIn()
   }, [shown, hold, opacity])
+  // Once for all the rows, which hide in the same commit.
+  useFocusOutside(shown, hold.rest)
   return useMemo(
-    () => ({ doubt, front: hold.front, endedAt, fade }),
+    () => ({
+      doubt,
+      current: hold.current,
+      front: hold.front,
+      endedAt,
+      fade
+    }),
     [doubt, hold, fade]
   )
 }
@@ -259,13 +341,16 @@ export function HeldRow(props: {
     return (
       <View
         aria-hidden={!shown || undefined}
+        {...inertly(shown)}
         style={[
           style,
           late && !piece.hid ? styles.comes : webStyle(piece),
           !shown && untouched
         ]}
       >
-        <Held piece={piece}>{children(undefined)}</Held>
+        <Held piece={piece} from={from} current={rows?.current ?? nothing}>
+          {children(undefined)}
+        </Held>
       </View>
     )
   return (
@@ -273,13 +358,15 @@ export function HeldRow(props: {
       aria-hidden={!shown || undefined}
       style={[style, !shown && untouched, rows?.fade]}
     >
-      <Held piece={piece}>
+      <Held piece={piece} from={from} current={rows?.current ?? nothing}>
         {children(reached && (shown || fades) ? undefined : styles.hidden)}
       </Held>
     </Animated.View>
   )
 }
 const never = (): boolean => false
+/** Outside a history no engine holds a row back. */
+const nothing = (): null => null
 
 const fadeTiming = {
   transitionProperty: 'opacity',

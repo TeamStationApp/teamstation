@@ -54,6 +54,7 @@
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Nothing from a person who may have been blocked is shown, played, read out by a screen reader or handed to another app while a chat checks the block list again, wherever they were blocked: their messages, photos, pins, typing, a reply to them, a playing video in full screen or a window of its own, or a file on its way to a share sheet
+- fixed: In a browser, what a chat hides while it checks the block list is out of reach of the keyboard, Copy and Find too, and the focus rests on the chat and goes back to where it was
 - fixed: A chat whose block list, messages or pins could not be read tries again by itself, instead of staying without them until something else happens in it
 - fixed: A chat message, read mark, pin or block that gets no answer gives up after 10 seconds, so the rest of the chat no longer waits behind it; the draft is kept
 - fixed: On an Android phone, a chat video paused with the player's own controls stays paused when the app comes back from the background

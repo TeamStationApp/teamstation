@@ -1,5 +1,9 @@
 import Clipboard from '@react-native-clipboard/clipboard'
 
-export async function copyChatText(text: string): Promise<void> {
+/** At once, so there is no later moment to ask `may` at. */
+export async function copyChatText(
+  text: string,
+  _may?: () => boolean
+): Promise<void> {
   Clipboard.setString(text)
 }

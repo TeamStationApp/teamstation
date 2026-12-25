@@ -461,14 +461,16 @@ export function ConversationScreen(
   paneActive.current = props.active !== false
   // The engine is reading the conversation again: what is drawn from the last
   // view stays in its place, hidden, until a view the engine stands by is.
+  const { frame } = viewport
   const hold = useMemo(
     () =>
       chatHold(
         engine,
         conversationId,
-        () => paneActive.current && readDocumentActive() && inForeground()
+        () => paneActive.current && readDocumentActive() && inForeground(),
+        () => frame.current
       ),
-    [engine, conversationId]
+    [engine, conversationId, frame]
   )
   const doubt = useSyncExternalStore(hold.subscribe, hold.current, hold.current)
   /** Whether what is drawn is held back, asked of the engine now. */
@@ -4356,6 +4358,8 @@ export function ConversationScreen(
     react,
     rowPlaced,
     openLink: address => {
+      // A key reaches a hidden row on Android.
+      if (isHeld()) return
       props.onOpenLink?.(address).catch(() => {
         setError(lstrings.chat_link_failed)
       })
@@ -5327,7 +5331,11 @@ export function ConversationScreen(
           onCopy={async () => {
             const selected = selectedFor('copy')
             if (selected == null) throw new Error('Message unavailable')
-            await copyChatText(selected.body)
+            const from = hold.current()
+            await copyChatText(
+              selected.body,
+              () => mounted.current && !isHeld() && hold.current() === from
+            )
           }}
           onPin={pinned => {
             const selected = selectedFor(pinned ? 'pin' : 'unpin')

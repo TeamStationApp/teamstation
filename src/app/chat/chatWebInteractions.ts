@@ -594,6 +594,52 @@ export function bindAttachmentMenu(
   }
 }
 
+/** The popups that keep the focus, open now. */
+const popups = new Set<HTMLElement>()
+const inert = (node: Element): boolean => node.closest('[inert]') != null
+
+/**
+ * Takes the focus and the selection out of what is `inert`, in the commit that
+ * hides it: a browser would leave the focus at the page's start, and may let
+ * the selected words still be copied. The focus goes to the popup around it,
+ * else to `rest`, where no key does anything: not to a field, which the next
+ * Enter would send. Answers how to give it back, which does nothing once it is
+ * elsewhere, or what had it is gone.
+ */
+export function leaveHidden(rest: unknown): (() => void) | undefined {
+  const doc = document
+  const selection = doc.getSelection()
+  if (
+    selection != null &&
+    !selection.isCollapsed &&
+    [...doc.querySelectorAll('[inert]')].some(hidden =>
+      selection.containsNode(hidden, true)
+    )
+  )
+    selection.removeAllRanges()
+  const focused = doc.activeElement
+  if (!(focused instanceof HTMLElement) || !inert(focused)) return undefined
+  const place = [...popups].find(popup => popup.contains(focused)) ?? rest
+  if (!(place instanceof HTMLElement)) return undefined
+  if (!place.hasAttribute('tabindex')) {
+    place.tabIndex = -1
+    place.style.outline = 'none'
+  }
+  place.focus({ preventScroll: true })
+  const giveBack = (looks: number): void => {
+    if (doc.activeElement !== place || !focused.isConnected) return
+    if (!inert(focused)) focused.focus({ preventScroll: true })
+    // A list draws its rows again a moment later, or takes this one out.
+    else if (looks > 0)
+      setTimeout(() => {
+        giveBack(looks - 1)
+      }, 50)
+  }
+  return () => {
+    giveBack(10)
+  }
+}
+
 export function bindPopupKeys(
   view: unknown,
   close: () => void,
@@ -612,7 +658,7 @@ export function bindPopupKeys(
           ? '[role="button"],button,[tabindex="0"],input,textarea'
           : '[role="button"],button,[tabindex="0"]'
       )
-    )
+    ).filter(node => !inert(node))
   const key = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -635,7 +681,9 @@ export function bindPopupKeys(
         event.key === 'ArrowUp' ||
         event.key === 'Home' ||
         event.key === 'End')
-        ? Array.from(view.querySelectorAll<HTMLElement>(rowSelector))
+        ? Array.from(view.querySelectorAll<HTMLElement>(rowSelector)).filter(
+            node => !inert(node)
+          )
         : buttons()
     const index = nodes.indexOf(document.activeElement as HTMLElement)
     let next: number | undefined
@@ -652,6 +700,7 @@ export function bindPopupKeys(
     }
   }
   document.addEventListener('keydown', key, true)
+  if (trap) popups.add(view)
   if (trap) {
     const field = initialField
       ? view.querySelector<HTMLElement>('input,textarea')
@@ -662,6 +711,7 @@ export function bindPopupKeys(
     else buttons()[0]?.focus({ preventScroll: true })
   }
   return (restoreFocus = true) => {
+    popups.delete(view)
     document.removeEventListener('keydown', key, true)
     if (
       restoreFocus &&

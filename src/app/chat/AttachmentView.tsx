@@ -26,7 +26,7 @@ import { placeholderSize, sizeLabel } from './chatModel'
 import { eased } from './chatMotion'
 import { ChatScale } from './ChatScale'
 import { ChatVideo } from './ChatVideo'
-import { useHeldShown } from './HeldContent'
+import { useHeldShown, useMayHandOver } from './HeldContent'
 import type { ChatScreenEngine } from './screenEngine'
 
 /** What the attachment views need of a platform's file twin. */
@@ -37,10 +37,12 @@ export interface ChatFileOps {
     fileName: string
   ) => Promise<string>
   releaseUri: (uri: string) => Promise<void>
+  /** Asks `may` right before it hands the bytes over, whatever came first. */
   saveFile: (
     bytes: Uint8Array,
     contentType: string,
-    fileName: string
+    fileName: string,
+    may?: () => boolean
   ) => Promise<void>
 }
 
@@ -409,9 +411,7 @@ function FileAttachment(
   const words = useRef<React.ComponentRef<typeof View>>(null)
   // A file goes to another app only while its row shows: what a hold has
   // hidden may be of someone blocked since.
-  const shown = useHeldShown()
-  const shownNow = useRef(shown)
-  shownNow.current = shown
+  const may = useMayHandOver()
   const [width, setWidth] = useState<number>()
   return (
     <Pressable
@@ -420,21 +420,24 @@ function FileAttachment(
       accessibilityLabel={sprintf(lstrings.chat_save_file, attachment.fileName)}
       onPress={event => {
         if (props.messageGesture?.canOpen(event) === false) return
+        // A key reaches a hidden row on Android.
+        if (!may()) return
         setBusy(true)
         setFailed(false)
         engine
           .openAttachment(attachment)
           .then(async bytes => {
-            if (!shownNow.current) return
+            if (!may()) return
             await files.saveFile(
               bytes,
               attachment.contentType,
-              attachment.fileName
+              attachment.fileName,
+              may
             )
           })
           .catch(() => {
             // Gone back to its icon under a hold, it is tapped again.
-            if (!shownNow.current) return
+            if (!may()) return
             const now = words.current?.getBoundingClientRect().width ?? 0
             if (now > 0) setWidth(now)
             setFailed(true)
