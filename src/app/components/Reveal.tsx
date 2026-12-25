@@ -23,7 +23,9 @@ import Animated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { ContentEase } from './contentEase'
+import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clipping, LEAST_HEIGHT } from './Expanding'
+import { ONE_FRAME, paced, standStill } from './pacedMotion'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
@@ -197,6 +199,13 @@ export interface RevealProps {
    */
   gentle?: boolean
   /**
+   * On the phones, its coming waits for the commits that bring it to be
+   * drawn (`START_FRAMES`), and it comes and goes paced by the frames drawn:
+   * for what comes with a keyboard, or in a heavy render, which would
+   * otherwise be most of the way when first seen. Its going starts at once.
+   */
+  waits?: boolean
+  /**
    * Turned off or removed, it goes in that same render, with no fade: for
    * children the viewer may no longer be shown. It comes as it otherwise
    * would.
@@ -249,6 +258,7 @@ function MovingReveal({
   still = false,
   resizes = false,
   gentle = false,
+  waits = false,
   leavesAtOnce = false,
   gapBefore = 0,
   gapAfter = 0,
@@ -336,6 +346,26 @@ function MovingReveal({
     ended.current?.()
   }, [])
   const tell = useContext(ContentEase)
+  const held = waits && Platform.OS !== 'web'
+  const start = useDrawnStart()
+  // Whether a move of its own still waits to start.
+  const waiting = useRef(false)
+  // Starts a move of its own, in place of one that waits or runs.
+  const move = useCallback(
+    (begin: () => void) => {
+      if (!held) {
+        begin()
+        return
+      }
+      waiting.current = true
+      standStill(height, opacity)
+      start.begin(START_FRAMES, () => {
+        waiting.current = false
+        begin()
+      })
+    },
+    [held, height, opacity, start]
+  )
   // Until when it follows a `Reveal` inside it, which the head was told of.
   const followsUntil = useRef(0)
   // What a `Reveal` inside it tells. Standing as tall as its children, it
@@ -355,25 +385,38 @@ function MovingReveal({
     [height, tell]
   )
   // Eases to a height: from `from` as a change of its own starts, or else from
-  // where it is, to one its children took.
+  // where it is, to one its children took. Coming, or back again, it fades in
+  // with it (`shows`).
   const ease = useCallback(
-    (to: number, from?: number) => {
+    (to: number, from?: number, shows = false) => {
       target.current = to
-      const gently = steady && from != null
-      if (from != null || Date.now() >= followsUntil.current)
-        tell?.(
-          to - (from ?? height.value),
-          gently ? GENTLE.duration : SIZE.duration
-        )
-      const done = (finished?: boolean): void => {
-        'worklet'
-        if (finished === true && autoAtRest) height.value = AUTO
+      // A move that still waits goes to the last height asked for.
+      if (from == null && waiting.current) return
+      const begin = (): void => {
+        const end = target.current ?? to
+        const gently = steady && from != null
+        if (from != null || Date.now() >= followsUntil.current)
+          tell?.(
+            end - (from ?? height.value),
+            gently ? GENTLE.duration : SIZE.duration
+          )
+        const done = (finished?: boolean): void => {
+          'worklet'
+          if (finished === true && autoAtRest) height.value = AUTO
+        }
+        const sized = gently
+          ? steadyTiming(end, GENTLE, done)
+          : withTiming(end, SIZE, done)
+        height.value = held ? paced(sized, ONE_FRAME) : sized
+        if (!shows) return
+        if (held) opacity.value = paced(withTiming(1, SIZE), ONE_FRAME)
+        else
+          opacity.value = steady ? steadyTiming(1, SHOW) : withTiming(1, SHOW)
       }
-      height.value = gently
-        ? steadyTiming(to, GENTLE, done)
-        : withTiming(to, SIZE, done)
+      if (from == null) begin()
+      else move(begin)
     },
-    [height, autoAtRest, steady, tell]
+    [height, opacity, autoAtRest, held, move, steady, tell]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -408,10 +451,9 @@ function MovingReveal({
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = steady ? steadyTiming(1, SHOW) : withTiming(1, SHOW)
-      ease(to, least)
+      ease(to, least, true)
     },
-    [ease, least, opacity, steady]
+    [ease, least]
   )
 
   // Each render: whether it comes, goes or changes size.
@@ -420,6 +462,8 @@ function MovingReveal({
     last.current = { drawn, shown }
     if (Platform.OS !== 'web' && fading.current !== !moving) {
       fading.current = !moving
+      start.drop()
+      waiting.current = false
       if (moving) fades.value = false
       else
         scheduleOnUI(() => {
@@ -465,8 +509,7 @@ function MovingReveal({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        opacity.value = withTiming(1, SHOW)
-        ease(now ?? natural.current!, height.value)
+        ease(now ?? natural.current!, height.value, true)
         return
       }
       if (now == null) return
@@ -514,19 +557,24 @@ function MovingReveal({
     growing.current = false
     sizing.current = false
     natural.current = full
+    height.value = from
+    // A coming that still waits gives way to it.
+    start.drop()
+    waiting.current = false
     if (from > least)
       tell?.(least - from, steady ? GENTLE.duration : SIZE.duration)
-    height.value = from
     const done = (finished?: boolean): void => {
       'worklet'
       if (finished === true) scheduleOnRN(gone)
     }
-    height.value = steady
+    const sized = steady
       ? steadyTiming(least, GENTLE, done)
       : withTiming(least, SIZE, done)
+    height.value = held ? paced(sized, ONE_FRAME) : sized
     // Gently, it fades for as long as it shrinks: gone sooner, it would leave
     // its place empty until what is below came up.
-    opacity.value = steady ? steadyTiming(0, GENTLE) : withTiming(0, HIDE)
+    if (held) opacity.value = paced(withTiming(0, SIZE), ONE_FRAME)
+    else opacity.value = steady ? steadyTiming(0, GENTLE) : withTiming(0, HIDE)
   })
 
   // Its children's height as they are laid out: on the web as each frame lays

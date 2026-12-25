@@ -1,4 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   Keyboard,
   type NativeSyntheticEvent,
@@ -8,14 +14,29 @@ import {
   TextInput,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedReaction,
+  useAnimatedStyle
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { clockLabel, compactClockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/weeklyHours'
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardContent } from './Card'
+import { CrossFade } from './CrossFade'
+import { START_FRAMES } from './drawnStart'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
 import { FIELD_HEIGHT_REM } from './keyboardGap'
+import { useEasedValue } from './presenceMotion'
+import { Reveal } from './Reveal'
+import {
+  SharedMotionPreference,
+  useMotionPreference
+} from './useMotionPreference'
+import { WeekDayDim } from './WeekDayDim'
 import {
   WEEK_COLUMNS,
   type WeekColumnDay,
@@ -220,7 +241,6 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
   inCard = false,
   scrollToKeyboard
 }: WeekScheduleBlocksProps): React.ReactElement {
-  const styles = getStyles(useTheme())
   const [draft, setDraft] = useState(() => draftOf(value))
   const current = useRef(draft)
   const update = (next: WeekDraft): void => {
@@ -530,65 +550,139 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
     )
   }
 
+  // The seven tracks take it from the week, and set up no listener each.
+  const reducedMotion = useMotionPreference(true)
   const busy = draft.burst || saving
-  const alertLine = error !== '' && (
-    <Text testID="week-error" accessibilityRole="alert" style={styles.error}>
-      {error}
-    </Text>
-  )
   return (
     <View
       testID="week-schedule-blocks"
       aria-busy={busy}
       accessibilityState={{ busy }}
     >
-      <WeekScheduleFrame
-        inCard={inCard}
-        renderDayButton={index => {
-          const day = WEEK_COLUMNS[index]
-          return (
-            <WeekDayButton
-              day={day}
-              label={label}
-              on={!dayTimes(draft, day.weekday).off}
-              readOnly={readOnly}
-              {...handlers.days.get(day.weekday)!}
-            />
-          )
-        }}
-        renderColumn={(index, size, span) => {
-          const day = WEEK_COLUMNS[index]
-          const times = dayTimes(draft, day.weekday)
-          return {
-            start: field(day, 'start', size, span),
-            track: (
-              <WeekScheduleTrack
+      <SharedMotionPreference.Provider value={reducedMotion}>
+        <WeekScheduleFrame
+          inCard={inCard}
+          renderDayButton={index => {
+            const day = WEEK_COLUMNS[index]
+            return (
+              <WeekDayButton
                 day={day}
                 label={label}
-                start={times.start}
-                end={times.end}
-                off={times.off}
+                on={!dayTimes(draft, day.weekday).off}
                 readOnly={readOnly}
-                minuteStep={minuteStep}
-                {...handlers.tracks.get(day.weekday)!}
+                {...handlers.days.get(day.weekday)!}
               />
-            ),
-            end: field(day, 'end', size, span)
-          }
-        }}
-      />
-      {inCard && alertLine !== false ? (
-        <CardContent>{alertLine}</CardContent>
-      ) : (
-        alertLine
-      )}
+            )
+          }}
+          renderColumn={(index, size, span) => {
+            const day = WEEK_COLUMNS[index]
+            const times = dayTimes(draft, day.weekday)
+            return {
+              start: field(day, 'start', size, span),
+              track: (
+                <WeekScheduleTrack
+                  day={day}
+                  label={label}
+                  start={times.start}
+                  end={times.end}
+                  off={times.off}
+                  readOnly={readOnly}
+                  minuteStep={minuteStep}
+                  {...handlers.tracks.get(day.weekday)!}
+                />
+              ),
+              end: field(day, 'end', size, span)
+            }
+          }}
+        />
+      </SharedMotionPreference.Provider>
+      <WeekMessage error={error} inCard={inCard} />
     </View>
+  )
+})
+
+interface WeekMessageProps {
+  /** Why the last time typed was refused; empty for none. */
+  error: string
+  inCard: boolean
+}
+
+/** An opacity too low to see: the last of a fade eases on below it. */
+const FAINT = 0.04
+
+/**
+ * Fades what it holds out where it stands, and back in if it stays after all.
+ * It comes and goes with what it holds, so it is at full from the first:
+ * coming, that has the fade of its `Reveal` alone. Going, it is read out no
+ * more, and `onGone` hears as soon as it can be seen no more, so that what
+ * follows starts with no pause.
+ */
+function GoingFade({
+  going,
+  onGone,
+  children
+}: {
+  going: boolean
+  onGone: () => void
+  children: React.ReactNode
+}): React.ReactElement {
+  // Its end is told too: one turned back and off again below `FAINT` crosses
+  // it no more.
+  const shade = useEasedValue(going ? 0 : 1, startFrames(), reached => {
+    if (reached === 0) onGone()
+  })
+  useAnimatedReaction(
+    () => shade.value <= FAINT,
+    (faint, was) => {
+      if (faint && was === false) scheduleOnRN(onGone)
+    }
+  )
+  const fade = useAnimatedStyle(() => ({ opacity: shade.value }))
+  return (
+    <Animated.View aria-hidden={going} style={fade}>
+      {children}
+    </Animated.View>
+  )
+}
+
+/** The message under a refused time, which comes and goes on its own. */
+const WeekMessage = React.memo(function WeekMessage({
+  error,
+  inCard
+}: WeekMessageProps): React.ReactElement {
+  const styles = getStyles(useTheme())
+  // The message fades out where it stands, and only then gives up its space:
+  // the space closing would cut it before it was seen to fade, and with Reduce
+  // Motion a card cuts what is drawn past its own end.
+  const [fading, setFading] = useState('')
+  const message = error !== '' ? error : fading
+  if (fading !== message) setFading(message)
+  const faded = useCallback(() => {
+    setFading('')
+  }, [])
+  const line = (
+    <GoingFade going={error === ''} onGone={faded}>
+      <CrossFade of={message}>
+        <Text
+          testID="week-error"
+          accessibilityRole="alert"
+          style={styles.error}
+        >
+          {message}
+        </Text>
+      </CrossFade>
+    </GoingFade>
+  )
+  return (
+    <Reveal shown={message !== ''} waits>
+      {inCard ? <CardContent>{line}</CardContent> : line}
+    </Reveal>
   )
 })
 
 /**
  * A day's button: `Mon` … `Sun` in `Button`'s compact pill shell, a switch
- * that turns the day on or off. On the web Space toggles it here, and Enter
+ * that turns the day on or off, its colours easing with the day. On the web Space toggles it here, and Enter
  * through react-native-web's press responder.
  */
 export interface WeekDayButtonProps {
@@ -608,47 +702,97 @@ export const WeekDayButton = React.memo(function WeekDayButton({
   buttonRef,
   onToggle
 }: WeekDayButtonProps): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const lit = useEasedValue(on ? 1 : 0, startFrames())
+  // `Button`'s `inert`, for a week turned read-only.
+  const shade = useEasedValue(readOnly ? 0.5 : 1, startFrames())
+  const dim = useAnimatedStyle(() => ({ opacity: shade.value }))
+  // Android dims each view by itself, so an eased fill over the pill's own
+  // would show both, as one less dim: there the view that dims is the pill,
+  // with the one eased fill and the shadow cast from it.
+  const flat = Platform.OS === 'android'
+  const [down, setDown] = useState(false)
+  const {
+    inputBackgroundColor: onFill,
+    tertiaryTextColor: offFill,
+    scoreActionColor: onText,
+    dayOffTextColor: offText
+  } = theme
+  const fill = useAnimatedStyle(
+    () => ({
+      backgroundColor: interpolateColor(lit.value, [0, 1], [offFill, onFill])
+    }),
+    [offFill, onFill]
+  )
+  const ink = useAnimatedStyle(
+    () => ({ color: interpolateColor(lit.value, [0, 1], [offText, onText]) }),
+    [offText, onText]
+  )
   return (
-    <Pressable
-      ref={buttonRef}
-      testID={`week-day-${day.key}`}
-      accessibilityRole="switch"
-      accessibilityLabel={`${label}: ${day.name}`}
-      accessibilityState={{ checked: on, disabled: readOnly }}
-      // react-native-web does not render `aria-checked` from the state above.
-      aria-checked={on}
-      aria-disabled={readOnly}
-      disabled={readOnly}
-      hitSlop={DAY_HIT_SLOP}
-      onPress={onToggle}
-      {...(Platform.OS === 'web'
-        ? {
-            onKeyDown: (event: NativeSyntheticEvent<unknown>) => {
-              const key = (event.nativeEvent as { key?: string }).key
-              if (key !== ' ') return
-              event.preventDefault()
-              if (!readOnly) onToggle()
-            }
-          }
-        : {})}
-      style={({ pressed }) => [
-        styles.day,
-        on ? styles.dayOn : styles.dayOff,
-        pressed && !readOnly && styles.lowered,
-        readOnly && styles.inert
+    <Animated.View
+      style={[
+        flat && [styles.dayLift, down && !readOnly && styles.lowered, fill],
+        dim
       ]}
     >
-      <Text
-        numberOfLines={1}
-        selectable={false}
-        style={[styles.dayLabel, on ? styles.dayLabelOn : styles.dayLabelOff]}
+      <Pressable
+        ref={buttonRef}
+        testID={`week-day-${day.key}`}
+        accessibilityRole="switch"
+        accessibilityLabel={`${label}: ${day.name}`}
+        accessibilityState={{ checked: on, disabled: readOnly }}
+        // react-native-web does not render `aria-checked` from the state above.
+        aria-checked={on}
+        aria-disabled={readOnly}
+        disabled={readOnly}
+        hitSlop={DAY_HIT_SLOP}
+        onPress={onToggle}
+        {...(flat
+          ? {
+              onPressIn: () => {
+                setDown(true)
+              },
+              onPressOut: () => {
+                setDown(false)
+              }
+            }
+          : {})}
+        {...(Platform.OS === 'web'
+          ? {
+              onKeyDown: (event: NativeSyntheticEvent<unknown>) => {
+                const key = (event.nativeEvent as { key?: string }).key
+                if (key !== ' ') return
+                event.preventDefault()
+                if (!readOnly) onToggle()
+              }
+            }
+          : {})}
+        style={({ pressed }) => [
+          styles.day,
+          !flat && [
+            styles.dayLift,
+            on ? styles.dayOn : styles.dayOff,
+            pressed && !readOnly && styles.lowered
+          ]
+        ]}
       >
-        {day.short}
-      </Text>
-    </Pressable>
+        {/* Over the pill's own fill, which its shadow is cast from. */}
+        {flat ? null : <Animated.View style={[styles.dayFill, fill]} />}
+        <Animated.Text
+          numberOfLines={1}
+          selectable={false}
+          style={[styles.dayLabel, ink]}
+        >
+          {day.short}
+        </Animated.Text>
+      </Pressable>
+    </Animated.View>
   )
 })
+
+/** Frames a change here waits before it eases: none on the web. */
+const startFrames = (): number => (Platform.OS === 'web' ? 0 : START_FRAMES)
 
 /** A 48-point target around the 36-point pill. */
 const DAY_HIT_SLOP = { top: 6, bottom: 6 }
@@ -702,7 +846,7 @@ export const WeekTimeField = React.memo(function WeekTimeField({
   const editable = !readOnly && !off
   return (
     // An off day greys the field's wrapper, so the input keeps its own look.
-    <View style={off && styles.inert}>
+    <WeekDayDim off={off}>
       <TextInput
         ref={inputRef}
         testID={`week-${role}-${day.key}`}
@@ -733,7 +877,7 @@ export const WeekTimeField = React.memo(function WeekTimeField({
           readOnly && styles.fieldLocked
         ]}
       />
-    </View>
+    </WeekDayDim>
   )
 })
 
@@ -744,26 +888,31 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderRadius: 18,
     paddingHorizontal: pillPadding(36),
     alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    ...pillShadow(theme)
+    justifyContent: 'center' as const
   },
+  dayLift: { borderRadius: 18, ...pillShadow(theme) },
   dayOn: { backgroundColor: theme.inputBackgroundColor },
   dayOff: { backgroundColor: theme.tertiaryTextColor },
+  dayFill: {
+    position: 'absolute' as const,
+    pointerEvents: 'none' as const,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 18
+  },
   /** Pressed, it settles, as `Button`'s `lowered`. */
   lowered: {
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
     elevation: 1
   },
-  /** `Button`'s `inert`. */
-  inert: { opacity: 0.5 },
   dayLabel: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
     fontWeight: '600' as const
   },
-  dayLabelOn: { color: theme.scoreActionColor },
-  dayLabelOff: { color: theme.dayOffTextColor },
   field: {
     minHeight: theme.rem(FIELD_HEIGHT_REM),
     paddingHorizontal: theme.rem(theme.spaceXsRem),

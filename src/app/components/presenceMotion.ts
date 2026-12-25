@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Platform } from 'react-native'
 import {
   type BaseAnimationBuilder,
@@ -7,11 +7,15 @@ import {
   FadeOut,
   FadingTransition,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
+import { useDrawnStart } from './drawnStart'
+import { ONE_FRAME, paced, standStill } from './pacedMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 const easeOut = Easing.bezierFn(0.2, 0.9, 0.3, 1)
@@ -37,6 +41,13 @@ const FADE_IN_MS = 160
 /** How long `FADE_OUT` takes. */
 export const FADE_OUT_MS = 120
 
+/**
+ * How long a change that waits for its commit takes on the phones, either way:
+ * the curve is most of the way in two frames of a shorter one, and a phone
+ * that drops the first shows a jump.
+ */
+const DRAWN_MS = 220
+
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
 export const FADE_IN = FadeIn.duration(FADE_IN_MS).reduceMotion(
   ReduceMotion.Never
@@ -52,25 +63,56 @@ const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
 )
 
 /**
- * The style of a view that stands where it is as it dims and brightens: its
- * opacity eases to each new one from where it is, a little faster down than
- * up. Only opacity changes, so Reduce Motion keeps it.
+ * A number behind what changes its look where it stands, an opacity or a mix
+ * of two colours: it eases to each new one from where it is, a little faster
+ * down than up. Nothing moves, so Reduce Motion keeps it. Given `frames`, as
+ * a phone needs where the change comes in a heavy commit, it waits that many,
+ * takes longer (`DRAWN_MS`) and is paced by those drawn (`START_FRAMES`).
+ * `onDone` hears each number it has reached, and none it turned back from.
  */
-export function useEasedOpacity(
-  to: number
-): ReturnType<typeof useAnimatedStyle<{ opacity: number }>> {
-  const opacity = useSharedValue(to)
+export function useEasedValue(
+  to: number,
+  frames = 0,
+  onDone?: (reached: number) => void
+): SharedValue<number> {
+  const value = useSharedValue(to)
+  const heard = useRef(onDone)
+  heard.current = onDone
+  const tell = useCallback((reached: number) => {
+    heard.current?.(reached)
+  }, [])
+  const start = useDrawnStart()
   const last = useRef(to)
   useLayoutEffect(() => {
     const from = last.current
     if (from === to) return
     last.current = to
-    opacity.value = withTiming(to, {
-      duration: to > from ? FADE_IN_MS : FADE_OUT_MS,
+    const timing = {
+      duration: frames > 0 ? DRAWN_MS : to > from ? FADE_IN_MS : FADE_OUT_MS,
       easing: EASE_OUT,
       reduceMotion: ReduceMotion.Never
-    })
-  }, [opacity, to])
+    }
+    const done = (finished?: boolean): void => {
+      'worklet'
+      if (finished === true) scheduleOnRN(tell, to)
+    }
+    if (frames === 0) value.value = withTiming(to, timing, done)
+    else {
+      standStill(value)
+      start.begin(frames, () => {
+        value.value = paced(withTiming(to, timing, done), ONE_FRAME)
+      })
+    }
+  }, [value, to, frames, start, tell])
+  return value
+}
+
+/** The style of a view that stands where it is as it dims and brightens. */
+export function useEasedOpacity(
+  to: number,
+  frames = 0
+): ReturnType<typeof useAnimatedStyle<{ opacity: number }>> {
+  const opacity = useEasedValue(to, frames)
   return useAnimatedStyle(() => ({ opacity: opacity.value }))
 }
 

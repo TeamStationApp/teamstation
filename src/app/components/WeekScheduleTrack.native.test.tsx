@@ -1,20 +1,24 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
-import type { AccessibilityActionEvent } from 'react-native'
+import React, { act, useState } from 'react'
+import { type AccessibilityActionEvent, View } from 'react-native'
 import { PointerType } from 'react-native-gesture-handler'
+import Animated from 'react-native-reanimated'
 
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
+import { SharedMotionPreference } from './useMotionPreference'
+import { WeekDayDim } from './WeekDayDim.native'
 import { WEEK_COLUMNS } from './weekScheduleDays'
 import type { BlockSpan } from './weekScheduleGeometry'
 import {
   blockAccessibility,
   type TrackPan,
   type TrackTouch,
+  useBlockFrame,
   useTrackPan,
   WeekScheduleTrack
 } from './WeekScheduleTrack.native'
-import { useBlockDrag } from './weekScheduleTrackParts'
+import { blockFrame, shownSpan, useBlockDrag } from './weekScheduleTrackParts'
 
 const MONDAY = WEEK_COLUMNS[0]
 const HEIGHT = 384
@@ -577,6 +581,336 @@ describe('the week’s track on a phone', () => {
     expect(block.getAttribute('aria-label')).equals(
       'Hours: Monday, 12:00 AM to 12:00 AM'
     )
+  })
+
+  describe('changes that no drag makes', () => {
+    const column = (
+      start: string,
+      { off = false, reduced = false } = {}
+    ): React.ReactElement => (
+      <SharedMotionPreference.Provider value={reduced}>
+        <WeekScheduleTrack
+          day={MONDAY}
+          label="Hours"
+          start={start}
+          end="17:00"
+          off={off}
+          readOnly={false}
+          minuteStep={5}
+          onDragStart={() => {}}
+          onDragMove={() => {}}
+          onDragEnd={() => {}}
+          onDragCancel={() => {}}
+          onAdjust={() => {}}
+        />
+        <WeekDayDim off={off}>
+          <View testID="field" />
+        </WeekDayDim>
+      </SharedMotionPreference.Provider>
+    )
+    const block = (): CSSStyleDeclaration =>
+      getComputedStyle(byTestId('week-block-mon')!)
+    /** The block's top, bottom and opacity as drawn, each frame for `ms`. */
+    async function frames(
+      ms: number
+    ): Promise<Array<{ top: number; bottom: number; opacity: number }>> {
+      const drawn: Array<{ top: number; bottom: number; opacity: number }> = []
+      await act(async () => {
+        const until = Date.now() + ms
+        while (Date.now() < until) {
+          const { top, height, opacity } = block()
+          drawn.push({
+            top: parseFloat(top),
+            bottom: parseFloat(top) + parseFloat(height),
+            opacity: Number(opacity)
+          })
+          await new Promise(resolve => setTimeout(resolve, 8))
+        }
+      })
+      return drawn
+    }
+
+    it('eases the edge to a typed time, the other staying put, with no overshoot', async () => {
+      await render(column('09:00'))
+      await rerender(column('12:00'))
+      const drawn = await frames(450)
+      const tops = drawn.map(({ top }) => top)
+      expect(tops.some(top => top > at('09:00') && top < at('12:00'))).equals(
+        true
+      )
+      expect(Math.max(...tops)).at.most(at('12:00'))
+      expect(tops).deep.equals([...tops].sort((a, b) => a - b))
+      expect(tops.at(-1)).equals(at('12:00'))
+      for (const { bottom, opacity } of drawn) {
+        expect(bottom).closeTo(at('17:00'), 0.01)
+        expect(opacity).equals(1)
+      }
+    })
+
+    it('goes on from where the block is when its times change again', async () => {
+      await render(column('09:00'))
+      await rerender(column('12:00'))
+      const before = (await frames(60)).at(-1)!.top
+      await rerender(column('09:00'))
+      const after = await frames(400)
+      expect(after[0].top).at.most(before + 24)
+      expect(Math.max(...after.map(({ top }) => top))).lessThan(at('12:00'))
+      expect(after.at(-1)!.top).equals(at('09:00'))
+    })
+
+    it('fades out and in at its new times with Reduce Motion on, never between', async () => {
+      await render(column('09:00', { reduced: true }))
+      await rerender(column('12:00', { reduced: true }))
+      const drawn = await frames(400)
+      for (const { top } of drawn)
+        expect(top).to.be.oneOf([at('09:00'), at('12:00')])
+      expect(Math.min(...drawn.map(({ opacity }) => opacity))).lessThan(0.5)
+      expect(drawn.at(-1)).deep.equals({
+        top: at('12:00'),
+        bottom: at('17:00'),
+        opacity: 1
+      })
+    })
+
+    it('dims the track and the fields as the day turns off, and brightens them', async () => {
+      const shades = (): number[] => [
+        Number(getComputedStyle(byTestId('week-track-mon')!).opacity),
+        Number(getComputedStyle(byTestId('field')!.parentElement!).opacity)
+      ]
+      await render(column('09:00'))
+      expect(shades()).deep.equals([1, 1])
+      await rerender(column('09:00', { off: true }))
+      // Not in the frame that turned it off.
+      for (const shade of shades()) expect(shade).greaterThan(0.5)
+      await frames(600)
+      expect(shades()).deep.equals([0.5, 0.5])
+      await rerender(column('09:00'))
+      for (const shade of shades()) expect(shade).lessThan(1)
+      await frames(600)
+      expect(shades()).deep.equals([1, 1])
+    })
+
+    function Block({
+      top,
+      held,
+      landed
+    }: {
+      top: number
+      held: boolean
+      landed?: React.RefObject<boolean>
+    }): React.ReactElement {
+      const style = useBlockFrame({ top, height: 40 }, held, landed)
+      return <Animated.View testID="week-block-mon" style={style} />
+    }
+    const shown = (top: number, held: boolean): React.ReactElement => (
+      <SharedMotionPreference.Provider value={false}>
+        <Block top={top} held={held} />
+      </SharedMotionPreference.Provider>
+    )
+
+    it('waits four frames before it eases, for the commits to be drawn', async () => {
+      await render(shown(16, false))
+      await frames(60)
+      const { requestAnimationFrame: ask, cancelAnimationFrame: cancel } =
+        globalThis
+      let queued = new Map<number, FrameRequestCallback>()
+      let id = 0
+      globalThis.requestAnimationFrame = run => {
+        queued.set(++id, run)
+        return id
+      }
+      globalThis.cancelAnimationFrame = handle => {
+        if (handle != null) queued.delete(handle)
+      }
+      const round = async (): Promise<number> => {
+        // Long enough that an ease begun by now would show.
+        await frames(40)
+        const due = queued
+        queued = new Map()
+        await act(async () => {
+          for (const run of due.values()) run(performance.now())
+        })
+        return parseFloat(block().top)
+      }
+      try {
+        await rerender(shown(64, false))
+        for (let frame = 0; frame < 4; frame++) expect(await round()).equals(16)
+        await round()
+        expect(await round()).greaterThan(16)
+        for (let frame = 0; frame < 8; frame++) await round()
+        expect(parseFloat(block().top)).equals(64)
+      } finally {
+        globalThis.requestAnimationFrame = ask
+        globalThis.cancelAnimationFrame = cancel
+      }
+    })
+
+    it('drops a start still waiting for a drag or a newer change', async () => {
+      await render(shown(16, false))
+      await rerender(shown(64, false))
+      await rerender(shown(32, true))
+      const dragged = (await frames(300)).map(({ top }) => top)
+      expect(dragged.every(top => top === 16 || top === 32)).equals(true)
+      expect(dragged.at(-1)).equals(32)
+      await rerender(shown(96, false))
+      await rerender(shown(48, false))
+      const eased = (await frames(400)).map(({ top }) => top)
+      expect(Math.max(...eased)).equals(48)
+      // A render that changes no time leaves the start waiting.
+      await rerender(shown(80, false))
+      await rerender(shown(80, false))
+      expect((await frames(400)).at(-1)!.top).equals(80)
+    })
+
+    it('draws at once the snap a drag is let go at, then eases again', async () => {
+      const landed = { current: false }
+      const at = (top: number): React.ReactElement => (
+        <SharedMotionPreference.Provider value={false}>
+          <Block top={top} held={false} landed={landed} />
+        </SharedMotionPreference.Provider>
+      )
+      await render(at(16))
+      landed.current = true
+      await rerender(at(64))
+      expect(landed.current).equals(false)
+      for (const { top } of await frames(300))
+        expect(top === 16 || top === 64).equals(true)
+      expect(parseFloat(block().top)).equals(64)
+      // Let go where it was drawn already, the next change still eases.
+      landed.current = true
+      await rerender(at(64))
+      await rerender(at(16))
+      const eased = (await frames(400)).map(({ top }) => top)
+      expect(eased.some(top => top > 16 && top < 64)).equals(true)
+      expect(eased.at(-1)).equals(16)
+    })
+
+    it('draws at once a snap that comes with the let-go, back where it was picked up included', async () => {
+      // The track's own parts, wired as it wires them, over a host that keeps
+      // what a drag ends at.
+      function Dragged(): React.ReactElement {
+        const [end, setEnd] = useState('17:00')
+        const drag = useBlockDrag({
+          start: '09:00',
+          end,
+          minuteStep: 5,
+          height: HEIGHT,
+          disabled: false,
+          onDragStart: () => {},
+          onDragMove: () => {},
+          onDragEnd: (_, to) => {
+            setEnd(to)
+          },
+          onDragCancel: () => {}
+        })
+        pan = useTrackPan(
+          drag,
+          () => {},
+          () => {}
+        )
+        const span = shownSpan(drag.live, '09:00', end)
+        const style = useBlockFrame(
+          blockFrame(span, HEIGHT),
+          drag.live != null,
+          drag.landed
+        )
+        return <Animated.View testID="week-block-mon" style={style} />
+      }
+      await render(
+        <SharedMotionPreference.Provider value={false}>
+          <Dragged />
+        </SharedMotionPreference.Provider>
+      )
+      const from = at('17:00')
+      const hold = async (): Promise<void> => {
+        await act(async () => {
+          pan.onBegin({ ...press(from), handlerTag: TAG })
+          pan.onActivate(touch(from))
+        })
+      }
+      const bottoms = async (): Promise<number[]> =>
+        (await frames(350)).map(({ bottom }) => Math.round(bottom * 10) / 10)
+      // Out by a snap, then back with the let-go alone.
+      await hold()
+      await act(async () => {
+        pan.onUpdate(touch(from + 4))
+      })
+      expect((await bottoms()).at(-1)).equals(from + 4)
+      await act(async () => {
+        pan.onDeactivate(letGo(from))
+        pan.onFinalize()
+      })
+      for (const bottom of await bottoms())
+        expect([from, from + 4]).includes(bottom)
+      expect((await bottoms()).at(-1)).equals(from)
+      // An hour up, with the let-go alone.
+      await hold()
+      await act(async () => {
+        pan.onDeactivate(letGo(from - 16))
+        pan.onFinalize()
+      })
+      const last = await bottoms()
+      for (const bottom of last) expect([from, from - 16]).includes(bottom)
+      expect(last.at(-1)).equals(from - 16)
+      // Drawn at once, not after the four frames an ease waits.
+      expect(last.filter(bottom => bottom === from).length).lessThan(5)
+    })
+
+    it('stands where it is for a change that turns an ease back, until that starts', async () => {
+      await render(shown(16, false))
+      await rerender(shown(160, false))
+      await frames(130)
+      await rerender(shown(16, false))
+      await frames(40)
+      const stood = parseFloat(block().top)
+      expect(stood).greaterThan(16)
+      expect(stood).lessThan(160)
+      const back = (await frames(500)).map(({ top }) => top)
+      expect(Math.max(...back)).equals(stood)
+      expect(back.at(-1)).equals(16)
+    })
+
+    it('stops an ease that waits or runs as Reduce Motion turns on, and fades the rest', async () => {
+      const at = (top: number, reduced: boolean): React.ReactElement => (
+        <SharedMotionPreference.Provider value={reduced}>
+          <Block top={top} held={false} />
+        </SharedMotionPreference.Provider>
+      )
+      for (const ran of [0, 130]) {
+        await render(at(16, false))
+        await rerender(at(160, false))
+        await frames(ran)
+        await rerender(at(160, true))
+        await frames(40)
+        const stood = parseFloat(block().top)
+        expect(stood).lessThan(160)
+        if (ran > 0) expect(stood).greaterThan(16)
+        const drawn = await frames(500)
+        for (const { top } of drawn) expect([stood, 160]).includes(top)
+        expect(Math.min(...drawn.map(({ opacity }) => opacity))).lessThan(0.5)
+        expect(drawn.at(-1)).deep.include({ top: 160, bottom: 200, opacity: 1 })
+        await unmount()
+      }
+      // Turned on at rest, it does nothing.
+      await render(at(16, false))
+      await rerender(at(16, true))
+      for (const { top, opacity } of await frames(200))
+        expect([top, opacity]).deep.equals([16, 1])
+    })
+
+    it('draws a dragged frame at once', async () => {
+      await render(shown(16, false))
+      await rerender(shown(64, true))
+      const drawn = await frames(120)
+      expect(
+        drawn.every(({ top }) => top === 16 || top === 64),
+        'never between'
+      ).equals(true)
+      expect(drawn.at(-1)!.top).equals(64)
+      // Let go where it is: nothing moves.
+      await rerender(shown(64, false))
+      for (const { top } of await frames(80)) expect(top).equals(64)
+    })
   })
 
   describe('the adjustable block', () => {

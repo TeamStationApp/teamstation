@@ -1,18 +1,27 @@
-import React, { useMemo, useRef } from 'react'
-import {
-  type AccessibilityActionEvent,
-  View,
-  type ViewProps
-} from 'react-native'
+import React, { useLayoutEffect, useMemo, useRef } from 'react'
+import type { AccessibilityActionEvent, View, ViewProps } from 'react-native'
 import {
   GestureDetector,
   GestureStateManager,
   PointerType,
   usePanGesture
 } from 'react-native-gesture-handler'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withTiming
+} from 'react-native-reanimated'
 
 import { lightHaptic } from '../scoring/lightHaptic'
 import { useTheme } from '../theme/ThemeContext'
+import { CAPSULE_TIMING } from './capsuleMotion'
+import { START_FRAMES, useDrawnStart } from './drawnStart'
+import { paced, standStill } from './pacedMotion'
+import { useEasedOpacity } from './presenceMotion'
+import { useMotionPreference } from './useMotionPreference'
 import type { WeekColumnDay } from './weekScheduleDays'
 import {
   type BlockSpan,
@@ -30,6 +39,7 @@ import {
   blockName,
   blockTimes,
   getTrackStyles,
+  OFF_OPACITY,
   shownSpan,
   TrackLines,
   useBlockDrag,
@@ -45,10 +55,11 @@ export type { WeekScheduleTrackProps } from './weekScheduleTrackParts'
  * The phone's: a pan that a 250 ms hold activates, so a finger that moves
  * sooner fails it and the screen (or the week, sideways) scrolls; a press
  * off the block and its grab areas fails it at once, so the screen scrolls
- * from there however long the finger rests; the block drawn from the
- * drag's times in its React style, as the web's is (each snap renders the
- * track on the JS thread anyway); a tick at the pick-up and at each snap. The block is an adjustable
- * element whose increment and decrement move it whole.
+ * from there however long the finger rests; a tick at the pick-up and at
+ * each snap. The block is drawn at a drag's snaps at once, under the finger,
+ * and eases to times that change any other way; the track dims as its day
+ * turns off. The block is an adjustable element whose increment and
+ * decrement move it whole.
  */
 export const WeekScheduleTrack = React.memo(function WeekScheduleTrack({
   day,
@@ -81,6 +92,12 @@ export const WeekScheduleTrack = React.memo(function WeekScheduleTrack({
   })
   const track = useRef<React.ComponentRef<typeof View>>(null)
   const span = shownSpan(drag.live, start, end)
+  const dim = useEasedOpacity(off ? OFF_OPACITY : 1, START_FRAMES)
+  const frame = useBlockFrame(
+    blockFrame(span, height),
+    drag.live != null,
+    drag.landed
+  )
   const gesture = useTrackPan(drag, () => {
     lightHaptic(track.current)
   })
@@ -106,15 +123,15 @@ export const WeekScheduleTrack = React.memo(function WeekScheduleTrack({
   const pan = usePanGesture(options)
   return (
     <GestureDetector gesture={pan}>
-      <View
+      <Animated.View
         ref={track}
         testID={`week-track-${day.key}`}
-        style={[styles.track, off && styles.off]}
+        style={[styles.track, dim]}
       >
         <TrackLines theme={theme} />
-        <View
+        <Animated.View
           testID={`week-block-${day.key}`}
-          style={[styles.block, blockFrame(span, height)]}
+          style={[styles.block, frame]}
           {...blockAccessibility({
             label,
             day,
@@ -124,7 +141,7 @@ export const WeekScheduleTrack = React.memo(function WeekScheduleTrack({
             onAdjust
           })}
         />
-      </View>
+      </Animated.View>
     </GestureDetector>
   )
 })
@@ -137,6 +154,86 @@ const STIR = 4
  * Android and 10 on iOS the pan fails.
  */
 const DRIFT = 12
+
+/** With Reduce Motion on, half of the block's fade out and back in. */
+const HALF_FADE_MS = 80
+
+/**
+ * The block's style at `frame`. While a finger drags it (`held`) each new
+ * frame is drawn at once, as is the one it is let go at (`landed`); any other change eases both edges there together,
+ * from wherever they are, to a stop, once the commits that brought it are
+ * drawn. With Reduce Motion on it fades out where it was and in where it goes,
+ * from the middle of an ease too, should it turn on there.
+ */
+export function useBlockFrame(
+  frame: { top: number; height: number },
+  held: boolean,
+  landed?: React.RefObject<boolean>
+): ReturnType<
+  typeof useAnimatedStyle<{ top: number; height: number; opacity: number }>
+> {
+  const reduced = useMotionPreference(true)
+  const top = useSharedValue(frame.top)
+  // Its two edges, not its height, so that one that stays put never moves.
+  const bottom = useSharedValue(frame.top + frame.height)
+  const shown = useSharedValue(1)
+  const last = useRef(frame)
+  const wasReduced = useRef(reduced)
+  const start = useDrawnStart()
+  useLayoutEffect(() => {
+    const dropped = landed?.current === true
+    if (landed != null) landed.current = false
+    const from = last.current
+    const turned = reduced && !wasReduced.current
+    wasReduced.current = reduced
+    last.current = frame
+    const end = frame.top + frame.height
+    if (from.top === frame.top && from.height === frame.height) {
+      // Reduce Motion turned on over an ease: the block fades the rest of the
+      // way.
+      if (!turned || (top.value === frame.top && bottom.value === end)) return
+    }
+    if (held || dropped) {
+      start.drop()
+      top.value = frame.top
+      bottom.value = end
+      shown.value = 1
+      return
+    }
+    const move = (): void => {
+      if (!reduced) {
+        top.value = paced(withTiming(frame.top, CAPSULE_TIMING))
+        bottom.value = paced(withTiming(end, CAPSULE_TIMING))
+        shown.value = paced(withTiming(1, CAPSULE_TIMING))
+        return
+      }
+      const half = { ...CAPSULE_TIMING, duration: HALF_FADE_MS }
+      const jump = { ...CAPSULE_TIMING, duration: 0 }
+      // Never reduced themselves: a reduced delay is skipped, and the block
+      // would jump before it faded out.
+      shown.value = paced(
+        withSequence(
+          ReduceMotion.Never,
+          withTiming(0, half),
+          withTiming(1, half)
+        )
+      )
+      top.value = paced(
+        withDelay(HALF_FADE_MS, withTiming(frame.top, jump), ReduceMotion.Never)
+      )
+      bottom.value = paced(
+        withDelay(HALF_FADE_MS, withTiming(end, jump), ReduceMotion.Never)
+      )
+    }
+    standStill(top, bottom, shown)
+    start.begin(START_FRAMES, move)
+  }, [frame, held, landed, reduced, top, bottom, shown, start])
+  return useAnimatedStyle(() => ({
+    top: top.value,
+    height: bottom.value - top.value,
+    opacity: shown.value
+  }))
+}
 
 /** Where a pan event is; with more fingers down, their average. */
 export interface TrackTouch {
