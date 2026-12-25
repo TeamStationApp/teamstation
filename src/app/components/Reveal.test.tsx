@@ -1022,6 +1022,7 @@ describe('useMovedTransition', () => {
     const to = { targetOriginX: 11, targetOriginY: 12 }
     const next = { targetWidth: 13, targetHeight: 14 }
     const values = { ...from, ...size, ...to, ...next }
+    const old = { originX: 1, originY: 2, width: 3, height: 4 }
     const [moved, held] = given.map(layout => {
       const move = (
         layout as unknown as (at: typeof values) => {
@@ -1035,7 +1036,7 @@ describe('useMovedTransition', () => {
         expect(each.reduceMotion, name).equals(false)
         each.onStart(each, at[name], 0)
       }
-      return (now: number) => {
+      const frame = (now: number): Record<string, number> => {
         const drawn: Record<string, number> = {}
         for (const [name, each] of Object.entries(move.animations)) {
           each.onFrame(each, now)
@@ -1043,8 +1044,12 @@ describe('useMovedTransition', () => {
         }
         return drawn
       }
+      // Told of no turn, it stays where it was, then begins one of its own.
+      const { originX, originY, width, height } = frame(100)
+      expect({ originX, originY, width, height }).deep.equals(old)
+      frame(150)
+      return (now: number) => frame(150 + now)
     })
-    const old = { originX: 1, originY: 2, width: 3, height: 4 }
     const there = { originX: 11, originY: 12, width: 13, height: 14 }
     expect(held(16)).deep.equals(old)
     expect(held(64)).deep.equals(old)
