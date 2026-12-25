@@ -47,6 +47,7 @@ export function Expanding({
   gap = 0,
   ms,
   resize = false,
+  resizeOn,
   gentleClose = false,
   gentle = false,
   style,
@@ -82,6 +83,14 @@ export function Expanding({
    * a row in it collapses, keeps the ease out, which follows it closely.
    */
   resize?: boolean | 'gentle'
+  /**
+   * With `resize`, what its content shows, as one key: only a change of height
+   * that comes with another key eases, and any other is taken at once. For a
+   * long list that draws the rows near the screen, whose height moves as it
+   * scrolls by what those rows turn out to measure, and whose rows ease on
+   * their own as they come and go.
+   */
+  resizeOn?: string
   /**
    * Whether it collapses on an ease in and out rather than an ease out: its
    * first frames clip almost nothing, so a line at its bottom fades with the
@@ -195,9 +204,27 @@ export function Expanding({
   const laidOut = useRef<number | undefined>(undefined)
   /** Which resize is running, as `moving`. */
   const sizing = useRef(0)
+  /** Whether a height is easing to a new one, which another then moves on. */
+  const easing = useRef(false)
   const resized = useCallback((which: number): void => {
-    if (which === sizing.current) setResizing(false)
+    if (which !== sizing.current) return
+    easing.current = false
+    setResizing(false)
   }, [])
+  /** The key as last drawn, and the one its height last eased for. */
+  const keyed = useRef(resizeOn)
+  keyed.current = resizeOn
+  const easedOn = useRef(resizeOn)
+  // A change that left the height as it was is over too: a scroll after it
+  // is not eased in its place.
+  useEffect(() => {
+    const spent = setTimeout(() => {
+      easedOn.current = resizeOn
+    }, KEY_MS)
+    return () => {
+      clearTimeout(spent)
+    }
+  }, [resizeOn])
   const sized = useAnimatedStyle(() => ({
     height:
       progress.value >= 1
@@ -240,6 +267,16 @@ export function Expanding({
                 }
                 // It only moved: it is at this height, or on its way there.
                 if (was === height) return
+                if (
+                  keyed.current !== undefined &&
+                  easedOn.current === keyed.current &&
+                  !easing.current
+                ) {
+                  held.value = height
+                  return
+                }
+                easedOn.current = keyed.current
+                easing.current = true
                 // Open and settled: ease from the height it shows to the new one.
                 // A content that changes on every frame, as a row in it grows
                 // or collapses, moves the height on with it.
@@ -267,6 +304,12 @@ export function Expanding({
 }
 
 const web = Platform.OS === 'web'
+
+/**
+ * How long after another `resizeOn` a new height still counts as its own:
+ * what it shows may fade out first, and is laid out only then.
+ */
+const KEY_MS = 500
 
 /**
  * How it clips while it is shorter than its content. A phone draws both the
