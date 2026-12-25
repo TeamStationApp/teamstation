@@ -28,6 +28,24 @@ type Numbered = CounterReading & { frame: number }
 const numbered = (readings: readonly CounterReading[]): Numbered[] =>
   readings.filter((one): one is Numbered => one.frame != null)
 
+/**
+ * What is wrong with a picture that was readable before leaving and showed
+ * nothing readable within `budgetMs` of the app being shown: a card that is
+ * black is a failed return, not one that was not measured. Null when it was
+ * readable in time, or when no picture was taken at all.
+ */
+function unseen(
+  after: readonly CounterReading[],
+  shownAtMs: number,
+  budgetMs: number
+): string | null {
+  const last = after.at(-1)
+  if (last == null) return null
+  const first = after.find(one => one.frame != null && one.atMs >= shownAtMs)
+  if (first != null && first.atMs <= shownAtMs + budgetMs) return null
+  return `black or unreadable for ${Math.round((first ?? last).atMs - shownAtMs)} ms after the app was shown`
+}
+
 /** A second's grace on where a picture may have stopped. */
 export const PLACE_SLACK_MS = 1000
 
@@ -355,7 +373,9 @@ export function playedOn(absence: {
     counter
   })
   if (left == null) reasons.push('no counter read before leaving')
-  if (back == null) reasons.push('no counter read after the return')
+  const black = unseen(absence.after, shownAtMs, budgetMs)
+  if (left != null && black != null) reasons.push(black)
+  else if (back == null) reasons.push('no counter read after the return')
   if (left == null || back == null) return verdict(null, null)
   if (from < 0) {
     reasons.push(
@@ -411,7 +431,9 @@ export function tilePlayedOn(
   }
   const { reasons } = verdict
   if (left == null) reasons.push('no counter read before leaving')
-  if (back == null) reasons.push('no counter read after the return')
+  const black = unseen(absence.after, shownAtMs, budgetMs)
+  if (left != null && black != null) reasons.push(black)
+  else if (back == null) reasons.push('no counter read after the return')
   if (left == null || back == null) return verdict
   reasons.push(...misplaced(left, back, awayAtMs, shownAtMs))
   if (from < 0) {
@@ -467,10 +489,11 @@ export function movesAgain(back: {
 } {
   const { shownAtMs, budgetMs = STEP_RULES.startBudgetMs } = back
   const after = numbered(back.after)
+  const black = unseen(back.after, shownAtMs, budgetMs)
   if (after.length === 0)
     return {
       pass: false,
-      reasons: ['no counter read after the return'],
+      reasons: [black ?? 'no counter read after the return'],
       startMs: null,
       motion: null
     }
@@ -482,7 +505,7 @@ export function movesAgain(back: {
       startMs: null,
       motion: null
     }
-  const reasons: string[] = []
+  const reasons: string[] = black == null ? [] : [black]
   const startMs = startOf(after, from, shownAtMs)
   if (startMs > budgetMs)
     reasons.push(`moved only ${startMs} ms after the app was shown`)
@@ -519,13 +542,17 @@ export const REDRAW_FRAMES = { ios: 0, android: 1 } as const
 export function stoodStill(
   paused: readonly CounterReading[],
   after: readonly CounterReading[],
-  platform: keyof typeof REDRAW_FRAMES
+  platform: keyof typeof REDRAW_FRAMES,
+  /** When the app was on the screen again (`appShown`). */
+  shownAtMs: number
 ): { pass: boolean; reasons: string[]; frame: number | null } {
   const frame = numbered(paused).at(-1)?.frame ?? null
   const seen = numbered(after)
   const reasons: string[] = []
   if (frame == null) reasons.push('no counter read while paused')
-  if (seen.length < COUNTER_RULES.minReadable)
+  const black = unseen(after, shownAtMs, STEP_RULES.startBudgetMs)
+  if (frame != null && black != null) reasons.push(black)
+  else if (seen.length < COUNTER_RULES.minReadable)
     reasons.push(`only ${seen.length} readable counters after the return`)
   const first = seen[0]?.frame
   if (frame != null && first != null) {

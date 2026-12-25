@@ -82,8 +82,9 @@ import { STEP_RULES } from '../../../rigs/playback/verdict'
  *
  * Every step's readings are recorded before anything is judged, and a
  * failing step does not hide the ones after it: the scenario fails at its
- * end with each step's reasons. A step whose counters could not be read is
- * blocked, not failed.
+ * end with each step's reasons. A step whose counter could not be read before
+ * leaving, or whose return was not filmed, is blocked, not failed; a picture
+ * that is black after the return has failed.
  */
 
 const SAMPLE_MS = 400
@@ -104,6 +105,10 @@ const FILM_AFTER_LAUNCH_MS = 3000
 const LEAVE_MS = 1500
 /** How long leaving is filmed after Home: its sound says when a loud picture stopped. */
 const LEFT_MS = 2500
+/** How long a picture that stays black is watched for coming back by itself. */
+const BLACK_WATCH_MS = 60_000
+/** The longest an iPhone plays on after the Home press. */
+const PLAYS_ON_MS = 2500
 /** Below the slowest film's own rate, so no picture is cut from it twice. */
 const FILM_FPS = 5
 /** How long a live angle is sent for: longer than the scenario. */
@@ -181,11 +186,19 @@ class PhoneApp {
 
   /**
    * When the app can last have played before it was away. Android stops the
-   * player with the Home press. iOS lets it play on out of sight for a
-   * second or more, on develop too: until Settings is in front.
+   * player with the Home press. iOS lets it play on out of sight for about
+   * two seconds, on develop too: until Settings is in front, or `PLAYS_ON_MS`
+   * when Settings is opened later than that.
    */
   awayFrom(gone: Absence): number {
-    return this.platform === 'android' ? gone.homeAnsweredMs : gone.awayAtMs
+    return this.platform === 'android'
+      ? gone.homeAnsweredMs
+      : Math.min(gone.awayAtMs, gone.homeAskedMs + PLAYS_ON_MS)
+  }
+
+  /** A step's reasons: a return that was not filmed has no clock to judge by. */
+  reasonsOf(gone: Absence, reasons: readonly string[]): string[] {
+    return gone.filmed === 0 ? gone.launch : [...gone.launch, ...reasons]
   }
 
   /** A start, counted from the return being asked for and from the app being shown. */
@@ -200,7 +213,7 @@ class PhoneApp {
   /** Records a step's verdict; `unread` reasons block rather than fail. */
   judge(step: string, reasons: readonly string[]): void {
     const unread = reasons.filter(one =>
-      /^(no counter|only \d+ readable)/.test(one)
+      /^(no counter|only \d+ readable|.*the return was not filmed)/.test(one)
     )
     const failed = reasons.filter(one => !unread.includes(one))
     this.say(
@@ -510,6 +523,14 @@ class PhoneApp {
     this.keep(`${step}, the app coming up`, { apart, pictures })
     const moreMs = (shownAtMs ?? returnedAtMs) + budgetMs + PLAY_MS - Date.now()
     if (moreMs > 0) shots.push(...(await this.sample(`${step}-later`, moreMs)))
+    // Still black, before any tap: whether it comes back by itself.
+    const last = await this.read(shots.slice(-3), tiles)
+    const backMs = (shownAtMs ?? returnedAtMs) + BLACK_WATCH_MS
+    if (tiles.some(({ name }) => last[name].every(one => one.frame == null))) {
+      this.say(`${step}: no picture; watched up to ${BLACK_WATCH_MS} ms`)
+      if (backMs > Date.now())
+        shots.push(...(await this.sample(`${step}-black`, backMs - Date.now())))
+    }
     const returned = film.filter(one => one.atMs >= returnedAtMs)
     return {
       leaving,
@@ -577,7 +598,7 @@ class PhoneApp {
     this.say(
       `${step}: moving again ${this.since(gone, verdict.startMs)}; first frame ${moved.first}, last ${moved.last}; longest freeze ${verdict.motion?.longestFreezeMs ?? '-'} ms`
     )
-    this.judge(step, [...gone.launch, ...verdict.reasons])
+    this.judge(step, this.reasonsOf(gone, verdict.reasons))
   }
 
   /** The step that leaves a playing picture: each tile plays on. */
@@ -602,7 +623,7 @@ class PhoneApp {
       after,
       gone: { ...gone, shots: undefined, leaving: undefined }
     })
-    const reasons: string[] = [...gone.launch]
+    const reasons: string[] = []
     let stopped = false
     for (const { name } of tiles) {
       const moved = movementOf(after[name], gone.returnedAtMs)
@@ -631,6 +652,11 @@ class PhoneApp {
         this.say(
           `${step} ${name}: crept at ${tile.creepRate?.toFixed(2) ?? '-'} of real time before its run; its largest jump was ${tile.jumpFrames ?? '-'} frames ahead of the time`
         )
+      const readable = after[name].find(one => one.frame != null)
+      if (verdict.reasons.some(one => one.startsWith('black')))
+        this.say(
+          `${step} ${name}: ${readable == null ? 'did not come back by itself' : `came back by itself ${readable.atMs - (gone.shownAtMs ?? gone.returnedAtMs)} ms after the app was on screen`}`
+        )
       if (!moved.moving) stopped = true
       reasons.push(...verdict.reasons.map(one => `${name} ${one}`))
     }
@@ -654,7 +680,7 @@ class PhoneApp {
     )
     this.judge(
       step,
-      reasons.map(one =>
+      this.reasonsOf(gone, reasons).map(one =>
         one.replace(/^\S+ (no counter|only \d+ readable)/, '$1')
       )
     )
@@ -672,7 +698,8 @@ class PhoneApp {
     for (const { name } of tiles) {
       this.say(`${step} ${name}: ${readingLine(seen[name], tappedMs)}`)
       const moved = movementOf(seen[name], tappedMs)
-      if (moved.first == null) reasons.push('no counter read after the tap')
+      if (moved.first == null)
+        reasons.push(`${name} was black or unreadable after the tap`)
       else if (!moved.moving) reasons.push(`${name} did not play after the tap`)
     }
     this.judge(step, reasons)
@@ -695,7 +722,7 @@ class PhoneApp {
       after,
       gone: { ...gone, shots: undefined, leaving: undefined }
     })
-    const reasons: string[] = [...gone.launch]
+    const reasons: string[] = []
     for (const { name } of tiles) {
       this.say(
         `${step} ${name}: paused ${readingLine(paused[name], gone.awayAtMs)}`
@@ -706,10 +733,15 @@ class PhoneApp {
       if (movementOf(paused[name], 0).movedFromMs != null)
         throw new Error(`${step}: the tap did not pause ${name}`)
       reasons.push(
-        ...stoodStill(paused[name], after[name], this.platform).reasons
+        ...stoodStill(
+          paused[name],
+          after[name],
+          this.platform,
+          gone.shownAtMs ?? gone.returnedAtMs
+        ).reasons
       )
     }
-    this.judge(step, reasons)
+    this.judge(step, this.reasonsOf(gone, reasons))
     await this.tapPlays(`${step}, then a tap`, tiles)
   }
 
