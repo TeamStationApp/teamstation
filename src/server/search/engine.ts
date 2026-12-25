@@ -12,7 +12,7 @@ import type {
 } from '../../common/search/types'
 import { seasonBeside } from '../../common/seasons'
 import { asUserId } from '../../common/userId'
-import { visibleScopes } from '../access'
+import { openablePeople, visibleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
@@ -56,7 +56,9 @@ import type { ReaderPoint } from './readerPlace'
  * people), in `candidateOrder`, the first
  * `RESULTS_MAX`, with the first `LOCATIONS_SHOWN` location pills.
  * `searchJev` asks Jev to re-rank the same candidates and pills, and is null
- * whenever Jev cannot answer: the lexicographic answer then stands.
+ * whenever Jev cannot answer: the lexicographic answer then stands. A slug's
+ * one row (`Gathered.bySlug`) is the whole answer: no pill comes with it, and
+ * Jev is not asked.
  */
 export const RESULTS_MAX = JEV_MAX_CANDIDATES
 
@@ -94,6 +96,8 @@ export interface SearchContext extends FactsInput {
   results: SearchResult[]
   /** The reader's home area's label, for Jev; null when it is not known. */
   readerPlace: string | null
+  /** The answer is what a slug names: nothing to rank. */
+  bySlug: boolean
 }
 
 export interface SearchAnswer {
@@ -299,7 +303,7 @@ async function resultsOf(
   // builds it; its affiliation line is the row's associations.
   const carded =
     actor != null && gathered.target != null && gathered.naming != null
-  const [[followed, associations], cards, lines] = await Promise.all([
+  const [[followed, associations], cards, lines, opens] = await Promise.all([
     read.groups ?? groupFacts(db, actor, groups),
     actor == null || !carded
       ? null
@@ -319,7 +323,19 @@ async function resultsOf(
         })(),
     people.length === 0 || carded || read.affiliations == null
       ? new Map<string, string>()
-      : read.affiliations
+      : read.affiliations,
+    // Only a slug finds somebody whose page may be closed to the reader, and
+    // Add Existing Player's card opens none.
+    actor == null || !gathered.bySlug || people.length === 0 || carded
+      ? null
+      : (async () =>
+          await openablePeople(
+            db,
+            await (reads?.scopes() ??
+              visibleScopes(db, actor.userId, actor.isAdmin)),
+            actor.userId,
+            people.map(person => person.id)
+          ))()
   ])
   const results = ordered.map(({ candidate }): SearchResult => {
     if (candidate.kind === 'person') {
@@ -331,6 +347,7 @@ async function resultsOf(
         avatarUrl: imageUrl(deps.space, candidate.avatarPath),
         associations: card?.affiliations ?? lines.get(candidate.id) ?? ''
       }
+      if (opens?.has(candidate.id) === false) person.opens = false
       if (card != null)
         person.roster = {
           gumboId: card.gumboId,
@@ -394,7 +411,8 @@ function emptyContext(ask: SearchAsk): SearchContext {
     locations: [],
     followed: new Set(),
     results: [],
-    readerPlace: null
+    readerPlace: null,
+    bySlug: false
   }
 }
 
@@ -464,7 +482,7 @@ export async function searchOnce(
         })
   // The pills are found once gather's reads have gone out, while the
   // database answers them.
-  const [gathered, locations] = await Promise.all([
+  const [gathered, suggested] = await Promise.all([
     gather(db, actor, ask, {
       onPeople,
       onGroups,
@@ -478,6 +496,7 @@ export async function searchOnce(
       return findLocations(ask.text, undefined, await near)
     })()
   ])
+  const locations = gathered.bySlug ? [] : suggested
   const ordered = [...gathered.candidates].sort(candidateOrder(ask))
   // Anybody answered past the rows the lines were started for is read now.
   const unasked = ordered.flatMap(({ candidate }) =>
@@ -517,7 +536,8 @@ export async function searchOnce(
       followed,
       results,
       // A place nothing names is no place to tell Jev.
-      readerPlace: placeName((await near)[0]?.label)
+      readerPlace: placeName((await near)[0]?.label),
+      bySlug: gathered.bySlug
     }
   }
 }
@@ -525,8 +545,8 @@ export async function searchOnce(
 /**
  * Jev's answer for the same search: its facts about every candidate and
  * pill `searchOnce` found, ranked by `jevRank`, mapped back onto the same
- * rows. Null with nothing to rank, no Jev key, or any answer `jevRank`
- * cannot use, and when `signal` aborts.
+ * rows. Null with nothing to rank, a slug's one row, no Jev key, or any
+ * answer `jevRank` cannot use, and when `signal` aborts.
  */
 export async function searchJev(
   db: Kysely<Database>,
@@ -537,6 +557,7 @@ export async function searchJev(
   signal?: AbortSignal
 ): Promise<(SearchAnswer & { model: string }) | null> {
   if (context.ordered.length + context.locations.length === 0) return null
+  if (context.bySlug) return null
   // Add Existing Player's empty field stays nearest first.
   if (!asksAnything(ask)) return null
   // Read again after each wait: a newer search may have aborted it.
