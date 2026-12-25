@@ -369,6 +369,42 @@ describe('ExistingPlayerSheet', function () {
     await lay(0)
     expect(leaves(72)).equals(true)
   })
+
+  it('offers the person a slug finds, and finds them again offline once the phone keeps them', async () => {
+    const chosen: RosterCandidate[] = []
+    const fake = await mount(undefined, chosen)
+    await answer(fake, [candidate('Mookie Betts')])
+    await type('shoo-7k2q9xwd')
+    await act(async () => {
+      timers!.fire()
+    })
+    await answer(fake, [candidate('Shohei Ohtani')])
+    await pass(200)
+    expect(node('Choose Mookie B')).equals(null)
+    await act(async () => {
+      node('Choose Shohei O')!.click()
+    })
+    expect(chosen.map(row => row.shortName)).deep.equals(['Shohei O'])
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    timers?.restore()
+    restoreRects?.()
+
+    const later = new FakeCandidateClient()
+    later.offline = true
+    later.kept.tem_falcons = [
+      candidate('Mookie Betts'),
+      { ...candidate('Shohei Ohtani'), matched: ['shoo-7k2q9xwd'] }
+    ] as RosterCandidate[]
+    await mount(later)
+    await type('shoo-7k2q9xwd')
+    await pass(200)
+    expect(node('Choose Shohei O')).not.equals(null)
+    expect(node('Choose Mookie B')).equals(null)
+    expect(later.asks).has.length(0)
+  })
 })
 
 describe('ExistingPlayerSheet motion', function () {

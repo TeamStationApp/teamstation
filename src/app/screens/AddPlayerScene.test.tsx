@@ -20,6 +20,7 @@ import {
 import { heldTimers } from '../../test/fakeScreenScope'
 import { propsOf } from '../../test/fiberProps'
 import { measureBoxes } from '../../test/measureBoxes'
+import { motionSettled } from '../../test/motionTesting'
 import { Modal } from '../components/Modal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AddPlayerScene } from './AddPlayerScene'
@@ -271,6 +272,27 @@ describe('team settings Add Player', function () {
     expect(added).deep.equals([
       'Added Corbin B to the roster. Their guardians were notified.'
     ])
+  })
+
+  it('asks for a slug as typed and adds the person it finds, who shares nothing with the reader', async () => {
+    const { fake, sent } = await open()
+    await act(async () => {
+      fake.last().resolve([burnes])
+    })
+    await input('Search players', 'shoo-7k2q9xwd')
+    await act(async () => {
+      timers!.fire()
+    })
+    expect(fake.last().q).equals('shoo-7k2q9xwd')
+    const stranger = candidate('Shohei Ohtani', { userId: 'usr_ohtani' })
+    await act(async () => {
+      fake.last().resolve([stranger])
+    })
+    await motionSettled()
+    expect(node('Choose Corbin B')).equals(null)
+    await click('Choose Shohei O')
+    await click('Add to Roster')
+    expect(sent.map(add => add.body.userId)).deep.equals(['usr_ohtani'])
   })
 
   for (const [answer, line] of [
