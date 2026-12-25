@@ -9,6 +9,7 @@ import { applyAction } from '../../common/scoring/session'
 import { copyState } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringSession } from '../../test/scoringSession'
+import { endModalMotion } from '../../test/tessTestKit'
 import { FADE_OUT_MS } from '../components/presenceMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { guestRenames } from './guestRenames'
@@ -295,6 +296,7 @@ describe('the roster screen for a coach', function () {
     expect(document.body.textContent).includes('Edit Player')
     // His Cancel closes the sheet with the rest of the discarded edits.
     await click('Cancel')
+    await endModalMotion()
     expect(document.querySelector('[aria-label="Save Player"]')).equals(null)
   })
 

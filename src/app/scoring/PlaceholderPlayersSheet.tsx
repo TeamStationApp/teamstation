@@ -8,11 +8,16 @@ import { ScoringError, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 export function PlaceholderPlayersSheet({
   visible = true,
+  onDismiss,
   onClose,
   onAdd
 }: {
-  /** False while the sheet it opened over slides away (`PlayerEntrySheet`). */
+  /**
+   * False while it slides away: after it closed (`useModalDrawn`), or with
+   * the sheet it opened over (`PlayerEntrySheet`).
+   */
   visible?: boolean
+  onDismiss?: () => void
   onClose: () => void
   onAdd: (count: number) => void | Promise<void>
 }): React.ReactElement {
@@ -47,6 +52,7 @@ export function PlaceholderPlayersSheet({
       placement="center"
       textCancel
       visible={visible}
+      onDismiss={onDismiss}
       onClose={() => {
         if (!saving.current) onClose()
       }}

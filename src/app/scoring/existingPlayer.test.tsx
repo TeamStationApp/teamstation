@@ -10,6 +10,7 @@ import { candidate, FakeCandidateClient } from '../../test/fakeCandidateClient'
 import { heldTimers } from '../../test/fakeScreenScope'
 import { measureBoxes } from '../../test/measureBoxes'
 import { scoringSession } from '../../test/scoringSession'
+import { endModalMotion } from '../../test/tessTestKit'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { RosterEditor } from './RosterEditor'
@@ -167,6 +168,7 @@ describe('adding an existing player in Set Team Rosters', function () {
     await act(async () => {
       cancels[cancels.length - 1].click()
     })
+    await endModalMotion()
     expect(node('First Name')).equals(null)
     expect(node('Choose Mookie B')).not.equals(null)
     expect(node('Search players')).not.equals(null)
@@ -186,7 +188,12 @@ describe('adding an existing player in Set Team Rosters', function () {
         body: { userId: 'usr_betts', jersey: '50', positions: ['SS'] }
       }
     ])
-    // Both sheets close; he is on the Roster tab with his badge.
+    // Both sheets slide back down, still drawn until their modals have
+    // gone (the search no longer lists him); he is on the Roster tab with
+    // his badge.
+    expect(text()).includes('Add to Roster')
+    await endModalMotion()
+    expect(text()).not.includes('Add to Roster')
     expect(node('Add to Roster')).equals(null)
     expect(node('Choose Mookie B')).equals(null)
     const row = [...document.querySelectorAll('[aria-label]')].find(one =>

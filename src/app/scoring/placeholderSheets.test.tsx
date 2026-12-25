@@ -214,6 +214,7 @@ describe('placeholder count sheet and platform adapters', function () {
         release()
         await pending
       })
+      await endModalMotion()
       expect(node('Number of placeholder players')).equals(null)
       await open()
       await click('Create')
@@ -279,6 +280,9 @@ describe('placeholder count sheet and platform adapters', function () {
       )
       cancels[cancels.length - 1].click()
     })
+    // It slides away, still drawn, until its modal has gone.
+    expect(node('Number of placeholder players')).not.equals(null)
+    await endModalMotion()
     expect(node('Number of placeholder players')).equals(null)
     await click('Create Player')
     await click('Player count 2')
