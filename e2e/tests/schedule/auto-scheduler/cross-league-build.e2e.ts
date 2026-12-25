@@ -5,7 +5,7 @@ import type { ScheduleSetup } from '../../../../src/common/divisionScheduling'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPRequest } from '../../../core/web'
+import type { HTTPRequest, HTTPResponse } from '../../../core/web'
 import {
   filmed,
   motion,
@@ -733,6 +733,22 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
   for (const [reduced, filming] of [[false], [true], [false, true]]) {
     const steps = async (s: Session): Promise<void> => {
       const { web } = s
+      // What the page sent to be saved, and what came of it.
+      const sent: string[] = []
+      const began = Date.now()
+      for (const event of [
+        'request',
+        'response',
+        'requestfinished',
+        'requestfailed'
+      ] as const)
+        web.page.on(event, (item: HTTPRequest | HTTPResponse) => {
+          const request = 'request' in item ? item.request() : item
+          if (request.url().includes('/schedule-setup'))
+            sent.push(
+              `${Date.now() - began} ${event} ${request.method()} ${new URL(request.url()).pathname.split('/').at(-2) ?? ''} ${String(request.postData()).slice(0, 220)}`
+            )
+        })
       if (s.filming === true) {
         // Fifteen teams of 3 is odd: the yellow card, over the grids.
         await saveRun(
@@ -818,9 +834,10 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
           'GET',
           setupPath(leagueOf(world, 'westside'))
         )
-        expect(crossSchedule?.leagues.map(each => each.leagueId)).deep.equals([
-          leagueOf(world, 'eastside')
-        ])
+        expect(
+          crossSchedule?.leagues.map(each => each.leagueId),
+          `the run saved after ${sent.join(', ')}`
+        ).deep.equals([leagueOf(world, 'eastside')])
       })
     }
     const checks = async (s: Session): Promise<void> => {
