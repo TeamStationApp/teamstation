@@ -210,14 +210,31 @@ export function useEasedOpacity(
 export function useMovedTransition(
   arrangement: string
 ): BaseAnimationBuilder | undefined {
+  return useMovedTransitions({ only: arrangement }).only
+}
+
+/**
+ * `useMovedTransition` for several lists at once, each with its own
+ * arrangement: for the rows of sections which move themselves. On the web a
+ * row that moved along with its section would play the section's move once
+ * more on top of it, so it is given one only when its own list changed.
+ */
+export function useMovedTransitions<K extends string>(
+  arrangements: Record<K, string>
+): Record<K, BaseAnimationBuilder | undefined> {
   const reduced = useMotionPreference(true)
-  const last = useRef(arrangement)
-  const changed = last.current !== arrangement
+  const last = useRef(arrangements)
+  const was = last.current
   useEffect(() => {
-    last.current = arrangement
-  }, [arrangement])
-  if (!reduced) return undefined
-  return Platform.OS !== 'web' || changed ? CROSS_FADE : undefined
+    last.current = arrangements
+  })
+  const moves: Partial<Record<K, BaseAnimationBuilder>> = {}
+  for (const key of Object.keys(arrangements) as K[])
+    moves[key] =
+      reduced && (Platform.OS !== 'web' || was[key] !== arrangements[key])
+        ? CROSS_FADE
+        : undefined
+  return moves as Record<K, BaseAnimationBuilder | undefined>
 }
 
 // `EASE_OUT` itself on the phones, not its curve alone: a first frame that came
