@@ -671,13 +671,13 @@ describe('MovedView, beside a CrossFade', () => {
       return null
     }
     const laid = (y: number, height: number): void => {
-      own.onLayout?.({
+      own.handleLayout?.({
         nativeEvent: { layout: { x: 0, y, width: 9, height } }
       } as unknown as LayoutChangeEvent)
     }
     await prefer(true)
     await render(<Probe key="web" />)
-    expect(own!.onLayout).equals(undefined)
+    expect(own!.handleLayout).equals(undefined)
     const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
     restore = () => {
@@ -711,7 +711,7 @@ describe('MovedView, beside a CrossFade', () => {
     expect(opacity.value).equals(0)
     await prefer(false)
     await render(<Probe key="moving" />)
-    expect(own!.onLayout).equals(undefined)
+    expect(own!.handleLayout).equals(undefined)
   })
 
   it('moving, goes along with the layout and carries nothing of its own', async () => {

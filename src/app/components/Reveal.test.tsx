@@ -1061,6 +1061,8 @@ describe('useMovedTransition', () => {
     const next = { targetWidth: 13, targetHeight: 14 }
     const values = { ...from, ...size, ...to, ...next }
     const old = { originX: 1, originY: 2, width: 3, height: 4 }
+    // By a clock ahead of any turn begun before this.
+    const start = performance.now() + 10000
     const [moved, held] = given.map(layout => {
       const move = (
         layout as unknown as (at: typeof values) => {
@@ -1072,12 +1074,12 @@ describe('useMovedTransition', () => {
       // Each runs, though the phone's own setting is on.
       for (const [name, each] of Object.entries(move.animations)) {
         expect(each.reduceMotion, name).equals(false)
-        each.onStart(each, at[name], 0)
+        each.onStart(each, at[name], start)
       }
       const frame = (now: number): Record<string, number> => {
         const drawn: Record<string, number> = {}
         for (const [name, each] of Object.entries(move.animations)) {
-          each.onFrame(each, now)
+          each.onFrame(each, start + now)
           drawn[name] = each.current
         }
         return drawn

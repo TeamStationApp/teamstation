@@ -1327,9 +1327,12 @@ describe('the Plays tab stream, reopened and ended', function () {
         if (at.style.opacity !== '') all *= Number(at.style.opacity)
       return all
     }
-    const start = async (first: StoredGame): Promise<Stream> => {
+    const start = async (
+      first: StoredGame,
+      status = 'final'
+    ): Promise<Stream> => {
       Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
-      const drawn = await stream(first, { reduced: true })
+      const drawn = await stream(first, { reduced: true, status })
       await layOut()
       return drawn
     }
@@ -1350,7 +1353,7 @@ describe('the Plays tab stream, reopened and ended', function () {
     })
 
     it('brings a line that arrives only once those below have gone from where they stood', async () => {
-      const { become } = await start(reopened(final))
+      const { become } = await start(reopened(final), 'inProgress')
       const before = new Set(testIds('plays-'))
       await become(final, 'final')
       const [came] = testIds('plays-').filter(id => !before.has(id))

@@ -37,7 +37,8 @@ const whole = (): HTMLElement => {
   const end = host.querySelector<HTMLElement>('[data-testid="end"]')!
   return end.parentElement!
 }
-const kept = (): string => whole().parentElement!.parentElement!.style.height
+const keeper = (): HTMLElement => whole().parentElement!.parentElement!
+const kept = (): string => keeper().style.height
 
 async function wait(ms: number): Promise<void> {
   await act(async () => {
@@ -146,9 +147,10 @@ describe('useOpensInView', () => {
       if (this === page()) return new window.DOMRect(0, 0, 300, WINDOW)
       const { top, height } = laid[this.dataset.testid ?? ''] ?? {
         top: 0,
-        // The page itself is as long as a phone keeps it.
+        // The page is as long as a phone keeps it, and what is in that as
+        // long as it is.
         height:
-          this.contains(whole()) && kept().endsWith('px')
+          this.contains(keeper()) && kept().endsWith('px')
             ? parseFloat(kept())
             : form
       }

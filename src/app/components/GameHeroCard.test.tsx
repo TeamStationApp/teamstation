@@ -663,7 +663,9 @@ describe('GameHeroCard', function () {
         pane = { x: 0, y: 0, width: 430, height: 900 }
         await show(final, true)
         Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
-        await show(open)
+        // As a phone first draws it, before what changes.
+        await show({ ...final, testID: 'phone' })
+        await show({ ...open, testID: 'phone' })
         const row = found('game-hero-replay-row')!
         let together = 0
         for (let frame = 0; frame < 30; frame++) {
@@ -680,7 +682,6 @@ describe('GameHeroCard', function () {
         pane = { x: 0, y: 0, width: 1200, height: 900 }
         await show(final, true)
         Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
-        // As a phone first draws it, before what changes.
         await show({ ...final, testID: 'phone' })
         await show({ ...open, testID: 'phone' })
         const [away, right] = [final.awayName, final.homeName].map(name =>

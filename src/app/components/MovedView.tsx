@@ -56,7 +56,7 @@ interface Move {
   node: RefObject<Node | null>
   place: Place
   layout: LayoutMotion | undefined
-  onLayout: ((event: LayoutChangeEvent) => void) | undefined
+  handleLayout: ((event: LayoutChangeEvent) => void) | undefined
   style: AnimatedStyle<ViewStyle> | undefined
 }
 
@@ -159,7 +159,7 @@ export function useMoved(
         }
   )
   const laidAt = useRef<{ x: number; y: number } | undefined>(undefined)
-  const onLayout = ({ nativeEvent }: LayoutChangeEvent): void => {
+  const handleLayout = ({ nativeEvent }: LayoutChangeEvent): void => {
     const { x: left, y: top } = nativeEvent.layout
     const before = laidAt.current
     laidAt.current = { x: left, y: top }
@@ -172,7 +172,7 @@ export function useMoved(
     place,
     layout: web || whole ? undefined : transition,
     // Moving, it would be told of every frame.
-    onLayout: web || whole || !reduced ? undefined : onLayout,
+    handleLayout: web || whole || !reduced ? undefined : handleLayout,
     style: reduced && web ? animated : undefined
   }
 }
@@ -287,7 +287,7 @@ function Moved({
         ref={moved.node}
         testID={testID}
         layout={moved.layout}
-        onLayout={moved.onLayout}
+        onLayout={moved.handleLayout}
         style={[style, moved.style]}
       >
         {children}

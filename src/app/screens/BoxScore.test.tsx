@@ -1227,7 +1227,11 @@ describe('the box score of a game that is reopened and ended', function () {
           ...everyone,
           batting: [
             ...everyone.batting,
-            { ...batter('home', 'Robin S'), userId: null, gumboId: 13 }
+            {
+              ...batter('home', 'Robin S'),
+              userId: userIdOfGumbo(13),
+              gumboIds: [13]
+            }
           ]
         })
         expect(names.map(seen)).deep.equals(
