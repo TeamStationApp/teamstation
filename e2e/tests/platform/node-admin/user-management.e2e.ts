@@ -89,6 +89,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/UserManagementScreen.tsx',
+    'src/app/components/PagedListEnd.tsx',
     'src/app/screens/NodeAdministrationScreen.tsx',
     'src/app/screens/AdminAccountScreen.tsx',
     'src/app/screens/nodeOnly.ts',
@@ -308,10 +309,13 @@ export default defineHarness({
         text: '.*Could not load more.*',
         timeout: 20_000
       })
-      expect(
-        (await bodyText(web)).includes('Could not load more'),
-        'the page read again'
-      ).equals(false)
+      // The words stay in the page, unseen, for as long as they fade.
+      let words = true
+      for (let at = 0; at < 20 && words; at++) {
+        words = (await bodyText(web)).includes('Could not load more')
+        if (words) await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      expect(words, 'the page read again').equals(false)
       expect(
         Math.abs((await web.web.evaluate(() => window.scrollY)) - kept),
         'the place is kept'

@@ -850,6 +850,10 @@ describe('a player’s highlights (U25)', function () {
     await press(lstrings.paged_list_retry)
     expect(text()).includes('Single e1')
     expect(text()).includes('Single e2')
+    // Retry fades out in its place.
+    await act(async () => {
+      await delay(300)
+    })
     expect(find(lstrings.paged_list_retry)).equals(undefined)
   })
 
