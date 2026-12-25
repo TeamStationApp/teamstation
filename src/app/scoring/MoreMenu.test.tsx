@@ -262,6 +262,16 @@ describe('More scoring menu', function () {
   })
 })
 
+/** The pixels in a menu's `bottom`, which also takes the page's scroll off. */
+const menuBottomOf = (panel: HTMLElement): number => {
+  const [, pixels] =
+    /^calc\(([\d.]+)px - var\(--scoring-viewport-offset, 0px\)\)$/.exec(
+      panel.style.bottom
+    ) ?? []
+  expect(pixels, panel.style.bottom).not.equals(undefined)
+  return Number(pixels)
+}
+
 describe('More menu over the deck', () => {
   const saved = {
     innerWidth: Object.getOwnPropertyDescriptor(window, 'innerWidth'),
@@ -300,7 +310,7 @@ describe('More menu over the deck', () => {
       const panel = button('More scoring actions')
       const left = px(panel.style.left)
       expect(left).equals(8)
-      expect(height - px(panel.style.bottom)).closeTo(deckTop - 8, 0.01)
+      expect(height - menuBottomOf(panel)).closeTo(deckTop - 8, 0.01)
       const center = deck.left + deck.width / 2
       expect(left + px(panel.style.width)).at.most(center - 8 + 0.01)
       expect(px(panel.style.width)).at.most(300)
@@ -313,6 +323,32 @@ describe('More menu over the deck', () => {
       if (column === width)
         // A phone keeps today's halves: the child at 50vw + 8.
         expect(childLeft).closeTo(width / 2 + 8, 0.01)
+      await click('Dismiss More')
+    })
+  // An iPhone with Safari's toolbar on Top: the scorer ends at 641 either
+  // way, and with the toolbar hidden the window ends lower and is scrolled.
+  for (const [toolbar, height, offset, foot] of [
+    ['shown', 641, 0, 465],
+    ['hidden', 749, 103, 460]
+  ] as const)
+    it(`stands just above the deck with Safari's Top toolbar ${toolbar}`, async () => {
+      for (const [key, value] of [
+        ['innerWidth', 393],
+        ['innerHeight', height]
+      ] as const)
+        Object.defineProperty(window, key, { configurable: true, value })
+      await mount()
+      const host = button('More').closest('div')!.parentElement!
+      host.dataset.testid = 'scoring-deck'
+      host.getBoundingClientRect = () => new window.DOMRect(8, 473, 377, 120)
+      await click('More')
+      const panel = button('More scoring actions')
+      const bottom = menuBottomOf(panel)
+      expect(bottom).equals(height - 473 + 8)
+      expect(641 - (bottom - offset)).equals(foot)
+      expect((panel.firstElementChild as HTMLElement).style.maxHeight).equals(
+        `calc(100dvh - ${bottom + 12}px)`
+      )
       await click('Dismiss More')
     })
 })

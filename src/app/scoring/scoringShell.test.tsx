@@ -14,6 +14,7 @@ import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
 import { App, stackFor } from '../App'
 import { BaseballScreen, controlsAboveStyle } from '../field/BaseballScreen'
+import { fieldPalette } from '../field/fieldPalette'
 import { compactToastBounds } from '../field/fieldSafeArea'
 import { StandaloneField } from '../field/StandaloneField'
 import { parseRoute } from '../navigation/routes'
@@ -318,6 +319,40 @@ describe('scoring shell and exit', function () {
     expect(loads).equals(2)
     await click('Exit Current Game')
     expect(exits).equals(1)
+  })
+  it('fills the strip above the loading and failed views with their own background', async function () {
+    const client = new TeamStationClient({ baseUrl: '/api/v1' })
+    let fail: (error: Error) => void = () => undefined
+    client.game = async () =>
+      await new Promise((_resolve, reject) => {
+        fail = reject
+      })
+    await render(
+      <ScoringScreen client={client} gameId="g1" onExit={() => undefined} />
+    )
+    const expectOwnBand = (): void => {
+      const { style } = document.querySelector<HTMLElement>(
+        '[data-testid="scoring-loading"]'
+      )!
+      const [, colour] =
+        /^0 calc\(.*--scoring-viewport-offset.*\)\) 0 0 (.+), 0 var\(.*\) 0 0 \1$/.exec(
+          style.boxShadow
+        ) ?? []
+      expect(colour, style.boxShadow).not.equals(undefined)
+      const band = document.createElement('div')
+      band.style.backgroundColor = colour
+      expect(band.style.backgroundColor).equals(style.backgroundColor)
+      expect(colour).not.equals(fieldPalette.grass)
+    }
+    expect(document.querySelector('[aria-label="Loading game"]')).not.equals(
+      null
+    )
+    expectOwnBand()
+    await act(async () => {
+      fail(new Error('missing'))
+    })
+    expect(document.body.textContent).includes('Unable to load scoring.')
+    expectOwnBand()
   })
   it('warns on dirty exit and document unload, while Undo clears the warning', async function () {
     const client = new TeamStationClient({ baseUrl: '/api/v1' })

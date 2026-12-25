@@ -308,6 +308,15 @@ describe('ball-in-play outcome menu', function () {
 })
 
 const px = (value: string): number => Number.parseFloat(value)
+/** The pixels in a menu's `bottom`, which also takes the page's scroll off. */
+const menuBottomOf = (panel: HTMLElement): number => {
+  const [, pixels] =
+    /^calc\(([\d.]+)px - var\(--scoring-viewport-offset, 0px\)\)$/.exec(
+      panel.style.bottom
+    ) ?? []
+  expect(pixels, panel.style.bottom).not.equals(undefined)
+  return Number(pixels)
+}
 /**
  * Lays the picker out in a deck at the bottom of a field column: the window
  * is `width`×`height`, the column `column` wide from its left edge, the deck
@@ -372,7 +381,7 @@ describe('ball-in-play outcome menu over the deck', function () {
       const right = 1366 - px(panel.style.right)
       expect(right).equals(deck.right)
       expect(right).at.most(1006)
-      expect(1024 - px(panel.style.bottom)).equals(deck.top - 8)
+      expect(1024 - menuBottomOf(panel)).equals(deck.top - 8)
       expect(px(panel.style.width)).equals(230)
       expect(right - px(panel.style.width)).at.least(deck.left)
       expect(panel.style.maxHeight).equals(
@@ -395,7 +404,7 @@ describe('ball-in-play outcome menu over the deck', function () {
       await click('Swing in Play')
       const panel = button('Swing in Play outcomes')
       expect(393 - px(panel.style.right)).equals(deck.right)
-      expect(852 - px(panel.style.bottom)).closeTo(deck.top - 8, 0.01)
+      expect(852 - menuBottomOf(panel)).closeTo(deck.top - 8, 0.01)
       expect(px(panel.style.width)).closeTo(393 * 0.46, 0.01)
       await click('Batter Out')
       expect(px(button('Batter Out options').style.left)).at.least(deck.left)
@@ -404,11 +413,30 @@ describe('ball-in-play outcome menu over the deck', function () {
       await act(async () => {
         window.dispatchEvent(new window.Event('resize'))
       })
-      expect(852 - px(panel.style.bottom)).equals(492)
+      expect(852 - menuBottomOf(panel)).equals(492)
     } finally {
       restore()
     }
   })
+  // An iPhone with Safari's toolbar on Top: the scorer ends at 641 either
+  // way, and with the toolbar hidden the window ends lower and is scrolled.
+  for (const [toolbar, height, offset, foot] of [
+    ['shown', 641, 0, 465],
+    ['hidden', 749, 103, 460]
+  ] as const)
+    it(`stands just above the deck with Safari's Top toolbar ${toolbar}`, async function () {
+      const { restore } = await inDeck(393, height, 393, 473)
+      try {
+        await click('Swing in Play')
+        const panel = button('Swing in Play outcomes')
+        const bottom = menuBottomOf(panel)
+        expect(bottom).equals(height - 473 + 8)
+        expect(641 - (bottom - offset)).equals(foot)
+        expect(panel.style.maxHeight).equals(`calc(100dvh - ${bottom + 12}px)`)
+      } finally {
+        restore()
+      }
+    })
 })
 
 describe('the phone in-play control', () => {
