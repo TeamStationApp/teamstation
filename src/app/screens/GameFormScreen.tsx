@@ -623,6 +623,7 @@ export function GameFormScreen({
       key={name}
       shown={confirmation === name}
       gapBefore={theme.rem(FORM_GAP_REM)}
+      fadesEvenly
     >
       <MovedView arrangement={arrangement}>
         <Card ref={page.view(name)} style={styles.card}>
