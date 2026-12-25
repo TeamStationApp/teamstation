@@ -185,6 +185,23 @@ export function attachHls(
         hasFailed
       )
     : undefined
+  // Back from the background it plays on with no picture and no error, which
+  // neither the ladder nor the live watch would ever act on. Loaded again as
+  // the ladder does, and played once it has a picture: told to play at once,
+  // it is stopped again by the player it replaces, whose last word is that it
+  // has stopped. It counts as failed until then, so the live watch loads again
+  // a load that says nothing; one that fails is the ladder's, which can be a
+  // second load when no picture follows the error within its wait.
+  if (singleLive) {
+    handle.onUnseen = () => {
+      if (!intent.wantsToPlay()) return
+      session?.recovery('stall_reload')
+      restartedAt = Date.now()
+      failedAt = handle.currentTime
+      recovering = true
+      reloadKeepingPlace()
+    }
+  }
   const onPlay = (): void => {
     wantsToPlay = true
     if (failed) restart('reload')
@@ -284,5 +301,6 @@ export function attachHls(
     handle.removeEventListener('pause', onPause)
     handle.removeEventListener('canplay', recovered)
     handle.onError = null
+    handle.onUnseen = null
   }
 }
