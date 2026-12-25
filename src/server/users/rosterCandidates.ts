@@ -122,6 +122,23 @@ export function fullAccount(user: string): RawBuilder<boolean> {
 }
 
 /**
+ * Whether the `users` row aliased `user` is somebody an add accepts, as
+ * `addExistingPlayer` tests it: a player on a live team, by this row or one
+ * merged into it, or a full account.
+ */
+export function addablePlayer(user: string): RawBuilder<boolean> {
+  return sql<boolean>`(${fullAccount(user)} or exists (
+    with recursive person_rows(id) as (
+      select ${sql.ref(`${user}.id`)}
+      union select pu.id from users pu
+        join person_rows pr on pu.merged_into = pr.id
+        where pu.merged_into is not null
+    ) select 1 from memberships pm
+      join teams pt on pt.id = pm.team_id and pt.merged_into is null
+      where pm.is_player and pm.user_id in (select id from person_rows)))`
+}
+
+/**
  * One answer per search, of at most this many rows; `limit` may ask fewer
  * beside `capped=1`.
  */
@@ -348,8 +365,9 @@ export async function hasTie(
  * team, its managing division and its league) and the asker's own wards. With
  * nothing typed, nearest first: the asker's own teams and wards (`mine`),
  * then the target's division (`division`: the game's, or any `forTeam` is in),
- * then the rest of the reach (`league`). Nobody outside the reach is found,
- * however much is typed. People already on the team, and with a game
+ * then the rest of the reach (`league`). Nobody outside the reach is found
+ * by name, however much is typed; a whole slug finds anybody the add
+ * accepts, alone (`gather`). People already on the team, and with a game
  * anybody already in it, are left out. One answer per search, of at most
  * `ask.limit` rows (up to `CANDIDATE_LIMIT.max`, which installed builds
  * ask for and count to tell the user the list was cut), in the engine's

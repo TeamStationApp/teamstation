@@ -140,6 +140,10 @@ export function nameLines(
  * `remove`'s red X in the chevron's place, which only removes. `selected`
  * marks the row a keyboard has picked.
  *
+ * Somebody whose page the reader cannot open (`opens` false) is a plain row
+ * where rows open: no target and no chevron, and assistive tech reads the
+ * name and the lines themselves. A row that chooses or removes ignores it.
+ *
  * The row is memoized, and each handler is given the row's `result`, so a
  * list can pass one handler for every row and a keystroke that leaves a
  * result as it was draws that row again not at all.
@@ -202,6 +206,7 @@ export const SearchResultRow = memo(function SearchResultRow({
       : result.cityLine
   const choosing = onAdd != null || remove != null
   const press = onAdd ?? onPress
+  const plain = !choosing && result.kind === 'person' && result.opens === false
   const Target = choosing || selected ? FadingTarget : PlainTarget
   const following = follow === 'following'
   // The name's first line's width, and each run of its first words on one
@@ -229,22 +234,26 @@ export const SearchResultRow = memo(function SearchResultRow({
     accessibilityElementsHidden: true,
     importantForAccessibility: 'no-hide-descendants'
   } as const
+  // With no target there is no label to read: the words are read instead.
+  const spoken = plain ? {} : drawn
   return (
     <Card flush testID="search-result-row">
-      <Target
-        accessibilityLabel={accessibilityLabel}
-        selected={selected}
-        disabled={disabled}
-        onPress={
-          press == null
-            ? undefined
-            : () => {
-                press(result)
-              }
-        }
-        style={styles.target}
-        lit={theme.highlightRowActiveBackground}
-      />
+      {!plain && (
+        <Target
+          accessibilityLabel={accessibilityLabel}
+          selected={selected}
+          disabled={disabled}
+          onPress={
+            press == null
+              ? undefined
+              : () => {
+                  press(result)
+                }
+          }
+          style={styles.target}
+          lit={theme.highlightRowActiveBackground}
+        />
+      )}
       <View
         style={[
           styles.row,
@@ -273,7 +282,7 @@ export const SearchResultRow = memo(function SearchResultRow({
         <View style={[styles.text, styles.through]}>
           <View style={[styles.top, styles.through]} testID="search-result-top">
             <View
-              {...drawn}
+              {...spoken}
               style={[styles.name, styles.inert]}
               testID="search-result-name"
               onLayout={event => {
@@ -335,7 +344,7 @@ export const SearchResultRow = memo(function SearchResultRow({
           )}
           {split != null && (
             <View
-              {...drawn}
+              {...spoken}
               style={styles.inert}
               testID="search-result-name-rest"
             >
@@ -346,7 +355,7 @@ export const SearchResultRow = memo(function SearchResultRow({
           )}
           {(cityLine != null || result.associations !== '') && (
             <View
-              {...drawn}
+              {...spoken}
               style={[styles.lines, styles.inert]}
               testID="search-result-lines"
             >
@@ -374,7 +383,8 @@ export const SearchResultRow = memo(function SearchResultRow({
             />
           </View>
         ) : (
-          !choosing && (
+          !choosing &&
+          !plain && (
             <View {...drawn} style={styles.inert}>
               <ButtonIcon
                 name="chevron_right"
