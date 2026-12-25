@@ -58,12 +58,12 @@ export function spotlightLayout(options: {
   const height = bottomEdge - topEdge
   const width = Math.max(0, Math.min(options.maxWidth, rightEdge - leftEdge))
   const reactions = compact ? 0 : options.reactions
+  // The actions come before the preview: the panel takes its whole content up
+  // to what the reactions and the smallest preview leave, and scrolls past it.
+  const room = height - reactions - reactionGap - minimumPreview - previewGap
   const panel = compact
     ? height
-    : Math.min(
-        Math.max(minimumPanel, Math.min(options.panel, height * 0.55)),
-        height - reactions - reactionGap - minimumPreview - previewGap
-      )
+    : Math.min(Math.max(minimumPanel, options.panel), room)
   const preview = compact
     ? 0
     : Math.min(
