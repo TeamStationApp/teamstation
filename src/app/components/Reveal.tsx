@@ -25,6 +25,7 @@ import {
   TURN_IN,
   TURN_OUT
 } from './presenceMotion'
+import { beginTurn } from './turnClock'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -440,6 +441,7 @@ function Moving({
   useLayoutEffect(() => {
     const was = last.current
     last.current = { drawn, shown }
+    if (atOnce && was != null && was.drawn !== drawn) beginTurn()
     if (Platform.OS !== 'web' && fading.current !== !moving) {
       fading.current = !moving
       emptied.current = false

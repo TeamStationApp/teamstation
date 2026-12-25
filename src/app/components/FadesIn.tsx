@@ -1,5 +1,10 @@
-import React, { useCallback, useEffect, useRef } from 'react'
-import type { LayoutChangeEvent, View, ViewStyle } from 'react-native'
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import {
+  type LayoutChangeEvent,
+  Platform,
+  type View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   type AnimatedStyle,
   ReduceMotion,
@@ -24,6 +29,20 @@ const ARRIVE = {
 const LEAVE = { ...ARRIVE, duration: 120 }
 
 /**
+ * Starts a view's fade, once, as it is first drawn: on the phones in the
+ * layout of that render, with all else that moves in it (`beginTurn`).
+ */
+export function useFadeStart(start: () => void): void {
+  const latest = useRef(start)
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') latest.current()
+  }, [])
+  useEffect(() => {
+    if (Platform.OS === 'web') latest.current()
+  }, [])
+}
+
+/**
  * Fades in as it is first drawn, as `FADE_IN` does, for what is drawn again
  * at once: on the web a view with an `entering` that is drawn a second time
  * before its first frame stands there whole until the fade starts.
@@ -43,7 +62,7 @@ export function FadesIn({
   const opacity = useSharedValue(0)
   const last = useRef(turns)
   last.current = turns
-  useEffect(() => {
+  useFadeStart(() => {
     opacity.value = fromFirstFrame(
       last.current
         ? withDelay(
@@ -53,7 +72,7 @@ export function FadesIn({
           )
         : withTiming(1, ARRIVE)
     )
-  }, [opacity])
+  })
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
     <Animated.View ref={ref} onLayout={onLayout} style={style}>

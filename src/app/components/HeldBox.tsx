@@ -23,6 +23,7 @@ import Animated, {
 
 import { fromFirstFrame } from './fromFirstFrame'
 import { JUMP, MOVE_IN, MOVE_OUT, useHeldLayout } from './presenceMotion'
+import { beginTurn } from './turnClock'
 import { useMotionPreference } from './useMotionPreference'
 
 type Node = React.ComponentRef<typeof View>
@@ -213,6 +214,7 @@ function OnPhone({
       return
     }
     since.current = performance.now()
+    beginTurn()
     height.value = withDelay(
       MOVE_OUT.duration,
       withTiming(now, JUMP),

@@ -1,6 +1,5 @@
 import React, {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState
@@ -24,7 +23,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { useTheme } from '../theme/ThemeContext'
 import { type BoxSize, useEasedSize } from './easedSize'
-import { FadesIn } from './FadesIn'
+import { FadesIn, useFadeStart } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
 import { EASE_OUT, MOVE_OUT } from './presenceMotion'
 import { Reveal } from './Reveal'
@@ -219,13 +218,13 @@ function FadingOut({
   const opacity = useSharedValue(1)
   const turns = useRef(false)
   turns.current = useTurning(turning)
-  useEffect(() => {
+  useFadeStart(() => {
     opacity.value = fromFirstFrame(
       withTiming(0, turns.current ? MOVE_OUT : LEAVE, done => {
         if (done === true) scheduleOnRN(onGone, name)
       })
     )
-  }, [name, onGone, opacity])
+  })
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
     <Animated.View aria-hidden style={[styles.leaving, place, style]}>

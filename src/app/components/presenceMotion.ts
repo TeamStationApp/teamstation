@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Platform } from 'react-native'
 import {
   type BaseAnimationBuilder,
@@ -13,6 +13,7 @@ import {
   withTiming
 } from 'react-native-reanimated'
 
+import { beginTurn, inTurn } from './turnClock'
 import { useMotionPreference } from './useMotionPreference'
 
 const easeOut = Easing.bezierFn(0.2, 0.9, 0.3, 1)
@@ -57,12 +58,28 @@ export const JUMP = { duration: 0, reduceMotion: ReduceMotion.Never }
  * change places for it: gone before any of them is drawn in its new place,
  * and coming only then, so that no two are seen over each other.
  */
-export const TURN_IN = FadeIn.delay(MOVE_OUT.duration)
-  .duration(MOVE_IN.duration)
-  .reduceMotion(ReduceMotion.Never)
-export const TURN_OUT = FadeOut.duration(MOVE_OUT.duration).reduceMotion(
-  ReduceMotion.Never
-)
+export function TURN_IN(): LayoutMove {
+  'worklet'
+  return {
+    initialValues: { opacity: 0 },
+    animations: {
+      opacity: inTurn(
+        withDelay(
+          MOVE_OUT.duration,
+          withTiming(1, MOVE_IN),
+          ReduceMotion.Never
+        )
+      )
+    }
+  }
+}
+export function TURN_OUT(): LayoutMove {
+  'worklet'
+  return {
+    initialValues: { opacity: 1 },
+    animations: { opacity: inTurn(withTiming(0, MOVE_OUT)) }
+  }
+}
 
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
@@ -75,7 +92,9 @@ type LayoutMove = ReturnType<LayoutAnimationFunction>
 function held(values: Values): LayoutMove {
   'worklet'
   const then = (to: number): number =>
-    withDelay(MOVE_OUT.duration, withTiming(to, JUMP), ReduceMotion.Never)
+    inTurn(
+      withDelay(MOVE_OUT.duration, withTiming(to, JUMP), ReduceMotion.Never)
+    )
   return {
     initialValues: {
       originX: values.currentOriginX,
@@ -106,10 +125,12 @@ function crossFaded(values: Values): LayoutMove {
     initialValues: { ...initialValues, opacity: 1 },
     animations: {
       ...animations,
-      opacity: withSequence(
-        ReduceMotion.Never,
-        withTiming(0, MOVE_OUT),
-        withTiming(1, MOVE_IN)
+      opacity: inTurn(
+        withSequence(
+          ReduceMotion.Never,
+          withTiming(0, MOVE_OUT),
+          withTiming(1, MOVE_IN)
+        )
       )
     }
   }
@@ -133,6 +154,9 @@ export function useMovedTransition(
   const reduced = useMotionPreference(true)
   const last = useRef(arrangement)
   const changed = last.current !== arrangement
+  useLayoutEffect(() => {
+    if (changed && reduced) beginTurn()
+  })
   useEffect(() => {
     last.current = arrangement
   }, [arrangement])
