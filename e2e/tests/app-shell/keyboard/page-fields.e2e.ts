@@ -34,6 +34,7 @@ import {
 } from '../../../rigs/app/pageKeyboard'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { endFacts } from '../../../rigs/app-shell/listEndLogic'
+import { barScale } from '../../../rigs/people/pinnedHeadLogic'
 import { tapAboveTabBar } from '../../../rigs/platform/existingPlayerNative'
 import {
   addNoteType,
@@ -101,13 +102,24 @@ async function stageOf(ctx: HarnessContext): Promise<Stage> {
   await m.launchApp({ appId })
   const { screenWidth } = (await m.platformInfo()) as { screenWidth?: number }
   const screen = screenBoxOf(await nodesOf(m))
-  // Every Pixel and Galaxy phone here is 411 or 412 dp wide.
+  // Most phones' width, until a page's tab bar gives the phone's own.
   const dp = (screenWidth ?? screen.width) / 411.4
   return { ctx, m, appId, screen, dp, log: [] }
 }
 
 async function openPage(stage: Stage, path: string): Promise<void> {
   await openInApp(stage.m, stage.appId, appLink(path))
+  // Phones are 360 to 412 dp wide: the bar's height tells which.
+  for (let wait = 0; wait < 60; wait++) {
+    const dp = barScale(await nodesOf(stage.m))
+    if (dp != null) {
+      stage.dp = dp
+      stage.log.push(`${dp} units per dp, ${stage.screen.width / dp} dp wide`)
+      return
+    }
+    await pause(500)
+  }
+  expect.fail(`no tab bar on ${path}`)
 }
 
 const at = (x: number, y: number): string => `${Math.round(x)},${Math.round(y)}`
@@ -465,7 +477,6 @@ interface Note {
   type: string
 }
 
-/** The umpire schedule at its end, its last game's note cell on screen. */
 /**
  * The umpires' schedule at its end, its last game's note cell on show: cut
  * short by the table's side, or `whole`.
@@ -642,8 +653,9 @@ async function stickyNote(ctx: HarnessContext): Promise<void> {
     )
     stage.log.push(`the column labels change by at most ${sideways} levels`)
     expect(sideways, 'the table stays where it is').lessThan(3)
-    moved(stage, recording, rows, 'before', 'raised', 'the way up')
+    const up = moved(stage, recording, rows, 'before', 'raised', 'the way up')
     moved(stage, recording, rows, 'dragging', 'after', 'the way down')
+    expect(wentBack(up, 1), 'the page only rises').lessThanOrEqual(4)
   } finally {
     keep(stage, 'sticky-note')
   }
@@ -675,8 +687,9 @@ async function openInvitation(stage: Stage): Promise<Box> {
 
 async function pinnedSettings(ctx: HarnessContext): Promise<void> {
   const stage = await stageOf(ctx)
-  const { m, dp } = stage
+  const { m } = stage
   const low = await openInvitation(stage)
+  const { dp } = stage
   let keyboard: Box | undefined
   try {
     const recording = await record(stage, 'player-settings', async mark => {
@@ -748,8 +761,18 @@ const LETTERS = { x: 0.07, up: 76 }
 
 async function keyboardHeight(ctx: HarnessContext): Promise<void> {
   const stage = await stageOf(ctx)
-  const { m, screen, dp } = stage
-  const low = await openInvitation(stage)
+  const { m, screen } = stage
+  // The last note has less under it than a taller keyboard adds on any phone,
+  // so the page is past its end once the letters are back.
+  const note = await openLastNote(stage, true)
+  const { dp } = stage
+  const cell = byId(await nodesOf(m), `umpire-note-${note.game}-${note.type}`)!
+  const inputOf = async (): Promise<Box> => {
+    const id = `umpire-note-input-${note.game}-${note.type}`
+    const input = byId(await settled(m), id)
+    expect(input, 'the note is open').not.equals(undefined)
+    return input!
+  }
   const press = async (key: { x: number; up: number }): Promise<void> => {
     await m.tapOn({
       point: at(
@@ -760,12 +783,14 @@ async function keyboardHeight(ctx: HarnessContext): Promise<void> {
   }
   const keyboards: Box[] = []
   const places: number[] = []
+  const heights: number[] = []
   try {
     /** The field, still focused, against the keyboard as it is now. */
     const read = async (shot: string): Promise<void> => {
       await pause(REST_MS)
       const keyboard = await keyboardFrame(m)
-      const field = fieldsOf(await settled(m)).at(-1)!
+      const field = await inputOf()
+      heights.push(field.height)
       keyboards.push(keyboard)
       places.push(field.y)
       stage.log.push(
@@ -777,7 +802,7 @@ async function keyboardHeight(ctx: HarnessContext): Promise<void> {
       )
     }
     const recording = await record(stage, 'keyboard-height', async mark => {
-      await tapBox(m, low)
+      await tapBox(m, cell)
       await read('letters')
       mark('letters')
       await pause(REST_MS)
@@ -798,11 +823,15 @@ async function keyboardHeight(ctx: HarnessContext): Promise<void> {
     // The keyboard as it stood would cover the field, or its space, now.
     expect(emoji.y, 'the panel is the taller').lessThan(letters.y)
     expect(
-      places[0] + low.height + ROOM_DP * dp,
+      places[0] + heights[0] + ROOM_DP * dp,
       'the field has to move for the panel'
     ).greaterThan(emoji.y)
     expect(again.y, 'the letters are back').equals(letters.y)
-    const rows = pageRows(stage, recording, emoji.y)
+    const heads = byId(await nodesOf(m), STACK)!
+    const rows = {
+      ...pageRows(stage, recording, emoji.y),
+      top: Math.round((heads.y + heads.height + 2) * recording.scale)
+    }
     const up = moved(stage, recording, rows, 'letters', 'emoji', 'taller')
     // The page comes down only by what it is past its new end, some 14 dp: a
     // recording has one or two frames of it, as of the sign-in card's.
@@ -821,15 +850,26 @@ async function keyboardHeight(ctx: HarnessContext): Promise<void> {
     await m.back()
     await keyboardGone(m)
     expectAtEnd(stage, await settled(m), 'after Back')
-    await ctx.checkpoint('heights', { expect: [{ text: 'Invite a guardian' }] })
+    await ctx.checkpoint('heights', { expect: [{ id: STACK }] })
   } finally {
     keep(stage, 'keyboard-height')
   }
 }
 
-async function growingField(ctx: HarnessContext): Promise<void> {
-  const stage = await stageOf(ctx)
-  const { m, dp, screen } = stage
+interface Emails {
+  /** The foot of the page's header. */
+  under: number
+  /** The field, the tallest on screen. */
+  field: () => Promise<Box>
+  /** Types so many more numbered lines at the field's end. */
+  lines: (count: number, end?: string) => Promise<void>
+  /** The last line's number. */
+  last: () => number
+}
+
+/** Add People, its E-mail addresses field in the middle of the screen. */
+async function openEmails(stage: Stage): Promise<Emails> {
+  const { ctx, m } = stage
   const world = await ctx.fixture('add-people')
   await ctx.signIn('leagueAdmin', m)
   await openPage(stage, `groups/team/${world.ids.teamA}/settings/people`)
@@ -846,19 +886,116 @@ async function growingField(ctx: HarnessContext): Promise<void> {
     )
   )
   if (account == null) throw new Error('no account button in the header')
-  const under = account.y + account.height + 2 * dp
-  /** The field, the tallest on screen. */
-  const field = async (): Promise<Box> =>
-    fieldsOf(await settled(m)).reduce((a, b) => (b.height > a.height ? b : a))
   let line = 0
-  const lines = async (count: number): Promise<void> => {
-    for (let n = 0; n < count; n++) {
-      line++
-      await m.inputText({ text: `demo${line}@example.com` })
-      await m.pressKey({ key: 'enter' })
-    }
-    await pause(600)
+  return {
+    under: account.y + account.height + 2 * stage.dp,
+    field: async () =>
+      fieldsOf(await settled(m)).reduce((a, b) =>
+        b.height > a.height ? b : a
+      ),
+    lines: async (count, end = '@example.com') => {
+      for (let n = 0; n < count; n++) {
+        line++
+        await m.inputText({ text: `demo${line}${end}` })
+        await m.pressKey({ key: 'enter' })
+      }
+      await pause(600)
+    },
+    last: () => line
   }
+}
+
+/** Lines enough for a field taller than any phone's page. */
+const TALL_LINES = 46
+
+/**
+ * A line tapped in a field taller than the page, clear of the header and of
+ * the keyboard: nothing moves, and what is typed there shows.
+ */
+async function tallField(ctx: HarnessContext): Promise<void> {
+  const stage = await stageOf(ctx)
+  const { m } = stage
+  const { under, field, lines } = await openEmails(stage)
+  const { dp } = stage
+  try {
+    const empty = await field()
+    await m.tapOn({ point: at(empty.x + 60 * dp, empty.y + 24 * dp) })
+    await keyboardFrame(m)
+    await lines(TALL_LINES, '')
+    await m.back()
+    await keyboardGone(m)
+    let rest = await field()
+    for (let turn = 0; turn < 20 && rest.y < under + 8 * dp; turn++) {
+      await drag(stage, 150, { from: 0.25, x: 0.97 })
+      rest = await field()
+    }
+    expect(rest.y, 'the field’s top shows').greaterThan(under)
+    // Its fourth line, "demo4".
+    const line = rest.y + (12 + 24 * 3.5) * dp
+    let keyboard: Box | undefined
+    const recording = await record(stage, 'tall-field', async mark => {
+      mark('before')
+      await m.tapOn({ point: at(rest.x + 100 * dp, line) })
+      keyboard = await keyboardFrame(m)
+      await pause(REST_MS)
+      mark('tapped')
+    })
+    await prove(ctx, m, 'tall-field-tapped.png')
+    const tapped = await field()
+    stage.log.push(
+      `field ${JSON.stringify(rest)}, tapped at ${line}, keyboard ${JSON.stringify(keyboard)}, then ${JSON.stringify(tapped)}`
+    )
+    expect(
+      clearOf({ ...rest, y: line, height: 12 * dp }, keyboard!, ROOM_DP * dp),
+      'the line tapped was clear'
+    ).equals(true)
+    const rows = pageRows(stage, recording, keyboard!.y)
+    const path = pathOf(
+      framesOf(recording, 'before', 'tapped'),
+      rows,
+      Math.round((rows.bottom - rows.top) * 0.6)
+    )
+    stage.log.push(`the tap: ${path.join(' ')}`)
+    expect(
+      Math.max(...path.map(Math.abs)),
+      'the page stays in every frame'
+    ).lessThanOrEqual(4)
+    expect(
+      Math.abs(tapped.y - rest.y),
+      'the line stays where it was tapped'
+    ).lessThanOrEqual(2 * dp)
+    // As keys, where the cursor is.
+    await m.inputText({ text: 'zzz', keyPress: true })
+    await pause(600)
+    await prove(ctx, m, 'tall-field-typed.png')
+    const typed = await field()
+    expect(Math.abs(typed.y - rest.y), 'typing moves nothing').lessThanOrEqual(
+      2 * dp
+    )
+    await m.pressKey({ key: 'enter' })
+    await pause(600)
+    const entered = await field()
+    stage.log.push(`after Enter: ${JSON.stringify(entered)}`)
+    const next = entered.y + (12 + 24 * 4) * dp
+    expect(next, 'the new line is under the header').greaterThan(under)
+    expect(next + 24 * dp, 'and over the keyboard').lessThan(keyboard!.y)
+    const text = (await nodesOf(m)).find(node =>
+      (node.text ?? '').includes('demo1\n')
+    )?.text
+    expect(text?.split('\n')[3], 'typed in the line tapped').match(/^demo4z/)
+    await ctx.checkpoint('typed-in-tall-field', {
+      expect: [{ text: 'Clear E-mail addresses' }]
+    })
+  } finally {
+    keep(stage, 'tall-field')
+  }
+}
+
+async function growingField(ctx: HarnessContext): Promise<void> {
+  const stage = await stageOf(ctx)
+  const { m, screen } = stage
+  const { under, field, lines, last } = await openEmails(stage)
+  const { dp } = stage
   let keyboard: Box | undefined
   try {
     const recording = await record(stage, 'growing-field', async mark => {
@@ -874,8 +1011,10 @@ async function growingField(ctx: HarnessContext): Promise<void> {
       for (let turn = 0; turn < 30 && now.height < space; turn++) {
         await lines(1)
         now = await field()
-        stage.log.push(`line ${line}: ${JSON.stringify(now)}`)
-        expect(clearOf(now, kb), `line ${line}: the foot is clear`).equals(true)
+        stage.log.push(`line ${last()}: ${JSON.stringify(now)}`)
+        expect(clearOf(now, kb), `line ${last()}: the foot is clear`).equals(
+          true
+        )
       }
       mark('tall')
       expect(now.height, 'the field is taller than the space').gte(space)
@@ -1093,9 +1232,10 @@ async function removeAnimations(ctx: HarnessContext): Promise<void> {
 
 async function removeAnimationsHeads(ctx: HarnessContext): Promise<void> {
   const stage = await stageOf(ctx)
-  const { m, dp } = stage
+  const { m } = stage
   await m.setDarkMode({ enabled: false })
   const note = await openLastNote(stage)
+  const { dp } = stage
   try {
     await withoutAnimations(stage, async () => {
       let read: { keyboard: Box; heads: Box } | undefined
@@ -1188,7 +1328,7 @@ export default defineHarness({
   apps: ['teamstation-android'],
   secrets: [],
   costUsd: 0,
-  minutes: 8,
+  minutes: 10,
   guards: [],
   faults: ['api-500', 'api-hang', 'not-saved', 'app-crash'],
   manual: false,
@@ -1200,6 +1340,7 @@ export default defineHarness({
     'pinned-settings': pinnedSettings,
     'keyboard-height': keyboardHeight,
     'growing-field': growingField,
+    'tall-field': tallField,
     'remove-animations': removeAnimations,
     'remove-animations-heads': removeAnimationsHeads
   }
