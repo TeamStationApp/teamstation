@@ -19,6 +19,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
+import { changeTextSize, rowHeights } from '../../test/textSize'
 import {
   PriorityRankTable,
   type RankFocus,
@@ -102,6 +103,11 @@ function Table({
   )
 }
 
+/** What an element is in, itself first. */
+function* ancestors(node: Element): Generator<Element> {
+  for (let at: Element | null = node; at != null; at = at.parentElement)
+    yield at
+}
 const place = (name: string): string => `Oak Hill Sports Complex/${name}`
 const cell = (id: string): HTMLElement =>
   firstStanding(`[data-testid="rank-${id}"]`)!
@@ -178,6 +184,38 @@ describe('the field priority table', () => {
     // Three lines of 12 px text, at 1.2, and 8 px above and below.
     expect(getComputedStyle(head.firstElementChild!).fontSize).equals('12px')
     expect(3 * 12 * 1.2 + 2 * 8).lessThan(72)
+  })
+
+  it('keeps its names level with their numbers at a larger text size, both taller, its columns wider', async () => {
+    await mount(<Table />)
+    const heights = (): string[][] => {
+      const [names, numbers] = document.querySelector(
+        '[data-testid="field-ranks"]'
+      )!.firstElementChild!.children
+      return [names, numbers].map(part =>
+        rowHeights(part, '*').filter(height =>
+          /^(72|64|108|96)px$/.test(height)
+        )
+      )
+    }
+    const normal = ['72px', '64px', '64px', '64px']
+    expect(heights()).deep.equals([normal, normal])
+    const back = await changeTextSize(1.5)
+    const larger = ['108px', '96px', '96px', '96px']
+    expect(heights()).deep.equals([larger, larger])
+    // A cell of a number, or of none, fills its row but for the rule.
+    for (const box of [
+      cell('majors-f1'),
+      document.querySelector('[aria-label$=": not used"]')!
+    ])
+      expect(
+        [...ancestors(box)].map(node => {
+          const { width, height } = getComputedStyle(node)
+          return `${width} ${height}`
+        })
+      ).includes('144px 95px')
+    await back()
+    expect(heights()).deep.equals([normal, normal])
   })
 
   it('names the shortened venue too where there are several', async () => {
