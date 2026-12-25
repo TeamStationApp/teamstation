@@ -102,6 +102,7 @@ import {
   type GameTeamsRow
 } from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
+import { findSlug } from '../slugs/slugs'
 import {
   battingLines,
   battingRates,
@@ -211,6 +212,8 @@ export function teamRoutes(
           .where('user_id', 'in', person.userIds)
           .execute()
         const followed = new Set(follows.map(row => row.team_id))
+        const slug = await findSlug(db, actor, filter.q, ['team'])
+        const named = teams.filter(team => team.id === slug?.id)
         const latest = new Map<string, number>()
         for (const game of games) {
           for (const id of [game.homeTeamId, game.awayTeamId])
@@ -220,10 +223,12 @@ export function teamRoutes(
             )
         }
         res.json(
-          teams
-            .filter(team =>
-              team.name.toLowerCase().includes(filter.q.toLowerCase())
-            )
+          (named.length > 0
+            ? named
+            : teams.filter(team =>
+                team.name.toLowerCase().includes(filter.q.toLowerCase())
+              )
+          )
             .sort(
               (a, b) =>
                 [a.name.localeCompare(b.name), a.id.localeCompare(b.id)].find(

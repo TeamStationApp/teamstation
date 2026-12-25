@@ -4,6 +4,7 @@ import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import { badRequest } from '../../common/errors'
 import { wordsOf } from '../../common/search/match'
+import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { type ReaderNaming, readerNaming } from '../groups/playerNamePrivacy'
 import { openSecret, sealSecret } from '../live/secrets'
@@ -13,7 +14,8 @@ import {
   storedNamesFound,
   TYPED_WORDS_MAX
 } from '../search/gather'
-import type { Reader } from './readerNames'
+import { findSlug } from '../slugs/slugs'
+import { type Reader, readerOf } from './readerNames'
 import { shownMatches } from './rosterCandidates'
 
 /**
@@ -244,6 +246,38 @@ export async function namePage<T extends NameRow>(
     nextCursor: more ? ask.cursors.seal(read[read.length - 1]) : null,
     ...(counting ? { total: rows[0]?.total ?? 0 } : {})
   }
+}
+
+/**
+ * A page of the people `people` gives, as `namePage` reads them, or the one
+ * of them whose whole slug was typed, alone. A slug of nobody in the list
+ * searches as words. `db` is the pool: a slug that names nobody is a write
+ * (`findSlug`).
+ *
+ * The guessing limit hides nobody here: whoever may read the list finds all
+ * of it by name.
+ */
+export async function namePageOrSlug<T extends NameRow>(
+  db: Kysely<Database>,
+  actor: Actor,
+  people: RawBuilder<unknown>,
+  ask: NameAsk,
+  readsFull?: (userIds: string[]) => string[] | undefined
+): Promise<NamedRows<T>> {
+  const reader = readerOf(actor)
+  const slug = await findSlug(db, actor, ask.q, ['user'])
+  if (slug != null) {
+    const { rows, naming } = await namePage<T>(
+      db,
+      reader,
+      sql`select * from (${people}) listed where listed.id = ${slug.id}`,
+      { q: '', limit: 1, cursors: ask.cursors },
+      readsFull
+    )
+    if (rows.length > 0)
+      return { rows, naming, typed: wordsOf(ask.q), nextCursor: null }
+  }
+  return await namePage<T>(db, reader, people, ask, readsFull)
 }
 
 function copyEntry<V>(
