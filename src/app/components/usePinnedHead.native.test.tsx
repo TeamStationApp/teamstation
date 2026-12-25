@@ -726,7 +726,10 @@ describe('native pinned schedule anchoring', () => {
         await page.scroll(end + 300)
         await page.keyboard(100, { held: 0, shrinking: false })
         await page.scroll(end + 100)
-        await page.wait(270)
+        // No layout tells of the room here, so the jump is a timer's, 250 ms
+        // on: later on a busy machine, and kept for 900 ms from then.
+        for (let turn = 0; turn < 30 && page.sent.at(-1)!.y === 0; turn++)
+          await page.wait(20)
         expect(page.sent.at(-1)!.y).equals(end + 300)
         await page.keyboard(400, { held: 400, shrinking: false })
         const sent = page.sent.length
