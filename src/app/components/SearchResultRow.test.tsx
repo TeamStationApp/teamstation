@@ -468,6 +468,65 @@ describe('a search result row', function () {
     expect(lineShapes[2]).length(1)
   })
 
+  it('is a plain row for a person whose page is closed to the reader, read by its own words', async function () {
+    const closed: SearchPersonResult = { ...person, opens: false }
+    const pressed: string[] = []
+    const chevron = (): Element | null =>
+      document.querySelector('[data-testid="search-result-row"] svg')
+    await mount(
+      <SearchResultRow
+        result={closed}
+        accessibilityLabel="Open Mike Trout"
+        onPress={() => pressed.push('open')}
+      />
+    )
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="search-result-row"]'
+    )!
+    expect(row.querySelector('[role="button"]')).equals(null)
+    expect(row.querySelector('[aria-label^="Open"]')).equals(null)
+    expect(chevron()).equals(null)
+    for (const id of ['search-result-name', 'search-result-lines'])
+      expect(
+        row
+          .querySelector(`[data-testid="${id}"]`)!
+          .closest('[aria-hidden="true"]'),
+        id
+      ).equals(null)
+    await act(async () => {
+      row.click()
+    })
+    expect(pressed).deep.equals([])
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+
+    // A row that chooses or removes ignores it.
+    await mount(
+      <>
+        <SearchResultRow
+          result={closed}
+          accessibilityLabel="Choose Mike Trout"
+          onAdd={() => pressed.push('add')}
+        />
+        <SearchResultRow
+          result={closed}
+          accessibilityLabel="Mike Trout"
+          remove={{
+            accessibilityLabel: 'Remove Mike Trout',
+            onPress: () => pressed.push('remove')
+          }}
+        />
+      </>
+    )
+    await act(async () => {
+      control('Choose Mike Trout')!.click()
+    })
+    await act(async () => {
+      control('Remove Mike Trout')!.click()
+    })
+    expect(pressed).deep.equals(['add', 'remove'])
+  })
+
   it('SR3: adds on a press and removes only through its red X, in the chevron’s place', async function () {
     const calls: string[] = []
     const draw = async (

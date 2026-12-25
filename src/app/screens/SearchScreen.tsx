@@ -1,5 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import React, {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
+import {
+  ScrollView,
+  type StyleProp,
+  Text,
+  type TextStyle,
+  View
+} from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
@@ -16,11 +29,14 @@ import type {
   SearchSocketStatus
 } from '../../common/searchSocket'
 import { Screen, useDockBottom, useScreenBottom } from '../components'
+import { Expanding } from '../components/Expanding'
+import { KeptRows, outOfReach } from '../components/KeptRows'
 import { LocationPill } from '../components/LocationPill'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
 import { SearchResultRow } from '../components/SearchResultRow'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import {
   makeSearchSocket,
@@ -113,6 +129,9 @@ export function openLabel(
  * A group's Follow pill comes from the server's `follow`: absent signed out
  * and on the reader's own groups. A tap flips it at once and follows or
  * unfollows through the client, flipping back if that fails.
+ *
+ * What an answer changes moves (`ui-state-animation`): the rows as `KeptRows`
+ * moves them, and the pills and the lines above the rows open and close.
  */
 export function SearchScreen({
   client,
@@ -154,7 +173,10 @@ export function SearchScreen({
     new Map()
   )
   const [followError, setFollowError] = useState('')
-  const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
+  const clearance = useRef<(dockHeight: number) => void>(null)
+  const clear = useCallback((dockHeight: number): void => {
+    clearance.current?.(dockHeight)
+  }, [])
   const latest = useRef(0)
   // Each search is counted once it settles, as `search_submitted` with how
   // many it found and never what was typed: what the debounced HTTP search
@@ -259,7 +281,7 @@ export function SearchScreen({
   }, [socket, text, location, empty, reveals])
 
   const answered = answer?.seq === latest.current
-  const results = empty || answer == null ? [] : answer.results
+  const found = empty || answer == null ? [] : answer.results
   const suggestions =
     location != null || empty || answer == null ? [] : answer.locations
 
@@ -326,6 +348,10 @@ export function SearchScreen({
   const signedOut = status === 'unauthorized'
   // Nothing found before is shown while searching cannot go on.
   const offline = status === 'offline' || signedOut
+  const results = offline ? [] : found
+  const nothing =
+    !offline && !empty && answered && error === '' && results.length === 0
+  const gap = theme.rem(PAGE_GAP_REM)
   // A browser has no keyboard to rise over and a pointer is not a thumb: the
   // field sits at the top there, under the title, with its pills under it.
   const top = searchFieldOnTop()
@@ -351,26 +377,29 @@ export function SearchScreen({
       place={place}
     />
   )
-  const pills = !offline && suggestions.length > 0 && (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      testID="location-suggestions"
-      style={styles.suggestionsBleed}
-      contentContainerStyle={styles.suggestions}
-    >
-      {suggestions.slice(0, 4).map(suggestion => (
-        <LocationPill
-          key={suggestion.id}
-          label={suggestion.label}
-          onPress={() => {
-            setText('')
-            setLocation(suggestion)
-          }}
-        />
-      ))}
-    </ScrollView>
+  const suggested = suggestions.slice(0, 4)
+  const pills = !offline && suggested.length > 0 && (
+    <StateCrossFade id={suggested.map(each => each.id).join(' ')}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        testID="location-suggestions"
+        style={styles.suggestionsBleed}
+        contentContainerStyle={styles.suggestions}
+      >
+        {suggested.map(suggestion => (
+          <LocationPill
+            key={suggestion.id}
+            label={suggestion.label}
+            onPress={() => {
+              setText('')
+              setLocation(suggestion)
+            }}
+          />
+        ))}
+      </ScrollView>
+    </StateCrossFade>
   )
   return (
     <View style={styles.fill}>
@@ -394,33 +423,45 @@ export function SearchScreen({
               : 'Find leagues, divisions, teams and people. Public profiles show location, parent organizations, schedules and results.'}
           </Text>
           {top && field}
-          {top && pills}
-          {offline && (
-            <Text accessibilityRole="alert" style={styles.hint}>
-              {signedOut
+          {top && (
+            <View
+              {...outOfReach(pills === false)}
+              style={[
+                { marginTop: -gap },
+                pills === false && { pointerEvents: 'none' }
+              ]}
+            >
+              <Expanding open={pills !== false}>
+                <View style={{ paddingTop: gap }}>{pills}</View>
+              </Expanding>
+            </View>
+          )}
+          <PageLine
+            alert
+            text={
+              signedOut
                 ? SEARCH_SIGNED_OUT_MESSAGE
-                : 'Search needs a connection.'}
-            </Text>
-          )}
-          {!offline && error !== '' && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          )}
-          {followError !== '' && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {followError}
-            </Text>
-          )}
-          {!offline &&
-            !empty &&
-            answered &&
-            error === '' &&
-            results.length === 0 && (
-              <Text style={styles.hint}>Nothing matches.</Text>
-            )}
-          {!offline &&
-            results.map(result => {
+                : offline
+                  ? 'Search needs a connection.'
+                  : ''
+            }
+            style={styles.hint}
+            gap={gap}
+          />
+          <PageLine
+            alert
+            text={offline ? '' : error}
+            style={styles.error}
+            gap={gap}
+          />
+          <PageLine alert text={followError} style={styles.error} gap={gap} />
+          <PageLine
+            text={nothing ? 'Nothing matches.' : ''}
+            style={styles.hint}
+            gap={gap}
+          />
+          <KeptRows gap={gap}>
+            {results.map(result => {
               const label = openLabel(result, results)
               if (result.kind === 'person')
                 return (
@@ -446,12 +487,10 @@ export function SearchScreen({
                 />
               )
             })}
+          </KeptRows>
           {/* The last row clears the floating dock, and the keyboard. */}
           {!top && (
-            <SearchFieldClearance
-              dockHeight={dockHeight}
-              under={bottom - pageBottom}
-            />
+            <DockClearance heard={clearance} under={bottom - pageBottom} />
           )}
         </View>
       </Screen>
@@ -462,16 +501,71 @@ export function SearchScreen({
           side={side}
           field={field}
           pills={pills}
-          onHeight={setDockHeight}
+          onHeight={clear}
         />
       )}
     </View>
   )
 }
 
+/**
+ * A line of the page that opens when it has something to say and closes with
+ * what it last said; one text gives way to another in a cross-fade.
+ */
+function PageLine({
+  text,
+  alert = false,
+  style,
+  gap
+}: {
+  /** Empty for nothing to say. */
+  text: string
+  /** Read out as it comes. */
+  alert?: boolean
+  style: StyleProp<TextStyle>
+  /** The gap the page leaves between its children. */
+  gap: number
+}): React.ReactElement {
+  return (
+    <View {...outOfReach(text === '')} style={{ marginTop: -gap }}>
+      <Expanding open={text !== ''} resize>
+        <StateCrossFade id={text}>
+          <Text
+            accessibilityRole={alert ? 'alert' : undefined}
+            style={[style, { paddingTop: gap }]}
+          >
+            {text}
+          </Text>
+        </StateCrossFade>
+      </Expanding>
+    </View>
+  )
+}
+
+/**
+ * The room under the last row for the dock, which says its height on every
+ * frame while its pills come or go: this alone is drawn again for it, not the
+ * rows.
+ */
+function DockClearance({
+  heard,
+  under
+}: {
+  /** Set to what hears the dock's height. */
+  heard: React.Ref<(dockHeight: number) => void>
+  under: number
+}): React.ReactElement {
+  const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
+  useImperativeHandle(heard, () => setDockHeight, [])
+  return <SearchFieldClearance dockHeight={dockHeight} under={under} />
+}
+
+/** The gap between the page's children, and between its rows. */
+const PAGE_GAP_REM = 1
+
 const getStyles = cacheStyles((theme: Theme) => ({
   fill: { flex: 1 },
-  page: { gap: theme.rem(1) },
+  page: { gap: theme.rem(PAGE_GAP_REM) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,
