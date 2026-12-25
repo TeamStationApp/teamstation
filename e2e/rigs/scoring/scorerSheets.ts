@@ -16,6 +16,7 @@ import { appLink } from '../app/pointAtStack'
 import { fieldRef } from '../appFieldIds'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
+import { ADDRESS_BAR_MASK } from '../platform/browserToolbarLayout'
 import { safeSwipe } from '../swipeSafety'
 
 /**
@@ -49,6 +50,10 @@ const SAFARI_TOOLBAR = new Set([
   'All Tabs',
   'Bookmarks'
 ])
+/** The ids of a phone browser's address field, the way Mason masks it. */
+const ADDRESS_FIELD = ADDRESS_BAR_MASK.map(
+  mask => new RegExp(`^(?:${String(mask.id)})$`)
+)
 
 export const flat = (node: Node): Node[] => [
   node,
@@ -112,11 +117,20 @@ export const PHONE_SIZE = { width: 430, height: 932 }
 export interface Clearance {
   top?: number
   /**
-   * In a browser, how far above the window's foot (its toolbar) a control
-   * must end; 100 for Done and 110 for anything else when not given. The app
+   * In a browser, how far above the window's foot a control must end. Leave
+   * it unset: a control is then held 6 above Safari's own bottom toolbar (or
+   * its address field, when that sits above it) wherever Safari draws it,
+   * and only where neither shows does it fall back to 100 for Done and 110
+   * for anything else. A given `foot` replaces that measurement. The app
    * draws no bar there, so on a phone a control may reach the window's foot.
    */
   foot?: number
+  /**
+   * The button of a scoring sheet's pinned footer (Overrides' Apply
+   * Override), when the control sits on a sheet that has one: it must end
+   * above that footer, which is drawn over the foot of the sheet's content.
+   */
+  above?: string
   /** The swipe's x, as a share of the window's width (0 to 1). */
   x?: number
 }
@@ -230,12 +244,14 @@ export const SAFARI_COLLAPSED_FOOT = 60
 const PLAYER_FORM = 'First Name'
 
 /**
- * The top of the toolbar Safari draws along the bottom of the screen: its own
- * Back, Share, Tabs… buttons, outside the page, in the window's lower half.
- * Undefined where none shows. Safari 26 and 27 draw it at different heights
- * (27 moves the address bar to the top and leaves a toolbar of its own at the
- * foot), so a fixed allowance either hides a control above it or calls one
- * covered that is clear of it.
+ * The top of what Safari draws along the bottom of the screen: its own Back,
+ * Share, Tabs… buttons, and its address field when that sits above them,
+ * outside the page, in the window's lower half. Undefined where the buttons
+ * do not show.
+ * Safari 26 and 27 draw it at different heights (27 can move the address bar
+ * to the top and leave a toolbar of its own at the foot, or keep the address
+ * field above that toolbar), so a fixed allowance either hides a control
+ * above it or calls one covered that is clear of it.
  */
 export function safariChromeTop(
   all: Node[],
@@ -244,16 +260,18 @@ export function safariChromeTop(
 ): number | undefined {
   const inPage = new Set(page)
   const middle = window.y + window.height / 2
-  const tops = all
-    .filter(
-      node =>
-        !inPage.has(node) &&
-        node.bounds != null &&
-        node.bounds.y > middle &&
-        SAFARI_TOOLBAR.has(textOf(node) ?? '')
-    )
-    .map(node => node.bounds!.y)
-  return tops.length === 0 ? undefined : Math.min(...tops)
+  const low = all.filter(
+    node => !inPage.has(node) && node.bounds != null && node.bounds.y > middle
+  )
+  const toolbar = low.filter(node => SAFARI_TOOLBAR.has(textOf(node) ?? ''))
+  // The address field counts only beside the toolbar's row: alone it is the
+  // pill Safari leaves when it collapses its bars, which reach measures as
+  // the collapsed bar instead.
+  if (toolbar.length === 0) return undefined
+  const field = low.filter(node =>
+    ADDRESS_FIELD.some(id => id.test(node.id ?? ''))
+  )
+  return Math.min(...[...toolbar, ...field].map(node => node.bounds!.y))
 }
 
 /**
@@ -280,6 +298,23 @@ export function clearFoot(
   if (native) return bottom
   if (foot == null && chrome != null) return chrome - 6
   return bottom - (foot ?? (label === 'Done' ? 100 : 110))
+}
+
+/** A sheet footer's padding above its own button (ScoringSheet's footer). */
+const FOOTER_PADDING = 12
+
+/**
+ * `limit`, held 6 above the pinned footer whose button is `above` when that
+ * button is on the page: the footer starts its padding above the button, and
+ * a control under it presses the footer instead.
+ */
+export function abovePinned(
+  page: Node[],
+  limit: number,
+  above?: string
+): number {
+  const button = above == null ? undefined : named(page, above)?.bounds
+  return button == null ? limit : Math.min(limit, button.y - FOOTER_PADDING - 6)
 }
 
 /** Whether the middle of `bounds`, where a tap presses, lies outside `window`. */
@@ -466,7 +501,7 @@ export function scorerOn(
   }
   const reach = async (
     label: string,
-    { top = 80, foot, x = 0.65 }: Clearance = {}
+    { top = 80, foot, above, x = 0.65 }: Clearance = {}
   ): Promise<void> => {
     // Where the control was before the last swipe: a swipe that leaves it
     // there found the page at its end.
@@ -481,7 +516,11 @@ export function scorerOn(
       const chrome = phoneBrowser
         ? safariChromeTop(all, page, window)
         : undefined
-      const limit = clearFoot(page, window, label, native, foot, chrome)
+      const limit = abovePinned(
+        page,
+        clearFoot(page, window, label, native, foot, chrome),
+        above
+      )
       if (
         target != null &&
         target.height > 0 &&
@@ -502,7 +541,11 @@ export function scorerOn(
         where === before &&
         target.y >= top &&
         target.y + target.height <=
-          clearFoot(page, window, label, native, SAFARI_COLLAPSED_FOOT)
+          abovePinned(
+            page,
+            clearFoot(page, window, label, native, SAFARI_COLLAPSED_FOOT),
+            above
+          )
       )
         return
       before = where
