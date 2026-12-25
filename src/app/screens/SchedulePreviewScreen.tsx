@@ -358,7 +358,12 @@ export function SchedulePreviewScreen({
   const warning = warningCardStyles(theme)
   const [preview, setPreview] = useState<SchedulePreview>()
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  // What was just done, in place of the options that go with it (`publishes`),
+  // or once the calendar has faded.
+  const [{ notice, publishes = false }, setSaid] = useState<{
+    notice: string
+    publishes?: boolean
+  }>({ notice: '' })
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [option, setOption] = useState(0)
@@ -488,7 +493,7 @@ export function SchedulePreviewScreen({
     try {
       await work()
     } catch (failure) {
-      setNotice('')
+      setSaid({ notice: '' })
       setError(
         failure instanceof Error && failure.message !== ''
           ? failure.message
@@ -566,7 +571,7 @@ export function SchedulePreviewScreen({
     setTurned(true)
   }
   const recalculate = (): void => {
-    setNotice('')
+    setSaid({ notice: '' })
     run(async () => {
       const next = await scheduleBuild.run({
         mode: 'partial',
@@ -594,11 +599,11 @@ export function SchedulePreviewScreen({
         if (!current()) return
         setPreview(next)
         setError('')
-        setNotice(
-          published
+        setSaid({
+          notice: published
             ? 'Game rejected. It is listed for rescheduling.'
             : 'Game rejected.'
-        )
+        })
       }
     })
   }
@@ -728,11 +733,13 @@ export function SchedulePreviewScreen({
       <CardBand part={pinned.cardBand}>
         <Reveal still appear>
           <View style={styles.titleRow}>
-            <CrossFade id={title} hold style={styles.titleBox}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {title}
-              </Text>
-            </CrossFade>
+            <Reveal resizes boxStyle={styles.titleBox}>
+              <CrossFade id={title} hold>
+                <Text accessibilityRole="header" style={styles.title}>
+                  {title}
+                </Text>
+              </CrossFade>
+            </Reveal>
             <Button
               label="Recalculate"
               kind="secondary"
@@ -742,15 +749,18 @@ export function SchedulePreviewScreen({
             />
           </View>
           <NameLine name={about} style={styles.meta} />
-          {preview.status === 'discarded' && (
+          <Reveal shown={preview.status === 'discarded'}>
             <Text style={styles.meta}>
               This preview was replaced by a newer one.
             </Text>
-          )}
+          </Reveal>
         </Reveal>
       </CardBand>
 
-      <PillBand part={pinned.pillBand}>
+      <PillBand
+        part={pinned.pillBand}
+        above={[title, about, preview.status].join('|')}
+      >
         <Reveal still appear>
           {/* Fairness has fewer rows: the band, and all under it, ease to them.
             The rows are measured at once, for the weeks' headers. */}
@@ -849,10 +859,10 @@ export function SchedulePreviewScreen({
         <PinnedContent key={tab} part={pinned.content}>
           <Reveal still appear={reduced || !turned}>
             {/* A line above moves all of the page, an option what is under it. */}
-            <CardSwap holds={[error, notice, preview.status].join('|')}>
+            <CardSwap holds={[error, notice, preview.status].join('|')} stays>
               <View style={styles.page}>
                 <Line text={error} role="alert" style={styles.error} />
-                <Line text={notice} waits style={styles.notice} />
+                <Line text={notice} waits={!publishes} style={styles.notice} />
                 {preview.blocking != null ? (
                   <View style={warning.card} testID="preview-blocking">
                     <Text style={warning.text}>
@@ -1032,20 +1042,24 @@ export function SchedulePreviewScreen({
                                   )
                                 markChanged()
                                 setPreview(result.preview)
-                                setNotice(
-                                  [
-                                    `${plural(result.scheduled, 'game')} scheduled`,
-                                    result.awaiting > 0
-                                      ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
-                                      : '',
-                                    result.removed > 0
-                                      ? `${plural(result.removed, 'game')} replaced`
-                                      : ''
-                                  ]
-                                    .filter(part => part !== '')
-                                    .join(', ') +
+                                // It comes as the options go: later, what is
+                                // under both would go up, then back down.
+                                setSaid({
+                                  publishes: true,
+                                  notice:
+                                    [
+                                      `${plural(result.scheduled, 'game')} scheduled`,
+                                      result.awaiting > 0
+                                        ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
+                                        : '',
+                                      result.removed > 0
+                                        ? `${plural(result.removed, 'game')} replaced`
+                                        : ''
+                                    ]
+                                      .filter(part => part !== '')
+                                      .join(', ') +
                                     '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
-                                )
+                                })
                               })
                                 .catch(() => undefined)
                                 .finally(() => {
@@ -1082,7 +1096,9 @@ export function SchedulePreviewScreen({
               if (published) markChanged()
               setPreview(next)
               adding.handleClose()
-              setNotice(published ? 'Game added and proposed.' : 'Game added.')
+              setSaid({
+                notice: published ? 'Game added and proposed.' : 'Game added.'
+              })
             }).catch(() => undefined)
           }}
         />

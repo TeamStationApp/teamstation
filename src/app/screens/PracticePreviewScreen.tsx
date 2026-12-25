@@ -219,7 +219,7 @@ export function PracticePreviewScreen({
           ) : (
             // With Reduce Motion on, a line or the buttons that come or go fade
             // what is under them to its new place.
-            <CardSwap holds={[error, preview.status].join('|')}>
+            <CardSwap holds={[error, preview.status].join('|')} stays>
               <View style={styles.part}>
                 <Reveal resizes shown={error !== ''} gapAfter={theme.rem(1)}>
                   {failure}

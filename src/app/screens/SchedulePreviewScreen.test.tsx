@@ -24,7 +24,7 @@ import {
   standing,
   standingText
 } from '../../test/fadingCopy'
-import { installFrameClock, runFrames } from '../../test/frameClock'
+import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
 import {
   mount,
   preferMotion,
@@ -33,6 +33,8 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { movedViews } from '../../test/movedViews'
+import { layOutEach } from '../../test/revealDom'
 import {
   chooseCalendarDate,
   hasLabel,
@@ -886,6 +888,134 @@ describe('a schedule preview', () => {
     } finally {
       clock.restore()
     }
+  })
+
+  describe('as its line under the title takes another line to say it is published', () => {
+    const OPTIONS = 'Option 1 · RecommendedOption 2'
+    const NOTICE = 'release approval requests.'
+    const replacing = (): TeamStationClient =>
+      fakeClient(previewOf({ replacing: 2, options: [option(), option()] }))
+        .client
+    const says = (words: string) => (node: HTMLElement) =>
+      node.textContent!.includes(words)
+
+    it('eases what is under it one way with motion on, the notice coming as the options go', async () => {
+      const heightOf = (node: HTMLElement): number => {
+        const words = node.textContent!
+        if (words.startsWith('Every team'))
+          return words.includes('published') ? 38 : 19
+        if (words === OPTIONS) return 70
+        return words.startsWith('1 game scheduled') && words.endsWith(NOTICE)
+          ? 73
+          : 500
+      }
+      const clock = installFrameClock()
+      const undo = [preferMotion(false), layOutEach(heightOf)]
+      /** The height a box that eases is drawn at, by what is in it. */
+      const drawn = (fits: (node: HTMLElement) => boolean): number => {
+        const inner = [...document.querySelectorAll<HTMLElement>('div')].find(
+          node =>
+            fits(node) &&
+            node.parentElement!.style.marginTop !== '' &&
+            heightOf(node) < 500
+        )
+        const height = inner?.parentElement!.style.height ?? '0px'
+        return height === 'auto' ? heightOf(inner!) : parseFloat(height)
+      }
+      try {
+        await show(replacing())
+        await runFrames(clock, 400)
+        await tapText('Publish this option')
+        await settle(20)
+        const down: number[] = []
+        for (let frame = 0; frame < 40; frame++) {
+          down.push(
+            drawn(says('Every team')) +
+              drawn(says(OPTIONS)) +
+              drawn(says(NOTICE))
+          )
+          await runFrames(clock, FRAME_MS)
+        }
+        expect(down[0]).closeTo(19 + 70, 0.1)
+        expect(down.at(-1)).equals(38 + 73)
+        for (const [frame, height] of down.entries())
+          expect(height).least((down[frame - 1] ?? 0) - 0.1)
+        // Little by little, on the way.
+        expect(
+          down.filter(height => height > 90 && height < 110).length
+        ).greaterThan(2)
+      } finally {
+        for (const one of undo.reverse()) one()
+        clock.restore()
+      }
+    })
+
+    it('fades it to its new place with Reduce Motion on, from where it stood, and moves nothing that stands', async () => {
+      const top = (): string => {
+        const leaving = [
+          ...document.querySelectorAll<HTMLElement>('[role="tab"]')
+        ].find(says('Option 2'))!
+        expect(copyOf(leaving).leaving).equals(true)
+        return copyOf(leaving).view.style.top
+      }
+      const undo = preferMotion(true)
+      try {
+        for (const taller of [true, false]) {
+          await show(replacing())
+          await settle(300)
+          Object.defineProperty(
+            HTMLElement.prototype,
+            'getBoundingClientRect',
+            {
+              configurable: true,
+              value: () => {
+                const under = taller && says('published Oct')(document.body)
+                return new window.DOMRect(0, under ? 119 : 100, 300, 40)
+              }
+            }
+          )
+          await tapText('Publish this option')
+          await settle(20)
+          const moved = movedViews()
+          expect(moved.length).equals(taller ? 1 : 0)
+          if (taller) expect(moved[0]).includes('FairnessAll divisions')
+          expect(top()).equals(taller ? '-19px' : '0px')
+          Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+          await unmount()
+        }
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+        undo()
+      }
+    })
+
+    it('grows in the line that says a newer preview took its place', async () => {
+      const undo = [preferMotion(false), layOutEach(() => 19)]
+      const { client } = fakeClient(previewOf())
+      client.publishSchedulePreview = async () => ({
+        preview: previewOf({ status: 'discarded' }),
+        scheduled: 0,
+        awaiting: 0,
+        removed: 0
+      })
+      try {
+        await show(client)
+        expect(text()).not.includes('replaced by a newer one')
+        await tapText('Publish this option')
+        const line = [
+          ...document.querySelectorAll<HTMLElement>('div')
+        ].findLast(
+          node =>
+            node.textContent === 'This preview was replaced by a newer one.' &&
+            node.style.marginTop !== ''
+        )!
+        expect(parseFloat(line.style.height)).lessThan(19)
+        await settle(400)
+        expect(line.style.height).equals('auto')
+      } finally {
+        for (const one of undo.reverse()) one()
+      }
+    })
   })
 
   it('enables Recalculate for an added game, and says a failed reject in its sheet', async () => {

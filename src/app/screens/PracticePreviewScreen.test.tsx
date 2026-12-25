@@ -268,6 +268,35 @@ describe('practice preview screen', () => {
       }
     }
   })
+  it('fades the list out where it stood with Reduce Motion on, though the line over it takes another line', async () => {
+    const undo = preferMotion(true)
+    try {
+      await show({
+        publishPracticePreview: async () => ({ ...open, status: 'published' })
+      })
+      const list = standing('[dir="auto"]').find(
+        node => node.textContent === 'SHORTFALLS'
+      )!
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value: () =>
+          new window.DOMRect(
+            0,
+            document.body.textContent!.includes('practices published')
+              ? 119
+              : 100,
+            300,
+            40
+          )
+      })
+      await press('Publish practices')
+      expect(copyOf(list).leaving).equals(true)
+      expect(copyOf(list).view.style.top).equals('-19px')
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+      undo()
+    }
+  })
   it('fades the spinner, the reason it could not load and the practices into each other', async () => {
     let give: () => void = () => undefined
     let fail: () => void = () => undefined
