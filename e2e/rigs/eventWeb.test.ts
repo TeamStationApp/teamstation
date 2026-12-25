@@ -355,9 +355,9 @@ describe('eventWeb', function () {
           })
         ]),
         'x',
-        1,
+        200,
         async () => {
-          await new Promise(resolve => setTimeout(resolve, 5))
+          await new Promise(resolve => setTimeout(resolve, 210))
         }
       )
     } catch (error) {
