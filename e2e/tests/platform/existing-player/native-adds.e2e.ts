@@ -6,6 +6,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import type { GoldenOptions } from '../../../core/visual'
 import { navTab } from '../../../rigs/app/navTab'
+import { fieldRef } from '../../../rigs/appFieldIds'
 import {
   apiAs,
   APP_CARET,
@@ -58,8 +59,10 @@ async function typeIn(
   label: string,
   text: string
 ): Promise<void> {
-  if (ctx.surface === 'ios-app')
-    await typeIntoField(m, { id: label, name: label }, text)
+  // A field with a testID is found by it (`appFieldIds`): iOS takes the
+  // testID as its identifier, so its label no longer finds it (the Jersey
+  // Number field took no tap by its label once the app gave it one).
+  if (ctx.surface === 'ios-app') await typeIntoField(m, fieldRef(label), text)
   else await m.inputText({ text })
 }
 
