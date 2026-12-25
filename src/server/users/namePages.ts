@@ -1,9 +1,12 @@
+import { randomBytes } from 'node:crypto'
+
 import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import { badRequest } from '../../common/errors'
 import { wordsOf } from '../../common/search/match'
 import type { Database } from '../db/database'
 import { type ReaderNaming, readerNaming } from '../groups/playerNamePrivacy'
+import { openSecret, sealSecret } from '../live/secrets'
 import {
   PEOPLE_SCAN,
   PREFILTER_ROWS,
@@ -23,35 +26,58 @@ export const NAME_PAGE = { default: 50, max: 100 } as const
 /** The most characters of typed text. */
 export const NAME_QUERY_MAX = 100
 
+/** The last person of a page, by what the list sorts by, as it was read. */
+export interface NamePlace {
+  /** The folded display name. */
+  sort: string
+  id: string
+}
+
 export interface NameAsk {
   /** The typed text, trimmed. */
   q: string
-  /** The id of the last person of the page before. */
-  after?: string
+  /** Where the page before ended. */
+  after?: NamePlace
   limit: number
+  /** What seals the next page's cursor. */
+  cursors: NameCursors
 }
+
+export interface NameCursors {
+  seal: (place: NamePlace) => string
+  /** The place in a cursor `seal` made, or a 400 for anything else. */
+  open: (text: string) => NamePlace
+}
+
+/** A cursor is at least this long inside, so it does not tell a name's length. */
+const CURSOR_PAD = 240
 
 /**
- * Where a page ended, by the id of its last person alone: anybody who is
- * handed the cursor can read it, and the name the list sorts by may be one
- * this reader, or a model answering them, is shown short.
+ * A page's cursor, which only the server can make or read. It holds the name
+ * the page ended at, so a rename between two pages skips nobody, and that may
+ * be a name this reader, or a model answering them, is shown short. Made by
+ * hand it is refused: a page that started after anybody the caller named
+ * would tell where a stranger's hidden name sorts among names of their own.
+ *
+ * With no secret, as in a test, the key is this process's own.
  */
-export function encodeNameCursor(id: string): string {
-  return Buffer.from(JSON.stringify([id])).toString('base64url')
-}
-
-/** The id in a cursor a page answered, or a 400 for anything else. */
-export function decodeNameCursor(text: string): string {
-  try {
-    const held: unknown = JSON.parse(
-      Buffer.from(text, 'base64url').toString('utf8')
-    )
-    if (Array.isArray(held) && held.length === 1) {
-      const [id] = held as unknown[]
-      if (typeof id === 'string' && !id.includes('\0')) return id
+export function nameCursors(sessionSecret = ''): NameCursors {
+  const secret =
+    (sessionSecret === ''
+      ? randomBytes(32).toString('base64url')
+      : sessionSecret) + '/name-cursor'
+  return {
+    seal: ({ sort, id }) =>
+      sealSecret(secret, JSON.stringify([sort, id]).padEnd(CURSOR_PAD)),
+    open: text => {
+      try {
+        const [sort, id] = JSON.parse(openSecret(secret, text)) as string[]
+        return { sort, id }
+      } catch {
+        throw badRequest('That is not a cursor a page of this list answered')
+      }
     }
-  } catch {}
-  throw badRequest('That is not a cursor a page of this list answered')
+  }
 }
 
 /**
@@ -59,6 +85,7 @@ export function decodeNameCursor(text: string): string {
  * cursor under `cursorKey`. Any other key but `others` is a 400.
  */
 export function nameAskOf(
+  cursors: NameCursors,
   query: Record<string, unknown>,
   cursorKey: 'after' | 'cursor',
   others: readonly string[] = []
@@ -86,7 +113,8 @@ export function nameAskOf(
   return {
     q,
     limit,
-    ...(cursor == null ? {} : { after: decodeNameCursor(cursor) })
+    cursors,
+    ...(cursor == null ? {} : { after: cursors.open(cursor) })
   }
 }
 
@@ -154,7 +182,7 @@ export async function namePage<T extends NameRow>(
   const searching = typed.length > 0
   const most = searching ? PEOPLE_SCAN : ask.limit
   const counting = !searching && ask.after == null
-  const { rows } = await sql<T & { total: number }>`
+  const { rows } = await sql<T & { sort: string; total: number }>`
     with everybody as materialized (${people}),
     sorted as (
       select u.*, ts_name_fold(u.display_name) as sort from everybody u
@@ -166,15 +194,14 @@ export async function namePage<T extends NameRow>(
       where ${
         ask.after == null
           ? sql`true`
-          : sql`(sort, id) > (select ts_name_fold(last.display_name), last.id
-              from users last where last.id = ${ask.after})`
+          : sql`(sort, id) > (${ask.after.sort}, ${ask.after.id})`
       }
       order by sort, id
       limit ${most + 1}`.execute(db)
   const read = rows.slice(0, most)
   const more = rows.length > most
   const step = searching ? PREFILTER_ROWS : Math.max(1, ask.limit)
-  const kept: T[] = []
+  const kept: Array<T & NamePlace> = []
   const naming = noNaming()
   for (let from = 0; from < read.length; from += step) {
     const some = read.slice(from, from + step)
@@ -200,7 +227,7 @@ export async function namePage<T extends NameRow>(
           rows: kept,
           naming,
           typed,
-          nextCursor: encodeNameCursor(kept[kept.length - 1].id)
+          nextCursor: ask.cursors.seal(kept[kept.length - 1])
         }
       kept.push(row)
       naming.names.set(row.id, shown)
@@ -214,7 +241,7 @@ export async function namePage<T extends NameRow>(
     rows: kept,
     naming,
     typed,
-    nextCursor: more ? encodeNameCursor(read[read.length - 1].id) : null,
+    nextCursor: more ? ask.cursors.seal(read[read.length - 1]) : null,
     ...(counting ? { total: rows[0]?.total ?? 0 } : {})
   }
 }
