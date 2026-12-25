@@ -495,7 +495,11 @@ function judgeTabReturn(frames: Frame[]): void {
   // The header eases to the Roster's line: no jump between two frames.
   const header = seriesOf(frames, 'header').map(one => one?.height)
   expect(largestStep(header), 'the header’s largest step').below(20)
-  const roster = seriesOf(frames, 'roster').map(one => one?.y)
+  // Only the frames the panel is laid out on: before it mounts it reads as a
+  // 0x0 box at the origin, which is not a step it takes.
+  const roster = seriesOf(frames, 'roster').map(one =>
+    one != null && one.width > 0 && one.height > 0 ? one.y : undefined
+  )
   expect(largestStep(roster), 'the panels’ largest step').below(20)
 }
 
