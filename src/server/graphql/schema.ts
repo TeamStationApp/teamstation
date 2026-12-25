@@ -344,7 +344,10 @@ const LineScoreSideType = new GraphQLObjectType({
   description:
     'One side’s innings. A non-member gets the runs, and null for the other totals.',
   fields: {
-    runs: from(new GraphQLList(GraphQLInt)),
+    runs: from(
+      new GraphQLList(GraphQLInt),
+      'Runs in each half the side batted in, first inning first. A half with no plays has no entry, so these do not say which inning a run is in: read the line score’s `innings` to place them. A side that batted in no half holds its total as its one entry.'
+    ),
     r: count,
     h: count,
     e: count,
@@ -355,11 +358,33 @@ const LineScoreSideType = new GraphQLObjectType({
   }
 })
 
+const LineScoreInningSideType = new GraphQLObjectType({
+  name: 'LineScoreInningSide',
+  description: 'One side’s half of an inning.',
+  fields: {
+    runs: from(GraphQLInt, 'Its runs; null for a half with no plays.')
+  }
+})
+
+const LineScoreInningType = new GraphQLObjectType({
+  name: 'LineScoreInning',
+  description: 'One inning of a line score, by its number.',
+  fields: {
+    num: from(required(GraphQLInt), 'The inning’s number, the first being 1.'),
+    away: from(required(LineScoreInningSideType)),
+    home: from(required(LineScoreInningSideType))
+  }
+})
+
 const LineScoreType = new GraphQLObjectType({
   name: 'LineScore',
   fields: {
     away: from(LineScoreSideType),
-    home: from(LineScoreSideType)
+    home: from(LineScoreSideType),
+    innings: from(
+      new GraphQLList(required(LineScoreInningType)),
+      'The innings by number, first inning first, each with each side’s runs. An inning in which neither side made a play (a game imported in part) has no entry, so place each by its `num`, not its position in the list. Null for a line score stored before innings were kept; there, `runs` stand alone. A non-member gets these too.'
+    )
   }
 })
 
