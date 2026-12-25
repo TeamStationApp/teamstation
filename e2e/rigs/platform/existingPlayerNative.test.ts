@@ -17,7 +17,8 @@ import {
   PIN_DRAGS,
   pinUnderHeader,
   SCORING_CARET,
-  tapUnderHeader
+  tapUnderHeader,
+  waitForLabel
 } from './existingPlayerNative'
 
 const SCREEN = { width: 1080, height: 2340 }
@@ -481,6 +482,49 @@ describe('the existing-player rig', function () {
         waitForAnimationToEnd: async () => {}
       }
       expect(await caretSeen(m, [[52, 211, 153]])).equals(0)
+    })
+  })
+  describe('waitForLabel', function () {
+    const tree = (...texts: string[]): object => ({
+      bounds: at(0, 2340),
+      children: texts.map((text, i) => ({ text, bounds: at(100 * i, 60) }))
+    })
+
+    it('answers found once a later read shows the label', async function () {
+      const reads = [
+        tree('Add Person to Team'),
+        tree('Added Corbin B to the roster.')
+      ]
+      let i = 0
+      const m = {
+        hierarchy: async () => reads[Math.min(i++, reads.length - 1)]
+      }
+      const got = await waitForLabel(m, /Added Corbin B/, 5000, 1)
+      expect(got).deep.equals({ found: true, seen: ['Add Person to Team'] })
+      expect(i).equals(2)
+    })
+
+    it('answers what it read, each once, when the time runs out', async function () {
+      let clock = 0
+      const m = {
+        hierarchy: async () => {
+          clock += 100
+          return tree('Add Person to Team', 'Something went wrong')
+        }
+      }
+      const got = await waitForLabel(m, /Added/, 250, 1, () => clock)
+      expect(got).deep.equals({
+        found: false,
+        seen: ['Add Person to Team', 'Something went wrong']
+      })
+    })
+
+    it('keeps at most 40 labels', async function () {
+      const many = Array.from({ length: 50 }, (_, i) => `row ${i}`)
+      const m = { hierarchy: async () => tree(...many) }
+      const got = await waitForLabel(m, /never/, 0, 1)
+      expect(got.found).equals(false)
+      expect(got.seen).has.length(40)
     })
   })
 })

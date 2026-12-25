@@ -104,6 +104,31 @@ export async function onScreen(m: any, pattern: RegExp): Promise<boolean> {
   return (await labels(m)).some(node => pattern.test(node.label))
 }
 
+/**
+ * Reads the tree every `pauseMs` until a label matches `pattern` or
+ * `timeoutMs` passes. Answers whether one did, and every label read on the
+ * way (each once, at most 40), so a miss names what showed instead (an
+ * error notice, the screen the sheet went back to).
+ */
+export async function waitForLabel(
+  m: any,
+  pattern: RegExp,
+  timeoutMs: number,
+  pauseMs = 250,
+  now: () => number = Date.now
+): Promise<{ found: boolean; seen: string[] }> {
+  const seen = new Set<string>()
+  const until = now() + timeoutMs
+  for (;;) {
+    for (const { label } of await labels(m)) {
+      if (pattern.test(label)) return { found: true, seen: [...seen] }
+      if (seen.size < 40) seen.add(label)
+    }
+    if (now() >= until) return { found: false, seen: [...seen] }
+    await new Promise(resolve => setTimeout(resolve, pauseMs))
+  }
+}
+
 export async function settle(m: any, ms = 1500): Promise<void> {
   await m.waitForAnimationToEnd({ timeout: ms })
 }

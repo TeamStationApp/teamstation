@@ -26,7 +26,8 @@ import {
   tap,
   tapAboveTabBar,
   tapUnderHeader,
-  teamName
+  teamName,
+  waitForLabel
 } from '../../../rigs/platform/existingPlayerNative'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
 
@@ -351,11 +352,14 @@ export default defineHarness({
       // and a checkpoint's invariants can take that long on a cloud phone:
       // its assertVisible found it faded, there but not visible (run
       // 2026-12-03 12:43). So it is read as it shows, and the checkpoint
-      // reads what stays: Team Settings, back from the sheet.
-      await m.assertVisible({
-        text: '.*Added Corbin B to the roster.*',
-        timeout: 15000
-      })
+      // reads what stays: Team Settings, back from the sheet. The tree is
+      // read rather than asserted on, so a miss names what showed instead
+      // (iPhone 15, iOS 27: the sheet closed and no notice was matched).
+      const added = await waitForLabel(m, /Added Corbin B to the roster/, 15000)
+      expect(
+        added.found,
+        `the notice "Added Corbin B to the roster" after Add to Roster; read instead: ${added.seen.join(' | ')}`
+      ).equals(true)
       await ctx.checkpoint('team-added', {
         expect: [
           { text: 'Team Settings', timeout: 15000 },
