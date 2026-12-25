@@ -259,7 +259,14 @@ async function nativeTap(
       await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
       continue
     }
-    await m.tapOn({ ...element, timeout: 15000 })
+    // In a container, the one just found: a selector takes any text that
+    // holds the word, so the "11 teams" of a header scrolled under the strip
+    // can be tapped for the strip's Teams.
+    if (scope == null) await m.tapOn({ ...element, timeout: 15000 })
+    else {
+      const x = Math.round(node.bounds.x + node.bounds.width / 2)
+      await m.tapOn({ point: `${x},${Math.round(center)}` })
+    }
     return
   }
   throw new Error('Native action is obscured by navigation: ' + text)
