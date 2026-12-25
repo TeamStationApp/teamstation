@@ -46,6 +46,7 @@ import { EASE_OUT, useReorderedRows, withPacedTiming } from './presenceMotion'
 import { Reveal, useLeaving } from './Reveal'
 import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
+import { useTextRem } from './useTextRem'
 import { WideTable, type WideTableSpan } from './WideTable'
 
 type Input = React.ComponentRef<typeof TextInput>
@@ -79,8 +80,19 @@ const webPage = globalThis as unknown as {
   }
 }
 
-/** A body row's height, its rule included. */
+/** A body row's height, its rule included, at the normal text size. */
 export const SPREADSHEET_ROW_REM = 4
+
+/**
+ * The names' width on a phone, the same in the division grids and Group
+ * divisions, so that those of tables under one another line up. In a division
+ * grid a division's own row leaves its name 63 px less, for its check box and
+ * the room around both; `Intermediate`, the longest word of the usual names,
+ * is about 99 px at 1 rem, so the next quarter rem up.
+ */
+export const PHONE_NAMES_REM = 10.25
+/** The same where the page is wider. */
+export const WIDE_NAMES_REM = 12
 
 /** Colour and opacity only, so Reduce Motion keeps them. */
 const EASE_IN_MS = {
@@ -311,6 +323,7 @@ export function SpreadsheetCell(
 ): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const textRem = useTextRem()
   const {
     label,
     text,
@@ -318,7 +331,7 @@ export function SpreadsheetCell(
     entry = text,
     open,
     width,
-    height = theme.rem(SPREADSHEET_ROW_REM) - 1,
+    height = textRem(SPREADSHEET_ROW_REM) - 1,
     fontRem = 0.9375,
     align = 'left',
     boxed = false,
@@ -841,6 +854,7 @@ function TableFrame<R extends SpreadsheetRow>({
   handle
 }: SpreadsheetTableProps<R>): React.ReactElement {
   const theme = useTheme()
+  const textRem = useTextRem()
   const styles = getStyles(theme)
   const phone = useBreakpoint() === 'phone'
   const [why, setWhy] = useState('')
@@ -945,9 +959,9 @@ function TableFrame<R extends SpreadsheetRow>({
   )
   const head = [
     styles.row,
-    { height: headerHeight ?? theme.rem(HEADER_HEIGHT_REM) }
+    { height: headerHeight ?? textRem(HEADER_HEIGHT_REM) }
   ]
-  const body = [styles.row, styles.body]
+  const body = [styles.row, { height: textRem(SPREADSHEET_ROW_REM) }]
   /** One half of each row, which comes, goes and moves with its other half. */
   const half = (
     draw: (row: R) => React.ReactNode,
@@ -974,7 +988,7 @@ function TableFrame<R extends SpreadsheetRow>({
   let edge = 0
   for (const column of columns) {
     edges.set(column.id, edge)
-    edge += theme.rem(column.widthRem)
+    edge += textRem(column.widthRem)
   }
   /** A column's cell, in a box of its own where the column can go. */
   const inColumn = (
@@ -988,7 +1002,7 @@ function TableFrame<R extends SpreadsheetRow>({
         key={column.id}
         share={share}
         shown={shown}
-        width={theme.rem(column.widthRem)}
+        width={textRem(column.widthRem)}
         layout={columnsReordered}
       >
         {child}
@@ -999,7 +1013,7 @@ function TableFrame<R extends SpreadsheetRow>({
     if (field.current?.commit() !== false) then()
   }
   const headTitle = (column: SpreadsheetColumn): React.ReactElement => {
-    const width = { width: theme.rem(column.widthRem) }
+    const width = { width: textRem(column.widthRem) }
     return column.onPress == null ? (
       <Text
         accessibilityLabel={column.spoken}
@@ -1028,7 +1042,12 @@ function TableFrame<R extends SpreadsheetRow>({
   }
   const table = (
     <View style={styles.table}>
-      <View style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}>
+      <View
+        style={[
+          styles.names,
+          { width: textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM) }
+        ]}
+      >
         <View style={head}>
           <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
         </View>
@@ -1083,7 +1102,7 @@ function TableFrame<R extends SpreadsheetRow>({
                       rowId={row.id}
                       columnId={at.column.id}
                       nodes={nodes}
-                      width={theme.rem(at.column.widthRem)}
+                      width={textRem(at.column.widthRem)}
                       x={view == null ? undefined : edges.get(at.column.id)}
                     >
                       {cell(row, at.column)}
@@ -1139,9 +1158,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     overflow: 'hidden' as const
   },
   table: { flexDirection: 'row' as const },
-  // A rule down the names' side, where the cells slide under.
+  // A rule down the names' side, where the cells slide under. However large
+  // the text, the cells keep room to be read in beside the names.
   names: {
     flexShrink: 0,
+    maxWidth: '60%' as const,
     borderRightWidth: 1,
     borderRightColor: theme.defaultBorderColor
   },
@@ -1153,7 +1174,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.defaultBorderColor
   },
-  body: { height: theme.rem(SPREADSHEET_ROW_REM) },
   headText: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.75),
