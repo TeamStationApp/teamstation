@@ -26,6 +26,7 @@ import {
 import { GroupEmblem } from '../components/GroupEmblem'
 import { EASE_OUT } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { PHONE_NAMES_REM, WIDE_NAMES_REM } from '../components/SpreadsheetTable'
 import type { GroupTileSource } from '../components/teamTile'
 import { useTextRem } from '../components/useTextRem'
 import { ValueText } from '../components/ValueText'
@@ -82,14 +83,6 @@ export function teamsLabel(division: SetupDivision): string {
  * quarter rem up.
  */
 const CONSTRAINTS_WIDTH_REM = 5.75
-
-/**
- * The names' width on a phone. A division's own row leaves its name 63 px
- * less, for its check box and the room around both; `Intermediate`, the
- * longest word of the usual names, is about 99 px at 1 rem, so the next
- * quarter rem up.
- */
-const PHONE_NAMES_REM = 10.25
 
 export const GRID_COLUMNS: Column[] = [
   {
@@ -305,7 +298,7 @@ export function DivisionScheduleGrid({
           testID="division-schedule-names"
           style={[
             styles.names,
-            { width: textRem(phone ? PHONE_NAMES_REM : 12) }
+            { width: textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM) }
           ]}
         >
           <View style={head}>

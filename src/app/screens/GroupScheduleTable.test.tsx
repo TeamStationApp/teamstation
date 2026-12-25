@@ -147,10 +147,11 @@ describe('the division groups’ table', () => {
           .firstElementChild!.firstElementChild!
       )
     columns('96px', '136px')
-    expect(names()).equals('160px')
+    // As wide as the division grids' under it.
+    expect(names()).equals('164px')
     const back = await changeTextSize(1.5)
     columns('144px', '204px')
-    expect(names()).equals('240px')
+    expect(names()).equals('246px')
     await back()
   })
 

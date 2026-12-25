@@ -87,6 +87,17 @@ const webPage = globalThis as unknown as {
 /** A body row's height, its rule included, at the normal text size. */
 export const SPREADSHEET_ROW_REM = 4
 
+/**
+ * The names' width on a phone, the same in the division grids and Group
+ * divisions, so that those of tables under one another line up. In a division
+ * grid a division's own row leaves its name 63 px less, for its check box and
+ * the room around both; `Intermediate`, the longest word of the usual names,
+ * is about 99 px at 1 rem, so the next quarter rem up.
+ */
+export const PHONE_NAMES_REM = 10.25
+/** The same where the page is wider. */
+export const WIDE_NAMES_REM = 12
+
 /** Colour and opacity only, so Reduce Motion keeps them. */
 const EASE_IN_MS = {
   duration: 160,
@@ -1032,7 +1043,12 @@ function TableFrame<R extends SpreadsheetRow>({
   }
   const table = (
     <View style={styles.table}>
-      <View style={[styles.names, { width: textRem(phone ? 10 : 12) }]}>
+      <View
+        style={[
+          styles.names,
+          { width: textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM) }
+        ]}
+      >
         <View style={head}>
           <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
         </View>
