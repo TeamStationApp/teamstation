@@ -140,7 +140,10 @@ function scrolledBy(node: HTMLElement): number {
  * Puts the box around `view`, just taken out of the flow, where it stood in
  * the window. A page scrolled to its end is scrolled back as it gets shorter,
  * and would carry the box along. Drawn inside that box, so that it has its
- * place before Reanimated reads it, in the same commit.
+ * place before Reanimated reads it, in the same commit, and first in it: a
+ * view in the box that has a `layout` of its own (`Moved`) reads where it is
+ * as its turn comes, and before the box was put back would find itself moved,
+ * and play that move from where the box now stands.
  */
 function Placed({
   view,
@@ -811,6 +814,7 @@ function MovingReveal({
         firstMoved && !moving && Platform.OS !== 'web' && wholly
       ]}
     >
+      {leaving != null && <Placed view={inner} place={leaving} />}
       <View
         ref={inner}
         style={[
@@ -828,7 +832,6 @@ function MovingReveal({
           {shown ? children : kept.current}
         </ContentEase.Provider>
       </View>
-      {leaving != null && <Placed view={inner} place={leaving} />}
     </Animated.View>
   )
 }
