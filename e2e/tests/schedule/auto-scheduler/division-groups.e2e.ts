@@ -172,6 +172,8 @@ async function groupAndUngroup(ctx: HarnessContext): Promise<void> {
           name => `${name} ${world.nonce}`
         )
       )
+      // The spinner's room is still easing away under the columns' heads.
+      await web.m.waitForAnimationToEnd()
       const start = await placeOf(s, minors)
       await motion(s, 'division selected', async () => {
         await tapCells(s, west)
