@@ -1267,11 +1267,13 @@ describe('reopening from the game settings in the shared game scene', () => {
     expect(page().scrollTop).equals(at)
   })
 
-  it('grows the failure in above Save, changes its words in place and shrinks it away at the next attempt', async () => {
+  it('grows the failure in above Save, keeps it while the next attempt runs and changes its words in place', async () => {
     restores.push(laidOut(), preferMotion(false))
     const answers: Array<() => void> = []
     const { reopened } = await open(finished('undo'), async () => {
-      const failure = ['First refusal.', 'Second refusal.'][answers.length]
+      const failure = ['First refusal.', 'Second refusal.', 'Second refusal.'][
+        answers.length
+      ]
       await new Promise<void>((resolve, reject) => {
         answers.push(() => {
           if (failure == null) resolve()
@@ -1295,11 +1297,11 @@ describe('reopening from the game settings in the shared game scene', () => {
     await settle(350)
     expect(block().style.height).equals('auto')
     await press('Confirm reopen')
-    // Going, it still says what it said.
-    expect(going('Reload game settings')).equals(true)
-    expect(block().textContent).includes('First refusal.')
-    await answer()
+    // It stands until the attempt is answered.
+    await settle(350)
     expect(going('Reload game settings')).equals(false)
+    expect(block().style.height).equals('auto')
+    await answer()
     const words = (): string[] =>
       [...block().querySelectorAll('[role="alert"]')].map(
         node =>
@@ -1308,10 +1310,14 @@ describe('reopening from the game settings in the shared game scene', () => {
     expect(words()).deep.equals(['going First refusal.', 'on Second refusal.'])
     await settle(350)
     expect(words()).deep.equals(['on Second refusal.'])
+    // The same refusal again changes nothing.
     await press('Confirm reopen')
     await answer()
-    await settle(350)
-    expect(find('Reload game settings')).equals(undefined)
+    expect(words()).deep.equals(['on Second refusal.'])
+    expect(reopened).deep.equals([])
+    await press('Confirm reopen')
+    await answer()
+    expect(words()).deep.equals(['on Second refusal.'])
     expect(reopened).deep.equals(['game_demo'])
   })
 
@@ -1413,22 +1419,23 @@ describe('reopening from the game settings in the shared game scene', () => {
     })
     let refuse = (): void => undefined
     let refusals = 0
-    await open(finished('undo'), async () => {
+    const { client } = await open(finished('undo', { canPropose: true }))
+    client.proposeGame = async () => {
       refusals++
       if (refusals === 1) throw new Error('Refused.')
-      await new Promise<never>((_resolve, reject) => {
+      return await new Promise<never>((_resolve, reject) => {
         refuse = () => {
           reject(new Error('Refused again.'))
         }
       })
-    })
-    await press('Reopen game')
-    await settle(200)
-    await press('Confirm reopen')
+    }
+    await fill('Venue name (optional)', 'Another Field')
+    await settle(300)
+    await press('Save')
     await settle(300)
     expect(drawnBy(button('Cancel')), 'at rest').equals(0)
     // The next attempt takes the failure's room, and is refused at once.
-    await press('Confirm reopen')
+    await press('Save')
     expect(drawnBy(button('Cancel'))).equals(60)
     await act(async () => {
       refuse()

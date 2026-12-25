@@ -560,7 +560,7 @@ async function opensInView(
 const BUSY =
   /^(Save|Confirm reopen|Swap home and away|\[(button|progressbar)\])$/
 
-/** A reopen the server fails twice, then answers. */
+/** A reopen the server fails twice, then answers: the reason stands until each answer. */
 async function refused(
   world: World,
   window: HeroWindow,
@@ -588,6 +588,10 @@ async function refused(
       const answered = new Promise<void>(resolve => {
         letGo = resolve
       })
+      let arrived = (): void => undefined
+      const underWay = new Promise<void>(resolve => {
+        arrived = resolve
+      })
       const intercept = (request: HTTPRequest): void => {
         const respond = async (): Promise<void> => {
           if (
@@ -608,7 +612,8 @@ async function refused(
             })
             return
           }
-          // Held until the form has been watched taking the reason away.
+          // Held until the form has been watched keeping the reason.
+          arrived()
           await answered
           await request.continue()
         }
@@ -618,7 +623,8 @@ async function refused(
       page.on('request', intercept)
       const confirms = async (
         step: string,
-        reason: string | null
+        reason: string,
+        answer?: Promise<void>
       ): Promise<void> => {
         await reach(session, 'Confirm reopen')
         await watchChange(
@@ -628,6 +634,7 @@ async function refused(
               name: 'scorer',
               page,
               follows: async () => {
+                await answer
                 await comesTo(
                   `the form's failure, ${step}`,
                   async () => await failure(page),
@@ -671,7 +678,8 @@ async function refused(
         )
         await confirms('another', reasons[1])
         await seen(reasons[1])
-        await confirms('the next attempt', null)
+        // It stands while the next attempt runs, whose success leaves the form.
+        await confirms('the next attempt', reasons[1], underWay)
       } finally {
         letGo()
         await waitForPath(

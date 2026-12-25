@@ -442,8 +442,10 @@ export function GameFormScreen({
   const withdraw = useCallback(async (): Promise<void> => {
     if (confirmation == null || gameId == null || sending.current) return
     sending.current = true
+    // The card stays open, and what it was last refused for stays with it
+    // until this is answered: taken away first, it would close and open again
+    // around a second refusal, the page sliding with it.
     setBusy(true)
-    setError('')
     try {
       await client.withdrawFromGame(gameId, confirmation)
       if (mounted.current) onSaved({ id: gameId, status: 'withdrawn', gameId })
@@ -463,8 +465,8 @@ export function GameFormScreen({
     if (gameId == null || sending.current) return
     if (loaded?.reopen == null || loaded.plays == null) return
     sending.current = true
+    // As in `withdraw`: a refusal stays until this is answered.
     setBusy(true)
-    setError('')
     try {
       await client.reopenGame(
         gameId,
