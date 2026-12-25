@@ -5,6 +5,7 @@ import {
   makeMutable,
   ReduceMotion,
   type SharedValue,
+  withSequence,
   withTiming
 } from 'react-native-reanimated'
 
@@ -44,6 +45,40 @@ describe('a turn', () => {
     beginTurn()
     await wait(80)
     expect(opacity.value).equals(0)
+  })
+
+  it('has a view that goes and comes again stand whole until then', async () => {
+    const short = { duration: 40, reduceMotion: ReduceMotion.Never }
+    const opacity = makeMutable(1)
+    opacity.value = inTurn(
+      withSequence(
+        ReduceMotion.Never,
+        withTiming(0, short),
+        withTiming(1, short)
+      )
+    )
+    await wait(60)
+    expect(opacity.value).equals(1)
+    beginTurn()
+    await wait(40)
+    expect(opacity.value).lessThan(1)
+    await wait(120)
+    expect(opacity.value).equals(1)
+  })
+
+  it('is begun by a move seen in a layout, unless that is part of one just begun', async () => {
+    const alone = leaving()
+    beginTurn(true)
+    await wait(80)
+    expect(alone.value).equals(0)
+    await wait(100)
+    beginTurn()
+    await wait(45)
+    beginTurn(true)
+    const joins = leaving()
+    await wait(20)
+    // By the first one's clock it is over.
+    expect(joins.value).equals(0)
   })
 
   it('takes along a view drawn just after it began, from its beginning', async () => {

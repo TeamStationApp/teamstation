@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, before, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Dimensions } from 'react-native'
+import { Dimensions, Platform } from 'react-native'
 
 import { type RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -1297,6 +1297,70 @@ describe('the Plays tab stream, reopened and ended', function () {
     observer.disconnect()
     expect(watched.length).greaterThan(0)
     expect(draws).equals(0)
+  })
+
+  describe('on a phone with Reduce Motion on', () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    afterEach(() => {
+      Object.defineProperty(Platform, 'OS', os)
+    })
+    /** Lays out what the test DOM never does, as it is first drawn. */
+    const laid = new WeakSet<Element>()
+    const layOut = async (): Promise<void> => {
+      await act(async () => {
+        for (const node of document.querySelectorAll('*')) {
+          const { __reactLayoutHandler: handler } = node as unknown as {
+            __reactLayoutHandler?: (event: unknown) => void
+          }
+          if (handler == null || laid.has(node)) continue
+          laid.add(node)
+          handler({
+            nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 40 } }
+          })
+        }
+      })
+    }
+    /** How much of a view is seen, in all that holds it. */
+    const seen = (view: HTMLElement): number => {
+      let all = 1
+      for (let at: HTMLElement | null = view; at != null; at = at.parentElement)
+        if (at.style.opacity !== '') all *= Number(at.style.opacity)
+      return all
+    }
+    const start = async (first: StoredGame): Promise<Stream> => {
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+      const drawn = await stream(first, { reduced: true })
+      await layOut()
+      return drawn
+    }
+
+    it('brings the pitches of an opened line only once those below have gone from where they stood', async () => {
+      await start(final)
+      const at = testIds('plays-line-')
+        .map(id => Number(id.slice(11)))
+        .find(index => lineButton(index) != null)!
+      await tap(at)
+      const [pitch] = pitchesOf(at)
+      expect(seen(pitch)).equals(0)
+      await layOut()
+      await settle(40)
+      expect(seen(pitch)).equals(0)
+      await settle(300)
+      expect(seen(pitch)).equals(1)
+    })
+
+    it('brings a line that arrives only once those below have gone from where they stood', async () => {
+      const { become } = await start(reopened(final))
+      const before = new Set(testIds('plays-'))
+      await become(final, 'final')
+      const [came] = testIds('plays-').filter(id => !before.has(id))
+      expect(came).not.equals(undefined)
+      await layOut()
+      await settle(40)
+      expect(seen(byId(came)!)).equals(0)
+      await settle(300)
+      expect(seen(byId(came)!)).equals(1)
+    })
   })
 
   it('with Reduce Motion on only fades, telling the pinned head of no ease', async () => {

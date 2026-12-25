@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import { laidOut } from '../../test/laidOut'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -640,6 +640,57 @@ describe('GameHeroCard', function () {
         expect(star.textContent).equals('')
         pane = null
       })
+
+    describe('on the phones with Reduce Motion on', function () {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      afterEach(() => {
+        pane = null
+        Object.defineProperty(Platform, 'OS', os)
+      })
+      /** How much of a view is seen, in all that holds it. */
+      const seen = (view: HTMLElement): number => {
+        let all = 1
+        for (
+          let at: HTMLElement | null = view;
+          at != null;
+          at = at.parentElement
+        )
+          if (at.style.opacity !== '') all *= Number(at.style.opacity)
+        return all
+      }
+
+      it('has Replay gone before Live comes, in the row that moves for it', async function () {
+        pane = { x: 0, y: 0, width: 430, height: 900 }
+        await show(final, true)
+        Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+        await show(open)
+        const row = found('game-hero-replay-row')!
+        let together = 0
+        for (let frame = 0; frame < 30; frame++) {
+          const [was, is] = ['Replay', 'Live'].map(label => leaf(row, label))
+          if (was != null && seen(was) > 0 && seen(is!) > 0) together++
+          await wait(8)
+        }
+        expect(together).equals(0)
+        expect(row.textContent).equals('Live')
+        expect(seen(leaf(row, 'Live')!)).equals(1)
+      })
+
+      it('has the name at the right edge unseen as its star goes, and the other name stand', async function () {
+        pane = { x: 0, y: 0, width: 1200, height: 900 }
+        await show(final, true)
+        Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+        // As a phone first draws it, before what changes.
+        await show({ ...final, testID: 'phone' })
+        await show({ ...open, testID: 'phone' })
+        const [away, right] = [final.awayName, final.homeName].map(name =>
+          leaf(host!, name)!
+        )
+        expect([seen(away), seen(right)]).deep.equals([1, 0])
+        for (let turn = 0; turn < 12; turn++) await wait(25)
+        expect(seen(right)).equals(1)
+      })
+    })
 
     it('cross-fades a side’s record as the standings change it', async function () {
       const container = await show(final)

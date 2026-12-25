@@ -1,14 +1,27 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Dimensions, Platform, Text } from 'react-native'
+import {
+  AccessibilityInfo,
+  Dimensions,
+  type LayoutChangeEvent,
+  Platform,
+  Text
+} from 'react-native'
+import {
+  type LayoutAnimationFunction,
+  makeMutable,
+  ReduceMotion,
+  withTiming
+} from 'react-native-reanimated'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { CrossFade, type CrossFadeProps } from './CrossFade'
-import { MovedView } from './MovedView'
+import { MovedView, useMoved } from './MovedView'
+import { inTurn } from './turnClock'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -245,6 +258,43 @@ describe('CrossFade, on the phones', () => {
     await wait(300)
     expect(rights()).deep.equals(['-8px', '8px'])
   })
+})
+
+describe('CrossFade, on the phones with Reduce Motion on', () => {
+  for (const [name, moves] of [
+    ['where it changes in place, fades one over the other', false],
+    [
+      'where what changes it moves it, brings the new only once the old has gone',
+      true
+    ]
+  ] as const)
+    it(name, async () => {
+      await prefer(true)
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', {
+        configurable: true,
+        value: 'ios'
+      })
+      restore = () => {
+        Object.defineProperty(Platform, 'OS', os)
+      }
+      await render(saying('Replay', { moves }))
+      await render(saying('Live', { moves }))
+      let together = 0
+      for (let frame = 0; frame < 30; frame++) {
+        const [old] = leaving()
+        const now = Number(
+          (place().lastElementChild as HTMLElement).style.opacity
+        )
+        if (old != null && Number(old.style.opacity) > 0 && now > 0) together++
+        await wait(8)
+      }
+      expect(together > 0).equals(!moves)
+      expect(leaving()).length(0)
+      expect(
+        Number((place().lastElementChild as HTMLElement).style.opacity)
+      ).equals(1)
+    })
 })
 
 describe('CrossFade, pinned to an edge', () => {
@@ -522,6 +572,146 @@ describe('MovedView, beside a CrossFade', () => {
     expect(seen.slice(2)).deep.equals([0, 0, 0])
     await settle()
     expect(drawn()).equals(1)
+  })
+
+  describe('carried on a phone, always ends on show', () => {
+    const drawn = (): number => {
+      const { style, firstElementChild } = at('carried')
+      const inner = (firstElementChild as HTMLElement).style.opacity
+      return (
+        (style.opacity === '' ? 1 : Number(style.opacity)) *
+        (inner === '' ? 1 : Number(inner))
+      )
+    }
+    const hidden = (): boolean => at('carried').style.opacity === '0'
+    const settle = async (): Promise<void> => {
+      for (let turn = 0; turn < 16; turn++) await wait(25)
+    }
+    const moved = (arrangement: string): React.ReactElement => (
+      <MovedView arrangement={arrangement} carried testID="carried">
+        <Text>row</Text>
+      </MovedView>
+    )
+    let tell: (reduced: boolean) => void = () => undefined
+
+    beforeEach(async () => {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', {
+        configurable: true,
+        value: 'ios'
+      })
+      restore = () => {
+        Object.defineProperty(Platform, 'OS', os)
+      }
+      await prefer(true)
+      AccessibilityInfo.addEventListener = ((
+        _name: string,
+        listener: (reduced: boolean) => void
+      ) => {
+        tell = listener
+        return { remove: () => undefined }
+      }) as unknown as typeof subscribe
+      await render(<></>)
+      await render(moved(''))
+      await wait(0)
+    })
+
+    it('where the frame that would show it never comes', async () => {
+      const frame = globalThis.requestAnimationFrame
+      globalThis.requestAnimationFrame = () => 0
+      await render(moved('a'))
+      const still = hidden()
+      await wait(60)
+      const later = hidden()
+      globalThis.requestAnimationFrame = frame
+      expect([still, later]).deep.equals([true, true])
+      await wait(60)
+      expect(hidden()).equals(false)
+      await settle()
+      expect(drawn()).equals(1)
+    })
+
+    it('moved a second time while it is out of sight', async () => {
+      await render(moved('a'))
+      expect(hidden()).equals(true)
+      await render(moved('b'))
+      expect(hidden()).equals(true)
+      await settle()
+      expect(drawn()).equals(1)
+    })
+
+    it('with Reduce Motion turned off while it is out of sight, then moved', async () => {
+      await render(moved('a'))
+      expect(hidden()).equals(true)
+      await act(async () => {
+        tell(false)
+      })
+      await settle()
+      expect(drawn()).equals(1)
+      await render(moved('b'))
+      expect(drawn()).equals(1)
+    })
+
+    it('with Reduce Motion turned off and moved again, both while it is out of sight', async () => {
+      await render(moved('a'))
+      await act(async () => {
+        tell(false)
+      })
+      await render(moved('b'))
+      expect(hidden()).equals(false)
+      await settle()
+      expect(drawn()).equals(1)
+    })
+  })
+
+  it('on a phone with Reduce Motion on fades where it moved, not where it only took another size, and begins a turn by itself for a move nobody named', async () => {
+    let own: ReturnType<typeof useMoved>
+    function Probe(): null {
+      own = useMoved('')
+      return null
+    }
+    const laid = (y: number, height: number): void => {
+      own.onLayout?.({
+        nativeEvent: { layout: { x: 0, y, width: 9, height } }
+      } as unknown as LayoutChangeEvent)
+    }
+    await prefer(true)
+    await render(<Probe key="web" />)
+    expect(own!.onLayout).equals(undefined)
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    restore = () => {
+      Object.defineProperty(Platform, 'OS', os)
+    }
+    await render(<Probe key="phone" />)
+    const size = { targetWidth: 9, currentWidth: 9, currentHeight: 20 }
+    const at = { targetOriginX: 0, currentOriginX: 0, currentOriginY: 0 }
+    const fades = (targetOriginY: number, targetHeight: number): boolean =>
+      'opacity' in
+      (own.layout as LayoutAnimationFunction)({
+        ...size,
+        ...at,
+        targetOriginY,
+        targetHeight
+      } as unknown as Parameters<LayoutAnimationFunction>[0]).animations
+    expect([fades(40, 20), fades(0, 40)]).deep.equals([true, false])
+
+    // Past any turn begun before.
+    await wait(100)
+    const opacity = makeMutable(1)
+    opacity.value = inTurn(
+      withTiming(0, { duration: 30, reduceMotion: ReduceMotion.Never })
+    )
+    laid(0, 20)
+    laid(0, 40)
+    await wait(40)
+    expect(opacity.value).equals(1)
+    laid(40, 40)
+    await wait(70)
+    expect(opacity.value).equals(0)
+    await prefer(false)
+    await render(<Probe key="moving" />)
+    expect(own!.onLayout).equals(undefined)
   })
 
   it('moving, goes along with the layout and carries nothing of its own', async () => {
