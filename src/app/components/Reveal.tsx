@@ -25,6 +25,11 @@ import { useMotionPreference } from './useMotionPreference'
 /** The height of a view that stands at its children's own. */
 const AUTO = -1
 
+/** Whether a view only fades: from the next frame on, if it still does then. */
+const MOVES = 0
+const SOON = 1
+const FADES = 2
+
 /**
  * On the phones, the room a box that stands at its children's height leaves
  * around them, for a card's elevation or a pill's shadow, which it would
@@ -382,7 +387,7 @@ function Moving({
   // styles. Its height and opacity are put back first, and a frame later the
   // style leaves the opacity to Reanimated's own fades (`FADE_IN`). On the
   // web the style is on only while moving, so it never only fades there.
-  const fades = useSharedValue(Platform.OS !== 'web' && !moving)
+  const fades = useSharedValue(Platform.OS !== 'web' && !moving ? FADES : MOVES)
   const fading = useRef(!moving)
   // How it cuts off what it is too short for. The phones cut off a view that
   // scrolls just the same, and lay out its children at their own height
@@ -390,7 +395,7 @@ function Moving({
   // measure as its padding alone.
   const cut = Platform.OS === 'web' ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
-    fades.value
+    fades.value === FADES
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
@@ -460,14 +465,15 @@ function Moving({
     if (Platform.OS !== 'web' && fading.current !== !moving) {
       fading.current = !moving
       emptied.current = false
-      if (moving) fades.value = false
+      if (moving) fades.value = MOVES
       else
         scheduleOnUI(() => {
           'worklet'
           height.value = AUTO
           opacity.value = 1
+          fades.value = SOON
           requestAnimationFrame(() => {
-            fades.value = true
+            if (fades.value === SOON) fades.value = FADES
           })
         })
     }

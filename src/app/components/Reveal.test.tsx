@@ -784,6 +784,130 @@ describe('Reveal, on the phones with Reduce Motion on', () => {
     await wait(100)
     expect(opacityOf()).equals(1)
   })
+
+  for (const snaps of [true, false])
+    it(`${snaps ? 'asked to go at once' : 'fading as it goes'}, is not drawn again when the setting is turned off once it has gone`, async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const heard: Array<(reduced: boolean) => void> = []
+      AccessibilityInfo.isReduceMotionEnabled = async () => false
+      AccessibilityInfo.addEventListener = ((
+        _event: string,
+        hear: (reduced: boolean) => void
+      ) => {
+        heard.push(hear)
+        return { remove: () => undefined }
+      }) as unknown as typeof AccessibilityInfo.addEventListener
+      let mounts = 0
+      let gone = 0
+      const Row = (): React.ReactElement => {
+        React.useEffect(() => {
+          mounts++
+        }, [])
+        return <Text>Field 1</Text>
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal
+          testID="r"
+          snaps={snaps}
+          shown={shown}
+          onGone={() => {
+            gone++
+          }}
+        >
+          <Row />
+        </Reveal>
+      )
+      const turn = async (on: boolean): Promise<void> => {
+        await act(async () => {
+          for (const hear of heard) hear(on)
+        })
+      }
+      // It goes with the setting on, or is on its way when that is turned on.
+      for (const goingFirst of [false, true]) {
+        await render(view(true))
+        await wait(350)
+        mounts = 0
+        gone = 0
+        if (!goingFirst) await turn(true)
+        await render(view(false))
+        if (goingFirst) {
+          await wait(40)
+          expect(outer(), 'still going').not.equals(null)
+          await turn(true)
+        }
+        expect(outer()).equals(null)
+        expect(gone).equals(1)
+        await wait(60)
+        await turn(false)
+        expect(outer()).equals(null)
+        await wait(350)
+        expect(outer()).equals(null)
+        expect([mounts, gone]).deep.equals([0, 1])
+        // And it comes back by growing, with motion on.
+        await render(view(true))
+        expect(heightOf()).equals('0px')
+      }
+      await wait(350)
+      expect([heightOf(), opacityOf()]).deep.equals(['auto', 1])
+    })
+
+  it('grows as it comes when the setting was turned on and off again within two frames, while it was away', async () => {
+    await prefer(false)
+    const drawn = laidOutAsDrawn({ r: 40 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await wait(60)
+    const { requestAnimationFrame: frame } = globalThis
+    const next: FrameRequestCallback[] = []
+    try {
+      globalThis.requestAnimationFrame = call => next.push(call)
+      const draw = async (): Promise<void> => {
+        await act(async () => {
+          for (const call of next.splice(0)) call(performance.now())
+        })
+      }
+      await act(async () => {
+        for (const hear of heard) hear(true)
+      })
+      await draw()
+      expect(next, 'a frame it waits for').not.deep.equals([])
+      await act(async () => {
+        for (const hear of heard) hear(false)
+      })
+      await draw()
+      await draw()
+    } finally {
+      globalThis.requestAnimationFrame = frame
+    }
+    await render(view(true))
+    expect(heightOf()).equals('0px')
+    await wait(350)
+    expect([heightOf(), opacityOf()]).deep.equals(['auto', 1])
+  })
 })
 
 describe('Reveal, still', () => {
