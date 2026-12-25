@@ -354,6 +354,8 @@ export function playedOn(absence: {
   /** When the app was on the screen again (`appShown`). */
   shownAtMs: number
   budgetMs?: number
+  /** How soon it must be readable, when that is sooner than it must move. */
+  blackMs?: number
 }): PlayedOn {
   const { shownAtMs, budgetMs = STEP_RULES.startBudgetMs } = absence
   const left = numbered(absence.before).at(-1)
@@ -373,7 +375,7 @@ export function playedOn(absence: {
     counter
   })
   if (left == null) reasons.push('no counter read before leaving')
-  const black = unseen(absence.after, shownAtMs, budgetMs)
+  const black = unseen(absence.after, shownAtMs, absence.blackMs ?? budgetMs)
   if (left != null && black != null) reasons.push(black)
   else if (back == null) reasons.push('no counter read after the return')
   if (left == null || back == null) return verdict(null, null)
