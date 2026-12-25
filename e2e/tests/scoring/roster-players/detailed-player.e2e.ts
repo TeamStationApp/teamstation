@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   focused,
   openRosters,
@@ -85,12 +86,15 @@ export default defineHarness({
         ).equals('true')
       })
       await r.key('Escape')
+      await r.gone('[aria-label="First Name"]')
       await r.shown('[aria-label="Create Player"]')
       await r.check('only-the-form-closed', async () => {
         expect(await present(r, '[aria-label="First Name"]')).equals(false)
       })
       // The roster draws the saved player a moment after the sheet goes.
       const added = '[aria-label="Add Mookie B to Lineup"]'
+      await r.tap('Lineup')
+      await rosterPane(r.page, 'Lineup')
       await r.shown(added)
       await r.check('saved-player-row', async () => {
         expect(

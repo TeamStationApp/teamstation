@@ -1,10 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { responderDrag } from '../../test/responderDrag'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { OverridesEditor } from './OverridesEditor'

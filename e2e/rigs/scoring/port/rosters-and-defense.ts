@@ -6,6 +6,7 @@ import { typeIntoField } from '../../../core/typeInto'
 import type { Page } from '../../../core/web'
 import { fieldRef } from '../../appFieldIds'
 import { scriptLiteral } from '../../pageScript'
+import { rosterPane } from '../../rosterPane'
 import { enabled, pressControl } from '../webScorer'
 
 /**
@@ -314,7 +315,10 @@ export function rostersOn({
     rosters: async tab => {
       await rosters.menu('Set Team Rosters')
       await rosters.shown('[aria-label="Save Rosters"]')
-      if (tab != null) await rosters.tap(tab)
+      if (tab != null) {
+        await rosters.tap(tab)
+        await rosterPane(page, tab)
+      }
     },
     down: async (at, type = 'mouse') => {
       held = type
@@ -527,7 +531,7 @@ export async function focused(r: Rosters, css: string): Promise<void> {
 
 /**
  * The placeholder sheet: Create Player on the roster, then Create
- * Placeholder Player. The other tabs stay drawn, hidden.
+ * Placeholder Player.
  */
 export async function openPlaceholderSheet(r: Rosters): Promise<void> {
   const shown = async (label: string): Promise<boolean> =>
@@ -571,11 +575,6 @@ export async function addPlaceholders(
   await r.shown(`[aria-label="Player count ${count}"][aria-selected="true"]`)
   await r.tap('Create')
   await r.gone('[aria-label="Number of placeholder players"]')
-  // Making placeholders closes the player sheet; Escape is only for one
-  // still open, since on the roster it would close the editor.
-  const open = await r.read(
-    () => document.querySelector('[aria-label="First Name"]') != null
-  )
-  if (open) await r.key('Escape')
+  // Making placeholders closes the player sheet too, which slides out.
   await r.gone('[aria-label="First Name"]')
 }

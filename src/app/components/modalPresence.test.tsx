@@ -190,6 +190,60 @@ describe('the count of modals on show', function () {
     expect(presence.open()).equals(1)
   })
 
+  it('dismisses a modal closed with the ones over it after them on iOS, and at once elsewhere', async function () {
+    const previous = Platform.OS
+    const marked = (name: string): Element | null =>
+      document.querySelector(`[data-testid="${name}"]`)
+    // Only the top modal has a way out to wait for: the ones under it are
+    // taken away as soon as they are told to go.
+    const stack = (visible: boolean): React.ReactElement => (
+      <Modal transparent visible={visible}>
+        <View testID="bottom" />
+        <Modal transparent visible={visible}>
+          <View testID="middle" />
+          <Modal transparent visible={visible} animationType="slide">
+            <View testID="top" />
+          </Modal>
+        </Modal>
+      </Modal>
+    )
+    try {
+      for (const platform of ['ios', 'web'] as const) {
+        Platform.OS = platform
+        const presence = createModalPresence(30)
+        const draw = async (visible: boolean): Promise<void> => {
+          await act(async () => {
+            root!.render(
+              <ModalPresenceProvider key={platform} presence={presence}>
+                {stack(visible)}
+              </ModalPresenceProvider>
+            )
+          })
+        }
+        const host = document.createElement('div')
+        document.body.append(host)
+        root = createRoot(host)
+        await draw(true)
+        expect(marked('top'), platform).not.equals(null)
+        await draw(false)
+        const waits = platform === 'ios'
+        expect(marked('bottom') != null, `${platform} bottom`).equals(waits)
+        expect(marked('middle') != null, `${platform} middle`).equals(waits)
+        await wait(400)
+        expect(marked('bottom'), `${platform} bottom, after`).equals(null)
+        expect(marked('middle'), `${platform} middle, after`).equals(null)
+        expect(presence.open(), platform).equals(0)
+        // Nothing of that closing holds up the next opening.
+        await draw(true)
+        expect(marked('bottom'), `${platform} again`).not.equals(null)
+        await act(async () => root?.unmount())
+        root = undefined
+      }
+    } finally {
+      Platform.OS = previous
+    }
+  })
+
   it('counts nothing outside the shell', async function () {
     const host = document.createElement('div')
     document.body.append(host)
