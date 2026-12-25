@@ -42,6 +42,7 @@ import {
   usePinnedHandoff,
   usePinnedTabs
 } from '../components'
+import { HeroSlug } from '../components/HeroSlug'
 import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
@@ -625,6 +626,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   }, [client, userId, filter])
 
   const handedness = player == null ? undefined : battingLine(player)
+  // The card is drawn before the player lands: the line keeps its room.
+  const slugLine = { slug: player?.slug, room: player == null }
   const applyVideoFilter = (next: StatFilter): void => {
     setVideoFilter(next)
     onVideoFilter?.(next)
@@ -755,16 +758,18 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
               />
             </Reveal>
           </View>
-          {props.onOpenChat != null && player != null && (
-            <View style={styles.identityAction}>
-              <PersonMessageButton
-                key={player.userId}
-                client={client}
-                userId={player.userId}
-                name={shortShown}
-                onOpenChat={props.onOpenChat}
-              />
-            </View>
+          {props.onOpenChat == null ? (
+            <HeroSlug of="person" name={shortShown} gap={gap} {...slugLine} />
+          ) : (
+            <PersonMessageButton
+              client={client}
+              userId={player?.userId ?? userId}
+              reading={player == null}
+              name={shortShown}
+              onOpenChat={props.onOpenChat}
+              beside={slugLine}
+              gap={gap}
+            />
           )}
         </Card>
       </CardBand>
@@ -1282,12 +1287,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   identityText: {
     flex: 1,
     gap: theme.rem(IDENTITY_GAP_REM)
-  },
-  // The Message pill, on a line of its own at the card's bottom right, under
-  // the gear.
-  identityAction: {
-    alignSelf: 'flex-end',
-    marginTop: theme.rem(theme.spaceSmRem)
   },
   playerName: {
     fontFamily: theme.boldTextFont,

@@ -18,6 +18,7 @@ import {
   Screen,
   SectionHeader
 } from '../components'
+import { HeroSlug } from '../components/HeroSlug'
 import { type RoleRowKind, RoleRows } from '../components/RoleRows'
 import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -61,6 +62,7 @@ export function PersonProfileScreen(
   const { client, kind, id, userId, onOpenPlayer, onTitle, onChanged } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
   const [profile, setProfile] = useState<PersonProfile | undefined>()
   const [refused, setRefused] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -245,7 +247,7 @@ export function PersonProfileScreen(
   return (
     <Screen>
       <View style={styles.page}>
-        <Card>
+        <Card style={styles.card}>
           <View style={styles.hero}>
             <PersonEmblem
               userId={person.userId}
@@ -262,16 +264,18 @@ export function PersonProfileScreen(
               </Text>
             </View>
           </View>
-          {props.onOpenChat != null && (
-            <View style={styles.heroAction}>
-              <PersonMessageButton
-                key={person.userId}
-                client={client}
-                userId={person.userId}
-                name={name}
-                onOpenChat={props.onOpenChat}
-              />
-            </View>
+          {props.onOpenChat == null ? (
+            <HeroSlug of="person" name={name} slug={profile.slug} gap={gap} />
+          ) : (
+            <PersonMessageButton
+              key={person.userId}
+              client={client}
+              userId={person.userId}
+              name={name}
+              onOpenChat={props.onOpenChat}
+              beside={{ slug: profile.slug }}
+              gap={gap}
+            />
           )}
         </Card>
 
@@ -384,17 +388,13 @@ export function sectionTitle(section: ProfileSection): string {
 
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(theme.spaceLgRem) },
+  card: { gap: theme.rem(theme.spaceMdRem) },
   hero: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.rem(theme.spaceMdRem)
   },
   heroText: { flex: 1, gap: theme.rem(theme.spaceXsRem) },
-  // The Message pill, on a line of its own at the card's bottom right.
-  heroAction: {
-    alignSelf: 'flex-end',
-    marginTop: theme.rem(theme.spaceSmRem)
-  },
   name: {
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
