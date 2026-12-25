@@ -32,7 +32,11 @@ const pause = async (ms: number): Promise<void> => {
 async function appShift(ctx: any): Promise<void> {
   const origin: string = ctx.stack.origin
   await requireStagedProbe(origin)
-  const roster = await beginRoster(ctx)
+  // A tap on the sign-in form is sometimes lost while Safari settles.
+  const roster = await beginRoster(ctx).catch(async () => {
+    await pause(3000)
+    return await beginRoster(ctx)
+  })
   const { s, game } = roster
   const m: any = s.m
   const summary: any[] = []
