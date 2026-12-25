@@ -1105,9 +1105,23 @@
       ]
     },
     {
+      "name": "practiceGame",
+      "path": "/practice-scoring/game",
+      "title": "Practice game",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "practicePreview",
       "path": "/groups/league/:leagueId/scheduler/practice-previews/:previewId",
       "title": "Practice preview",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "practiceSetup",
+      "path": "/practice-scoring",
+      "title": "Practice setup",
       "tabs": [],
       "settings": []
     },
