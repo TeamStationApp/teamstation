@@ -1,12 +1,15 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import { copyOf } from '../../test/fadingCopy'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import { readSchedulerRun } from '../scheduling/schedulerRun'
 import { SeasonGate } from './NeedsSeason'
+
+const SPINNER = '[aria-label="Loading the Auto-Scheduler"]'
 
 describe('a screen of the Auto-Scheduler opened by its address', () => {
   afterEach(unmount)
@@ -76,6 +79,46 @@ describe('a screen of the Auto-Scheduler opened by its address', () => {
       }).client
     )
     expect(text()).includes('The screen')
+  })
+
+  it('fades the spinner out as the note, or the screen, fades in, mounted once', async () => {
+    for (const found of [[], [{}]]) {
+      let answer: (seasons: unknown[]) => void = () => undefined
+      const { client, asked } = fake(
+        async () =>
+          await new Promise(resolve => {
+            answer = resolve
+          })
+      )
+      let mounts = 0
+      const Counted = (): React.ReactElement => {
+        useEffect(() => {
+          mounts++
+        }, [])
+        return <Text testID="opened">The screen</Text>
+      }
+      await mount(
+        <SeasonGate client={client} leagueId="lea_a" onBack={() => undefined}>
+          <Counted />
+        </SeasonGate>
+      )
+      const spinner = document.querySelector<HTMLElement>(SPINNER)!
+      expect(copyOf(spinner).opacity).equals(1)
+      answer(found)
+      await settle(20)
+      expect(copyOf(spinner).leaving).equals(true)
+      const arrived = document.querySelector<HTMLElement>(
+        found.length === 0 ? '[role="alert"]' : '[data-testid="opened"]'
+      )!
+      expect(copyOf(arrived).leaving).equals(false)
+      expect(copyOf(arrived).opacity).lessThan(1)
+      await settle(400)
+      expect(document.querySelector(SPINNER)).equals(null)
+      expect(copyOf(arrived).opacity).equals(1)
+      expect(mounts).equals(found.length)
+      expect(asked()).equals(1)
+      await unmount()
+    }
   })
 
   it('stands at once, asking nothing, over an Auto-Scheduler that is open', async () => {

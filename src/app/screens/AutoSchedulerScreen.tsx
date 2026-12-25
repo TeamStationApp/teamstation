@@ -846,8 +846,7 @@ export function AutoSchedulerScreen({
     run.groups.length === 0
       ? 'No groups'
       : run.groups.map(group => group.name).join(', ')
-  if (needsSeason) return <NeedsSeason onBack={onBack} />
-  if (setup == null)
+  if (needsSeason || setup == null)
     return (
       // The same scroll view as the loaded screen's, which holds this ref
       // from its first render: a ref handed to it later never reaches it.
@@ -856,21 +855,29 @@ export function AutoSchedulerScreen({
           <Text accessibilityRole="header" style={styles.title}>
             Auto-Scheduler
           </Text>
-          {error === '' ? (
-            <ActivityIndicator accessibilityLabel="Loading the Auto-Scheduler" />
-          ) : (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error}
-              </Text>
-              <Button
-                label="Retry"
-                onPress={() => {
-                  setRevision(value => value + 1)
-                }}
-              />
-            </>
-          )}
+          <CrossFade
+            id={
+              needsSeason ? 'needsSeason' : error === '' ? 'loading' : 'error'
+            }
+          >
+            {needsSeason ? (
+              <NeedsSeason onBack={onBack} />
+            ) : error === '' ? (
+              <ActivityIndicator accessibilityLabel="Loading the Auto-Scheduler" />
+            ) : (
+              <View style={styles.section}>
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {error}
+                </Text>
+                <Button
+                  label="Retry"
+                  onPress={() => {
+                    setRevision(value => value + 1)
+                  }}
+                />
+              </View>
+            )}
+          </CrossFade>
         </View>
       </Screen>
     )

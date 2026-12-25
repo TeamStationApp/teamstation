@@ -30,7 +30,7 @@ import type { SeasonSummary } from '../../common/seasons'
 import { TEAM_TINTS } from '../../common/teamTints'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
-import { firstStanding, standingText } from '../../test/fadingCopy'
+import { copyOf, firstStanding, standingText } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
 import {
   fill,
@@ -1183,6 +1183,53 @@ describe('the Auto-Scheduler setup', () => {
         expect(text()).includes('Step 1')
         await unmount()
       }
+    })
+
+    it('fades the spinner and the note that a season is needed into each other, under one title', async () => {
+      const { fake } = run([])
+      const held = <T,>(): {
+        promise: Promise<T>
+        give: (value: T) => void
+      } => {
+        let give: (value: T) => void = () => undefined
+        const promise = new Promise<T>(resolve => {
+          give = resolve
+        })
+        return { promise, give }
+      }
+      const { client } = fake
+      const seasons = client.seasons.bind(client)
+      const none = held<Awaited<ReturnType<typeof seasons>>>()
+      client.seasons = async () => await none.promise
+      await open(client)
+      const spinner = (): HTMLElement | null =>
+        firstStanding('[aria-label="Loading the Auto-Scheduler"]')
+      const title = document.querySelector('[role="heading"]')
+      const waiting = spinner()!
+      expect(copyOf(waiting).opacity).equals(1)
+      none.give({ seasons: [], more: false })
+      await settle(20)
+      const note = document.querySelector<HTMLElement>('[role="alert"]')!
+      expect(note.textContent).includes('This league needs a season first.')
+      expect(copyOf(note).opacity).lessThan(1)
+      expect(copyOf(waiting).leaving).equals(true)
+      await settle(400)
+      expect(copyOf(note).opacity).equals(1)
+      expect(waiting.isConnected).equals(false)
+
+      // Made meanwhile, its setup still to be read.
+      const read = held<ScheduleSetup>()
+      await coverAndReveal(() => {
+        client.seasons = seasons
+        client.scheduleSetup = async () => await read.promise
+      })
+      await settle(20)
+      expect(copyOf(note).leaving).equals(true)
+      expect(copyOf(spinner()!).opacity).lessThan(1)
+      expect(document.querySelector('[role="heading"]')).equals(title)
+      read.give(setupOf())
+      await settle(50)
+      expect(text()).includes('Step 1')
     })
 
     it('opens on the season it was given though the seasons cannot be read', async () => {

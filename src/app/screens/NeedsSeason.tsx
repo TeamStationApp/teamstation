@@ -3,12 +3,13 @@ import { ActivityIndicator, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button, Screen } from '../components'
+import { CrossFade } from '../components/CrossFade'
 import { schedulerRun } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 /**
- * What stands in place of the Auto-Scheduler, and of every screen of it, for a
- * league with no season: it schedules one of the league's seasons.
+ * What stands under the Auto-Scheduler's title, and in place of every screen
+ * of it, for a league with no season: it schedules one of the league's seasons.
  */
 export function NeedsSeason({
   onBack
@@ -17,18 +18,13 @@ export function NeedsSeason({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   return (
-    <Screen>
-      <View style={styles.page}>
-        <Text accessibilityRole="header" style={styles.title}>
-          Auto-Scheduler
-        </Text>
-        <Text accessibilityRole="alert" style={styles.line}>
-          This league needs a season first. Create one on the league’s page,
-          then open the Auto-Scheduler from it.
-        </Text>
-        <Button label="Back" kind="secondary" onPress={onBack} />
-      </View>
-    </Screen>
+    <View style={styles.page}>
+      <Text accessibilityRole="alert" style={styles.line}>
+        This league needs a season first. Create one on the league’s page, then
+        open the Auto-Scheduler from it.
+      </Text>
+      <Button label="Back" kind="secondary" onPress={onBack} />
+    </View>
   )
 }
 
@@ -55,6 +51,7 @@ export function SeasonGate({
     // The Auto-Scheduler reads a run only for a league with a season.
     schedulerRun(client, leagueId).loaded ? true : undefined
   )
+  const [asks] = useState(open == null)
   useEffect(() => {
     if (open != null) return
     let active = true
@@ -70,18 +67,38 @@ export function SeasonGate({
       active = false
     }
   }, [client, leagueId, open])
-  if (open === true) return children
-  if (open === false) return <NeedsSeason onBack={onBack} />
+  if (!asks) return children
+  // What it finds takes the spinner's place as that fades out.
   return (
-    <Screen>
-      <View style={styles.page}>
-        <ActivityIndicator accessibilityLabel="Loading the Auto-Scheduler" />
-      </View>
-    </Screen>
+    <CrossFade
+      id={open == null ? 'asking' : open ? 'screen' : 'needsSeason'}
+      fill
+      style={styles.fill}
+    >
+      {open === true ? (
+        children
+      ) : (
+        <Screen>
+          <View style={styles.page}>
+            {open == null ? (
+              <ActivityIndicator accessibilityLabel="Loading the Auto-Scheduler" />
+            ) : (
+              <>
+                <Text accessibilityRole="header" style={styles.title}>
+                  Auto-Scheduler
+                </Text>
+                <NeedsSeason onBack={onBack} />
+              </>
+            )}
+          </View>
+        </Screen>
+      )}
+    </CrossFade>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  fill: { flex: 1 },
   page: { gap: theme.rem(1) },
   title: {
     fontFamily: theme.primaryTextFont,
