@@ -491,21 +491,25 @@ async function crossoverSettings(ctx: HarnessContext): Promise<void> {
   await open(left, 'Demo Tournament')
   await tap(web, `Withdraw ${names.Hawks}`)
   await tap(web, 'Confirm withdrawal')
-  await ctx.checkpoint('withdrawn', {
-    expect: [{ text: holding('Game changes saved') }],
-    readBack: async () => {
-      expect(await gameRow(ctx, left)).includes({
-        status: 'cancelled',
-        cancellation_reason: 'withdrawal',
-        withdrawn_by_team_id: ids.Hawks
-      })
-      expect(
-        await rows(ctx, 'select id from group_requests where game_id = $1', [
-          left
-        ])
-      ).deep.equals([])
-    }
-  })
+  await ctx.checkpoint(
+    'withdrawn',
+    {
+      expect: [{ text: holding('Game changes saved') }],
+      readBack: async () => {
+        expect(await gameRow(ctx, left)).includes({
+          status: 'cancelled',
+          cancellation_reason: 'withdrawal',
+          withdrawn_by_team_id: ids.Hawks
+        })
+        expect(
+          await rows(ctx, 'select id from group_requests where game_id = $1', [
+            left
+          ])
+        ).deep.equals([])
+      }
+    },
+    web.m
+  )
 
   // The admin runs both divisions of this one, and changes it at once.
   const own = await crossover(s, ids.Visitors, ids.playoffs)
@@ -513,18 +517,22 @@ async function crossoverSettings(ctx: HarnessContext): Promise<void> {
   await absent(web, mustApprove(names.Visitors))
   await fill(web, 'Venue name (optional)', 'Demo Crossover Field')
   await tap(web, 'Save')
-  await ctx.checkpoint('both-sides-save', {
-    expect: [{ text: holding('Game changes saved') }],
-    readBack: async () => {
-      expect(await gameRow(ctx, own)).includes({
-        status: 'scheduled',
-        venue: 'Demo Crossover Field',
-        division_id: ids.division,
-        cross_division_id: ids.playoffs,
-        counts_in_both: true
-      })
-    }
-  })
+  await ctx.checkpoint(
+    'both-sides-save',
+    {
+      expect: [{ text: holding('Game changes saved') }],
+      readBack: async () => {
+        expect(await gameRow(ctx, own)).includes({
+          status: 'scheduled',
+          venue: 'Demo Crossover Field',
+          division_id: ids.division,
+          cross_division_id: ids.playoffs,
+          counts_in_both: true
+        })
+      }
+    },
+    web.m
+  )
   expect((await cancel(s, own)).status).equals('accepted')
   expect(await status(own)).equals('cancelled')
 }
