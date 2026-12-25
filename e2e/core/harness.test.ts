@@ -2386,26 +2386,55 @@ describe('the harness entry', function () {
       }
     })
 
-    /** A Mason device whose page draws SIZE and runs in `zone` (a non-string answer when undefined), recording each script by what it reads. */
+    /**
+     * A Mason device whose page draws SIZE and runs in `zone` (a non-string
+     * answer when undefined), recording each script by what it reads. Its
+     * `setDeviceEmulation`, sent by name through `command` as a client older
+     * than the step sends it (or through its own method, `named`), moves the
+     * page to the zone asked, or does what `set` says.
+     */
     const zoned = (
       calls: string[],
-      zone: unknown
-    ): Record<string, unknown> => ({
-      evalBrowserScript: async ({ script }: { script: string }) => {
-        if (script.includes('innerWidth')) {
-          calls.push('viewport')
-          return { data: '[1280,800]' }
-        }
-        if (script.includes('timeZone')) {
-          calls.push('zone')
-          return { data: zone }
-        }
-        calls.push(`script ${script}`)
-        return { data: undefined }
+      zone: unknown,
+      set: 'moves' | 'stays' | Error = 'moves',
+      named = false
+    ): Record<string, unknown> => {
+      let runs = zone
+      const emulate = async (
+        via: string,
+        value: { timezone: string }
+      ): Promise<unknown> => {
+        calls.push(`${via} ${JSON.stringify(value)}`)
+        if (set instanceof Error) throw set
+        if (set === 'moves') runs = value.timezone
+        return { mediaFeatures: {}, timezone: value.timezone }
       }
-    })
+      return {
+        evalBrowserScript: async ({ script }: { script: string }) => {
+          if (script.includes('innerWidth')) {
+            calls.push('viewport')
+            return { data: '[1280,800]' }
+          }
+          if (script.includes('timeZone')) {
+            calls.push('zone')
+            return { data: runs }
+          }
+          calls.push(`script ${script}`)
+          return { data: undefined }
+        },
+        ...(named
+          ? {
+              setDeviceEmulation: async (value: { timezone: string }) =>
+                await emulate('setDeviceEmulation', value)
+            }
+          : {
+              command: async (name: string, value: { timezone: string }) =>
+                await emulate(`command ${name}`, value)
+            })
+      }
+    }
 
-    it('U1 time zone: serves the zone a leased browser already runs in, reading it once after the viewport', async function () {
+    it('U1 time zone: serves the zone a leased browser already runs in, reading it once after the viewport and setting nothing', async function () {
       const calls: string[] = []
       let opened: unknown
       const result = await runScenario(
@@ -2435,38 +2464,97 @@ describe('the harness entry', function () {
       ])
     })
 
-    it('U2 time zone: blocks a browser that runs in another zone, or answers none, naming both, and releases its lease', async function () {
-      const cases: Array<[unknown, string]> = [
-        ['Europe/Zurich', 'Europe/Zurich'],
-        [undefined, 'an unread zone'],
-        ['', 'an unread zone']
+    it('U2 time zone: sets a browser that runs in another zone, or answers none, through setDeviceEmulation, by name or by the client method, then reads it again', async function () {
+      const cases: Array<[unknown, boolean, string]> = [
+        ['Europe/Zurich', false, 'command setDeviceEmulation'],
+        [undefined, false, 'command setDeviceEmulation'],
+        ['', false, 'command setDeviceEmulation'],
+        ['Europe/Zurich', true, 'setDeviceEmulation']
       ]
-      for (const [zone, runs] of cases) {
+      for (const [zone, named, via] of cases) {
         const calls: string[] = []
         let after = false
         const result = await runScenario(
           webSpec(async ctx => {
-            await ctx.browser(SIZE, { timeZone: 'America/Los_Angeles' })
+            await ctx.browser(SIZE, { timeZone: 'UTC' })
             after = true
           }),
           'go',
           meshHandoff(),
           {
-            maestro: meshClient(calls, [], zoned(calls, zone)),
+            maestro: meshClient(calls, [], zoned(calls, zone, 'moves', named)),
             browser: meshPool(calls, ['browser-generic-1@node-m'])
           },
           deps
         )
-        expect(result.status, runs).equals('blocked')
-        expect(result.reason, runs).equals(
-          `mason-gap:browser-emulation: mason#79: no time zone emulation (ctx.browser timeZone: asked America/Los_Angeles, the browser runs in ${runs})`
-        )
-        expect(after, runs).equals(false)
-        expect(calls, runs).deep.equals([
+        const name = `${String(zone)} ${via}`
+        expect(result.status, name).equals('passed', result.reason)
+        expect(after, name).equals(true)
+        expect(calls, name).deep.equals([
           'lease browser-generic-1@node-m',
           'attach browser-generic-1@node-m',
           'viewport',
           'zone',
+          `${via} {"timezone":"UTC"}`,
+          'zone',
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
+      }
+    })
+
+    it('U2b time zone: blocks a browser Mason cannot set, or that still runs in another zone, naming it, fails on any other error, and releases its lease', async function () {
+      const unsupported = Object.assign(new Error('not on this device'), {
+        code: 'UNSUPPORTED'
+      })
+      const cases: Array<[string, 'stays' | Error, string, string]> = [
+        [
+          'an older daemon',
+          new Error('unknown command: setDeviceEmulation'),
+          'blocked',
+          'mason-gap:browser-emulation: Error: unknown command: setDeviceEmulation'
+        ],
+        [
+          'a device without it',
+          unsupported,
+          'blocked',
+          'mason-gap:browser-emulation: Error: not on this device'
+        ],
+        [
+          'a zone that does not move',
+          'stays',
+          'blocked',
+          'mason-gap:browser-emulation: setDeviceEmulation did not set the time zone (ctx.browser timeZone: asked UTC, the browser runs in Europe/Zurich)'
+        ],
+        ['a broken socket', new Error('socket hang up'), 'failed', '']
+      ]
+      for (const [name, set, status, reason] of cases) {
+        const calls: string[] = []
+        let after = false
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, { timeZone: 'UTC' })
+            after = true
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], zoned(calls, 'Europe/Zurich', set)),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals(status)
+        if (status === 'blocked') expect(result.reason, name).equals(reason)
+        else expect(result.reason, name).match(/socket hang up/)
+        expect(after, name).equals(false)
+        expect(calls, name).deep.equals([
+          'lease browser-generic-1@node-m',
+          'attach browser-generic-1@node-m',
+          'viewport',
+          'zone',
+          'command setDeviceEmulation {"timezone":"UTC"}',
+          ...(set === 'stays' ? ['zone'] : []),
           'detach browser-generic-1@node-m',
           'release browser-generic-1@node-m'
         ])
@@ -2533,23 +2621,14 @@ describe('the harness entry', function () {
       ])
     })
 
-    it('U5 time zone: serves a zone asked by another of its IANA names, and still blocks an alias of another zone or an unknown name', async function () {
-      const cases: Array<[string, string, string | undefined]> = [
-        ['US/Pacific', 'America/Los_Angeles', undefined],
-        ['Etc/UTC', 'UTC', undefined],
-        ['Asia/Kolkata', 'Asia/Calcutta', undefined],
-        [
-          'US/Eastern',
-          'America/Los_Angeles',
-          'mason-gap:browser-emulation: mason#79: no time zone emulation (ctx.browser timeZone: asked US/Eastern, the browser runs in America/Los_Angeles)'
-        ],
-        [
-          'Mars/Olympus',
-          'UTC',
-          'mason-gap:browser-emulation: mason#79: no time zone emulation (ctx.browser timeZone: asked Mars/Olympus, the browser runs in UTC)'
-        ]
+    it('U5 time zone: serves a zone asked by another of its IANA names as it is, and sets an alias of another zone', async function () {
+      const cases: Array<[string, string, boolean]> = [
+        ['US/Pacific', 'America/Los_Angeles', false],
+        ['Etc/UTC', 'UTC', false],
+        ['Asia/Kolkata', 'Asia/Calcutta', false],
+        ['US/Eastern', 'America/Los_Angeles', true]
       ]
-      for (const [asked, zone, blocked] of cases) {
+      for (const [asked, zone, sets] of cases) {
         const calls: string[] = []
         const result = await runScenario(
           webSpec(async ctx => {
@@ -2563,17 +2642,15 @@ describe('the harness entry', function () {
           },
           deps
         )
-        if (blocked == null) {
-          expect(result.status, asked).equals('passed', result.reason)
-        } else {
-          expect(result.status, asked).equals('blocked')
-          expect(result.reason, asked).equals(blocked)
-        }
+        expect(result.status, asked).equals('passed', result.reason)
         expect(calls, asked).deep.equals([
           'lease browser-generic-1@node-m',
           'attach browser-generic-1@node-m',
           'viewport',
           'zone',
+          ...(sets
+            ? [`command setDeviceEmulation {"timezone":"${asked}"}`, 'zone']
+            : []),
           'detach browser-generic-1@node-m',
           'release browser-generic-1@node-m'
         ])

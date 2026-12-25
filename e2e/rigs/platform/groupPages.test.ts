@@ -1,24 +1,33 @@
 import { expect } from 'chai'
-import { JSDOM } from 'jsdom'
+import type { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
-import type { WebSession } from '../../core/spec'
-import { stableGolden, VOLATILE } from './groupPages'
+import { isWaitTimeout } from '../../core/masonPage'
+import type { HarnessContext } from '../../core/spec'
+import { type FakeWeb, fakeWeb, here, meshSession } from '../umpires/web.test'
+import {
+  absent,
+  contains,
+  open,
+  PHONE,
+  readGroup,
+  scrollTo,
+  signedInPage,
+  stableGolden,
+  VOLATILE
+} from './groupPages'
 
 /**
- * A page over JSDOM whose maestro-d scripts run in it. JSDOM lays nothing
- * out, so every element is given a drawn box, except those marked
- * `data-undrawn`.
+ * A mesh browser whose every element is given a drawn box, as JSDOM lays
+ * nothing out, except those marked `data-undrawn`.
  */
-function fakeWeb(html: string): { web: WebSession; dom: JSDOM } {
-  const dom = new JSDOM(`<!doctype html><body>${html}</body>`, {
-    runScripts: 'outside-only'
-  })
-  const win = dom.window as unknown as Record<string, any>
-  win.Element.prototype.getBoundingClientRect = function (this: Element) {
-    const drawn = !this.hasAttribute('data-undrawn')
-    const size = drawn ? 20 : 0
-    return {
+function drawnWeb(html: string): FakeWeb {
+  const web = fakeWeb(html)
+  web.dom.window.Element.prototype.getBoundingClientRect = function (
+    this: Element
+  ) {
+    const size = this.hasAttribute('data-undrawn') ? 0 : 20
+    const box: Partial<DOMRect> = {
       top: 10,
       left: 10,
       bottom: 30,
@@ -26,13 +35,19 @@ function fakeWeb(html: string): { web: WebSession; dom: JSDOM } {
       width: size,
       height: size
     }
+    return box as DOMRect
   }
-  const m = {
-    evalBrowserScript: async (value: { script: string }) => ({
-      data: await win.eval(`(async () => { ${value.script} })()`)
-    })
+  return web
+}
+
+/** What `run` threw. */
+async function thrown(run: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await run()
+  } catch (error) {
+    return error
   }
-  return { web: { m } as unknown as WebSession, dom }
+  throw new Error('nothing was thrown')
 }
 
 /** The ids of the elements `stableGolden` marked. */
@@ -44,7 +59,7 @@ function marked(dom: JSDOM): string[] {
 
 describe('stableGolden', function () {
   it('masks initials tiles, and leaves counts, numbers and codes compared', async function () {
-    const { web, dom } = fakeWeb(
+    const web = drawnWeb(
       // A team's tile, its row's count, a jersey number and a position code.
       '<div id="team-row"><div id="tile" data-testid="emblem"><div>DH</div></div>' +
         '<div><span>Hawks</span><span>12</span></div></div>' +
@@ -55,14 +70,14 @@ describe('stableGolden', function () {
         '<div id="icon" data-testid="emblem"><span>mail</span></div>'
     )
     const golden = await stableGolden(web, 'n0nce')
-    expect(marked(dom)).deep.equals(['tile', 'person'])
+    expect(marked(web.dom)).deep.equals(['tile', 'person'])
     expect(golden).deep.equals({
       mask: [{ css: `[${VOLATILE}]`, every: true }]
     })
   })
 
   it('masks the nonce, the clock’s texts and `also`, drawn only', async function () {
-    const { web, dom } = fakeWeb(
+    const web = drawnWeb(
       '<span id="name">Demo Hawks n0nce</span>' +
         '<input id="field" value="Lakes n0nce">' +
         '<span id="when">Sat 9:30 AM</span>' +
@@ -71,10 +86,105 @@ describe('stableGolden', function () {
         '<span id="old" data-e2e-volatile>kept from before</span>'
     )
     const golden = await stableGolden(web, 'n0nce', ['.ticker'], [/^Sat /])
-    expect(marked(dom)).deep.equals(['name', 'field', 'when'])
+    expect(marked(web.dom)).deep.equals(['name', 'field', 'when'])
     expect(golden.mask).deep.equals([
       { css: `[${VOLATILE}]`, every: true },
       { css: '.ticker', every: true }
     ])
+  })
+})
+
+describe('the group pages', function () {
+  it('waits for shown text, and runs out as a failed check', async function () {
+    const web = fakeWeb('<p>Demo Hawks</p>')
+    await contains(web, 'Demo Hawks')
+    await contains(here(web), 'Demo Hawks')
+    expect(web.clock.now).equals(0)
+    const error = await thrown(async () => {
+      await contains(web, 'Demo Owls')
+    })
+    expect(isWaitTimeout(error) && error.lastError === undefined).equals(true)
+    expect(web.clock.now).equals(30000)
+  })
+
+  it('fails when a text that must be absent is in the page', async function () {
+    const web = here(fakeWeb('<p>Demo Hawks</p>'))
+    await absent(web, 'Demo Owls')
+    expect(
+      String(
+        await thrown(async () => {
+          await absent(web, 'Demo Hawks')
+        })
+      )
+    ).contains('"Demo Hawks" is not on the page')
+  })
+
+  it('reads a group as the page’s own fetch answers it', async function () {
+    const web = here(fakeWeb(''))
+    const asked: unknown[] = []
+    let status = 200
+    const native = globalThis.fetch
+    globalThis.fetch = (async (where: string, init: RequestInit) => {
+      asked.push([where, init.credentials])
+      return new Response('{"name":"Demo Hawks"}', { status })
+    }) as typeof fetch
+    try {
+      expect(await readGroup(web, '/teams/t_1')).deep.equals({
+        name: 'Demo Hawks'
+      })
+      expect(asked).deep.equals([['/api/v1/teams/t_1', 'include']])
+      status = 403
+      expect(
+        String(await thrown(async () => await readGroup(web, '/teams/t_1')))
+      ).contains('GET /teams/t_1')
+    } finally {
+      globalThis.fetch = native
+    }
+  })
+
+  it('signs a touch page in without reading the puppeteer page', async function () {
+    const web = meshSession(fakeWeb('<p>Home</p>'))
+    const asked: unknown[] = []
+    const signed: unknown[] = []
+    const ctx = {
+      stack: { origin: 'https://stack.example.test' },
+      browser: async (size: unknown, options: unknown) => {
+        asked.push([size, options])
+        return web
+      },
+      signIn: async (role: string, m: unknown) => {
+        signed.push([role, m === web.m])
+      }
+    } as unknown as HarnessContext
+    expect(await signedInPage(ctx, 'leagueAdmin')).equals(web)
+    await signedInPage(ctx, 'coach', PHONE, { still: true })
+    expect(asked).deep.equals([
+      [PHONE, { touch: PHONE }],
+      [PHONE, { touch: PHONE, reducedMotion: true }]
+    ])
+    expect(signed).deep.equals([
+      ['leagueAdmin', true],
+      ['coach', true]
+    ])
+    await open(ctx, web, '/teams/t_1', 'Home')
+    expect(
+      web.calls.filter(([name]) => name === 'openLink').map(([, link]) => link)
+    ).deep.equals([
+      { link: 'https://stack.example.test/sign-in' },
+      { link: 'https://stack.example.test/sign-in' },
+      { link: 'https://stack.example.test/teams/t_1' }
+    ])
+  })
+
+  it('scrolls the leaf reading a text to the middle', async function () {
+    const web = fakeWeb('<div><p id="hawks">Hawks</p></div>')
+    const shown: string[] = []
+    web.dom.window.HTMLElement.prototype.scrollIntoView = function (
+      this: HTMLElement
+    ) {
+      shown.push(this.id)
+    }
+    await scrollTo(web, 'Hawks')
+    expect(shown).deep.equals(['hawks'])
   })
 })

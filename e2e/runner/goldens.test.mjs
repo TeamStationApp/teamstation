@@ -16,9 +16,12 @@ import {
   chainOf,
   checkAccept,
   dropStage,
+  goldenRows,
   GOLDENS_GAP,
   importStore,
+  isMeshPin,
   mergeStages,
+  noMeshPinNote,
   objectKey,
   parseObjectKey,
   pinFile,
@@ -163,6 +166,45 @@ describe('goldens on the testing Space', () => {
       said.at(-1),
       /goldens: 3 under app-shell\/lists\/list-screens#location-row-desktop\//
     )
+  })
+
+  it('G7 golden rows: a scenario with a pin of the mesh class, or every scenario of a run that accepts goldens; none in a checkout with no goldens.json', () => {
+    const scenarioId = PREFIX.slice(0, -1)
+    const rows = goldenRows(checkout)
+    assert.equal(rows(scenarioId), false)
+    assert.equal(noMeshPinNote(checkout, SUITE, scenarioId), null)
+    // A pin of another class only (a Mac's, here): no golden row, and the note says why its captures end unbaselined.
+    const mac = `${PREFIX}videos-list/web-chromium@chromium-1280x800-153-mac`
+    pin(GOLDEN, png('a'))
+    pin(mac, png('m'))
+    assert.equal(rows(scenarioId), false)
+    assert.equal(
+      noMeshPinNote(checkout, SUITE, scenarioId),
+      `goldens: ${scenarioId} has no -mesh pin (only chromium-1280x800-153-mac, chromium-1440x900-128), so it is no golden row: it leases any Chromium build and its captures are unbaselined`
+    )
+    // A mesh pin, of any build and with or without the GPU suffix, makes it one.
+    assert.deepEqual(
+      [
+        `${PREFIX}a/web-chromium@chromium-1280x900-158-mesh`,
+        `${PREFIX}a/web-chromium@chromium-1280x800-159-mesh-gpu`,
+        mac,
+        GOLDEN,
+        `${PREFIX}a/web-chromium@chromium-1280x900-158-meshy`
+      ].map(isMeshPin),
+      [true, true, false, false, false]
+    )
+    pin(
+      `${PREFIX}videos-list/web-chromium@chromium-1280x800-159-mesh-gpu`,
+      png('g')
+    )
+    assert.equal(goldenRows(checkout)(scenarioId), true)
+    // A scenario whose name only starts like the pinned one's has no pin.
+    assert.equal(rows(`${scenarioId}-other`), false)
+    assert.equal(
+      goldenRows(checkout, { accept: ['x/y#z/first'] })('a/b/c#d'),
+      true
+    )
+    assert.equal(goldenRows(join(dir, 'nowhere'))(scenarioId), false)
   })
 
   it('downloads nothing for a scenario with no pin files', async () => {

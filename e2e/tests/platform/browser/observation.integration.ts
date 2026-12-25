@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 
 import { expect } from 'chai'
 
+import { COVERAGE_GAP, NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness } from '../../../core/spec'
 
 /**
- * Exercises the real Maestro/Puppeteer pair on pages the stack's `pages`
- * stand-in serves; the stack needs no service beyond it.
+ * Drives and reads a Mason browser on pages the stack's `pages` stand-in
+ * serves; the stack needs no service beyond it. The request listener and the
+ * JavaScript coverage are reads Mason cannot serve yet, so each names its gap.
  */
 export default defineHarness({
   id: 'platform/browser/observation',
@@ -85,12 +87,12 @@ export default defineHarness({
       const { m } = session
       await m.openLink({ link: page })
       let observed = 0
-      session.page.on('request', request => {
+      pageFor(session, NETWORK_LOG_GAP).on('request', request => {
         if (request.url() === payload) observed++
       })
       await m.tapOn({ id: 'download' })
       await m.assertVisible({ text: 'Received 65536 bytes' })
-      const text = await session.page.evaluate(() => {
+      const text = await session.web.evaluate(() => {
         const result = document.querySelector('#result')
         return result == null ? null : result.textContent
       })
@@ -103,10 +105,16 @@ export default defineHarness({
         observed,
         'the read-only observer captures no network events'
       ).equals(0)
-      expect((await session.page.metrics()).JSHeapUsedSize).greaterThan(0)
+      expect(
+        await session.web.evaluate(
+          () =>
+            (performance as unknown as { memory: { usedJSHeapSize: number } })
+              .memory.usedJSHeapSize
+        )
+      ).greaterThan(0)
       // The runner may own a precise coverage collector. Read a snapshot
       // through our own session without starting or stopping that collector.
-      const profiler = await session.page.createCDPSession()
+      const profiler = await pageFor(session, COVERAGE_GAP).createCDPSession()
       try {
         await profiler.send('Profiler.enable')
         const { result: coverage } = await profiler.send(

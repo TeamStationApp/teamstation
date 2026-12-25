@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   contains,
   signedInPage,
@@ -93,7 +94,7 @@ export default defineHarness({
         timeout: 15000
       })
       await contains(web, SEASON_SUBTITLE)
-      await web.page.waitForSelector('[role="switch"]')
+      await waitForCss(web, '[role="switch"]', { timeout: 30000 })
       await showTop(web, SEASON_SUBTITLE)
       await ctx.checkpoint('rules-top', {
         expect: [{ text: SEASON_SUBTITLE }],
@@ -133,7 +134,7 @@ export default defineHarness({
       // The season's administrator turns Defensive Playing Time on.
       await openSettings(ctx, web, 'season', seasonA)
       await openRules(web, 'Off', SEASON_SUBTITLE)
-      expect(new URL(web.page.url()).pathname).equals(
+      expect(new URL(await web.web.url()).pathname).equals(
         `/groups/season/${seasonA}/settings/playing-time`
       )
       expect(await grayed(web)).includes(
@@ -191,9 +192,10 @@ export default defineHarness({
           expect(all).includes.members(FOLLOWED)
           expect(all).not.includes('Override season rules')
           expect(
-            await web.page.$eval(
-              '[aria-label="Increase Max Sits Per Game"]',
-              node => node.getAttribute('aria-disabled')
+            await web.web.evaluate(
+              (css: string) =>
+                document.querySelector(css)!.getAttribute('aria-disabled'),
+              '[aria-label="Increase Max Sits Per Game"]'
             )
           ).equals('true')
         },
@@ -219,7 +221,9 @@ export default defineHarness({
         css: '[aria-label="Increase Max Sits Per Game"]',
         timeout: 15000
       })
-      await web.page.waitForSelector('[aria-label="Max Sits Per Game: 2"]')
+      await waitForCss(web, '[aria-label="Max Sits Per Game: 2"]', {
+        timeout: 30000
+      })
       await save(ctx, web, 'team')
       let own: unknown
       await ctx.checkpoint('team-overridden', {
@@ -254,9 +258,9 @@ export default defineHarness({
           )
           expect(await switched(web, 'Enforce Sitting Limits')).equals(true)
           expect(
-            await web.page.$eval(
-              '[aria-label^="Max Sits Per Game: "]',
-              node => node.textContent
+            await web.web.evaluate(
+              (css: string) => document.querySelector(css)!.textContent,
+              '[aria-label^="Max Sits Per Game: "]'
             )
           ).equals('2')
         }
@@ -278,8 +282,10 @@ export default defineHarness({
         css: '[data-testid="playing-time-turn-off-confirm"]',
         timeout: 15000
       })
-      await web.page.waitForSelector(
-        '[role="button"][aria-label="Playing Time Rules, Off"]'
+      await waitForCss(
+        web,
+        '[role="button"][aria-label="Playing Time Rules, Off"]',
+        { timeout: 30000 }
       )
       await ctx.checkpoint('season-rules-off', {
         readBack: async () => {

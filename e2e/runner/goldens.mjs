@@ -137,6 +137,44 @@ export function writePin(checkout, suite, goldenKey, sha) {
 /** A scenario's prefix of golden keys. */
 export const scenarioPrefix = (specId, scenario) => `${specId}#${scenario}/`
 
+/** Whether a golden key is of a mesh browser's class (`…-mesh`, `…-mesh-gpu`), of any build. */
+export const isMeshPin = goldenKey => /-mesh(-gpu)?$/.test(goldenKey)
+
+/**
+ * Which rows of a checkout are golden rows, whose mesh browser runs the
+ * pinned Chromium build (meshBrowsers.mjs goldenNeed): every row of a run or
+ * sweep that accepts goldens, else a scenario (`<spec id>#<scenario>`) with
+ * a pin of the mesh class in the checkout (isMeshPin). A pin of another
+ * class (a Mac's `-mac`, say) no mesh browser can match, so it makes no
+ * golden row. A checkout with no `e2e/goldens.json` pins nothing, so has
+ * none. The suite is read once, on the first scenario asked.
+ */
+export function goldenRows(checkout, { accept = [] } = {}) {
+  let suite
+  return scenarioId => {
+    if (accept.length > 0) return true
+    if (!existsSync(join(checkout, 'e2e', 'goldens.json'))) return false
+    suite ??= readSuite(checkout)
+    return pinsUnder(checkout, suite, `${scenarioId}/`).some(pin =>
+      isMeshPin(pin.goldenKey)
+    )
+  }
+}
+
+/**
+ * For a mesh browser row that is no golden row, the note that its scenario
+ * has pins but none of the mesh class, so it leases any Chromium build and
+ * its captures are unbaselined; null when it has no pins at all.
+ */
+export function noMeshPinNote(checkout, suite, scenarioId) {
+  const pins = pinsUnder(checkout, suite, `${scenarioId}/`)
+  if (pins.length === 0) return null
+  const classes = [
+    ...new Set(pins.map(pin => pin.goldenKey.split('@').at(-1)))
+  ].join(', ')
+  return `goldens: ${scenarioId} has no -mesh pin (only ${classes}), so it is no golden row: it leases any Chromium build and its captures are unbaselined`
+}
+
 // ---- The Space ------------------------------------------------------------------------
 
 const encodePath = path => path.split('/').map(encodeURIComponent).join('/')

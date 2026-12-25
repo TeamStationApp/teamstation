@@ -2,13 +2,8 @@ import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import type { GoldenOptions } from '../../core/visual'
-import {
-  dropRunner,
-  installSceneProbe,
-  maestroDriver,
-  playerAt
-} from '../fieldPointer'
-import { THREE_STATE } from '../fieldScene.cjs'
+import { dropRunner, maestroDriver, playerAt } from '../fieldPointer'
+import { FIELD_SCENE_PROBE, THREE_STATE } from '../fieldScene.cjs'
 import { labelCss } from '../schedule/seasonStages'
 
 /**
@@ -172,10 +167,12 @@ export async function openSignedIn(
   let m: any
   if (phone) m = await ctx.mobileBrowser('phone', `${origin}/sign-in`)
   else {
-    const session = await ctx.browser(SCORING_WINDOW)
     // The field's scene, which shows where a runner stands and where the
-    // field lays out his Safe target.
-    await installSceneProbe(session.page)
+    // field lays out his Safe target, is kept by a script that runs before
+    // the page's own.
+    const session = await ctx.browser(SCORING_WINDOW, {
+      beforeLoad: FIELD_SCENE_PROBE
+    })
     m = session.m
   }
   if (!phone) await m.openLink({ link: `${origin}/sign-in` })

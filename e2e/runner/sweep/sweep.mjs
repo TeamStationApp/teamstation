@@ -91,7 +91,7 @@ import {
 } from '../buildRuns.mjs'
 import { applyFlags, loadConfig } from '../config.mjs'
 import { Containment } from '../contain.mjs'
-import { checkAccept, stageOf } from '../goldens.mjs'
+import { checkAccept, goldenRows, stageOf } from '../goldens.mjs'
 import { appsOf, runItem, slugOf } from '../harness.mjs'
 import { HeldReleases, RUN_RELEASE_GRACE_MS } from '../held.mjs'
 import { HUB_OUTAGE_MS, rideOutHubOutage } from '../hubOutage.mjs'
@@ -616,7 +616,9 @@ export async function runSweep(options, deps = {}) {
     items = itemsOf((deps.readManifest ?? readManifest)(checkout), {
       category: options.category,
       only: options.only ?? [],
-      checkout
+      checkout,
+      // Golden rows lease the pinned Chromium build, as each row's run does.
+      golden: goldenRows(checkout, { accept: acceptGoldens })
     })
     const durations = readDurations(config.durations)
     const dropletCount = Math.max(0, options.browserDroplets ?? 0)

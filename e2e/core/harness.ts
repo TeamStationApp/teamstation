@@ -46,6 +46,7 @@ import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
 import { masonPage } from './masonPage'
 import {
+  emulateZone,
   emulationGap,
   isMasonBrowsers,
   type MasonBrowsers,
@@ -1361,8 +1362,12 @@ async function runScenarioInRun(
             `${RESIZE_GAP} (asked ${size.width}x${size.height}, the page is ${drawn.width}x${drawn.height})`
           )
         }
-        // Mason cannot set a zone (mason#79): a browser already running in the one asked, by any of its names, serves it as it is.
-        if (emulation.timeZone != null) {
+        // A browser already running in the zone asked, by any of its names, serves it as it is; any other is set to it through Mason, then read again.
+        if (
+          emulation.timeZone != null &&
+          !servesZone(emulation.timeZone, await zoneOf(device))
+        ) {
+          await emulateZone(device, emulation.timeZone)
           const runs = await zoneOf(device)
           if (!servesZone(emulation.timeZone, runs)) {
             throw new BlockedError(zoneGap(emulation.timeZone, runs))

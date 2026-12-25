@@ -68,6 +68,18 @@ export const FRAME_SCRIPT_GAP = masonGap(
   'mason#118: no Mason step runs a script inside a cross-origin frame'
 )
 
+/** mason#81: delivering a push to the page's service worker and tapping its notification. */
+export const PUSH_DELIVERY_GAP = masonGap(
+  'browser-push',
+  "mason#81: no step delivers a push message to the page's service worker or clicks its notification"
+)
+
+/** mason#83: the page's JavaScript coverage (CDP `Profiler`). */
+export const COVERAGE_GAP = masonGap(
+  'browser-coverage',
+  "mason#83: no read of the page's JavaScript coverage"
+)
+
 /**
  * The session's puppeteer page, for a read Mason cannot serve yet. A mesh
  * browser has none: its getter throws a `BlockedError`

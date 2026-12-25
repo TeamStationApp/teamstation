@@ -79,8 +79,18 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    is leased before the scenario starts, so a row the mesh cannot serve is
    Blocked `runner:needs-mason-browser:<features>`, naming the mesh's
    browsers; the harness leases each further `ctx.browser()`
-   from the same pool. Every lease the run takes is renewed while it is
-   held and released when its session closes or the run ends (a caller's
+   from the same pool. A golden row (a pin of the mesh class, `…-mesh` or
+   `…-mesh-gpu` of any build, under its scenario, or a run or sweep that
+   accepts goldens, `goldens.mjs` goldenRows) takes only a browser of
+   `GOLDEN_CHROMIUM_BUILD`, the one Chromium build its `-mesh` pins were
+   taken on, read from the browser's `model`: it waits for one as for a
+   held browser, never takes another build, and is Blocked
+   `runner:needs-mason-browser:<features>@chromium-<build>` when none
+   frees in time. A pin of another class (a Mac's `-mac`, say) no mesh
+   browser matches, so it makes no golden row: such a row leases any
+   build, its captures are unbaselined, and the run says it has no
+   `-mesh` pin. Every lease the run takes is renewed while it is held
+   and released when its session closes or the run ends (a caller's
    lease is neither renewed nor released); the handoff's
    `browser` is `{ placement: 'mesh', device, features, version }`, and
    `result.json`'s `runner.browser` names the first. No browser row starts

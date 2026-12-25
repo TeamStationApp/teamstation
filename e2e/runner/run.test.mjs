@@ -22,7 +22,7 @@ import { ABANDONED, HeldReleases } from './held.mjs'
 import { loadMasonClient, otherCheckout } from './load.mjs'
 import { startFakeMason } from './mason/fakeMason.mjs'
 import { masonMachines } from './mason/machines.mjs'
-import { browserPool } from './meshBrowsers.mjs'
+import { browserPool, GOLDEN_CHROMIUM_BUILD } from './meshBrowsers.mjs'
 import {
   abandonable,
   ABANDONED_LATE,
@@ -113,6 +113,10 @@ const needsOf = (overrides = {}) => ({
   manual: false,
   ...overrides
 })
+
+/** A Chromium build other than the pinned one, and a model of the pinned one, as the mesh lists them. */
+const OTHER = String(Number(GOLDEN_CHROMIUM_BUILD) + 1)
+const PINNED_MODEL = `Chrome/${GOLDEN_CHROMIUM_BUILD}.0.8127.0`
 
 describe('the runner', () => {
   let dir
@@ -1961,6 +1965,127 @@ describe('the runner', () => {
       second.result.runner.browser.device,
       'browser-generic-1@node-m'
     )
+  })
+
+  it('G1 golden build: a row with a mesh pin, or a run that accepts goldens, leases only the pinned Chromium build; a row with none, or with pins of other classes only, takes the usual ranking', async () => {
+    const needs = needsOf({
+      apps: [],
+      surfaces: {
+        'web-chromium': {
+          devices: [],
+          browser: { role: 'browser', needs: [], placement: 'mesh' }
+        }
+      },
+      scenarios: ['one']
+    })
+    // The other build sorts first by id: only the build the row's need carries keeps it off.
+    const devices = () => [
+      meshBrowser('browser-generic-1', { model: `Chrome/${OTHER}.0.8200.0` }),
+      meshBrowser('browser-generic-2', { model: PINNED_MODEL })
+    ]
+    const needsSeen = []
+    const spied = deps => {
+      deps.browserPool = (maestro, need, poolOptions) => {
+        needsSeen.push(need)
+        return browserPool(maestro, need, poolOptions)
+      }
+      return deps
+    }
+    // No pin: the usual ranking, either build.
+    const plain = await runOne(
+      options({ apps: {} }),
+      spied(depsOf({ needs, maestro: fakeMaestro({ devices: devices() }) }))
+    )
+    assert.equal(plain.code, 0, said.join('\n'))
+    assert.equal(plain.result.runner.browser.device, 'browser-generic-1@node-m')
+    assert.equal(needsSeen[0].build, undefined)
+    const pinned = (goldenKey, text) => {
+      const bytes = Buffer.from(text)
+      const file = pinFile(checkout, SUITE, goldenKey)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `${sha256Of(bytes)}\n`)
+      space.objects.set(
+        objectKey('develop', 'teamstation', goldenKey, sha256Of(bytes)),
+        { bytes, at: 1 }
+      )
+    }
+    // A pin of another class only (a Mac's): no mesh browser matches it, so no golden row; either build, and the run says why.
+    pinned(
+      `${needs.id}#one/first/web-chromium@chromium-1280x800-153-mac`,
+      'PNG mac row'
+    )
+    runs = []
+    said.length = 0
+    const macOnly = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run-mac') }),
+      spied(depsOf({ needs, maestro: fakeMaestro({ devices: devices() }) }))
+    )
+    assert.equal(macOnly.code, 0, said.join('\n'))
+    assert.equal(
+      macOnly.result.runner.browser.device,
+      'browser-generic-1@node-m'
+    )
+    assert.equal(needsSeen[1].build, undefined)
+    assert.ok(
+      said.some(line =>
+        line.includes(
+          `goldens: ${needs.id}#one has no -mesh pin (only chromium-1280x800-153-mac)`
+        )
+      ),
+      said.join('\n')
+    )
+    // A run that accepts goldens is a golden row whatever its pins: the pinned build only, and no note.
+    runs = []
+    said.length = 0
+    const accepting = await runOne(
+      options({
+        apps: {},
+        acceptGoldens: ['first'],
+        runDir: join(dir, 'run-accept')
+      }),
+      spied(depsOf({ needs, maestro: fakeMaestro({ devices: devices() }) }))
+    )
+    assert.equal(
+      accepting.result.runner.browser.device,
+      'browser-generic-2@node-m',
+      said.join('\n')
+    )
+    assert.equal(needsSeen[2].build, GOLDEN_CHROMIUM_BUILD)
+    assert.ok(!said.some(line => line.includes('has no -mesh pin')))
+    // A mesh pin under the scenario: a golden row, on the pinned build only.
+    pinned(
+      `${needs.id}#one/first/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mesh`,
+      'PNG golden row'
+    )
+    runs = []
+    const golden = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run2') }),
+      spied(depsOf({ needs, maestro: fakeMaestro({ devices: devices() }) }))
+    )
+    assert.equal(golden.code, 0, said.join('\n'))
+    assert.equal(
+      golden.result.runner.browser.device,
+      'browser-generic-2@node-m'
+    )
+    assert.equal(needsSeen[3].build, GOLDEN_CHROMIUM_BUILD)
+    // Only the other build in the mesh: Blocked before any stack or lease, never leased on it.
+    runs = []
+    const only = fakeMaestro({
+      devices: [
+        meshBrowser('browser-generic-1', { model: `Chrome/${OTHER}.0.8200.0` })
+      ]
+    })
+    const blocked = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run3') }),
+      depsOf({ needs, maestro: only })
+    )
+    assert.equal(blocked.code, 2)
+    assert.equal(
+      blocked.result.reason,
+      `runner:needs-mason-browser:generic@chromium-${GOLDEN_CHROMIUM_BUILD}: no free Mason browser carries generic on Chromium ${GOLDEN_CHROMIUM_BUILD} (a golden row runs only on GOLDEN_CHROMIUM_BUILD) (the mesh lists browser-generic-1@node-m chromium-${OTHER})`
+    )
+    assert.ok(!only.calls.some(call => call[0] === 'lease'))
+    assert.equal(runs.length, 0)
   })
 
   it("hands the test only the secrets its spec declares, and leases the row's browser from the mesh by its features", async () => {

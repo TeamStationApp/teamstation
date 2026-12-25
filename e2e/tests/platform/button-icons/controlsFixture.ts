@@ -1,4 +1,5 @@
 import type { HarnessContext } from '../../../core/spec'
+import { expression } from '../../../core/webReads'
 import { serveFixturePage } from '../../../rigs/platform/fixturePage'
 import { type Box, centredArtwork } from '../../../rigs/platform/geometry'
 
@@ -25,43 +26,47 @@ const WINDOWS = [
 /** The screen regions of `src/test/buttonIconScreens.fixture.tsx`. */
 export const SCREENS = ['chat', 'tess', 'stream', 'player', 'search', 'walkup']
 
-/** The page has its fonts and has drawn the fixture. */
-const READY =
-  "document.fonts.status === 'loaded' && document.body.textContent !== null && document.body.textContent.includes('Action: ready')"
+/** Whether the page has its fonts and has drawn the fixture; runs in the page. */
+const READY = (): boolean =>
+  document.fonts.status === 'loaded' &&
+  String(document.body.textContent).includes('Action: ready')
 
 /** One place the fixture is open: its device, a name for checkpoints, and the page on the web. */
 export interface FixtureView {
   m: any
   label: string
-  /** Reads `expression` in the page; the web only. */
-  read?: <T>(expression: string) => Promise<T>
+  /** Reads `source`, a script expression, in the page; the web only. */
+  read?: <T>(source: string) => Promise<T>
   /** Opens `?screen=<name>`; the web only. */
   screen?: (name: string) => Promise<void>
 }
 
 /**
  * Runs `body` on each place the fixture opens on this surface: the web page at
- * each window size, or the fixture app launched fresh.
+ * each window size, or the fixture app launched fresh. `serve` puts the web
+ * page on the stack and answers its address; a unit test passes its own, as
+ * the real one bundles the fixture with esbuild, a child process.
  */
 export async function eachView(
   ctx: HarnessContext,
-  body: (view: FixtureView) => Promise<void>
+  body: (view: FixtureView) => Promise<void>,
+  serve: (ctx: HarnessContext) => Promise<string> = async run =>
+    await serveFixturePage(run, 'button-icons')
 ): Promise<void> {
   if (ctx.surface === 'web-chromium') {
-    const url = await serveFixturePage(ctx, 'button-icons')
+    const url = await serve(ctx)
     for (const { label, width, height } of WINDOWS) {
       const web = await ctx.browser({ width, height }, { reducedMotion: true })
       try {
         const open = async (link: string): Promise<void> => {
           await web.m.openLink({ link })
-          await web.page.waitForFunction(READY, { timeout: 30000 })
+          await web.web.waitFor(READY, { timeout: 30000 })
         }
         await open(url)
         await body({
           m: web.m,
           label,
-          read: async <T>(expression: string) =>
-            (await web.page.evaluate(expression)) as T,
+          read: async <T>(source: string) => await expression<T>(web, source),
           screen: async name => {
             await open(`${url}?screen=${encodeURIComponent(name)}`)
           }
@@ -167,12 +172,11 @@ export async function overflowProblem(
   view: FixtureView
 ): Promise<string | undefined> {
   if (view.read == null) return undefined
-  const { page, window } = JSON.parse(await view.read<string>(PAGE_WIDTHS)) as {
-    page: number
-    window: number
-  }
-  return page > window
-    ? `the page is ${page}px wide in a ${window}px window`
+  const { page: laidOut, window: drawn } = JSON.parse(
+    await view.read<string>(PAGE_WIDTHS)
+  ) as { page: number; window: number }
+  return laidOut > drawn
+    ? `the page is ${laidOut}px wide in a ${drawn}px window`
     : undefined
 }
 

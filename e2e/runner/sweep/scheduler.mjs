@@ -672,7 +672,8 @@ export async function runMacPass(
       if (owners.has(key)) continue
       const best = browserCandidates(devices, featuresFor(need), {
         taken: kept,
-        excluded
+        excluded,
+        build: need.build
       })[0]
       if (best == null) continue
       kept.add(best.id)
@@ -773,7 +774,8 @@ export async function runMacPass(
           featuresFor(browserNeedOf(item)),
           {
             taken: kept,
-            excluded
+            excluded,
+            build: browserNeedOf(item).build
           }
         )[0]?.id
         if (browserId == null) continue

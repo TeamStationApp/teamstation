@@ -17,8 +17,8 @@ import { SEED_VARYING, seedGolden } from './seedMasks'
 
 /**
  * Node administration's User Management on the web: its navigation, as
- * maestro-d taps, scrolls and typing, the page read where maestro-d cannot,
- * and the node's activity read through the API as the people it seeds.
+ * Mason taps, scrolls and typing, the page read through the session's
+ * `web`, and the node's activity read through the API as the people it seeds.
  */
 
 /** A label as a quoted CSS attribute value: backslashes and quotes escaped. */
@@ -65,7 +65,7 @@ export async function signedInBrowser(
 export async function location(
   web: WebSession
 ): Promise<{ pathname: string; search: string }> {
-  return await web.page.evaluate(() => ({
+  return await web.web.evaluate(() => ({
     pathname: window.location.pathname,
     search: window.location.search
   }))
@@ -86,7 +86,7 @@ export async function waitForLocation(
 
 /** The text the page shows, as a person reads it. */
 export async function bodyText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => document.body.innerText)
+  return await web.web.evaluate(() => document.body.innerText)
 }
 
 /** Waits until the page shows `text`. */
@@ -107,7 +107,7 @@ export async function waitForCss(
   timeoutMs = 30_000
 ): Promise<void> {
   await eventually(async () => {
-    const found = await web.page.evaluate(
+    const found = await web.web.evaluate(
       (selector: string) => document.querySelector(selector) != null,
       css
     )
@@ -200,7 +200,7 @@ export async function fillField(
       return true`
   })
   await web.m.tapOn({ css, timeout: 15_000 })
-  const held = await web.page.evaluate(
+  const held = await web.web.evaluate(
     // No ?? or ?. in the page: sucrase turns them into helpers it lacks.
     (selector: string) => {
       const field = document.querySelector<HTMLInputElement>(selector)
@@ -217,7 +217,7 @@ export async function drawnLabels(
   web: WebSession,
   prefix: string
 ): Promise<string[]> {
-  return await web.page.evaluate(
+  return await web.web.evaluate(
     (css: string) =>
       [...document.querySelectorAll(css)].map(node =>
         String(node.getAttribute('aria-label'))
@@ -277,7 +277,7 @@ export async function titleInHeader(
   web: WebSession,
   title: string
 ): Promise<boolean> {
-  return await web.page.evaluate((text: string) => {
+  return await web.web.evaluate((text: string) => {
     return [...document.querySelectorAll<HTMLElement>('div')].some(node => {
       if (node.textContent !== text) return false
       const box = node.getBoundingClientRect()
@@ -291,7 +291,11 @@ export async function titleInHeader(
   }, title)
 }
 
-/** The ids of every login the page read from the API, in order. */
+/**
+ * The ids of every login the page read from the API, in order. It listens on
+ * the puppeteer page, so its browser is opened with `observeNetwork`, which a
+ * mesh browser refuses (mason#77).
+ */
 export function watchLogins(web: WebSession): string[] {
   const seen: string[] = []
   web.page.on('response', response => {
