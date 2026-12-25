@@ -8,6 +8,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import {
   acrossScreen,
+  belowHeader,
   byId,
   centre,
   columnsSide,
@@ -26,6 +27,7 @@ import {
   PINNED_SLACK,
   placeOf,
   readsCertification,
+  replaced,
   rowBelow,
   rowDistance,
   rowsOf,
@@ -363,6 +365,11 @@ async function seasonPills({ ctx, phone, world }: Run): Promise<void> {
   await ctx.checkpoint('season-kept', { expect: [{ text: 'Stats' }] })
 }
 
+/** What a finger moves, in points, before a page starts to follow it. */
+const TOUCH_SLOP = 10
+/** How far, in points, a pill may stand from just below the header and be clear of it. */
+const PILL_ROOM = 10
+
 /** Pending, Sent and History each read to their ends with no Load more. */
 async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
   const { m } = phone
@@ -419,10 +426,31 @@ async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
     titlePlace(await settled(m), 'Notifications')
   await recordScreen(m, ctx.runDir, 'notifications-title', async () => {
     expect(await title(), 'at rest').equals('page')
-    await m.swipe({ start: '50%, 62%', end: '50%, 50%', duration: 900 })
+    // Far enough for the title to go under the header, and no farther than
+    // leaves the pills clear of it: a press on one under the header opens
+    // nothing.
+    const top = await settled(m)
+    const screen = screenOf(top)
+    const from = screen.y + screen.height * 0.62
+    const by = belowHeader(top, 'History') + TOUCH_SLOP * scaleOf(top)
+    await m.swipe({
+      start: percentOf(screen.width / 2, from, screen),
+      end: percentOf(screen.width / 2, from - by, screen),
+      duration: 900
+    })
     expect(await title(), 'scrolled').equals('header')
-    await tapAt(m, highest(await all(m), 'History')!.bounds!)
-    await visible(m, 'History')
+    const scrolled = await settled(m)
+    expect(
+      belowHeader(scrolled, 'History') / scaleOf(scrolled),
+      'the History pill, from its place just below the header'
+    ).within(-PILL_ROOM, PILL_ROOM)
+    const pendingRows = idsWith(scrolled, ROW)
+    await tapAt(m, highest(scrolled, 'History')!.bounds!)
+    // History's own rows, in place of Pending's.
+    for (let read = 0; !replaced(pendingRows, await rowsOnShow()); read++) {
+      expect(read, 'reads before History opened').lessThan(20)
+      await pause(500)
+    }
     expect(['page', 'header'], 'History, pressed while scrolled').includes(
       await title()
     )
