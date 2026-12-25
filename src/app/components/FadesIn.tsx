@@ -1,16 +1,17 @@
-import React, { useCallback, useEffect } from 'react'
+import React, { useCallback, useEffect, useRef } from 'react'
 import type { LayoutChangeEvent, View, ViewStyle } from 'react-native'
 import Animated, {
   type AnimatedStyle,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withTiming
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, MOVE_IN, MOVE_OUT } from './presenceMotion'
 
 const ARRIVE = {
   duration: 160,
@@ -30,15 +31,28 @@ const LEAVE = { ...ARRIVE, duration: 120 }
 export function FadesIn({
   ref,
   onLayout,
+  turns = false,
   children
 }: {
   ref?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void
+  /** Comes only once what it takes the place of has faded out (`TURN_IN`). */
+  turns?: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const opacity = useSharedValue(0)
+  const last = useRef(turns)
+  last.current = turns
   useEffect(() => {
-    opacity.value = fromFirstFrame(withTiming(1, ARRIVE))
+    opacity.value = fromFirstFrame(
+      last.current
+        ? withDelay(
+            MOVE_OUT.duration,
+            withTiming(1, MOVE_IN),
+            ReduceMotion.Never
+          )
+        : withTiming(1, ARRIVE)
+    )
   }, [opacity])
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (

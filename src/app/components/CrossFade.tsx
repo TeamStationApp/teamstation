@@ -7,6 +7,7 @@ import React, {
 } from 'react'
 import {
   type LayoutChangeEvent,
+  Platform,
   type StyleProp,
   StyleSheet,
   useWindowDimensions,
@@ -25,7 +26,7 @@ import { useTheme } from '../theme/ThemeContext'
 import { type BoxSize, useEasedSize } from './easedSize'
 import { FadesIn } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, MOVE_OUT } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -56,7 +57,10 @@ export interface CrossFadeProps {
    * children that can differ in height; not with `pinned`.
    */
   resizes?: boolean
-  /** With `resizes`: its words can wrap anew between renders (`Reveal`). */
+  /**
+   * With `resizes`: its words can wrap anew between renders (`Reveal`). On the
+   * phones the old have faded out before the new come.
+   */
   rewraps?: boolean
   /**
    * For a place whose left edge moves as its width does: the edge it is held
@@ -72,7 +76,8 @@ export interface CrossFadeProps {
   /**
    * One pinned to its start or its end takes each new size at once, in the
    * layout of the render that changes it: for a row whose other side fades to
-   * the width that leaves it, and whose words that render may wrap anew.
+   * the width that leaves it, and whose words that render may wrap anew. On
+   * the phones the old has faded out there before the new comes.
    */
   atOnce?: boolean
   /** The size a `pinned` one's children always have; measured otherwise. */
@@ -150,22 +155,37 @@ function useTurns(
   return { ...turns, gone }
 }
 
+/**
+ * Whether, on the phones, the old has faded out before the new comes in, as
+ * views change places: always, or with Reduce Motion on. For the two that
+ * could otherwise run over what stands beside or below them.
+ */
+type Turning = 'always' | 'reduced'
+
+function useTurning(turning: Turning | undefined): boolean {
+  const reduced = useMotionPreference(true)
+  if (Platform.OS === 'web') return false
+  return turning === 'always' || (turning === 'reduced' && reduced)
+}
+
 /** What is shown now, fading in unless it was there from the first. */
 function Shown({
   ref,
   fresh,
+  turning,
   onLayout,
   children
 }: {
   ref: React.RefObject<Node | null>
   fresh: boolean
+  turning?: Turning
   onLayout?: (event: LayoutChangeEvent) => void
   children: React.ReactNode
 }): React.ReactElement {
   return fresh ? (
-    <FadesIn ref={ref} onLayout={onLayout}>
+    <Fresh ref={ref} turning={turning} onLayout={onLayout}>
       {children}
-    </FadesIn>
+    </Fresh>
   ) : (
     <View ref={ref} onLayout={onLayout}>
       {children}
@@ -173,22 +193,35 @@ function Shown({
   )
 }
 
+function Fresh({
+  turning,
+  ...rest
+}: React.ComponentProps<typeof FadesIn> & {
+  turning?: Turning
+}): React.ReactElement {
+  return <FadesIn {...rest} turns={useTurning(turning)} />
+}
+
 /** Fades out under the new children, out of the layout. */
 function FadingOut({
   name,
   place,
+  turning,
   onGone,
   children
 }: {
   name: number
   place: ViewStyle
+  turning?: Turning
   onGone: (name: number) => void
   children: React.ReactNode
 }): React.ReactElement {
   const opacity = useSharedValue(1)
+  const turns = useRef(false)
+  turns.current = useTurning(turning)
   useEffect(() => {
     opacity.value = fromFirstFrame(
-      withTiming(0, LEAVE, done => {
+      withTiming(0, turns.current ? MOVE_OUT : LEAVE, done => {
         if (done === true) scheduleOnRN(onGone, name)
       })
     )
@@ -215,6 +248,7 @@ function InPlace({
 >): React.ReactElement {
   const shown = useRef<Node>(null)
   const { count, leaving, gone } = useTurns(id, children, shown)
+  const turning = rewraps ? 'always' : resizes ? 'reduced' : undefined
   const drawn = (
     <>
       {leaving.map(each => (
@@ -224,13 +258,14 @@ function InPlace({
           place={
             each.width == null ? styles.across : { left: 0, width: each.width }
           }
+          turning={turning}
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0}>
+        <Shown key={count} ref={shown} fresh={count > 0} turning={turning}>
           {children}
         </Shown>
       )}
@@ -281,13 +316,14 @@ function AtOnce({
           key={`leaving ${each.key}`}
           name={each.key}
           place={{ ...styles[pinned], width }}
+          turning="always"
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0}>
+        <Shown key={count} ref={shown} fresh={count > 0} turning="always">
           {children}
         </Shown>
       )}

@@ -1,8 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react'
-import { Platform } from 'react-native'
 
 import { MovedView } from './MovedView'
-import { useMovedTransition } from './presenceMotion'
 import { Reveal, type RevealProps } from './Reveal'
 
 interface MovedRevealProps extends Omit<RevealProps, 'layout'> {
@@ -12,15 +10,15 @@ interface MovedRevealProps extends Omit<RevealProps, 'layout'> {
 
 /**
  * A `Reveal` that what comes and goes above it moves. With Reduce Motion on,
- * it fades out where it was and in where it goes: on the web in a `MovedView`
- * around it, whose fade out is long enough to be drawn at any frame rate, and
- * on the phones by its own `layout`.
+ * it fades out where it was and in where it goes, in a `MovedView` around it:
+ * on the web that one's fade out is long enough to be drawn at any frame rate,
+ * and on the phones a view that Reanimated styles, as `Reveal` is, could be
+ * drawn in its new place by a second render before its own `layout` began.
  */
-export function MovedReveal(props: MovedRevealProps): React.ReactElement {
-  return Platform.OS === 'web' ? <OnWeb {...props} /> : <OnPhone {...props} />
-}
-
-function OnWeb({ arrangement, ...rest }: MovedRevealProps): React.ReactElement {
+export function MovedReveal({
+  arrangement,
+  ...rest
+}: MovedRevealProps): React.ReactElement {
   const { shown = true } = rest
   // One that comes as it is moved was nowhere to fade out from.
   const wasShown = useRef(shown)
@@ -32,11 +30,4 @@ function OnWeb({ arrangement, ...rest }: MovedRevealProps): React.ReactElement {
       <Reveal {...rest} />
     </MovedView>
   )
-}
-
-function OnPhone({
-  arrangement,
-  ...rest
-}: MovedRevealProps): React.ReactElement {
-  return <Reveal {...rest} layout={useMovedTransition(arrangement)} />
 }

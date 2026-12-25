@@ -4,12 +4,13 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform, Text } from 'react-native'
-import {
-  type BaseAnimationBuilder,
-  LinearTransition
-} from 'react-native-reanimated'
+import { LinearTransition } from 'react-native-reanimated'
 
-import { useMovedTransition } from './presenceMotion'
+import {
+  type LayoutMotion,
+  useHeldLayout,
+  useMovedTransition
+} from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -969,15 +970,15 @@ describe('useMovedTransition', () => {
     seen
   }: {
     arrangement: string
-    seen: (moved: BaseAnimationBuilder | undefined) => void
+    seen: (moved: LayoutMotion | undefined) => void
   }): React.ReactElement {
     seen(useMovedTransition(arrangement))
     return <Text>{arrangement}</Text>
   }
 
   it('gives a view moved by what came or went none while moving, and on the web a cross-fade only as it moves with Reduce Motion on', async () => {
-    const seen: Array<BaseAnimationBuilder | undefined> = []
-    const record = (moved: BaseAnimationBuilder | undefined): void => {
+    const seen: Array<LayoutMotion | undefined> = []
+    const record = (moved: LayoutMotion | undefined): void => {
       seen.push(moved)
     }
     await prefer(false)
@@ -994,5 +995,66 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+
+  it('on a phone with Reduce Motion on, draws a view and its box where they were until all has faded out, whatever the phone itself skips', async () => {
+    await prefer(true)
+    const web = onPhone()
+    const given: Array<LayoutMotion | undefined> = []
+    function Below(): React.ReactElement {
+      given.push(useMovedTransition('a'), useHeldLayout())
+      return <Text>Below</Text>
+    }
+    try {
+      await render(<Below />)
+    } finally {
+      web()
+    }
+    interface Clock {
+      current: number
+      reduceMotion?: boolean
+      onStart: (self: Clock, from: number, now: number, last?: Clock) => void
+      onFrame: (self: Clock, now: number) => boolean
+    }
+    const from = { currentOriginX: 1, currentOriginY: 2 }
+    const size = { currentWidth: 3, currentHeight: 4 }
+    const to = { targetOriginX: 11, targetOriginY: 12 }
+    const next = { targetWidth: 13, targetHeight: 14 }
+    const values = { ...from, ...size, ...to, ...next }
+    const [moved, held] = given.map(layout => {
+      const move = (
+        layout as unknown as (at: typeof values) => {
+          initialValues: Record<string, number>
+          animations: Record<string, Clock>
+        }
+      )(values)
+      const at = move.initialValues
+      // Each runs, though the phone's own setting is on.
+      for (const [name, each] of Object.entries(move.animations)) {
+        expect(each.reduceMotion, name).equals(false)
+        each.onStart(each, at[name], 0)
+      }
+      return (now: number) => {
+        const drawn: Record<string, number> = {}
+        for (const [name, each] of Object.entries(move.animations)) {
+          each.onFrame(each, now)
+          drawn[name] = each.current
+        }
+        return drawn
+      }
+    })
+    const old = { originX: 1, originY: 2, width: 3, height: 4 }
+    const there = { originX: 11, originY: 12, width: 13, height: 14 }
+    expect(held(16)).deep.equals(old)
+    expect(held(64)).deep.equals(old)
+    expect(held(80)).deep.equals(there)
+    const { opacity: fading, ...place } = moved(35)
+    expect(place).deep.equals(old)
+    expect(fading).within(0.01, 0.99)
+    const { opacity: out, ...then } = moved(72)
+    expect(then).deep.equals(there)
+    expect(out).equals(0)
+    moved(88)
+    expect(moved(200).opacity).equals(1)
   })
 })

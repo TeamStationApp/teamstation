@@ -22,6 +22,7 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
@@ -74,6 +75,7 @@ import {
 import { widthNow } from '../components/easedSize'
 import { EventTagText } from '../components/EventTagText'
 import { fromFirstFrame } from '../components/fromFirstFrame'
+import { useHeldTurn } from '../components/HeldBox'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
 import { MovedView } from '../components/MovedView'
 import { PagedList } from '../components/PagedList'
@@ -499,7 +501,7 @@ function SectionBody({
 }): React.ReactElement {
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   return (
-    <MovedView arrangement={arrangement} carried held={held}>
+    <MovedView arrangement={arrangement} whole held={held}>
       <Animated.View style={[style, faded]}>{children}</Animated.View>
     </MovedView>
   )
@@ -1122,6 +1124,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     !game.nonMemberView
   // The head is made from what the tail hands it, so the tail reads it here.
   const pinnedRef = useRef<PinnedHead | null>(null)
+  // Out of sight, the hero moves nothing that is seen: the page goes along.
+  const { fade: heroFade, hold: holdHero } = useHeldTurn(
+    () => pinnedRef.current?.holds?.() === true
+  )
+  const stripFade = useAnimatedStyle(() => ({ opacity: heroFade.value }))
+  const bodyFade = useDerivedValue(() => sectionFade.value * heroFade.value)
   const playsTail = usePageTailFollow({
     pinned: pinnedRef,
     enabled: followPlays
@@ -1156,11 +1164,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [playsEmpty, setPlaysEmpty] = useState(false)
   /** The last of them has faded out, and Plays holds only a word. */
   const [playsGone, setPlaysGone] = useState(false)
-  /** How often the hero's date has wrapped anew, on the phones. */
-  const [dateWraps, setDateWraps] = useState(0)
-  const dateRewrapped = useCallback(() => {
-    setDateWraps(count => count + 1)
-  }, [])
   const { pinned, selectTab } = usePinnedTabs({
     head: { headerHeight, handoff: pinnedHandoff },
     ready: game != null,
@@ -2615,7 +2618,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
         replay={replayButton ?? undefined}
-        onRewrapped={dateRewrapped}
+        onHold={holdHero}
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.
@@ -2644,42 +2647,41 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
 
   /**
    * What the hero shows that moves everything below it: its rows that come
-   * and go, and its status, beside which the date may take another line. The
-   * web moves only what has moved; the phones are told that it has.
+   * and go, and its status, beside which the date may take another line.
    */
   const heroRows = [
     teamStats?.away != null || teamStats?.home != null,
     heroActions.length > 0,
     replayButton != null,
-    Platform.OS === 'web'
-      ? `${game.isGameLive === true} ${gameStatusLine(game)}`
-      : dateWraps
+    `${game.isGameLive === true} ${gameStatusLine(game)}`
   ].join()
 
   const pills = gameTabs({ game, now: clockNow })
   // Which way a section change slides: by the pills' order.
   const tabIndex = pills.findIndex(item => item.id === tab)
   const tabs = (
-    <MovedView arrangement={heroRows} carried held={pinned.holds}>
-      <PillTabs
-        tabs={pills}
-        selected={tab}
-        onSelect={next => {
-          if (
-            next !== 'info' &&
-            next !== 'boxScore' &&
-            next !== 'watch' &&
-            next !== 'plays'
-          )
-            return
-          selectSection(next)
-        }}
-        size="compact"
-        accessibilityLabel="Game sections"
-        // The sections and the Videos layout each draw this strip.
-        handover={sectionsHandover}
-        easesTabs
-      />
+    <MovedView arrangement={heroRows} whole held={pinned.holds}>
+      <Animated.View style={stripFade}>
+        <PillTabs
+          tabs={pills}
+          selected={tab}
+          onSelect={next => {
+            if (
+              next !== 'info' &&
+              next !== 'boxScore' &&
+              next !== 'watch' &&
+              next !== 'plays'
+            )
+              return
+            selectSection(next)
+          }}
+          size="compact"
+          accessibilityLabel="Game sections"
+          // The sections and the Videos layout each draw this strip.
+          handover={sectionsHandover}
+          easesTabs
+        />
+      </Animated.View>
     </MovedView>
   )
 
@@ -2755,7 +2757,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           onTimeline: takeTimeline
         }
   const player = (
-    <SectionBody arrangement={heroRows} held={pinned.holds} fade={sectionFade}>
+    <SectionBody arrangement={heroRows} held={pinned.holds} fade={bodyFade}>
       <View style={styles.playerBlock}>
         {noVideoHere ? null : nonMemberView || props.signedIn !== true ? (
           <Pressable
@@ -2967,7 +2969,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   )
 
   const highlightList = (
-    <SectionBody arrangement={heroRows} held={pinned.holds} fade={sectionFade}>
+    <SectionBody arrangement={heroRows} held={pinned.holds} fade={bodyFade}>
       <Text style={styles.heading}>{lstrings.game_highlights}</Text>
       {withheld === 'scoreMismatch' ? (
         <Text style={styles.warning}>{lstrings.game_score_mismatch}</Text>
@@ -3165,7 +3167,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     <SectionBody
       arrangement={heroRows}
       held={pinned.holds}
-      fade={sectionFade}
+      fade={bodyFade}
       style={styles.tabBody}
     >
       {tab === 'info' ? (

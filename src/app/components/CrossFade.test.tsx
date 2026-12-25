@@ -474,27 +474,50 @@ describe('MovedView, beside a CrossFade', () => {
     expect(Number(at('outer').style.opacity)).equals(1)
   })
 
-  it('on a phone with Reduce Motion on, fades in by itself only where a parent carries it', async () => {
+  it('on a phone with Reduce Motion on, where a parent carries it, is unseen in the commit that moves it and then fades in, however often it is moved', async () => {
     await prefer(true)
     const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
     restore = () => {
       Object.defineProperty(Platform, 'OS', os)
     }
-    const both = (arrangement: string): React.ReactElement => (
+    const drawn = (): number => {
+      const { style, firstElementChild } = at('carried')
+      const inner = (firstElementChild as HTMLElement).style.opacity
+      return (
+        (style.opacity === '' ? 1 : Number(style.opacity)) *
+        (inner === '' ? 1 : Number(inner))
+      )
+    }
+    const seen: number[] = []
+    function Row({ of }: { of: string }): React.ReactElement {
+      React.useLayoutEffect(() => {
+        seen.push(drawn())
+      }, [of])
+      return <Text>{of}</Text>
+    }
+    const moved = (arrangement: string): React.ReactElement => (
       <>
-        <MovedView arrangement={arrangement} carried testID="carried" />
+        <MovedView arrangement={arrangement} carried testID="carried">
+          <Row of={arrangement} />
+        </MovedView>
         <MovedView arrangement={arrangement} testID="own" />
       </>
     )
-    await render(both('rows'))
-    expect(Number(at('carried').style.opacity)).equals(1)
-    await render(both(''))
-    await wait(30)
-    expect(Number(at('carried').style.opacity)).lessThan(1)
+    await render(moved('rows'))
+    await render(moved(''))
+    expect(seen).deep.equals([1, 0])
     expect(at('own').style.opacity).equals('')
-    await wait(250)
-    expect(Number(at('carried').style.opacity)).equals(1)
+    await wait(300)
+    expect(drawn()).equals(1)
+    // Moved again before it is back, once and again.
+    for (const arrangement of ['a', 'b', 'c']) {
+      await render(moved(arrangement))
+      await wait(40)
+    }
+    expect(seen.slice(2)).deep.equals([0, 0, 0])
+    await wait(300)
+    expect(drawn()).equals(1)
   })
 
   it('moving, goes along with the layout and carries nothing of its own', async () => {

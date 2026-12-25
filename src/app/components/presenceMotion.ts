@@ -6,7 +6,11 @@ import {
   FadeIn,
   FadeOut,
   FadingTransition,
-  ReduceMotion
+  type LayoutAnimationFunction,
+  ReduceMotion,
+  withDelay,
+  withSequence,
+  withTiming
 } from 'react-native-reanimated'
 
 import { useMotionPreference } from './useMotionPreference'
@@ -36,9 +40,83 @@ export const FADE_IN = FadeIn.duration(160).reduceMotion(ReduceMotion.Never)
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
 export const FADE_OUT = FadeOut.duration(120).reduceMotion(ReduceMotion.Never)
 
+/**
+ * Out where it was, then in where it goes: 160 ms in all, as `FADE_IN`. So
+ * short, each on `EASE_OUT` would be all but over in its first frame.
+ */
+export const MOVE_OUT = {
+  duration: 70,
+  easing: Easing.out(Easing.quad),
+  reduceMotion: ReduceMotion.Never
+}
+export const MOVE_IN = { ...MOVE_OUT, duration: 90 }
+export const JUMP = { duration: 0, reduceMotion: ReduceMotion.Never }
+
+/**
+ * On the phones, what comes and goes with Reduce Motion on where other views
+ * change places for it: gone before any of them is drawn in its new place,
+ * and coming only then, so that no two are seen over each other.
+ */
+export const TURN_IN = FadeIn.delay(MOVE_OUT.duration)
+  .duration(MOVE_IN.duration)
+  .reduceMotion(ReduceMotion.Never)
+export const TURN_OUT = FadeOut.duration(MOVE_OUT.duration).reduceMotion(
+  ReduceMotion.Never
+)
+
 const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
 )
+
+type Values = Parameters<LayoutAnimationFunction>[0]
+type LayoutMove = ReturnType<LayoutAnimationFunction>
+
+/** Drawn at its old place and size until all that moves has faded out. */
+function held(values: Values): LayoutMove {
+  'worklet'
+  const then = (to: number): number =>
+    withDelay(MOVE_OUT.duration, withTiming(to, JUMP), ReduceMotion.Never)
+  return {
+    initialValues: {
+      originX: values.currentOriginX,
+      originY: values.currentOriginY,
+      width: values.currentWidth,
+      height: values.currentHeight
+    },
+    animations: {
+      originX: then(values.targetOriginX),
+      originY: then(values.targetOriginY),
+      width: then(values.targetWidth),
+      height: then(values.targetHeight)
+    }
+  }
+}
+
+/**
+ * On the phones, in place of `FadingTransition`: Reanimated 4.6.0 (and 4.9.0
+ * still) gives that one's `reduceMotion` to its opacity alone, so with the
+ * phone's own setting on it draws the view in its new place first, and fades
+ * it out and in there. Once a release passes it on to the place and the size
+ * too, `CROSS_FADE` can serve the phones again.
+ */
+function crossFaded(values: Values): LayoutMove {
+  'worklet'
+  const { initialValues, animations } = held(values)
+  return {
+    initialValues: { ...initialValues, opacity: 1 },
+    animations: {
+      ...animations,
+      opacity: withSequence(
+        ReduceMotion.Never,
+        withTiming(0, MOVE_OUT),
+        withTiming(1, MOVE_IN)
+      )
+    }
+  }
+}
+
+/** The `layout` of a view: a builder of Reanimated's, or one written here. */
+export type LayoutMotion = BaseAnimationBuilder | LayoutAnimationFunction
 
 /**
  * The `layout` of a view that what comes and goes above it moves, keeping its
@@ -51,7 +129,7 @@ const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
  */
 export function useMovedTransition(
   arrangement: string
-): BaseAnimationBuilder | undefined {
+): LayoutMotion | undefined {
   const reduced = useMotionPreference(true)
   const last = useRef(arrangement)
   const changed = last.current !== arrangement
@@ -59,5 +137,15 @@ export function useMovedTransition(
     last.current = arrangement
   }, [arrangement])
   if (!reduced) return undefined
-  return Platform.OS !== 'web' || changed ? CROSS_FADE : undefined
+  if (Platform.OS !== 'web') return crossFaded
+  return changed ? CROSS_FADE : undefined
+}
+
+/**
+ * On the phones, the `layout` of a box that holds what comes, goes and moves:
+ * with Reduce Motion on it keeps its size until what it holds has faded out.
+ */
+export function useHeldLayout(): LayoutMotion | undefined {
+  const reduced = useMotionPreference(true)
+  return reduced && Platform.OS !== 'web' ? held : undefined
 }

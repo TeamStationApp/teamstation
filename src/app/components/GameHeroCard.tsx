@@ -1,5 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Platform, Pressable, Text, View } from 'react-native'
+import React, { useEffect, useState } from 'react'
+import { Pressable, Text, View } from 'react-native'
 import Animated, {
   interpolateColor,
   ReduceMotion,
@@ -12,6 +12,7 @@ import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CrossFade } from './CrossFade'
 import { fromFirstFrame } from './fromFirstFrame'
+import { HeldBox } from './HeldBox'
 import {
   HeroReplayButton,
   type HeroReplayButtonProps
@@ -122,11 +123,10 @@ export interface GameHeroCardProps {
    */
   replay?: HeroReplayButtonProps
   /**
-   * On the phones with Reduce Motion on, called in the layout of a render
-   * that wrapped the date anew: everything below it has moved. The web sees
-   * that for itself (`MovedView`).
+   * With Reduce Motion on, as the card takes another height: fades what
+   * stands below it out and in again (`HeldBox`).
    */
-  onRewrapped?: () => void
+  onHold?: () => boolean
 }
 
 /**
@@ -213,7 +213,6 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
       ? null
       : `chip ${status}`
   const metaTurn = useStatusTurn(statusId, narrow || reduced)
-  const metaLines = useRewrapped(props.onRewrapped)
   // A status can leave the date another number of lines, moving all below it.
   const above = String(statusId)
 
@@ -258,7 +257,11 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     // A light card, not the dark panel: the panel was drawn for a screen with
     // nothing else on it, and against a pale background it reads as a hole.
     return (
-      <View testID={props.testID} style={styles.card}>
+      <HeldBox
+        testID={props.testID}
+        onHold={props.onHold}
+        style={styles.card}
+      >
         {hasMeta && (
           <View style={styles.meta}>
             {/*
@@ -268,7 +271,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
               half somebody is actually looking for.
             */}
             {/* The box that gives way to the status and the gear. */}
-            <View ref={metaLines} style={styles.metaLines}>
+            <View style={styles.metaLines}>
               <CrossFade id={metaTurn.id} resizes rewraps={metaTurn.turned}>
                 {dateLines != null
                   ? dateLines.map((line, index) => (
@@ -369,12 +372,15 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           />
         </MovedView>
         {rows}
-      </View>
+      </HeldBox>
     )
   }
 
   return (
-    <View testID={props.testID} style={[styles.card, styles.cardWithPoster]}>
+    <HeldBox
+      testID={props.testID}
+      style={[styles.card, styles.cardWithPoster]}
+    >
       <VideoPoster
         uri={posterUrl}
         videoUrl={videoUrl}
@@ -401,7 +407,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
         </View>
       )}
       {rows}
-    </View>
+    </HeldBox>
   )
 }
 
@@ -429,25 +435,6 @@ function useStatusTurn(
       turned: true
     })
   return { id: String(turn.count), turned: turn.turned }
-}
-
-/** For the view around the date: calls `onRewrapped` as its prop says. */
-function useRewrapped(
-  onRewrapped: (() => void) | undefined
-): React.RefObject<React.ComponentRef<typeof View> | null> {
-  const reduced = useMotionPreference(true)
-  const view = useRef<React.ComponentRef<typeof View>>(null)
-  const last = useRef<number | undefined>(undefined)
-  useLayoutEffect(() => {
-    if (Platform.OS === 'web' || onRewrapped == null) return
-    const node = view.current as unknown as HTMLElement | null
-    if (node?.offsetParent == null) return
-    const { height } = node.getBoundingClientRect()
-    const was = last.current
-    last.current = height
-    if (reduced && was != null && Math.abs(height - was) >= 1) onRewrapped()
-  })
-  return view
 }
 
 /**

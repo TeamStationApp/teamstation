@@ -7,7 +7,6 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
-  type BaseAnimationBuilder,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -18,7 +17,14 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { SIZE } from './easedSize'
 import { useArrival } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
+import {
+  EASE_OUT,
+  FADE_IN,
+  FADE_OUT,
+  type LayoutMotion,
+  TURN_IN,
+  TURN_OUT
+} from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -30,6 +36,8 @@ const AUTO = -1
  * otherwise cut.
  */
 const ROOM = 8
+
+const SEEN = { opacity: 1 }
 
 // The motion picks itself from the viewer's setting (`useMotionPreference`),
 // so Reanimated's own reading of it must not skip the motion as well.
@@ -145,7 +153,7 @@ export interface RevealProps {
    * Its own move when what is above it comes or goes (`useMovedTransition`),
    * while it only fades.
    */
-  layout?: BaseAnimationBuilder
+  layout?: LayoutMotion
   /**
    * On the phones too, eases a change of its children's height made in a
    * render (the web always does), standing at their height in pixels so that
@@ -221,6 +229,9 @@ function Still({
   const web = Platform.OS === 'web'
   const [out, setOut] = useState(!shown)
   if (shown && out) setOut(false)
+  // On the phones it goes in this render: one made of it later could push the
+  // views below it to their new places before their own `layout` has begun.
+  if (!web && !shown && !out) setOut(true)
   const drawn = shown || (!out && web)
   const kept = useRef(children)
   if (shown) kept.current = children
@@ -312,6 +323,8 @@ function Moving({
   // Going with Reduce Motion on, or still, the web fades it itself, where it
   // stood; elsewhere it goes at once, and Reanimated fades it.
   const atOnce = !moving && Platform.OS !== 'web'
+  // It goes in this render, as `Still` does.
+  if (atOnce && !shown && !out) setOut(true)
   const drawn = shown || (!out && !atOnce)
   // What it draws while it goes: its children as they last were on show.
   const kept = useRef(children)
@@ -450,7 +463,7 @@ function Moving({
       // Drawn first already gone (an item that left while its list was not
       // drawn), there is nothing to wait for; gone at once, it has gone.
       if (was == null) ended.current?.()
-      else if (was.drawn && !out) gone()
+      else if (was.drawn && atOnce) gone()
       return
     }
     emptied.current = false
@@ -590,9 +603,19 @@ function Moving({
       // Each way of moving alone: Reanimated's own fades and moves would
       // otherwise fight the opacity it eases.
       entering={
-        !moving && coming && Platform.OS !== 'web' ? FADE_IN : undefined
+        !moving && coming && Platform.OS !== 'web'
+          ? reduced
+            ? TURN_IN
+            : FADE_IN
+          : undefined
       }
-      exiting={moving || Platform.OS === 'web' ? undefined : FADE_OUT}
+      exiting={
+        moving || Platform.OS === 'web'
+          ? undefined
+          : reduced
+            ? TURN_OUT
+            : FADE_OUT
+      }
       layout={moving ? undefined : layout}
       aria-hidden={!shown}
       style={[
@@ -604,7 +627,10 @@ function Moving({
         over > 0 && { marginRight: -room - over },
         !shown && { pointerEvents: 'none' },
         leaving,
-        moving || Platform.OS !== 'web' ? animated : arrival.style
+        moving || Platform.OS !== 'web' ? animated : arrival.style,
+        // Reanimated draws a new view with the opacity its style had when
+        // this was first drawn, for one that then gives none.
+        !moving && Platform.OS !== 'web' && SEEN
       ]}
     >
       <View

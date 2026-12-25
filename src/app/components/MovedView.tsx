@@ -1,21 +1,21 @@
 import React, {
   createContext,
   type RefObject,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
-  useRef
+  useRef,
+  useState
 } from 'react'
 import {
   Platform,
   type StyleProp,
-  type View,
+  View,
   type ViewStyle
 } from 'react-native'
 import Animated, {
   type AnimatedStyle,
-  type BaseAnimationBuilder,
-  Easing,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -23,22 +23,17 @@ import Animated, {
   withSequence,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT, useMovedTransition } from './presenceMotion'
+import {
+  JUMP,
+  type LayoutMotion,
+  MOVE_IN,
+  MOVE_OUT,
+  useMovedTransition
+} from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
-
-/**
- * Out where it was, then in where it goes: 160 ms in all, as `FADE_IN`. So
- * short, each on `EASE_OUT` would be all but over in its first frame.
- */
-export const MOVE_OUT = {
-  duration: 70,
-  easing: Easing.out(Easing.quad),
-  reduceMotion: ReduceMotion.Never
-}
-export const MOVE_IN = { ...MOVE_OUT, duration: 90 }
-const JUMP = { duration: 0, reduceMotion: ReduceMotion.Never }
 
 type Node = React.ComponentRef<typeof View>
 
@@ -55,10 +50,10 @@ const Around = createContext<Place | null>(null)
 const rectOf = (node: RefObject<Node | null>): DOMRect | undefined =>
   (node.current as unknown as HTMLElement | null)?.getBoundingClientRect()
 
-interface Moved {
+interface Move {
   node: RefObject<Node | null>
   place: Place
-  layout: BaseAnimationBuilder | undefined
+  layout: LayoutMotion | undefined
   style: AnimatedStyle<ViewStyle> | undefined
 }
 
@@ -73,23 +68,19 @@ interface Moved {
  * inside another twice, so here it is drawn from its old place by the
  * distance it moved in the view around it.
  *
- * `carried` is for one that keeps its own place in a parent that moves, as in
- * a pinned band. The phones then see no move of it, and it fades in by
- * itself.
- *
  * `held` says that the page keeps it where it is, moving with what is above
  * (`PinnedHead.holds`), as the browser lays that out: it then makes no move.
  *
  * `whole` is for all that a page holds, which nothing above it moves: the
- * browser does, scrolling a page that gets shorter under a reader at its end.
- * The phones see no move of it.
+ * browser does, scrolling a page that gets shorter under a reader at its end;
+ * or for what a held box above it moves (`HeldBox`), whose owner fades it. The
+ * phones see no move of it.
  */
 export function useMoved(
   arrangement: string,
-  carried = false,
   held?: () => boolean,
   whole = false
-): Moved {
+): Move {
   const web = Platform.OS === 'web'
   const transition = useMovedTransition(arrangement)
   const reduced = useMotionPreference(true)
@@ -109,15 +100,7 @@ export function useMoved(
     was.current = undefined
     if (last.current === arrangement) return
     last.current = arrangement
-    if (!reduced) return
-    if (!web) {
-      if (!carried) return
-      opacity.value = 0
-      opacity.value = fromFirstFrame(
-        withTiming(1, { ...MOVE_IN, duration: 160, easing: EASE_OUT })
-      )
-      return
-    }
+    if (!reduced || !web) return
     const element = node.current as unknown as HTMLElement | null
     if (from == null || element == null) return
     // Its place now, without what was left of an earlier move.
@@ -173,30 +156,112 @@ export function useMoved(
   return {
     node,
     place,
-    layout: web || carried || whole ? undefined : transition,
-    style: reduced && (web || carried) ? animated : undefined
+    layout: web || whole ? undefined : transition,
+    style: reduced && web ? animated : undefined
   }
 }
 
-/** A view that what comes and goes above it moves (`useMoved`). */
-export function MovedView({
-  arrangement,
-  carried,
-  held,
-  whole,
-  style,
-  testID,
-  children
-}: {
+interface MovedViewProps {
   arrangement: string
+  /**
+   * It keeps its own place in a parent that moves, as in a pinned band. The
+   * phones then see no move of it, and it fades in by itself (`Carried`).
+   */
   carried?: boolean
   held?: () => boolean
   whole?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
-}): React.ReactElement {
-  const moved = useMoved(arrangement, carried, held, whole)
+}
+
+/** A view that what comes and goes above it moves (`useMoved`). */
+export function MovedView({
+  arrangement,
+  carried = false,
+  held,
+  whole,
+  style,
+  testID,
+  children
+}: MovedViewProps): React.ReactElement {
+  const look = { arrangement, style, testID }
+  return carried && Platform.OS !== 'web' ? (
+    <Carried {...look}>{children}</Carried>
+  ) : (
+    <Moved {...look} held={held} whole={whole}>
+      {children}
+    </Moved>
+  )
+}
+
+/**
+ * On the phones, with Reduce Motion on: unseen from the commit that moves it
+ * until what it could cross has faded out, and then it fades in. The view
+ * around it is React's alone, so that commit itself hides it: what Reanimated
+ * is given there is seen a frame later, with all of it in its new place.
+ */
+function Carried({
+  arrangement,
+  style,
+  testID,
+  children
+}: Omit<MovedViewProps, 'carried' | 'held' | 'whole'>): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  const [turn, setTurn] = useState({ arrangement, count: 0, hidden: false })
+  if (turn.arrangement !== arrangement)
+    setTurn({ arrangement, count: turn.count + 1, hidden: reduced })
+  const { count, hidden } = turn
+  const opacity = useSharedValue(1)
+  const since = useRef(0)
+  const unseen = useCallback((which: number): void => {
+    setTurn(now => (now.count === which ? { ...now, hidden: false } : now))
+  }, [])
+  useLayoutEffect(() => {
+    if (count === 0) return
+    if (hidden) {
+      since.current = performance.now()
+      scheduleOnUI(() => {
+        'worklet'
+        opacity.value = 0
+        // Reanimated draws that in this frame, and only then may the view
+        // around it let it be seen.
+        requestAnimationFrame(() => {
+          scheduleOnRN(unseen, count)
+        })
+      })
+      return
+    }
+    const gone = performance.now() - since.current
+    opacity.value = withDelay(
+      Math.max(0, MOVE_OUT.duration - gone),
+      withTiming(1, MOVE_IN),
+      ReduceMotion.Never
+    )
+  }, [count, hidden, opacity, unseen])
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return (
+    <View
+      testID={testID}
+      collapsable={false}
+      style={hidden && HIDDEN}
+    >
+      <Animated.View style={[style, faded]}>{children}</Animated.View>
+    </View>
+  )
+}
+
+const HIDDEN = { opacity: 0 }
+
+function Moved({
+  arrangement,
+  held,
+  whole,
+  style,
+  testID,
+  children
+}: Omit<MovedViewProps, 'carried'>): React.ReactElement {
+  const moved = useMoved(arrangement, held, whole)
   return (
     <Around.Provider value={moved.place}>
       <Animated.View

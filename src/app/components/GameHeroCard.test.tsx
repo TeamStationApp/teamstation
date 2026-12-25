@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform } from 'react-native'
+import { AccessibilityInfo } from 'react-native'
 
 import { laidOut } from '../../test/laidOut'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -801,29 +801,6 @@ describe('GameHeroCard', function () {
             expect(view.style.transform).not.includes('px')
           pane = null
         })
-
-      it('on a phone with Reduce Motion on, says that the time was wrapped anew', async function () {
-        const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
-        let said = 0
-        const onRewrapped = (): void => {
-          said++
-        }
-        try {
-          Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
-          pane = { x: 0, y: 0, width: 430, height: 900 }
-          await show({ ...lines, onRewrapped }, true)
-          wrapping()
-          await show({ ...lines, onRewrapped })
-          said = 0
-          await show({ ...lines, onRewrapped })
-          expect(said).equals(0)
-          await show({ ...longer, onRewrapped })
-          expect(said).equals(1)
-        } finally {
-          Object.defineProperty(Platform, 'OS', os)
-          pane = null
-        }
-      })
     })
 
     it('cross-fades the status over a poster, and with no date between the two sides', async function () {

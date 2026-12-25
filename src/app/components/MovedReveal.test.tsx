@@ -114,11 +114,12 @@ describe('MovedReveal', () => {
     expect(mover().style.opacity).equals('')
   })
 
-  it('on a phone stands in its own box, with nothing around it', async () => {
+  it('on a phone is moved by the view around it, which draws nothing of its own', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
     await start(true)
-    expect(mover()).equals(find('above')!.parentElement)
+    expect(mover().parentElement).equals(find('above')!.parentElement)
     await draw('')
-    expect(find('row')!.style.transform).not.includes('px')
+    expect(mover().style.transform).equals('')
+    expect(mover().style.opacity).equals('')
   })
 })

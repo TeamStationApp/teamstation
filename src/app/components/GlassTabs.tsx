@@ -28,8 +28,9 @@ import { FadesIn } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
 import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
-import { MOVE_IN, MOVE_OUT, useMoved } from './MovedView'
+import { useMoved } from './MovedView'
 import type { PillTabsProps } from './PillTabs'
+import { MOVE_IN, MOVE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
