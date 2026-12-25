@@ -11,6 +11,7 @@ import {
 import { HttpError } from '../../common/errors'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -339,6 +340,42 @@ describe('restored access-aware team presentation', () => {
         )
       ).not.equals(null)
     })
+  for (const who of ['somebody signed out', 'a member'] as const)
+    it(`shows ${who} the team’s slug on every tab, and none for a team whose read has none`, async () => {
+      const api = new TeamStationClient({ baseUrl: '/api/v1' })
+      const access =
+        who === 'a member' ? { canViewPrivate: true, canManage: true } : {}
+      let slug: string | undefined = 'demohawks-0a1b2c3d4'
+      api.group = async () => detail({ ...access, slug })
+      api.publicGamesPage = async (_kind, _id, query) => pageOf([], query)
+      api.teamGamesPage = async (_id, query) => pageOfGames([], query)
+      api.roster = async () => []
+      api.teamStats = async () => []
+      api.teamPitchingStats = async () => []
+      api.invites = async () => ({ canInvite: true, invites: [] })
+      const page = (
+        <TeamPage client={api} id="alias" onOpenGame={() => undefined} />
+      )
+      await mount(page)
+      for (const tab of ['Schedule', 'Team', 'Stats', 'Videos']) {
+        await press(tab)
+        expect(heroSlugLines(), tab).deep.equals([
+          {
+            slug: 'demohawks-0a1b2c3d4',
+            copy: 'Copy the slug of Demo Hawks',
+            first: 'slug'
+          }
+        ])
+      }
+      await act(async () => {
+        root!.unmount()
+      })
+      slug = undefined
+      await mount(page)
+      expect(document.body.textContent).includes('Demo Hawks')
+      expect(heroSlugLines()).deep.equals([])
+    })
+
   it('loads private collections with the canonical identity and sends the gear to settings', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.group = async () => detail({ canViewPrivate: true, canManage: true })
