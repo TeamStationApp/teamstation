@@ -13,6 +13,7 @@ import { readAssessmentPeople } from '../assessments/people'
 import { leaguePlayerRegistration } from '../assessments/playerRegistrations'
 import {
   listAssessments,
+  pollAssessmentResults,
   readAssessment,
   readAssessmentResults
 } from '../assessments/results'
@@ -304,17 +305,13 @@ export function registerLeagueAssessmentRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const { actor, leagueId, id } = ctx(req)
-      const results = await readAssessmentResults(
-        db,
-        actor,
-        leagueId,
-        id,
-        resultPlayers(req.query.player, req.query.format),
-        resultsMine(req.query.assessor, req.query.format)
-          ? actor.userId
-          : undefined
-      )
-      if (req.query.format === 'csv' || req.query.format === 'csv-json') {
+      const { format, since } = req.query
+      const players = resultPlayers(req.query.player, format)
+      const mine = resultsMine(req.query.assessor, format)
+      if (format === 'csv' || format === 'csv-json') {
+        if (since !== undefined)
+          throw badRequest('since answers JSON only, not CSV')
+        const results = await readAssessmentResults(db, actor, leagueId, id)
         if (!results.assessment.canAdmin)
           throw forbidden(
             'Only the league administrator can export these results'
@@ -329,12 +326,22 @@ export function registerLeagueAssessmentRoutes(
           exportOptions(req),
           columns as string[] | undefined
         )
-        if (req.query.format === 'csv-json') res.json({ csv })
+        if (format === 'csv-json') res.json({ csv })
         else res.attachment('assessment-results.csv').type('text/csv').send(csv)
       } else {
-        if (req.query.format != null && req.query.format !== 'json')
+        if (format != null && format !== 'json')
           throw badRequest('Choose JSON or CSV')
-        res.json(results)
+        res.json(
+          await pollAssessmentResults(
+            db,
+            actor,
+            leagueId,
+            id,
+            since,
+            players,
+            mine ? actor.userId : undefined
+          )
+        )
       }
     })
   )

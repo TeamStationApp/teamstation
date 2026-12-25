@@ -64,6 +64,8 @@ describe('a table’s text that changes', function () {
     // The old words hold it until the new ones have a height to go to.
     expect(box.style.height).equals('')
     await layOut(old.nextElementSibling!, 20)
+    // The old words lay out again in the lower box: that starts nothing anew.
+    await layOut(old, 20)
     const heights: number[] = []
     for (let tries = 0; tries < 100 && heights.at(-1) !== 20; ++tries) {
       if (box.style.height !== '') heights.push(parseFloat(box.style.height))

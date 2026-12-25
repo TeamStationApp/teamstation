@@ -692,12 +692,15 @@ describe('assessment API decisions with independent database replies', () => {
         lastPlayerId: 'runner'
       })
     })
-    await withQueryReplies([...detail, ...scores], async db => {
+    // Its versions first, then what they stand for.
+    const versions: QueryStep = ['concat_ws', [{ held: '5.3.0' }]]
+    await withQueryReplies([versions, ...detail, ...scores], async db => {
       const results = (await request(
         db,
         'GET',
         url + '/results'
-      )) as AssessmentResults
+      )) as AssessmentResults & { token: string }
+      expect(results.token).matches(/^[\w-]{43}\.[0-9a-z]+$/)
       expect(results.players[0]).includes({
         firstName: 'R.',
         lastName: 'Runner',
@@ -719,6 +722,23 @@ describe('assessment API decisions with independent database replies', () => {
       })
       expect(csv).is.a('string').and.includes('R.')
     })
+  })
+
+  it('refuses a token with a CSV export, and a format it does not know, before any read', async () => {
+    for (const query of [
+      { format: 'csv', since: 'held.1' },
+      { format: 'csv-json', since: 'held.1' },
+      { format: 'xml', since: 'held.1' }
+    ])
+      await withQueryReplies([], async db => {
+        let status = 0
+        try {
+          await request(db, 'GET', url + '/results', undefined, query)
+        } catch (error) {
+          status = (error as { status: number }).status
+        }
+        expect(status, query.format).equals(400)
+      })
   })
 
   it('lists each assessment with whether this person is its assessor and may rate, in one eligibility read, filtered by state', async () => {
