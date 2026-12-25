@@ -138,6 +138,7 @@ export function AssessmentTable({
   children
 }: Props): React.ReactElement {
   const heading = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const data = useRef<React.ComponentRef<typeof ScrollView>>(null)
   /** How far the data columns are panned, for the headings to follow. */
   const panned = useRef(0)
   /** The data scroller's width, to clamp the pan to its new content. */
@@ -152,6 +153,23 @@ export function AssessmentTable({
   const measure = (): void => {
     if (viewport.current === 0 || headingsWidth.current === 0) return
     setGutter(Math.max(0, headingsWidth.current - viewport.current))
+  }
+  /**
+   * A browser pans the headings itself to show one the keyboard moves to:
+   * the data follows. Headings that stop short of the data, being narrower
+   * for a moment, are not such a pan. A phone never pans them, and there an
+   * event that comes late would stop the data's own scrolling.
+   */
+  const handleHeadingScroll = ({
+    nativeEvent: { contentOffset, contentSize, layoutMeasurement }
+  }: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    if (Platform.OS !== 'web') return
+    const { x } = contentOffset
+    const end = contentSize.width - layoutMeasurement.width
+    if (Math.abs(x - panned.current) < 1) return
+    if (x < panned.current && x >= end - 1) return
+    panned.current = x
+    data.current?.scrollTo({ x, animated: false })
   }
   /**
    * One part of the table, faded out and in by `bodyKey` when it is set:
@@ -176,6 +194,8 @@ export function AssessmentTable({
           horizontal
           scrollEnabled={false}
           showsHorizontalScrollIndicator={false}
+          onScroll={handleHeadingScroll}
+          scrollEventThrottle={16}
           onLayout={e => {
             headingsWidth.current = e.nativeEvent.layout.width
             measure()
@@ -197,6 +217,7 @@ export function AssessmentTable({
         <View style={{ flexDirection: 'row' }}>
           <View>{part(fixedRows)}</View>
           <ScrollView
+            ref={data}
             testID="assessment-column-data"
             horizontal
             keyboardShouldPersistTaps="handled"
