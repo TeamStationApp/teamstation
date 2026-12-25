@@ -21,26 +21,25 @@ const WAIT = 150
 /** An animation's parts, however Reanimated hands it over. */
 function partsOf(animation: unknown): Clocked {
   'worklet'
-  return (
-    typeof animation === 'function' ? animation() : animation
-  ) as Clocked
+  return (typeof animation === 'function' ? animation() : animation) as Clocked
 }
 
 /**
  * On the phones, says that a turn begins: views change places, all of them
  * fading out first. Called in a layout effect of the render that moves them,
  * where the shared values that take part are set too, so that both begin
- * together.
+ * together. `seen` is for one read off a layout that has already moved them,
+ * which may be part of a turn that has begun.
  */
-export function beginTurn(): void {
+export function beginTurn(seen = false): void {
   if (Platform.OS === 'web') return
   scheduleOnUI(() => {
     'worklet'
     // An animation is told its frame's time, which nothing else here is.
     const stamp = partsOf(withTiming(0))
     stamp.current = undefined
-    stamp.onStart = (self, _from, now) => {
-      self.current = now
+    stamp.onStart = (self, from, now) => {
+      self.current = seen && now - Number(from) < NEAR ? from : now
     }
     stamp.onFrame = () => true
     began.value = stamp as unknown as number
@@ -64,6 +63,8 @@ export function inTurn<T>(animation: T): T {
     set = now
     started = false
     onStart(self, from, now, before)
+    // A sequence would be at its first target by now.
+    self.current = from
   }
   clocked.onFrame = (self, now) => {
     if (!started) {

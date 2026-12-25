@@ -64,11 +64,7 @@ export function TURN_IN(): LayoutMove {
     initialValues: { opacity: 0 },
     animations: {
       opacity: inTurn(
-        withDelay(
-          MOVE_OUT.duration,
-          withTiming(1, MOVE_IN),
-          ReduceMotion.Never
-        )
+        withDelay(MOVE_OUT.duration, withTiming(1, MOVE_IN), ReduceMotion.Never)
       )
     }
   }
@@ -116,11 +112,17 @@ function held(values: Values): LayoutMove {
  * still) gives that one's `reduceMotion` to its opacity alone, so with the
  * phone's own setting on it draws the view in its new place first, and fades
  * it out and in there. Once a release passes it on to the place and the size
- * too, `CROSS_FADE` can serve the phones again.
+ * too, `CROSS_FADE` can serve the phones again. A view that only changed size
+ * where it stands stays seen.
  */
 function crossFaded(values: Values): LayoutMove {
   'worklet'
   const { initialValues, animations } = held(values)
+  if (
+    Math.abs(values.targetOriginX - values.currentOriginX) < 1 &&
+    Math.abs(values.targetOriginY - values.currentOriginY) < 1
+  )
+    return { initialValues, animations }
   return {
     initialValues: { ...initialValues, opacity: 1 },
     animations: {

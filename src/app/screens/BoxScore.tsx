@@ -1,6 +1,7 @@
 import React from 'react'
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -200,7 +201,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   // What is above each block, which names the move it makes when that changes.
   const over = `${lined} ${notStarted}`
   const drawn = lines.map(
-    side => `${side.batting.length > 0} ${side.pitching.length > 0}`
+    side => `${rowsOf(side.batting)} ${rowsOf(side.pitching)}`
   )
   const keyed =
     box.batting.length > 0 || box.pitching.length > 0 || first != null
@@ -226,6 +227,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
               <MovedView
                 key={side.key}
                 arrangement={index === 0 ? '' : drawn[index - 1]}
+                carried={index > 0}
               >
                 {tables(index)}
               </MovedView>
@@ -248,6 +250,13 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
     </View>
   )
 }
+
+/**
+ * Names a table for what stands below it: on the phones by its rows, since a
+ * new one is drawn at once, over what has yet to go.
+ */
+const rowsOf = ({ length }: readonly unknown[]): string =>
+  String(Platform.OS === 'web' ? length > 0 : length)
 
 /** A side's lines in the box. */
 interface SideLines {
@@ -287,7 +296,7 @@ function SideTables({
       </Reveal>
       <Reveal shown={pitching.length > 0}>
         {pitching.length > 0 && (
-          <MovedView arrangement={String(batting.length > 0)} carried>
+          <MovedView arrangement={rowsOf(batting)} carried>
             <PitchingTable
               name={name}
               rows={pitching}

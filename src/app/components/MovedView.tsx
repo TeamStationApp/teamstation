@@ -8,7 +8,13 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  Platform,
+  type StyleProp,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   type AnimatedStyle,
   ReduceMotion,
@@ -28,6 +34,7 @@ import {
   MOVE_OUT,
   useMovedTransition
 } from './presenceMotion'
+import { beginTurn } from './turnClock'
 import { useMotionPreference } from './useMotionPreference'
 
 type Node = React.ComponentRef<typeof View>
@@ -49,6 +56,7 @@ interface Move {
   node: RefObject<Node | null>
   place: Place
   layout: LayoutMotion | undefined
+  onLayout: ((event: LayoutChangeEvent) => void) | undefined
   style: AnimatedStyle<ViewStyle> | undefined
 }
 
@@ -61,7 +69,9 @@ interface Move {
  * The phones do that with `useMovedTransition`. The web's version of that
  * transition stretches a view whose own size changed too, and moves one
  * inside another twice, so here it is drawn from its old place by the
- * distance it moved in the view around it.
+ * distance it moved in the view around it. On the phones a move that
+ * `arrangement` does not name, as by a line of words more above it, begins a
+ * turn of its own as it is laid out.
  *
  * `held` says that the page keeps it where it is, moving with what is above
  * (`PinnedHead.holds`), as the browser lays that out: it then makes no move.
@@ -148,10 +158,21 @@ export function useMoved(
           transform: [{ translateX: x.value }, { translateY: y.value }]
         }
   )
+  const laidAt = useRef<{ x: number; y: number } | undefined>(undefined)
+  const onLayout = ({ nativeEvent }: LayoutChangeEvent): void => {
+    const { x: left, y: top } = nativeEvent.layout
+    const before = laidAt.current
+    laidAt.current = { x: left, y: top }
+    if (before == null) return
+    if (Math.abs(left - before.x) >= 1 || Math.abs(top - before.y) >= 1)
+      beginTurn(true)
+  }
   return {
     node,
     place,
     layout: web || whole ? undefined : transition,
+    // Moving, it would be told of every frame.
+    onLayout: web || whole || !reduced ? undefined : onLayout,
     style: reduced && web ? animated : undefined
   }
 }
@@ -216,16 +237,20 @@ function Carried({
     if (count === 0) return
     if (hidden) {
       since.current = performance.now()
+      opacity.value = 0
       scheduleOnUI(() => {
         'worklet'
-        opacity.value = 0
         // Reanimated draws that in this frame, and only then may the view
         // around it let it be seen.
         requestAnimationFrame(() => {
           scheduleOnRN(unseen, count)
         })
       })
-      return
+      // Should that frame not come, it is never left out of sight.
+      const timer = setTimeout(unseen, LONGEST, count)
+      return () => {
+        clearTimeout(timer)
+      }
     }
     const gone = performance.now() - since.current
     opacity.value = withDelay(
@@ -236,13 +261,16 @@ function Carried({
   }, [count, hidden, opacity, unseen])
   const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
-    <View testID={testID} collapsable={false} style={hidden && HIDDEN}>
-      <Animated.View style={[style, faded]}>{children}</Animated.View>
+    <View testID={testID} collapsable={false} style={[style, hidden && HIDDEN]}>
+      <Animated.View style={faded}>{children}</Animated.View>
     </View>
   )
 }
 
-const HIDDEN = { opacity: 0 }
+const HIDDEN = { opacity: 0, pointerEvents: 'none' } as const
+
+/** The longest it waits for the frame that lets it be seen again, in ms. */
+const LONGEST = 100
 
 function Moved({
   arrangement,
@@ -259,6 +287,7 @@ function Moved({
         ref={moved.node}
         testID={testID}
         layout={moved.layout}
+        onLayout={moved.onLayout}
         style={[style, moved.style]}
       >
         {children}

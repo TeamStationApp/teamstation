@@ -1,9 +1,4 @@
-import React, {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -61,6 +56,11 @@ export interface CrossFadeProps {
    * phones the old have faded out before the new come.
    */
   rewraps?: boolean
+  /**
+   * What changes it can move it as well. On the phones with Reduce Motion on,
+   * the old has then faded out before the new comes.
+   */
+  moves?: boolean
   /**
    * For a place whose left edge moves as its width does: the edge it is held
    * to. Its width and height then ease from one's to the other's, and what
@@ -238,6 +238,7 @@ function InPlace({
   id,
   resizes = false,
   rewraps = false,
+  moves = false,
   style,
   testID,
   children
@@ -247,7 +248,7 @@ function InPlace({
 >): React.ReactElement {
   const shown = useRef<Node>(null)
   const { count, leaving, gone } = useTurns(id, children, shown)
-  const turning = rewraps ? 'always' : resizes ? 'reduced' : undefined
+  const turning = rewraps ? 'always' : resizes || moves ? 'reduced' : undefined
   const drawn = (
     <>
       {leaving.map(each => (
