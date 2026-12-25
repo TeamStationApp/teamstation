@@ -23,6 +23,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { fromFirstFrame } from './fromFirstFrame'
 import {
   JUMP,
+  landing,
   type LayoutMotion,
   MOVE_IN,
   MOVE_OUT,
@@ -191,8 +192,8 @@ export function MovedView({
 }
 
 /**
- * On the phones, with Reduce Motion on: unseen from the commit that moves it
- * until what it could cross has faded out, and then it fades in. The view
+ * On the phones, with Reduce Motion on: unseen from the commit that moves it,
+ * and then it fades in with all else that commit moves (`landing`). The view
  * around it is React's alone, so that commit itself hides it: what Reanimated
  * is given there is seen a frame later, with all of it in its new place.
  */
@@ -227,17 +228,12 @@ function Carried({
       })
       return
     }
-    const gone = performance.now() - since.current
-    opacity.value = withDelay(
-      Math.max(0, MOVE_OUT.duration - gone),
-      withTiming(1, MOVE_IN),
-      ReduceMotion.Never
-    )
+    opacity.value = landing(performance.now() - since.current)
   }, [count, hidden, opacity, unseen])
   const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
-    <View testID={testID} collapsable={false} style={hidden && HIDDEN}>
-      <Animated.View style={[style, faded]}>{children}</Animated.View>
+    <View testID={testID} collapsable={false} style={[style, hidden && HIDDEN]}>
+      <Animated.View style={faded}>{children}</Animated.View>
     </View>
   )
 }

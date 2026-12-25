@@ -59,11 +59,14 @@ export const JUMP = { duration: 0, reduceMotion: ReduceMotion.Never }
  */
 const UNSEEN = 50
 
-/** Back into sight from there: with `UNSEEN`, 160 ms in all, as `FADE_IN`. */
-export function landing(): number {
+/**
+ * Back into sight from there: with `UNSEEN`, 160 ms in all, as `FADE_IN`.
+ * `passed` is how long it has been unseen already.
+ */
+export function landing(passed = 0): number {
   'worklet'
   return withDelay(
-    UNSEEN,
+    Math.max(0, UNSEEN - passed),
     withTiming(1, { ...MOVE_OUT, duration: 160 - UNSEEN }),
     ReduceMotion.Never
   )

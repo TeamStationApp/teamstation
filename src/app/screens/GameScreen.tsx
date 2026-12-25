@@ -86,7 +86,12 @@ import {
   PinnedSpacer
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
-import { EASE_OUT, FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import {
+  EASE_OUT,
+  FADE_IN,
+  FADE_OUT,
+  landing
+} from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
@@ -455,9 +460,10 @@ function useSectionFade(): {
 } {
   const fade = useSharedValue(1)
   const waiting = useRef<(() => void) | undefined>(undefined)
+  const lands = useMotionPreference(true) && Platform.OS !== 'web'
   const fadeIn = useCallback((): void => {
-    fade.value = fromFirstFrame(withTiming(1, SECTION_IN))
-  }, [fade])
+    fade.value = lands ? landing() : fromFirstFrame(withTiming(1, SECTION_IN))
+  }, [fade, lands])
   const turned = useCallback((): void => {
     const change = waiting.current
     if (change == null) return

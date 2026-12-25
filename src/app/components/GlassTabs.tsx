@@ -30,7 +30,7 @@ import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
 import { useMoved } from './MovedView'
 import type { PillTabsProps } from './PillTabs'
-import { MOVE_IN, MOVE_OUT } from './presenceMotion'
+import { landing, MOVE_IN, MOVE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
@@ -244,6 +244,11 @@ export function GlassTabs<Id extends string = string>(
       if (reduced) {
         // Each moved tab fades to its place (`MovingTab`), its pill with it.
         if (!pilled) continue
+        if (Platform.OS !== 'web') {
+          aside.value = 0
+          aside.value = landing()
+          continue
+        }
         carry.value = shift
         carry.value = fromFirstFrame(
           withDelay(
@@ -341,9 +346,12 @@ export function GlassTabs<Id extends string = string>(
       hidden.current = false
       left.value = nextLeft
       right.value = nextRight
-      shown.value = fromFirstFrame(
-        withTiming(1, { ...CAPSULE_TIMING, duration: FADE_MS / 2 })
-      )
+      shown.value =
+        reduced && Platform.OS !== 'web'
+          ? landing()
+          : fromFirstFrame(
+              withTiming(1, { ...CAPSULE_TIMING, duration: FADE_MS / 2 })
+            )
     } else if (placedFor.current !== selected) {
       travel = true
     } else {
@@ -642,6 +650,7 @@ function MovingTab({
   children: React.ReactNode
 }): React.ReactElement {
   const { node, layout, style: moved } = useMoved(after)
+  const reduced = useMotionPreference(true)
   const shift = useSharedValue(0)
   const [joined] = React.useState(joins)
   React.useLayoutEffect(() => {
@@ -662,7 +671,11 @@ function MovingTab({
       style={[moved ?? style, over && OVER]}
     >
       <TabShift.Provider value={shift}>
-        {joined ? <FadesIn>{children}</FadesIn> : children}
+        {joined ? (
+          <FadesIn lands={reduced && Platform.OS !== 'web'}>{children}</FadesIn>
+        ) : (
+          children
+        )}
       </TabShift.Provider>
     </Animated.View>
   )

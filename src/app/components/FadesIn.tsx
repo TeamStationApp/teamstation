@@ -56,7 +56,7 @@ export function FadesIn({
 }: {
   ref?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void
-  /** Comes only once what it takes the place of has faded out (`TURN_IN`). */
+  /** On the phones, comes only once what it takes the place of has faded out. */
   turns?: boolean
   /** Comes with all that its render moves on the phones (`landing`). */
   lands?: boolean
@@ -71,7 +71,7 @@ export function FadesIn({
       return
     }
     opacity.value = fromFirstFrame(
-      last.current.turns
+      last.current.turns && Platform.OS !== 'web'
         ? withDelay(
             MOVE_OUT.duration,
             withTiming(1, MOVE_IN),

@@ -45,7 +45,7 @@ import { Emblem } from '../components/Emblem'
 import { fromFirstFrame } from '../components/fromFirstFrame'
 import { MovedReveal } from '../components/MovedReveal'
 import { PersonEmblem } from '../components/PersonEmblem'
-import { EASE_OUT, landing } from '../components/presenceMotion'
+import { EASE_OUT, LAND_IN, landing } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, plural, sprintf } from '../locales/strings'
@@ -364,7 +364,7 @@ const Settled = createContext<{ readonly current: boolean }>({ current: false })
  * size, which draws a growing line squashed.
  */
 interface StreamMotion {
-  entering: FadeIn
+  entering: React.ComponentProps<typeof Animated.View>['entering']
   reduced: boolean
 }
 
@@ -372,13 +372,27 @@ function useStreamMotion(): StreamMotion {
   const reduced = useReducedMotion()
   return useMemo(
     () => ({
-      entering: reduced
-        ? FadeIn.duration(120).reduceMotion(ReduceMotion.Never)
-        : FadeIn.duration(OPEN_MS),
+      entering: !reduced
+        ? FadeIn.duration(OPEN_MS)
+        : Platform.OS === 'web'
+          ? FadeIn.duration(120).reduceMotion(ReduceMotion.Never)
+          : LAND_IN,
       reduced
     }),
     [reduced]
   )
+}
+
+/**
+ * Into sight, once it is drawn: on the phones with Reduce Motion on, with all
+ * else that its render brings and moves.
+ */
+function comeIn(duration: number, reduced: boolean): number {
+  return reduced && Platform.OS !== 'web'
+    ? landing()
+    : fromFirstFrame(
+        withTiming(1, { duration, reduceMotion: ReduceMotion.Never })
+      )
 }
 
 /** Whether the stream had been drawn when the calling piece mounted. */
@@ -519,13 +533,7 @@ function Smooth(props: {
     const first = height.to.value <= 0
     if ((first && !grows) || reduced || turned || height.to.value < 0) {
       setHeight(height, layout.height)
-      if (first && grows && reduced)
-        fade.value = fromFirstFrame(
-          withTiming(1, {
-            duration: 120,
-            reduceMotion: ReduceMotion.Never
-          })
-        )
+      if (first && grows && reduced) fade.value = comeIn(120, reduced)
       return
     }
     ease?.(layout.height - heightOf(height), OPEN_MS)
@@ -906,11 +914,8 @@ function Disclosure(props: {
       : { height: full * open, opacity: unit(fade.value) }
   })
   useLayoutEffect(() => {
-    if (there)
-      fade.value = fromFirstFrame(
-        withTiming(1, { duration: 160, reduceMotion: ReduceMotion.Never })
-      )
-  }, [there, fade])
+    if (there) fade.value = comeIn(160, reduced)
+  }, [there, fade, reduced])
   // A shut, or an open of pitches already measured, is told as it starts.
   const wasOpen = useRef(props.open)
   useEffect(() => {
@@ -948,13 +953,7 @@ function Disclosure(props: {
             // arrive open fade in as a whole; a pitch added to a drawn list
             // fades in on its own (`Row`), and the pitches above stay still.
             setHeight(height, measured)
-            if (first)
-              fade.value = fromFirstFrame(
-                withTiming(1, {
-                  duration: 120,
-                  reduceMotion: ReduceMotion.Never
-                })
-              )
+            if (first) fade.value = comeIn(120, reduced)
             return
           }
           ease?.((measured - heightOf(height)) * unit(progress.value), OPEN_MS)

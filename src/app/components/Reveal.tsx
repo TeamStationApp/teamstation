@@ -226,7 +226,8 @@ export function Reveal(props: RevealProps): React.ReactElement | null {
 /**
  * One that is `still` from its first draw, in one box. It fades in as it
  * comes. As it goes the web draws it out of the page's flow, where it stood,
- * and fades it there; the phones fade it where it was.
+ * and fades it there; the phones fade it where it was, or with Reduce Motion on
+ * draw it no more.
  */
 function Still({
   shown = true,
@@ -243,6 +244,7 @@ function Still({
   'still' | 'resizes' | 'rewraps' | 'overhang' | 'fadesEvenly' | 'onShrink'
 >): React.ReactElement | null {
   const web = Platform.OS === 'web'
+  const reduced = useMotionPreference(true)
   const [out, setOut] = useState(!shown)
   if (shown && out) setOut(false)
   // On the phones it goes in this render: one made of it later could push the
@@ -283,8 +285,9 @@ function Still({
     <Animated.View
       ref={box}
       testID={testID}
-      entering={!web && coming ? FADE_IN : undefined}
-      exiting={web ? undefined : FADE_OUT}
+      entering={!web && coming ? (reduced ? LAND_IN : FADE_IN) : undefined}
+      // As `Moving` does.
+      exiting={web || reduced ? undefined : FADE_OUT}
       layout={layout}
       aria-hidden={!shown}
       style={[

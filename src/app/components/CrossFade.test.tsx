@@ -245,6 +245,42 @@ describe('CrossFade, on the phones', () => {
     await wait(300)
     expect(rights()).deep.equals(['-8px', '8px'])
   })
+
+  it('with Reduce Motion on, drops the old in the render that changes it, and brings the new in from nothing, whichever way it is held', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    restore = () => {
+      Object.defineProperty(Platform, 'OS', os)
+    }
+    await prefer(true)
+    const ways: Array<Partial<CrossFadeProps>> = [
+      {},
+      { resizes: true },
+      { resizes: true, rewraps: true },
+      { pinned: 'end', room: 10 },
+      { pinned: 'end', room: 10, atOnce: true }
+    ]
+    for (const [index, way] of ways.entries()) {
+      const change = (text: string): React.ReactElement => (
+        <React.Fragment key={index}>{saying(text, way)}</React.Fragment>
+      )
+      const least = (): number =>
+        Math.min(
+          1,
+          ...[...place().querySelectorAll<HTMLElement>('*')]
+            .map(node => node.style.opacity)
+            .filter(opacity => opacity !== '')
+            .map(Number)
+        )
+      await render(change('TOP 1'))
+      await render(change('FINAL'))
+      expect(leaving(), JSON.stringify(way)).length(0)
+      expect(words()).equals('FINAL')
+      expect(least(), JSON.stringify(way)).equals(0)
+      await wait(400)
+      expect(least(), JSON.stringify(way)).equals(1)
+    }
+  })
 })
 
 describe('CrossFade, pinned to an edge', () => {
