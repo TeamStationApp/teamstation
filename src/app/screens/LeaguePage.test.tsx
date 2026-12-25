@@ -628,6 +628,42 @@ describe('the league page', () => {
         expect(button(gone), `${tab} ${gone}`).equals(undefined)
     }
   })
+  it('grows the seasons See more adds in, those first on show standing, and keeps the last See more until they have grown', async () => {
+    const query =
+      AccessibilityInfo.isReduceMotionEnabled.bind(AccessibilityInfo)
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    try {
+      await mount(render(leagueClient(paged(numbered(1, 23)))))
+      await settle()
+      const reveals = (): RevealProps[] =>
+        [...document.querySelectorAll('[aria-label^="Season "]')].map(
+          node => propsAbove<RevealProps>(node, Reveal)[0]
+        )
+      const shown = (): boolean | undefined => {
+        const more = button('See more seasons')
+        return more == null
+          ? false
+          : propsAbove<RevealProps>(more, Reveal)[0].shown
+      }
+      expect(reveals().map(one => one.appear)).deep.equals(
+        Array(20).fill(false)
+      )
+      await press('See more seasons')
+      expect(reveals().map(one => one.appear)).deep.equals([
+        ...Array(20).fill(false),
+        ...Array(3).fill(true)
+      ])
+      // The divider over a row is inside what grows, not beside it.
+      expect(
+        document.querySelector('[data-testid="league-seasons-card"]')!.children
+      ).has.length(23)
+      expect(shown()).equals(true)
+      await settle(400)
+      expect(shown()).equals(false)
+    } finally {
+      AccessibilityInfo.isReduceMotionEnabled = query
+    }
+  })
   it('shows a season added before See more once, in its place', async () => {
     const all = numbered(1, 45)
     const api = leagueClient(paged(all))
