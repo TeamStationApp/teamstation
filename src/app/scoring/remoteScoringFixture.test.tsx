@@ -12,7 +12,10 @@ import {
 import { scoringSession } from '../../test/scoringSession'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
-import { RemoteScoringUpdates } from './RemoteScoringUpdates'
+import {
+  RemoteScoringUpdates,
+  type RemoteScoringUpdatesProps
+} from './RemoteScoringUpdates'
 
 /** The remote scoring panel's fake session and renderer, shared by its specs. */
 let root: Root | undefined
@@ -176,7 +179,8 @@ export async function render(
   userId = 'remote-panel-test',
   lines = 5,
   obscured = false,
-  top = 280
+  top = 280,
+  placement: RemoteScoringUpdatesProps['placement'] = 'stacked'
 ): Promise<void> {
   if (root == null) {
     host = document.createElement('div')
@@ -191,6 +195,7 @@ export async function render(
           userId={userId}
           frame={{ top, left: 12, width: 369, lines }}
           obscured={obscured}
+          placement={placement}
         />
       </ThemeProvider>
     )
@@ -204,8 +209,24 @@ export async function unmount(): Promise<void> {
   host.remove()
   root = undefined
 }
+/** The panel, unless it is on its way out: then it is drawn but out of use. */
 export const panel = (): HTMLElement | null =>
-  host.querySelector<HTMLElement>('[data-testid="remote-scoring-updates"]')
+  host.querySelector<HTMLElement>(
+    '[data-testid="remote-scoring-updates"]:not([aria-hidden="true"])'
+  )
+/** The button that resumes following, unless it is on its way out. */
+export const resume = (): HTMLElement | null => {
+  const button = host.querySelector<HTMLElement>(
+    '[aria-label="Follow latest scoring updates"]'
+  )
+  return button?.closest('[aria-hidden="true"]') == null ? button : null
+}
+/** Lets what moves finish. */
+export async function settle(ms = 400): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
 export async function tap(label: string): Promise<void> {
   await act(async () => {
     host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click()

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   type FieldScorer,
   labelled,
@@ -191,6 +192,7 @@ export default defineHarness({
       await visible(s.page, labelled('Save Rosters'))
       await s.scorer.click('Home Team')
       await s.scorer.click('Defense')
+      await rosterPane(s.page, 'Defense')
       await s.page.waitForSelector(card('P'), { visible: true })
       await ctx.checkpoint(
         'help-and-clear-in-corners',

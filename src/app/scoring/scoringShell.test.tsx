@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
@@ -11,6 +11,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import { pageOf } from '../../test/pageOf'
 import { scoringRoster } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { testCachingClient } from '../../test/testCachingClient'
 import { App, stackFor } from '../App'
 import { BaseballScreen, controlsAboveStyle } from '../field/BaseballScreen'
@@ -649,7 +650,9 @@ describe('scoring shell and exit', function () {
       )
     })
     const row = document.querySelector('[data-testid="walk-up-row"]')!
-    const note = document.querySelector('[aria-label="Note"]')!
+    const note = document.querySelector<HTMLElement>('[aria-label="Note"]')!
+    // The row had gone, so the note comes in rather than pop.
+    expect(Number(note.parentElement!.style.opacity)).lessThan(1)
     const more = document.querySelector('[aria-label="More"]')!
     expect(row.contains(note)).equals(true)
     expect(row.contains(more)).equals(false)

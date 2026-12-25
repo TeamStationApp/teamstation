@@ -6,13 +6,20 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+import { LayoutAnimationConfig } from 'react-native-reanimated'
 
+import { Expanding } from '../components/Expanding'
 import { defensiveRosterLabel, defensiveRosterName } from './currentSetup'
 import type { PlayerDraft } from './playerDraft'
 import { PlayerEntrySheet } from './PlayerEntrySheet'
 import { byJersey } from './rosterOrder'
 import { scoringPlayerCardStyle } from './ScoringPlayerCard'
-import { ScoringButton, ScoringSheet } from './ScoringSheet'
+import {
+  KeptWhileLeaving,
+  ScoringButton,
+  ScoringSheet,
+  SheetListItem
+} from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import {
   type Position,
@@ -34,6 +41,7 @@ export const DEFENSIVE_POSITION_NAMES: Record<Position, string> = {
 }
 
 export function DefensiveRosterSheet({
+  visible = true,
   session,
   side,
   position,
@@ -46,6 +54,8 @@ export function DefensiveRosterSheet({
   busy = false,
   problem
 }: {
+  /** False while it slides out. */
+  visible?: boolean
   session: ScoringSessionState
   side: Side
   position: Position
@@ -75,6 +85,7 @@ export function DefensiveRosterSheet({
   ]
   return (
     <ScoringSheet
+      visible={visible}
       title={`Assign ${DEFENSIVE_POSITION_NAMES[position]}`}
       height={Math.round((height * 2) / 3)}
       appearance="scoring"
@@ -88,16 +99,37 @@ export function DefensiveRosterSheet({
         if (shown.current) onClose()
       }}
       onClose={onClose}
+      over={
+        <KeptWhileLeaving of={visible && adding ? true : undefined}>
+          {(_adding, entering) => (
+            <PlayerEntrySheet
+              visible={entering}
+              onClose={() => {
+                setAdding(false)
+              }}
+              onCancel={() => {
+                onCancelCreate?.()
+                setAdding(false)
+                onRefresh()
+              }}
+              onAdd={async draft => {
+                await onAddPlayer(draft)
+              }}
+              onAddPlaceholders={onAddPlaceholders}
+            />
+          )}
+        </KeptWhileLeaving>
+      }
     >
       <View style={{ flex: 1, gap: 12 }}>
-        {problem != null && (
+        <Expanding open={problem != null} gap={12} resize inert>
           <Text accessibilityRole="alert" style={{ color: surface.danger }}>
             {problem}
           </Text>
-        )}
-        {busy && (
+        </Expanding>
+        <Expanding open={busy} gap={12} inert>
           <Text style={{ color: surface.text }}>Refreshing game...</Text>
-        )}
+        </Expanding>
         <ScrollView
           accessibilityLabel="Defensive roster"
           style={{ flex: 1, minHeight: 0 }}
@@ -121,69 +153,73 @@ export function DefensiveRosterSheet({
               >
                 {group.title}
               </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {group.ids.map(id => {
-                  const player = names[id]
-                  const slot = fieldPosition(id)
-                  const name = defensiveRosterName(player)
-                  const jersey = player.jersey.trim()
-                  return (
-                    <Pressable
-                      key={id}
-                      testID={`Defensive player ${id}`}
-                      accessibilityRole="button"
-                      disabled={busy}
-                      accessibilityLabel={`Assign ${position} ${defensiveRosterLabel(player)}`}
-                      onPress={() => {
-                        onChoose(id)
-                      }}
-                      style={({ pressed }) => ({
-                        ...scoringPlayerCardStyle(theme, pressed),
-                        width: '48%',
-                        opacity: busy ? 0.4 : 1
-                      })}
-                    >
-                      {slot != null && (
-                        <View
-                          testID={`Defensive position ${id}`}
-                          style={{
-                            width: 28,
-                            minHeight: 28,
-                            borderRadius: 6,
-                            borderWidth: 1,
-                            borderColor: badge.border,
-                            backgroundColor: badge.background,
-                            justifyContent: 'center',
-                            alignItems: 'center'
+              <LayoutAnimationConfig skipEntering>
+                <View
+                  style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}
+                >
+                  {group.ids.map(id => {
+                    const player = names[id]
+                    const slot = fieldPosition(id)
+                    const name = defensiveRosterName(player)
+                    const jersey = player.jersey.trim()
+                    return (
+                      <SheetListItem key={id} style={{ width: '48%' }}>
+                        <Pressable
+                          testID={`Defensive player ${id}`}
+                          accessibilityRole="button"
+                          disabled={busy}
+                          accessibilityLabel={`Assign ${position} ${defensiveRosterLabel(player)}`}
+                          onPress={() => {
+                            onChoose(id)
                           }}
+                          style={({ pressed }) => ({
+                            ...scoringPlayerCardStyle(theme, pressed),
+                            opacity: busy ? 0.4 : 1
+                          })}
                         >
+                          {slot != null && (
+                            <View
+                              testID={`Defensive position ${id}`}
+                              style={{
+                                width: 28,
+                                minHeight: 28,
+                                borderRadius: 6,
+                                borderWidth: 1,
+                                borderColor: badge.border,
+                                backgroundColor: badge.background,
+                                justifyContent: 'center',
+                                alignItems: 'center'
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: badge.text,
+                                  fontFamily: theme.boldTextFont,
+                                  fontSize: 12
+                                }}
+                              >
+                                {slot}
+                              </Text>
+                            </View>
+                          )}
                           <Text
                             style={{
-                              color: badge.text,
-                              fontFamily: theme.boldTextFont,
-                              fontSize: 12
+                              flex: 1,
+                              minWidth: 0,
+                              color: surface.text,
+                              fontFamily: theme.semiBoldTextFont,
+                              fontSize: 13
                             }}
                           >
-                            {slot}
+                            {name}
+                            {jersey === '' ? '' : ` #${jersey}`}
                           </Text>
-                        </View>
-                      )}
-                      <Text
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          color: surface.text,
-                          fontFamily: theme.semiBoldTextFont,
-                          fontSize: 13
-                        }}
-                      >
-                        {name}
-                        {jersey === '' ? '' : ` #${jersey}`}
-                      </Text>
-                    </Pressable>
-                  )
-                })}
-              </View>
+                        </Pressable>
+                      </SheetListItem>
+                    )
+                  })}
+                </View>
+              </LayoutAnimationConfig>
             </View>
           ))}
         </ScrollView>
@@ -197,22 +233,6 @@ export function DefensiveRosterSheet({
           }}
         />
       </View>
-      {adding && (
-        <PlayerEntrySheet
-          onClose={() => {
-            setAdding(false)
-          }}
-          onCancel={() => {
-            onCancelCreate?.()
-            setAdding(false)
-            onRefresh()
-          }}
-          onAdd={async draft => {
-            await onAddPlayer(draft)
-          }}
-          onAddPlaceholders={onAddPlaceholders}
-        />
-      )}
     </ScoringSheet>
   )
 }
