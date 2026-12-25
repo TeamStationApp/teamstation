@@ -48,7 +48,8 @@ import { InPlaceFade } from '../components/InPlaceFade'
 import {
   FADE_IN,
   FADE_OUT,
-  useMovedTransition
+  useMovedTransition,
+  useMovedTransitions
 } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
@@ -633,28 +634,26 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   const joins = (section: Section, fresh: boolean): boolean =>
     fresh && sectionWas.current[section] === true
   // With Reduce Motion on, what is below a row or a section that comes or
-  // goes moves to its new place through a cross-fade.
+  // goes moves to its new place through a cross-fade: the rows of a section
+  // when their own list changes, and a section when anything on Home does.
+  const listed = {
+    hero: shownKeys(heroCards),
+    live: shownKeys(liveRows),
+    players: shownKeys(playerRows),
+    runs: shownKeys(runRows),
+    teams: shownKeys(teamRows),
+    seasons: shownKeys(seasonRows),
+    divisions: shownKeys(divisionRows),
+    leagues: shownKeys(leagueRows),
+    create: shownKeys(trailingCards)
+  }
+  const rowMoved = useMovedTransitions(listed)
   const moved = useMovedTransition(
     [
       error != null,
       recentError != null,
       ...Object.values(drawn),
-      ...[
-        playerRows,
-        liveRows,
-        runRows,
-        teamRows,
-        seasonRows,
-        divisionRows,
-        leagueRows,
-        heroCards,
-        trailingCards
-      ].map(rows =>
-        rows.entries
-          .filter(entry => entry.shown)
-          .map(entry => entry.key)
-          .join(',')
-      )
+      ...Object.values(listed)
     ].join(' ')
   )
 
@@ -744,7 +743,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
    * card.
    */
   const rowReveal = <T,>(
-    section: Section,
+    section: ListSection,
     rows: Leaving<T>,
     entry: LeavingEntry<T> & { near?: boolean },
     row: React.ReactElement
@@ -753,7 +752,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       key={entry.key}
       shown={entry.shown}
       appear={joins(section, entry.fresh) && entry.near !== false}
-      layout={moved}
+      layout={rowMoved[section]}
       onGone={() => {
         rows.gone(entry.key)
       }}
@@ -763,7 +762,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   )
   // The cards keep their room from whatever Home draws after them.
   const creationCards = (
-    section: Section,
+    section: ListSection,
     cards: Leaving<GroupKind>,
     followed: boolean
   ): React.ReactElement => (
@@ -773,7 +772,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
           key={entry.key}
           shown={entry.shown}
           appear={joins(section, entry.fresh)}
-          layout={moved}
+          layout={rowMoved[section]}
           boxStyle={styles.creationCard}
           onGone={() => {
             cards.gone(entry.key)
@@ -866,7 +865,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                 shown={entry.shown}
                 appear={joins('live', entry.fresh)}
                 gapBefore={sectionGap}
-                layout={moved}
+                layout={rowMoved.live}
                 onGone={() => {
                   liveRows.gone(entry.key)
                 }}
@@ -1104,7 +1103,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
               )
             })}
           </ListCard>
-          {listToggle('teams', teamWindow, sectionGap, moved, () => {
+          {listToggle('teams', teamWindow, sectionGap, rowMoved.teams, () => {
             toggleList('teams')
           })}
         </View>
@@ -1140,9 +1139,15 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
               )
             })}
           </ListCard>
-          {listToggle('seasons', seasonWindow, sectionGap, moved, () => {
-            toggleList('seasonList')
-          })}
+          {listToggle(
+            'seasons',
+            seasonWindow,
+            sectionGap,
+            rowMoved.seasons,
+            () => {
+              toggleList('seasonList')
+            }
+          )}
         </View>
       ))}
       {section('divisions', () => (
@@ -1184,9 +1189,15 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
               )
             })}
           </ListCard>
-          {listToggle('divisions', divisionWindow, sectionGap, moved, () => {
-            toggleList('divisions')
-          })}
+          {listToggle(
+            'divisions',
+            divisionWindow,
+            sectionGap,
+            rowMoved.divisions,
+            () => {
+              toggleList('divisions')
+            }
+          )}
         </View>
       ))}
       {section('leagues', () => (
@@ -1222,9 +1233,15 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
               )
             })}
           </ListCard>
-          {listToggle('leagues', leagueWindow, sectionGap, moved, () => {
-            toggleList('leagues')
-          })}
+          {listToggle(
+            'leagues',
+            leagueWindow,
+            sectionGap,
+            rowMoved.leagues,
+            () => {
+              toggleList('leagues')
+            }
+          )}
         </View>
       ))}
       {section('create', () => creationCards('create', trailingCards, false))}
@@ -1245,6 +1262,9 @@ type Section =
   | 'divisions'
   | 'leagues'
   | 'create'
+
+/** One that draws a list, whose rows come and go. */
+type ListSection = Exclude<Section, 'recent' | 'umpire'>
 
 /** What `useLeaving` gives: the rows to draw, and how one that went is let go. */
 interface Leaving<T> {
@@ -1304,6 +1324,14 @@ function useKinds(kinds: readonly GroupKind[]): readonly GroupKind[] {
     () => (named === '' ? [] : (named.split(' ') as GroupKind[])),
     [named]
   )
+}
+
+/** The keys of the rows on show, in order: what a move below them goes by. */
+function shownKeys<T>(rows: Leaving<T>): string {
+  return rows.entries
+    .filter(entry => entry.shown)
+    .map(entry => entry.key)
+    .join(',')
 }
 
 /**
