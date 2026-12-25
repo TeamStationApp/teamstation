@@ -845,12 +845,9 @@ describe('league people search', function () {
 
   it("finds only the league's people: members of it and its divisions, role holders, members of its teams and its pool", async function () {
     const league = { forLeague: f.leagueA, leagueRole: 'player' } as const
-    // The reader sees the pool identity, on no team, as "Sam G": a hidden
-    // surname alone finds nobody, so the whole name is typed for them.
-    const players = [
-      ...(await ids(ask('gwynn', league))),
-      ...(await ids(ask('sam gwynn', league)))
-    ]
+    // The league's administrator reads the pool identity, on no team, in
+    // full, so a part of the surname finds them too.
+    const players = await ids(ask('gwynn', league))
     expect(new Set(players)).deep.equals(new Set(associated.map(person)))
     // A player of a visiting team, of a second league the reader also
     // administers, and the reader's own ward are not the league's.
@@ -917,6 +914,13 @@ describe('league people search', function () {
 
   it('draws each person as the Search screen does, with their picture and associations', async function () {
     const rows = await found(ask('gwynn', { forLeague: f.leagueA }))
+    // Read in full by the league's administrator, on no team of it, as in its
+    // assessments and drafts; the whole reach's search reads them short.
+    const nameIn = (of: typeof rows): string | undefined =>
+      of.find(row => row.userId === person(poolIdentity))?.name
+    expect(nameIn(rows)).equals('Sam Gwynn')
+    const everywhere = await found(ask('sam'))
+    expect(nameIn(everywhere)).not.equals('Sam Gwynn')
     const tony = rows.find(row => row.userId === person(leagueMember))
     expect(tony?.avatarUrl).to.be.a('string')
     const ray = rows.find(row => row.userId === person(teamMember))
