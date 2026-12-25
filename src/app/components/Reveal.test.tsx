@@ -272,6 +272,32 @@ describe('Reveal, moving', () => {
     expect(opacityOf()).equals(1)
   })
 
+  it('shrinks from the height it has reached when it goes while it still grows', async () => {
+    await prefer(false)
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    await layOut(400)
+    await wait(40)
+    const reached = parseFloat(heightOf())
+    expect(reached).greaterThan(0)
+    expect(reached).lessThan(400)
+    await render(view(false))
+    expect(parseFloat(heightOf())).lessThan(400)
+    let tallest = 0
+    for (let frame = 0; frame < 20 && outer() != null; frame++) {
+      tallest = Math.max(tallest, parseFloat(heightOf()))
+      await wait(10)
+    }
+    expect(tallest).lessThan(400)
+    await wait(300)
+    expect(outer()).equals(null)
+  })
+
   it('comes as it is first drawn when asked to, easing to a new height its children take meanwhile', async () => {
     await prefer(false)
     await render(
