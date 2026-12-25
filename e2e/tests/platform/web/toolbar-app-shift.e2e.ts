@@ -13,7 +13,11 @@ import {
   hideSafariToolbar,
   requireStagedProbe
 } from '../../../rigs/scoringViewportPhone'
-import { SCORER_ROLE, textOf } from '../../../rigs/scoring/scorerSheets'
+import {
+  SCORER_ROLE,
+  scorerOn,
+  textOf
+} from '../../../rigs/scoring/scorerSheets'
 import { tapPoint } from '../../../rigs/tapPoint'
 import {
   beginRoster,
@@ -37,6 +41,10 @@ async function appShift(ctx: any): Promise<void> {
     await pause(3000)
     return await beginRoster(ctx)
   })
+  const safari = ctx.surface === 'web-safari-ios'
+  // A Mason browser is read through its screen, as the phone is.
+  if (!safari)
+    roster.s = scorerOn(roster.s.m, ctx.surface, origin, ctx.artifact)
   const { s, game } = roster
   const m: any = s.m
   const summary: any[] = []
@@ -59,6 +67,7 @@ async function appShift(ctx: any): Promise<void> {
     await pause(700)
     return (await readings(run)).flatMap(batch => batch.rows).at(-1)
   }
+  const problems: string[] = []
   const look = async (variant: string): Promise<void> => {
     const run = randomUUID()
     const row: any = { variant, steps: [] }
@@ -84,6 +93,7 @@ async function appShift(ctx: any): Promise<void> {
     }
     /** The toolbar comes back by itself on some moves; says whether it had. */
     const hidden = async (): Promise<void> => {
+      if (!safari) return
       const now = await state(run)
       if (now[4] > now[3] + 8) return
       row.steps.push({ name: 'toolbar-was-back', clock: Date.now(), now })
@@ -103,7 +113,12 @@ async function appShift(ctx: any): Promise<void> {
           Buffer.from(await m.screenshot())
         )
         write('app-summary.json', JSON.stringify(summary, null, 1))
-        throw error
+        problems.push(`${variant} ${name}: ${String(error).slice(0, 200)}`)
+        if (name === 'leave') return
+        // The next step starts from the scoring screen again.
+        await s.open(`games/${game}/score?shift=${variant}&shiftRun=${run}`)
+        await s.shown('Open scoring menu', 60000)
+        await pause(1500)
       }
     }
     const filmed = async (
@@ -128,7 +143,7 @@ async function appShift(ctx: any): Promise<void> {
         await action()
       }
     }
-    await m.launchApp({ appId: SAFARI, stopApp: true })
+    if (safari) await m.launchApp({ appId: SAFARI, stopApp: true })
     await s.open(`games/${game}?shift=${variant}&shiftRun=${run}`)
     await step('enter', async () => {
       await s.shown('^Score$', 60000)
@@ -137,6 +152,9 @@ async function appShift(ctx: any): Promise<void> {
       await mark('game-page-hidden')
       await filmed('open-scoring', async () => {
         await s.tap('Score')
+        await s.shown('Full game scoring', 20000)
+        await pause(1200)
+        await s.tap('Full game scoring')
         await s.shown('Open scoring menu', 60000)
         await pause(2000)
       })
@@ -207,7 +225,7 @@ async function appShift(ctx: any): Promise<void> {
       await filmed('leave-scoring', async () => {
         await s.tap('Open scoring menu')
         await s.tap('Exit Current Game')
-        await s.shown('^Score$', 30000)
+        await s.shown('Full game scoring|^Score$', 30000)
         await pause(1500)
       })
       await mark('game-page-again')
@@ -221,16 +239,17 @@ async function appShift(ctx: any): Promise<void> {
   }
   let own: ToolbarLayout | undefined
   try {
-    await m.setOrientation({ orientation: 'PORTRAIT' })
-    await setToolbarLayout(m, 'ios', 'top', {
-      evidence,
-      onFound: layout => {
-        own = layout
-        write('toolbar-original.json', JSON.stringify({ layout }))
-      }
-    })
-    const problems: string[] = []
-    for (const variant of ['none', 'shell', 'scorer'])
+    if (safari) {
+      await m.setOrientation({ orientation: 'PORTRAIT' })
+      await setToolbarLayout(m, 'ios', 'top', {
+        evidence,
+        onFound: layout => {
+          own = layout
+          write('toolbar-original.json', JSON.stringify({ layout }))
+        }
+      })
+    }
+    for (const variant of safari ? ['none', 'shell', 'scorer'] : ['scorer'])
       try {
         await look(variant)
       } catch (error) {
@@ -263,6 +282,10 @@ export default defineHarness({
       devices: [
         { role: SCORER_ROLE, needs: ['ios-phone', 'gpu'], simulator: 'never' }
       ]
+    },
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
     }
   },
   services: ['viewport-probe'],
