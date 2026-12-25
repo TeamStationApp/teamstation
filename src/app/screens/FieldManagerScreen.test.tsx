@@ -17,6 +17,7 @@ import {
 } from '../../test/gameFormDom'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { CrossFade } from '../components/CrossFade'
+import { NameLine } from '../components/NameLine'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { openSchedulerRun, schedulerRun } from '../scheduling/schedulerRun'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -270,6 +271,34 @@ describe('one league’s Field Manager', () => {
     ])
       expect(revealed(gone), gone).equals(undefined)
     expect(revealed('East Park')).equals(true)
+  })
+
+  it('fades the league’s name in where its line stood empty, and over its venues', async () => {
+    const { client } = fake()
+    let answer: () => void = () => undefined
+    client.group = (async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return { group: { name: 'Eastside' } }
+    }) as unknown as TeamStationClient['group']
+    await show(client)
+    const named = (): string[] =>
+      propsOf<{ name: string }>(NameLine).map(({ name }) => name)
+    const titled = (words: string): string =>
+      propsAbove<{ id: string }>(
+        [...document.querySelectorAll('[role="heading"]')].find(
+          node => node.textContent === words
+        )!,
+        CrossFade
+      )[0].id
+    expect(named()).deep.equals([''])
+    expect(titled('The league’s venues')).equals('The league’s venues')
+    await act(async () => {
+      answer()
+    })
+    expect(named()).deep.equals(['Eastside'])
+    expect(titled('Eastside venues')).equals('Eastside venues')
   })
 
   it('swaps what it says of an empty list where it stands', async () => {

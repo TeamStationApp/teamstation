@@ -6,8 +6,9 @@ import type { VenueSummary } from '../../common/venues'
 import { Badge, Button, Card, Screen, TextField } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CrossFade } from '../components/CrossFade'
-import { MoveScope } from '../components/Moved'
+import { CarriedFade, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
+import { NameLine } from '../components/NameLine'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -190,8 +191,7 @@ export function FieldManagerScreen({
           <Text accessibilityRole="header" style={styles.title}>
             Field Manager
           </Text>
-          {/* Its line is kept while it loads, so nothing below it moves. */}
-          {forLeague && <Text style={styles.note}>{leagueName}</Text>}
+          {forLeague && <NameLine name={leagueName} style={styles.note} />}
         </View>
         <TextField
           label="Search venues"
@@ -269,14 +269,12 @@ function VenueGroup({
   const { entries, gone } = useLeaving(rows, keyOf)
   return (
     <>
-      <MovedReveal
-        shown={rows.length > 0}
-        size={title}
-        style={styles.groupHead}
-      >
-        <Text accessibilityRole="header" style={styles.groupTitle}>
-          {title}
-        </Text>
+      <MovedReveal shown={rows.length > 0} style={styles.groupHead}>
+        <CarriedFade id={title}>
+          <Text accessibilityRole="header" style={styles.groupTitle}>
+            {title}
+          </Text>
+        </CarriedFade>
       </MovedReveal>
       {entries.map(({ key, item, shown, fresh }) => (
         <MovedReveal

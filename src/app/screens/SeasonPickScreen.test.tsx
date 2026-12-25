@@ -8,6 +8,7 @@ import type { SeasonSummary } from '../../common/seasons'
 import { propsOf } from '../../test/fiberProps'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import { CrossFade } from '../components/CrossFade'
+import { NameLine } from '../components/NameLine'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { schedulerRun } from '../scheduling/schedulerRun'
@@ -110,6 +111,7 @@ describe('the season of an added league', () => {
     )
     // Each mark crosses to the other as it changes.
     expect(propsOf<{ id: string }>(CrossFade).map(({ id }) => id)).deep.equals([
+      'Eastside',
       'off',
       'on'
     ])
@@ -117,20 +119,23 @@ describe('the season of an added league', () => {
 
   it('stands a spinner in the list’s place until it is read', async () => {
     let answer: (seasons: SeasonSummary[]) => void = () => undefined
-    await show(
-      fake(
-        async () =>
-          await new Promise(resolve => {
-            answer = resolve
-          })
-      )
-    )
+    const read = new Promise<SeasonSummary[]>(resolve => {
+      answer = resolve
+    })
+    await show(fake(async () => await read))
     expect(reveals().spinner).deep.include({ still: true, shown: true })
     expect(reveals().list?.shown).equals(false)
+    // The league's line stands empty until its name fades in.
+    const named = (): string[] =>
+      propsOf<{ name: string }>(NameLine).map(({ name }) => name)
+    expect(named()).deep.equals([''])
     answer(SEASONS)
     await settle(30)
     expect(reveals().spinner?.shown).equals(false)
     expect(reveals().list?.shown).equals(true)
+    // Its name is read after the seasons.
+    await settle(50)
+    expect(named()).deep.equals(['Eastside'])
   })
 
   it('says when the seasons cannot be read, and when the league has none or is no longer in the schedule', async () => {

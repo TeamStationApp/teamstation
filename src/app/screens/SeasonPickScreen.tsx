@@ -7,6 +7,7 @@ import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, Screen } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { CrossFade } from '../components/CrossFade'
+import { NameLine } from '../components/NameLine'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal } from '../components/Reveal'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -85,8 +86,7 @@ export function SeasonPickScreen({
           <Text accessibilityRole="header" style={styles.title}>
             {TITLE}
           </Text>
-          {/* Its line is kept while it loads, so nothing below it moves. */}
-          <Text style={styles.meta}>{league?.name ?? ''}</Text>
+          <NameLine name={league?.name ?? ''} style={styles.meta} />
         </View>
         <Text style={styles.meta}>
           The Auto-Scheduler works inside one season. Only this season’s
