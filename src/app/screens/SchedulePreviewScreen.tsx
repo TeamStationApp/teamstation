@@ -108,8 +108,11 @@ const TABS: Array<{ id: Tab; label: string }> = [
 /** The id of each filter row's first pill, which stands for all of them. */
 const ALL = '*'
 
-const STATE_LABELS: Record<PublishedState, string> = {
-  scheduled: 'Scheduled',
+/**
+ * What a published game's box says of where it stands. One that is scheduled,
+ * as the page's title says of them all, says nothing.
+ */
+const STATE_LABELS: Record<Exclude<PublishedState, 'scheduled'>, string> = {
   awaiting: 'Waiting for approval',
   needsRescheduling: 'Needs rescheduling',
   rejected: 'Rejected',
@@ -730,7 +733,10 @@ export function SchedulePreviewScreen({
         away: visitor,
         home,
         exhibition: game.exhibition,
-        state: state == null ? undefined : STATE_LABELS[state],
+        state:
+          state == null || state === 'scheduled'
+            ? undefined
+            : STATE_LABELS[state],
         reject: canReject
           ? `Reject ${visitor} at ${home}, ${gameTimeLabel(game, field?.timezone, zone)}`
           : undefined
