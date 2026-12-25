@@ -347,6 +347,16 @@ export class NativeVideoHandle implements VideoHandle {
    */
   private pictureDueSec: number | null = null
 
+  /**
+   * The player has said that it stopped since the app left, as it did before
+   * every black return measured. Back before iOS stops it, the picture never
+   * went, and the player says nothing of it: there is none to wait for.
+   */
+  private stoppedSinceLeft = false
+
+  /** Back from the background unstopped: due after all if the stop yet comes. */
+  private pictureDueIfStopped = false
+
   /** When and where it was first seen playing with its picture still due. */
   private unseen: { at: number; sec: number } | null = null
 
@@ -436,6 +446,12 @@ export class NativeVideoHandle implements VideoHandle {
    * inactive (Control Center). iOS says inactive first, then background.
    */
   appLeft(background: boolean): void {
+    // One still due is due again after this absence: the player has yet to
+    // play since its last stop, so it may have no other to report.
+    if (this.leftAt == null) {
+      this.stoppedSinceLeft =
+        this.stoppedByLeaving() || this.pictureDueSec != null
+    }
     this.leftAt ??= this.clock()
     this.expectPicture(null)
     if (background) this.outOfSight = true
@@ -455,7 +471,8 @@ export class NativeVideoHandle implements VideoHandle {
       !this.onOtherScreen &&
       (this.interrupted || !this.paused)
     ) {
-      this.expectPicture(this.leftOffSec ?? this.currentTime)
+      if (this.stoppedSinceLeft) this.expectPictureHere()
+      else this.pictureDueIfStopped = true
     }
     this.outOfSight = false
     this.returnedAt = this.clock()
@@ -473,6 +490,7 @@ export class NativeVideoHandle implements VideoHandle {
   /** A picture is due from `sec` on, or, for null, none is any more. */
   private expectPicture(sec: number | null): void {
     this.pictureDueSec = sec
+    this.pictureDueIfStopped = false
     this.unseen = null
   }
 
@@ -522,12 +540,29 @@ export class NativeVideoHandle implements VideoHandle {
     )
   }
 
-  /** Marks a picture that is playing, or was until the leaving stopped it. */
-  private markIfPlaying(): void {
-    const stoppedByLeaving =
+  /** The player stopped by itself so lately that the leaving did it. */
+  private stoppedByLeaving(): boolean {
+    return (
       this.stoppedItselfAt != null &&
       this.clock() - this.stoppedItselfAt <= LEAVE_REPORT_MS
-    if (this.saysPlaying() || stoppedByLeaving) this.markInterrupted()
+    )
+  }
+
+  /** The player says it stopped: the leaving's doing, or said just after it. */
+  private noteStop(): void {
+    if (this.leftAt != null) this.stoppedSinceLeft = true
+    else if (this.pictureDueIfStopped && this.justReturned())
+      this.expectPictureHere()
+  }
+
+  /** A picture is due from the place the absence took it at. */
+  private expectPictureHere(): void {
+    this.expectPicture(this.leftOffSec ?? this.currentTime)
+  }
+
+  /** Marks a picture that is playing, or was until the leaving stopped it. */
+  private markIfPlaying(): void {
+    if (this.saysPlaying() || this.stoppedByLeaving()) this.markInterrupted()
   }
 
   /** Marks the picture as taken where it stands, unless it is marked. */
@@ -968,6 +1003,8 @@ export class NativeVideoHandle implements VideoHandle {
       this.restartRunOn()
     }
     this.reportedPlaying = data.isPlaying
+    // In mid-seek too: iOS says so only of a player that stands still.
+    if (!data.isPlaying) this.noteStop()
     // Android starts its player by itself on the way back, whatever it was
     // told while the app was away. Nobody asked for that.
     if (data.isPlaying && this.props.paused && this.aroundAbsence()) {
