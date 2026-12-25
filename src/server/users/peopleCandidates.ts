@@ -16,6 +16,7 @@ import type { Database } from '../db/database'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
+import { findSlug } from '../slugs/slugs'
 import { personAffiliations } from './personAffiliations'
 import { readerOf } from './readerNames'
 
@@ -86,6 +87,11 @@ interface Ranked {
   name: string
 }
 
+/**
+ * The accounts that can sign in whose name, as the reader reads it, holds
+ * what was typed, or the one a whole slug names. `db` is the pool: a slug
+ * that names nothing is a write (`findSlug`).
+ */
 export async function peopleCandidates(
   db: Kysely<Database>,
   actor: Actor,
@@ -110,6 +116,47 @@ export async function peopleCandidates(
     .where('disabled_at', 'is', null)
     .where('merged_into', 'is', null)
   if (ask.exclude.length > 0) query = query.where('id', 'not in', ask.exclude)
+  /** The rows, with the line under each name. */
+  const described = async (
+    people: Array<Ranked & { avatar_path: string | null }>,
+    full: ReadonlySet<string>
+  ): Promise<PeopleCandidate[]> => {
+    const affiliations = await personAffiliations(
+      db,
+      people.map(person => person.id),
+      {
+        reader: readerOf(fresh),
+        scopes:
+          scopes ?? (await visibleScopes(db, fresh.userId, fresh.isAdmin)),
+        readsFull: full
+      }
+    )
+    return people.map(person => ({
+      userId: person.id,
+      displayName: person.name,
+      avatarUrl: space == null ? null : imageUrl(space, person.avatar_path),
+      affiliations: affiliations.get(person.id) ?? ''
+    }))
+  }
+  // Everybody here is found by a short name too, so the guessing limit hides
+  // none of them.
+  const slug = await findSlug(db, fresh, ask.q, ['user'])
+  const named =
+    slug == null
+      ? undefined
+      : await query.where('id', '=', slug.id).executeTakeFirst()
+  if (named != null) {
+    const full = await mayViewFullNames(db, fresh.userId, [named.id], fresh)
+    return await described(
+      [
+        {
+          ...named,
+          name: full.has(named.id) ? fullName(named) : shortName(named)
+        }
+      ],
+      full
+    )
+  }
   const rows = await query.execute()
   const holds = (name: string): boolean => name.toLowerCase().includes(ask.q)
   const ranked = (a: Ranked, b: Ranked): number => {
@@ -180,24 +227,11 @@ export async function peopleCandidates(
       : shortName(each.row)
     if (holds(name)) kept.push({ id: each.id, name })
   }
-  const limited = kept
-    .sort(ranked)
-    .map(({ id, name }) => ({ userId: id, displayName: name }))
-  const affiliations = await personAffiliations(
-    db,
-    limited.map(row => row.userId),
-    {
-      reader: readerOf(fresh),
-      scopes: scopes ?? (await visibleScopes(db, fresh.userId, fresh.isAdmin)),
-      readsFull
-    }
+  return await described(
+    kept.sort(ranked).map(each => ({
+      ...each,
+      avatar_path: byId.get(each.id)?.avatar_path ?? null
+    })),
+    readsFull
   )
-  return limited.map(row => ({
-    ...row,
-    avatarUrl:
-      space == null
-        ? null
-        : imageUrl(space, byId.get(row.userId)?.avatar_path ?? null),
-    affiliations: affiliations.get(row.userId) ?? ''
-  }))
 }

@@ -38,6 +38,7 @@ export type ChatScreenEngine = Pick<
       | 'openPreviewThumbnail'
       | 'setBlocked'
       | 'isBlocked'
+      | 'personBySlug'
     >
   > & {
     /**
