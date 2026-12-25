@@ -89,6 +89,49 @@ describe('divisionTabEntries', () => {
       )
     ).deep.equals(['s1', 's0', '8U', '10U', '12U', 'Majors'])
   })
+  describe('with seasons older than the league’s children', () => {
+    const spring = {
+      ...season('szn_a', '2027-03-01'),
+      divisions: ['14u', 'majors'].map(id => ({
+        id,
+        name: id,
+        logoUrl: null,
+        leaguePictureUrl: null,
+        teams: 0
+      }))
+    }
+    /** Each season with its divisions, and each division by itself. */
+    const listed = (
+      children: PublicGroup[],
+      stale: Parameters<typeof divisionTabEntries>[3]
+    ): unknown[] =>
+      divisionTabEntries([spring], children, [], stale).map(entry =>
+        entry.kind === 'season'
+          ? [entry.season.id, ...entry.season.divisions.map(one => one.id)]
+          : entry.division.id
+      )
+    it('keeps a division the league’s copy does not name, in seasons the phone stored', () => {
+      expect(
+        listed([division('majors', '2027-03-01', true)], 'stored')
+      ).deep.equals([['szn_a', '14u', 'majors']])
+    })
+    it('keeps none the league no longer has, once the league itself was read', () => {
+      expect(
+        listed([division('majors', '2027-03-01', true)], true)
+      ).deep.equals([['szn_a', 'majors']])
+    })
+    it('lists one that left its season by itself, whichever they are', () => {
+      const children = [
+        division('14u', '2027-03-01', true),
+        division('majors', '2027-03-01')
+      ]
+      for (const stale of ['stored', true] as const)
+        expect(listed(children, stale)).deep.equals([
+          ['szn_a', '14u'],
+          'majors'
+        ])
+    })
+  })
   it('puts a division with no start date last', () => {
     const [first, last] = divisionTabEntries(
       [season('s1', '2026-01-01')],
