@@ -477,7 +477,10 @@ describe('a conversation held back while the engine reads it again', () => {
 
   it('holds a chat through an unchanged list, and one view ends it', async () => {
     const f = await opened()
+    f.typing('cnv_1', BLAIR)
     const before = f.engine.view('cnv_1')!
+    expect(before.typing).has.length(1)
+    expect(f.engine.conversations()[0].preview).equals('From Blair')
     expect(before).not.has.property('rereading')
     expect(f.engine.doubtOf('cnv_1')).equals(before.doubt)
     const views = f.views('cnv_1')
@@ -493,8 +496,11 @@ describe('a conversation held back while the engine reads it again', () => {
       pins: [],
       typing: []
     })
+    expect(f.engine.conversations()[0].preview).equals(undefined)
     list.release()
     await f.engine.idle()
+    expect(f.engine.view('cnv_1')!.typing).has.length(1)
+    expect(f.engine.conversations()[0].preview).equals('From Blair')
     neverHalf(views, 2, true)
     const ended = views.findIndex(view => view.rereading !== true)
     expect(ended).greaterThan(0)
@@ -533,19 +539,31 @@ describe('a conversation held back while the engine reads it again', () => {
 
   it('moves the count and every mark before it tells anyone', async () => {
     const f = await opened({ chats: ['cnv_1', 'cnv_2'] })
-    const seen: Array<Array<number | undefined>> = []
+    const ids = ['cnv_1', 'cnv_2']
+    const before = f.engine.view('cnv_1')!.doubt!
+    const seen: Array<{ doubts: unknown[]; marks: number[] }> = []
     f.engine.subscribe(() => {
-      seen.push([f.engine.doubtOf('cnv_1'), f.engine.doubtOf('cnv_2')])
+      seen.push({
+        doubts: ids.map(id => f.engine.doubtOf(id)),
+        // The doubt itself hides a mark that comes late.
+        marks: ids.map(id => f.memory.state(id)!.mark)
+      })
     })
+    const told = (least: number): void => {
+      expect(seen.length).greaterThan(0)
+      for (const { doubts, marks } of seen) {
+        expect(doubts).deep.equals([undefined, undefined])
+        for (const mark of marks) expect(mark).greaterThan(least)
+      }
+    }
     const list = f.hold('list')
     f.blocksHint()
-    expect(seen.length).greaterThan(0)
-    for (const pair of seen) expect(pair).deep.equals([undefined, undefined])
+    told(before)
+    const hinted = f.memory.state('cnv_1')!.mark
     seen.length = 0
     f.blockElsewhere(CASEY)
     await list.asked
-    expect(seen.length).greaterThan(0)
-    for (const pair of seen) expect(pair).deep.equals([undefined, undefined])
+    told(hinted)
     list.release()
     await f.engine.idle()
   })
@@ -666,17 +684,15 @@ describe('a conversation held back while the engine reads it again', () => {
     f.failNext('blocks', 2)
     f.resync()
     await f.engine.idle()
-    // Nothing is open, so nothing waits.
-    expect(clock.waits()).deep.equals([])
     await rejects(f.engine.open('cnv_1'))
-    expect(clock.waits()).has.length(1)
-    clock.end(clock.waits()[0])
+    expect(clock.waits()).deep.equals([BACKOFF_MS[1]])
+    clock.end(BACKOFF_MS[1])
     await f.engine.idle()
     expect(f.engine.doubtOf('cnv_1')).equals(f.engine.view('cnv_1')!.doubt)
     expect(shown(f)).has.length(3)
   })
 
-  it('asks nothing without a connection, and waits the same again', async () => {
+  it('waits the same again without a connection, three times, and then asks', async () => {
     clock = takeClock()
     const f = await opened()
     f.failNext('blocks')
@@ -690,9 +706,15 @@ describe('a conversation held back while the engine reads it again', () => {
       expect(clock.waits()).deep.equals([BACKOFF_MS[0]])
     }
     expect(f.log).deep.equals([])
+    // The socket is still down, and the server may answer all the same.
+    f.failNext('blocks')
+    clock.end(BACKOFF_MS[0])
+    await f.engine.idle()
+    expect(f.log).deep.equals(['blocks'])
+    expect(clock.waits()).deep.equals([BACKOFF_MS[1]])
     // Connected for the first time: no `resync` is sent.
     f.connect(true)
-    clock.end(BACKOFF_MS[0])
+    clock.end(BACKOFF_MS[1])
     await f.engine.idle()
     expect(shown(f)).has.length(3)
   })
@@ -709,11 +731,12 @@ describe('a conversation held back while the engine reads it again', () => {
     expect(shown(f)).has.length(3)
   })
 
-  it('stops waiting once no chat is open', async () => {
+  it('stops waiting for a chat half read once it is not open', async () => {
     clock = takeClock()
     const f = await opened()
-    f.failNext('blocks')
-    f.resync()
+    f.blockElsewhere(CASEY)
+    f.failNext('pins')
+    f.blocksHint()
     await f.engine.idle()
     f.engine.close('cnv_1')
     f.log.length = 0
@@ -721,6 +744,22 @@ describe('a conversation held back while the engine reads it again', () => {
     await f.engine.idle()
     expect(f.log).deep.equals([])
     expect(clock.waits()).deep.equals([])
+  })
+
+  it('keeps the mark while the list cannot be read, for the chat’s own turn', async () => {
+    clock = takeClock()
+    const f = await opened()
+    f.failNext('blocks')
+    f.blocksHint()
+    await f.engine.idle()
+    const pins = f.hold('pins', 'cnv_1')
+    clock.end(BACKOFF_MS[0])
+    await pins.asked
+    // The list is known, and is as it was. The chat has not been read again.
+    expect(f.engine.doubtOf('cnv_1')).equals(undefined)
+    pins.release()
+    await f.engine.idle()
+    expect(f.engine.doubtOf('cnv_1')).equals(f.engine.view('cnv_1')!.doubt)
   })
 
   it('ends an open chat’s hold before it reads what hints named elsewhere', async () => {
@@ -858,22 +897,47 @@ describe('a conversation held back while the engine reads it again', () => {
     expect(shown(f)).deep.equals(['Mine', 'From Blair'])
   })
 
-  it('reads again what a list changed while the chat’s own reads ran', async () => {
-    const f = await opened()
-    f.blockElsewhere(DREW)
-    const pins = f.hold('pins', 'cnv_1')
-    f.blocksHint()
-    await pins.asked
-    // Its messages have been read. The list changes before its pins answer.
-    f.blockElsewhere(CASEY)
-    f.blocksHint()
-    await flush()
-    pins.release()
-    await f.engine.idle()
-    expect(shown(f)).deep.equals(['Mine', 'From Blair'])
-    expect(f.engine.view('cnv_1')!.pins).has.length(1)
-    expect(f.memory.state('cnv_1')).includes({ mark: 0, halfRead: 0 })
-  })
+  for (const own of ['a reread', 'an opening'] as const)
+    it(`reads again what a list changed during ${own}’s reads`, async () => {
+      clock = takeClock()
+      const f = await opened()
+      const views = f.views('cnv_1')
+      const pins = f.hold('pins', 'cnv_1')
+      let opening: Promise<unknown> | undefined
+      if (own === 'a reread') {
+        f.blockElsewhere(DREW)
+        f.blocksHint()
+      } else {
+        f.engine.close('cnv_1')
+        opening = f.engine.open('cnv_1')
+      }
+      await pins.asked
+      // Its messages have been read. The list changes before its pins answer.
+      const list = f.hold('list')
+      const write = f.engine.setBlocked(CASEY, true)
+      await list.asked
+      pins.release()
+      await opening
+      await flush(20)
+      // Those reads were of the older list: they end nothing.
+      expect(f.engine.doubtOf('cnv_1')).equals(undefined)
+      // Half read still, the chat is read once more after a failure.
+      f.failNext('pins')
+      list.release()
+      await write
+      await f.engine.idle()
+      expect(clock.waits()).has.length(1)
+      const failed = views.length
+      clock.end(clock.waits()[0])
+      await f.engine.idle()
+      expect(shown(f)).deep.equals(['Mine', 'From Blair'])
+      expect(f.engine.view('cnv_1')!.pins).has.length(1)
+      neverHalf(views.slice(failed), 1, false)
+      for (const view of views.filter(view => view.rereading !== true))
+        expect(view.hasEarlier || bodies(view).includes('From Casey')).equals(
+          false
+        )
+    })
 
   it('shows nothing between two hints in a row', async () => {
     const f = await opened()
@@ -1032,7 +1096,8 @@ describe('a conversation held back while the engine reads it again', () => {
         f.engine.sendText('cnv_1', 'A reply', { quoteId: blair.id }),
         f.engine.react('cnv_1', blair.id, '👍'),
         f.engine.edit('cnv_1', mine.id, 'Edited'),
-        f.engine.pinMessage('cnv_1', blair.id, true)
+        f.engine.pinMessage('cnv_1', blair.id, true),
+        f.engine.report('cnv_1', blair.id)
       ])
       // One that names no message goes at once.
       await f.engine.sendText('cnv_1', 'Plain')
@@ -1066,6 +1131,15 @@ describe('a conversation held back while the engine reads it again', () => {
         f.engine.deleteMessage('cnv_1', casey.id),
         f.engine.moderatorDelete('cnv_1', casey.id)
       ].map(rejects)
+      let refused = 0
+      for (const each of all)
+        each
+          .then(() => {
+            refused += 1
+          })
+          .catch(() => undefined)
+      await flush(20)
+      expect(refused, 'before the end').equals(0)
       list.release()
       for (const error of await Promise.all(all))
         expect(error).includes({ code: 'target' })
@@ -1124,8 +1198,18 @@ describe('a conversation held back while the engine reads it again', () => {
       const again = f.hold('blocks')
       f.resync()
       await again.asked
+      // What the hint asked for has been read: nothing else is told of.
+      await flush(20)
       const stopped = rejects(f.engine.settled('cnv_1'))
+      let ended = false
+      stopped
+        .then(() => {
+          ended = true
+        })
+        .catch(() => undefined)
       f.engine.stop()
+      await flush()
+      expect(ended, 'at once').equals(true)
       expect(await stopped).includes({ code: 'notReady' })
       again.release()
     })
@@ -1169,12 +1253,14 @@ describe('a conversation held back while the engine reads it again', () => {
     it('holds a preview’s picture the same way, one already kept too', async () => {
       const f = await opened()
       const ref = f.file(png(), 'image/png', { width: 2, height: 2 })
+      const other = f.file(png(), 'image/png', { width: 2, height: 2 })
       const { fetch } = globalThis
-      const blob = f.bytesOf(ref)
-      globalThis.fetch = async () =>
-        new Response(blob.slice().buffer, {
+      globalThis.fetch = async url => {
+        const blob = f.bytesOf((url as string).endsWith(other.id) ? other : ref)
+        return new Response(blob.slice().buffer, {
           headers: { 'content-length': String(blob.length) }
         })
+      }
       try {
         const bytes = await f.engine.openPreviewThumbnail(ref)
         expect(bytes).has.length(33)
@@ -1186,16 +1272,18 @@ describe('a conversation held back while the engine reads it again', () => {
         f.resync()
         await list.asked
         const kept = f.engine.openPreviewThumbnail(ref).finally(count)
+        const fetched = f.engine.openPreviewThumbnail(other).finally(count)
         const control = new AbortController()
         const cancelled = rejects(
           f.engine.openPreviewThumbnail(ref, control.signal)
         )
-        await flush()
+        await flush(20)
         expect(answered).equals(0)
         control.abort()
         expect(await cancelled).includes({ code: 'attachment' })
         list.release()
         expect(await kept).has.length(33)
+        expect(await fetched).has.length(33)
         await f.engine.idle()
         const changed = f.hold('blocks')
         f.blockElsewhere(CASEY)

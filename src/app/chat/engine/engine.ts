@@ -81,10 +81,12 @@ import {
   type ConversationState
 } from './store'
 import {
+  askedNow,
   historyStreaming,
   holdsLatest,
   loadEarlier,
   openPending,
+  overtaken,
   stateOf,
   syncEpochs,
   syncHistoryBoxes,
@@ -299,6 +301,9 @@ function newest(
   return Date.parse(read) > Date.parse(listed) ? read : listed
 }
 
+/** The waits a retry lets pass without a connection before it asks. */
+const OFFLINE_WAITS = 3
+
 /** Who holds a chat when the caller names nobody. */
 const SOLE_HOLDER = {}
 
@@ -371,6 +376,8 @@ export class ChatEngine {
     this.listDoubt = doubts
     if (options.client.chatBlocks == null) this.listSettled = doubts
     this.identities = new IdentityCache(options.client)
+    this.memory.settled = () =>
+      this.blockPolicyPending ? undefined : this.listDoubt
   }
 
   /** Whether a list asked for after the newest doubt has yet to answer. */
@@ -546,11 +553,6 @@ export class ChatEngine {
     for (const state of this.memory.conversations.values()) {
       state.mark = doubts
       state.halfRead = doubts
-      if (state.oldestSeq != null)
-        state.blockHistoryFloor = Math.min(
-          state.blockHistoryFloor ?? state.oldestSeq,
-          state.oldestSeq
-        )
       for (const [seq, envelope] of state.envelopes) {
         if (!ids.has(envelope.senderUserId)) continue
         state.opened.delete(envelope.id)
@@ -558,11 +560,7 @@ export class ChatEngine {
           state.envelopes.delete(seq)
       }
       for (const userId of ids) state.typing.delete(userId)
-      // Re-read the loaded range so unblocking cannot leave cached history gaps.
-      state.synced = false
-      state.newestSeq = 0
-      state.oldestSeq = undefined
-      state.hasEarlier = true
+      this.unread(state)
       state.summary = {
         ...state.summary,
         lastPostId: null,
@@ -576,6 +574,43 @@ export class ChatEngine {
     this.memory.emit({ type: 'conversations' })
   }
 
+  /** The loaded range is read again, so no gap stays in what was cached. */
+  private unread(state: ConversationState): void {
+    if (state.oldestSeq != null)
+      state.blockHistoryFloor = Math.min(
+        state.blockHistoryFloor ?? state.oldestSeq,
+        state.oldestSeq
+      )
+    state.synced = false
+    state.newestSeq = 0
+    state.oldestSeq = undefined
+    state.hasEarlier = true
+    state.unsure = undefined
+  }
+
+  /**
+   * What was read in the doubt that has just ended is read again: a person
+   * blocked and unblocked meanwhile leaves the list as it was, and what they
+   * said out of it.
+   */
+  private readUnsure(): void {
+    const lacking = [...this.memory.conversations].filter(
+      ([, state]) => state.unsure != null
+    )
+    if (lacking.length === 0) return
+    // A read that began before this ends nothing.
+    doubts += 1
+    for (const [id, state] of lacking) {
+      const unsure = state.unsure!
+      if (unsure === 0) this.unread(state)
+      else state.newestSeq = Math.min(state.newestSeq, unsure)
+      state.unsure = undefined
+      state.mark = doubts
+      state.halfRead = doubts
+      this.previewVersions.delete(id)
+    }
+  }
+
   /**
    * A whole list asked for at `asked` has answered. Once no newer doubt
    * stands, a closed conversation it changed nothing in is as good as it was;
@@ -585,6 +620,7 @@ export class ChatEngine {
     if (asked == null) return
     this.listSettled = Math.max(this.listSettled, asked)
     if (this.blockPolicyPending) return
+    this.readUnsure()
     const ended = [...this.memory.conversations]
       .filter(
         ([id, state]) =>
@@ -756,39 +792,45 @@ export class ChatEngine {
   }
 
   /**
-   * After a reread that left the block list unread, or an open conversation
-   * half read: reads again after a growing, spread wait, for as long as a
-   * conversation is open. There is one wait, and any other reread replaces it.
+   * Whether something on show waits for a reread: the chats' previews, for as
+   * long as the block list is in doubt, or an open conversation half read.
+   */
+  private get owesRead(): boolean {
+    if (this.blockPolicyPending)
+      return this.memory.listed || this.active.size > 0
+    return [...this.active.keys()].some(
+      id => (this.memory.state(id)?.halfRead ?? 0) > 0
+    )
+  }
+
+  /**
+   * After a reread that left something owed: reads again after a growing,
+   * spread wait, for as long as it is. There is one wait, and any other reread
+   * replaces it.
    */
   private retryLater(): void {
     if (this.stopped) return
     clearTimeout(this.retry)
     this.retry = undefined
-    if (
-      !this.blockPolicyPending &&
-      ![...this.active.keys()].some(
-        id => (this.memory.state(id)?.halfRead ?? 0) > 0
-      )
-    ) {
-      this.failures = 0
-      return
-    }
-    if (this.active.size === 0) return
+    if (!this.blockPolicyPending && !this.owesRead) this.failures = 0
+    if (!this.owesRead) return
     const wait =
       BACKOFF_MS[Math.min(this.failures, BACKOFF_MS.length - 1)] *
       (1 + (this.options.random ?? Math.random)() * JITTER)
     this.failures += 1
-    const start = (): void => {
+    const start = (waits: number): void => {
       this.retry = setTimeout(() => {
         this.retry = undefined
-        if (this.active.size === 0) return
-        // Nothing is asked without a connection. The wait does not count on
-        // the reconnect: a first connection sends no `resync`.
-        if (this.options.socket?.connected === false) start()
+        if (!this.owesRead) return
+        // Without a connection it waits again, a few times. The reconnect may
+        // send no `resync`, and a network can stop the socket alone: then it
+        // asks all the same.
+        if (this.options.socket?.connected === false && waits > 0)
+          start(waits - 1)
         else this.rereadLater()
       }, wait)
     }
-    start()
+    start(OFFLINE_WAITS)
   }
 
   // --- Reading the list ---------------------------------------------------
@@ -836,7 +878,11 @@ export class ChatEngine {
       failed ??= failure
     }
     this.retryLater()
-    await this.readAlerts()
+    // In a queue of its own: another chat's slow read keeps no hold waiting.
+    if (this.pendingAlerts.size > 0)
+      this.later('alerts', async () => {
+        await this.readAlerts()
+      })
     if (history) this.grants()
     this.memory.emit({ type: 'conversations' })
     return failed
@@ -1131,6 +1177,8 @@ export class ChatEngine {
     else this.previewActive += 1
     let syncedVersion = version
     try {
+      // Withheld in a doubt, and what is read in one is read again after it.
+      await this.listKnown()
       if (this.stopped || this.memory.state(conversationId) !== state) return
       await this.serial(conversationId, async () => {
         if (this.memory.state(conversationId) !== state) return
@@ -1821,9 +1869,16 @@ export class ChatEngine {
 
   private async readPins(conversationId: string): Promise<void> {
     const state = this.memory.state(conversationId)
-    const pins = await this.options.client.chatPins(conversationId)
-    if (state != null && this.memory.state(conversationId) === state)
+    for (;;) {
+      const asked = askedNow(this.memory)
+      const pins = await this.options.client.chatPins(conversationId)
+      if (state == null || this.memory.state(conversationId) !== state) return
+      // Those of an older block list may hold a blocked person's, or lack
+      // those of one who is not.
+      if (overtaken(this.memory, state, asked, state.newestSeq)) continue
       this.personalPins.set(conversationId, pins)
+      return
+    }
   }
 
   async pinMessage(
@@ -1839,12 +1894,18 @@ export class ChatEngine {
     }
     await this.serial(conversationId, async () => {
       const state = this.memory.state(conversationId)
+      const revision = this.memory.blockRevision
       const pins = await this.options.client.pinChatMessage(
         conversationId,
         messageId,
         pinned
       )
-      if (state != null && this.memory.state(conversationId) === state)
+      if (
+        state != null &&
+        this.memory.state(conversationId) === state &&
+        // A list that changed meanwhile has the pins read again after it.
+        revision === this.memory.blockRevision
+      )
         this.personalPins.set(conversationId, pins)
     })
     this.memory.emit({ type: 'conversation', conversationId })

@@ -55,7 +55,8 @@
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Nothing from a person who may have been blocked is shown, played, read out by a screen reader or handed to another app while a chat checks the block list again, wherever they were blocked: their messages, photos, pins, typing, a reply to them, a playing video in full screen or a window of its own, or a file on its way to a share sheet
 - fixed: In a browser, what a chat hides while it checks the block list is out of reach of the keyboard, Copy and Find too, and the focus rests on the chat and goes back to where it was
-- fixed: A chat whose block list, messages or pins could not be read tries again by itself, instead of staying without them until something else happens in it
+- fixed: A chat whose block list, messages or pins could not be read tries again by itself, instead of staying without them until something else happens in it; so do the chat list's previews, and a chat the person was removed from and is in again
+- fixed: Messages and pins of somebody blocked and unblocked again on another device in the meantime are no longer missing from a chat
 - fixed: Blocking or unblocking somebody with no answer from the server says that it may or may not have saved, and closes by itself once it has
 - fixed: A chat message, read mark, pin or block that gets no answer gives up after 10 seconds, so the rest of the chat no longer waits behind it; the draft is kept, clears by itself if the message arrives after all, and changed words sent in its place edit that message instead of posting a second one
 - fixed: On an Android phone, a chat video paused with the player's own controls stays paused when the app comes back from the background

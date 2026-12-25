@@ -84,6 +84,12 @@ export interface ConversationState {
    * and paging; 0 once its messages and its pins have both been read since.
    */
   halfRead: number
+  /**
+   * What was read while the block list was in doubt may lack the posts of a
+   * person who is not blocked when it settles: those after this `seq`, or any
+   * at 0.
+   */
+  unsure?: number
   reads: ChatRead[]
   /** A completed read sync distinguishes an absent own cursor from pending data. */
   readsReady: boolean
@@ -147,6 +153,8 @@ export class ChatMemory {
   blocks: ChatBlock[] = []
   blockedUserIds = new Set<string>()
   blockRevision = 0
+  /** The newest doubt about the block list, settled; undefined in a doubt. */
+  settled: () => number | undefined = () => 0
 
   /** In the server's order. */
   readonly conversations = new Map<string, ConversationState>()
