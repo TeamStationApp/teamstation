@@ -3816,6 +3816,8 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         )
       })
       await click('Tag event: Ball')
+      // The editor comes once the history has gone.
+      await settle(300)
       // The stored choices, read before, show with their read held.
       await input('New tag', 'nice eye')
       await click('Save tag')
@@ -4265,6 +4267,8 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
           )
         })
         await click('Tag event: Ball')
+        // The editor comes once the history has gone.
+        await settle(300)
         await input('New tag', 'nice eye')
         const took = await msOfItsTimers(async () => {
           await click('Save tag')

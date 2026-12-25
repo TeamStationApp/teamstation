@@ -36,6 +36,7 @@
 - fixed: A line of words too long for its place, such as the one under a person's name, travels back to its start, instead of jumping there, and keeps its place while its screen slides away
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - fixed: Adding an existing player no longer says for a moment that no players match before the search has been answered
+- fixed: In the Android app, Back over the open scoring menu closes the menu and nothing else, instead of leaving the game or asking whether to
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: On a player's page, the cards stand a little farther apart, the same distance as the page's side margins on a phone
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it

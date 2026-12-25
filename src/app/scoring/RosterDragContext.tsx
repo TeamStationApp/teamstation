@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -58,10 +59,33 @@ export const RosterGoingContext = createContext(false)
  * the touch reaches the grip's card, which then picks the card up at once.
  */
 export const RosterGripContext = createContext<() => void>(() => undefined)
+/**
+ * For a list whose rows hold the gap between them (`LeavingCards`): told as a
+ * drag lifts the card inside and puts it down, so its row closes that gap and
+ * opens it with the card's slot. Without it the lifted card takes the gap
+ * back at once, by its own margin.
+ */
+export const RosterLiftedContext = createContext<
+  ((lifted: boolean) => void) | undefined
+>(undefined)
 export function useRosterGesture(): RosterGesture {
   const value = useContext(RosterContext)
   if (value == null) throw new Error('RosterDrag requires RosterDragGroup')
   return value
+}
+/**
+ * Tells the group that the cards of a list, by `keys`, come, go or move from
+ * now, so that a card lifted meanwhile is measured where the list settles. A
+ * change made `atOnce` moves none.
+ */
+export function useListMoves(keys: string, ms: number, atOnce: boolean): void {
+  const engine = useContext(RosterContext)
+  const drawn = useRef(keys)
+  useLayoutEffect(() => {
+    if (drawn.current === keys) return
+    drawn.current = keys
+    if (!atOnce) engine?.listMoves(ms)
+  }, [engine, keys, ms, atOnce])
 }
 /** Where a dragged card would land on a target, if over it. */
 export type RosterHover = false | 'before' | 'after' | 'row'

@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Text, type TextInput } from 'react-native'
 
 import { modalRendererFixture } from '../../../e2e/fixtures/scoringModalsPreview'
+import { steadily } from '../../test/steadyClock'
+import { scoringSurface } from '../theme/scoringSurface'
 import {
   changeTheme,
   getTheme,
@@ -240,4 +242,41 @@ describe('scoped scoring presentation', () => {
     await hold('keyup')
     expect(fill()).equals(rest)
   })
+
+  it(
+    'shows a pill held down in the pressed colour, and in its own again once let go',
+    steadily(async () => {
+      await mount(
+        <ScoringSheet title="Pills" onClose={() => undefined}>
+          <ScoringPill label="great catch" onPress={() => undefined} />
+        </ScoringSheet>
+      )
+      const pill = node('great catch')
+      const swatch = document.createElement('i')
+      const mouse = async (type: string): Promise<void> => {
+        await act(async () => {
+          pill.dispatchEvent(
+            new window.MouseEvent(type, {
+              bubbles: true,
+              button: 0,
+              buttons: 1
+            })
+          )
+          // A press shows only once it has lasted a moment.
+          await new Promise(resolve => setTimeout(resolve, 150))
+        })
+        // And its colour eases to the other once React has drawn it.
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 400))
+        })
+      }
+      const idle = css(pill).backgroundColor
+      swatch.style.backgroundColor = scoringSurface.active
+      expect(idle).not.equals(swatch.style.backgroundColor)
+      await mouse('mousedown')
+      expect(css(pill).backgroundColor).equals(swatch.style.backgroundColor)
+      await mouse('mouseup')
+      expect(css(pill).backgroundColor).equals(idle)
+    })
+  )
 })

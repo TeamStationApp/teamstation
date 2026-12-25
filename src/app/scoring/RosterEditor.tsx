@@ -60,6 +60,7 @@ import type { Unrostered } from '../../common/unroster'
 import { userIdOfGumbo } from '../../common/userId'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { FadeLayers, KeptLayer } from '../components/FadeLayers'
+import { useHoldVisible } from '../components/Modal'
 import { SIZE_EASE } from '../components/presenceMotion'
 import { Reveal, type ToLose } from '../components/Reveal'
 import { CrossFade, Swapped } from '../components/Swapped'
@@ -487,6 +488,8 @@ export function RosterEditor({
   const measuredHeight = useContext(ScoringSheetHeight)
   const availableHeight =
     measuredHeight != null && measuredHeight > 0 ? measuredHeight : height
+  // Leaving with its sheet, it says nothing more of its draft.
+  const visible = useHoldVisible()
   const [draft, setDraft] = useState(() =>
     copyState(initialDraft?.draft ?? state.session)
   )
@@ -774,6 +777,7 @@ export function RosterEditor({
     }
   }
   useEffect(() => {
+    if (!visible) return
     onDraftChange?.({
       draft,
       side,
@@ -790,6 +794,7 @@ export function RosterEditor({
     nextBatter,
     runners,
     scrollOffsets,
+    visible,
     onDraftChange,
     openedOver
   ])
@@ -1040,8 +1045,8 @@ export function RosterEditor({
   // In the commit itself: a game read meanwhile would otherwise find the
   // editor clean and redraw it over the scorer's change.
   useLayoutEffect(() => {
-    onDirtyChange?.(dirty)
-  }, [dirty, onDirtyChange])
+    if (visible) onDirtyChange?.(dirty)
+  }, [visible, dirty, onDirtyChange])
   const holding =
     dirty ||
     adding ||
@@ -1051,8 +1056,8 @@ export function RosterEditor({
     editingLocal != null ||
     helping
   useLayoutEffect(() => {
-    onHeldChange?.(holding)
-  }, [holding, onHeldChange])
+    if (visible) onHeldChange?.(holding)
+  }, [visible, holding, onHeldChange])
   const sizes = rosterFooterSizes(dense, defense)
   // A dictated sentence is staged whole: the draft, its runners and next
   // batter, and the tab, and for a scorekeeper the team, that show it.
@@ -1416,7 +1421,7 @@ export function RosterEditor({
           zIndex: planning && closePlanPicker != null ? 2 : undefined
         }}
       >
-        <KeptLayer shown={mode === 'editRoster'}>
+        <KeptLayer shown={mode === 'editRoster'} testID="Roster pane">
           <FadeLayers layerKey={side} style={{ flex: 1 }}>
             <EditRosterList
               key={side}
@@ -1501,6 +1506,7 @@ export function RosterEditor({
               ? null
               : `${side}:${mode}:${planning && !planShown ? 'none' : ''}`
           }
+          layerTestID="Roster pane"
           style={{ flex: 1 }}
         >
           {boxScore ? (

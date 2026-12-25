@@ -19,7 +19,8 @@ import {
   type HeldContent,
   HeldSheet,
   HeldSheets,
-  useHeldSheet
+  useHeldSheet,
+  useLeavingModal
 } from './useHeldSheet'
 
 interface Content {
@@ -345,6 +346,82 @@ describe('a held sheet', function () {
     await dismiss('one')
     expect(drawn('one')).equals('b up')
   })
+})
+
+describe('a modal that leaves by a motion of its own', function () {
+  let modal: ReturnType<typeof useLeavingModal>
+  function Popup({ open }: { open: boolean }): null {
+    modal = useLeavingModal(open, 100)
+    return null
+  }
+  const popup = (): string =>
+    !modal.drawn ? 'gone' : modal.visible ? 'up' : 'down'
+  const view = (open: boolean, content: Content | null): React.ReactNode => (
+    <>
+      <Popup key="popup" open={open} />
+      <Sheet key="one" name="one" content={content} />
+    </>
+  )
+
+  afterEach(async function () {
+    await act(async () => root?.unmount())
+    root = undefined
+    putBack?.()
+    putBack = undefined
+  })
+
+  it(
+    'has a sheet asked for as it closes come once it is dismissed',
+    steadily(async () => {
+      await draw(view(false, null))
+      expect(popup()).equals('gone')
+      await draw(view(true, null))
+      expect(popup()).equals('up')
+      await draw(view(false, A))
+      expect(popup(), 'its motion').equals('up')
+      expect(drawn('one')).equals('a down')
+      await wait(120)
+      expect(popup(), 'its dismissal').equals('down')
+      expect(drawn('one')).equals('a down')
+      await act(async () => {
+        modal.onDismiss()
+      })
+      expect(popup()).equals('gone')
+      expect(drawn('one')).equals('a up')
+    })
+  )
+
+  it(
+    'holds back a sheet on Android for its motion alone',
+    steadily(async () => {
+      putBack = onPlatform('android')
+      await draw(view(true, null))
+      await draw(view(false, A))
+      expect(drawn('one')).equals('a down')
+      await wait(120)
+      expect(popup()).equals('gone')
+      expect(drawn('one')).equals('a up')
+    })
+  )
+
+  it(
+    'holds back nothing once it is open again, or unmounted',
+    steadily(async () => {
+      await draw(view(true, null))
+      await draw(view(false, A))
+      expect(drawn('one')).equals('a down')
+      await draw(view(true, A))
+      await wait(120)
+      expect(popup()).equals('up')
+      expect(drawn('one')).equals('a up')
+      await draw(view(true, null))
+      await dismiss('one')
+      await draw(view(false, B))
+      expect(drawn('one')).equals('b down')
+      await draw(<Sheet key="one" name="one" content={B} />)
+      expect(drawn('one')).equals('b up')
+    })
+  )
 })
 
 /** A sheet as a screen mounts it only while it is open. */

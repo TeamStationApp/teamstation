@@ -15,6 +15,7 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { scoringSurface } from '../theme/scoringSurface'
 import type { DoublePlayRow } from './doublePlay'
 import { OutcomeControls } from './OutcomeControls'
 import { OutcomePicker, PRIMARY_OUTCOMES } from './OutcomePicker'
@@ -436,6 +437,48 @@ async function inDeck(
     }
   }
 }
+/** The rows drawn lit, by their label's colour. */
+function lit(): string[] {
+  const swatch = document.createElement('i')
+  swatch.style.color = scoringSurface.activeText
+  return Array.from(
+    document.querySelectorAll('[data-testid="scoring-menu-label"]')
+  )
+    .filter(
+      label => window.getComputedStyle(label).color === swatch.style.color
+    )
+    .map(label => label.textContent ?? '')
+}
+
+describe('ball-in-play outcome menu under a mouse or the keyboard', function () {
+  it('lights the row the mouse is over or the keyboard is on, in the menu and its submenu', async function () {
+    await mount(() => undefined)
+    await click('Swing in Play')
+    await click('Batter Out')
+    const mouse = async (type: string, label: string): Promise<void> => {
+      await act(async () => {
+        button(label).dispatchEvent(
+          new window.MouseEvent(type, { bubbles: true })
+        )
+      })
+    }
+    for (const label of ['Single', 'Ball Caught']) {
+      await mouse('pointerover', label)
+      expect(lit(), 'under the mouse').deep.equals([label])
+      await mouse('pointerout', label)
+      expect(lit(), 'the mouse gone').deep.equals([])
+      await act(async () => {
+        button(label).focus()
+      })
+      expect(lit(), 'on the keyboard').deep.equals([label])
+      await act(async () => {
+        button(label).blur()
+      })
+      expect(lit(), 'the keyboard gone').deep.equals([])
+    }
+  })
+})
+
 describe('ball-in-play outcome menu over the deck', function () {
   it('opens above the deck in the field column beside a side column', async function () {
     // 1366×1024: a 1006-wide field column beside the 360 side column.

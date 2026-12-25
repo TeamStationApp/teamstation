@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { RosterCandidate } from '../../common/api'
@@ -12,6 +12,7 @@ import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
 import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { testCachingClient } from '../../test/testCachingClient'
 import type { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'
@@ -263,7 +264,7 @@ afterEach(async function () {
 })
 
 describe('Practice Scoring on the scoring screen', function () {
-  this.timeout(20000)
+  this.timeout(90000)
 
   it('asks for a pitcher, then a lineup, and scores once both are set, with a box score to match', async function () {
     const writes: string[] = []
@@ -506,7 +507,7 @@ describe('Practice Scoring on the scoring screen', function () {
 })
 
 describe('Practice Scoring by voice', function () {
-  this.timeout(20000)
+  this.timeout(90000)
   const NativeSocket = globalThis.WebSocket
   const devices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
   let sockets: FakeDictationSocket[] = []

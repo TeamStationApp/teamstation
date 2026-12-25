@@ -24,6 +24,7 @@ import {
   ScoringDecisionSheet
 } from './ScoringDecisionSheet'
 import { ScoringSheet } from './ScoringSheet'
+import { HeldSheet } from './useHeldSheet'
 
 let root: Root | undefined
 let putBack: (() => void) | undefined
@@ -297,39 +298,28 @@ describe('the scoring sheet’s pull', function () {
   const pulled = (): number =>
     Number(/translateY\(([-\d.]+)px\)/.exec(sheet().style.transform)?.[1] ?? 0)
 
-  /** Pulls the sheet down by its handle and lets go. */
+  type Handler = (event: object) => void
+  /** Pulls the sheet down by its handle, as Gesture Handler reports it. */
   async function pull(by: number): Promise<void> {
+    interface Fiber {
+      return: Fiber | null
+      memoizedProps: { gesture?: { config: Record<string, Handler> } } | null
+    }
     const handle = node('Pull down to close')!
-    const send = (type: string, y: number): void => {
-      const event = new window.MouseEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-        buttons: type === 'mouseup' ? 0 : 1,
-        clientX: 100,
-        clientY: y
-      })
-      for (const [name, value] of [
-        ['pageX', 100],
-        ['pageY', y]
-      ] as const)
-        Object.defineProperty(event, name, { value })
-      handle.dispatchEvent(event)
-    }
-    await act(async () => {
-      send('mousedown', 10)
-    })
-    for (let step = 1; step <= 4; step++) {
+    const key = Object.keys(handle).find(k => k.startsWith('__reactFiber'))!
+    let fiber: Fiber | null = (handle as unknown as Record<string, Fiber>)[key]
+    while (fiber != null && fiber.memoizedProps?.gesture == null)
+      fiber = fiber.return
+    const { config } = fiber!.memoizedProps!.gesture!
+    for (let step = 1; step <= 4; step++)
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 80))
-        send('mousemove', 10 + (by * step) / 4)
+        config.onUpdate({ translationY: (by * step) / 4 })
+        await new Promise(resolve => setTimeout(resolve, 20))
       })
-    }
     await wait(40)
     expect(pulled(), 'it follows the finger').closeTo(by, 1)
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 120))
-      send('mouseup', 10 + by)
+      config.onDeactivate({ translationY: by, velocityY: 0, canceled: false })
     })
   }
 
@@ -364,6 +354,14 @@ describe('the scoring sheet’s pull', function () {
     expect(closed).equals(0)
     expect(Math.min(...seen)).equals(0)
     expect(seen.at(-1)).equals(0)
+  })
+
+  it('stays under a finger that pulls it soon after it opens', async function () {
+    preferMotion(false)
+    // Held, it is drawn once before it is shown. Dismissals that are never
+    // reported are taken as over after 80 ms here, in the middle of the pull.
+    await draw(<HeldSheet>{view(true, () => undefined)}</HeldSheet>, 20)
+    await pull(60)
   })
 
   it('leaves from where it was let go, and the next opens at its full height', async function () {

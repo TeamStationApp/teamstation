@@ -15,10 +15,13 @@ import Animated, {
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withSequence,
   withTiming
 } from 'react-native-reanimated'
 
 import { Reveal } from '../components/Reveal'
+import { REDUCED_MS } from '../components/stateMotion'
 import { useEased } from '../components/useEased'
 import { useEasedNumber } from '../components/useEasedNumber'
 import { useMotionPreference } from '../components/useMotionPreference'
@@ -142,6 +145,8 @@ export function RosterSelector({
   const reduced = useMotionPreference()
   // With none chosen it fades out where it is, and fades in at the next one.
   const chosen = useEased(value >= 0)
+  // Under Reduce Motion it fades out where it was and in where it goes.
+  const dip = useSharedValue(1)
   // Its place as a share of the pill it was measured in, where it can be.
   const shared = Platform.OS === 'web' || !fitContent
   const track = useSharedValue(0)
@@ -149,7 +154,7 @@ export function RosterSelector({
     left: shared
       ? `${(100 * thumb.value) / count}%`
       : (thumb.value * track.value) / count,
-    opacity: chosen.value
+    opacity: chosen.value * dip.value
   }))
   const placed = useRef(value >= 0)
   const tabs = labels.join('\n')
@@ -214,14 +219,26 @@ export function RosterSelector({
       thumb.value = value
       return
     }
-    thumb.value = withTiming(value, {
-      duration: reduced ? 0 : 150,
-      reduceMotion: reduced ? ReduceMotion.Always : ReduceMotion.Never
-    })
+    const reduceMotion = ReduceMotion.Never
+    if (!reduced)
+      thumb.value = withTiming(value, { duration: 150, reduceMotion })
+    else if (thumb.value !== value) {
+      const half = { duration: REDUCED_MS / 2, reduceMotion }
+      dip.value = withSequence(
+        reduceMotion,
+        withTiming(0, half),
+        withTiming(1, half)
+      )
+      thumb.value = withDelay(
+        REDUCED_MS / 2,
+        withTiming(value, { duration: 0, reduceMotion }),
+        reduceMotion
+      )
+    }
     return () => {
       cancelAnimation(thumb)
     }
-  }, [thumb, value, tabs, reduced])
+  }, [thumb, dip, value, tabs, reduced])
 
   const content = (
     <Animated.View

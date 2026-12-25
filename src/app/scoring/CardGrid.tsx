@@ -10,10 +10,10 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { EASE_OUT } from '../components/presenceMotion'
 import { useLeaving } from '../components/Reveal'
-import { RosterGoingContext } from './RosterDragContext'
+import { RosterGoingContext, useListMoves } from './RosterDragContext'
 import { ROSTER_CARD_GAP, rosterGridColumns } from './rosterLayout'
 import { SettledList } from './SettledList'
-import { placeIn } from './useSettledCards'
+import { MOVE, placeIn } from './useSettledCards'
 
 /** The ids, as one array for as long as they are the same in the same order. */
 export function useSameIds(ids: readonly number[]): readonly number[] {
@@ -31,6 +31,8 @@ export function useSameIds(ids: readonly number[]): readonly number[] {
  * less sends every card after it to another cell. So nothing in it grows: a card
  * that comes fades in at its cell, and one that goes fades out where it
  * stood, out of the flow, under the others as they ease to their new cells.
+ * After a drop (`atOnce`) only the dropped card comes or goes at once: the
+ * drag held no cell open for it, so the others still have to move.
  */
 export function CardGrid({
   ids,
@@ -49,6 +51,7 @@ export function CardGrid({
   children: (id: number) => React.ReactNode
 }): React.ReactElement {
   const { entries, gone } = useLeaving(useSameIds(ids), String, atOnce)
+  useListMoves(ids.join(), MOVE.duration, false)
   const grid = useRef<React.ComponentRef<typeof View>>(null)
   const [width, setWidth] = useState(0)
   // Before the first frame, so the cards are not seen to change width.
@@ -57,14 +60,24 @@ export function CardGrid({
     const measured = node?.getBoundingClientRect?.().width ?? 0
     if (measured > 0) setWidth(measured)
   }, [])
-  // Cards that a new width moves are at their places at once.
+  // Cards that a new width moves are at their places at once, but not while
+  // they ease to new cells: a scrollbar that comes or goes with them would
+  // otherwise end their move.
+  const cells = entries.map(({ key }) => key).join()
+  const placed = useRef({ cells, at: -Infinity })
+  useLayoutEffect(() => {
+    if (placed.current.cells !== cells)
+      placed.current = { cells, at: performance.now() }
+  }, [cells])
   const settledAt = useRef(width)
-  const resized = settledAt.current !== width
+  const resized =
+    settledAt.current !== width &&
+    performance.now() - placed.current.at > MOVE.duration
   useLayoutEffect(() => {
     settledAt.current = width
   }, [width])
   return (
-    <SettledList atOnce={atOnce || resized}>
+    <SettledList atOnce={resized}>
       <View
         ref={grid}
         testID={testID}

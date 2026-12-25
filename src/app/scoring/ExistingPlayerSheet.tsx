@@ -19,6 +19,7 @@ import {
 import { FadeLayers } from '../components/FadeLayers'
 import { useHoldVisible } from '../components/Modal'
 import { Reveal } from '../components/Reveal'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { Swapped } from '../components/Swapped'
 import { useRosterCandidates } from '../hooks/useRosterCandidates'
 import { lstrings, sprintf } from '../locales/strings'
@@ -168,6 +169,21 @@ export function ExistingPlayerSheet({
   // What fills the box: the people, or, with nobody to list, why. Each is
   // named, so that another fades in over it as it fades out.
   const listed = list.rows.length > 0
+  // The people each search found, as one key. A search that finds the people
+  // already listed changes nothing to see. The rows are for what is typed now,
+  // the phone's own at once: `list.query` follows only when the typing pauses.
+  const people = list.rows.map(row => row.userId).join(' ')
+  const found = query.trim()
+  const drawn = useRef({ query: found, people, name: `list ${found}` })
+  if (listed)
+    drawn.current = {
+      query: found,
+      people,
+      name:
+        found === drawn.current.query || people === drawn.current.people
+          ? drawn.current.name
+          : `list ${found}`
+    }
   let shown = 'list'
   let empty: React.ReactElement | null = null
   if (listed) {
@@ -265,42 +281,46 @@ export function ExistingPlayerSheet({
         >
           <FadeLayers layerKey={shown} style={{ flex: 1 }}>
             {empty ?? (
-              <View testID="Candidate list" style={{ flex: 1 }}>
-                <LegendList
-                  data={list.rows}
-                  keyExtractor={candidate => candidate.userId}
-                  renderItem={({ item }) => (
-                    <CandidateRow
-                      candidate={item}
-                      going={going.has(item.userId)}
-                      onGone={gone}
-                      onPress={() => {
-                        if (takes.current(item.userId)) onChoose(item)
-                      }}
-                    />
-                  )}
-                  // Its rows are drawn again as one of them goes.
-                  extraData={settled ? undefined : leftOut}
-                  recycleItems
-                  estimatedItemSize={72}
-                  // On the web this is a DOM list, which has no keyboard to keep.
-                  {...(Platform.OS === 'web'
-                    ? {}
-                    : { keyboardShouldPersistTaps: 'handled' as const })}
-                  // Rows draw before the list has measured itself.
-                  estimatedListSize={{
-                    height: window.height,
-                    width: window.width
-                  }}
-                  ListFooterComponent={
-                    <Swapped swapKey={end}>{ending}</Swapped>
-                  }
-                  contentContainerStyle={{
-                    paddingBottom: fieldHeight + FIELD_GAP
-                  }}
-                  style={{ flex: 1 }}
-                />
-              </View>
+              // One list for every search, its rows swapped while they are
+              // unseen: made again for each, it would lay out every row.
+              <StateCrossFade id={drawn.current.name} fill sequential>
+                <View testID="Candidate list" style={{ flex: 1 }}>
+                  <LegendList
+                    data={list.rows}
+                    keyExtractor={candidate => candidate.userId}
+                    renderItem={({ item }) => (
+                      <CandidateRow
+                        candidate={item}
+                        going={going.has(item.userId)}
+                        onGone={gone}
+                        onPress={() => {
+                          if (takes.current(item.userId)) onChoose(item)
+                        }}
+                      />
+                    )}
+                    // Its rows are drawn again as one of them goes.
+                    extraData={settled ? undefined : leftOut}
+                    recycleItems
+                    estimatedItemSize={72}
+                    // On the web this is a DOM list, which has no keyboard to keep.
+                    {...(Platform.OS === 'web'
+                      ? {}
+                      : { keyboardShouldPersistTaps: 'handled' as const })}
+                    // Rows draw before the list has measured itself.
+                    estimatedListSize={{
+                      height: window.height,
+                      width: window.width
+                    }}
+                    ListFooterComponent={
+                      <Swapped swapKey={end}>{ending}</Swapped>
+                    }
+                    contentContainerStyle={{
+                      paddingBottom: fieldHeight + FIELD_GAP
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              </StateCrossFade>
             )}
           </FadeLayers>
           {/* The sheet over this one is translucent: the field would show

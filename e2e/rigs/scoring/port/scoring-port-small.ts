@@ -13,6 +13,7 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { staying } from '../../staying'
 import { tapPoint } from '../../tapPoint'
 import {
   fieldDriver,
@@ -303,7 +304,7 @@ export async function present(
   f: Pick<Field, 'page'>,
   css: string
 ): Promise<boolean> {
-  return (await f.page.$(css)) != null
+  return (await f.page.$(staying(css))) != null
 }
 
 /** Whether the Ball control is disabled now: a picture is playing. */

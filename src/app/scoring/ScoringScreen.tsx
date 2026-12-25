@@ -139,6 +139,7 @@ import { EasedMessage } from './EasedMessage'
 import { EndGameConfirmation } from './EndGameConfirmation'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
+import { FIELD_SCALE, FieldMotion, FROM_NOTHING } from './FieldMotion'
 import { guestRenames, sendGuestRenames } from './guestRenames'
 import { MoreMenu } from './MoreMenu'
 import { OutcomeControls } from './OutcomeControls'
@@ -4504,9 +4505,10 @@ function ScoringPanel(props: {
         onBack={tiebreaker.handleBack}
         problem={tiebreaker.problem}
       />
-      {state.phase === 'tagBase' && (
-        <TagBaseLabels projection={baseProjection} bases={tagBases(state)} />
-      )}
+      <TagBaseLabels
+        projection={baseProjection}
+        bases={state.phase === 'tagBase' ? tagBases(state) : []}
+      />
       <TiebreakerBases
         shown={tiebreaker.mode === 'bases' && !menu && sheet == null}
         projection={baseProjection}
@@ -4546,18 +4548,18 @@ function ScoringPanel(props: {
             advanceIds?.includes(view.id) !== true)
         }
       />
-      {state.moreDraft != null && state.runnerDraft == null && (
-        <View
-          style={{ position: 'absolute', bottom: 130, alignSelf: 'center' }}
-        >
-          <ScoringButton
-            label="Cancel"
-            onPress={() => {
-              dispatch({ type: 'RUNNER_CANCEL' })
-            }}
-          />
-        </View>
-      )}
+      <FieldMotion
+        open={state.moreDraft != null && state.runnerDraft == null}
+        from={FIELD_SCALE}
+        style={{ position: 'absolute', bottom: 130, alignSelf: 'center' }}
+      >
+        <ScoringButton
+          label="Cancel"
+          onPress={() => {
+            dispatch({ type: 'RUNNER_CANCEL' })
+          }}
+        />
+      </FieldMotion>
       <RunnerControls
         active={
           !menu &&
@@ -4571,101 +4573,110 @@ function ScoringPanel(props: {
         dispatch={dispatchRunner}
       />
       {menu && (
-        <>
-          <Pressable
-            accessibilityLabel="Dismiss scoring menu"
-            onPress={() => {
-              setMenu(false)
-            }}
-            style={{ position: 'absolute', inset: 0, zIndex: 99 }}
-          />
-          <ScrollView
-            testID="scoring-menu"
-            style={{
-              position: 'absolute',
-              ...scoringMenuFrame(menuButton),
-              // The space below its top, so all seven rows fit a phone held
-              // sideways; before the window is measured, three quarters.
-              maxHeight:
-                windowHeight > 0
-                  ? Math.max(
-                      SCORING_MENU.rowHeight,
-                      windowHeight - scoringMenuFrame(menuButton).top - 8
-                    )
-                  : '75%',
-              zIndex: 100,
-              overflow: 'hidden',
-              backgroundColor: SCORING_MENU.background,
-              borderColor: SCORING_MENU.border,
-              borderWidth: 1,
-              borderRadius: 12
-            }}
-          >
-            {(
-              [
-                'Exit Current Game',
-                'Settings',
-                'Overrides',
-                'End Half Inning',
-                'Set Team Rosters',
-                'Swap Home and Away',
-                'End Game'
-              ] as const
-            ).map((label, index) => (
-              <ScoringMenuButton
-                key={label}
-                danger={index === 6}
-                label={label}
-                subtext={
-                  // Whether a swap resets the game, as the server will decide it.
-                  index !== 5
-                    ? undefined
-                    : (swapRefusal() ??
-                      (resetsPlays(pictured())
-                        ? 'resets all game plays'
-                        : undefined))
-                }
-                disabled={
-                  // Read-only leaves only leaving and settings.
-                  (tiebreaker.active && index !== 6) ||
-                  (status.readOnly && [2, 3, 4, 5, 6].includes(index)) ||
-                  (index === 5
-                    ? !swappable || swapRefusal() != null
-                    : index === 6
-                      ? session.final
-                      : index === 3
-                        ? state.phase !== 'ready' ||
-                          state.presentation != null ||
-                          state.moreDraft != null
-                        : (index === 2 || index === 4) &&
-                          (state.presentation != null ||
-                            state.moreDraft != null ||
-                            (state.phase !== 'ready' &&
-                              state.phase !== 'awaitingBatter')))
-                }
-                onPress={() => {
-                  setMenu(false)
-                  if (index === 0) exit()
-                  else if (index === 6) setSheet('game')
-                  else if (index === 5) {
-                    const now = pictured()
-                    setSwapProblem(undefined)
-                    setSwapLoses(playsLost(now))
-                    setSwapResets(resetsPlays(now))
-                    setSheet('swap')
-                  } else if (index === 4) openRosters()
-                  else
-                    setSheet(
-                      (['exit', 'settings', 'overrides', 'half'] as const)[
-                        index
-                      ]
-                    )
-                }}
-              />
-            ))}
-          </ScrollView>
-        </>
+        <Pressable
+          accessibilityLabel="Dismiss scoring menu"
+          onPress={() => {
+            setMenu(false)
+          }}
+          style={{ position: 'absolute', inset: 0, zIndex: 99 }}
+        />
       )}
+      {/* Its frame rests in place; the panel in it grows out of ☰. */}
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          ...scoringMenuFrame(menuButton),
+          zIndex: 100
+        }}
+      >
+        <FieldMotion open={menu} from={FROM_NOTHING} origin={['100%', 0]}>
+          {menu && (
+            <ScrollView
+              testID="scoring-menu"
+              style={{
+                // The space below its top, so all seven rows fit a phone held
+                // sideways; before the window is measured, three quarters.
+                maxHeight:
+                  windowHeight > 0
+                    ? Math.max(
+                        SCORING_MENU.rowHeight,
+                        windowHeight - scoringMenuFrame(menuButton).top - 8
+                      )
+                    : (height * 3) / 4,
+                overflow: 'hidden',
+                backgroundColor: SCORING_MENU.background,
+                borderColor: SCORING_MENU.border,
+                borderWidth: 1,
+                borderRadius: 12
+              }}
+            >
+              {(
+                [
+                  'Exit Current Game',
+                  'Settings',
+                  'Overrides',
+                  'End Half Inning',
+                  'Set Team Rosters',
+                  'Swap Home and Away',
+                  'End Game'
+                ] as const
+              ).map((label, index) => (
+                <ScoringMenuButton
+                  key={label}
+                  danger={index === 6}
+                  label={label}
+                  subtext={
+                    // Whether a swap resets the game, as the server will decide it.
+                    index !== 5
+                      ? undefined
+                      : (swapRefusal() ??
+                        (resetsPlays(pictured())
+                          ? 'resets all game plays'
+                          : undefined))
+                  }
+                  disabled={
+                    // Read-only leaves only leaving and settings.
+                    (tiebreaker.active && index !== 6) ||
+                    (status.readOnly && [2, 3, 4, 5, 6].includes(index)) ||
+                    (index === 5
+                      ? !swappable || swapRefusal() != null
+                      : index === 6
+                        ? session.final
+                        : index === 3
+                          ? state.phase !== 'ready' ||
+                            state.presentation != null ||
+                            state.moreDraft != null
+                          : (index === 2 || index === 4) &&
+                            (state.presentation != null ||
+                              state.moreDraft != null ||
+                              (state.phase !== 'ready' &&
+                                state.phase !== 'awaitingBatter')))
+                  }
+                  onPress={() => {
+                    setMenu(false)
+                    if (index === 0) exit()
+                    else if (index === 6) setSheet('game')
+                    else if (index === 5) {
+                      const now = pictured()
+                      setSwapProblem(undefined)
+                      setSwapLoses(playsLost(now))
+                      setSwapResets(resetsPlays(now))
+                      setSheet('swap')
+                    } else if (index === 4) openRosters()
+                    else
+                      setSheet(
+                        (['exit', 'settings', 'overrides', 'half'] as const)[
+                          index
+                        ]
+                      )
+                  }}
+                />
+              ))}
+            </ScrollView>
+          )}
+        </FieldMotion>
+      </View>
       <HeldSheet shown={props.active}>
         {sheet === 'overrides' && (
           <OverridesEditor
@@ -4945,47 +4956,48 @@ function ScoringPanel(props: {
         onRetry={retryPlan}
         onAccept={acceptPlan}
       />
-      {state.session.final && (
-        <View
-          pointerEvents="none"
-          style={{ position: 'absolute', top: 36, alignSelf: 'center' }}
-        >
-          <Text
-            accessibilityLabel="Game over"
-            style={{
-              color: theme.primaryTextColor,
-              fontFamily: theme.regularTextFont
-            }}
-          >
-            Game over
-          </Text>
-        </View>
-      )}
-      {status.readOnly && (
-        <View
-          accessibilityLabel="Scoring is read-only"
+      <FieldMotion
+        open={state.session.final}
+        appear={false}
+        pointerEvents="none"
+        style={{ position: 'absolute', top: 36, alignSelf: 'center' }}
+      >
+        <Text
+          accessibilityLabel="Game over"
           style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: 200,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(0,0,0,0.55)'
+            color: theme.primaryTextColor,
+            fontFamily: theme.regularTextFont
           }}
         >
-          <Text
-            style={{
-              color: '#fff',
-              fontFamily: theme.regularTextFont,
-              padding: 20,
-              textAlign: 'center'
-            }}
-          >
-            {status.problem}
-          </Text>
-          <ScoringButton label="Exit Current Game" onPress={props.onExit} />
-        </View>
-      )}
+          Game over
+        </Text>
+      </FieldMotion>
+      <FieldMotion
+        open={status.readOnly}
+        // It takes the touches from its first frame.
+        pointerEvents="auto"
+        accessibilityLabel="Scoring is read-only"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          zIndex: 200,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: 'rgba(0,0,0,0.55)'
+        }}
+      >
+        <Text
+          style={{
+            color: '#fff',
+            fontFamily: theme.regularTextFont,
+            padding: 20,
+            textAlign: 'center'
+          }}
+        >
+          {status.problem}
+        </Text>
+        <ScoringButton label="Exit Current Game" onPress={props.onExit} />
+      </FieldMotion>
       <HeldSheet>
         {tagTarget != null && (
           <EventTagEditor

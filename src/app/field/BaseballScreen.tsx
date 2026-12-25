@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react'
@@ -33,10 +34,12 @@ import { FadeLayers } from '../components/FadeLayers'
 import { GlassView } from '../components/GlassView'
 import { PillButton } from '../components/PillTabs'
 import { EASE_OUT } from '../components/presenceMotion'
+import { EXIT_MS, useLastDefined, usePresence } from '../components/stateMotion'
 import { useSwappedOut } from '../components/Swapped'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { controlDim } from '../scoring/controlDim'
+import { FIELD_SCALE, FieldMotion } from '../scoring/FieldMotion'
 import {
   InstructionToast,
   type ScoreboardBounds,
@@ -63,6 +66,7 @@ import {
 import { ScoringSidePanel } from '../scoring/ScoringSidePanel'
 import { SwitchHitterHint } from '../scoring/SwitchHitterHint'
 import { WordTicker } from '../scoring/UndoTicker'
+import { useLeavingModal } from '../scoring/useHeldSheet'
 import { useHoldSelection } from '../scoring/useHoldSelection'
 import { useMenuEscape } from '../scoring/useMenuEscape'
 import { useTheme } from '../theme/ThemeContext'
@@ -235,7 +239,6 @@ function useFieldReports(
 ): {
   field: FieldCanvasProps
   bounds: ScoreboardBounds | undefined
-  onScoreboardBounds: (canvas: ScoreboardBounds) => void
 } {
   const [bounds, setBounds] = useState<ScoreboardBounds>()
   const canvasBoard = useRef<ScoreboardBounds>(undefined)
@@ -247,7 +250,7 @@ function useFieldReports(
     },
     [offset]
   )
-  const translated = rootField(field, offset)
+  const translated = useMemo(() => rootField(field, offset), [field, offset])
   const report = translated.onBaseProjection
   const latest = useRef(report)
   latest.current = report
@@ -256,19 +259,24 @@ function useFieldReports(
       setBounds(rootBounds(canvasBoard.current, offset))
     if (canvasBases.current != null) latest.current?.(canvasBases.current)
   }, [offset])
-  return {
-    field:
-      report == null
-        ? translated
+  const reported = useMemo(
+    (): FieldCanvasProps => ({
+      ...translated,
+      onScoreboardBounds,
+      ...(report == null
+        ? {}
         : {
-            ...translated,
             onBaseProjection: projection => {
               canvasBases.current = projection
               report(projection)
             }
-          },
-    bounds,
-    onScoreboardBounds
+          })
+    }),
+    [translated, report, onScoreboardBounds]
+  )
+  return {
+    field: reported,
+    bounds
   }
 }
 
@@ -391,8 +399,10 @@ function KeptField(props: {
 }
 
 /**
- * Hands the field this screen draws to the `FieldKeeper` around it, each
- * render; none when there is no keeper, and the screen draws its own.
+ * Hands the field this screen draws to the `FieldKeeper` around it whenever it
+ * is another; none when there is no keeper, and the screen draws its own. A
+ * render of the screen's own (its controls or its history come or go) hands on
+ * the same field, and the scene is not drawn again.
  */
 function useKeptField(
   field: FieldCanvasProps,
@@ -408,7 +418,7 @@ function useKeptField(
     // board and the catcher are, as a field of its own tells it as it starts.
     if (taken.current === 0) taken.current = (relay.get()?.taken ?? 0) + 1
     relay.set({ field, offset, fieldWidth, suspended, taken: taken.current })
-  })
+  }, [relay, field, offset, fieldWidth, suspended])
   return relay != null
 }
 
@@ -634,6 +644,13 @@ function DonePill({
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
+  /** Where the popup opened, kept while it goes back into the button. */
+  const historyDrawn = useLastDefined(historyBounds)
+  const {
+    drawn: historyShown,
+    visible: historyVisible,
+    onDismiss: handleHistoryGone
+  } = useLeavingModal(historyBounds != null, EXIT_MS)
   const undoButton = useRef<React.ComponentRef<typeof View>>(null)
   const undoStrength = useStrength(props.historyLabel != null, 0.5)
   const {
@@ -658,13 +675,14 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const insets = useFieldInsets()
   const lift = topLift(insets.top, Platform.OS)
   const offset = -lift
-  const {
-    field: translatedCanvas,
-    bounds,
-    onScoreboardBounds
-  } = useFieldReports({ ...props.field, frame: props.frame?.camera }, offset)
+  const asked = props.field
+  const camera = props.frame?.camera
+  const { field: translatedCanvas, bounds } = useFieldReports(
+    useMemo(() => ({ ...asked, frame: camera }), [asked, camera]),
+    offset
+  )
   const kept = useKeptField(
-    { ...translatedCanvas, onScoreboardBounds },
+    translatedCanvas,
     offset,
     props.suspended === true,
     props.frame?.fieldWidth
@@ -691,6 +709,13 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
     ? compactToastBounds(header, props.sound != null)
     : bounds
   const button = { ...controlFrame, flex: 1 } as const
+  // The microphone comes in, unless the screen opens with it, and keeps its
+  // place in the row until it has gone.
+  const opened = useRef(false)
+  useEffect(() => {
+    opened.current = true
+  }, [])
+  const microphone = usePresence(props.dictationControl != null, EXIT_MS)
   const { frame } = props
   const row = scoringControlRow(frame?.fieldWidth ?? viewportWidth, insets)
   const showDone =
@@ -713,10 +738,13 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
         setViewportWidth(event.nativeEvent.layout.width)
       }}
     >
-      {historyBounds != null && (
+      {historyDrawn != null && historyShown && (
         <HistoryPopup
+          open={historyBounds != null}
+          visible={historyVisible}
+          onDismiss={handleHistoryGone}
           viewport={{ width: viewportWidth, height: viewportHeight }}
-          bounds={historyBounds}
+          bounds={historyDrawn}
           rows={(props.historyRows ?? []).slice(-6)}
           onClose={closeHistory}
           onSelect={target => {
@@ -736,7 +764,6 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
               {...SCORING_CAMERA}
               basicTouchShadows
               bottomExtension={SCORING_BOTTOM_EXTENSION}
-              onScoreboardBounds={onScoreboardBounds}
             />
           )}
         </View>
@@ -795,7 +822,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                 pointerEvents="box-none"
                 style={{ position: 'absolute', top: 0, left: 0, right: 0 }}
               >
-                {props.dictationLog}
+                <FieldMotion open={props.dictationLog != null}>
+                  {props.dictationLog}
+                </FieldMotion>
               </View>
             </View>
           )}
@@ -911,7 +940,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
               style={{
                 width: DONE_WIDTH,
                 height: CONTROL_HEIGHT,
-                marginRight: props.dictationControl == null ? 0 : 6
+                marginRight: microphone ? 6 : 0
               }}
             >
               <RowControl>
@@ -922,9 +951,18 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                 />
               </RowControl>
             </FadeLayers>
-            {props.dictationControl != null && (
+            {microphone && (
               <View pointerEvents="box-none" style={{ width: row.buttonWidth }}>
-                {props.dictationAway === true ? null : props.dictationControl}
+                <FieldMotion
+                  open={
+                    props.dictationControl != null &&
+                    props.dictationAway !== true
+                  }
+                  from={FIELD_SCALE}
+                  appear={opened.current}
+                >
+                  {props.dictationControl}
+                </FieldMotion>
               </View>
             )}
           </View>

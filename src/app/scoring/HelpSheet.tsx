@@ -10,15 +10,19 @@ import { useScoringSheetTheme } from './scoringSheetTheme'
  * its text. Done, a pull down or a tap on the backdrop closes it.
  */
 export function HelpSheet({
+  visible,
   text,
   onClose
 }: {
+  /** False while it slides out, for a caller that keeps it drawn. */
+  visible?: boolean
   text: string
   onClose: () => void
 }): React.ReactElement {
   const theme = useScoringSheetTheme()
   return (
     <ScoringSheet
+      visible={visible}
       title={lstrings.roster_help}
       scroll={false}
       swipeToDismiss

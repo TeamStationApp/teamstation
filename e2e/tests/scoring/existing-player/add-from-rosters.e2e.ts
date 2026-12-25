@@ -51,6 +51,16 @@ async function adding(
     `[aria-label="${name}"]:not([aria-hidden="true"] *)`
   const tap = async (name: string): Promise<void> => {
     await browser.tapOn({ css: label(name), timeout: 15000 })
+    if (!name.endsWith(' Team')) return
+    // The other team's pane is drawn once the old one has faded out.
+    await browser.assertVisible({
+      css: `${label(name)}[aria-selected="true"]`,
+      timeout: 15000
+    })
+    await browser.assertVisible({
+      css: '[data-testid="Roster pane"]:not([aria-hidden="true"])',
+      timeout: 15000
+    })
   }
   const shot = async (name: string): Promise<void> => {
     // A sheet slides up: let it land.

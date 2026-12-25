@@ -1445,7 +1445,7 @@ describe('ending the game from the menu', function () {
     await click('Ball')
     expect(document.body.textContent).includes('0 balls')
     await click('Undo End game')
-    expect(document.querySelector('[aria-label="Game over"]')).equals(null)
+    await untilGone('Game over')
     await click('Ball')
     expect(document.body.textContent).includes('1 balls')
   })

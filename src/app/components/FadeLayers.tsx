@@ -72,12 +72,15 @@ export function FadeLayers({
   layerKey,
   style,
   testID,
+  layerTestID,
   children
 }: {
   layerKey: string | null
   /** The box's own size and place. */
   style?: StyleProp<ViewStyle>
   testID?: string
+  /** On each layer: the one on show is the one that is not `aria-hidden`. */
+  layerTestID?: string
   children?: React.ReactNode
 }): React.ReactElement {
   const { id, leaving, gone } = useOutgoing(layerKey, children, false)
@@ -95,6 +98,7 @@ export function FadeLayers({
         <Layer
           key={content.id}
           id={content.id}
+          testID={layerTestID}
           leaving={content.id !== id || layerKey == null}
           stands={content.id === 0}
           onGone={gone}
@@ -135,12 +139,14 @@ export function FadingOver({
 /** One content, fading in unless it stands, and out once it leaves. */
 function Layer({
   id,
+  testID,
   leaving,
   stands,
   onGone,
   children
 }: {
   id: number
+  testID?: string
   leaving: boolean
   /** On show as it is first drawn. */
   stands: boolean
@@ -162,6 +168,7 @@ function Layer({
   }, [leaving, opacity, onGone, id])
   return (
     <Animated.View
+      testID={testID}
       aria-hidden={leaving}
       pointerEvents={out ? undefined : 'box-none'}
       style={[
@@ -213,14 +220,17 @@ export function useFade(shown: boolean): {
  */
 export function KeptLayer({
   shown,
+  testID,
   children
 }: {
   shown: boolean
+  testID?: string
   children: React.ReactNode
 }): React.ReactElement {
   const { faded, away } = useFade(shown)
   return (
     <Animated.View
+      testID={testID}
       aria-hidden={!shown}
       style={[
         {

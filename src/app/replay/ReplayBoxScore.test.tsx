@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 
 import type {
   ReplayBoxScore as Box,
@@ -261,6 +261,47 @@ describe('the replay box score', () => {
       .click()
     expect(opened).deep.equals(['usr_away'])
   })
+
+  it(
+    'fades the light from one line to the next as the batter changes',
+    steadily(async () => {
+      const batting = (up: number): Box => ({
+        ...nine,
+        away: {
+          ...nine.away,
+          batting: [1, 2].map(id => ({
+            ...nine.away.batting[0],
+            id,
+            name: `Batter ${id}`,
+            current: id === up
+          }))
+        }
+      })
+      const line = (id: number): HTMLElement => {
+        let node = leaves(document.body).find(
+          one => one.textContent === `Batter ${id}`
+        )!
+        while (node.style.flexDirection !== 'row') node = node.parentElement!
+        return node
+      }
+      const lights = (): string[] =>
+        [1, 2].map(id => line(id).style.backgroundColor)
+      const settle = async (): Promise<void> => {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 400))
+        })
+      }
+      await render(<ReplayBoxScore box={batting(1)} />)
+      const [lit, idle] = lights()
+      expect(lit).not.equals(idle)
+      await rerender(<ReplayBoxScore box={batting(2)} />)
+      expect(line(2).dataset.testid).equals('replay-box-current')
+      // Not lit in one frame.
+      expect(lights()[1]).not.equals(lit)
+      await settle()
+      expect(lights()).deep.equals([idle, lit])
+    })
+  )
 })
 
 describe('the lines of a side that had none', () => {

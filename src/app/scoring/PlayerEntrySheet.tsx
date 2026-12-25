@@ -157,6 +157,7 @@ export function PlayerEntrySheet({
         focus()
       } else onClose()
     } catch {
+      if (!here()) return
       setProblem(
         editing
           ? 'Unable to save the player. Please try again.'
@@ -187,6 +188,7 @@ export function PlayerEntrySheet({
       if (added) onClose()
       else setPending(true)
     } catch (error) {
+      if (!here()) return
       setProblem(
         error instanceof HttpError
           ? error.message

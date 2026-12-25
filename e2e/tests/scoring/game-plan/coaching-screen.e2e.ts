@@ -14,6 +14,7 @@ import { appFetchThroughWindow } from '../../../rigs/appFetch'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { withReader } from '../../../rigs/readerSession'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   filmed,
   rest,
@@ -765,6 +766,7 @@ class Web {
         ? `[aria-label="${label}"]`
         : `[aria-label="${label}"][role="${role}"]`
     )
+    if (role === 'tab') await rosterPane(this.page, label)
   }
 
   /** A click on an element, which on a cell highlights it. */

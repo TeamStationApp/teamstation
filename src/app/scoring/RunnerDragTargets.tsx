@@ -1,21 +1,26 @@
 import React from 'react'
 import { Text, View } from 'react-native'
 
+import { useLastDefined } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
+import { FIELD_SCALE, FieldMotion } from './FieldMotion'
 import type { RunnerDragView } from './runnerDrag'
 /** Where a dragged runner is dropped to call him Safe or Out. */
 export function RunnerDragTargets({
-  view
+  view: dragged
 }: {
   view: RunnerDragView | null
 }): React.ReactElement | null {
   const theme = useTheme()
+  const view = useLastDefined(dragged)
   if (view == null) return null
   return (
     <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
       {(['safe', 'out'] as const).map(key => (
-        <View
+        <FieldMotion
           key={key}
+          open={dragged != null}
+          from={FIELD_SCALE}
           accessibilityState={{
             disabled: key === 'safe' && view.safeDisabled != null
           }}
@@ -51,7 +56,7 @@ export function RunnerDragTargets({
           >
             {key === 'safe' ? 'Safe' : 'Out'}
           </Text>
-        </View>
+        </FieldMotion>
       ))}
     </View>
   )

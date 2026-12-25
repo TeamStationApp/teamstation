@@ -58,6 +58,8 @@ export function Expanding({
   gentleClose = false,
   gentle = false,
   solid = false,
+  inert = false,
+  wraps = false,
   style,
   testID,
   ref,
@@ -122,6 +124,17 @@ export function Expanding({
    * opacity. Elsewhere it changes nothing.
    */
   solid?: boolean
+  /**
+   * Whether it is out of use from the first frame of its collapse: it takes
+   * no press and is hidden from assistive technology while it leaves.
+   */
+  inert?: boolean
+  /**
+   * With `resize`, for words that may come to need more lines. A phone would
+   * lay them out no taller than the height it has, and cut the rest off:
+   * there it clips at rest too, so give a shadow inside it room.
+   */
+  wraps?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   /** Its outer view, and that view's layout: null while it is shut. */
@@ -392,15 +405,22 @@ export function Expanding({
    * It listens while it opens or shuts, or eases its own height.
    */
   const listens = web || resizes || clipped
+  const leaving = inert && !open
   return (
     <Animated.View
       ref={ref}
       testID={testID}
       onLayout={onLayout}
+      {...(leaving ? OUT_OF_USE : {})}
       style={[
         style,
-        (clipped || resizing || pin !== null) && clipping,
+        clipsOn(
+          Platform.OS,
+          clipped || resizing || pin !== null,
+          resizes && wraps
+        ) && clipping,
         pin !== null && pinnedAt(pin),
+        leaving && { pointerEvents: 'none' as const },
         sized
       ]}
     >
@@ -459,6 +479,19 @@ export function Expanding({
 const web = Platform.OS === 'web'
 
 /**
+ * What takes a view that is leaving out of use: hidden from assistive
+ * technology and, in a browser, inert. There a `box-none` view within one that
+ * takes no press gives its children their presses back; on a phone it does not,
+ * and there is no such prop.
+ */
+export const OUT_OF_USE = {
+  'aria-hidden': true,
+  accessibilityElementsHidden: true,
+  importantForAccessibility: 'no-hide-descendants',
+  ...(web ? { inert: true } : {})
+} as const
+
+/**
  * How long after another `resizeOn` a new height still counts as its own:
  * what it shows may fade out first, and is laid out only then.
  */
@@ -486,6 +519,16 @@ export const clippingOn = (
   overflow: os === 'web' ? 'hidden' : 'scroll'
 })
 export const clipping = clippingOn(Platform.OS)
+
+/**
+ * Whether it clips now: as it moves and, on a phone, at rest too around words
+ * that may wrap, which learn their full height only in a view that scrolls.
+ */
+export const clipsOn = (
+  os: typeof Platform.OS,
+  moves: boolean,
+  wraps: boolean
+): boolean => moves || (wraps && os !== 'web')
 
 /**
  * The least height it is drawn at. On a phone, Yoga gives what is inside a

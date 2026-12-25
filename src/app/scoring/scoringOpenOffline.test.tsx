@@ -4,12 +4,13 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { afterEach, before, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { ScoringSession } from '../../common/scoring/session'
 import { fieldServer, memoryStorage } from '../../test/offlineFieldServer'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import {
   sql,
   testSqliteExecutor,

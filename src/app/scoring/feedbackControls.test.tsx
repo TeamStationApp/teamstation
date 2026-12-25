@@ -1,11 +1,12 @@
 import { create } from '@react-three/test-renderer'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Mesh } from 'three'
 
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { BASES } from '../field/fieldModel'
 import { MoveGuide } from '../field/MoveGuide'
 import { gameFixture } from './isUnscoredGame.test'

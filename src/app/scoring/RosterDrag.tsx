@@ -28,6 +28,7 @@ import {
   RosterClipContext,
   RosterGoingContext,
   type RosterHover,
+  RosterLiftedContext,
   useRosterGesture,
   useRosterHover
 } from './RosterDragContext'
@@ -142,6 +143,10 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const engine = useRosterGesture()
   const source = useId()
   const lifted = useRosterLifted(source)
+  const tellLifted = useContext(RosterLiftedContext)
+  useLayoutEffect(() => {
+    tellLifted?.(lifted)
+  }, [lifted, tellLifted])
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const node = useRef<HTMLDivElement>(null)
@@ -211,9 +216,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     hold.cancel()
     contact.current = null
     pressed.current = null
-    const { active } = engine
-    if (active != null && active.id === latest.current.playerId) engine.cancel()
-  }, [engine, hold])
+    if (engine.active?.source === source) engine.cancel()
+  }, [engine, hold, source])
   // A row that holds no drag listens for none.
   const drags = props.playerId != null
   useEffect(() => {
@@ -500,7 +504,10 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         flexDirection: 'column',
         gap: ROSTER_CARD_GAP,
         // Division rows abut: a lifted one has no gap to take back.
-        marginBottom: lifted && !division ? -ROSTER_CARD_GAP : undefined,
+        marginBottom:
+          lifted && tellLifted == null && !division
+            ? -ROSTER_CARD_GAP
+            : undefined,
         // An immediate card owns its touches: the field it sits on never
         // scrolls, and the browser must not take a short move for a pan. With
         // no drag to start (a row outside Sort), the page scrolls from it.

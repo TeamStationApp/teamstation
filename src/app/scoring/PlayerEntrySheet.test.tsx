@@ -399,6 +399,47 @@ describe('player entry sheet', function () {
     expect(node('First Name')).equals(null)
   })
 
+  it('says nothing of a player refused while it slides away', async () => {
+    let refuse: (reason: Error) => void = () => undefined
+    let closes = 0
+    const draw = async (open: boolean): Promise<void> => {
+      await drawHeld(
+        <HeldSheet>
+          {open && (
+            <PlayerEntrySheet
+              onAdd={async () => {
+                await new Promise<void>((_resolve, reject) => {
+                  refuse = reject
+                })
+              }}
+              onClose={() => {
+                closes++
+              }}
+            />
+          )}
+        </HeldSheet>
+      )
+    }
+    const refusal = 'Unable to create the player. Please try again.'
+    const fail = async (): Promise<void> => {
+      await act(async () => {
+        refuse(new Error('refused'))
+      })
+    }
+    await draw(true)
+    await input('First Name', 'Aaron')
+    await tap('Create Player')
+    await fail()
+    expect(document.body.textContent, 'on show').includes(refusal)
+    // Asked again, which clears the line; the sheet leaves before the answer.
+    await tap('Create Player')
+    await draw(false)
+    await fail()
+    expect(node('First Name'), 'on its way out').not.equals(null)
+    expect(document.body.textContent).not.includes(refusal)
+    expect(closes).equals(0)
+  })
+
   it('makes no second player of a press that comes while it slides away', async () => {
     let calls = 0
     const batches: number[] = []

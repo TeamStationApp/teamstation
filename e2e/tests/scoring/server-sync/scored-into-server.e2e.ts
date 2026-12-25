@@ -38,6 +38,7 @@ import {
   placeFielder,
   setTrajectory
 } from '../../../rigs/fieldPointer'
+import { rosterPane } from '../../../rigs/rosterPane'
 import { liveView, scenarioState } from '../../../rigs/scenarioState'
 import { setOfflineMode } from '../../../rigs/scoring/offlineMode'
 import { swapLastBatters } from '../../../rigs/scoring/rosterFooter'
@@ -1473,6 +1474,7 @@ export default defineHarness({
         // After the first pitch a bench player dropped on a lineup row
         // replaces the man there: held, then dropped on the batter due.
         await click(page, 'Lineup')
+        await rosterPane(page, 'Lineup')
         const bench = (await (await page.waitForSelector(
           `[aria-label="Add ${publicLabel(pinchPlayer)} to Lineup"]`
         ))!.boundingBox())!
@@ -1507,6 +1509,7 @@ export default defineHarness({
         await click(page, 'Roster')
         reliefPlayer = await createPlayer('Mariano', 'Rivera')
         await click(page, 'Defense')
+        await rosterPane(page, 'Defense')
         // Held, then dragged onto the mound.
         const from = await page.waitForSelector(
           `[aria-label="${publicLabel(reliefPlayer)}"]`

@@ -153,8 +153,11 @@ export function LineupShareSheet({
   // A code is read once at a time; the camera keeps reporting it meanwhile.
   const reading = useRef(false)
   const guests = useRef(new Map<string, RosterEntry>())
-  // On its way out the sheet reads no code.
+  // On its way out the sheet reads no code, and one still being read then
+  // loads nothing.
   const held = useHoldVisible()
+  const heldNow = useRef(held)
+  heldNow.current = held
   const teamName = draft.gameData.teams[side].name
   const qrText = useMemo(
     () => (step === 'share' ? encodeLineupQr(lineupQrOf(draft, side)) : ''),
@@ -194,7 +197,8 @@ export function LineupShareSheet({
     return rulesRefusal(current, setupOf(candidate), next)
   }
   const read = async (code: string): Promise<void> => {
-    if (!held || warning != null || imported.current || reading.current) return
+    if (!heldNow.current || warning != null) return
+    if (imported.current || reading.current) return
     reading.current = true
     let result: LineupQrResult
     try {
@@ -207,6 +211,7 @@ export function LineupShareSheet({
         guests.current
       )
     } catch (error) {
+      if (!heldNow.current) return
       if (error instanceof LineupQrGuestError) {
         setWarning({ reason: 'guestFailed' })
         return
@@ -219,6 +224,7 @@ export function LineupShareSheet({
     } finally {
       reading.current = false
     }
+    if (!heldNow.current) return
     if (game != null && refusal(game, draft) == null) {
       const problem = refusal(game, result.draft)
       if (problem != null) {
@@ -372,6 +378,7 @@ export function LineupShareSheet({
                     read(code).catch(captureException)
                   }}
                   onStatus={next => {
+                    if (!heldNow.current) return
                     setStatus(next)
                     if (next === 'denied') setWarning({ reason: 'denied' })
                   }}

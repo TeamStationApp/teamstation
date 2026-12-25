@@ -3,7 +3,9 @@ import React, {
   useContext,
   useEffect,
   useLayoutEffect,
-  useRef
+  useMemo,
+  useRef,
+  useState
 } from 'react'
 import { Modal as NativeModal, type ModalProps, Platform } from 'react-native'
 
@@ -58,6 +60,12 @@ export function useHoldVisible(): boolean {
 
 const ModalShownContext = createContext(true)
 
+/** Counts a modal over the one it is drawn in; the return lets go of it. */
+type HoldModalUnder = () => () => void
+
+/** The modal this one is drawn in, if any. */
+const ModalUnder = createContext<HoldModalUnder | undefined>(undefined)
+
 /**
  * Whether the modal this is drawn in is on show: off once it is leaving,
  * while it is still drawn. In a browser its buttons keep the keyboard until
@@ -79,6 +87,11 @@ export function useModalShown(): boolean {
  * being dismissed from the same one, and drops the presentation, so the
  * next modal shows only after this one's `onDismiss`, or `dismissMs` after
  * it went where nothing reports that.
+ *
+ * On iOS a modal closed together with one drawn in it goes second, once that
+ * one's dismissal has finished: told to dismiss a view controller that is
+ * presenting another, UIKit dismisses only the other, and the first stays
+ * presented, empty, over the screen, taking every touch.
  */
 export function Modal(props: AppModalProps): React.ReactElement {
   const {
@@ -93,13 +106,24 @@ export function Modal(props: AppModalProps): React.ReactElement {
   const presence = useModalPresence()
   const claimed = useScreenClaimed()
   const shown = visible && hold?.visible !== false && (claims || !claimed)
-  const dismissing = useHeldUntilDismissed(presence, shown, claims)
+  const holdUnder = useContext(ModalUnder)
+  const dismissing = useHeldUntilDismissed(presence, shown, claims, holdUnder)
+  const [over, setOver] = useState(0)
+  const holdThis = useMemo<HoldModalUnder>(
+    () => () => {
+      setOver(count => count + 1)
+      return () => {
+        setOver(count => count - 1)
+      }
+    },
+    []
+  )
   const { dialog, handleGone } = useFocusGivenBack(shown && !leaving)
   return (
     <NativeModal
       ref={dialog}
       {...rest}
-      visible={shown}
+      visible={shown || (Platform.OS === 'ios' && over > 0)}
       onDismiss={() => {
         handleGone()
         dismissing.current?.()
@@ -109,7 +133,7 @@ export function Modal(props: AppModalProps): React.ReactElement {
     >
       <ModalHoldContext.Provider value={undefined}>
         <ModalShownContext.Provider value={shown && !leaving}>
-          {children}
+          <ModalUnder.Provider value={holdThis}>{children}</ModalUnder.Provider>
         </ModalShownContext.Provider>
       </ModalHoldContext.Provider>
     </NativeModal>
@@ -218,14 +242,15 @@ function focusQuietly(stop: HTMLElement, again: boolean): void {
 }
 
 /**
- * Holds `presence` (a claim, when `claims`) while `shown`, and lets go once
- * the dismissal after it has finished. Answers what finishes that
- * dismissal, for `onDismiss`.
+ * Holds `presence` (a claim, when `claims`), and the modal this one is drawn
+ * in, while `shown`, and lets go once the dismissal after it has finished.
+ * Answers what finishes that dismissal, for `onDismiss`.
  */
 function useHeldUntilDismissed(
   presence: ModalPresence,
   shown: boolean,
-  claims: boolean
+  claims: boolean,
+  holdUnder: HoldModalUnder | undefined
 ): React.RefObject<(() => void) | undefined> {
   const dismissing = useRef<(() => void) | undefined>(undefined)
   // Declared before the hold, so its cleanup runs first at an unmount.
@@ -239,14 +264,19 @@ function useHeldUntilDismissed(
   useEffect(() => {
     if (!shown) return
     const release = claims ? presence.claim() : presence.show()
+    const releaseUnder = holdUnder?.()
     return () => {
       // Still drawn where `onDismiss` comes: it says when. Otherwise, or
       // should it never come, the dismissal is given its time.
       const reported = REPORTS_DISMISS && !unmounted.current
+      let finished = false
       const finish = (): void => {
+        if (finished) return
+        finished = true
         clearTimeout(timer)
         if (dismissing.current === finish) dismissing.current = undefined
         release()
+        releaseUnder?.()
       }
       const timer = setTimeout(
         finish,
@@ -254,6 +284,6 @@ function useHeldUntilDismissed(
       )
       if (reported) dismissing.current = finish
     }
-  }, [shown, claims, presence])
+  }, [shown, claims, presence, holdUnder])
   return dismissing
 }

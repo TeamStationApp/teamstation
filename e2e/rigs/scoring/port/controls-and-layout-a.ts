@@ -5,6 +5,7 @@ import type { Page } from '../../../core/web'
 import type { FieldDriver } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { staying } from '../../staying'
 import {
   fieldDriver,
   openScoringBrowser,
@@ -271,7 +272,7 @@ export class ScoringField {
 
   /** Whether anything matches `css` now. */
   async has(css: string): Promise<boolean> {
-    return (await this.page.$(css)) != null
+    return (await this.page.$(staying(css))) != null
   }
 
   /** The box of the first match of `css`. */

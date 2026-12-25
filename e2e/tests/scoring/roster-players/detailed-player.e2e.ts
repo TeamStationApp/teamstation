@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   filmed,
   normalMotion,
@@ -139,12 +140,14 @@ export default defineHarness({
       })
       await r.key('Escape')
       await r.gone('[aria-label="First Name"]')
+      await r.shown('[aria-label="Create Player"]')
       await r.check('only-the-form-closed', async () => {
         expect(await present(r, '[aria-label="Create Player"]')).equals(true)
       })
-      // The bench draws the saved player a moment after its tab comes.
-      await r.tap('Lineup')
       const added = '[aria-label="Add Mookie B to Lineup"]'
+      await r.tap('Lineup')
+      await rosterPane(r.page, 'Lineup')
+      // The bench draws the saved player a moment after its tab comes.
       await r.shown(added)
       await r.check('saved-player-row', async () => {
         expect(

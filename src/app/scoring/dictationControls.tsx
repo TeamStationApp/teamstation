@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  Animated,
   Platform,
   ScrollView,
   Text,
@@ -12,6 +11,7 @@ import Eased, { useAnimatedStyle } from 'react-native-reanimated'
 import { dictationModelOf } from '../../common/api'
 import { Checkbox } from '../components/Checkbox'
 import { DialogCard } from '../components/DialogCard'
+import { Expanding } from '../components/Expanding'
 import { FadeLayers, useFade } from '../components/FadeLayers'
 import { Modal } from '../components/Modal'
 import { Swapped, useSwappedOut } from '../components/Swapped'
@@ -194,14 +194,6 @@ export function useDictationControls(
       question != null,
     lingerMs
   )
-  const fade = useRef(new Animated.Value(1)).current
-  useEffect(() => {
-    Animated.timing(fade, {
-      toValue: linger === 'fading' ? 0 : 1,
-      duration: linger === 'fading' ? LOG_FADE_MS : 0,
-      useNativeDriver: false
-    }).start()
-  }, [fade, linger])
   const handle = { enabled: dictation.enabled, setEnabled, dictation }
   if (!available || !dictationOn(Platform.OS))
     return { control: null, log: null, ...handle }
@@ -298,13 +290,12 @@ export function useDictationControls(
     !round &&
     entries.length > 0 &&
     (enabled || entries.at(-1)?.kind === 'message') &&
-    linger !== 'gone'
+    linger
   const log = !showLog ? null : (
-    <Animated.View
+    <View
       accessibilityLiveRegion="polite"
       accessibilityLabel={lstrings.dictation_log}
       style={{
-        opacity: fade,
         borderRadius: theme.rem(theme.radiusRem),
         borderWidth: 2,
         borderColor: theme.scoringInstructionBorder,
@@ -316,48 +307,74 @@ export function useDictationControls(
         justifyContent: 'flex-end'
       }}
     >
+      <LogLines entries={entries} />
+    </View>
+  )
+  return { control, log, ...handle }
+}
+
+/**
+ * The log's lines, each one that arrives growing in at the bottom, so those
+ * above it slide up rather than jump. The ones the log opens with come in
+ * with it.
+ */
+function LogLines({
+  entries
+}: {
+  entries: readonly LogEntry[]
+}): React.ReactElement {
+  const theme = useTheme()
+  const [first] = useState(() => new Set(entries.map(entry => entry.key)))
+  return (
+    <>
       {entries.map((entry, index) => {
         const latest = !entries
           .slice(index + 1)
           .some(later => later.kind === entry.kind)
         return (
-          <Text
+          <Expanding
             key={entry.key}
-            accessibilityLabel={
-              !latest
-                ? undefined
-                : entry.kind === 'said'
-                  ? lstrings.dictation_said
-                  : entry.kind === 'play'
-                    ? lstrings.dictation_play
-                    : lstrings.dictation_message
-            }
-            // Two columns: what was said on the right, in white; what was
-            // done on the left, in the log's yellow.
-            style={{
-              textAlign: entry.kind === 'said' ? 'right' : 'left',
-              color:
-                entry.kind === 'said'
-                  ? SAID_COLOR
-                  : entry.kind === 'message'
-                    ? MESSAGE_COLOR
-                    : theme.scoringCountdownColor,
-              fontFamily:
-                entry.kind === 'said'
-                  ? theme.regularTextFont
-                  : theme.semiBoldTextFont,
-              fontStyle: entry.kind === 'said' ? 'italic' : 'normal',
-              fontSize: 14,
-              lineHeight: LINE_HEIGHT
-            }}
+            open
+            appear={!first.has(entry.key)}
+            resize
+            wraps
           >
-            {entry.text}
-          </Text>
+            <Text
+              accessibilityLabel={
+                !latest
+                  ? undefined
+                  : entry.kind === 'said'
+                    ? lstrings.dictation_said
+                    : entry.kind === 'play'
+                      ? lstrings.dictation_play
+                      : lstrings.dictation_message
+              }
+              // Two columns: what was said on the right, in white; what was
+              // done on the left, in the log's yellow.
+              style={{
+                textAlign: entry.kind === 'said' ? 'right' : 'left',
+                color:
+                  entry.kind === 'said'
+                    ? SAID_COLOR
+                    : entry.kind === 'message'
+                      ? MESSAGE_COLOR
+                      : theme.scoringCountdownColor,
+                fontFamily:
+                  entry.kind === 'said'
+                    ? theme.regularTextFont
+                    : theme.semiBoldTextFont,
+                fontStyle: entry.kind === 'said' ? 'italic' : 'normal',
+                fontSize: 14,
+                lineHeight: LINE_HEIGHT
+              }}
+            >
+              {entry.text}
+            </Text>
+          </Expanding>
         )
       })}
-    </Animated.View>
+    </>
   )
-  return { control, log, ...handle }
 }
 
 /** The status's one line, at the text size the viewer has not enlarged. */
@@ -509,35 +526,30 @@ export const SAID_COLOR = '#FFFFFF'
 /** A message, told apart from the yellow plays; 5:1 on the log's brown. */
 export const MESSAGE_COLOR = '#FFC9BD'
 
-/** How long the log stays up after its last new line, and its fade. */
+/** How long the log stays up after its last new line. */
 export const LOG_LINGER_MS = 8000
-const LOG_FADE_MS = 400
 
 /**
- * Whether the log is shown, fading, or gone: shown while `active` and for
- * `lingerMs` after the entries last changed, then faded out and removed.
+ * Whether the log is shown: while `active`, and for `lingerMs` after the
+ * entries last changed. The screen fades it out (`FieldMotion`).
  */
 function useLinger(
   entries: readonly LogEntry[],
   active: boolean,
   lingerMs: number
-): 'shown' | 'fading' | 'gone' {
-  const [state, setState] = useState<'shown' | 'fading' | 'gone'>('shown')
+): boolean {
+  const [shown, setShown] = useState(true)
   useEffect(() => {
-    setState('shown')
+    setShown(true)
     if (active) return
-    const fade = setTimeout(() => {
-      setState('fading')
-    }, lingerMs)
     const gone = setTimeout(() => {
-      setState('gone')
-    }, lingerMs + LOG_FADE_MS)
+      setShown(false)
+    }, lingerMs)
     return () => {
-      clearTimeout(fade)
       clearTimeout(gone)
     }
   }, [entries, active, lingerMs])
-  return state
+  return shown
 }
 
 /** The LLM's question: one button per option, and a dismissal. */

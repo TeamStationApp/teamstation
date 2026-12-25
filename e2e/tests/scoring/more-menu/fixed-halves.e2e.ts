@@ -14,6 +14,7 @@ import {
   pressUncovered,
   shot,
   shown,
+  stillBox,
   styleOf,
   until,
   withGame
@@ -39,7 +40,7 @@ async function halves(
 ): Promise<void> {
   await press(desk, 'More')
   await shown(desk, MORE)
-  const parent = await boxOf(desk, MORE)
+  const parent = await stillBox(desk, MORE)
   const headings = (await desk.page.evaluate(
     `Array.from(document.querySelector(${scriptLiteral(MORE)}).querySelectorAll('div')).filter(n => ['Between pitches', "Didn't see it", 'This pitch'].includes(n.textContent == null ? '' : n.textContent)).length`
   )) as number
@@ -70,7 +71,7 @@ async function halves(
     5000
   )
   const after = await boxOf(desk, MORE)
-  const child = await boxOf(desk, labelled('Batter base'))
+  const child = await stillBox(desk, labelled('Batter base'))
   const focus = await styleOf(desk, FIRST, ['backgroundImage', 'color'])
   await check(desk, `child-beside-parent-${width}`, async () => {
     expect(after).deep.equals(parent)
@@ -86,6 +87,7 @@ async function halves(
   })
   await shot(desk, `menus-more-${width}`)
   await key(desk, 'escape')
+  await gone(desk, MORE)
   await check(desk, `escape-closes-more-${width}`, async () => {
     expect(await present(desk, MORE)).equals(false)
   })
@@ -98,7 +100,7 @@ async function halves(
   ])
   const rows = await Promise.all(
     ['Ground Out', 'Ball Caught', 'Batter Interference'].map(
-      async label => await boxOf(desk, labelled(label))
+      async label => await stillBox(desk, labelled(label))
     )
   )
   await check(desk, `outcomes-on-screen-${width}`, async () => {

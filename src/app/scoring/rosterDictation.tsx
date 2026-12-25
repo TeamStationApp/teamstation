@@ -98,6 +98,18 @@ const NO_DICTATION = async (): Promise<Health> => ({
   dictationModels: []
 })
 
+/** One key per question, by its words and its options, so the next cross-fades. */
+function askKeyOf(
+  asked:
+    | { question: string; options: ReadonlyArray<{ label: string }> }
+    | null
+    | undefined
+): string | undefined {
+  return asked == null
+    ? undefined
+    : [asked.question, ...asked.options.map(option => option.label)].join('|')
+}
+
 /**
  * Dictation on the roster screen: the round microphone for the bottom bar
  * and the chat for the top. A sentence's players are found on the draft
@@ -413,7 +425,7 @@ export function useRosterDictation({
     chat: (
       <RosterChat
         turns={turns}
-        askKey={ask?.question ?? question?.question}
+        askKey={askKeyOf(ask ?? question)}
         // Closing drops the turns, which leaves the staged changes, and the
         // question as its own dismiss does; the next turn opens it again.
         onClose={() => {

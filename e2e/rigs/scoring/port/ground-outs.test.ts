@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { BASES } from '../../../../src/app/field/fieldModel'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { staying } from '../../staying'
 import type { Book } from '../scorerSheets'
 import {
   basePoint,
@@ -236,7 +237,9 @@ describe('ground outs rig', () => {
   })
 
   it('waits for, and on, what the page shows', async () => {
-    const { page, log } = fakePage(css => css === 'yes')
+    const { page, log } = fakePage(
+      css => css === 'yes' || css === staying('yes')
+    )
     await shown(page, 'yes', 5)
     await gone(page, 'no', 7)
     expect(await present(page, 'yes')).equals(true)
@@ -245,7 +248,7 @@ describe('ground outs rig', () => {
   })
 
   it('waits for the pad and presses either twin', async () => {
-    const top = fake(css => css !== '[aria-label="Finish at-bat"]')
+    const top = fake(css => css !== staying('[aria-label="Finish at-bat"]'))
     await waitReady(top.g)
     await tapEither(top.g, 'Finish at-bat')
     expect(top.log.at(-1)).equals('click Bottom Finish at-bat')

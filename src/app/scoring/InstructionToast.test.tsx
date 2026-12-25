@@ -66,6 +66,7 @@ describe('runner drag targets', function () {
       expect((host.firstChild as HTMLElement).style.backgroundColor).equals('')
     }
     await render(<RunnerDragTargets view={null} />)
+    await untilGone('Safe drag target')
     expect(host.textContent).equals('')
   })
 })
@@ -417,6 +418,35 @@ describe('the prompt between its states', function () {
         before
       )
       expect(all('Set Lineup')).deep.equals([])
+    })
+  )
+
+  it(
+    'glides down and back as the log above it comes and goes, and opens where it belongs',
+    steadily(async () => {
+      begin()
+      const view = (below: number, asks = true): React.ReactElement => (
+        <InstructionToast
+          instruction={asks ? 'Drag the runner' : undefined}
+          below={below}
+        />
+      )
+      const down = (): number =>
+        Number(/translateY\((.*)px\)/.exec(box().style.transform)![1])
+      await render(view(100))
+      expect([box().style.top, down()]).deep.equals(['75px', 25])
+      await render(view(0))
+      expect(down(), 'first frame').closeTo(25, 1)
+      expectWay(await framesOf(down), 25, 0)
+      await render(view(100))
+      expectWay(await framesOf(down), 0, 25)
+      // It fades where it stands, though the log goes with it.
+      await render(view(0, false))
+      await pass(48)
+      expect(down()).equals(25)
+      await pass(400)
+      await render(view(0))
+      expect(down()).equals(0)
     })
   )
 

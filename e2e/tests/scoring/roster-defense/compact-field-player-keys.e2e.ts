@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   centre,
   focused,
@@ -79,6 +80,7 @@ export default defineHarness({
         ).equals(false)
       })
       await r.tap('Defense')
+      await rosterPane(r.page, 'Defense')
       await r.check('nine-positions', async () => {
         expect(
           await r.read(
@@ -102,6 +104,7 @@ export default defineHarness({
         await r.up()
       }
       await r.shown('[aria-label="Clear P"]')
+      await r.gone(source)
       await r.check('pitcher-left-the-bench', async () => {
         expect(
           await r.read(

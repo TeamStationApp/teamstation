@@ -1,10 +1,21 @@
-import React, { createContext, memo, useContext, useRef } from 'react'
+import React, {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useRef
+} from 'react'
 import { Pressable, Text, View, type ViewStyle } from 'react-native'
-import Animated, { type AnimatedStyle } from 'react-native-reanimated'
+import Animated, {
+  type AnimatedStyle,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import { DisabledFade } from '../components/DisabledFade'
 import { useFade } from '../components/FadeLayers'
 import { Reveal } from '../components/Reveal'
+import { useStateMotion } from '../components/stateMotion'
 import { CrossFade, useSwappedOut } from '../components/Swapped'
 import { useTheme } from '../theme/ThemeContext'
 import { GuidanceDetail } from './GuidanceDetail'
@@ -62,7 +73,8 @@ function useLeaves(): boolean {
  * The prompt over the field: what the scorer is to do next, the lineup's
  * message, a hit's details, the countdown and Done. It fades in and out where
  * it stands, leaving as it was last drawn, and its parts ease as they come, go
- * and change. Only its buttons take a press.
+ * and change. It glides down and back as the log above it comes and goes. Only
+ * its buttons take a press.
  */
 export function InstructionToast(
   props: InstructionToastProps
@@ -98,6 +110,20 @@ function Prompt({
   faded: AnimatedStyle<ViewStyle>
 }): React.ReactElement {
   const theme = useTheme()
+  const motion = useStateMotion()
+  const top = compact ? (bounds?.y ?? 8) : Math.max(minTop, bounds?.y ?? 75)
+  /** How far it is pushed down by what sits above it, eased as that changes. */
+  const push = Math.max(0, below - top)
+  const pushed = useSharedValue(push)
+  const wasPushed = useRef(push)
+  useEffect(() => {
+    if (wasPushed.current === push) return
+    wasPushed.current = push
+    pushed.value = motion.timing(push)
+  }, [push, pushed, motion])
+  const pushing = useAnimatedStyle(() => ({
+    transform: [{ translateY: pushed.value }]
+  }))
   const gap = compact ? 6 : 10
   const finishes = remainingMs != null || onFinish != null
   const rowLeaves = leaving || !finishes
@@ -109,10 +135,7 @@ function Prompt({
       style={[
         {
           position: 'absolute',
-          top: Math.max(
-            below,
-            compact ? (bounds?.y ?? 8) : Math.max(minTop, bounds?.y ?? 75)
-          ),
+          top,
           left: bounds?.x ?? 12,
           right: bounds == null ? 12 : undefined,
           width: bounds?.width,
@@ -127,7 +150,8 @@ function Prompt({
           // them and its own Finish stays tappable.
           zIndex: compact ? 1 : undefined
         },
-        faded
+        faded,
+        pushing
       ]}
     >
       <Guidance

@@ -29,6 +29,7 @@ import {
   requestsNow
 } from '../../../rigs/requestWatch'
 import { dragLineupRow } from '../../../rigs/rosterDrag'
+import { rosterPane } from '../../../rigs/rosterPane'
 import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
 import { micAtRest } from '../../../rigs/scoring/rosterFooter'
 import { tapPoint } from '../../../rigs/tapPoint'
@@ -323,6 +324,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
         : `[aria-label="${label}"][role="${role}"]:not([aria-hidden="true"] *)`
     await page.waitForSelector(css)
     await session.m.tapOn({ css, timeout: 15000 })
+    if (role === 'tab') await rosterPane(page, label)
   }
   const shot = async (name: string): Promise<void> => {
     await session.m.waitForAnimationToEnd()
@@ -660,20 +662,42 @@ export function lineupScreen(ctx: HarnessContext): Suite {
         name
       )
     }
+    // Who leaves a position or the bench fades out where he was.
+    const emptied = async (position: string, name: string): Promise<void> => {
+      await page.waitForFunction(
+        (css, name) =>
+          !String(document.querySelector(css)!.textContent).includes(name),
+        { timeout: 10000 },
+        `[data-roster-target="defense-${position}"]`,
+        name
+      )
+    }
+    const left = async (name: string): Promise<void> => {
+      await page.waitForFunction(
+        name =>
+          Array.from(
+            document.querySelectorAll(
+              '[data-roster-target="roster"] [data-roster-player]'
+            )
+          ).every(node => !String(node.textContent).includes(name)),
+        { timeout: 10000 },
+        name
+      )
+    }
     expect(await slot('SS')).includes('Marte')
     await drop('Soto', 'SS')
     expect(await slot('SS')).includes('Soto')
     expect((await bench()).join()).includes('Marte')
-    expect((await bench()).join()).not.includes('Soto')
+    await left('Soto')
     expect(await slot('CF')).includes('Canha')
     await tap('Clear CF')
-    expect(await slot('CF')).not.includes('Canha')
+    await emptied('CF', 'Canha')
     expect((await bench()).join()).includes('Canha')
     // The center fielder taken off now plays left, and center stays empty.
     await drop('Canha', 'LF')
     expect(await slot('LF')).includes('Canha')
-    expect(await slot('CF')).not.includes('Canha')
-    expect((await bench()).join()).not.includes('Canha')
+    await emptied('CF', 'Canha')
+    await left('Canha')
     expect((await bench()).join()).includes('Escobar')
     await waitSave(false)
     await tap('Save Rosters')
@@ -964,10 +988,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     return answer
   }
   const tabOn = async (label: string): Promise<void> => {
-    await page.waitForSelector(
-      `[aria-label="${label}"][role="tab"][aria-selected="true"]`,
-      { timeout: 15000 }
-    )
+    await rosterPane(page, label)
   }
   // The editor can show the staged lineup before its dictation controls
   // mount the chat. Wait for the rows the assertion is about to read.
