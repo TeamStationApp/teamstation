@@ -11,6 +11,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { chatAgeRecord, TestChatAge } from '../../test/chatAgeTesting'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { chat } from './chatViews.test.helpers'
@@ -34,6 +35,15 @@ const message = (): HTMLElement | null =>
 const words = (): string => document.body.textContent ?? ''
 const sheet = (): HTMLElement | null =>
   document.querySelector('[data-testid="chat-age-sheet"]')
+/** The line that says why no conversation came, but not one closing. */
+const alert = (): Element | null =>
+  [...document.querySelectorAll('[role="alert"]')].find(
+    node => node.closest('[aria-hidden="true"]') == null
+  ) ?? null
+const row = (): HTMLElement | null =>
+  document.querySelector('[data-testid="person-message-row"]')
+const pillRoom = (): HTMLElement | null =>
+  document.querySelector('[data-testid="person-message-room"]')
 const agree = (): HTMLElement | null =>
   document.querySelector('[data-testid="chat-age-adult"]')
 const decline = (): HTMLElement | null =>
@@ -149,7 +159,7 @@ describe('the person Message hero action', function () {
       expect(glyph.textContent).equals('chat')
       expect(glyph.style.fontFamily).contains('Material Symbols')
       // A role badge's height ("League admin"), not the tab bar's.
-      expect(getComputedStyle(button).height).equals('24px')
+      expect(getComputedStyle(button).minHeight).equals('24px')
     } finally {
       undo()
     }
@@ -162,7 +172,7 @@ describe('the person Message hero action', function () {
       const button = message()!
       expect(button.getAttribute('aria-label')).equals('Message Mike T')
       expect(button.textContent).equals('chat')
-      expect(getComputedStyle(button).width).equals('24px')
+      expect(getComputedStyle(button).minWidth).equals('24px')
     } finally {
       undo()
     }
@@ -339,7 +349,7 @@ describe('the person Message hero action', function () {
       message()!.click()
     })
     expect(opened).equals(true)
-    expect(document.querySelector('[role="alert"]')).equals(null)
+    expect(alert()).equals(null)
   })
 
   it('ignores old eligibility and creation after changing people or leaving', async function () {
@@ -623,6 +633,126 @@ describe('the person Message hero action', function () {
       expect(message()!.getAttribute('aria-disabled')).not.equals('true')
     })
 
+  describe('beside a slug', function () {
+    const draw = async (
+      client: Partial<TeamStationClient>,
+      props: Partial<React.ComponentProps<typeof PersonMessageButton>> = {},
+      viewer = 'usr_viewer'
+    ): Promise<void> => {
+      if (root == null) {
+        const host = document.createElement('div')
+        document.body.append(host)
+        root = createRoot(host)
+      }
+      await settle(() => {
+        root!.render(
+          <ThemeProvider>
+            <TestChatAge access="allowed" userId={viewer}>
+              <PersonMessageButton
+                name="Mike T"
+                client={client as TeamStationClient}
+                userId={person.userId}
+                beside={{ slug: 'miket-0a1b2c3d' }}
+                onOpenChat={() => undefined}
+                {...props}
+              />
+            </TestChatAge>
+          </ThemeProvider>
+        )
+      })
+    }
+    const slugged = [
+      {
+        slug: 'miket-0a1b2c3d',
+        copy: 'Copy the slug of Mike T',
+        first: 'copy'
+      }
+    ]
+
+    it('keeps the pill’s room before the reach answers, and after it answers nobody', async () => {
+      const lookup = deferred<'direct' | 'proxies' | null>()
+      await draw({ dmReach: async () => await lookup.promise })
+      const [line, room] = [row(), pillRoom()]
+      expect(line!.lastElementChild).equals(room)
+      expect(message()).equals(null)
+      expect(heroSlugLines()).deep.equals(slugged)
+      await settle(() => {
+        lookup.resolve(null)
+      })
+      expect(row()).equals(line)
+      expect(pillRoom()).equals(room)
+      expect(message()).equals(null)
+      // Out of reach as well as out of sight.
+      expect(room!.firstElementChild!.getAttribute('aria-hidden')).equals(
+        'true'
+      )
+    })
+
+    it('puts the pill in that room, moving nothing', async () => {
+      const lookup = deferred<'direct' | 'proxies' | null>()
+      await draw({ dmReach: async () => await lookup.promise })
+      const [line, room] = [row(), pillRoom()]
+      await settle(() => {
+        lookup.resolve('direct')
+      })
+      expect(pillRoom()).equals(room)
+      expect(room!.contains(message())).equals(true)
+      expect(row()).equals(line)
+      expect(heroSlugLines()).deep.equals(slugged)
+    })
+
+    it('asks for nobody’s reach while the person is still being read', async () => {
+      const asked: string[] = []
+      const client = {
+        dmReach: async (id: string) => {
+          asked.push(id)
+          return 'direct' as const
+        }
+      }
+      await draw(client, { reading: true, beside: { room: true } })
+      expect(asked).deep.equals([])
+      expect(message()).equals(null)
+      expect(pillRoom()).not.equals(null)
+      const line = row()
+      await draw(client, { reading: false })
+      expect(asked).deep.equals([person.userId])
+      expect(row()).equals(line)
+      expect(message()).not.equals(null)
+      expect(heroSlugLines()).deep.equals(slugged)
+    })
+
+    it('has no pill, nor room for one, on the reader’s own page', async () => {
+      await draw({ dmReach: async () => null }, {}, person.userId)
+      expect(row()).equals(null)
+      expect(pillRoom()).equals(null)
+      expect(message()).equals(null)
+      expect(heroSlugLines()).deep.equals(slugged)
+    })
+
+    it('says a refused start above the row, which keeps its children', async () => {
+      await draw({
+        dmReach: async () => 'direct',
+        createDm: async () => {
+          throw new Error('offline')
+        }
+      })
+      const children = [...row()!.children]
+      await settle(() => {
+        message()!.click()
+      })
+      expect(alert()!.textContent).equals(
+        'The conversation could not be started.'
+      )
+      expect(
+        alert()!.compareDocumentPosition(row()!) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.equals(0)
+      expect([...row()!.children]).deep.equals(children)
+      expect(message()).not.equals(null)
+      expect(heroSlugLines()).deep.equals(slugged)
+    })
+  })
+
   describe('for somebody with no age on file', function () {
     const draw = async (
       client: TeamStationClient,
@@ -705,7 +835,13 @@ describe('the person Message hero action', function () {
       })
       expect(made).deep.equals([])
       expect(message()).equals(null)
-      expect(words()).includes('You can’t message this person.')
+      expect(alert()!.textContent).equals('You can’t message this person.')
+      // Said above the row, which keeps the pill's room.
+      expect(
+        alert()!.compareDocumentPosition(row()!) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.equals(0)
+      expect(pillRoom()).not.equals(null)
     })
   })
 
