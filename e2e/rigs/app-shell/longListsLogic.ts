@@ -139,28 +139,7 @@ export function replaced(before: string[], now: string[]): boolean {
 }
 
 /** How far down a phone's screen the glass header reaches, at most, in points. */
-const HEADER_BOTTOM = 112
-
-/**
- * Where a page's title `text` stands on the screen: on the page, below the
- * header, or in the header. A header's copy is in the tree however faint it
- * is, so beside a title on the page it says nothing; the recording does.
- */
-export function titlePlace(
-  nodes: ViewNode[],
-  text: string
-): 'page' | 'header' | 'none' {
-  const screen = screenOf(nodes)
-  const middles = nodes
-    .filter(node => node.text === text && node.bounds != null)
-    .map(
-      ({ bounds }) =>
-        (bounds!.y + bounds!.height / 2 - screen.y) / scaleOf(nodes)
-    )
-    .filter(y => y > 0 && y < screen.height / scaleOf(nodes))
-  if (middles.some(y => y > HEADER_BOTTOM)) return 'page'
-  return middles.length > 0 ? 'header' : 'none'
-}
+export const HEADER_BOTTOM = 112
 
 /**
  * The place of a game in the world's seed, from any id that holds the
