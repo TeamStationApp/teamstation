@@ -58,6 +58,8 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
   const [focusHandoff, setFocusHandoff] = useState(false)
   const closingNow = useRef(false)
   const afterClose = useRef<(() => void) | undefined>(undefined)
+  // The spotlight's preview as last drawn before it began to leave.
+  const shownSelected = useRef<React.ReactElement | undefined>(undefined)
   const permissionKey = `${props.message.id}:${props.message.status}:${props.actions.join('|')}`
   const initialPermissions = useRef(permissionKey)
   const currentPermissions = useRef(permissionKey)
@@ -68,15 +70,20 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       live.current = false
     }
   }, [])
+  // Once the menu is leaving, its own exit ends it (`finish`): an action that
+  // changes the message, such as an own Delete marked at once, never cuts
+  // the exit short. An action deferred to the exit's end runs only under the
+  // permissions it was chosen with.
   useEffect(() => {
-    if (permissionKey !== initialPermissions.current) latest.current.onClose()
+    if (permissionKey !== initialPermissions.current && !closingNow.current)
+      latest.current.onClose()
   }, [permissionKey])
   const finish = (): void => {
     if (!live.current) return
     const after = afterClose.current
     afterClose.current = undefined
     latest.current.onClose()
-    after?.()
+    if (currentPermissions.current === initialPermissions.current) after?.()
   }
   const dismiss = (after?: () => void): void => {
     if (!live.current || closingNow.current) return
@@ -295,6 +302,22 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
         )}
       </ChatAnchoredMenu>
     )
+  const selected = (
+    <>
+      {props.selected ?? (
+        <View style={styles.selected}>
+          <Text style={styles.detail}>{name}</Text>
+          <Text style={styles.detail} numberOfLines={5}>
+            {props.message.body}
+          </Text>
+        </View>
+      )}
+    </>
+  )
+  // Leaving, the preview stays the message as it was opened: an own Delete
+  // marks it removed in the render that starts the exit.
+  if (!closing || shownSelected.current == null)
+    shownSelected.current = selected
   // On the spotlight the actions fade out where they stand and the
   // confirmation fades in in their place, while the panel eases to its new
   // height; each keeps the gap of the column that measures it. Leaving with
@@ -338,18 +361,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       }}
       onClosed={finish}
       reactions={!confirming && has('react') ? reactions : undefined}
-      selected={
-        <>
-          {props.selected ?? (
-            <View style={styles.selected}>
-              <Text style={styles.detail}>{name}</Text>
-              <Text style={styles.detail} numberOfLines={5}>
-                {props.message.body}
-              </Text>
-            </View>
-          )}
-        </>
-      }
+      selected={shownSelected.current}
     >
       {children}
     </MessageActionOverlay>

@@ -2769,6 +2769,97 @@ describe('chat message presentation', function () {
       ).equals(null)
     })
 
+    for (const [label, change] of [
+      ['Report', 'permission'],
+      ['Block', 'status'],
+      ['More emoji', 'status']
+    ] as const)
+      it(`drops a deferred ${label} when the message's ${change} changes during the exit, and closes once`, async function () {
+        const safety: string[] = []
+        let moreEmoji = 0
+        let closed = 0
+        function Scene({
+          changed = false
+        }: {
+          changed?: boolean
+        }): React.ReactElement {
+          const [open, setOpen] = useState(true)
+          return (
+            <ChatOverlayHost>
+              {open && (
+                <MessageMenu
+                  {...menu({
+                    message: message({
+                      senderName: 'Trea Turner',
+                      status: changed && change === 'status' ? 'removed' : 'ok'
+                    }),
+                    actions:
+                      changed && change === 'permission'
+                        ? ['react', 'copy']
+                        : ['react', 'copy', 'report', 'block'],
+                    onMoreEmoji: () => {
+                      moreEmoji += 1
+                    },
+                    onSafetyAction: action => {
+                      safety.push(action)
+                    },
+                    onClose: () => {
+                      closed += 1
+                      setOpen(false)
+                    }
+                  })}
+                />
+              )}
+            </ChatOverlayHost>
+          )
+        }
+        // On the test's own frame clock, so "during the exit" holds however
+        // slow the runner is: the exit moves only when the test steps it.
+        const clock = frameClock()
+        stops.push(clock.stop)
+        const opened = clock.now()
+        await render(<Scene />)
+        await clock.sample(() => undefined, 320, opened)
+        const closing = clock.now()
+        await press(label)
+        // Three frames into the 160 ms exit.
+        await clock.sample(() => undefined, 48, closing)
+        expect(closed, 'the exit is still playing').equals(0)
+        await render(<Scene changed />)
+        expect(closed, 'the exit is not cut short').equals(0)
+        await clock.sample(() => undefined, 280, closing)
+        await act(async () => {
+          await Promise.resolve()
+        })
+        expect(safety).deep.equals([])
+        expect(moreEmoji).equals(0)
+        expect(closed).equals(1)
+        expect(
+          host!.querySelector('[data-testid="chat-message-spotlight"]')
+        ).equals(null)
+      })
+
+    it('still runs a deferred Report when the message is unchanged at the exit', async function () {
+      const safety: string[] = []
+      await render(
+        <ChatOverlayHost>
+          <MessageMenu
+            {...menu({
+              actions: ['react', 'copy', 'report'],
+              onSafetyAction: action => {
+                safety.push(action)
+              }
+            })}
+          />
+        </ChatOverlayHost>
+      )
+      await finish()
+      await press('Report')
+      expect(safety).deep.equals([])
+      await finish()
+      expect(safety).deep.equals(['report'])
+    })
+
     for (const platform of ['ios', 'android'] as const) {
       for (const change of [
         'permission',

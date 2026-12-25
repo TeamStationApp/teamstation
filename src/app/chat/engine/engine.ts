@@ -325,6 +325,8 @@ export class ChatEngine {
   private previewActive = 0
   private readonly pendingAlerts = new Map<string, Set<number>>()
   private readonly alertedSeq = new Map<string, number>()
+  /** Conversation id → the viewer's own posts whose delete is on its way. */
+  private readonly removing = new Map<string, Set<string>>()
   private unlisten: (() => void) | undefined
   private stopped = false
   private existingOnly = false
@@ -982,7 +984,8 @@ export class ChatEngine {
           opened: state.opened,
           me: this.options.userId,
           names,
-          reads: state.reads
+          reads: state.reads,
+          removing: this.removing.get(conversationId)
         })
     let earlierLost = [...state.opened.values()].some(
       opened => opened.status === 'lost'
@@ -1278,12 +1281,28 @@ export class ChatEngine {
         'Only your own messages can be deleted'
       )
     }
-    await this.post(
-      conversationId,
-      'delete',
-      { type: 'delete', targetId },
-      { targetIds: [targetId, ...target.editIds] }
-    )
+    // Shown removed at once; the synced delete keeps it so, and a failed one
+    // brings it back when the mark clears.
+    let removing = this.removing.get(conversationId)
+    if (removing == null) {
+      removing = new Set()
+      this.removing.set(conversationId, removing)
+    }
+    removing.add(targetId)
+    this.memory.emit({ type: 'conversation', conversationId })
+    try {
+      await this.post(
+        conversationId,
+        'delete',
+        { type: 'delete', targetId },
+        { targetIds: [targetId, ...target.editIds] }
+      )
+    } finally {
+      removing.delete(targetId)
+      if (removing.size === 0 && this.removing.get(conversationId) === removing)
+        this.removing.delete(conversationId)
+      this.memory.emit({ type: 'conversation', conversationId })
+    }
   }
 
   /** A moderator's Delete for everyone, of anyone's post and its edits. */
