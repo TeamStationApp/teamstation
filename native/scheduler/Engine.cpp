@@ -455,11 +455,15 @@ void writeGroupUnmet(Writer& out, const RunContext& context, bool provenOptimal,
     const int index = static_cast<int>(g);
     auto hosting = hostingOf(context, placement, index);
     const std::vector<GroupTeam> teams = groupTeams(context, index);
+    // The crossovers each team has room for, fixed ones included.
+    std::vector<int> room = crossoverNeeds(context, index);
+    auto fixed = fixedHosting(context, index);
     int missing = 0;
     std::unordered_map<int, int> sizes;
-    for (const GroupTeam& each : teams) {
-      missing += std::max(0, group.interleague - hosting[each.team].games());
-      sizes[each.division]++;
+    for (size_t t = 0; t < teams.size(); ++t) {
+      room[t] += fixed[teams[t].team].games();
+      missing += std::max(0, room[t] - hosting[teams[t].team].games());
+      sizes[teams[t].division]++;
     }
     auto line = [&](const GroupTeam& each, const char* kind) {
       out.beginObject();
@@ -468,11 +472,12 @@ void writeGroupUnmet(Writer& out, const RunContext& context, bool provenOptimal,
       out.key("divisionId").string(input.divisions[each.division].id);
       out.key("teamId").string(input.teams.name(each.team));
     };
-    auto because = [&](const char* rule) {
-      out.key("rule").string(provenOptimal ? rule : ruleName(Rule::TimeLimit));
+    auto because = [&](const char* rule, bool proven) {
+      out.key("rule").string(proven ? rule : ruleName(Rule::TimeLimit));
       out.endObject();
     };
-    for (const GroupTeam& each : teams) {
+    for (size_t t = 0; t < teams.size(); ++t) {
+      const GroupTeam& each = teams[t];
       const Hosting& held = hosting[each.team];
       if (held.games() < group.interleague) {
         line(each, "interleague");
@@ -480,14 +485,18 @@ void writeGroupUnmet(Writer& out, const RunContext& context, bool provenOptimal,
         out.key("placed").integer(held.games());
         // More of its division's teams than all the others' to play them.
         const int own = sizes[each.division];
-        because(crossoverRule(context, index, each.team, missing == 1,
-                              own > static_cast<int>(teams.size()) - own));
+        if (held.games() >= room[t])
+          because("totalReached", true);
+        else
+          because(crossoverRule(context, index, each.team, missing == 1,
+                                own > static_cast<int>(teams.size()) - own),
+                  provenOptimal);
       }
       if (held.uneven() > 0) {
         line(each, "homeAway");
         out.key("home").integer(held.home);
         out.key("away").integer(held.away);
-        because("hosting");
+        because("hosting", provenOptimal);
       }
     }
   }
@@ -543,19 +552,13 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
     const int asked = requested.regular;
     const int reached = target.regular;
     if (asked == 0) continue;
+    const auto fixed = fixedCounts(*division.division, context);
     std::unordered_map<int, int> totals;
-    for (const int team : teams) totals[team] = 0;
+    for (const int team : teams) totals[team] = fixed.at(team).regular;
     auto count = [&](int team) {
       const auto found = totals.find(team);
       if (found != totals.end()) found->second++;
     };
-    for (const FixedPoint& fixed : division.fixed) {
-      const FixedGame& game = input.fixed[fixed.game];
-      // A fixed exhibition game counts toward no total.
-      if (game.exhibition) continue;
-      count(game.home);
-      count(game.away);
-    }
     std::vector<Matchup> unplaced;
     for (size_t i = 0; i < placement.matchups.size(); ++i) {
       const Matchup& matchup = placement.matchups[i];

@@ -72,6 +72,12 @@ std::unordered_map<int, TeamCounts> fixedCounts(const Division& division,
       if (found != counts.end()) found->second.regular++;
     }
   }
+  if (division.group >= 0)
+    for (const auto& [team, held] : fixedHosting(context, division.group)) {
+      const auto found = counts.find(team);
+      if (found != counts.end())
+        found->second.regular += std::max(0, held.games() - division.interleague);
+    }
   return counts;
 }
 
@@ -303,6 +309,25 @@ std::unordered_map<int, Hosting> fixedHosting(const RunContext& context, int gro
     const FixedGame& game = context.input->fixed[fixed.game];
     out[game.home].home++;
     out[game.away].away++;
+  }
+  return out;
+}
+
+std::vector<int> crossoverNeeds(const RunContext& context, int group) {
+  std::vector<std::unordered_map<int, TeamCounts>> counts;
+  for (const DivisionContext& division : context.divisions)
+    counts.push_back(division.division->group == group
+                         ? fixedCounts(*division.division, context)
+                         : std::unordered_map<int, TeamCounts>{});
+  const auto fixed = fixedHosting(context, group);
+  std::vector<int> out;
+  for (const GroupTeam& each : groupTeams(context, group)) {
+    const Division& division = *context.divisions[each.division].division;
+    const auto found = fixed.find(each.team);
+    const int held = found == fixed.end() ? 0 : found->second.games();
+    const int own = counts[each.division].at(each.team).regular;
+    out.push_back(std::max(
+        0, std::min(division.interleague, division.settings.regularGames - own) - held));
   }
   return out;
 }

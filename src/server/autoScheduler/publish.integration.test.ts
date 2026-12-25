@@ -2583,7 +2583,8 @@ describe('publishing a run of several leagues', function () {
   const runOf = (
     ids: Record<string, string>,
     leagues: League[],
-    grouped = true
+    grouped = true,
+    interleagueGames = 2
   ): PreviewRun => ({
     leagues: leagues.map(league => ({
       leagueId: ids[`${league}League`],
@@ -2600,7 +2601,7 @@ describe('publishing a run of several leagues', function () {
             name: 'Majors',
             tint: TEAM_TINTS[0],
             divisionIds: leagues.map(league => ids[`${league}CurrentMajors`]),
-            interleagueGames: 2,
+            interleagueGames,
             exhibition: false
           }
         ]
@@ -2608,11 +2609,11 @@ describe('publishing a run of several leagues', function () {
     countInBoth: true
   })
   /** Builds from one league's Auto-Scheduler, and leaves it to publish. */
-  const build = async (
+  const buildPreview = async (
     { db, actor, clock, ids }: World,
     league: League,
     body: Partial<Parameters<typeof preparePreview>[3]>
-  ): Promise<string> => {
+  ): Promise<SchedulePreview> => {
     const prepared = await preparePreview(
       db,
       actor,
@@ -2621,9 +2622,11 @@ describe('publishing a run of several leagues', function () {
       clock
     )
     const result = engineResult(await buildSchedule({ input: prepared.input }))
-    await completePreview(db, actor, prepared.id, result, clock)
-    return prepared.id
+    return await completePreview(db, actor, prepared.id, result, clock)
   }
+  const build = async (
+    ...args: Parameters<typeof buildPreview>
+  ): Promise<string> => (await buildPreview(...args)).id
   const crossoversOf = async (db: Kysely<Database>): Promise<string[]> =>
     (
       await db
@@ -2759,6 +2762,38 @@ describe('publishing a run of several leagues', function () {
     expect(second).length(10)
     expect(second.filter(id => first.includes(id))).deep.equals([])
     await allPlayFour(w, ['westside', 'eastside'])
+  })
+
+  it('works around published games at another # Interleague with no team over its # Total', async () => {
+    const w = await world('interleague', { leagues: ['Westside', 'Eastside'] })
+    const { ids, db } = w
+    await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+    const first = await crossoversOf(db)
+    expect(first).length(10)
+    const around = async (interleague: number): Promise<SchedulePreview> =>
+      await buildPreview(w, 'westside', {
+        existing: 'workAround',
+        run: runOf(ids, ['westside', 'eastside'], true, interleague)
+      })
+    // Fewer: the two crossovers a team has leave room for two of its own.
+    const full = await around(1)
+    expect(full.options[0]).deep.include({ games: [], unmet: [] })
+    // A rained out game's teams get one again, and no other team does.
+    await rainOut(db, ids.westsideCurrentMajors)
+    const again = await around(1)
+    expect(again.options[0].games).length(1)
+    await publishPreview(db, w.actor, again.id, 0, w.clock)
+    await allPlayFour(w, ['westside', 'eastside'])
+    // More: no total has room for a third.
+    const [more] = (await around(3)).options
+    expect(more.games).deep.equals([])
+    expect(more.unmet.map(({ cause }) => cause)).deep.equals(
+      Array.from(
+        { length: 10 },
+        () => 'the games already scheduled leave no room for more in its total'
+      )
+    )
+    expect(await crossoversOf(db)).deep.equals(first)
   })
 
   it('asks about, and refuses a build made before, games with another league filed in its divisions', async () => {

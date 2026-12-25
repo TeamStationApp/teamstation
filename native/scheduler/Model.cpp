@@ -1014,11 +1014,12 @@ std::vector<GroupSpec> groupSpecs(const RunContext& context) {
     spec.group = static_cast<int>(g);
     spec.asked = group.interleague;
     const auto fixed = fixedHosting(context, spec.group);
+    const std::vector<int> needs = crossoverNeeds(context, spec.group);
     for (const GroupTeam& each : groupTeams(context, spec.group)) {
       const auto found = fixed.find(each.team);
       const Hosting held = found == fixed.end() ? Hosting{} : found->second;
-      spec.active.push_back({each.team, each.division, std::max(0, spec.asked - held.games()),
-                             held.home - held.away});
+      spec.active.push_back(
+          {each.team, each.division, needs[spec.active.size()], held.home - held.away});
     }
     int total = 0;
     std::unordered_map<int, int> sizes;

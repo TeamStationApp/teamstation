@@ -1795,7 +1795,8 @@ describe('the C++ engine: several leagues and division groups', function () {
         'tooFewOpponents',
         'oddTotal',
         'crossoverTime',
-        'timeLimit'
+        'timeLimit',
+        'totalReached'
       ].map(rule => ({
         ...line,
         kind: 'interleague',
@@ -1824,12 +1825,15 @@ describe('the C++ engine: several leagues and division groups', function () {
       cause: 'its open dates and the other divisions’ field times never overlap'
     })
     expect(lines[4].cause).equals(TIME_LIMIT_CAUSE)
-    expect(lines[5]).include({
+    expect(lines[5].cause).equals(
+      'the games already scheduled leave no room for more in its total'
+    )
+    expect(lines[6]).include({
       message:
         'Majors: Westside Majors 1 has 3 home and 0 away interleague games',
       cause: 'the open field times allow no even split of home and away games'
     })
-    expect(new Set(lines.map(each => each.cause)).size).equals(6)
+    expect(new Set(lines.map(each => each.cause)).size).equals(7)
     expect(result.causes[0][2]).deep.equals({
       ...line,
       kind: 'interleague',
