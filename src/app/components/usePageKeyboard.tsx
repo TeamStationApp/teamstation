@@ -338,23 +338,21 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   const viewport = useSharedValue(0)
   const turn = useSharedValue(0)
   const offset = useScrollOffset(animated)
-  const flip = useSharedValue(false)
+  const nudge = useSharedValue(0)
   /** Where a move is taking the page; undefined once it is there. */
   const going = useSharedValue<number | undefined>(undefined)
   // Android puts off a scrolled view's redraw to its next animation frame, and
   // a pinned head's transform is drawn in this one: the head would show a frame
   // ahead of the page. A property of the page changed with the head has both
   // drawn together. The border has no width, so nothing of it shows. A move
-  // changes it itself (`ride`): twice in one frame would be no change.
+  // changes it itself (`ride`).
   useAnimatedReaction(
     () => offset.value,
     (now, before) => {
       if (lead == null || height.value === 0 || now === before) return
       if (going.value != null) return
-      flip.value = !flip.value
-      setNativeProps(animated, {
-        borderTopColor: flip.value ? UNSEEN : UNSEEN_TOO
-      })
+      nudge.value += 1
+      setNativeProps(animated, { borderTopColor: unseen(nudge.value) })
     },
     [lead]
   )
@@ -375,7 +373,7 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
     pageKeys({
       page,
       animated,
-      flip,
+      nudge,
       going,
       opacity,
       height,
@@ -398,7 +396,7 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   // colour for a border it does not have.
   const style = useAnimatedStyle(() => ({
     height: height.value,
-    borderTopColor: flip.value ? UNSEEN : UNSEEN_TOO
+    borderTopColor: unseen(nudge.value)
   }))
   return (
     <Animated.View
@@ -428,9 +426,11 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
 })
 
 const ROOM = { alignSelf: 'stretch' } as const
-/** Two colours that differ and show nothing. */
-const UNSEEN = 'rgba(0, 0, 0, 0)'
-const UNSEEN_TOO = 'rgba(1, 1, 1, 0)'
+/** A colour that shows nothing, and is not the last one. */
+const unseen = (nudge: number): string => {
+  'worklet'
+  return `rgba(${nudge % 256}, 0, 0, 0)`
+}
 const SAMPLE = {
   position: 'absolute',
   opacity: 0,
@@ -458,8 +458,8 @@ interface Now extends Omit<PageKeyboardOptions, 'contentSized'> {
 interface Parts {
   page: Page
   animated: AnimatedRef<Animated.ScrollView>
-  /** Which of two unseen colours the page's border has. */
-  flip: SharedValue<boolean>
+  /** Counts what is sent to the page: no two sendings are the same. */
+  nudge: SharedValue<number>
   /** Where a move is taking the page; undefined once it is there. */
   going: SharedValue<number | undefined>
   opacity: SharedValue<number>
@@ -516,7 +516,7 @@ function pageKeys(parts: Parts): {
   const {
     page,
     animated,
-    flip,
+    nudge,
     going,
     opacity,
     height,
@@ -863,29 +863,31 @@ function pageKeys(parts: Parts): {
         pulls++
         from = at
         places = [from]
+        start = undefined
+      }
+      if (start == null) {
         start = now
         // Android eases a page to its cursor, and would put it back at every
         // frame until it is done. Only a scroll command ends that.
         scrollTo(animated, 0, at, false)
       }
-      start ??= now
       const done = atOnce ? 1 : Math.min(1, (now - start) / OPEN.duration)
       const eased = done < 1 ? from + (to - from) * EASE_OUT(done) : to
       const pixel = Math.round(eased * density)
       const next = pixel / density
       if (!taken && next !== places[places.length - 1]) {
         places.push(next)
-        flip.value = !flip.value
+        nudge.value += 1
         setNativeProps(animated, {
           contentOffset: {
             // Android passes over a place it was last given, wherever the
             // page has gone since, so no two are the same; and it cuts a part
             // of a pixel off.
-            x: flip.value ? 0 : 0.01,
+            x: (nudge.value % 64) / 512,
             y: (pixel + 0.25) / density
           },
           // As the reaction to the page's scrolls: drawn in this frame.
-          borderTopColor: flip.value ? UNSEEN : UNSEEN_TOO
+          borderTopColor: unseen(nudge.value)
         })
         if (lead != null) lead.value = next
       }
@@ -1073,7 +1075,7 @@ function pageKeys(parts: Parts): {
     following = now
     scheduleOnUI(() => {
       'worklet'
-      flip.value = !flip.value
+      nudge.value += 1
       setNativeProps(animated, { scrollsChildToFocus: now })
     })
   }

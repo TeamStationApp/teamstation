@@ -1618,6 +1618,54 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(fades.at(-1)).equals(1)
     })
 
+    it('takes the page to the place it was last given, wherever it has gone since', async () => {
+      reduced = true
+      await mount({ low: { y: 900, h: 48 } })
+      // By a finger, and by none: what else the page is told between differs.
+      for (const touched of [false, true, false, true]) {
+        await focus('low')
+        await show(500, 600)
+        expect(foot('low')).equals(500 - GAP)
+        await hide(600)
+        if (touched)
+          await act(async () => {
+            ;(columnProp('onTouchStart') as () => void)()
+          })
+        await act(async () => {
+          scrollTo(200)
+        })
+        await run(20)
+      }
+      expect(asked).deep.equals([496, 496, 496, 496])
+    })
+
+    it('ends Android’s own easing of the page to a cursor before its one move', async () => {
+      reduced = true
+      await mount({ low: { y: 1200, h: 48 } })
+      await focus('low')
+      // All but done: each frame puts the page back where it stands.
+      const page = scroller()
+      const command = page.scrollTo.bind(page)
+      let easing = true
+      page.scrollTo = ((...to: Parameters<typeof command>) => {
+        easing = false
+        command(...to)
+      }) as typeof page.scrollTo
+      const ease = (): void => {
+        if (!easing) return
+        scrollTo(20)
+        requestAnimationFrame(ease)
+      }
+      ease()
+      await run(20)
+      await show(500, 700)
+      const held = easing
+      easing = false
+      expect(held).equals(false)
+      expect(foot('low')).equals(500 - GAP)
+      expect(fades.at(-1)).equals(1)
+    })
+
     it('makes a second move while the page is still out', async () => {
       reduced = true
       content = 1000
