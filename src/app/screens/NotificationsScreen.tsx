@@ -997,7 +997,7 @@ function NotificationDetail({
     }
   }
   /** Leaves the team, season or league somebody was added to. */
-  const leave = async (): Promise<void> => {
+  const leave = useStableCallback(async (): Promise<void> => {
     const group = item?.leave
     if (busy || group == null) return
     setBusy(true)
@@ -1016,135 +1016,194 @@ function NotificationDetail({
     } finally {
       if (mounted.current) setBusy(false)
     }
-  }
+  })
+  // A button on its way out may still have the keyboard's focus: each press
+  // asks what the notice allows now, not what it allowed when it was drawn.
+  const answer = useStableCallback(
+    (action: 'accept' | 'decline' | 'withdraw' | 'resend'): void => {
+      const allowed =
+        action === 'withdraw'
+          ? item?.canWithdraw
+          : action === 'resend'
+            ? item?.canResend
+            : item?.canAct
+      if (allowed === true) decide(action).catch(() => undefined)
+    }
+  )
+  const retry = useStableCallback((): void => {
+    if (error !== '') load().catch(() => undefined)
+  })
+  const word =
+    item == null
+      ? ''
+      : item.type === CHAT_DEVICE_APPROVAL
+        ? statusLine(item, 'pending')
+        : item.type === 'grant'
+          ? 'Added'
+          : item.status[0].toUpperCase() + item.status.slice(1)
+  const status = (
+    <StateCrossFade id={word}>
+      <Text style={styles.status}>{word}</Text>
+    </StateCrossFade>
+  )
   return (
     <Screen>
       <Card style={styles.card}>
-        {item == null ? (
-          <Text style={styles.hint}>Loading invitation…</Text>
-        ) : item.type === CHAT_DEVICE_APPROVAL ? (
-          <>
-            <Text style={styles.hint}>{inviteDate(item.sentAt)}</Text>
-            <Text style={styles.title}>{item.title}</Text>
-            <Text style={styles.hint}>{item.description}</Text>
-            <Text style={styles.status}>{statusLine(item, 'pending')}</Text>
-            {item.canAct && !readUnavailable && (
-              <DeviceApprovalActions
-                id={item.requestId}
-                onDecided={() => {
-                  load().catch(() => undefined)
-                  onChanged()
-                }}
-              />
+        <Expanding testID="notice" open resize>
+          <StateCrossFade sequential id={item == null ? 'loading' : 'notice'}>
+            {item == null ? (
+              <Text style={styles.hint}>Loading invitation…</Text>
+            ) : item.type === CHAT_DEVICE_APPROVAL ? (
+              <View style={styles.card}>
+                <Text style={styles.hint}>{inviteDate(item.sentAt)}</Text>
+                <Text style={styles.title}>{item.title}</Text>
+                <Text style={styles.hint}>{item.description}</Text>
+                {status}
+                <NoticePart
+                  testID="notice-approval"
+                  resize
+                  open={item.canAct && !readUnavailable}
+                >
+                  <DeviceApprovalActions
+                    id={item.requestId}
+                    onDecided={() => {
+                      load().catch(() => undefined)
+                      onChanged()
+                    }}
+                  />
+                </NoticePart>
+              </View>
+            ) : isReminder(item) ? (
+              <View style={styles.card}>
+                <Text style={styles.hint}>{inviteDate(item.sentAt)}</Text>
+                <Text style={styles.title}>{item.title}</Text>
+                <Text style={styles.hint}>{item.description}</Text>
+                <Text style={styles.status}>Reminder</Text>
+                {item.gameId != null && (
+                  <Button
+                    label="Upload"
+                    onPress={() => {
+                      if (item.gameId != null) onUpload?.(item.gameId)
+                    }}
+                  />
+                )}
+              </View>
+            ) : (
+              <View style={styles.card}>
+                <Text style={styles.hint}>{inviteDate(item.sentAt)}</Text>
+                <Text style={styles.title}>{item.title}</Text>
+                <Text style={styles.hint}>{item.description}</Text>
+                <NoticePart testID="notice-saved" open={readUnavailable}>
+                  <Text style={styles.hint}>
+                    Showing the saved invitation. Refresh before responding.
+                  </Text>
+                </NoticePart>
+                {status}
+                <NoticePart testID="notice-leave" open={item.leave != null}>
+                  <Button
+                    label={`Leave ${item.leave?.name ?? ''}`}
+                    kind="secondary"
+                    busy={busy}
+                    onPress={() => {
+                      leave().catch(() => undefined)
+                    }}
+                  />
+                </NoticePart>
+                <NoticePart testID="notice-left" open={left != null}>
+                  <Text style={styles.hint}>You left {left}.</Text>
+                </NoticePart>
+                <NoticePart
+                  testID="notice-until"
+                  open={item.status === 'pending'}
+                >
+                  <Text style={styles.hint}>
+                    Valid until {inviteDate(item.expiresAt)}. Opening this
+                    invitation does not approve it.
+                  </Text>
+                </NoticePart>
+                <NoticePart testID="notice-answers" open={item.canAct}>
+                  <Button
+                    label="Accept invitation"
+                    busy={busy}
+                    disabled={readUnavailable}
+                    onPress={() => {
+                      answer('accept')
+                    }}
+                  />
+                  <Button
+                    label="Decline invitation"
+                    kind="secondary"
+                    disabled={busy || readUnavailable}
+                    onPress={() => {
+                      answer('decline')
+                    }}
+                  />
+                </NoticePart>
+                <NoticePart testID="notice-withdraw" open={item.canWithdraw}>
+                  <Button
+                    label="Withdraw invitation"
+                    kind="secondary"
+                    disabled={busy || readUnavailable}
+                    onPress={() => {
+                      answer('withdraw')
+                    }}
+                  />
+                </NoticePart>
+                <NoticePart testID="notice-resend" open={item.canResend}>
+                  <Button
+                    label="Submit again"
+                    kind="secondary"
+                    disabled={busy || readUnavailable}
+                    onPress={() => {
+                      answer('resend')
+                    }}
+                  />
+                </NoticePart>
+              </View>
             )}
-          </>
-        ) : isReminder(item) ? (
-          <>
-            <Text style={styles.hint}>{inviteDate(item.sentAt)}</Text>
-            <Text style={styles.title}>{item.title}</Text>
-            <Text style={styles.hint}>{item.description}</Text>
-            <Text style={styles.status}>Reminder</Text>
-            {item.gameId != null && (
-              <Button
-                label="Upload"
-                onPress={() => {
-                  if (item.gameId != null) onUpload?.(item.gameId)
-                }}
-              />
-            )}
-          </>
-        ) : (
-          <>
-            <Text style={styles.hint}>{inviteDate(item.sentAt)}</Text>
-            <Text style={styles.title}>{item.title}</Text>
-            <Text style={styles.hint}>{item.description}</Text>
-            {readUnavailable && (
-              <Text style={styles.hint}>
-                Showing the saved invitation. Refresh before responding.
-              </Text>
-            )}
-            <Text style={styles.status}>
-              {item.type === 'grant'
-                ? 'Added'
-                : item.status[0].toUpperCase() + item.status.slice(1)}
-            </Text>
-            {item.leave != null && (
-              <Button
-                label={`Leave ${item.leave.name}`}
-                kind="secondary"
-                busy={busy}
-                onPress={() => {
-                  leave().catch(() => undefined)
-                }}
-              />
-            )}
-            {left != null && <Text style={styles.hint}>You left {left}.</Text>}
-            {item.status === 'pending' && (
-              <Text style={styles.hint}>
-                Valid until {inviteDate(item.expiresAt)}. Opening this
-                invitation does not approve it.
-              </Text>
-            )}
-            {item.canAct && (
-              <>
-                <Button
-                  label="Accept invitation"
-                  busy={busy}
-                  disabled={readUnavailable}
-                  onPress={() => {
-                    decide('accept').catch(() => undefined)
-                  }}
-                />
-                <Button
-                  label="Decline invitation"
-                  kind="secondary"
-                  disabled={busy || readUnavailable}
-                  onPress={() => {
-                    decide('decline').catch(() => undefined)
-                  }}
-                />
-              </>
-            )}
-            {item.canWithdraw && (
-              <Button
-                label="Withdraw invitation"
-                kind="secondary"
-                disabled={busy || readUnavailable}
-                onPress={() => {
-                  decide('withdraw').catch(() => undefined)
-                }}
-              />
-            )}
-            {item.canResend && (
-              <Button
-                label="Submit again"
-                kind="secondary"
-                disabled={busy || readUnavailable}
-                onPress={() => {
-                  decide('resend').catch(() => undefined)
-                }}
-              />
-            )}
-          </>
-        )}
-        {error !== '' && (
-          <>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-            <Button
-              label="Retry invitation"
-              kind="secondary"
-              onPress={() => {
-                load().catch(() => undefined)
-              }}
-            />
-          </>
-        )}
+          </StateCrossFade>
+        </Expanding>
+        <NoticePart testID="notice-error" open={error !== ''}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+          <Button label="Retry invitation" kind="secondary" onPress={retry} />
+        </NoticePart>
       </Card>
     </Screen>
   )
 }
+
+/**
+ * A part of a single notice that comes and goes: it grows open and collapses
+ * with the card's gap above it, shows what it last showed as it leaves, and
+ * takes no press from then on.
+ */
+function NoticePart(props: {
+  testID: string
+  open: boolean
+  /** Whether a change of its own height eases too. */
+  resize?: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const { testID, open, resize, children } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  return (
+    <Expanding
+      testID={testID}
+      open={open}
+      resize={resize}
+      gap={theme.rem(CARD_GAP_REM)}
+      style={{ pointerEvents: open ? 'auto' : 'none' }}
+    >
+      <View style={styles.card}>{children}</View>
+    </Expanding>
+  )
+}
+
+/** The space between the lines and buttons of a card. */
+const CARD_GAP_REM = 0.75
 
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(1) },
@@ -1165,19 +1224,24 @@ const getStyles = cacheStyles((theme: Theme) => ({
   hint: {
     fontSize: theme.rem(0.875),
     lineHeight: theme.rem(1.35),
-    color: theme.secondaryTextColor
+    color: theme.secondaryTextColor,
+    fontFamily: theme.regularTextFont
   },
   status: {
     fontSize: theme.rem(0.875),
     color: theme.primaryTextColor,
     fontFamily: theme.semiBoldTextFont
   },
-  error: { fontSize: theme.rem(0.875), color: theme.dangerColor },
+  error: {
+    fontSize: theme.rem(0.875),
+    color: theme.dangerColor,
+    fontFamily: theme.regularTextFont
+  },
   tabs: {
     flexDirection: 'row' as const,
     flexWrap: 'wrap' as const,
     gap: theme.rem(0.5)
   },
-  card: { gap: theme.rem(0.75) },
-  cardBody: { gap: theme.rem(0.75) }
+  card: { gap: theme.rem(CARD_GAP_REM) },
+  cardBody: { gap: theme.rem(CARD_GAP_REM) }
 }))
