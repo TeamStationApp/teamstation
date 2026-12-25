@@ -26,7 +26,7 @@ async function intoFilterList(
   pick: (nodes: Node[]) => Node | undefined
 ): Promise<void> {
   let swipes = 0
-  for (let reads = 0; reads < 20 && swipes < 6; reads++) {
+  for (let reads = 0; reads < 20; reads++) {
     const nodes = await phone.nodes()
     const row = pick(nodes)?.bounds
     const show = nodes.find(n => n.text === 'Show these')?.bounds
@@ -36,6 +36,8 @@ async function intoFilterList(
     }
     if (row != null && row.height > 0 && row.y + row.height <= show.y - 4)
       return
+    // The read after the last swipe still counts.
+    if (swipes === 6) break
     const x = Math.round(phone.screen.width / 2)
     await phone.m.swipe({
       startX: x,
@@ -277,7 +279,11 @@ export default defineHarness({
       // and the screen then names the filter chosen after its game count
       // ("12 games · 2025").
       const byYear = (nodes: Node[]): Node | undefined => {
-        const heading = nodes.find(n => n.text === 'By year')?.bounds
+        // The sheet draws its headings in capitals, and the phone reports
+        // them as drawn ("BY YEAR").
+        const heading = nodes.find(
+          n => n.text?.toLowerCase() === 'by year'
+        )?.bounds
         return heading == null
           ? undefined
           : nodes.find(
