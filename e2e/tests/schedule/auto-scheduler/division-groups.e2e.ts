@@ -27,6 +27,7 @@ import {
   saveRun,
   schedulerPath,
   scrolledTo,
+  TALL,
   visit,
   WORLD,
   type World
@@ -315,10 +316,9 @@ async function tables(ctx: HarnessContext): Promise<void> {
   const total = `[data-testid="grid-cell-${west}-regularGames"]`
   const sessions: Session[] = []
   for (const reduced of [false, true]) {
-    const s = await session(ctx, 'admin', SIZE, reduced)
-    const { web } = s
     const group = majorsGroup(world, [...LEAGUES], 2)
-    const changes = async (): Promise<void> => {
+    const changes = async (s: Session): Promise<void> => {
+      const { web } = s
       await saveRun(s, world, ['eastside', 'northside'], [group])
       await api(
         web,
@@ -394,15 +394,21 @@ async function tables(ctx: HarnessContext): Promise<void> {
       ])
       if (!reduced && s.filming !== true) {
         await web.m.waitForAnimationToEnd()
-        await web.page.evaluate(() => {
-          const step = Array.from(document.querySelectorAll('*')).find(
-            node =>
-              node.children.length === 0 &&
-              String(node.textContent).startsWith('Step 5: ')
-          )
-          if (step !== undefined) step.scrollIntoView()
+        const top = await web.page.evaluate(
+          () =>
+            Array.from(document.querySelectorAll('*'))
+              .find(
+                node =>
+                  node.children.length === 0 &&
+                  String(node.textContent).startsWith('Step 5: ')
+              )!
+              .getBoundingClientRect().top
+        )
+        await web.page.screenshot({
+          path: ctx.artifact('group-tables.png'),
+          clip: { x: 0, y: top, ...SIZE },
+          captureBeyondViewport: false
         })
-        await web.m.takeScreenshot(ctx.artifact('group-tables.png'))
       }
       const days = labelCss('Minors Preferred days: Weekend')
       await motion(s, 'grid box ticked', async () => {
@@ -471,8 +477,15 @@ async function tables(ctx: HarnessContext): Promise<void> {
         }
       )
     }
-    if (!reduced) await filmed(s, 'group-tables.mp4', changes)
-    await changes()
+    if (!reduced) {
+      const film = await session(ctx, 'admin', SIZE)
+      await filmed(film, 'group-tables.mp4', async () => {
+        await changes(film)
+      })
+    }
+    const s = await session(ctx, 'admin', TALL, reduced)
+    const { web } = s
+    await changes(s)
     // The server refuses it too, whoever sends it.
     const refused = await apiCall(
       web,

@@ -37,6 +37,7 @@ import {
   schedulerPath,
   scrolledTo,
   setupPath,
+  TALL,
   visit,
   waitForBuild,
   WORLD,
@@ -695,9 +696,8 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
 
   // The steps as a league joins and leaves, and the warnings as they change.
   for (const reduced of [false, true]) {
-    const s = await session(ctx, 'admin', SIZE, reduced)
-    const { web } = s
-    const steps = async (): Promise<void> => {
+    const steps = async (s: Session): Promise<void> => {
+      const { web } = s
       await saveRun(
         s,
         world,
@@ -745,7 +745,8 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
         await labelled(web, `Northside ${world.nonce} divisions`, false)
       })
     }
-    const checks = async (): Promise<void> => {
+    const checks = async (s: Session): Promise<void> => {
+      const { web } = s
       await visit(s, schedulerPath(world))
       await waitForBuild(s)
       await pageHolds(web, 'No early warnings.')
@@ -753,7 +754,11 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
         label: string,
         change: () => Promise<void>
       ): Promise<void> => {
-        await motion(s, label, change, GRID_CELLS)
+        // With Reduce Motion on the card takes its new height at once.
+        await motion(s, label, change, [
+          ...GRID_CELLS,
+          ...(reduced ? ['early-warnings'] : [])
+        ])
       }
       await scrolledTo(s, totalCss(minors))
       await early('first warning', async () => {
@@ -774,11 +779,17 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       })
     }
     if (!reduced) {
-      await filmed(s, 'auto-scheduler-steps.mp4', steps)
-      await filmed(s, 'early-warnings.mp4', checks)
+      const film = await session(ctx, 'admin', SIZE)
+      await filmed(film, 'auto-scheduler-steps.mp4', async () => {
+        await steps(film)
+      })
+      await filmed(film, 'early-warnings.mp4', async () => {
+        await checks(film)
+      })
     }
-    await steps()
-    await checks()
+    const s = await session(ctx, 'admin', TALL, reduced)
+    await steps(s)
+    await checks(s)
     sessions.push(s)
   }
 
@@ -812,7 +823,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
   }
   expect(await bodyText(web)).includes('Step 9: Other constraints')
   // The whole page at once, in a window tall enough for it.
-  const tall = await session(ctx, 'admin', { width: 1280, height: 3400 })
+  const tall = await session(ctx, 'admin', TALL)
   await visit(tall, schedulerPath(world))
   await waitForBuild(tall)
   await tall.web.m.waitForAnimationToEnd()

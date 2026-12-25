@@ -224,8 +224,6 @@
   "e2e/tests/people/team-screen/pinned-head-device.e2e.ts:529",
   "e2e/tests/people/team-screen/pinned-head.e2e.ts:868",
   "e2e/tests/platform/playing-time/rules-inheritance.e2e.ts:475",
-  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:134",
-  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:384",
   "e2e/tests/schedule/auto-scheduler/cross-league-publish.e2e.ts:203",
   "e2e/tests/schedule/auto-scheduler/cross-league-publish.e2e.ts:214",
   "e2e/tests/schedule/auto-scheduler/cross-league-publish.e2e.ts:231",
@@ -242,10 +240,7 @@
   "e2e/tests/schedule/auto-scheduler/division-grid.e2e.ts:41",
   "e2e/tests/schedule/auto-scheduler/division-grid.e2e.ts:46",
   "e2e/tests/schedule/auto-scheduler/division-grid.e2e.ts:68",
-  "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:50",
-  "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:64",
   "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:332",
-  "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:488",
   "e2e/tests/schedule/auto-scheduler/league-build.e2e.ts:763",
   "e2e/tests/schedule/auto-scheduler/league-field-hours.e2e.ts:5",
   "e2e/tests/schedule/auto-scheduler/native-solver.e2e.ts:222",
@@ -4004,5 +3999,10 @@
   "src/app/screens/FieldRanksScreen.tsx:135",
   "src/app/screens/FieldRanksScreen.tsx:163",
   "src/app/screens/FieldRanksScreen.tsx:202",
-  "src/app/screens/FieldManagerScreen.test.tsx:192"
+  "src/app/screens/FieldManagerScreen.test.tsx:192",
+  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:135",
+  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:385",
+  "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:51",
+  "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:65",
+  "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:501"
 ]

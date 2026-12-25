@@ -110,6 +110,13 @@ export function majorsGroup(
   }
 }
 
+/**
+ * A window as tall as the scheduler with three leagues in its run: what a
+ * change moves at the page's foot, its warnings and its buttons, is judged
+ * only where it can be seen.
+ */
+export const TALL = { width: 1280, height: 3400 }
+
 /** A division grid's number cells and their numbers, which open and close at once. */
 export const GRID_CELLS: Array<string | RegExp> = [/^grid-cell-/, /^\d+$/]
 
