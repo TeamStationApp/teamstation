@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react'
 
 export interface UmpireLeaveGuard {
-  /** The schedule's leave check, held while it is on show. */
+  /** The screen's leave check, held while it is on show. */
   register: (check: () => Promise<boolean>) => () => void
   /** Asks the check, or says leaving is fine when none is held. */
   check: () => Promise<boolean>
@@ -15,8 +15,9 @@ export interface UmpireLeaveGuard {
 }
 
 /**
- * The umpire schedule's leave check, as the shell asks it before any move: an
- * open note is saved first, and a save that fails keeps the schedule.
+ * A screen's leave check, as the shell asks it before any move. The umpire
+ * schedule's saves an open note first, and a save that fails keeps the
+ * schedule. A practice game's asks before plays are lost.
  */
 export function useUmpireLeaveGuard(): UmpireLeaveGuard {
   const held = useRef<(() => Promise<boolean>) | undefined>(undefined)
