@@ -1,11 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { asRosterEntry } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EditRosterList } from './EditRosterList'
 import { gameFixture } from './isUnscoredGame.test'

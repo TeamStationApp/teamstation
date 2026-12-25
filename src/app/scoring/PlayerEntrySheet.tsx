@@ -4,6 +4,7 @@ import { Pressable, Text, type TextInput, View } from 'react-native'
 import type { RosterCandidate } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { Button } from '../components/Button'
+import { Expanding } from '../components/Expanding'
 import { PENDING_APPROVAL_MESSAGE } from '../sync/outbox'
 import { PlaceholderPlayersSheet } from './PlaceholderPlayersSheet'
 import {
@@ -13,7 +14,7 @@ import {
 } from './playerDraft'
 import { PlayerPositionField } from './PlayerPositionField'
 import { RosterSelector } from './RosterSelector'
-import { ScoringError, ScoringSheet } from './ScoringSheet'
+import { KeptWhileLeaving, ScoringError, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import { ScoringTextInput } from './ScoringTextInput'
 
@@ -42,7 +43,11 @@ const FIELD_TEST_IDS = {
   jersey: 'playerEntryJersey'
 } as const
 
+/** Between the form's fields, its error line and its buttons. */
+const GAP = 16
+
 export function PlayerEntrySheet({
+  visible = true,
   onClose,
   onCancel = onClose,
   onAddPlaceholders,
@@ -52,6 +57,8 @@ export function PlayerEntrySheet({
   ownBats = null,
   onAdd
 }: {
+  /** False while it slides out: an answer that comes then does nothing here. */
+  visible?: boolean
   onClose: () => void
   onCancel?: () => void
   onAddPlaceholders?: (count: number) => void | Promise<void>
@@ -111,15 +118,16 @@ export function PlayerEntrySheet({
     fontSize: 14
   }
   const focusFrame = useRef<number | undefined>(undefined)
-  const mounted = useRef(true)
+  const open = useRef(visible)
   useEffect(() => {
-    mounted.current = true
+    open.current = visible
     return () => {
-      mounted.current = false
+      open.current = false
       if (focusFrame.current != null) cancelAnimationFrame(focusFrame.current)
     }
-  }, [])
+  }, [visible])
   const focus = (): void => {
+    if (!open.current) return
     const field = fromJersey ? jersey : first
     field.current?.focus()
     // The web modal activates its focus trap after onShow; focus after that commit.
@@ -138,7 +146,7 @@ export function PlayerEntrySheet({
     let added = false
     try {
       await onAdd?.(draft)
-      if (!mounted.current) return
+      if (!open.current) return
       added = true
       if (another) {
         setDraft(emptyPlayerDraft())
@@ -147,6 +155,7 @@ export function PlayerEntrySheet({
         focus()
       } else onClose()
     } catch {
+      if (!open.current) return
       setProblem(
         editing
           ? 'Unable to save the player. Please try again.'
@@ -172,12 +181,13 @@ export function PlayerEntrySheet({
         jersey: draft.jersey.trim(),
         positions: draft.positions
       })
-      if (!mounted.current) return
+      if (!open.current) return
       if (outcome === 'added') {
         added = true
         onClose()
       } else setPending(true)
     } catch (error) {
+      if (!open.current) return
       setProblem(
         error instanceof HttpError
           ? error.message
@@ -240,11 +250,11 @@ export function PlayerEntrySheet({
     const { onAddToRoster, onAddAsPool } = entry
     return (
       <>
-        {pending && (
+        <Expanding open={pending} gap={GAP} inert>
           <Text accessibilityRole="alert" style={text}>
             {PENDING_APPROVAL_MESSAGE}
           </Text>
-        )}
+        </Expanding>
         {onAddToRoster != null && (
           <Button
             color={theme.scoringMenuActiveBackground}
@@ -273,16 +283,17 @@ export function PlayerEntrySheet({
             }}
           />
         )}
-        {pending &&
-          onAddPlaceholders != null &&
-          textAction('Create Placeholder', () => {
+        <Expanding open={pending && onAddPlaceholders != null} gap={GAP} inert>
+          {textAction('Create Placeholder', () => {
             setPlaceholders(true)
           })}
+        </Expanding>
       </>
     )
   }
   return (
     <ScoringSheet
+      visible={visible}
       title={
         existing != null
           ? 'Add to Roster'
@@ -294,8 +305,30 @@ export function PlayerEntrySheet({
       scrollReset={scrollReset}
       onClose={onCancel}
       onShow={editing || existing != null ? focus : undefined}
+      over={
+        <KeptWhileLeaving
+          of={
+            visible && placeholders && onAddPlaceholders != null
+              ? onAddPlaceholders
+              : undefined
+          }
+        >
+          {(addPlaceholders, choosing) => (
+            <PlaceholderPlayersSheet
+              visible={choosing}
+              onClose={() => {
+                setPlaceholders(false)
+              }}
+              onAdd={async count => {
+                await addPlaceholders(count)
+                if (open.current) onClose()
+              }}
+            />
+          )}
+        </KeptWhileLeaving>
+      }
     >
-      <View style={{ gap: 16 }}>
+      <View style={{ gap: GAP }}>
         <View
           style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}
         >
@@ -406,6 +439,7 @@ export function PlayerEntrySheet({
           </View>
         </View>
         <ScoringError
+          gap={GAP}
           message={problem ?? (submitted ? playerDraftError(draft) : undefined)}
         />
         {existing != null ? (
@@ -475,17 +509,6 @@ export function PlayerEntrySheet({
           </>
         )}
       </View>
-      {placeholders && onAddPlaceholders != null && (
-        <PlaceholderPlayersSheet
-          onClose={() => {
-            setPlaceholders(false)
-          }}
-          onAdd={async count => {
-            await onAddPlaceholders(count)
-            if (mounted.current) onClose()
-          }}
-        />
-      )}
     </ScoringSheet>
   )
 }

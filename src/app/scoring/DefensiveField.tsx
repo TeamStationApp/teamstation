@@ -5,6 +5,7 @@ import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { DefensiveFieldArt } from './DefensiveFieldArt'
 import { RosterDrag } from './RosterDrag'
+import { RosterPlace, useDropMarks } from './RosterKeptCards'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import { type Position, POSITIONS } from './scoringTypes'
 
@@ -170,6 +171,7 @@ export function DefensiveField({
 }): React.ReactElement {
   const { scoringSurface: surface } = useScoringSheetTheme()
   const [viewportHeight, setViewportHeight] = useState(0)
+  const { marks, mark } = useDropMarks()
   const { cardHeight, singleLine, positionOnly, fontSize, lineHeight } =
     fieldCardMetrics(viewportHeight, compact)
   // Unmeasured, the field is taken to be tall enough for its corners.
@@ -264,68 +266,50 @@ export function DefensiveField({
                       : undefined
                   }
                   onDropPlayer={player => {
+                    const from = POSITIONS.find(p => defense[p] === player)
+                    if (from !== position) mark(position, from)
                     onPlace(player, position)
                   }}
                 >
-                  <View
-                    testID={`Defense ${position} card`}
-                    style={{
-                      height: cardHeight,
-                      paddingHorizontal: singleLine ? 1 : 3,
-                      paddingVertical: positionOnly ? 0 : CARD_PADDING,
-                      borderWidth: CARD_BORDER,
-                      borderStyle: assigned ? 'solid' : 'dashed',
-                      borderColor: assigned
-                        ? surface.accent
-                        : surface.badges.red.border,
-                      borderRadius: 5,
-                      backgroundColor: assigned
-                        ? surface.active
-                        : surface.badges.red.background,
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}
+                  <RosterPlace
+                    id={assigned ? String(id) : 'empty'}
+                    mark={marks[position]}
                   >
-                    {positionOnly ? (
-                      <Text
-                        numberOfLines={1}
-                        accessibilityLabel={`${position} · ${said}`}
-                        style={{
-                          color: textColor,
-                          fontSize,
-                          lineHeight,
-                          fontWeight: '700',
-                          width: '100%',
-                          textAlign: 'center'
-                        }}
-                      >
-                        {position}
-                      </Text>
-                    ) : singleLine ? (
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: textColor,
-                          fontSize,
-                          lineHeight,
-                          width: '100%',
-                          textAlign: 'center'
-                        }}
-                      >
-                        {`${position} · ${name}`}
-                      </Text>
-                    ) : (
-                      <>
+                    <View
+                      testID={`Defense ${position} card`}
+                      style={{
+                        height: cardHeight,
+                        paddingHorizontal: singleLine ? 1 : 3,
+                        paddingVertical: positionOnly ? 0 : CARD_PADDING,
+                        borderWidth: CARD_BORDER,
+                        borderStyle: assigned ? 'solid' : 'dashed',
+                        borderColor: assigned
+                          ? surface.accent
+                          : surface.badges.red.border,
+                        borderRadius: 5,
+                        backgroundColor: assigned
+                          ? surface.active
+                          : surface.badges.red.background,
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                    >
+                      {positionOnly ? (
                         <Text
+                          numberOfLines={1}
+                          accessibilityLabel={`${position} · ${said}`}
                           style={{
                             color: textColor,
                             fontSize,
                             lineHeight,
-                            fontWeight: '700'
+                            fontWeight: '700',
+                            width: '100%',
+                            textAlign: 'center'
                           }}
                         >
                           {position}
                         </Text>
+                      ) : singleLine ? (
                         <Text
                           numberOfLines={1}
                           style={{
@@ -336,11 +320,36 @@ export function DefensiveField({
                             textAlign: 'center'
                           }}
                         >
-                          {name}
+                          {`${position} · ${name}`}
                         </Text>
-                      </>
-                    )}
-                  </View>
+                      ) : (
+                        <>
+                          <Text
+                            style={{
+                              color: textColor,
+                              fontSize,
+                              lineHeight,
+                              fontWeight: '700'
+                            }}
+                          >
+                            {position}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: textColor,
+                              fontSize,
+                              lineHeight,
+                              width: '100%',
+                              textAlign: 'center'
+                            }}
+                          >
+                            {name}
+                          </Text>
+                        </>
+                      )}
+                    </View>
+                  </RosterPlace>
                 </RosterDrag>
               </View>
             )

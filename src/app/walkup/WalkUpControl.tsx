@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import { ButtonIcon } from '../components/ButtonIcon'
 import { lstrings, sprintf } from '../locales/strings'
+import { FieldMotion } from '../scoring/FieldMotion'
 import {
   CONTROL_COLORS,
   ControlBackdrop,
@@ -78,34 +79,33 @@ export function WalkUpControl(props: WalkUpControlProps): React.ReactElement {
           </Text>
         </View>
       </Pressable>
-      {toast != null && (
-        <View
-          pointerEvents="none"
-          testID="walk-up-toast"
+      <FieldMotion
+        open={toast != null}
+        pointerEvents="none"
+        testID="walk-up-toast"
+        style={{
+          position: 'absolute',
+          left: '100%',
+          marginLeft: 8,
+          top: 0,
+          width: 220,
+          borderRadius: 12,
+          paddingVertical: 8,
+          paddingHorizontal: 12,
+          backgroundColor: theme.primaryTextColor
+        }}
+      >
+        <Text
+          numberOfLines={2}
           style={{
-            position: 'absolute',
-            left: '100%',
-            marginLeft: 8,
-            top: 0,
-            width: 220,
-            borderRadius: 12,
-            paddingVertical: 8,
-            paddingHorizontal: 12,
-            backgroundColor: theme.primaryTextColor
+            fontFamily: theme.regularTextFont,
+            fontSize: theme.rem(0.875),
+            color: theme.backgroundColor
           }}
         >
-          <Text
-            numberOfLines={2}
-            style={{
-              fontFamily: theme.regularTextFont,
-              fontSize: theme.rem(0.875),
-              color: theme.backgroundColor
-            }}
-          >
-            {toast}
-          </Text>
-        </View>
-      )}
+          {toast}
+        </Text>
+      </FieldMotion>
     </View>
   )
 }

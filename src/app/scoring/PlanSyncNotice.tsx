@@ -1,8 +1,12 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
+import { Expanding } from '../components/Expanding'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { useLastDefined } from '../components/stateMotion'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import { FieldMotion } from './FieldMotion'
 import type { PlanSyncCard } from './planInning'
 
 /**
@@ -24,12 +28,14 @@ export function PlanSyncNotice({
   top?: number
 }): React.ReactElement | null {
   const theme = useTheme()
-  const card =
+  const asked =
     cards.find(each => each.side === 'away') ??
     cards.find(each => each.side === 'home')
+  const card = useLastDefined(asked)
   if (card == null) return null
   return (
-    <View
+    <FieldMotion
+      open={asked != null}
       testID="planSyncNotice"
       // The card takes every touch on it: nothing under it is reached.
       pointerEvents="auto"
@@ -43,73 +49,78 @@ export function PlanSyncNotice({
         borderWidth: 2,
         borderColor: theme.scoringInstructionBorder,
         backgroundColor: theme.scoringInstructionBackground,
-        padding: 12,
-        gap: 10
+        padding: 12
       }}
     >
-      <Text
-        accessibilityLiveRegion="polite"
-        style={{
-          fontFamily: theme.semiBoldTextFont,
-          color: theme.scoringInstructionText,
-          fontSize: 16
-        }}
-      >
-        {sprintf(lstrings.scoring_plan_sync_failed, card.teamName)}
-      </Text>
-      <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'flex-end',
-          alignItems: 'center',
-          gap: 12
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.scoring_plan_sync_accept}
-          onPress={() => {
-            onAccept(card)
-          }}
-          style={{
-            minHeight: 44,
-            justifyContent: 'center',
-            paddingHorizontal: 8
-          }}
-        >
-          <Text
-            style={{
-              color: theme.scoringInstructionText,
-              fontFamily: theme.semiBoldTextFont
-            }}
-          >
-            {lstrings.scoring_plan_sync_accept}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.scoring_plan_sync_retry}
-          onPress={() => {
-            onRetry(card)
-          }}
-          style={{
-            minHeight: 44,
-            paddingHorizontal: 16,
-            borderRadius: theme.rem(theme.radiusRem),
-            backgroundColor: theme.scoringSafeColor,
-            justifyContent: 'center'
-          }}
-        >
-          <Text
-            style={{
-              color: theme.scoringDecisionText,
-              fontFamily: theme.semiBoldTextFont
-            }}
-          >
-            {lstrings.scoring_plan_sync_retry}
-          </Text>
-        </Pressable>
-      </View>
-    </View>
+      <Expanding open resize>
+        <StateCrossFade id={`${card.side} ${card.teamName}`}>
+          <View style={{ gap: 10 }}>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={{
+                fontFamily: theme.semiBoldTextFont,
+                color: theme.scoringInstructionText,
+                fontSize: 16
+              }}
+            >
+              {sprintf(lstrings.scoring_plan_sync_failed, card.teamName)}
+            </Text>
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'flex-end',
+                alignItems: 'center',
+                gap: 12
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={lstrings.scoring_plan_sync_accept}
+                onPress={() => {
+                  onAccept(card)
+                }}
+                style={{
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  paddingHorizontal: 8
+                }}
+              >
+                <Text
+                  style={{
+                    color: theme.scoringInstructionText,
+                    fontFamily: theme.semiBoldTextFont
+                  }}
+                >
+                  {lstrings.scoring_plan_sync_accept}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={lstrings.scoring_plan_sync_retry}
+                onPress={() => {
+                  onRetry(card)
+                }}
+                style={{
+                  minHeight: 44,
+                  paddingHorizontal: 16,
+                  borderRadius: theme.rem(theme.radiusRem),
+                  backgroundColor: theme.scoringSafeColor,
+                  justifyContent: 'center'
+                }}
+              >
+                <Text
+                  style={{
+                    color: theme.scoringDecisionText,
+                    fontFamily: theme.semiBoldTextFont
+                  }}
+                >
+                  {lstrings.scoring_plan_sync_retry}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </StateCrossFade>
+      </Expanding>
+    </FieldMotion>
   )
 }
