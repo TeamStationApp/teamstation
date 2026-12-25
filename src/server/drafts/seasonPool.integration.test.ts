@@ -237,6 +237,56 @@ describe('the drafts of a season share its players', function () {
     ).equals('400 Choose assessments of this draft’s season')
   })
 
+  it('goes on importing from an assessment it has players of, whatever season that is in', async () => {
+    // As the upgrade leaves a tryout that drafts of two divisions shared.
+    const day = `day-${++made}`
+    await createAssessment(w.db, w.admin, w.league, {
+      id: day,
+      seasonId: w.spring,
+      name: 'Shared tryout'
+    })
+    await w.db
+      .updateTable('league_assessments')
+      .set({ state: 'open' })
+      .where('id', '=', day)
+      .execute()
+    const [first, second] = await w.people(['Ernie Banks', 'Ron Santo'])
+    await w.db
+      .insertInto('assessment_players')
+      .values(
+        [first, second].map(userId => ({ assessment_id: day, user_id: userId }))
+      )
+      .execute()
+    const id = await draft('Minors')
+    const importing = async (userId: string): Promise<unknown> =>
+      await edit(id, 'import', {
+        assessmentIds: [day],
+        sourceVersions: { [day]: 0 },
+        playerIds: [userId]
+      })
+    await importing(first)
+    await w.db
+      .updateTable('league_assessments')
+      .set({ season_id: w.fall })
+      .where('id', '=', day)
+      .execute()
+    const review = await previewImport(w.db, w.admin, w.league, id, {
+      assessmentIds: [day]
+    })
+    expect(review.players.map(p => p.userId).sort()).deep.equals(
+      [first, second].sort()
+    )
+    await importing(second)
+    expect(await poolOf(id)).includes(second)
+    expect(
+      await refusal(
+        previewImport(w.db, w.admin, w.league, await draft('Third'), {
+          assessmentIds: [day]
+        })
+      )
+    ).equals('400 Choose assessments of this draft’s season')
+  })
+
   it('shows a player picked in another draft as that draft’s, refuses the pick, and offers them again after the undo', async () => {
     const majors = await draft('Majors', [hank, willie])
     const minors = await draft('Minors', [hank, mookie])
