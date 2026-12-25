@@ -409,6 +409,11 @@ export function Reveal({
   // holds through the render, and what it is given in the render's commit
   // comes only after.
   const autoAtRest = Platform.OS === 'web' || !resizes
+  const room = autoAtRest ? 0 : ROOM
+  // Its height when it takes nothing of the page: its margins take back the
+  // room around its children, so at no height at all what is under it would
+  // stand that much too high.
+  const nothing = 2 * room
   // Out of the page: gone, or never shown.
   const [out, setOut] = useState(!shown)
   // On again after it went: it is in the page again, in this render.
@@ -449,8 +454,15 @@ export function Reveal({
   const standing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
-  const height = useSharedValue(appear && moving ? 0 : AUTO)
-  const opacity = useSharedValue(appear && moving ? 0 : 1)
+  // A phone draws a view that comes at the height and opacity these hold as it
+  // is drawn: what its first commit sets them to can be a frame late. So one
+  // not in the page yet that will grow from nothing has them at nothing before
+  // it comes. On the web `pin` sees to its first frame.
+  const fromNothing = moving && (appear || (Platform.OS !== 'web' && !shown))
+  const height = useSharedValue(fromNothing ? nothing : AUTO)
+  const opacity = useSharedValue(fromNothing ? 0 : 1)
+  // Whether they are known to be at nothing while it is out of the page.
+  const empty = useRef(fromNothing)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
   // styles. Its height and opacity are put back first, and a frame later the
@@ -612,7 +624,13 @@ export function Reveal({
           })
         })
     }
+    if (drawn || !moving) empty.current = false
     if (!drawn) {
+      if (Platform.OS !== 'web' && moving && !empty.current) {
+        empty.current = true
+        height.value = nothing
+        opacity.value = 0
+      }
       // Drawn first already gone (an item that left while its list was not
       // drawn), there is nothing to wait for; gone at once, it has gone.
       if (was == null) ended.current?.()
@@ -631,7 +649,7 @@ export function Reveal({
       }
       growing.current = true
       pin(inner.current, 0, cut, 0)
-      height.value = 0
+      height.value = nothing
       opacity.value = 0
       if (now != null) grow(now)
       return
@@ -715,7 +733,9 @@ export function Reveal({
       'worklet'
       if (done === true) scheduleOnRN(gone)
     }
-    height.value = web ? timing(0, SIZE, end) : withPace(0, PHONE_SIZE, end)
+    height.value = web
+      ? timing(0, SIZE, end)
+      : withPace(nothing, PHONE_SIZE, end)
     opacity.value = web ? timing(0, HIDE) : withPace(0, PHONE_FADE)
   })
 
@@ -756,7 +776,6 @@ export function Reveal({
   if (shown || moving) left.current = undefined
   else left.current ??= placeNow(inner.current)
   const leaving = left.current
-  const room = autoAtRest ? 0 : ROOM
   return (
     <Animated.View
       {...outOfReach}
