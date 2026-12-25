@@ -37,6 +37,7 @@ import {
   withFirstFrameTiming,
   withPacedTiming
 } from './presenceMotion'
+import { holdScrollThisRender } from './scrollAnchoring'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -585,6 +586,11 @@ export function Reveal({
       return
     const box = (inner.current as unknown as HTMLElement | null)?.parentElement
     if (box == null) return
+    // A box whose height is set keeps the browser from scrolling for the next
+    // layout, not for those after it: of a line above that comes, laid out
+    // whole and then at the nothing it grows from, it would follow the second
+    // alone, and take the page along by the line's height.
+    holdScrollThisRender(box)
     box.style.height = `${natural.current}px`
     held.current = box
   })
