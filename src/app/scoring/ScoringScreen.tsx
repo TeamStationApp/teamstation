@@ -69,7 +69,11 @@ import { scoringMenuFrame, WEB_MENU_BUTTON } from '../field/fieldSafeArea'
 import type { BaseProjection } from '../field/fieldTypes'
 import { scoringFrame } from '../field/scoringFrame'
 import { homeRunKind, homeRunLabel } from '../field/stadiumBoundary'
-import { useFieldInsets, useFieldSurface } from '../field/useFieldSurface'
+import {
+  scoringBand,
+  useFieldInsets,
+  useFieldSurface
+} from '../field/useFieldSurface'
 import { lstrings } from '../locales/strings'
 import type { Route } from '../navigation/routes'
 import { scoringRotation } from '../player/multiCam/orientationLock'
@@ -1071,8 +1075,10 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   )
     return (
       <View
+        testID="scoring-loading"
         style={[
           surface.root,
+          scoringBand(theme.backgroundColor),
           {
             backgroundColor: theme.backgroundColor,
             justifyContent: 'center',

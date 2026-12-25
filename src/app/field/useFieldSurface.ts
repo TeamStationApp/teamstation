@@ -12,6 +12,49 @@ export const glassStyle: ViewStyle & {
   WebkitBackdropFilter: 'blur(18px) saturate(150%)'
 }
 
+const OFFSET = '--scoring-viewport-offset'
+
+/**
+ * Keeps `--scoring-viewport-offset` on `html` at the window's scroll. On iOS
+ * 27, hiding Safari's toolbar in its Top layout grows the page to the whole
+ * screen and leaves the window scrolled, with the page's top behind the
+ * status bar. Setting the scroll back to 0 changes only what the page reads,
+ * not where Safari draws it, so the scorer moves down by the scroll instead.
+ * Returns the clean-up.
+ */
+function followScroll(): () => void {
+  const { style } = document.documentElement
+  let written: number | undefined
+  const read = (): void => {
+    const offset = Math.max(0, window.scrollY)
+    if (offset === written) return
+    written = offset
+    style.setProperty(OFFSET, `${offset}px`)
+  }
+  read()
+  const targets: Array<EventTarget | null> = [window, window.visualViewport]
+  for (const target of targets) {
+    target?.addEventListener('resize', read)
+    target?.addEventListener('scroll', read)
+  }
+  return () => {
+    for (const target of targets) {
+      target?.removeEventListener('resize', read)
+      target?.removeEventListener('scroll', read)
+    }
+    style.removeProperty(OFFSET)
+  }
+}
+
+/**
+ * Fills the strip between the top of the page and the scorer, while the
+ * scorer is moved down by the window's scroll, with `colour`: the scorer's
+ * own box again, that much higher. With no scroll it lies under the box.
+ */
+export function scoringBand(colour: string): ViewStyle {
+  return { boxShadow: `0 calc(-1 * var(${OFFSET}, 0px)) 0 0 ${colour}` }
+}
+
 /** Cover only this route; restore the rest of the app's viewport policy on exit. */
 export function useFieldSurface(
   mode: 'field' | 'scoring' | 'contained' = 'field',
@@ -51,6 +94,12 @@ export function useFieldSurface(
       }
     }
   }, [active, mode])
+  // Not only while active: the scorer stays mounted under a pushed page, and
+  // slides out with it, so it keeps its place there too.
+  useLayoutEffect(() => {
+    if (mode !== 'scoring') return
+    return followScroll()
+  }, [mode])
   const height =
     mode === 'scoring' ? 'var(--scoring-viewport-height, 100svh)' : '100dvh'
   return {
@@ -58,8 +107,18 @@ export function useFieldSurface(
       // Safari derives its native toolbar tint differently for a viewport-fixed
       // overlay. The scoring app shell already clips this root to 100svh.
       position: mode === 'field' ? 'fixed' : 'absolute',
-      ...(mode === 'scoring' && { backgroundColor: fieldPalette.grass }),
-      inset: 0,
+      ...(mode === 'scoring'
+        ? {
+            backgroundColor: fieldPalette.grass,
+            ...scoringBand(fieldPalette.grass),
+            top: `var(${OFFSET}, 0px)`,
+            left: 0,
+            right: 0,
+            // The menus are fixed: this lays them out from the scorer's box,
+            // wherever the scroll has put it.
+            contain: 'paint'
+          }
+        : { inset: 0 }),
       width: '100%',
       height: mode === 'contained' ? '100%' : height,
       overflow: 'hidden',

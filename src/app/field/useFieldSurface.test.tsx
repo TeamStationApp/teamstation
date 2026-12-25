@@ -280,6 +280,224 @@ describe('a page that contains the pull', function () {
   })
 })
 
+describe('the scorer on a page Safari has scrolled', function () {
+  const OFFSET = '--scoring-viewport-offset'
+  const { style } = document.documentElement
+  const offset = (): string => style.getPropertyValue(OFFSET)
+  const saved = {
+    scrollY: Object.getOwnPropertyDescriptor(window, 'scrollY'),
+    visualViewport: Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  }
+  let root: Root
+  let host: HTMLElement
+  let viewport: EventTarget | undefined
+  beforeEach(function () {
+    viewport = new window.EventTarget()
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      get: () => viewport
+    })
+    scrolled(0)
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+    for (const key of ['scrollY', 'visualViewport'] as const) {
+      const descriptor = saved[key]
+      if (descriptor == null) Reflect.deleteProperty(window, key)
+      else Object.defineProperty(window, key, descriptor)
+    }
+  })
+  function scrolled(value: number): void {
+    Object.defineProperty(window, 'scrollY', { configurable: true, value })
+  }
+  /** Scrolls the page to `value`, which `target` tells of by a `type` event. */
+  function move(
+    value: number,
+    target: EventTarget = window,
+    type = 'scroll'
+  ): void {
+    scrolled(value)
+    target.dispatchEvent(new window.Event(type))
+  }
+  /** Runs `body` and gives the offsets written meanwhile. */
+  function writesDuring(body: () => void): string[] {
+    const writes: string[] = []
+    const write = style.setProperty.bind(style)
+    Object.defineProperty(style, 'setProperty', {
+      configurable: true,
+      value: (name: string, value: string) => {
+        if (name === OFFSET) writes.push(value)
+        write(name, value)
+      }
+    })
+    try {
+      body()
+    } finally {
+      Reflect.deleteProperty(style, 'setProperty')
+    }
+    return writes
+  }
+  function Surface({
+    mode = 'scoring',
+    active = true
+  }: {
+    mode?: 'field' | 'scoring' | 'contained'
+    active?: boolean
+  }): React.ReactElement {
+    const { root: surface } = useFieldSurface(mode, active)
+    return <div style={surface as React.CSSProperties} />
+  }
+  const render = async (element: React.ReactElement): Promise<void> => {
+    await act(async () => {
+      root.render(element)
+    })
+  }
+
+  it('follows the scroll from its first paint, by the window and the visual viewport', async function () {
+    scrolled(103)
+    await render(<Surface />)
+    expect(offset()).equals('103px')
+    for (const target of [window, viewport!])
+      for (const type of ['resize', 'scroll'])
+        for (const value of [119, 103, 0]) {
+          move(value, target, type)
+          expect(offset(), type).equals(`${value}px`)
+        }
+    // A keyboard scrolls the page too, and gives it back.
+    const input = document.createElement('input')
+    host.append(input)
+    input.focus()
+    for (const value of [322, 171, 103]) {
+      move(value, viewport)
+      expect(offset()).equals(`${value}px`)
+    }
+    input.remove()
+  })
+
+  it('takes a page pulled past its top as not scrolled, and writes only changes', async function () {
+    await render(<Surface />)
+    expect(
+      writesDuring(() => {
+        move(-40)
+        move(103)
+        move(103, viewport)
+        move(103, window, 'resize')
+        move(-12)
+      })
+    ).deep.equals(['103px', '0px'])
+    expect(offset()).equals('0px')
+  })
+
+  it('goes on following under a page pushed over it', async function () {
+    const html = document.documentElement
+    scrolled(103)
+    await render(<Surface />)
+    await render(<Surface active={false} />)
+    expect(html.classList.contains('scoring-viewport')).equals(false)
+    expect(offset()).equals('103px')
+    move(44)
+    expect(offset()).equals('44px')
+    await render(<Surface />)
+    expect(html.classList.contains('scoring-viewport')).equals(true)
+    expect(offset()).equals('44px')
+  })
+
+  it('leaves nothing behind, and no other surface sets it', async function () {
+    scrolled(103)
+    await render(<Surface />)
+    expect(offset()).equals('103px')
+    await render(<></>)
+    expect(offset()).equals('')
+    const events = (): void => {
+      for (const target of [window, viewport!])
+        for (const type of ['resize', 'scroll'])
+          move(window.scrollY + 1, target, type)
+    }
+    expect(writesDuring(events)).deep.equals([])
+    for (const mode of ['field', 'contained'] as const) {
+      await render(<Surface mode={mode} />)
+      expect(writesDuring(events)).deep.equals([])
+      expect(offset()).equals('')
+    }
+  })
+
+  it('follows by the window alone in a browser with no visual viewport', async function () {
+    viewport = undefined
+    await render(<Surface />)
+    move(119, window, 'resize')
+    expect(offset()).equals('119px')
+    move(103)
+    expect(offset()).equals('103px')
+    await render(<></>)
+    expect(offset()).equals('')
+  })
+
+  it('moves the scorer down by the offset, under a band of grass, and holds its fixed layers', async function () {
+    const styles: Record<string, Record<string, unknown>> = {}
+    function Style({
+      mode
+    }: {
+      mode: 'field' | 'scoring' | 'contained'
+    }): null {
+      styles[mode] = { ...useFieldSurface(mode).root }
+      return null
+    }
+    await render(
+      <>
+        <Style mode="scoring" />
+        <Style mode="field" />
+        <Style mode="contained" />
+      </>
+    )
+    expect(styles.scoring).includes({
+      top: `var(${OFFSET}, 0px)`,
+      left: 0,
+      right: 0,
+      contain: 'paint',
+      boxShadow: `0 calc(-1 * var(${OFFSET}, 0px)) 0 0 #4f7938`
+    })
+    expect(styles.scoring).not.has.property('inset')
+    for (const mode of ['field', 'contained']) {
+      expect(styles[mode].inset).equals(0)
+      expect(styles[mode]).not.has.any.keys('top', 'contain', 'boxShadow')
+    }
+  })
+
+  it('makes the app shell taller by the offset, only while scoring owns the viewport', function () {
+    const template = readFileSync(resolve('src/app/web/index.html'), 'utf8')
+    const rules = Array.from(
+      template
+        .replaceAll(/\/\*[\s\S]*?\*\//g, '')
+        .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+      ([, selector, body]) => ({
+        selector: selector.trim().replaceAll(/\s+/g, ' '),
+        body
+      })
+    )
+    const shared = rules.findIndex(
+      ({ selector }) =>
+        selector === 'html.scoring-viewport body, html.scoring-viewport #root'
+    )
+    const offsets = rules.flatMap(({ body }, index) =>
+      body.includes(OFFSET) ? [index] : []
+    )
+    expect(shared).at.least(0)
+    expect(offsets).has.length(1)
+    // The two selectors weigh the same, so the later rule is the one used.
+    expect(offsets[0]).greaterThan(shared)
+    expect(rules[offsets[0]].selector).equals('html.scoring-viewport #root')
+    expect(rules[offsets[0]].body).matches(
+      /height: calc\(var\(--scoring-viewport-height\) \+ var\(--scoring-viewport-offset, 0px\)\);/
+    )
+  })
+})
+
 describe('the surface that owns the scoring viewport', function () {
   it('keeps the scoring root on the small viewport, restoring the page on navigation', async function () {
     const host = document.createElement('div')

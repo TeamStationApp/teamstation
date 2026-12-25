@@ -6,6 +6,12 @@ import { fieldSafePadding } from './fieldSafeArea'
 
 // Translucent fallback until the native renderer chooses its blur host.
 export const glassStyle: ViewStyle = {}
+
+/** An app's window never scrolls, so there is no strip above the scorer. */
+export function scoringBand(_colour: string): ViewStyle {
+  return {}
+}
+
 export function useFieldSurface(
   _mode?: 'field' | 'scoring' | 'contained',
   _active?: boolean
