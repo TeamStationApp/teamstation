@@ -3,8 +3,10 @@ import { appendFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
+import { isWaitTimeout } from '../../core/masonPage'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, StackControl, WebSession } from '../../core/spec'
+import { waitForCss } from '../../core/webReads'
 import { centreButtonScript } from './guardianPagesLogic'
 
 /**
@@ -14,9 +16,10 @@ import { centreButtonScript } from './guardianPagesLogic'
  * in on a phone-sized browser, the API as a person, the stack's own SQL for
  * setup and read-back, and the reads and taps the legacy module made.
  *
- * Every act on a page is a maestro-d command; `session.page` only reads.
- * Code a page runs (inside `waitForFunction` and `evaluate`) uses no `??`
- * or `?.`: Sucrase compiles them to helpers the page does not have.
+ * Every act on a page is a Mason step, and every read goes through the
+ * session's `web`, which only reads. Code a page runs (inside `waitFor` and
+ * `evaluate`) closes over nothing and uses no `??` or `?.`: Sucrase compiles
+ * them to helpers the page does not have.
  */
 
 /** The viewport the legacy module took every screenshot at. */
@@ -179,8 +182,8 @@ export async function shown(
   text: string,
   timeout = 20000
 ): Promise<void> {
-  await session.page.waitForFunction(
-    words => document.body.innerText.includes(words),
+  await session.web.waitFor(
+    (words: string) => document.body.innerText.includes(words),
     { timeout },
     text
   )
@@ -188,13 +191,13 @@ export async function shown(
 
 /** The whole page's text, hidden panes and covered screens included. */
 export async function bodyText(session: WebSession): Promise<string> {
-  return (await session.page.evaluate(() => document.body.textContent)) ?? ''
+  return (await session.web.evaluate(() => document.body.textContent)) ?? ''
 }
 
 /** The text of the screen on top: a covered one keeps its text in the DOM. */
 export async function topText(session: WebSession): Promise<string> {
   return (
-    (await session.page.evaluate(() => {
+    (await session.web.evaluate(() => {
       const top = document.querySelector('[data-scene-role="top"]')
       // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase would compile `??` to a helper the page does not have.
       return (top === null ? document.body : top).textContent
@@ -203,14 +206,38 @@ export async function topText(session: WebSession): Promise<string> {
 }
 
 /** The page's path and query, as the address bar has them. */
-export function where(session: WebSession): URL {
-  return new URL(session.page.url())
+export async function where(session: WebSession): Promise<URL> {
+  return new URL(await session.web.url())
 }
 
-/** Waits until nothing says Loading and the network has gone quiet. */
+/**
+ * Whether `wait` came true: false once it runs out on a page that answers.
+ * One whose last read threw is the test breaking, and is thrown.
+ */
+async function cameTrue(wait: Promise<unknown>): Promise<boolean> {
+  try {
+    await wait
+    return true
+  } catch (error) {
+    if (isWaitTimeout(error) && error.lastError === undefined) return false
+    throw error
+  }
+}
+
+/** The rig's own pause, which a test replaces. */
+export const timing = {
+  sleep: async (ms: number): Promise<void> => {
+    await new Promise<void>(resolve => setTimeout(resolve, ms))
+  }
+}
+
+/**
+ * Waits until nothing says Loading, for 20 s at most, then gives the page
+ * 750 ms to draw what its last answers brought.
+ */
 export async function settle(session: WebSession): Promise<void> {
-  await session.page
-    .waitForFunction(
+  await cameTrue(
+    session.web.waitFor(
       () => {
         const text = document.body.textContent
         // eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- Sucrase would compile `?.` to a helper the page does not have.
@@ -218,10 +245,8 @@ export async function settle(session: WebSession): Promise<void> {
       },
       { timeout: 20000 }
     )
-    .catch(() => undefined)
-  await session.page
-    .waitForNetworkIdle({ idleTime: 750, timeout: 10000 })
-    .catch(() => undefined)
+  )
+  await timing.sleep(750)
 }
 
 /** Waits for the address bar's path to be `path`. */
@@ -230,8 +255,8 @@ export async function atPath(
   path: string,
   timeout = 20000
 ): Promise<void> {
-  await session.page.waitForFunction(
-    wanted => location.pathname === wanted,
+  await session.web.waitFor(
+    (wanted: string) => location.pathname === wanted,
     { timeout },
     path
   )
@@ -260,8 +285,8 @@ export async function tap(
  */
 export async function topTab(session: WebSession, name: string): Promise<void> {
   const css = '[data-scene-role="top"] [role="tab"]'
-  const handle = await session.page.waitForFunction(
-    (selector, wanted) => {
+  const { index } = (await session.web.waitFor(
+    (selector: string, wanted: string) => {
       const index = [...document.querySelectorAll(selector)].findIndex(
         node =>
           node.getAttribute('aria-label') === wanted ||
@@ -272,8 +297,7 @@ export async function topTab(session: WebSession, name: string): Promise<void> {
     { timeout: 15000 },
     css,
     name
-  )
-  const { index } = (await handle.jsonValue()) as { index: number }
+  )) as { index: number }
   await session.m.tapOn({ css, index, timeout: 15000 })
   await settle(session)
 }
@@ -323,23 +347,21 @@ export async function fill(
 ): Promise<void> {
   const bare = `[aria-label="${label}"]:is(input, textarea)`
   const top = `[data-scene-role="top"] ${bare}`
-  const onTop = await session.page
-    .waitForSelector(top, { timeout: 10000 })
-    .then(() => true)
-    .catch(() => false)
+  const onTop = await cameTrue(waitForCss(session, top, { timeout: 10000 }))
   const css = onTop ? top : bare
   await session.m.tapOn({ css, timeout: 10000 })
-  const held = await session.page.$eval(
-    css,
-    node => (node as HTMLInputElement).value
-  )
+  const held = await session.web.evaluate((selector: string) => {
+    const input = document.querySelector<HTMLInputElement>(selector)
+    if (input === null) throw new Error(`No field at ${selector}`)
+    return input.value
+  }, css)
   if (held !== '') {
     await tap(session, `Clear ${label}`)
     await session.m.tapOn({ css, timeout: 10000 })
   }
   await session.m.inputText({ text: value, css })
-  await session.page.waitForFunction(
-    (selector, wanted) => {
+  await session.web.waitFor(
+    (selector: string, wanted: string) => {
       const input = document.querySelector<HTMLInputElement>(selector)
       return input !== null && input.value === wanted
     },
@@ -352,7 +374,7 @@ export async function fill(
 /** The Player screen's tab labels, in order. */
 export async function tabNames(session: WebSession): Promise<string[]> {
   return (
-    await session.page.evaluate(() =>
+    await session.web.evaluate(() =>
       [
         ...document.querySelectorAll(
           '[aria-label="Player sections"] [role="tab"]'
@@ -365,7 +387,7 @@ export async function tabNames(session: WebSession): Promise<string[]> {
 /** Every button's text on the screen on top, top to bottom. */
 export async function topButtons(session: WebSession): Promise<string[]> {
   return (
-    await session.page.evaluate(() => {
+    await session.web.evaluate(() => {
       const top = document.querySelector('[data-scene-role="top"]')
       // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase would compile `??` to a helper the page does not have.
       const root = top === null ? document : top
@@ -384,7 +406,7 @@ export async function heldRows(
   session: WebSession,
   level: string
 ): Promise<Record<string, string>> {
-  return await session.page.evaluate(at => {
+  return await session.web.evaluate((at: string) => {
     const rows = [...document.querySelectorAll(`[data-testid^="role-${at}-"]`)]
     return Object.fromEntries(
       rows.map(row => {
@@ -415,8 +437,8 @@ export async function switchedOn(
   session: WebSession,
   testId: string
 ): Promise<void> {
-  await session.page.waitForFunction(
-    id => {
+  await session.web.waitFor(
+    (id: string) => {
       const row = document.querySelector(`[data-testid="${id}"]`)
       return (
         row !== null &&
@@ -439,10 +461,11 @@ export async function pressRole(
 ): Promise<void> {
   const css = `[data-testid="role-${level}-${role}"] [role="switch"]`
   await scrollTo(session, css)
-  const removing = await session.page.$eval(
-    css,
-    node => node.getAttribute('aria-checked') === 'true'
-  )
+  const removing = await session.web.evaluate((selector: string) => {
+    const toggle = document.querySelector(selector)
+    if (toggle === null) throw new Error(`No switch at ${selector}`)
+    return toggle.getAttribute('aria-checked') === 'true'
+  }, css)
   await session.m.tapOn({ css, timeout: 15000 })
   if (removing)
     await session.m.tapOn({
@@ -460,16 +483,22 @@ export interface CardColumn {
 /**
  * The team card's right-hand column at `size`: what it holds, top to
  * bottom; which of those, and the team's name, overlap; and which words of
- * the name are broken across lines. The session is left at `size`.
+ * the name are broken across lines. The session is left at `size`, and is
+ * resized only when its page is another size.
  */
 export async function cardColumn(
   session: WebSession,
   size: { width: number; height: number },
   teamName: string
 ): Promise<CardColumn> {
-  await session.resize(size)
+  const drawn = await session.web.evaluate(() => ({
+    width: innerWidth,
+    height: innerHeight
+  }))
+  if (drawn.width !== size.width || drawn.height !== size.height)
+    await session.resize(size)
   await settle(session)
-  return await session.page.evaluate(team => {
+  return await session.web.evaluate((team: string) => {
     // The card on top: a covered screen keeps its own card in the DOM. The
     // name sits beside the column, or below it on a narrow card.
     const top = document.querySelector('[data-scene-role="top"]')
@@ -538,7 +567,7 @@ export async function tapReachable(
   css: string
 ): Promise<void> {
   await scrollTo(session, css)
-  const index = await session.page.evaluate(selector => {
+  const index = await session.web.evaluate((selector: string) => {
     const nodes = [...document.querySelectorAll(selector)]
     return nodes.findIndex(node => {
       const rect = node.getBoundingClientRect()
@@ -555,7 +584,7 @@ export async function tapReachable(
 
 /** Stills drawn on the screen on top that have loaded, by their paths. */
 export async function loadedStills(session: WebSession): Promise<string[]> {
-  return await session.page.evaluate(() =>
+  return await session.web.evaluate(() =>
     [
       ...document.querySelectorAll<HTMLImageElement>(
         '[data-scene-role="top"] img'
@@ -576,8 +605,8 @@ export async function stillsLoaded(
   session: WebSession,
   count: number
 ): Promise<void> {
-  await session.page.waitForFunction(
-    least =>
+  await session.web.waitFor(
+    (least: number) =>
       [...document.querySelectorAll('img')].filter(
         image =>
           image.src.includes('/stills/') &&

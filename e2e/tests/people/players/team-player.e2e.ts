@@ -5,6 +5,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   apiAs,
   guardiansWorld,
@@ -30,8 +31,8 @@ async function highlightRows(
   team: string
 ): Promise<string[]> {
   return (
-    await session.page.evaluate(
-      name =>
+    await session.web.evaluate(
+      (name: string) =>
         [
           ...document.querySelectorAll(
             `[role="button"][aria-label^="${name} "]`
@@ -47,8 +48,8 @@ async function highlightRows(
  * reads the team's initials and then its name, as `teamRowsOf` keeps.
  */
 async function teamRowShown(session: WebSession, team: string): Promise<void> {
-  await session.page.waitForFunction(
-    name =>
+  await session.web.waitFor(
+    (name: string) =>
       [
         ...document.querySelectorAll('[data-scene-role="top"] [role="button"]')
       ].some(node => {
@@ -64,7 +65,7 @@ async function teamRowShown(session: WebSession, team: string): Promise<void> {
 /** The video filter's pill, as it reads. */
 async function pill(session: WebSession): Promise<string> {
   return (
-    (await session.page.evaluate(() => {
+    (await session.web.evaluate(() => {
       const node = document.querySelector('[aria-label="Filter videos"]')
       return node === null ? null : node.textContent
     })) ?? ''
@@ -150,11 +151,11 @@ async function player(ctx: HarnessContext): Promise<void> {
   await visit(ctx, coach, `/teams/${ids.teamA}?tab=team`)
   await shown(coach, 'PLAYERS')
   await coach.m.tapOn({ css: '[aria-label^="Alfonso S"]', timeout: 15000 })
-  await coach.page.waitForSelector('[aria-label="Filter videos"]', {
+  await waitForCss(coach, '[aria-label="Filter videos"]', {
     timeout: 20000
   })
   await shown(coach, 'Home run')
-  const opened = where(coach)
+  const opened = await where(coach)
   expect(opened.pathname).equals(`/players/${ids.alfonso}`)
   expect(opened.search).equals(`?onTeam=${ids.teamA}`)
   expect(await tabNames(coach)).deep.equals(['Videos', 'Stats', 'Teams'])
@@ -187,8 +188,8 @@ async function player(ctx: HarnessContext): Promise<void> {
     timeout: 15000
   })
   await tap(coach, 'Show these')
-  await coach.page.waitForFunction(
-    name =>
+  await coach.web.waitFor(
+    (name: string) =>
       document.querySelectorAll(`[role="button"][aria-label^="${name} "]`)
         .length === 4,
     { timeout: 20000 },
@@ -198,7 +199,7 @@ async function player(ctx: HarnessContext): Promise<void> {
   expect(regular).has.length(4)
   expect(regular.filter(label => label.includes('Oct 3, 2026'))).deep.equals([])
   expect(await pill(coach)).includes(ids.seasonAName)
-  expect(where(coach).searchParams.get('vseason')).equals(ids.seasonA)
+  expect((await where(coach)).searchParams.get('vseason')).equals(ids.seasonA)
 
   // Teams: only the teams the coach can see, each once with Alfonso's number
   // there; the game outside any season adds no second Hawks row.
@@ -221,15 +222,15 @@ async function player(ctx: HarnessContext): Promise<void> {
       })
     )
   ).equals(true)
-  expect(where(coach).searchParams.get('tab')).equals('teams')
+  expect((await where(coach)).searchParams.get('tab')).equals('teams')
 
   // Settings beside the team: the name a roster manager may correct, the
   // jersey and positions, and the hands.
   await tap(coach, 'Player settings')
-  await coach.page.waitForSelector('input[aria-label="Jersey number"]', {
+  await waitForCss(coach, 'input[aria-label="Jersey number"]', {
     timeout: 20000
   })
-  const form = await coach.page.evaluate(() => ({
+  const form = await coach.web.evaluate(() => ({
     name: [
       document.querySelector<HTMLInputElement>(
         'input[aria-label="First name"]'

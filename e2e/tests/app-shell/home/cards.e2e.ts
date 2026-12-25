@@ -133,7 +133,7 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
   await waitForCss(guardian, '[aria-label="Filter videos"]', {
     timeout: 20000
   })
-  const opened = where(guardian)
+  const opened = await where(guardian)
   expect(opened.pathname).equals(`/players/${ids.alfonso}`)
   expect(opened.search).equals('')
   expect(await tabNames(guardian)).deep.equals(['Videos', 'Stats', 'Teams'])
@@ -202,7 +202,7 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
       'Throws Left'
     ].sort(byName)
   )
-  expect(where(guardian).searchParams.get('tab')).equals('settings')
+  expect((await where(guardian)).searchParams.get('tab')).equals('settings')
   await guardian.m.tapOn({ css: '[aria-label="Bats Switch"]', timeout: 15000 })
   await guardian.m.tapOn({ css: '[aria-label="Throws Left"]', timeout: 15000 })
   await scrollTap(guardian, 'Save')
