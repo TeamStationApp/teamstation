@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useLayoutEffect } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { copyOf } from '../../test/fadingCopy'
@@ -202,6 +202,218 @@ describe('a cross-fade', function () {
       Object.defineProperty(proto, 'offsetParent', offsetParent)
     }
   })
+
+  it('with stays, fades each old copy out where it stood in the window, though its box has moved', async function () {
+    let top = 100
+    const draw = async (id: string, stays = true): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <View testID="page">
+            <CrossFade id={id} stays={stays}>
+              <Text>{id}</Text>
+            </CrossFade>
+          </View>
+        )
+      })
+    }
+    const leavesAt = (id: string): string => {
+      const { leaving, view } = copyOf(node(id)!)
+      expect(leaving, id).equals(true)
+      return view.style.top
+    }
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      // Where the page has the box, once the render that moves it is drawn.
+      value: () => {
+        const drawn =
+          node('two') == null ? 100 : node('three') == null ? 119 : 109
+        return new window.DOMRect(0, top === 100 ? drawn : top, 300, 40)
+      }
+    })
+    try {
+      await draw('one')
+      await draw('two')
+      expect(leavesAt('one')).equals('-19px')
+      // One still leaving keeps its place through the next move.
+      await draw('three')
+      expect(leavesAt('two')).equals('10px')
+      expect(leavesAt('one')).equals('-9px')
+      // Called back, it stands where the page puts it.
+      top = 109
+      await draw('two')
+      expect(copyOf(node('two')!).view.style.top).equals('')
+      // Nothing moved: over the new copy.
+      expect(leavesAt('three')).equals('0px')
+      await wait(300)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = createRoot(host)
+      top = 100
+      await draw('one', false)
+      await draw('two', false)
+      expect(leavesAt('one')).equals('0px')
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+    }
+  })
+
+  it('with stays, fades the old copy out where it stood once the page’s scroll is put back', async function () {
+    host = document.createElement('div')
+    host.style.overflowY = 'auto'
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (id: string): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <CrossFade id={id} stays>
+            <Text>{id}</Text>
+          </CrossFade>
+        )
+      })
+    }
+    const old = (): HTMLElement => copyOf(node('one')!).view
+    let top = 100
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () =>
+        new window.DOMRect(0, node('two') == null ? 100 : top, 300, 40)
+    })
+    // jsdom has no ResizeObserver: a stand-in that the test can fire.
+    const watching = new Set<() => void>()
+    const globals = globalThis as { ResizeObserver?: unknown }
+    const before = globals.ResizeObserver
+    globals.ResizeObserver = class {
+      constructor(private readonly heard: () => void) {}
+      observe(): void {
+        watching.add(this.heard)
+      }
+
+      unobserve(): void {}
+
+      disconnect(): void {
+        watching.delete(this.heard)
+      }
+    }
+    try {
+      await draw('one')
+      top = 163
+      await draw('two')
+      expect(old().style.top).equals('-63px')
+      // The page puts its scroll back, as it hears that it was moved.
+      top = 119
+      host.dispatchEvent(new window.Event('scroll'))
+      expect(old().style.top).equals('-19px')
+      // Or from an observer of its own, before this one.
+      top = 109
+      for (const heard of [...watching]) heard()
+      expect(old().style.top).equals('-9px')
+      // The page is painted: from here the old copy scrolls with it.
+      expect(watching.size).equals(0)
+      top = 50
+      host.dispatchEvent(new window.Event('scroll'))
+      expect(old().style.top).equals('-9px')
+      // Drawn again while it leaves, it stays there.
+      await draw('two')
+      expect(old().style.top).equals('-9px')
+    } finally {
+      globals.ResizeObserver = before
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+    }
+  })
+
+  // The last old copy ends above the window's foot: the page has room under it.
+  for (const [boxAt, tall, under] of [
+    [120, 900, 50],
+    [80, 900, 50],
+    [120, 350, 150]
+  ])
+    it(`with stays, leaves a page at its end where it is though the new copy is shorter than ${tall}, its box moved to ${boxAt}`, async function () {
+      host = document.createElement('div')
+      host.style.overflowY = 'auto'
+      document.body.appendChild(host)
+      root = createRoot(host)
+      const page = host
+      const draw = async (id: string): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <CrossFade id={id} stays>
+              <Text>{id}</Text>
+            </CrossFade>
+          )
+        })
+      }
+      // A window of 500 on a page whose box starts at 100 and is `tall`, then
+      // 200 with 50 under it: scrolled no further than its end each time it is
+      // laid out. An old copy holds that end up as far as it reaches.
+      const end = 100 + tall + under - 500
+      const px = (value = ''): number => (value === '' ? 0 : parseFloat(value))
+      let scrolled = 0
+      const top = (): number => (node('two') == null ? 100 : boxAt)
+      const laidOut = (): number => {
+        const old = node('one')
+        const style = old == null ? undefined : copyOf(old).view.style
+        const reach =
+          (style?.height === '0px' ? 0 : tall) + px(style?.paddingBottom)
+        const down = px(style?.top)
+        const length = Math.max(
+          top() + 250,
+          style == null ? 0 : top() + down + reach,
+          node('two') == null ? 100 + tall + under : 0
+        )
+        scrolled = Math.min(scrolled, Math.max(0, length - 500))
+        return length
+      }
+      Object.defineProperties(page, {
+        clientHeight: { value: 500 },
+        scrollHeight: { get: laidOut },
+        scrollTop: {
+          get: () => {
+            laidOut()
+            return scrolled
+          },
+          set: (to: number) => {
+            scrolled = to
+            laidOut()
+          }
+        }
+      })
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value: function (this: HTMLElement) {
+          laidOut()
+          if (this === page) return new window.DOMRect(0, 0, 300, 500)
+          const old = node('one')
+          const drawnAt = top() - scrolled
+          return old != null && this === copyOf(old).view
+            ? new window.DOMRect(0, drawnAt + px(this.style.top), 300, tall)
+            : new window.DOMRect(0, drawnAt, 300, 40)
+        }
+      })
+      try {
+        await draw('one')
+        page.scrollTop = end
+        page.dispatchEvent(new window.Event('scroll'))
+        await draw('two')
+        expect(scrolled).equals(end)
+        // Where it stood in the page, too.
+        expect(copyOf(node('one')!).view.style.top).equals(`${100 - boxAt}px`)
+        // Called back as it leaves, it stands in the box again.
+        await draw('one')
+        const back = copyOf(node('one')!).view.style
+        expect([back.top, back.paddingBottom]).deep.equals(['', ''])
+        await draw('two')
+        // Gone, it holds the page no longer.
+        await wait(400)
+        expect(node('one')).equals(undefined)
+        expect(page.scrollTop).equals(0)
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+      }
+    })
 
   it('fades the first copy in too when it comes back after another', async function () {
     await render('a', 'Alpha')
