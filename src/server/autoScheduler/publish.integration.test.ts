@@ -2796,6 +2796,75 @@ describe('publishing a run of several leagues', function () {
     expect(await crossoversOf(db)).deep.equals(first)
   })
 
+  for (const side of ['home', 'away'] as const)
+    it(`gives no team more than its # Total once the ${side} team of a published crossover has left its division`, async () => {
+      const w = await world(`left_${side}`, {
+        leagues: ['Westside', 'Eastside']
+      })
+      const { ids, db } = w
+      await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+      const majors = ids.eastsideCurrentMajors
+      const game = await db
+        .selectFrom('games')
+        .select(['home_team_id', 'away_team_id'])
+        .where(
+          side === 'home' ? 'division_id' : 'cross_division_id',
+          '=',
+          majors
+        )
+        .where('cross_division_id', 'is not', null)
+        .orderBy('id')
+        .executeTakeFirstOrThrow()
+      const gone = side === 'home' ? game.home_team_id : game.away_team_id
+      const { id: _id, ...team } = await db
+        .selectFrom('teams')
+        .selectAll()
+        .where('id', '=', gone)
+        .executeTakeFirstOrThrow()
+      const newcomer = makeId('team')
+      await db
+        .insertInto('teams')
+        .values({ ...team, id: newcomer, name: 'Eastside Newcomers' })
+        .execute()
+      for (const table of ['division_teams', 'division_team_parents'] as const)
+        await db
+          .updateTable(table)
+          .set({ team_id: newcomer })
+          .where('team_id', '=', gone)
+          .where('division_id', '=', majors)
+          .execute()
+      const around = await build(w, 'westside', {
+        existing: 'workAround',
+        run: runOf(ids, ['westside', 'eastside'])
+      })
+      await publishPreview(db, w.actor, around, 0, w.clock)
+      const games = await db
+        .selectFrom('games')
+        .select(['home_team_id', 'away_team_id'])
+        .where('status', '!=', 'cancelled')
+        .execute()
+      const teams = await db
+        .selectFrom('division_teams')
+        .select('team_id')
+        .where('division_id', 'in', [
+          ids.westsideCurrentMajors,
+          ids.eastsideCurrentMajors
+        ])
+        .execute()
+      // Its opponent has its 4 with that game, and so has every other team, so
+      // no one is left to play the newcomer.
+      expect(
+        teams.map(({ team_id: id }) => [
+          id,
+          games.filter(each =>
+            [each.home_team_id, each.away_team_id].includes(id)
+          ).length
+        ])
+      ).deep.equals(
+        teams.map(({ team_id: id }) => [id, id === newcomer ? 0 : 4])
+      )
+    })
+
   it('asks about, and refuses a build made before, games with another league filed in its divisions', async () => {
     const w = await world('since', { leagues: ['Westside', 'Eastside'] })
     const { ids, db } = w

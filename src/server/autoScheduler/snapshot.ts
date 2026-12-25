@@ -507,9 +507,15 @@ export async function snapshot(
   const groupIn = new Map(
     groups.flatMap(group => group.divisionIds.map(id => [id, group] as const))
   )
+  const teamsIn = new Map(
+    divisions.map(
+      ({ id, teams }) => [id, new Set(teams.map(team => team.id))] as const
+    )
+  )
   /**
    * A game under each division of the run that counts it: both of a game
-   * between two, but for one of a group, which the engine reads as both's.
+   * between two, but for one of a group, which the engine reads as both's
+   * while its two teams still play in the group, each in a division of its own.
    */
   const counted = (
     game: FixedGame,
@@ -517,10 +523,20 @@ export async function snapshot(
   ): FixedGame[] => {
     const divisionId = runDivisionOf(inRun, { ...game, crossDivisionId })!
     const group = groupIn.get(divisionId)
+    const playsIn = (team: string): string | undefined =>
+      [divisionId, ...(group?.divisionIds ?? [])].find(
+        id => teamsIn.get(id)?.has(team) === true
+      )
+    const home = playsIn(game.homeTeamId)
+    const away = playsIn(game.awayTeamId)
     return crossDivisionId == null ||
       crossDivisionId === divisionId ||
       !inRun.has(crossDivisionId) ||
-      (group != null && group === groupIn.get(crossDivisionId))
+      (group != null &&
+        group === groupIn.get(crossDivisionId) &&
+        home != null &&
+        away != null &&
+        home !== away)
       ? [{ ...game, divisionId }]
       : [game, { ...game, divisionId: crossDivisionId }]
   }
