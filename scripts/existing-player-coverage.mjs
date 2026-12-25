@@ -67,6 +67,7 @@ const appSuites = [
   'src/app/App.searchTab.test.tsx',
   'src/app/screens/SearchDock.test.tsx',
   'src/app/components/SearchResultRow.test.tsx',
+  'src/app/components/KeptRows.test.tsx',
   'src/app/components/LocationPill.test.tsx',
   'src/app/components/BuildInfoModal.test.tsx',
   'src/app/screens/homeAddCreate.test.tsx',
