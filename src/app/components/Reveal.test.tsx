@@ -128,6 +128,22 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
   }
 }
 
+/**
+ * A child of the view named `r` that reads that view's height and opacity as
+ * its commit draws them, before the view's own layout effect sets any: what a
+ * phone draws first.
+ */
+function AsDrawn({
+  read
+}: {
+  read: (height: string, opacity: number) => void
+}): React.ReactElement {
+  useLayoutEffect(() => {
+    read(heightOf(), opacityOf())
+  }, [read])
+  return <Text>40 games scheduled.</Text>
+}
+
 /** Has Reveal run as on a phone; the function returned puts the web back. */
 function onPhone(): () => void {
   const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
@@ -785,6 +801,121 @@ describe('Reveal, on the phones', () => {
     await render(view('Three lines'))
     await frames(40)
     expect(heightOf()).equals('auto')
+  })
+
+  for (const resizes of [false, true])
+    it(`first drawn not shown${resizes ? ', asked to resize' : ''}, is drawn at nothing as it comes, and grows from there`, async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 100 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      let first: [string, number] | undefined
+      const read = (height: string, opacity: number): void => {
+        first = [height, opacity]
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} resizes={resizes}>
+          <AsDrawn read={read} />
+        </Reveal>
+      )
+      await render(view(false))
+      await frames(40)
+      expect(outer()).equals(null)
+      // The second time it went itself, and stands at nothing since.
+      for (let time = 0; time < 2; time++) {
+        first = undefined
+        await render(view(true))
+        // One that leaves room around its children takes that much for its
+        // margins to take back, so that what is under it does not move.
+        const none = resizes ? 16 : 0
+        expect(first).deep.equals([`${none}px`, 0])
+        const { marginTop, marginBottom } = getComputedStyle(outer()!)
+        expect(none + parseFloat(marginTop) + parseFloat(marginBottom)).equals(
+          0
+        )
+        await frames(60)
+        expect(parseFloat(heightOf())).greaterThan(none)
+        expect(parseFloat(heightOf())).lessThan(100)
+        await frames(600)
+        expect(heightOf()).equals(resizes ? '100px' : 'auto')
+        expect(opacityOf()).equals(1)
+        await render(view(false))
+        let least = 100
+        for (let frame = 0; outer() != null && frame < 60; frame++) {
+          await frames(FRAME_MS)
+          if (outer() != null) least = Math.min(least, parseFloat(heightOf()))
+        }
+        expect(outer()).equals(null)
+        expect(least).within(none, none + 10)
+      }
+    })
+
+  it('comes at its own height while it only fades, and at nothing once it moves again, however that changed while it was not in the page', async () => {
+    const drawn = laidOutAsDrawn({ r: 100 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    let reduced = true
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    await render(<Reveal key="settling">{null}</Reveal>)
+    await wait(0)
+    let first: string | undefined
+    const read = (height: string): void => {
+      first = height
+    }
+    const view = (shown: boolean, still = false): React.ReactElement => (
+      <Reveal testID="r" shown={shown} still={still}>
+        <AsDrawn read={read} />
+      </Reveal>
+    )
+    const change = async (next: boolean): Promise<void> => {
+      reduced = next
+      await act(async () => {
+        for (const hear of heard) hear(next)
+      })
+      await frames(60)
+    }
+    const comes = async (at: string, still = false): Promise<void> => {
+      first = undefined
+      await render(view(true, still))
+      expect(first).equals(at)
+      await frames(600)
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+      await render(view(false, still))
+      await frames(600)
+      expect(outer()).equals(null)
+    }
+    // Never shown yet, with Reduce Motion on.
+    await render(view(false))
+    await frames(40)
+    await change(false)
+    await comes('0px')
+    // Turned on and off while it is out of the page.
+    await change(true)
+    await comes('auto')
+    await change(false)
+    await comes('0px')
+    // Gone at once as it was still, then moving.
+    await render(view(false, true))
+    await frames(60)
+    await comes('auto', true)
+    await render(view(false))
+    await frames(60)
+    await comes('0px')
   })
 })
 
