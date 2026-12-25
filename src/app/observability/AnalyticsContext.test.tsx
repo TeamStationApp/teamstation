@@ -169,8 +169,13 @@ describe('Analytics app lifecycle and funnel', () => {
       expect(analyticsPage(name)).equals('login')
     for (const name of ['createGame', 'createGroup'])
       expect(analyticsPage(name)).equals('create')
-    expect(analyticsPage('scoreGame')).equals('scoring')
-    expect(analyticsPage('scoreOptions')).equals('scoring')
+    for (const name of [
+      'scoreGame',
+      'scoreOptions',
+      'practiceSetup',
+      'practiceGame'
+    ])
+      expect(analyticsPage(name)).equals('scoring')
     expect(analyticsPage('streaming')).equals('stream')
     expect(analyticsPage('home')).equals('home')
     for (const [code, expected] of [
