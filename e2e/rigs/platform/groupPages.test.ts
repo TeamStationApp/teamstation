@@ -92,6 +92,16 @@ describe('stableGolden', function () {
       { css: '.ticker', every: true }
     ])
   })
+
+  it('masks a hero card’s slug, and compares its button', async function () {
+    const web = drawnWeb(
+      '<div id="line"><span id="slug" data-testid="hero-slug">demohawks-0a1b2c3d4</span>' +
+        '<div id="copy" data-testid="hero-slug-copy"><span>content_copy</span></div></div>' +
+        '<span id="under" data-testid="hero-slug" data-undrawn>owls-0a1b2c3d4</span>'
+    )
+    await stableGolden(web, 'n0nce')
+    expect(marked(web.dom)).deep.equals(['slug'])
+  })
 })
 
 describe('the group pages', function () {

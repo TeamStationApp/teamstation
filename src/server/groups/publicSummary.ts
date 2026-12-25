@@ -41,6 +41,7 @@ import { annotatePending, pendingSchedule } from '../schedule/pendingProjection'
 import { inListOrder, pageOfHeld } from '../schedule/scheduleCursor'
 import { visibleScheduleGame } from '../schedule/visibleGames'
 import { listedIn } from '../seasons/crossDivision'
+import { slugFor } from '../slugs/slugs'
 import { followMerges } from '../teams/followMerges'
 import { teamHeadCoach } from '../teams/teamHeadCoach'
 import { assignedUmpireGames } from '../umpires/presence'
@@ -783,6 +784,10 @@ export async function groupDetail(
           }
   return {
     group,
+    slug:
+      ref.kind === 'team'
+        ? await slugFor(db, { kind: 'team', id: ref.id })
+        : undefined,
     canViewPrivate,
     nonMemberView,
     parents: await load(parentRefs),
