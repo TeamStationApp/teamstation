@@ -33,6 +33,7 @@ import {
   visibleScopes
 } from '../access'
 import { lockPlayerEdits, onePerson } from '../admin/people'
+import { isMachine } from '../auth/sessions'
 import type { ValkeyCache } from '../cache/valkeyCache'
 import { lockTeams } from '../db/advisoryLocks'
 import type { Database } from '../db/database'
@@ -69,6 +70,7 @@ import {
   statDivisionOn
 } from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
+import { slugFor } from '../slugs/slugs'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { playerFilterOf } from '../stats/rows'
 import {
@@ -209,6 +211,11 @@ export function playerRoutes(
 
       res.json({
         userId,
+        // Whoever opens the page sees it; no machine opens one, and its
+        // letters are the player's name.
+        slug: isMachine(actor)
+          ? undefined
+          : await slugFor(db, { kind: 'user', id: userId }),
         gumboId: await gumboIdOf(db, userId),
         name: (
           await publicNames(

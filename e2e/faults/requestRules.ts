@@ -87,6 +87,13 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     query: 'slug'
   },
   {
+    name: 'player',
+    method: 'GET',
+    path: /^\/api\/v1\/players\/[^/]+$/
+  },
+  { name: 'dm-reach', method: 'GET', path: /^\/api\/v1\/chat\/dm-reach$/ },
+  { name: 'dm-start', method: 'POST', path: /^\/api\/v1\/chat\/dms$/ },
+  {
     name: 'socket',
     method: 'GET',
     path: /^\/socket$/,

@@ -45,6 +45,7 @@ function settings(displayName: string): AccountSettings {
       isAdmin: false,
       avatarUrl: null
     },
+    slug: undefined,
     hasPassword: false,
     passwordNeedsUpgrade: false,
     passwordParameters: null,
