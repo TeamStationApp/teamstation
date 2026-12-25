@@ -405,6 +405,11 @@ export function assessmentPaths(
         'assessor',
         { type: 'string', enum: ['me'] },
         'Narrow the JSON answer to the caller’s own readings, notes and averages. Not with CSV formats.'
+      ),
+      query(
+        'since',
+        string,
+        'The `token` of the JSON answer already held, sent with the same filters. While nothing has changed since, the answer is `{ unchanged: true }` alone. Not with CSV formats.'
       )
     ],
     true

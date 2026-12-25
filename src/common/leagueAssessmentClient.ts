@@ -78,7 +78,11 @@ const asDetail: Cleaner<AssessmentDetail> = asObject({
   players: asArray(asObject(player)),
   assessors: asArray(asObject(person))
 })
-const result: Cleaner<AssessmentResults> = asObject({
+/** Results as read, with what a poll sends back to ask only for a change. */
+export type ReadResults = AssessmentResults & { token?: string }
+const result: Cleaner<ReadResults> = asObject({
+  // A server from before the token sends none.
+  token: asOptional(asString),
   assessment: asDetail,
   players: asArray(
     asObject({
@@ -215,6 +219,19 @@ export function leagueAssessmentClient(request: Request) {
             : '?' + players.map(player => 'player=' + enc(player)).join('&')),
         result
       ),
+    /** The results, or null when nothing changed since those `token` came with. */
+    resultsSince: async (
+      league: string,
+      id: string,
+      token: string
+    ): Promise<ReadResults | null> => {
+      const answer = await request(
+        'GET',
+        record(league, id) + '/results?since=' + enc(token),
+        asEither(asObject({ unchanged: asLiteral(true) }), result)
+      )
+      return 'unchanged' in answer ? null : answer
+    },
     /** The assessment with every player, and of the readings only the caller's. */
     myResults: async (league: string, id: string) =>
       await request('GET', record(league, id) + '/results?assessor=me', result),
