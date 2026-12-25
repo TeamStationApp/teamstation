@@ -374,6 +374,7 @@ const appSuites = [
   // The field priority table, and its screen.
   'src/app/components/PriorityRankTable.test.tsx',
   'src/app/screens/FieldRanksScreen.test.tsx',
+  'src/app/components/NameLine.test.tsx',
   // The leagues, seasons and fields of a run.
   'src/app/screens/LeagueSearchScreen.test.tsx',
   'src/app/screens/NeedsSeason.test.tsx',
