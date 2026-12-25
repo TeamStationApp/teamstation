@@ -2,10 +2,45 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { type StatsPhone, statsReader } from '../../../rigs/people/statsPhone'
-import { topToBottom, totalsShown } from '../../../rigs/people/statsPhoneLogic'
+import {
+  type Node,
+  topToBottom,
+  totalsShown
+} from '../../../rigs/people/statsPhoneLogic'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * Swipes the filter sheet's list until the row `pick` finds ends above Show
+ * these, where a tap on its middle presses the row and not the buttons or the
+ * sheet's foot. The phone's drivers count a row clipped by the list as on
+ * screen, so its bounds are checked against the buttons, not the screen.
+ */
+async function intoFilterList(
+  phone: StatsPhone,
+  what: string,
+  pick: (nodes: Node[]) => Node | undefined
+): Promise<void> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const nodes = await phone.nodes()
+    const row = pick(nodes)?.bounds
+    const show = nodes.find(n => n.text === 'Show these')?.bounds
+    if (show == null) throw new Error('the filter sheet has no Show these')
+    if (row != null && row.height > 0 && row.y + row.height <= show.y - 4)
+      return
+    const x = Math.round(phone.screen.width / 2)
+    await phone.m.swipe({
+      startX: x,
+      startY: Math.round(show.y - 40),
+      endX: x,
+      endY: Math.round(Math.max(show.y - 260, phone.screen.height * 0.2)),
+      duration: phone.native ? 900 : 400
+    })
+    await sleep(500)
+  }
+  throw new Error(`${what} never came clear of Show these in the filter list`)
 }
 
 /** A tap on a player's name opens their page, with its filter. */
@@ -218,19 +253,33 @@ export default defineHarness({
       // The season Fall 2025 shows its year, 2025, under its name, and on the
       // web that is a text of its own: the year's own choice is the 2025
       // under By year. The years are the sheet's last rows, so the list is
-      // scrolled to each choice before it is tapped, and the screen then names
-      // the filter chosen after its game count ("12 games · 2025").
+      // swiped until each choice ends above Show these before it is tapped,
+      // and the screen then names the filter chosen after its game count
+      // ("12 games · 2025").
+      const byYear = (nodes: Node[]): Node | undefined => {
+        const heading = nodes.find(n => n.text === 'By year')?.bounds
+        return heading == null
+          ? undefined
+          : nodes.find(
+              n =>
+                n.text === '2025' && n.bounds != null && n.bounds.y > heading.y
+            )
+      }
       const choices = [
-        { name: 'Fall 2025', tap: { text: 'Fall 2025' } },
-        { name: '2025', tap: { text: '2025', below: { text: 'By year' } } }
+        {
+          name: 'Fall 2025',
+          tap: { text: 'Fall 2025' },
+          pick: (nodes: Node[]) => nodes.find(n => n.text === 'Fall 2025')
+        },
+        {
+          name: '2025',
+          tap: { text: '2025', below: { text: 'By year' } },
+          pick: byYear
+        }
       ]
-      for (const { name: choice, tap } of choices) {
+      for (const { name: choice, tap, pick } of choices) {
         await phone.m.tapOn({ text: 'Filter stats' })
-        await phone.m.scrollUntilVisible({
-          element: tap,
-          direction: 'DOWN',
-          centerElement: true
-        })
+        await intoFilterList(phone, choice, pick)
         await phone.m.tapOn(tap)
         await phone.m.tapOn({ text: 'Show these' })
         await sleep(1500)

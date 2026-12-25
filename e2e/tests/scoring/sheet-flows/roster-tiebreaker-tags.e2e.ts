@@ -199,7 +199,7 @@ async function rosterInteractions(run: Sheets): Promise<void> {
 async function overrideAppearance(run: Sheets): Promise<void> {
   const { s } = run
   await s.menu('Overrides')
-  await s.reach('Batter')
+  await s.reach('Batter', { above: 'Apply Override' })
   await s.tap('Batter')
   await s.capture('overrides-choice')
   await s.tap('Cancel')

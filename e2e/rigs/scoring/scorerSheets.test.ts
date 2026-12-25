@@ -5,6 +5,7 @@ import { PNG } from 'pngjs'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, Surface } from '../../core/spec'
 import {
+  abovePinned,
   appKindOf,
   begin,
   bookReader,
@@ -21,7 +22,6 @@ import {
   PAGE_TEXT,
   safariChromeTop,
   scorerOn,
-  SHEET_FOOTER,
   signedOut,
   textOf,
   timing,
@@ -826,38 +826,23 @@ describe('scorerSheets', function () {
     // The address field at the top is not at the foot.
     const top: Node = { id: 'URL', bounds: box(17, 60) }
     expect(safariChromeTop([...page, toolbar, top], page, window)).equals(790)
+    // The pill Safari leaves when its bars collapse, with no toolbar row, is
+    // not the toolbar: reach measures the collapsed bar there instead.
+    expect(safariChromeTop([...page, address], page, window)).equals(undefined)
   })
 
-  it("holds a control above a scoring sheet's pinned footer, unless it is in it", function () {
-    const window = box(0, 0, 393, 852)!
-    const footer: Node = {
-      id: SHEET_FOOTER,
-      bounds: { x: 0, y: 690, width: 393, height: 90 }
-    }
+  it('holds a control above the pinned footer whose button it names', function () {
     const apply: Node = {
       text: 'Apply Override',
       type: 'Button',
       bounds: { x: 17, y: 702, width: 359, height: 45 }
     }
-    const batter: Node = {
-      text: 'Batter',
-      type: 'Button',
-      bounds: box(17, 660)
-    }
-    const nodes = [footer, apply, batter]
-    for (const native of [true, false]) {
-      expect(clearFoot(nodes, window, 'Batter', native, undefined, 790)).equals(
-        684
-      )
-      // The footer's own button is held only by the window or Safari.
-      expect(
-        clearFoot(nodes, window, 'Apply Override', native, undefined, 790)
-      ).equals(native ? 852 : 784)
-    }
-    // Two sheets' footers: which is on top is unknown, so neither holds it.
-    expect(clearFoot([...nodes, { ...footer }], window, 'Batter', true)).equals(
-      852
-    )
+    // The footer's padding starts 12 above its button; 6 clear of that.
+    expect(abovePinned([apply], 784, 'Apply Override')).equals(684)
+    // A lower limit already holds it, and with no such button nothing changes.
+    expect(abovePinned([apply], 600, 'Apply Override')).equals(600)
+    expect(abovePinned([], 784, 'Apply Override')).equals(784)
+    expect(abovePinned([apply], 784)).equals(784)
   })
 
   it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {
