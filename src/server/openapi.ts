@@ -4961,7 +4961,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string', default: '' },
               description:
-                'With hasVideo: case-insensitive public name substring; omitted: all. Results add optional videoSeason {name, leagueName}, null without a season, from the latest accessible recorded game; latestVideoAt is the newest visible upload time and videoRelationship is member (including guardian), following, admin, or other, in that priority order.'
+                'With hasVideo: case-insensitive public name substring, or the whole slug of a team of the list; omitted: all. Results add optional videoSeason {name, leagueName}, null without a season, from the latest accessible recorded game; latestVideoAt is the newest visible upload time and videoRelationship is member (including guardian), following, admin, or other, in that priority order.'
             },
             {
               name: 'limit',
@@ -4987,7 +4987,8 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string', maxLength: 120, default: '' },
               description:
-                'Public discovery by group name, city or region; used with ' +
+                'Public discovery by group name, city or region, or by a ' +
+                'team\u2019s whole slug, which answers that team alone; used with ' +
                 'view=public. Each public team row also carries ' +
                 '`seasonNames`, the seasons it is in, newest first, and ' +
                 '`staffNames`, its staff as public short names (`First L.`), ' +
@@ -8421,7 +8422,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary:
             'Who people are here, by the ids another service has, or the players you guard',
           description:
-            'With forGroupKind and forGroupId, only administrators of that group may search sign-in accounts. q matches only the name mayViewFullNames permits: full name or first name and last initial. Returns at most five {userId, displayName, avatarUrl, affiliations} rows with a signed photo URL (or null) and the affiliation line: the guarded players, guardians and teams the caller may see, named as the caller may read them, empty when none is visible; prefix matches first and stable name/id ties. Empty q returns []. Repeated exclude removes selected account IDs before the limit. This mode cannot be combined with other filters. ' +
+            'With forGroupKind and forGroupId, only administrators of that group may search sign-in accounts. q matches only the name mayViewFullNames permits: full name or first name and last initial; a whole slug answers the one account it names. Returns at most five {userId, displayName, avatarUrl, affiliations} rows with a signed photo URL (or null) and the affiliation line: the guarded players, guardians and teams the caller may see, named as the caller may read them, empty when none is visible; prefix matches first and stable name/id ties. Empty q returns []. Repeated exclude removes selected account IDs before the limit. This mode cannot be combined with other filters. ' +
             'A play names people by their numeric gumboId, so a sender ' +
             'asks this with the ids it holds first. Each answer is ' +
             '`{ userId, gumboId, externalIds, shortName, avatarUrl }`: a person, ' +
@@ -8436,13 +8437,18 @@ export function openApiDocument(version: string): OpenApiDocument {
             'is the players you are a guardian of, sorted by short name, ' +
             'each with empty `externalIds`; any other `guardedBy` is 400, ' +
             'and so is `guardedBy` beside `externalId`. ' +
+            'With `slug` alone, the answer is the one person the whole slug ' +
+            'names, `{userId, shortName}` with the public short name, or ' +
+            'nobody; an account that has asked for 60 slugs naming nobody in ' +
+            'ten minutes is then answered only people whose page it may open. ' +
             'With view=administration, a signed-in node ' +
             'administrator instead receives account identity and node/suspension ' +
-            'state, filtered by query (name or verified email, at most 120 ' +
-            'characters). This view requires no externalId and does not alter ' +
+            'state, filtered by query (name or verified email, or the whole ' +
+            'slug of one of them, at most 120 characters). This view requires no externalId and does not alter ' +
             'the default identity-lookup response. ' +
             'With view=directory, a signed-in node administrator searches ' +
-            'open accounts by name or any address, and receives at most 10 ' +
+            'open accounts by name, any address or a whole slug, and ' +
+            'receives at most 10 ' +
             '`{userId, displayName, avatarUrl, email, affiliations}`: `email` ' +
             'is the address that matched, else the primary, and ' +
             '`affiliations` the line Add Person shows under a name. ' +
@@ -8554,6 +8560,13 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'Administration view only: true lists only accounts with node access. Omitted or false includes all matching accounts. All matching accounts are returned.'
             },
             {
+              name: 'slug',
+              in: 'query',
+              schema: { type: 'string', minLength: 1 },
+              description:
+                'One person\u2019s whole slug, such as moob-7k2q9xwd; takes no other parameter. Omitted: the other ways of asking.'
+            },
+            {
               name: 'externalId',
               in: 'query',
               required: false,
@@ -8587,7 +8600,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string', maxLength: 100, default: '' },
               description:
-                'With hasVideo: results add optional recentVideoTeams [{id,name}], up to two teams from actual participation in accessible recordings, newest first; case-insensitive public name substring (omitted: all); never private names. With forTeam: matched as the search socket matches people, ignoring case and accents: the more words of the name you are shown it matches, the higher; a stored surname you are not shown finds nobody unless the stored first and last names are typed whole. Text with no letters or digits finds nobody. With view=directory: at most 120 characters, matched anywhere in the display name or any address, ignoring case; those whose name or an address starts with it come first, then by name; empty answers [].'
+                'With hasVideo: results add optional recentVideoTeams [{id,name}], up to two teams from actual participation in accessible recordings, newest first; case-insensitive public name substring, or the whole slug of a player of the list (omitted: all); never private names. With forTeam: matched as the search socket matches people, ignoring case and accents: the more words of the name you are shown it matches, the higher; a stored surname you are not shown finds nobody unless the stored first and last names are typed whole. Text with no letters or digits finds nobody. With view=directory: at most 120 characters, matched anywhere in the display name or any address, ignoring case; those whose name or an address starts with it come first, then by name; empty answers [].'
             },
             {
               name: 'limit',
@@ -8639,7 +8652,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'Find a team to follow',
           description:
             'Anybody signed in. `q` needs at least 2 characters (400 ' +
-            'otherwise) and matches anywhere in the name, ignoring case. At ' +
+            'otherwise) and matches anywhere in the name, ignoring case; a ' +
+            'whole slug answers the one team it names. At ' +
             'most 20 full, unmerged teams, by name, each ' +
             '`{id, name, logoUrl, seasons: [{id, title}], following}`, where ' +
             'a season title is `<league> <season>` when it has a league.',
@@ -9192,7 +9206,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'The people the caller may start a DM with',
           description:
             'Exactly those the DM rules let the caller name, whose name holds ' +
-            '`q`, at most 50: `{userId, shortName, compactName?, ' +
+            '`q`, or the one of them a whole slug names, at most 50: ' +
+            '`{userId, shortName, compactName?, ' +
             'avatarUrl, affiliations}`, `compactName` the public label beside a full ' +
             '`shortName`, `affiliations` the line under the name (guarded ' +
             'players, guardians and teams the caller may see, empty when none ' +
@@ -9287,7 +9302,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`playerIds`); otherwise 403 `notCandidate`. Their included ' +
             'adults: guardians, adult family members, and the adult ' +
             'admins, coaches, assistants, owners and managers of the teams ' +
-            'they play on, whose name holds `q` when given. Never the ' +
+            'they play on, whose name holds `q`, or whose whole slug it ' +
+            'is, when given. Never the ' +
             'caller. Each is `{userId, shortName, compactName?, label}`.',
           security: [{ bearer: [] }],
           parameters: [

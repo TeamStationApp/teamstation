@@ -37108,13 +37108,23 @@
     },
     {
       "id": "people/slugs/find#add-player",
-      "title": "A whole slug finds its one team or person in Search, Add Player and a league’s Add players",
+      "title": "A whole slug finds its one team or person in every field that looks for one",
       "kind": "e2e",
       "covers": [
         "src/server/slugs/**",
         "src/server/search/**",
         "src/server/users/rosterCandidates.ts",
         "src/server/assessments/candidates.ts",
+        "src/server/routes/groups.ts",
+        "src/server/routes/follows.ts",
+        "src/server/routes/chat.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/routes/users.ts",
+        "src/server/umpires/admin.ts",
+        "src/server/users/peopleCandidates.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/admin/nodeAdministration.ts",
+        "src/app/chat/MentionPicker.tsx",
         "src/app/components/KeptRows.tsx",
         "src/app/components/SearchResultRow.tsx",
         "src/app/hooks/useRosterCandidates.ts",
@@ -37126,7 +37136,10 @@
       "stack": "isolated",
       "fixtures": [
         "search",
-        "existing-player"
+        "existing-player",
+        "game-form",
+        "umpire-chat",
+        "settings-league"
       ],
       "exclusive": true,
       "surfaces": {
@@ -37158,7 +37171,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 25,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -37167,14 +37180,24 @@
       "file": "e2e/tests/people/slugs/find.e2e.ts"
     },
     {
-      "id": "people/slugs/find#search-tab",
-      "title": "A whole slug finds its one team or person in Search, Add Player and a league’s Add players",
+      "id": "people/slugs/find#limited-fields",
+      "title": "A whole slug finds its one team or person in every field that looks for one",
       "kind": "e2e",
       "covers": [
         "src/server/slugs/**",
         "src/server/search/**",
         "src/server/users/rosterCandidates.ts",
         "src/server/assessments/candidates.ts",
+        "src/server/routes/groups.ts",
+        "src/server/routes/follows.ts",
+        "src/server/routes/chat.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/routes/users.ts",
+        "src/server/umpires/admin.ts",
+        "src/server/users/peopleCandidates.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/admin/nodeAdministration.ts",
+        "src/app/chat/MentionPicker.tsx",
         "src/app/components/KeptRows.tsx",
         "src/app/components/SearchResultRow.tsx",
         "src/app/hooks/useRosterCandidates.ts",
@@ -37186,7 +37209,10 @@
       "stack": "isolated",
       "fixtures": [
         "search",
-        "existing-player"
+        "existing-player",
+        "game-form",
+        "umpire-chat",
+        "settings-league"
       ],
       "exclusive": true,
       "surfaces": {
@@ -37206,7 +37232,129 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/find",
+      "file": "e2e/tests/people/slugs/find.e2e.ts"
+    },
+    {
+      "id": "people/slugs/find#opposing-team",
+      "title": "A whole slug finds its one team or person in every field that looks for one",
+      "kind": "e2e",
+      "covers": [
+        "src/server/slugs/**",
+        "src/server/search/**",
+        "src/server/users/rosterCandidates.ts",
+        "src/server/assessments/candidates.ts",
+        "src/server/routes/groups.ts",
+        "src/server/routes/follows.ts",
+        "src/server/routes/chat.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/routes/users.ts",
+        "src/server/umpires/admin.ts",
+        "src/server/users/peopleCandidates.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/admin/nodeAdministration.ts",
+        "src/app/chat/MentionPicker.tsx",
+        "src/app/components/KeptRows.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/hooks/useRosterCandidates.ts",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/scoring/ExistingPlayerSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search",
+        "existing-player",
+        "game-form",
+        "umpire-chat",
+        "settings-league"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/find",
+      "file": "e2e/tests/people/slugs/find.e2e.ts"
+    },
+    {
+      "id": "people/slugs/find#search-tab",
+      "title": "A whole slug finds its one team or person in every field that looks for one",
+      "kind": "e2e",
+      "covers": [
+        "src/server/slugs/**",
+        "src/server/search/**",
+        "src/server/users/rosterCandidates.ts",
+        "src/server/assessments/candidates.ts",
+        "src/server/routes/groups.ts",
+        "src/server/routes/follows.ts",
+        "src/server/routes/chat.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/routes/users.ts",
+        "src/server/umpires/admin.ts",
+        "src/server/users/peopleCandidates.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/admin/nodeAdministration.ts",
+        "src/app/chat/MentionPicker.tsx",
+        "src/app/components/KeptRows.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/hooks/useRosterCandidates.ts",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/scoring/ExistingPlayerSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search",
+        "existing-player",
+        "game-form",
+        "umpire-chat",
+        "settings-league"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
       "guards": [],
       "faults": [],
       "manual": false,

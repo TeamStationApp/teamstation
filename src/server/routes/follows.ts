@@ -12,6 +12,7 @@ import type { MediaContext } from '../media/mediaContext'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { findSlug } from '../slugs/slugs'
 import { teamStaff } from '../teams/teamStaff'
 
 /** A search needs this many characters, so one letter never lists the site. */
@@ -28,7 +29,7 @@ export const MAX_SEARCH_RESULTS = 20
  * games, box scores, stats and videos still answer 404, because a follow is
  * kept out of `teamIds` (`visibleScopes`).
  *
- * - `GET /teams/search?q=` finds teams to follow;
+ * - `GET /teams/search?q=` finds teams to follow, by name or by a whole slug;
  * - `PUT` and `DELETE /teams/:teamId/follow` follow and unfollow, both
  *   idempotent, answering `{ following }`;
  * - `GET /me/follows` lists the teams the caller follows;
@@ -56,11 +57,20 @@ export function followRoutes(
           `A search needs at least ${MIN_SEARCH_LENGTH} characters`
         )
       }
-      const teams = await db
+      const full = db
         .selectFrom('teams')
         .select(['id', 'name', 'logo_path as logoPath'])
         .where('kind', '=', 'full')
         .where('merged_into', 'is', null)
+      const slug = await findSlug(db, actor, query, ['team'])
+      if (slug != null) {
+        const team = await full.where('id', '=', slug.id).executeTakeFirst()
+        if (team != null) {
+          res.json(await followable(db, media, actor.userId, [team]))
+          return
+        }
+      }
+      const teams = await full
         .where('name', 'ilike', `%${escapeLike(query)}%`)
         .orderBy('name')
         .orderBy('id')

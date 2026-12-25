@@ -911,6 +911,8 @@ function runWorker(): void {
     manageRoutes(db, { sendInvite: sendAccountInvite, sendAdded, publicUrl })
   )
   app.use('/api/v1', peopleRoutes(db, mediaContext, { sendAdded, publicUrl }))
+  // Before `groupRoutes`, whose `/teams/:id` would answer `/teams/search`.
+  app.use('/api/v1', followRoutes(db, mediaContext))
   app.use(
     '/api/v1',
     groupRoutes(
@@ -939,7 +941,6 @@ function runWorker(): void {
   app.use('/api/v1', umpireRoutes(db, mediaContext, { push: pushQueue }))
   app.use('/api/v1', notificationRoutes(db))
   app.use('/api/v1', guardianRoutes(db, { sendInvite, publicUrl }))
-  app.use('/api/v1', followRoutes(db, mediaContext))
   app.use('/api/v1', seasonRoutes(db, mediaContext))
   app.use(
     '/api/v1',

@@ -1223,6 +1223,10 @@ describe('the server process', function () {
         // Signed out, a chat route answers through the app as it is wired.
         const chats = await fetch(`${base}/api/v1/chat/conversations`)
         expect(chats.status).equals(401)
+        // So does the search for a team to follow, which `/teams/:id` would
+        // answer with 404 were it asked first.
+        const teams = await fetch(`${base}/api/v1/teams/search?q=Haw`)
+        expect(teams.status).equals(401)
         const unknown = await fetch(`${base}/api/v1/no-such-route`)
         expect(unknown.status).equals(404)
         // The search socket takes its upgrade, signed out too.
