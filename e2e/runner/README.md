@@ -217,18 +217,29 @@ there is named as ignored); by path, what
 the runner left in its state directory and never deletes (partial
 director-take downloads in
 `fixtures/director-take/.partial/`), each to be removed by name once no
-run uses it; the runner's daemon home; `checkTools()`; a local `mason daemon` browser opened on
-the doctor's own page (`DOCTOR_PAGE`, a `data:` URL with its title in
-large text; the daemon's own Chromium, or `TS_E2E_H264_CHROME`'s
-browser when set), screenshotted as `doctor-browser.png` in its run
-directory and shut down; which mapped testing secrets Mason has; where a
+run uses it; the runner's daemon home; `checkTools()`; one generic Mason
+mesh browser, leased through the runner's mesh browser pool for five
+minutes at most (`DOCTOR_LEASE_SECONDS`, never renewed, so one it never
+releases ends by itself; never a browser the settings' `excludeDevices`
+names), the doctor's own page (`DOCTOR_HTML`, its title
+in large text) drawn there by writing it into `about:blank`, because a
+mesh browser opens web addresses only, screenshotted as
+`doctor-browser.png` in its run directory and released, the line naming
+the browser and its version (when no generic browser it may lease is
+free and at least one is held by another lease or in use, it says
+`mesh browser: skipped: no free Mason browser (…)`, which does not change
+the exit code; a mesh that lists none it may lease, or only ones listed
+not ready or not available, is Blocked `runner:needs-mason-browser`);
+which mapped testing secrets Mason has; where a
 pool stack's dev Space comes from (`--dev-space`, else Mason's `DEV_SPACE`,
 with whether Mason has it) and where its certificate archives are kept
 (the testing Space's `stack-certificates/`, or `TS_E2E_CERTIFICATES`'s
 directory); and the Mason shortfalls of the selected scenarios of this checkout's
 `e2e/manifest.json` (streaming's included), totalled. Every check runs
 whatever the ones before it answered. Exit 0, or 2 when any is Blocked or
-fails.
+fails. The doctor never starts a browser or a daemon on its own machine,
+and runs the mesh browser check only once the client, the `mason` binary,
+the target, its status and the daemon home all answered.
 
 Stopped by SIGINT (^C) or SIGTERM (a kill), a lone run says so and lets go
 of what it holds, as its `finally` would (`held.mjs`, `cli.mjs`

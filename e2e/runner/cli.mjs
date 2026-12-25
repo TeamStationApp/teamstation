@@ -57,9 +57,10 @@
 //
 // `doctor` is the preflight: the target and whether it answers, the
 // committed settings, the client, the pinned binary and its drivers/, the
-// runner's daemon home, the tools (tools.mjs checkTools), a local `mason
-// daemon` browser opened and screenshotted, which testing secrets Mason
-// has, and the Mason shortfalls of this checkout's selected scenarios;
+// runner's daemon home, the tools (tools.mjs checkTools), one leased
+// generic Mason mesh browser drawn on, screenshotted and released (or
+// skipped when none is free), which testing secrets Mason has, and the
+// Mason shortfalls of this checkout's selected scenarios;
 // exit 0, or 2 when anything is Blocked or fails. `exec` runs one command
 // with what a run hands over (handover.mjs): a run directory, the named
 // testing secrets (or those on stdin), the handover file and environment;
@@ -73,11 +74,10 @@ import {
   realpathSync,
   writeFileSync
 } from 'node:fs'
-import { constants as osConstants } from 'node:os'
+import { constants as osConstants, hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { openLocalBrowser } from './browsers.mjs'
 import { parseLeases } from './callerLeases.mjs'
 import { capabilitiesOf, DEVICE_CLASSES } from './capabilities.mjs'
 import {
@@ -137,9 +137,21 @@ import {
   execFile,
   versionRefusal
 } from './mason/remote.mjs'
-import { isFree, isPhysical, nodeOf, releaseLeasesByHolder } from './mesh.mjs'
+import {
+  excludedSet,
+  isFree,
+  isPhysical,
+  nodeOf,
+  releaseLeasesByHolder
+} from './mesh.mjs'
+import {
+  BROWSER_GAP,
+  browserDown,
+  browserGap,
+  browserPool
+} from './meshBrowsers.mjs'
 import { requirePushed } from './pushed.mjs'
-import { newRunId, runOne } from './run.mjs'
+import { leaseHolder, newRunId, runOne } from './run.mjs'
 import {
   Blocked,
   HarnessFault,
@@ -639,8 +651,22 @@ export const manifestNeeds = (row, checkout) => ({
       : dumpWorlds(checkout, row.scenario.fixtures ?? []).length
 })
 
-/** The page the doctor opens in the local browser: text it can be seen to have drawn. */
-export const DOCTOR_PAGE = `data:text/html,${encodeURIComponent('<!doctype html><title>teamstation-e2e doctor</title><body style="font:48px sans-serif;padding:64px"><h1>teamstation-e2e doctor</h1><p>The local mason daemon browser opened this page.</p></body>')}`
+/** The page the doctor writes into the leased mesh browser's blank tab (a mesh browser opens web addresses only, never a `data:` URL): text it can be seen to have drawn. */
+export const DOCTOR_HTML =
+  '<!doctype html><title>teamstation-e2e doctor</title><body style="font:48px sans-serif;padding:64px"><h1>teamstation-e2e doctor</h1><p>A Mason mesh browser drew this page.</p></body>'
+
+/** How long the doctor's mesh browser lease lasts at most, so one it never releases ends by itself. */
+export const DOCTOR_LEASE_SECONDS = 300
+
+/**
+ * The timers the doctor's browser pool renews its lease with: none. The
+ * check takes seconds, so its lease is never renewed and ends
+ * DOCTOR_LEASE_SECONDS after it was taken, whatever the doctor is doing.
+ */
+export const DOCTOR_TIMERS = Object.freeze({
+  setInterval: () => undefined,
+  clearInterval: () => undefined
+})
 
 /**
  * `doctor`: one line (or a few) per check, never a key. Answers 0, or 2
@@ -668,7 +694,8 @@ export async function doctor(flags, deps, say) {
       return undefined
     }
   }
-  const runDir = join(config.runsDir, `doctor-${(deps.newRunId ?? newRunId)()}`)
+  const runId = (deps.newRunId ?? newRunId)()
+  const runDir = join(config.runsDir, `doctor-${runId}`)
   mkdirSync(runDir, { recursive: true })
   say(`doctor: ${runDir}`)
 
@@ -689,6 +716,8 @@ export async function doctor(flags, deps, say) {
     say(`drivers: ${driversOf(mason.bin)}`)
   }
   // The target: where it is from, never its key, and whether its test devices answer, and its host accepts the installed mason.
+  // Whether the target's status answered: a target that did not is never connected, so the doctor rides out no outage there.
+  let status
   const target = await attempt('target', async () =>
     (deps.masonTarget ?? masonTarget)({ env })
   )
@@ -699,7 +728,7 @@ export async function doctor(flags, deps, say) {
     say(
       `build key: ${build == null ? `not set (${BUILD_KEY_ENV}): a device role that installs an app is Blocked` : build.source}`
     )
-    await attempt('target status', async () => {
+    status = await attempt('target status', async () => {
       const url = `${devicesUrl(target.origin)}/status`
       let reply
       try {
@@ -721,6 +750,7 @@ export async function doctor(flags, deps, say) {
         )
       if (!reply.ok) throw new Blocked(`GET ${url} answered ${reply.status}`)
       say(`status: GET ${url} answered ${reply.status}`)
+      return true
     })
   }
 
@@ -756,52 +786,126 @@ export async function doctor(flags, deps, say) {
   )
   for (const line of lines ?? []) say(`tool ${line}`)
 
-  // A local mason daemon browser: attached on about:blank, navigated to DOCTOR_PAGE (so the screenshot shows
-  // a page the browser drew, not a blank frame), screenshotted, shut down. The browser is the daemon's own
-  // Chromium, as a harness web attach asks, or TS_E2E_H264_CHROME's, as an H.264 one does.
-  if (client != null && mason != null && home != null) {
-    const chrome =
-      env.TS_E2E_H264_CHROME != null && env.TS_E2E_H264_CHROME !== ''
-        ? env.TS_E2E_H264_CHROME
-        : 'chromium'
-    await attempt(
-      `local browser (${chrome === 'chromium' ? "the daemon's chromium" : `TS_E2E_H264_CHROME ${chrome}`})`,
-      async () => {
-        const local = await (deps.readyLocalDaemon ?? readyLocalDaemon)({
-          env,
-          scratch: runDir,
-          stateDir: config.stateDir,
-          say
-        })
-        const opened = await (deps.openLocalBrowser ?? openLocalBrowser)({
-          Mason: client.Mason,
-          name: `e2e-doctor-${process.pid}`,
-          home: local.home,
-          profiles: join(runDir, 'browser-profiles'),
-          logDir: runDir,
-          say
-        })
+  // One generic Mason mesh browser, leased through the runner's pool as a row leases one (never a browser the
+  // settings' excludeDevices names), attached on about:blank, DOCTOR_HTML written into it (so the screenshot shows
+  // a page the browser drew, not a blank frame), screenshotted and released. A mesh with no generic browser it may
+  // lease is a block; one whose every such browser is held is a skip.
+  // Nothing starts on this machine: the run directory's Mason homes serve the in-process client alone.
+  if (
+    client != null &&
+    mason != null &&
+    target != null &&
+    status === true &&
+    home != null
+  ) {
+    await attempt('mesh browser', async () => {
+      const local = await (deps.readyLocalDaemon ?? readyLocalDaemon)({
+        env,
+        scratch: runDir,
+        stateDir: config.stateDir,
+        say
+      })
+      let connected
+      // The check's own error, which a failed close after it is named under, never replaces.
+      let failure
+      const closing = async close => {
         try {
-          const page = await opened.client.attach({
-            device: 'doctor',
+          await close()
+        } catch (error) {
+          if (failure == null || typeof failure !== 'object') throw error
+          failure.lines = [
+            ...(failure.lines ?? []),
+            `and then: ${error instanceof Error ? error.message : String(error)}`
+          ]
+        }
+      }
+      try {
+        connected = await (deps.connectTarget ?? connectTarget)({
+          Mason: client.Mason,
+          target,
+          home: local.home,
+          say,
+          sleep: deps.sleep ?? hubSleep,
+          ride: false
+        })
+        const excluded = excludedSet(config.excludeDevices)
+        // A mesh with no generic browser the doctor may lease, or only ones listed not ready or not available, can never serve the check: that blocks, it is no skip.
+        const listed = await connected.devices()
+        const gap =
+          browserGap(listed, { needs: [] }, { excluded }) ??
+          browserDown(listed, { needs: [] }, { excluded })
+        if (gap != null) throw new Blocked(gap)
+        const pool = (deps.browserPool ?? browserPool)(
+          connected,
+          { needs: [] },
+          {
+            ttlSec: DOCTOR_LEASE_SECONDS,
+            holder: leaseHolder({
+              runId,
+              label: 'doctor',
+              host: deps.hostname ?? hostname()
+            }),
+            waitMinutes: 0,
+            excluded,
+            timers: DOCTOR_TIMERS,
+            say
+          }
+        )
+        let browser
+        try {
+          browser = await pool.open()
+        } catch (error) {
+          if (
+            error instanceof Blocked &&
+            error.message.startsWith(BROWSER_GAP)
+          ) {
+            say(
+              `mesh browser: skipped: no free Mason browser (${error.message})`
+            )
+            return
+          }
+          throw error
+        }
+        let page
+        try {
+          page = await connected.attach({
+            device: browser.id,
             platform: 'web',
             url: 'about:blank',
             appId: 'about:blank',
-            extra: { browser: chrome, headed: false, windowSize: '1280x800' }
+            extra: { windowSize: '1280x800' }
           })
-          await page.openLink({ link: DOCTOR_PAGE })
+          const drawn = await page.evalBrowserScript({
+            script: `document.open(); document.write(${JSON.stringify(DOCTOR_HTML)}); document.close(); return document.title`
+          })
+          if (drawn?.data !== 'teamstation-e2e doctor')
+            throw new Blocked(
+              `the doctor's page did not draw on ${browser.id}: its title reads ${JSON.stringify(drawn?.data ?? null)}`
+            )
           const png = await page.screenshot()
           const file = join(runDir, 'doctor-browser.png')
           writeFileSync(file, png)
           say(
-            `local browser: opened the doctor's page on ${opened.browser.daemon} (${chrome}); screenshot ${file} (${png.length} bytes)`
+            `mesh browser: drew the doctor's page on ${browser.id} (${browser.version}); screenshot ${file} (${png.length} bytes)`
           )
-          await page.detach?.().catch(() => undefined)
+        } catch (error) {
+          failure ??= error
+          throw error
         } finally {
-          await opened.close()
+          await page?.detach?.().catch(() => undefined)
+          await closing(async () => await pool.close())
+        }
+      } catch (error) {
+        failure ??= error
+        throw error
+      } finally {
+        try {
+          await closing(async () => await connected?.close())
+        } finally {
+          local.release?.()
         }
       }
-    )
+    })
   }
 
   // The testing secrets Mason has: names only.

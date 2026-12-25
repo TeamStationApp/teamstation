@@ -2079,8 +2079,12 @@ describe('the harness entry', function () {
         apps: []
       })
     /** The runner's pool of mesh browsers, recording each lease and release. */
-    const meshPool = (calls: string[], ids: string[]): MasonBrowsers => ({
-      features: [],
+    const meshPool = (
+      calls: string[],
+      ids: string[],
+      features: string[] = []
+    ): MasonBrowsers => ({
+      features,
       lease: async () => {
         const id = ids.shift()
         if (id == null) {
@@ -2095,6 +2099,7 @@ describe('the harness entry', function () {
         return {
           id,
           version: 'Chrome/158.0.8127.0',
+          ...(features.length > 0 ? { features } : {}),
           release: async () => {
             calls.push(`release ${id}`)
           }
@@ -2655,6 +2660,361 @@ describe('the harness entry', function () {
           'release browser-generic-1@node-m'
         ])
       }
+    })
+
+    /**
+     * A Mason device whose page draws SIZE and runs in `zone`, recording each
+     * script by what it reads. Its `setDeviceEmulation`, sent by name through
+     * `command` (or through its own method, `named`), moves a zone to the one
+     * asked, and for touch does what `set` says: `on` makes the touch script
+     * answer `read`, an Error is thrown. Before the touch set the page answers
+     * no touch.
+     */
+    const touched = (
+      calls: string[],
+      read: unknown,
+      set: 'on' | Error = 'on',
+      named = false,
+      zone = 'America/Los_Angeles'
+    ): Record<string, unknown> => {
+      let runs = zone
+      let touch: unknown = '[0,false]'
+      const emulate = async (
+        via: string,
+        value: { timezone?: string; touch?: unknown }
+      ): Promise<unknown> => {
+        calls.push(`${via} ${JSON.stringify(value)}`)
+        if (value.timezone != null) {
+          runs = value.timezone
+          return { timezone: value.timezone }
+        }
+        if (set instanceof Error) throw set
+        touch = read
+        return { touch: { enabled: true, maxTouchPoints: 1 } }
+      }
+      return {
+        evalBrowserScript: async ({ script }: { script: string }) => {
+          if (script.includes('innerWidth')) {
+            calls.push('viewport')
+            return { data: '[1280,800]' }
+          }
+          if (script.includes('timeZone')) {
+            calls.push('zone')
+            return { data: runs }
+          }
+          if (script.includes('maxTouchPoints')) {
+            calls.push('touch')
+            return { data: touch }
+          }
+          calls.push(`script ${script}`)
+          return { data: undefined }
+        },
+        ...(named
+          ? {
+              setDeviceEmulation: async (value: Record<string, unknown>) =>
+                await emulate('setDeviceEmulation', value)
+            }
+          : {
+              command: async (name: string, value: Record<string, unknown>) =>
+                await emulate(`command ${name}`, value)
+            })
+      }
+    }
+
+    /** Runs `scenario` with console.error captured, answering the result and what it wrote. */
+    const withStderr = async (
+      run: () => Promise<RunResult>
+    ): Promise<{ result: RunResult; stderr: string[] }> => {
+      const stderr: string[] = []
+      const original = console.error
+      console.error = (...args: unknown[]) => {
+        stderr.push(args.map(String).join(' '))
+      }
+      try {
+        return { result: await run(), stderr }
+      } finally {
+        console.error = original
+      }
+    }
+
+    it('T1 touch on: turns touch on through setDeviceEmulation, by name or by the client method, reads it back, and says so, on a generic or a GPU browser', async function () {
+      const cases: Array<[boolean, string, string[], string]> = [
+        [false, 'command setDeviceEmulation', [], 'chromium-1280x800-158-mesh'],
+        [true, 'setDeviceEmulation', [], 'chromium-1280x800-158-mesh'],
+        [
+          false,
+          'command setDeviceEmulation',
+          ['gpu'],
+          'chromium-1280x800-158-mesh-gpu'
+        ]
+      ]
+      for (const [named, via, features, deviceClass] of cases) {
+        const name = `${via} ${features.join(',')}`
+        const calls: string[] = []
+        let opened: unknown
+        const { result, stderr } = await withStderr(
+          async () =>
+            await runScenario(
+              webSpec(async ctx => {
+                opened = await ctx.browser(SIZE, { touch: SIZE })
+              }),
+              'go',
+              meshHandoff(),
+              {
+                maestro: meshClient(
+                  calls,
+                  [],
+                  touched(calls, '[1,true]', 'on', named)
+                ),
+                browser: meshPool(calls, ['browser-generic-1@node-m'], features)
+              },
+              deps
+            )
+        )
+        expect(result.status, name).equals('passed', result.reason)
+        expect(opened, name).to.have.property('deviceClass', deviceClass)
+        expect(calls, name).deep.equals([
+          'lease browser-generic-1@node-m',
+          'attach browser-generic-1@node-m',
+          'viewport',
+          `${via} {"touch":{"enabled":true,"maxTouchPoints":1}}`,
+          'touch',
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
+        expect(stderr, name).includes(
+          'mesh browser browser-generic-1@node-m: touch on (maxTouchPoints 1, pointer coarse)'
+        )
+      }
+    })
+
+    it('T2 touch: blocks a daemon or client without touch emulation naming mason#79 and its error, and releases its lease', async function () {
+      const unsupported = Object.assign(new Error('UNSUPPORTED: touch'), {
+        code: 'UNSUPPORTED'
+      })
+      const cases: Array<[string, Error, boolean, string]> = [
+        [
+          'an older daemon',
+          new Error('unknown command: setDeviceEmulation'),
+          false,
+          'Error: unknown command: setDeviceEmulation'
+        ],
+        [
+          'a daemon without the touch key',
+          unsupported,
+          false,
+          'Error: UNSUPPORTED: touch'
+        ],
+        [
+          'a client without the method',
+          new TypeError('m.setDeviceEmulation is not a function'),
+          true,
+          'TypeError: m.setDeviceEmulation is not a function'
+        ]
+      ]
+      for (const [name, set, named, said] of cases) {
+        const calls: string[] = []
+        let after = false
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, { touch: SIZE })
+            after = true
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(
+              calls,
+              [],
+              touched(calls, '[1,true]', set, named)
+            ),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals('blocked')
+        expect(result.reason, name).match(
+          /^mason-gap:browser-emulation: mason#79: the mesh browser's daemon has no touch emulation/
+        )
+        expect(result.reason, name).equals(
+          `mason-gap:browser-emulation: mason#79: the mesh browser's daemon has no touch emulation (setDeviceEmulation touch, Mason 2.13): ${said}`
+        )
+        expect(after, name).equals(false)
+        expect(calls.slice(-2), name).deep.equals([
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
+        expect(calls, name).not.includes('touch')
+      }
+    })
+
+    it('T3 touch: blocks a page that still shows no touch after the set, naming what it read, and releases its lease', async function () {
+      const cases: Array<[unknown, string]> = [
+        ['[0,false]', 'maxTouchPoints 0, pointer: coarse false'],
+        ['[5,false]', 'maxTouchPoints 5, pointer: coarse false'],
+        ['[0,true]', 'maxTouchPoints 0, pointer: coarse true'],
+        [undefined, 'maxTouchPoints unread, pointer: coarse unread']
+      ]
+      for (const [read, named] of cases) {
+        const name = String(read)
+        const calls: string[] = []
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, { touch: SIZE })
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], touched(calls, read)),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals('blocked')
+        expect(result.reason, name).equals(
+          `mason-gap:browser-emulation: mason#79: setDeviceEmulation did not turn on touch (ctx.browser touch: ${named})`
+        )
+        expect(calls, name).deep.equals([
+          'lease browser-generic-1@node-m',
+          'attach browser-generic-1@node-m',
+          'viewport',
+          'command setDeviceEmulation {"touch":{"enabled":true,"maxTouchPoints":1}}',
+          'touch',
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
+      }
+    })
+
+    it('T4 touch: fails on any other error of the set, and releases its lease', async function () {
+      const calls: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser(SIZE, { touch: SIZE })
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(
+            calls,
+            [],
+            touched(calls, '[1,true]', new Error('read ECONNRESET'))
+          ),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('failed')
+      expect(result.reason).match(/ECONNRESET/)
+      expect(calls.slice(-2)).deep.equals([
+        'detach browser-generic-1@node-m',
+        'release browser-generic-1@node-m'
+      ])
+    })
+
+    it('T5 zone and touch: sets the zone of a browser in another zone, then touch, each read back, in that order', async function () {
+      const calls: string[] = []
+      const { result } = await withStderr(
+        async () =>
+          await runScenario(
+            webSpec(async ctx => {
+              await ctx.browser(SIZE, { timeZone: 'UTC', touch: SIZE })
+            }),
+            'go',
+            meshHandoff(),
+            {
+              maestro: meshClient(
+                calls,
+                [],
+                touched(calls, '[1,true]', 'on', false, 'Europe/Zurich')
+              ),
+              browser: meshPool(calls, ['browser-generic-1@node-m'])
+            },
+            deps
+          )
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(calls).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach browser-generic-1@node-m',
+        'viewport',
+        'zone',
+        'command setDeviceEmulation {"timezone":"UTC"}',
+        'zone',
+        'command setDeviceEmulation {"touch":{"enabled":true,"maxTouchPoints":1}}',
+        'touch',
+        'detach browser-generic-1@node-m',
+        'release browser-generic-1@node-m'
+      ])
+    })
+
+    it('T6 touch: still refuses reduced motion, a clock, the widest window or a network log beside touch, and a touch at another size, before any lease', async function () {
+      const cases: Array<[Record<string, unknown>, RegExp]> = [
+        [
+          { reducedMotion: true, touch: SIZE },
+          /^mason-gap:browser-emulation: mason#79: no reduced-motion emulation \(ctx\.browser reducedMotion\)$/
+        ],
+        [
+          { clock: '2026-06-01T17:00:00Z', touch: SIZE },
+          /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser clock\)$/
+        ],
+        [
+          { widest: { width: 1600, height: 900 }, touch: SIZE },
+          /^mason-gap:browser-resize: mason#68: a resize does not reach the page \(ctx\.browser widest\)$/
+        ],
+        [
+          { observeNetwork: true, touch: SIZE },
+          /^mason-gap:browser-network-log: mason#77/
+        ],
+        [
+          { touch: { width: 390, height: 844 } },
+          /^mason-gap:browser-resize: mason#68: a resize does not reach the page of a Mason browser \(touch asked 390x844, the browser opens at 1280x800\)$/
+        ]
+      ]
+      for (const [emulation, reason] of cases) {
+        const calls: string[] = []
+        const name = JSON.stringify(emulation)
+        const result = await runScenario(
+          webSpec(async ctx => {
+            await ctx.browser(SIZE, emulation)
+          }),
+          'go',
+          meshHandoff(),
+          {
+            maestro: meshClient(calls, [], touched(calls, '[1,true]')),
+            browser: meshPool(calls, ['browser-generic-1@node-m'])
+          },
+          deps
+        )
+        expect(result.status, name).equals('blocked')
+        expect(result.reason, name).match(reason)
+        expect(calls, name).deep.equals([])
+      }
+    })
+
+    it('T7 touch: sends no touch step and reads no touch for a browser that asks none', async function () {
+      const calls: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.browser(SIZE, { timeZone: 'America/Los_Angeles' })
+        }),
+        'go',
+        meshHandoff(),
+        {
+          maestro: meshClient(calls, [], touched(calls, '[1,true]')),
+          browser: meshPool(calls, ['browser-generic-1@node-m'])
+        },
+        deps
+      )
+      expect(result.status).equals('passed', result.reason)
+      expect(calls).deep.equals([
+        'lease browser-generic-1@node-m',
+        'attach browser-generic-1@node-m',
+        'viewport',
+        'zone',
+        'detach browser-generic-1@node-m',
+        'release browser-generic-1@node-m'
+      ])
     })
 
     it("records Blocked when a scenario's next browser is one the mesh cannot give, and releases the first", async function () {

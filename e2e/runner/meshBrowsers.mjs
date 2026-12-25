@@ -139,9 +139,29 @@ export function browserCandidates(
 }
 
 /**
+ * Why a listed browser is not free (mesh.mjs isFree), as the Blocked reasons
+ * name it: `not ready` (its node down or re-preparing, whatever else it is
+ * listed as), `held` (another holder's lease), `in use` (busy or attached)
+ * or `not available`; undefined when it is free. `not ready` comes first
+ * because a lease, busy or attached outlives the node going down; `not
+ * available` comes last because Mason lists a leased browser not available
+ * too.
+ */
+const stateOf = device =>
+  device.ready === false
+    ? 'not ready'
+    : device.lease != null
+      ? 'held'
+      : device.busy === true || device.attached === true
+        ? 'in use'
+        : device.available === false
+          ? 'not available'
+          : undefined
+
+/**
  * Why no browser of the mesh's listing can serve these features: the
- * Blocked reason, naming every browser listed, with its build when the need
- * holds one (a golden row's).
+ * Blocked reason, naming every browser listed with its state when it is not
+ * free (stateOf), and its build when the need holds one (a golden row's).
  */
 const noBrowser = (listed, features, excluded, build) => {
   const browsers = listed.filter(isBrowser)
@@ -149,7 +169,7 @@ const noBrowser = (listed, features, excluded, build) => {
     build == null
       ? featureText(features)
       : `${featureText(features)} on Chromium ${build} (a golden row runs only on GOLDEN_CHROMIUM_BUILD)`
-  return `${BROWSER_GAP}:${needText(features, build)}: no free Mason browser carries ${what} (the mesh lists ${browsers.length === 0 ? 'no browser' : browsers.map(device => `${device.id}${build == null ? '' : ` chromium-${buildOf(device) ?? 'unknown'}`}${featuresOf(device).length === 0 ? '' : ` [${featuresOf(device).join(', ')}]`}${isFree(device) ? '' : ' (held)'}`).join(', ')}${excluded == null || excluded.size === 0 ? '' : `; excluded: ${[...excluded].join(', ')}`})`
+  return `${BROWSER_GAP}:${needText(features, build)}: no free Mason browser carries ${what} (the mesh lists ${browsers.length === 0 ? 'no browser' : browsers.map(device => `${device.id}${build == null ? '' : ` chromium-${buildOf(device) ?? 'unknown'}`}${featuresOf(device).length === 0 ? '' : ` [${featuresOf(device).join(', ')}]`}${stateOf(device) == null ? '' : ` (${stateOf(device)})`}`).join(', ')}${excluded == null || excluded.size === 0 ? '' : `; excluded: ${[...excluded].join(', ')}`})`
 }
 
 /** The mesh's browsers that serve the features (and build) and are not excluded or already this run's, held or free. */
@@ -174,6 +194,31 @@ export function browserGap(listed, need, { taken, excluded } = {}) {
   return carriers(listed, features, { taken, excluded, build }).length > 0
     ? undefined
     : noBrowser(listed, features, excluded, build)
+}
+
+/**
+ * Whether a browser that serves the need can be had now or once its holder
+ * lets go: undefined when one carrier (browserGap) is free, held by a lease
+ * or in use by another session, else, when every carrier is listed not
+ * ready or not available (its node down or re-preparing), the Blocked
+ * reason naming each one's state. A carrier listed not ready is down even
+ * while a lease, busy or attached is still on it (stateOf). The doctor asks
+ * it, so a fleet whose browsers are all down is never reported as merely
+ * held.
+ */
+export function browserDown(listed, need, { taken, excluded } = {}) {
+  const features = featuresFor(need)
+  const build = need?.build
+  const found = carriers(listed, features, { taken, excluded, build })
+  if (
+    found.length === 0 ||
+    found.some(device => {
+      const state = stateOf(device)
+      return state == null || state === 'held' || state === 'in use'
+    })
+  )
+    return undefined
+  return `${BROWSER_GAP}:${needText(features, build)}: every Mason browser that carries ${featureText(features)} is listed not ready or not available (${found.map(device => `${device.id} (${stateOf(device)})`).join(', ')})`
 }
 
 /**

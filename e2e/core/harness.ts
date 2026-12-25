@@ -46,6 +46,7 @@ import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
 import { masonPage } from './masonPage'
 import {
+  emulateTouch,
   emulateZone,
   emulationGap,
   isMasonBrowsers,
@@ -54,7 +55,11 @@ import {
   meshBrowserClass,
   pageGap,
   RESIZE_GAP,
+  servesTouch,
   servesZone,
+  touchGap,
+  touchOf,
+  touchSizeGap,
   viewportOf,
   zoneGap,
   zoneOf
@@ -1298,7 +1303,7 @@ async function runScenarioInRun(
           "the handoff names a Mason browser, and the runner handed no pool of the mesh's browsers"
         )
       }
-      const gap = emulationGap(emulation)
+      const gap = emulationGap(emulation) ?? touchSizeGap(size, emulation)
       if (gap != null) throw new BlockedError(gap)
       const leased = await pool.lease().catch((error: unknown) => {
         // The runner's pool says Blocked in its own class: a browser the mesh cannot give is a Blocked row here too.
@@ -1372,6 +1377,15 @@ async function runScenarioInRun(
           if (!servesZone(emulation.timeZone, runs)) {
             throw new BlockedError(zoneGap(emulation.timeZone, runs))
           }
+        }
+        // Touch is turned on through Mason, then read back as the app reads it: touch points and a coarse pointer.
+        if (emulation.touch != null) {
+          await emulateTouch(device)
+          const read = await touchOf(device)
+          if (!servesTouch(read)) throw new BlockedError(touchGap(read))
+          console.error(
+            `mesh browser ${leased.id}: touch on (maxTouchPoints ${read.maxTouchPoints}, pointer coarse)`
+          )
         }
         const session: WebSession = {
           m: device,
