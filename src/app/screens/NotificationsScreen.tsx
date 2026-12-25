@@ -7,6 +7,7 @@ import React, {
   useState
 } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { Page, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -34,6 +35,7 @@ import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { StateCrossFade } from '../components/StateCrossFade'
 import { ENTER_MS, STALL_MS } from '../components/stateMotion'
+import { useHeldPage } from '../components/useHeldPage'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -136,6 +138,8 @@ export function NotificationsScreen({
   const handoff = useTitleHandoff('Notifications')
   const { state: approvals } = useDeviceApprovals()
   const [mode, setMode] = useState<Mode>('pending')
+  // A change of list leaves the page where it was scrolled to.
+  const page = useHeldPage(mode)
   const [error, setError] = useState('')
   const [dismissing, setDismissing] = useState<string | undefined>()
   const [deciding, setDeciding] = useState<Deciding | undefined>()
@@ -332,7 +336,19 @@ export function NotificationsScreen({
       ? 'failed'
       : 'list'
   return (
-    <Screen pagedList onScroll={handoff.handleScroll}>
+    <Screen
+      pagedList
+      onScroll={event => {
+        page.handleScroll(event)
+        handoff.handleScroll()
+      }}
+      onLayout={page.handleLayout}
+      onContentSizeChange={(width, height) => {
+        page.handleContentSizeChange(width, height)
+        // A page that got shorter can move without a scroll to say so.
+        handoff.handleScroll()
+      }}
+    >
       <View style={styles.page}>
         <View ref={handoff.ref} collapsable={false}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -379,21 +395,34 @@ export function NotificationsScreen({
             />
           </View>
         </Expanding>
-        <StateCrossFade sequential id={`${mode} ${view}`}>
-          {view === 'loading' ? (
-            <Text style={styles.hint}>Loading…</Text>
-          ) : view === 'list' ? (
-            <InboxList
-              key={mode}
-              mode={mode}
-              list={list}
-              shown={shown}
-              saysEmpty={list.empty && shownError === ''}
-              renderRow={renderRow}
-              onEndReached={readOn}
-            />
-          ) : null}
-        </StateCrossFade>
+        <Animated.View testID="notifications-held" {...page.held}>
+          <StateCrossFade sequential id={`${mode} ${view}`}>
+            <View
+              key={`${mode} ${view}`}
+              testID="notifications-shown"
+              onLayout={event => {
+                page.laidOut(
+                  view === 'loading' ? undefined : mode,
+                  event.nativeEvent.layout.height
+                )
+              }}
+            >
+              {view === 'loading' ? (
+                <Text style={styles.hint}>Loading…</Text>
+              ) : view === 'list' ? (
+                <InboxList
+                  key={mode}
+                  mode={mode}
+                  list={list}
+                  shown={shown}
+                  saysEmpty={list.empty && shownError === ''}
+                  renderRow={renderRow}
+                  onEndReached={readOn}
+                />
+              ) : null}
+            </View>
+          </StateCrossFade>
+        </Animated.View>
       </View>
     </Screen>
   )
