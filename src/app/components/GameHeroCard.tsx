@@ -12,7 +12,7 @@ import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CrossFade } from './CrossFade'
 import { fromFirstFrame } from './fromFirstFrame'
-import { HeldBox } from './HeldBox'
+import { HeldBox, type HeldTurn } from './HeldBox'
 import {
   HeroReplayButton,
   type HeroReplayButtonProps
@@ -122,11 +122,8 @@ export interface GameHeroCardProps {
    * `actions`, as the card's last row. The home screen leaves this out.
    */
   replay?: HeroReplayButtonProps
-  /**
-   * With Reduce Motion on, as the card takes another height: fades what
-   * stands below it out and in again (`HeldBox`).
-   */
-  onHold?: () => boolean
+  /** What stands below the card, which moves as it takes another height. */
+  below?: HeldTurn
 }
 
 /**
@@ -257,7 +254,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     // A light card, not the dark panel: the panel was drawn for a screen with
     // nothing else on it, and against a pale background it reads as a hole.
     return (
-      <HeldBox testID={props.testID} onHold={props.onHold} style={styles.card}>
+      <HeldBox testID={props.testID} below={props.below} style={styles.card}>
         {hasMeta && (
           <View style={styles.meta}>
             {/*

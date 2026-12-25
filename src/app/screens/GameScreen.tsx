@@ -1125,7 +1125,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // The head is made from what the tail hands it, so the tail reads it here.
   const pinnedRef = useRef<PinnedHead | null>(null)
   // Out of sight, the hero moves nothing that is seen: the page goes along.
-  const { fade: heroFade, hold: holdHero } = useHeldTurn(
+  const { fade: heroFade, below: belowHero } = useHeldTurn(
     () => pinnedRef.current?.holds?.() === true
   )
   const stripFade = useAnimatedStyle(() => ({ opacity: heroFade.value }))
@@ -2618,7 +2618,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
         replay={replayButton ?? undefined}
-        onHold={holdHero}
+        below={belowHero}
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.

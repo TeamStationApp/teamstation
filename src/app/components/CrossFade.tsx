@@ -1,9 +1,4 @@
-import React, {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -120,17 +115,19 @@ interface Turns {
 function useTurns(
   id: string | null,
   children: React.ReactNode,
-  shown: React.RefObject<Node | null>
+  shown: React.RefObject<Node | null>,
+  turning?: Turning
 ): Turns & { gone: (key: number) => void } {
   const [turns, setTurns] = useState<Turns>({ id, count: 0, leaving: [] })
   const last = useRef(children)
+  const { vanishes } = useTurning(turning)
   if (turns.id !== id) {
     const node = shown.current as unknown as HTMLElement | null
     setTurns({
       id,
       count: turns.count + 1,
       leaving:
-        turns.id == null
+        turns.id == null || vanishes
           ? turns.leaving
           : [
               ...turns.leaving,
@@ -155,16 +152,23 @@ function useTurns(
 }
 
 /**
- * Whether, on the phones, the old has faded out before the new comes in, as
- * views change places: always, or with Reduce Motion on. For the two that
- * could otherwise run over what stands beside or below them.
+ * For the two that could otherwise run over what stands beside or below them,
+ * on the phones: with Reduce Motion on the old is gone at once, as what moves
+ * for it is unseen at once (`useMovedTransition`). `always`, with motion on
+ * too: the old has faded out before the new comes in.
  */
 type Turning = 'always' | 'reduced'
 
-function useTurning(turning: Turning | undefined): boolean {
+function useTurning(turning: Turning | undefined): {
+  vanishes: boolean
+  turns: boolean
+} {
   const reduced = useMotionPreference(true)
-  if (Platform.OS === 'web') return false
-  return turning === 'always' || (turning === 'reduced' && reduced)
+  const phone = Platform.OS !== 'web'
+  return {
+    vanishes: phone && reduced && turning != null,
+    turns: phone && !reduced && turning === 'always'
+  }
 }
 
 /** What is shown now, fading in unless it was there from the first. */
@@ -198,7 +202,7 @@ function Fresh({
 }: React.ComponentProps<typeof FadesIn> & {
   turning?: Turning
 }): React.ReactElement {
-  return <FadesIn {...rest} turns={useTurning(turning)} />
+  return <FadesIn {...rest} turns={useTurning(turning).turns} />
 }
 
 /** Fades out under the new children, out of the layout. */
@@ -217,7 +221,7 @@ function FadingOut({
 }): React.ReactElement {
   const opacity = useSharedValue(1)
   const turns = useRef(false)
-  turns.current = useTurning(turning)
+  turns.current = useTurning(turning).turns
   useFadeStart(() => {
     opacity.value = fromFirstFrame(
       withTiming(0, turns.current ? MOVE_OUT : LEAVE, done => {
@@ -246,8 +250,8 @@ function InPlace({
   'pinned' | 'room' | 'atOnce' | 'size'
 >): React.ReactElement {
   const shown = useRef<Node>(null)
-  const { count, leaving, gone } = useTurns(id, children, shown)
   const turning = rewraps ? 'always' : resizes ? 'reduced' : undefined
+  const { count, leaving, gone } = useTurns(id, children, shown, turning)
   const drawn = (
     <>
       {leaving.map(each => (
@@ -306,7 +310,7 @@ function AtOnce({
   pinned: 'start' | 'end'
 }): React.ReactElement {
   const shown = useRef<Node>(null)
-  const { count, leaving, gone } = useTurns(id, children, shown)
+  const { count, leaving, gone } = useTurns(id, children, shown, 'always')
   const width = useRoom(room)
   return (
     <View testID={testID} style={[styles.box, styles.untouched, style]}>

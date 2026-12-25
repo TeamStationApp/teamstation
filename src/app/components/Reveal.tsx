@@ -21,11 +21,9 @@ import {
   EASE_OUT,
   FADE_IN,
   FADE_OUT,
-  type LayoutMotion,
-  TURN_IN,
-  TURN_OUT
+  LAND_IN,
+  type LayoutMotion
 } from './presenceMotion'
-import { beginTurn } from './turnClock'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -446,7 +444,6 @@ function Moving({
   useLayoutEffect(() => {
     const was = last.current
     last.current = { drawn, shown }
-    if (atOnce && was != null && was.drawn !== drawn) beginTurn()
     if (Platform.OS !== 'web' && fading.current !== !moving) {
       fading.current = !moving
       emptied.current = false
@@ -612,16 +609,14 @@ function Moving({
       entering={
         !moving && coming && Platform.OS !== 'web'
           ? reduced
-            ? TURN_IN
+            ? LAND_IN
             : FADE_IN
           : undefined
       }
       exiting={
-        moving || Platform.OS === 'web'
-          ? undefined
-          : reduced
-            ? TURN_OUT
-            : FADE_OUT
+        // With Reduce Motion on it is gone at once: fading, it would be seen
+        // over what takes its place.
+        moving || reduced || Platform.OS === 'web' ? undefined : FADE_OUT
       }
       layout={moving ? undefined : layout}
       aria-hidden={!shown}

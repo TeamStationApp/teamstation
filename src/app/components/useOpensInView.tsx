@@ -10,7 +10,7 @@ import type Animated from 'react-native-reanimated'
 import {
   type AnimatedRef,
   cancelAnimation,
-  ReduceMotion,
+  measure,
   scrollTo,
   type SharedValue,
   useAnimatedReaction,
@@ -18,17 +18,17 @@ import {
   useAnimatedStyle,
   useScrollOffset,
   useSharedValue,
-  withDelay,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 import { useTheme } from '../theme/ThemeContext'
 import { SIZE } from './easedSize'
 import { fromFirstFrame } from './fromFirstFrame'
 import { useHeaderSlot } from './headerSlot'
-import { HeldBox, useHeldTurn } from './HeldBox'
+import { HeldBox, type HeldTurn, useHeldTurn } from './HeldBox'
 import { MovedView } from './MovedView'
-import { JUMP, MOVE_OUT } from './presenceMotion'
+import { landing } from './presenceMotion'
 import { columnSpace, useScreenBottom } from './Screen'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -117,10 +117,10 @@ export interface OpensInView {
   /** Leaves the page where it is, however far it has come. */
   letGo: () => void
   /**
-   * For the `onHold` of the `HeldBox` around a phone's page (`OpensInViewPage`): told
-   * how much shorter the page gets, fades it if that moves it.
+   * For the `HeldBox` around a phone's page (`OpensInViewPage`): takes the
+   * page out of sight and back if its new height moves it.
    */
-  handleHold: (shorter: number) => boolean
+  below: HeldTurn
 }
 
 /**
@@ -143,7 +143,7 @@ export function useOpensInView(): OpensInView {
   /** Where the page is on its way, in this frame. */
   const at = useSharedValue(STILL)
   const reduced = useMotionPreference(true)
-  const { fade, hold } = useHeldTurn(() => false)
+  const { fade, below: whole } = useHeldTurn(() => false)
   const style = useAnimatedStyle(() => ({ opacity: fade.value }))
   const { headerHeight } = useHeaderSlot()
   const top = headerHeight + columnSpace(useTheme())
@@ -185,18 +185,16 @@ export function useOpensInView(): OpensInView {
         return
       }
       if (reduced) {
-        hold()
-        at.value = withDelay(
-          MOVE_OUT.duration,
-          withTiming(to, JUMP, done => {
-            if (done !== true) return
-            // `at` has this frame's value only once this has returned.
-            requestAnimationFrame(() => {
-              land(scroll, at, offset, to, LANDING)
-            })
-          }),
-          ReduceMotion.Never
-        )
+        fade.value = 0
+        fade.value = landing()
+        at.value = to
+        scheduleOnUI(() => {
+          'worklet'
+          // `at` moves the page a frame after it is set.
+          requestAnimationFrame(() => {
+            land(scroll, at, offset, to, LANDING)
+          })
+        })
         return
       }
       at.value = web ? page.scrollTop : offset.value
@@ -221,7 +219,7 @@ export function useOpensInView(): OpensInView {
         page.removeEventListener('touchmove', letGo)
       }
     },
-    [at, hold, letGo, offset, reduced, scroll, web]
+    [at, fade, letGo, offset, reduced, scroll, web]
   )
 
   /** The page, where it stands, and how to read a view's place on it. */
@@ -269,16 +267,20 @@ export function useOpensInView(): OpensInView {
     if (Math.abs(to - now.from) >= 1) move(now.page, to)
   }, [letGo, move, read, top])
 
-  const handleHold = useCallback(
-    (shorter: number): boolean => {
-      const now = read()
-      if (now == null) return false
-      const content = now.page.getInnerViewRef?.()
-      const end = rectOf(content).height - shorter - rectOf(now.page).height
-      return now.from - Math.max(end, 0) >= 1 && hold()
-    },
-    [hold, read]
-  )
+  const below = useMemo(() => {
+    const { hold, land: fall } = whole
+    return {
+      hold,
+      land: (height: number) => {
+        'worklet'
+        const page = measure(scroll)
+        if (page == null) return
+        // Where its end then is, and a page past it is moved to.
+        const end = Math.max(0, top + height + bottom - page.height)
+        if (offset.value - end >= 1) fall(height)
+      }
+    }
+  }, [bottom, offset, scroll, top, whole])
 
   return useMemo(
     () => ({
@@ -289,11 +291,11 @@ export function useOpensInView(): OpensInView {
       style: web ? undefined : (style as ViewStyle),
       view,
       failure,
-      handleHold,
+      below,
       show,
       showFailure
     }),
-    [letGo, scroll, handleHold, show, showFailure, style, view, web]
+    [letGo, scroll, below, show, showFailure, style, view, web]
   )
 }
 
@@ -350,5 +352,5 @@ export function OpensInViewPage({
     </MovedView>
   )
   if (Platform.OS === 'web') return whole
-  return <HeldBox onHold={page.handleHold}>{whole}</HeldBox>
+  return <HeldBox below={page.below}>{whole}</HeldBox>
 }
