@@ -11,6 +11,7 @@ import type {
 } from '../../common/divisionScheduling'
 import type { PracticeSettings } from '../../common/practiceSettings'
 import { MAIN_FIELD } from '../../common/venues'
+import { copyOf, firstStanding } from '../../test/fadingCopy'
 import {
   find,
   mount,
@@ -498,6 +499,42 @@ describe('a division of the next schedule', () => {
     await unmount()
     await show(fakeClient(null).client)
     expect(text()).includes('no longer part of the league')
+  })
+
+  it('fades the spinner, the reason it could not load and the division into each other', async () => {
+    const { client } = fakeClient(DIVISION)
+    const read = client.scheduleSetup.bind(client)
+    let give: () => void = () => undefined
+    let fail: () => void = () => undefined
+    client.scheduleSetup = async (...asked) => {
+      await new Promise<void>((resolve, reject) => {
+        give = resolve
+        fail = () => {
+          reject(new Error('down'))
+        }
+      })
+      return await read(...asked)
+    }
+    await show(client)
+    const spinner = firstStanding('[aria-label="Loading the division"]')!
+    expect(copyOf(spinner).opacity).equals(1)
+    fail()
+    await settle(20)
+    const alert = firstStanding('[role="alert"]')!
+    expect(copyOf(alert).opacity).lessThan(1)
+    expect(copyOf(spinner).leaving).equals(true)
+    await settle(400)
+    await press('Retry')
+    await settle(400)
+    const again = firstStanding('[aria-label="Loading the division"]')!
+    give()
+    await settle(20)
+    expect(copyOf(again).leaving).equals(true)
+    const title = firstStanding('[role="heading"]')!
+    expect(copyOf(title).opacity).lessThan(1)
+    await settle(400)
+    expect(again.isConnected).equals(false)
+    expect(copyOf(title).opacity).equals(1)
   })
 
   it('says no more why it could not load once Retry has loaded it', async () => {

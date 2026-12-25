@@ -453,6 +453,7 @@ export function DivisionPracticesScreen({
               <StepHeader
                 step={STEPS.fields}
                 title="Select practice fields"
+                titleLines={2}
                 // With no row, the pill below adds the first field.
                 actions={
                   listed.length > 0
