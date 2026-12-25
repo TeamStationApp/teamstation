@@ -76,6 +76,17 @@ describe('league assessment client', () => {
       (await api.results(league, record)).players[0].observations[0].note
     ).eq('Clean throw')
     expect(captured.at(-1)?.path).eq(root + '/results')
+    // A server from before the token sends none.
+    expect((await api.results(league, record)).token).eq(undefined)
+    response = { ...fixture, token: 'held.1' }
+    expect((await api.results(league, record)).token).eq('held.1')
+    // A poll sends it back, and reads the results or that they stand.
+    const next = await api.resultsSince(league, record, 'held/1')
+    expect(captured.at(-1)?.path).eq(root + '/results?since=held%2F1')
+    expect([next?.token, next?.players.length]).deep.eq(['held.1', 2])
+    response = { unchanged: true }
+    expect(await api.resultsSince(league, record, 'held.1')).eq(null)
+    response = fixture
     // Narrowed to some players: one repeated filter each, encoded.
     await api.results(league, record, ['a/b', 'c d'])
     expect(captured.at(-1)?.path).eq(
