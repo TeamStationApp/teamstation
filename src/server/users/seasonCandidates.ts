@@ -9,6 +9,7 @@ import {
   LIVE_USER,
   type NameAsk,
   nameAskOf,
+  type NameCursors,
   namePage,
   type NameRow
 } from './namePages'
@@ -35,9 +36,10 @@ export interface SeasonCandidatePage {
 
 /** The query string of `GET /users?forSeason=`, checked. */
 export function seasonCandidateQueryOf(
+  cursors: NameCursors,
   query: Record<string, unknown>
 ): SeasonCandidateQuery {
-  const ask = nameAskOf(query, 'after', ['forSeason'])
+  const ask = nameAskOf(cursors, query, 'after', ['forSeason'])
   const seasonId = query.forSeason
   if (typeof seasonId !== 'string' || seasonId === '' || seasonId.length > 100)
     throw badRequest('forSeason must be a season id')
