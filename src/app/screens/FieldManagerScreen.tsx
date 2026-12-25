@@ -6,6 +6,8 @@ import type { VenueSummary } from '../../common/venues'
 import { Badge, Button, Card, Screen, TextField } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CrossFade } from '../components/CrossFade'
+import { MoveScope } from '../components/Moved'
+import { MovedReveal } from '../components/MovedReveal'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -169,9 +171,21 @@ export function FieldManagerScreen({
     answer?.query === ''
       ? 'No claimed venues yet. Search for a park, school or address to claim one.'
       : 'No venues match. Try another name or an address.'
+  const nearbyNote = !forLeague && position === null && query === ''
+  const loading = items == null && error === ''
   return (
     <Screen>
-      <View style={styles.page}>
+      <MoveScope
+        style={styles.page}
+        // What comes and goes above something else on the page.
+        arrangement={[
+          nearbyNote,
+          error,
+          loading,
+          items?.length === 0 && none,
+          ...groups.map(({ rows }) => rows.map(keyOf).join(' '))
+        ].join('\n')}
+      >
         <View>
           <Text accessibilityRole="header" style={styles.title}>
             Field Manager
@@ -187,16 +201,17 @@ export function FieldManagerScreen({
           leadingIcon="search"
           autoCapitalize="words"
         />
-        <Reveal
-          shown={!forLeague && position === null && query === ''}
-          gapBefore={gap}
-        >
+        <Reveal shown={nearbyNote} gapBefore={gap}>
           <Text style={styles.note}>
             Allow location access to see claimed venues near you. Your leagues’
             venues are listed either way.
           </Text>
         </Reveal>
-        <Reveal shown={error !== ''} gapBefore={gap} style={styles.errorRow}>
+        <MovedReveal
+          shown={error !== ''}
+          gapBefore={gap}
+          style={styles.errorRow}
+        >
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
@@ -208,20 +223,20 @@ export function FieldManagerScreen({
               setRevision(value => value + 1)
             }}
           />
-        </Reveal>
-        <Reveal
-          still
-          appear
-          shown={items == null && error === ''}
+        </MovedReveal>
+        <MovedReveal still appear shown={loading} gapBefore={gap}>
+          <ActivityIndicator accessibilityLabel="Loading venues" />
+        </MovedReveal>
+        <MovedReveal
+          resizes
+          shown={items?.length === 0}
+          size={none}
           gapBefore={gap}
         >
-          <ActivityIndicator accessibilityLabel="Loading venues" />
-        </Reveal>
-        <Reveal resizes shown={items?.length === 0} gapBefore={gap}>
           <CrossFade id={none}>
             <Text style={styles.note}>{none}</Text>
           </CrossFade>
-        </Reveal>
+        </MovedReveal>
         <View style={styles.groups}>
           {groups.map(({ group, rows }) => (
             <VenueGroup
@@ -232,7 +247,7 @@ export function FieldManagerScreen({
             />
           ))}
         </View>
-      </View>
+      </MoveScope>
     </Screen>
   )
 }
@@ -254,16 +269,21 @@ function VenueGroup({
   const { entries, gone } = useLeaving(rows, keyOf)
   return (
     <>
-      <Reveal shown={rows.length > 0} style={styles.groupHead}>
+      <MovedReveal
+        shown={rows.length > 0}
+        size={title}
+        style={styles.groupHead}
+      >
         <Text accessibilityRole="header" style={styles.groupTitle}>
           {title}
         </Text>
-      </Reveal>
+      </MovedReveal>
       {entries.map(({ key, item, shown, fresh }) => (
-        <Reveal
+        <MovedReveal
           key={key}
           shown={shown}
           appear={fresh}
+          size={JSON.stringify(item)}
           style={styles.groupRow}
           onGone={() => {
             gone(key)
@@ -275,7 +295,7 @@ function VenueGroup({
               onOpen(item)
             }}
           />
-        </Reveal>
+        </MovedReveal>
       ))}
     </>
   )

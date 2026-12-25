@@ -679,7 +679,6 @@
   "src/app/screens/DivisionScreen.test.tsx:885",
   "src/app/screens/DivisionScreen.test.tsx:902",
   "src/app/screens/DivisionScreen.test.tsx:1011",
-  "src/app/screens/FieldManagerScreen.test.tsx:190",
   "src/app/screens/FieldRanksScreen.test.tsx:88",
   "src/app/screens/FieldRanksScreen.test.tsx:90",
   "src/app/screens/FieldRanksScreen.test.tsx:107",
@@ -4004,5 +4003,6 @@
   "src/app/screens/AutoSchedulerScreen.tsx:1351",
   "src/app/screens/AutoSchedulerScreen.tsx:1677",
   "src/app/screens/AutoSchedulerScreen.tsx:1707",
-  "src/app/screens/AutoSchedulerScreen.tsx:1708"
+  "src/app/screens/AutoSchedulerScreen.tsx:1708",
+  "src/app/screens/FieldManagerScreen.test.tsx:191"
 ]

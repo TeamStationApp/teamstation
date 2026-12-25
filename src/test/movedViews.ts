@@ -28,7 +28,7 @@ export function movedViews(): string[] {
   for (const view of moved)
     if (moved.some(other => other !== view && other.contains(view)))
       throw new Error(`Moved twice: ${view.textContent}`)
-  return moved.map(view => view.textContent)
+  return moved.map(view => view.textContent ?? '')
 }
 
 /** Has what moved stand still again, as when its move is over. */

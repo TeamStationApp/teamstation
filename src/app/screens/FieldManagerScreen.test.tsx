@@ -15,6 +15,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { CrossFade } from '../components/CrossFade'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { openSchedulerRun, schedulerRun } from '../scheduling/schedulerRun'
@@ -299,6 +300,47 @@ describe('one league’s Field Manager', () => {
     await press('Retry')
     await settle(50)
     expect(text()).includes('East Park')
+  })
+
+  it('moves the venues with Reduce Motion on as the alert or the location note comes or goes above them', async () => {
+    const { client, control } = fake()
+    client.venues = async () => {
+      if (control.fail) throw new Error('down')
+      return [OWN]
+    }
+    await mount(
+      <CoverableScene>
+        <FieldManagerScreen
+          client={client}
+          locate={async () => null}
+          onOpenVenue={() => undefined}
+          onOpenPlace={() => undefined}
+        />
+      </CoverableScene>
+    )
+    await settle(50)
+    expect(text()).includes('Allow location access')
+    const back = movingEverything()
+    const title = 'Your leagues’ venues'
+    try {
+      control.fail = true
+      await coverAndReveal()
+      await settle(50)
+      expect(text()).includes('Venues could not load.')
+      const moved = movedViews()
+      expect(moved).includes(title)
+      expect(moved.some(words => words.includes('Example Park'))).equals(true)
+      standStill()
+      control.fail = false
+      await press('Retry')
+      await settle(50)
+      expect(movedViews()).includes(title)
+      standStill()
+      await fill('Search venues', 'P')
+      expect(movedViews()).includes(title)
+    } finally {
+      back()
+    }
   })
 
   it('has the run it was opened from read the league again once a venue was opened', async () => {
