@@ -103,7 +103,16 @@ const FOOT_TRIES = 5
  * tests and timing logs to read, hidden from screen readers: on the web
  * always, and on a phone only in a develop build, `driverLog`.
  */
-export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
+export function ScheduleBuildModal({
+  visible = true,
+  onGone,
+  ...props
+}: BuildCardProps & {
+  /** Hidden, it is on its way out, and `onGone` follows. */
+  visible?: boolean
+  /** Once it has finished going, where the platform says so. */
+  onGone?: () => void
+}): React.ReactElement {
   const styles = getStyles(useTheme())
   const { state, onCancel, onClose } = props
   // What the card holds besides its log.
@@ -112,7 +121,11 @@ export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
     <Modal
       transparent
       animationType="fade"
-      visible
+      visible={visible}
+      // iOS drops a modal shown while this one is still going, such as the
+      // question whether to replace the games a build found.
+      claims={Platform.OS === 'ios'}
+      onDismiss={onGone}
       onRequestClose={endedIn(state) ? onClose : onCancel}
     >
       <View style={styles.scrim}>
@@ -387,6 +400,8 @@ const LogLineText = memo(function LogLineText({
 interface BuildShown {
   state: ScheduleBuildState
   log: BuildLog
+  /** Closed, but still drawn, until iOS says that it has gone. */
+  closed?: boolean
 }
 
 /**
@@ -422,15 +437,25 @@ class BuildRecord {
     state?: (current: ScheduleBuildState) => ScheduleBuildState
   ): void {
     const { now } = this
-    if (now == null) return
+    if (now == null || now.closed === true) return
     this.show({
       state: state == null ? now.state : state(now.state),
       log: logReducer(now.log, action)
     })
   }
 
+  /** iOS says when the window has gone only while it is still drawn. */
   close(): void {
-    this.show(undefined)
+    this.show(
+      this.now != null && Platform.OS === 'ios'
+        ? { ...this.now, closed: true }
+        : undefined
+    )
+  }
+
+  /** The window has gone, unless another build has opened it again. */
+  handleGone(): void {
+    if (this.now?.closed === true) this.show(undefined)
   }
 
   /** The window has drawn what it was last shown. */
@@ -468,7 +493,15 @@ function BuildWindow({
   }, [record, shown])
   if (shown == null) return null
   return (
-    <ScheduleBuildModal {...answers} state={shown.state} log={shown.log} />
+    <ScheduleBuildModal
+      {...answers}
+      state={shown.state}
+      log={shown.log}
+      visible={shown.closed !== true}
+      onGone={() => {
+        record.handleGone()
+      }}
+    />
   )
 }
 

@@ -380,7 +380,9 @@ export function AutoSchedulerScreen({
     name: string
     imageUrl: string | null
   }>({ name: 'Your league', imageUrl: null })
-  const [asking, setAsking] = useState<{ existing: number }>()
+  // Drawn while hidden, for its way out to be over before a build's window
+  // comes.
+  const [asking, setAsking] = useState<{ existing: number; open: boolean }>()
   // A build runs in the modal, which shows its log and its time limit.
   const scheduleBuild = useScheduleBuild(client, leagueId)
   // A build being readied (the flush, the pending saves and the checks)
@@ -694,7 +696,7 @@ export function AutoSchedulerScreen({
           ? failure.details
           : undefined
       if (details != null && typeof details.existingGames === 'number')
-        setAsking({ existing: details.existingGames })
+        setAsking({ existing: details.existingGames, open: true })
       else failed(failure)
     } finally {
       readyingRef.current = false
@@ -1591,10 +1593,12 @@ export function AutoSchedulerScreen({
       )}
       {asking != null && (
         <ChoiceSheet
+          visible={asking.open}
           title={`These divisions already have ${asking.existing === 1 ? 'an upcoming game' : `${asking.existing} upcoming games`}`}
           choices={[
             {
               label: 'Replace them',
+              opensModal: true,
               detail:
                 'Schedule your league’s upcoming games again. Played games, and games a team outside the league agreed to, stay.',
               onPress: () => {
@@ -1605,6 +1609,7 @@ export function AutoSchedulerScreen({
             },
             {
               label: 'Work around them',
+              opensModal: true,
               detail: 'Keep every upcoming game and schedule around it.',
               onPress: () => {
                 build({ mode: 'full', existing: 'workAround' }).catch(
@@ -1614,7 +1619,7 @@ export function AutoSchedulerScreen({
             }
           ]}
           onClose={() => {
-            setAsking(undefined)
+            setAsking({ ...asking, open: false })
           }}
         />
       )}
