@@ -79,7 +79,6 @@ function addTicks(
     (version === 1
       ? buffer.readBigUInt64BE(at)
       : BigInt(buffer.readUInt32BE(at))) + ticks
-  if (sum < 0n) throw new Error('timeline offset moves this box before zero')
   if (version === 1) {
     buffer.writeBigUInt64BE(sum, at)
     return
@@ -88,18 +87,6 @@ function addTicks(
     throw new Error('timeline offset does not fit this box')
   }
   buffer.writeUInt32BE(Number(sum), at)
-}
-
-/** Ticks between two timeline positions, each rounded as a stamp rounds it. */
-function ticksBetween(
-  fromSec: number,
-  toSec: number,
-  timescale: number
-): bigint {
-  return (
-    BigInt(Math.round(toSec * timescale)) -
-    BigInt(Math.round(fromSec * timescale))
-  )
 }
 
 /**
@@ -111,31 +98,18 @@ function ticksBetween(
  * earlier part on top of the later one. This leaves the init segment alone
  * and adds the offset, in each box's own timescale, to this segment's `sidx`
  * earliest presentation time and to each track's `tfdt`. Undefined when the
- * segment is not a complete run of boxes yet.
+ * segment is not a complete run of boxes yet; throws when a stamp would not
+ * fit its box.
  */
 export function placeSegmentOnTimeline(
   init: Buffer,
   segment: Buffer,
   offsetSec: number
 ): Buffer | undefined {
-  if (!(offsetSec > 0)) return Buffer.from(segment)
-  return moveSegmentOnTimeline(init, segment, 0, offsetSec)
-}
-
-/**
- * Moves a segment already placed `fromSec` along the timeline to `toSec`
- * instead, in each box's own timescale, so it reads exactly as if it had been
- * placed at `toSec` in the first place. Undefined when the segment is not a
- * complete run of boxes yet; throws when a stamp would not fit its box or
- * would fall before zero.
- */
-export function moveSegmentOnTimeline(
-  init: Buffer,
-  segment: Buffer,
-  fromSec: number,
-  toSec: number
-): Buffer | undefined {
   const out = Buffer.from(segment)
+  if (!(offsetSec > 0)) return out
+  const ticksAt = (timescale: number): bigint =>
+    BigInt(Math.round(offsetSec * timescale))
   const top = locatedBoxes(out, 0, out.length)
   if (top.end !== out.length) return undefined
   const initTop = locatedBoxes(init, 0, init.length)
@@ -153,12 +127,7 @@ export function moveSegmentOnTimeline(
       const version = out[box.payload]
       const timescale = out.readUInt32BE(box.payload + 8)
       if (timescale > 0) {
-        addTicks(
-          out,
-          box.payload + 12,
-          version,
-          ticksBetween(fromSec, toSec, timescale)
-        )
+        addTicks(out, box.payload + 12, version, ticksAt(timescale))
       }
     }
     if (box.type !== 'moof') continue
@@ -175,7 +144,7 @@ export function moveSegmentOnTimeline(
         if (field.type === 'tfdt') stamps.push(field)
       }
       if (timescale <= 0) continue
-      const ticks = ticksBetween(fromSec, toSec, timescale)
+      const ticks = ticksAt(timescale)
       for (const stamp of stamps) {
         addTicks(out, stamp.payload + 4, out[stamp.payload], ticks)
       }
@@ -185,7 +154,7 @@ export function moveSegmentOnTimeline(
 }
 
 /**
- * When a segment's first picture was captured, from the wall clock it
+ * When one of a segment's pictures was captured, from the wall clock it
  * carries: the wall-clock SEI (`src/common/wallClockSei.ts`) TS Director and
  * the phones put on every frame. The SEI travels with the picture through the
  * ingest, the copy into HLS and the recording, so the server reads it off the
@@ -200,12 +169,16 @@ export interface FrameWall {
 }
 
 /**
- * The wall clock the segment's first picture carries, read from the
- * segment's opening bytes: its first `moof`, the video track's first sample,
- * and the SEI ahead of the picture in it. Undefined when that picture carries
- * none, which is every segment from a publisher that sends none, or one on
- * the publisher's own clock (the corrected bit clear): a publisher that has
- * not measured the server's clock says nothing the server's arrival does not.
+ * The wall clock of the first picture in these bytes that carries one on the
+ * server's clock, read from the SEI ahead of that picture, with the picture's
+ * own place in the segment. `segment` may be a segment's opening bytes alone:
+ * the pictures it holds whole up to their SEI are read, and no others.
+ *
+ * A picture on the publisher's own clock (the corrected bit clear) is passed
+ * over: a publisher that has not measured the server's clock says nothing the
+ * server's arrival does not, and may measure it partway through a segment.
+ * Undefined when no picture has one, which is every segment from a publisher
+ * that sends none.
  */
 export function readFrameWall(
   init: Buffer,
@@ -213,15 +186,18 @@ export function readFrameWall(
 ): FrameWall | undefined {
   const track = videoTrackOf(init)
   if (track == null) return undefined
-  const moof = readBoxes(segment, 0, segment.length).find(
-    box => box.type === 'moof'
-  )
-  if (moof == null) return undefined
-  const first = fragmentSamples(segment, moof, track)[0]
-  if (first == null) return undefined
-  const stamp = stampOfSample(segment, first, track)
-  if (stamp?.corrected !== true) return undefined
-  return { capturedAtMs: stamp.wallMs, pictureSec: first.pts / track.timescale }
+  for (const moof of readBoxes(segment, 0, segment.length)) {
+    if (moof.type !== 'moof') continue
+    for (const sample of fragmentSamples(segment, moof, track)) {
+      const stamp = stampOfSample(segment, sample, track)
+      if (stamp?.corrected !== true) continue
+      return {
+        capturedAtMs: stamp.wallMs,
+        pictureSec: sample.pts / track.timescale
+      }
+    }
+  }
+  return undefined
 }
 
 /** {@link readLeadingBoxes}, for a caller that cannot wait. */
@@ -239,7 +215,7 @@ export function readLeadingBoxesSync(path: string): Buffer {
 /**
  * Where a segment sits on the playlist's timeline: its first `sidx`'s
  * earliest presentation time, in that box's own timescale, as
- * `moveSegmentOnTimeline` writes it. The init segment's first track need not
+ * `placeSegmentOnTimeline` writes it. The init segment's first track need not
  * be the one that `sidx` describes: the track order follows the ingest's
  * first packet, and a fragment with no samples of a track has no `sidx` for
  * it. A `sidx` with no timescale is read in that of the track it references.
@@ -630,48 +606,6 @@ export function stampNewSegments(
       return moved
     }
     if (stampFile(directory, name, init, offsetSec)) moved.push(name)
-  }
-  return moved
-}
-
-/**
- * Moves segments this writer already stamped at `fromSec` to `toSec`: a
- * returning publish whose publisher said where its first picture belongs
- * after its first segments were closed. Only the names given are touched, so
- * the init segment and everything listed before the return stay exactly as
- * they were. Returns the names it moved.
- */
-export function restampSegments(
-  directory: string,
-  names: Iterable<string>,
-  fromSec: number,
-  toSec: number,
-  initName: string = FIRST_INIT
-): string[] {
-  if (!(toSec > 0) || fromSec === toSec) return []
-  let init: Buffer
-  try {
-    init = readFileSync(`${directory}/${initName}`)
-  } catch {
-    return []
-  }
-  const moved: string[] = []
-  for (const name of names) {
-    if (!/^seg\d+\.m4s$/.test(name)) continue
-    try {
-      const path = `${directory}/${name}`
-      const next = moveSegmentOnTimeline(
-        init,
-        readFileSync(path),
-        fromSec,
-        toSec
-      )
-      if (next == null) continue
-      writeStamped(path, next)
-      moved.push(name)
-    } catch {
-      // Gone, or not movable: left where it was.
-    }
   }
   return moved
 }

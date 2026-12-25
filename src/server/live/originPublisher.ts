@@ -140,14 +140,6 @@ export interface OriginPublisherOptions {
   dir: string
   ffmpegPath: string
   isFinal: (name: string) => boolean
-  /**
-   * A piece the writer may still rewrite in place (a continuation not yet
-   * placed on the timeline). The cursor does not pass it, so it is checked
-   * again on each flush until the writer settles. It is listed all the same,
-   * so under a secret path it goes up `no-cache`: the copy that replaces it
-   * after a restamp must not meet the old bytes at the edge. None by default.
-   */
-  mayMove?: (name: string) => boolean
   onFirstSegment: (probe: ProbedStream) => Promise<void>
   /** The recording's largest picture, when a later part has changed it. */
   onLargestPicture: (size: PictureSize) => Promise<void>
@@ -457,13 +449,7 @@ export class OriginPublisher {
     for (const init of inits)
       if (!(await this.unchanged(init, this.acknowledged.get(pieceKey(init)))))
         return { complete: false }
-    const mayMove = this.options.mayMove ?? (() => false)
-    while (
-      this.cursor < count &&
-      isAcknowledged(this.cursor) &&
-      !mayMove(uri(this.cursor))
-    )
-      this.cursor++
+    while (this.cursor < count && isAcknowledged(this.cursor)) this.cursor++
     this.cursorNumber =
       this.cursor > 0 ? segmentNumber(uri(this.cursor - 1)) : undefined
     const built =
@@ -514,7 +500,7 @@ export class OriginPublisher {
         await this.sayEveryPart(view, exposed)
     }
     if (failed) throw failure
-    await this.trimTail(view, mayMove, body)
+    await this.trimTail(view, body)
     const result = {
       complete:
         view.ended &&
@@ -729,17 +715,13 @@ export class OriginPublisher {
   /**
    * Deletes from disk each piece the tail no longer needs: one acknowledged
    * (before the cursor, so uploaded, verified by length and unchanged since),
-   * that the wall clock scan has read and will not read again, that the
-   * writer can no longer restamp, and that ended more than `localTailSec`
-   * before the newest piece, by program date time. Only once the published
-   * playlist lists it, and never while closing. Each pass starts where the
-   * last stopped, so it costs the same at any length of recording.
+   * that the wall clock scan has read and will not read again, and that ended
+   * more than `localTailSec` before the newest piece, by program date time.
+   * Only once the published playlist lists it, and never while closing. Each
+   * pass starts where the last stopped, so it costs the same at any length of
+   * recording.
    */
-  private async trimTail(
-    view: PlaylistView,
-    mayMove: (name: string) => boolean,
-    body: string
-  ): Promise<void> {
+  private async trimTail(view: PlaylistView, body: string): Promise<void> {
     const tailSec = this.options.localTailSec ?? 0
     if (
       tailSec <= 0 ||
@@ -759,8 +741,7 @@ export class OriginPublisher {
     const deletable = (index: number): boolean =>
       index < Math.min(before, count) &&
       index !== scanned.placementSegment &&
-      view.endMs(index) < limit &&
-      !mayMove(view.segment(index).uri)
+      view.endMs(index) < limit
     for (const [number, index] of [...this.kept]) {
       const name =
         index >= 0 && index < count ? view.segment(index).uri : undefined
@@ -877,15 +858,12 @@ export class OriginPublisher {
     if (held == null || !this.active()) return false
     const { space, dir, spaceSecret } = this.options
     const key = objectKey(this.video, name)
-    const headers = uploadHeadersFor(spaceSecret, name)
-    if (headers.cacheControl != null && this.options.mayMove?.(name) === true)
-      headers.cacheControl = 'no-cache'
     await putObjectFile({
       space,
       key,
       path: join(dir, name),
       contentType: contentTypeFor(name),
-      ...headers
+      ...uploadHeadersFor(spaceSecret, name)
     })
     const result = await verifyObjectLength({ space, key, size: held.size })
     if (!result.ok) throw new Error(result.reason)

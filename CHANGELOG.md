@@ -16,6 +16,8 @@
 - fixed: Scoring in a phone's browser: typing with the phone upright no longer brings up "Rotate to portrait to continue scoring."; turning the phone sideways still does, and puts the keyboard away with the typed text kept
 - changed: Test infrastructure: a test server nobody has used for two hours is shut down at the next cleanup, every 15 minutes, freeing its testing address instead of holding it for a day; a sweep starts one server by default instead of two (`--stacks` asks for more) and says when a scenario that needs a server to itself would make the others wait
 - fixed: A search left without an answer for 10 seconds, on a connection that went dead without closing, says it needs a connection and asks again on a new one, instead of staying blank
+- fixed: On the web, a camera that comes back after losing its connection plays in step with the game's other angles, instead of sometimes staying about two seconds late until the page is loaded again
+- fixed: The last few seconds a camera sent before the server restarted play at their own time in the finished recording, instead of over its start
 - fixed: In Safari on an iPhone, a live game in full screen no longer pauses every two seconds while another tab has a game in full screen
 - changed: Test infrastructure: the account settings and location tests read their pages through Mason's own steps, the settings and sign-in tests run on the shared mesh browsers, and the settings tests no longer ask for touch emulation
 - fixed: Scoring on the web: Back from a player's settings returns to the scoring screen after the page is reloaded, and pressing Back twice quickly no longer goes past it

@@ -207,28 +207,6 @@ describe('publishing a live origin', function () {
     const restarted = new OriginPublisher({ ...options, spaceSecret: secret })
     expect((await restarted.flush()).body).contains(segment(1))
     expect(puts()).deep.equals([])
-
-    // A piece the writer may still restamp is listed, but never kept at the
-    // edge; once it settles and is rewritten, the new bytes are cached.
-    let moving = true
-    const continuing = new OriginPublisher({
-      ...options,
-      spaceSecret: secret,
-      mayMove: name => moving && name === segment(2)
-    })
-    await stage(3)
-    expect((await continuing.flush()).body).contains(segment(2))
-    expect(sent.get(segment(2))).deep.equals({
-      acl: 'public-read',
-      cache: 'no-cache'
-    })
-    moving = false
-    await writeFile(join(dir, segment(2)), 'fragment 2, restamped')
-    await continuing.flush()
-    expect(sent.get(segment(2))).deep.equals(piece)
-    expect(await (await fetch(plain(segment(2)))).text()).equals(
-      'fragment 2, restamped'
-    )
   })
 
   it('counts a kept piece the tail deletes later as deleted, so a flush that checks the playlist again skips it', async () => {
@@ -862,25 +840,35 @@ describe('publishing a live origin', function () {
     expect(await readFile(object('index.m3u8'), 'utf8')).equals(playlist(2))
   })
 
-  it('keeps a piece the writer may still move after the cursor until it settles', async function () {
+  it("uploads a return's first piece once, cached like every other, and checks it no more", async function () {
+    const secret = '0123456789abcdef0123456789abcdef'
+    const cached = new Map<string, string | undefined>()
+    store.server.on('request', req => {
+      if (req.method !== 'PUT') return
+      cached.set(
+        new URL(req.url!, store.url).pathname.split('/').at(-1)!,
+        req.headers['cache-control']
+      )
+    })
     await stage(3)
-    let movable = new Set([segment(1), segment(2)])
-    options.mayMove = name => movable.has(name)
-    const publisher = new OriginPublisher(options)
+    const publisher = new OriginPublisher({ ...options, spaceSecret: secret })
     await publisher.flush()
-    expect(await readFile(object('index.m3u8'), 'utf8')).equals(playlist(3))
-    // Placing the writer moves its pieces with no change to the playlist.
-    await rewrite(segment(1), 'placed  1')
-    movable = new Set()
+    await rewrite('init.mp4', 'a reconnected init')
+    await writeFile(join(dir, segment(3)), 'fragment 3')
+    await rewrite('master.m3u8', reconnected(3, 4))
+    requests.length = 0
+    expect((await publisher.flush()).body).equals(reconnected(3, 4))
+    expect(puts()).deep.equals(['init.mp4', segment(3), 'index.m3u8'])
+    expect(cached.get(segment(3))).equals('public, max-age=600')
+    expect(cached.get(segment(3))).equals(cached.get(segment(0)))
+    // The next piece's flush neither looks at the return's first nor sends it.
+    await writeFile(join(dir, segment(4)), 'fragment 4')
+    await rewrite('master.m3u8', reconnected(3, 5))
     requests.length = 0
     stats.length = 0
-    await publisher.flush()
-    expect(puts()).deep.equals([segment(1)])
-    expect(stats).not.contains(segment(0))
-    expect(await readFile(object(segment(1)), 'utf8')).equals('placed  1')
-    stats.length = 0
-    await publisher.flush()
-    expect(stats).deep.equals(['master.m3u8'])
+    expect((await publisher.flush()).body).equals(reconnected(3, 5))
+    expect(puts()).deep.equals([segment(4), 'index.m3u8'])
+    expect(stats).not.contains(segment(3))
   })
 
   it("uploads a reconnect's rewritten init.mp4 before any piece after the cursor", async function () {

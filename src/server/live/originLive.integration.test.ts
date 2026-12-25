@@ -136,7 +136,7 @@ describe('a live origin shared by API nodes', function () {
     )
   })
 
-  it('publishes a reconnect before clock settlement and reuploads moved fragments without shrinking', async () => {
+  it('publishes a reconnect whose clock comes only with its second piece once, without shrinking', async () => {
     await f.stage()
     await f.begin()
     await drainPublishForTest(f.videoId)
@@ -149,12 +149,20 @@ describe('a live origin shared by API nodes', function () {
       '#!/bin/sh\nwhile :; do echo out_time_us=1000000 >&2; sleep 0.1; done\n'
     )
     chmodSync(fake, 0o755)
+    const logs: string[] = []
     configureIngest({
       ...f.options.live,
       ffmpegPath: fake,
-      log: () => {},
+      log: message => {
+        logs.push(message)
+      },
       onEvent: () => {}
     })
+    // Where the wall clock puts a writer started then: the program dates
+    // trail the pictures by 1.4 s.
+    const estimateSec = (startedAt: number): number =>
+      (startedAt - videoStartMs - 1400) / 1000
+    const earliest = estimateSec(Date.now())
     setLive(f.stream.key, {
       liveStreamId: f.stream.id,
       hlsDir: f.dir,
@@ -163,12 +171,17 @@ describe('a live origin shared by API nodes', function () {
     })
     forcePublishForTest(f.stream.key, true)
     await until(async () => writerForTest(f.stream.key) != null)
+    const latest = estimateSec(Date.now())
     const segment3 = join(f.dir, 'seg000003.m4s')
     writeFileSync(
       segment3,
       hevcSegment(0, [wallClockNal(back - 5000, false), IDR_SLICE])
     )
-    expect(await placedAt(f.dir, init, 'seg000003.m4s')).greaterThan(30)
+    const start = await placedAt(f.dir, init, 'seg000003.m4s')
+    // At the wall clock, not at 41.96 s, where its pictures were captured.
+    expect(start).within(earliest - 0.001, latest + 0.001)
+    expect(logs.join('\n')).contains('by the wall clock: no frame wall clocks')
+    const listed = await readFile(segment3)
     appendFileSync(
       join(f.dir, 'master.m3u8'),
       '#EXT-X-DISCONTINUITY\n#EXTINF:4,\nseg000003.m4s\n'
@@ -178,33 +191,33 @@ describe('a live origin shared by API nodes', function () {
     expect(Date.now() - before).lessThan(10000)
     expect(await f.body()).contains('seg000003.m4s')
     const remote3 = join(f.remoteDir, 'seg000003.m4s')
-    const first = await readFile(remote3)
+    expect((await readFile(remote3)).equals(listed)).equals(true)
     writeFileSync(
       join(f.dir, 'seg000004.m4s'),
       hevcSegment(4, [wallClockNal(back + 4000), IDR_SLICE])
     )
     expect(await placedAt(f.dir, init, 'seg000004.m4s', 10)).closeTo(
-      45.96,
+      start! + 4,
       0.001
     )
     appendFileSync(join(f.dir, 'master.m3u8'), '#EXTINF:4,\nseg000004.m4s\n')
-    f.store.faults.set({ method: 'PUT', key: /seg000003/, status: 503 })
+    f.store.faults.set({ method: 'PUT', key: /seg000004/, status: 503 })
     await drainPublishForTest(f.videoId)
     expect(await f.body()).contains('seg000003.m4s')
     expect(await f.body()).not.contains('seg000004.m4s')
     f.store.faults.clear()
     await drainPublishForTest(f.videoId)
-    const local = await readFile(segment3)
-    const remote = await readFile(remote3)
-    expect(remote.equals(first)).equals(false)
-    expect(remote.equals(local)).equals(true)
+    expect((await readFile(segment3)).equals(listed)).equals(true)
+    expect((await readFile(remote3)).equals(listed)).equals(true)
+    expect(
+      f.requests.filter(
+        (r: { method: string; key: string }) =>
+          r.method === 'PUT' && r.key.endsWith('seg000003.m4s')
+      )
+    ).length(1)
     expect(await f.body()).contains('#EXT-X-DISCONTINUITY')
+    expect(await f.body()).contains('seg000003.m4s')
     expect(await f.body()).contains('seg000004.m4s')
-    console.log(
-      'reconnect settled MD5:',
-      createHash('md5').update(local).digest('hex'),
-      createHash('md5').update(remote).digest('hex')
-    )
   })
 
   it('removes the origin when the video is deleted while idle, after any in-flight PUT', async () => {

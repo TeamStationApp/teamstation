@@ -44,7 +44,7 @@ export interface OriginFixture {
   /** The old prefix's directory, `videos/<id>/`, which holds its stills. */
   oldRemoteDir: string
   dir: string
-  stage: (seconds?: number) => Promise<void>
+  stage: (seconds?: number, codec?: string) => Promise<void>
   begin: () => Promise<void>
   row: () => Promise<Selectable<VideosTable> | undefined>
   body: () => Promise<string>
@@ -134,7 +134,7 @@ export async function originFixture(): Promise<OriginFixture> {
   const remoteDir = join(remote, prefix)
   const oldRemoteDir = join(remote, oldVideoPrefix(videoId))
   const dir = liveVideoDir(root, videoId)
-  const stage = async (seconds = 3): Promise<void> => {
+  const stage = async (seconds = 3, codec = 'libx264'): Promise<void> => {
     await mkdir(dir, { recursive: true })
     await promisify(execFile)(options.ffmpegPath, [
       '-v',
@@ -145,7 +145,8 @@ export async function originFixture(): Promise<OriginFixture> {
       '-i',
       `testsrc2=size=160x90:rate=10:duration=${seconds}`,
       '-c:v',
-      'libx264',
+      codec,
+      ...(codec === 'libx265' ? ['-tag:v', 'hvc1'] : []),
       '-g',
       '10',
       '-f',

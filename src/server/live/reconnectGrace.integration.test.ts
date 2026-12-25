@@ -21,12 +21,22 @@ import {
   stopLiveController,
   sync
 } from './controller'
+import {
+  configuredInit,
+  hevcSegment,
+  IDR_SLICE,
+  parameterSetNals
+} from './frameWallFixture'
 import { sealSecret } from './secrets'
+import { timelineStartSec } from './segmentClock'
 import {
   configureIngest,
   forcePublishForTest,
   LIVE_PLAYLIST_NAME,
-  resetForTest
+  resetForTest,
+  type statusFor,
+  WRITER_INIT_NAME,
+  WRITER_PLAYLIST_NAME
 } from './splitter'
 
 /**
@@ -172,7 +182,10 @@ describe('the reconnect grace', function () {
 
   beforeEach(async function () {
     if (options == null) return
-    await mkdir(liveVideoDir(mediaRoot, 'vid_grace'), { recursive: true })
+    // Nothing of a writer the test before started is left beside it.
+    const dir = liveVideoDir(mediaRoot, 'vid_grace')
+    await rm(dir, { recursive: true, force: true })
+    await mkdir(dir, { recursive: true })
     await writeFile(playlist, OPEN)
   })
 
@@ -276,6 +289,47 @@ describe('the reconnect grace', function () {
       forcePublishForTest(KEY, true)
     })
     expect(await readFile(playlist, 'utf8')).equals(OPEN)
+  })
+
+  it('leaves an unplaced piece alone for a publisher that comes back while it is being read, and places it once it stays away', async function () {
+    if (options == null) this.skip()
+    const dir = liveVideoDir(mediaRoot, 'vid_grace')
+    const init = configuredInit(parameterSetNals(1))
+    const piece = hevcSegment(0, [IDR_SLICE])
+    await writeFile(join(dir, WRITER_INIT_NAME), init)
+    await writeFile(join(dir, 'seg000001.m4s'), piece)
+    await writeFile(
+      join(dir, WRITER_PLAYLIST_NAME),
+      `#EXTM3U\n#EXT-X-MAP:URI="${WRITER_INIT_NAME}"\n#EXTINF:4.000000,\nseg000001.m4s\n`
+    )
+    await publisherLeft(RECONNECT_GRACE_MS + 60_000)
+    // The ingest's word alone, with no writer of its own started: whatever
+    // happens to the piece here, the close did it.
+    const ingest = require('./splitter') as { statusFor: typeof statusFor }
+    const real = ingest.statusFor
+    try {
+      await syncReadingWith(async () => {
+        ingest.statusFor = key => {
+          const status = real(key)
+          return status == null
+            ? undefined
+            : { ...status, ingress: { ...status.ingress, publishing: true } }
+        }
+      })
+    } finally {
+      ingest.statusFor = real
+    }
+    expect(await readFile(playlist, 'utf8')).equals(OPEN)
+    expect(await readFile(join(dir, 'seg000001.m4s'))).deep.equals(piece)
+
+    await publisherLeft(RECONNECT_GRACE_MS + 65_000)
+    await sync(options)
+    expect(await readFile(playlist, 'utf8')).equals(
+      `${OPEN}#EXT-X-DISCONTINUITY\n#EXTINF:4.000000,\nseg000001.m4s\n#EXT-X-ENDLIST\n`
+    )
+    expect(
+      timelineStartSec(init, await readFile(join(dir, 'seg000001.m4s')))
+    ).equals(4)
   })
 
   it('writes nothing over a playlist that went, or was closed, while it was read', async function () {

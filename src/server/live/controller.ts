@@ -59,26 +59,24 @@ import {
   streamReceivedAt
 } from './quietStream'
 import { openSecret } from './secrets'
+import { listedSegments, segmentNumber } from './segmentClock'
 import { spacePartReader } from './spacePieceReader'
 import {
-  absorbWriterPlaylist,
+  absorbLastWriter,
   clearLive,
   clearLiveSettled,
   configureIngest,
   type FinalPieces,
   finalSegments,
-  heldBackMessage,
   ingestBound,
   LIVE_PLAYLIST_NAME,
   type LiveEvent,
   type LiveSpec,
   type LiveStatus,
-  movableSegments,
   setLive,
   startIngest,
   statusFor,
-  stopIngest,
-  unlistedWriterSegments
+  stopIngest
 } from './splitter'
 import { placeByFrameWall } from './streamKeys'
 import {
@@ -323,7 +321,6 @@ function startOrigin(
   const held = origins.get(videoId)
   if (held != null) return held
   let final: FinalPieces | undefined
-  let movable: ReadonlySet<string> = new Set()
   const publisher = new OriginPublisher({
     space,
     videoId,
@@ -331,7 +328,6 @@ function startOrigin(
     dir: liveVideoDir(current.mediaRoot, videoId),
     ffmpegPath: current.ffmpegPath,
     isFinal: name => final?.has(name) ?? true,
-    mayMove: name => movable.has(name),
     localTailSec: current.live.localTailSec ?? LIVE_LOCAL_TAIL_SEC,
     scanned: () => anchorCursors.get(videoId),
     playlistSink: playlistSinkOf(current),
@@ -371,7 +367,6 @@ function startOrigin(
     removing: false,
     refreshFinal: () => {
       final = finalSegments(liveStreamId)
-      movable = movableSegments(liveStreamId)
     }
   }
   origins.set(videoId, origin)
@@ -755,6 +750,44 @@ export async function syncOnce(
 }
 
 /**
+ * Deletes the local copy of a recording the Space has, all but the pieces its
+ * playlist does not list: they could not be placed (`absorbLastWriter`), so
+ * this disk has the only copy. They stay, with the playlists and the init
+ * segments that say what they are, until the video itself is deleted.
+ */
+async function removeLocalCopy(
+  current: LiveControllerOptions,
+  videoId: string
+): Promise<void> {
+  const dir = liveVideoDir(current.mediaRoot, videoId)
+  const playlist = await readFile(join(dir, LIVE_PLAYLIST_NAME), 'utf8').catch(
+    (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      return ''
+    }
+  )
+  const listed = new Set(listedSegments(playlist).map(piece => piece.name))
+  // One that lists no pieces is not a live playlist: a recording packed into
+  // one file has its own in that place.
+  const kept =
+    listed.size === 0
+      ? []
+      : (await readdir(dir)).filter(
+          name => segmentNumber(name) != null && !listed.has(name)
+        )
+  if (kept.length === 0) {
+    await rm(dir, { recursive: true, force: true })
+    return
+  }
+  for (const name of [...listed, RECORDING_DIR]) {
+    await rm(join(dir, name), { recursive: true, force: true })
+  }
+  ;(current.log ?? console.log)(
+    `live: ${videoId}: ${kept.join(', ')} kept in ${dir}: the recording does not list them`
+  )
+}
+
+/**
  * Deletes the local copy of a video the Space has, once the grace is up.
  *
  * Only ever a video that is `spaces` **and** verified **and** past its
@@ -768,7 +801,7 @@ export async function sweepLocalCopies(
 ): Promise<void> {
   if (current == null) return
   const generation = originGeneration
-  const { db, mediaRoot } = current
+  const { db } = current
   const log =
     current.log ??
     ((message: string) => {
@@ -786,8 +819,13 @@ export async function sweepLocalCopies(
     .execute()
 
   for (const row of rows) {
-    const dir = liveVideoDir(mediaRoot, row.id)
-    await rm(dir, { recursive: true, force: true })
+    try {
+      await removeLocalCopy(current, row.id)
+    } catch (error) {
+      // Its deadline stays, so the next sweep tries again, and this one goes on.
+      log(`live: local copy of ${row.id} not deleted: ${String(error)}`)
+      continue
+    }
     await db
       .updateTable('videos')
       .set({ local_delete_after: null, updated_at: now })
@@ -2354,7 +2392,7 @@ async function closeOrigin(
     await playlistSinkOf(current)?.forget(videoId)
     // The durable cleanup marker survives a crash or a failed removal.
     stopOrigin(videoId)
-    await rm(dir, { recursive: true, force: true })
+    await removeLocalCopy(current, videoId)
     await db
       .updateTable('videos')
       .set({ local_delete_after: null })
@@ -2738,12 +2776,11 @@ async function closePlaylist(
   } catch {
     return
   }
-  // The last writer's segments, when one went down with this process.
-  if (stillAway() && !absorbWriterPlaylist(dir)) {
-    const unlisted = unlistedWriterSegments(dir)
-    if (unlisted.length > 0) {
-      log(`live: ${videoId}: ${heldBackMessage(unlisted)}`)
-    }
+  // The last writer's segments, when one went down with this process. Placed
+  // and listed with nothing awaited after the look, as the end is below.
+  if (stillAway()) {
+    const heldBack = absorbLastWriter(dir)
+    if (heldBack != null) log(`live: ${videoId}: ${heldBack}`)
   }
   if (playlist.includes('#EXT-X-ENDLIST')) return
   // The last look, the read and the write happen together, with nothing

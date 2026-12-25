@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process'
 import {
-  copyFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -38,6 +37,11 @@ import {
   sweepLocalCopies,
   sync
 } from './controller'
+import {
+  listedSegments,
+  placeSegmentOnTimeline,
+  timelineStartSec
+} from './segmentClock'
 import {
   LIVE_PLAYLIST_NAME,
   WRITER_INIT_NAME,
@@ -435,11 +439,12 @@ describe('the end of a live stream', function () {
   /**
    * What a writer continuing the recording leaves when this process dies
    * under it: its init segment, one closed segment, and its own playlist
-   * naming it. `whole` false cuts the init segment's last byte off.
+   * naming it. `whole` false cuts the init segment's last byte off, and
+   * `placed` false leaves the segment on the writer's own clock, at zero.
    */
   async function crashedWriter(
     videoId: string,
-    whole: boolean
+    { whole = true, placed = true } = {}
   ): Promise<{ dir: string; init: Buffer }> {
     const dir = await recordSomething(videoId)
     const other = await recordSomething(`${videoId}_writer`)
@@ -448,7 +453,17 @@ describe('the end of a live stream', function () {
       join(dir, WRITER_INIT_NAME),
       whole ? init : init.subarray(0, init.length - 1)
     )
-    await copyFile(join(other, 'seg000000.m4s'), join(dir, 'seg000003.m4s'))
+    const recorded = listedSegments(
+      await readFile(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
+    ).reduce((sum, segment) => sum + segment.durationSec, 0)
+    await writeFile(
+      join(dir, 'seg000003.m4s'),
+      placeSegmentOnTimeline(
+        init,
+        await readFile(join(other, 'seg000000.m4s')),
+        placed ? recorded : 0
+      )!
+    )
     await writeFile(
       join(dir, WRITER_PLAYLIST_NAME),
       [
@@ -465,7 +480,7 @@ describe('the end of a live stream', function () {
   it("lists a crashed writer's segment under init.mp4 before it closes the playlist", async function () {
     if (options == null) this.skip()
     await makeStream({ id: 'liv_crash', videoId: 'vid_crash', published: true })
-    const { dir, init } = await crashedWriter('vid_crash', true)
+    const { dir, init } = await crashedWriter('vid_crash')
 
     await finishStream(options, 'liv_crash', 'the stream window closed')
     const closed = await readFile(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
@@ -480,10 +495,36 @@ describe('the end of a live stream', function () {
     expect(await readFile(join(dir, 'init.mp4'))).deep.equals(init)
   })
 
-  it('says what a crashed writer leaves unlisted when its init segment is not whole', async function () {
+  it("places and lists a crashed writer's segment that nothing had placed", async function () {
+    if (options == null) this.skip()
+    await makeStream({ id: 'liv_zero', videoId: 'vid_zero', published: true })
+    const { dir, init } = await crashedWriter('vid_zero', { placed: false })
+    const startOf = async (name: string): Promise<number> =>
+      timelineStartSec(init, await readFile(join(dir, name))) ?? Number.NaN
+    const said: string[] = []
+
+    await finishStream(
+      { ...options, log: message => said.push(message) },
+      'liv_zero',
+      'the stream window closed'
+    )
+    const closed = await readFile(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
+    expect(closed.trimEnd().split('\n').slice(-2)).deep.equals([
+      'seg000003.m4s',
+      '#EXT-X-ENDLIST'
+    ])
+    const last = listedSegments(closed).at(-2)!
+    expect(await startOf('seg000003.m4s')).closeTo(
+      (await startOf(last.name)) + last.durationSec,
+      0.001
+    )
+    expect(said.join('\n')).not.contains('stay unlisted')
+  })
+
+  it('says what a crashed writer leaves unlisted when its init segment is not whole, and keeps it when the local copy goes', async function () {
     if (options == null) this.skip()
     await makeStream({ id: 'liv_held', videoId: 'vid_held', published: true })
-    const { dir } = await crashedWriter('vid_held', false)
+    const { dir } = await crashedWriter('vid_held', { whole: false })
     const said: string[] = []
 
     await finishStream(
@@ -498,6 +539,29 @@ describe('the end of a live stream', function () {
     ])
     expect(said).contains(
       "live: vid_held: the last writer's init segment never went over init.mp4; seg000003.m4s stay unlisted"
+    )
+
+    // Hours after the Space has the rest, the local copy is swept.
+    await settleLiveWork()
+    const written = await readFile(join(dir, 'seg000003.m4s'))
+    await db!
+      .updateTable('videos')
+      .set({ local_delete_after: new Date(Date.now() - 60_000) })
+      .where('id', '=', 'vid_held')
+      .where('spaces_verified_at', 'is not', null)
+      .execute()
+    await sweepLocalCopies({ ...options, log: message => said.push(message) })
+    const names = await readdir(dir)
+    expect(names).include.members([
+      'seg000003.m4s',
+      WRITER_INIT_NAME,
+      WRITER_PLAYLIST_NAME
+    ])
+    expect(names).not.include.members(['seg000000.m4s'])
+    expect(names).not.include.members(['recording'])
+    expect(await readFile(join(dir, 'seg000003.m4s'))).deep.equals(written)
+    expect(said).contains(
+      `live: vid_held: seg000003.m4s kept in ${dir}: the recording does not list them`
     )
   })
 

@@ -10,6 +10,7 @@ import {
   type openSync,
   readdirSync,
   readFileSync,
+  type renameSync,
   rmSync,
   writeFileSync
 } from 'fs'
@@ -31,11 +32,15 @@ import {
   wallClockNal
 } from './frameWallFixture'
 import {
+  readFrameWall,
+  recoverUnstampedSegments,
   segmentsFrom,
   stampNewSegments,
   timelineStartSec
 } from './segmentClock'
 import {
+  absorbLastWriter,
+  absorbWriterPlaylist,
   attachSessionForTest,
   CAPTURE_LAG_MAX_MS,
   CAPTURE_LEAD_MAX_MS,
@@ -992,6 +997,132 @@ describe('a live playlist through a reconnect', function () {
     return at < 0 ? undefined : args[at + 1]
   }
 
+  /** The publisher comes back: its writer has started, and nothing is closed. */
+  async function comesBack(videoStartMs?: number): Promise<void> {
+    setLive(KEY, { ...spec(), videoStartMs })
+    forcePublishForTest(KEY, true)
+    for (let i = 0; i < 250 && writerForTest(KEY) == null; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    expect(writerForTest(KEY), 'the writer started').not.equals(undefined)
+  }
+  /** One look by the stamper, at once: a progress line of the writer's. */
+  const stampNow = (): void => {
+    writerForTest(KEY)?.stderr?.emit(
+      'data',
+      Buffer.from('out_time_us=1000000\n')
+    )
+  }
+  const bytesOf = (name: string): Buffer => readFileSync(join(dir, name))
+  const startOf = (init: Buffer, name: string): number =>
+    timelineStartSec(init, bytesOf(name)) ?? Number.NaN
+  const recordingLists = (name: string): boolean =>
+    readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8').includes(name)
+  /**
+   * The writer's own playlist, as FFmpeg leaves it once it closed `names`,
+   * dated from `datedMs` on where the test reads its dates.
+   */
+  const writerLists = (
+    names: string[],
+    initName = WRITER_INIT_NAME,
+    datedMs?: number
+  ): void => {
+    const dateOf = (at: number): string[] =>
+      datedMs == null
+        ? []
+        : [
+            `#EXT-X-PROGRAM-DATE-TIME:${new Date(datedMs + at * 4000).toISOString()}`
+          ]
+    writeFileSync(
+      join(dir, WRITER_PLAYLIST_NAME),
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:7',
+        '#EXT-X-TARGETDURATION:4',
+        '#EXT-X-MEDIA-SEQUENCE:3',
+        `#EXT-X-MAP:URI="${initName}"`,
+        ...names.flatMap((name, at) => [
+          '#EXTINF:4.000000,',
+          ...dateOf(at),
+          name
+        ]),
+        ''
+      ].join('\n')
+    )
+  }
+  /** Where the wall clock puts a return: the program dates trail by 1.4 s. */
+  const estimateSec = (videoStartMs: number): number =>
+    (writerStartedAt - videoStartMs - 1400) / 1000
+  /**
+   * Runs `closes` inside one look by the stamper, as it asks whether the
+   * return's first piece is there. `seen` is what that look then finds.
+   */
+  const stampWhile = (closes: () => void, seen: 'before' | 'after'): void => {
+    // The module object itself: the stamper reads `existsSync` off it.
+    const fs = require('fs') as { existsSync: typeof existsSync }
+    const exists = fs.existsSync
+    let closed = false
+    fs.existsSync = path => {
+      const before = exists(path)
+      if (closed || !String(path).endsWith('seg000003.m4s')) return before
+      closed = true
+      closes()
+      return seen === 'before' ? before : exists(path)
+    }
+    try {
+      stampNow()
+    } finally {
+      fs.existsSync = exists
+    }
+    expect(closed, 'the stamper looked for the piece').equals(true)
+  }
+  /**
+   * Fails the next `times` calls of `method` on the file called `name`, and
+   * returns what puts the real one back.
+   */
+  const failing = (
+    method: 'openSync' | 'readFileSync' | 'renameSync',
+    name: string,
+    times: number
+  ): (() => void) => {
+    const fs = require('fs') as Record<string, (...args: unknown[]) => unknown>
+    const real = fs[method]
+    let left = times
+    fs[method] = (...args) => {
+      if (left > 0 && basename(String(args[0])) === name) {
+        left -= 1
+        throw new Error('EMFILE: too many open files')
+      }
+      return real(...args)
+    }
+    return () => {
+      fs[method] = real
+    }
+  }
+
+  /** The pieces `look` opens or reads whole, once for each time it does. */
+  const piecesReadBy = (look: () => void): string[] => {
+    const fs = require('fs') as Record<string, (...args: unknown[]) => unknown>
+    const { openSync: open, readFileSync: read } = fs
+    const names: string[] = []
+    const noting =
+      (real: (...args: unknown[]) => unknown) =>
+      (...args: unknown[]): unknown => {
+        const name = basename(String(args[0]))
+        if (/^seg\d+\.m4s$/.test(name)) names.push(name)
+        return real(...args)
+      }
+    fs.openSync = noting(open)
+    fs.readFileSync = noting(read)
+    try {
+      look()
+    } finally {
+      fs.openSync = open
+      fs.readFileSync = read
+    }
+    return names
+  }
+
   beforeEach(function () {
     // Each writer owns its files, including while a previous child exits.
     dir = mkdtempSync(join(tmpdir(), 'ts-live-reconnect-'))
@@ -1227,6 +1358,7 @@ describe('a live playlist through a reconnect', function () {
       fs.readdirSync = readdir
     }
     expect(moved ?? 0).closeTo(30, 2)
+    expect(logs.join('\n')).contains('by the wall clock: no frame wall clocks')
     expect(listings.filter(path => path.startsWith(dir))).deep.equals([])
     expect(readFileSync(join(dir, 'seg000000.m4s')).equals(prior)).equals(true)
     writeFileSync(join(dir, 'seg000002.m4s'), segment(0))
@@ -1382,35 +1514,760 @@ describe('a live playlist through a reconnect', function () {
     expect(readFileSync(join(dir, 'seg000003.m4s')).equals(placed)).equals(true)
   })
 
-  it('moves the segments it stamped at the wall clock once a later one carries the server’s clock', async function () {
+  it('places a first piece that closes during a stamp by its clock, and never moves it', async function () {
     const back = Date.now() - 300
     const videoStartMs = back - 41_960
     const { init } = firstPublishOnDisk(videoStartMs)
-    setLive(KEY, { ...spec(), videoStartMs })
-    forcePublishForTest(KEY, true)
-    await writerArgs()
-    // The publisher had not measured the server's clock for its first segment,
+    await comesBack(videoStartMs)
+    const written = hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+    stampWhile(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      writeFileSync(join(dir, 'seg000003.m4s'), written)
+      writerLists(['seg000003.m4s'])
+    }, 'before')
+    // Nobody has looked at its clock yet, so nobody may fetch it.
+    expect(bytesOf('seg000003.m4s').equals(written)).equals(true)
+    expect(recordingLists('seg000003.m4s')).equals(false)
+
+    stampNow()
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+    const listed = bytesOf('seg000003.m4s')
+
+    writeFileSync(
+      join(dir, 'seg000004.m4s'),
+      hevcSegment(4, [wallClockNal(back + 4000), IDR_SLICE])
+    )
+    writerLists(['seg000003.m4s', 'seg000004.m4s'])
+    stampNow()
+    expect(startOf(init, 'seg000004.m4s')).closeTo(45.96, 0.001)
+    expect(recordingLists('seg000004.m4s')).equals(true)
+    expect(bytesOf('seg000003.m4s').equals(listed)).equals(true)
+    expect(logs.join('\n')).contains('by its frame wall clocks')
+  })
+
+  it('leaves a return where its first piece put it when the server’s clock comes only with the second', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    // The publisher had not measured the server's clock for its first piece,
     // whose pictures carry its own.
     writeFileSync(
       join(dir, 'seg000003.m4s'),
       hevcSegment(0, [wallClockNal(back - 5000, false), IDR_SLICE])
     )
-    const wall = await placedAt(init, 'seg000003.m4s')
-    expect(wall ?? 0).closeTo(
-      (writerStartedAt - videoStartMs - 1400) / 1000,
-      0.25
+    stampNow()
+    const first = startOf(init, 'seg000003.m4s')
+    expect(first).closeTo(estimateSec(videoStartMs), 0.25)
+    const listed = bytesOf('seg000003.m4s')
+    writeFileSync(
+      join(dir, 'seg000004.m4s'),
+      hevcSegment(4, [wallClockNal(back + 4000), IDR_SLICE])
+    )
+    stampNow()
+    expect(startOf(init, 'seg000004.m4s')).closeTo(first + 4, 0.001)
+    expect(bytesOf('seg000003.m4s').equals(listed)).equals(true)
+    expect(logs.join('\n')).contains('by the wall clock: no frame wall clocks')
+  })
+
+  it('places a return by a clock corrected partway through its first piece', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    // The first picture alone is longer than the opening bytes read first.
+    const big = Buffer.concat([IDR_SLICE, Buffer.alloc(300_000, 0x55)])
+    writeFileSync(
+      join(dir, 'seg000003.m4s'),
+      hevcSegment(0, [wallClockNal(back - 5000, false), big], {
+        later: [{ decodeSec: 2, nals: [wallClockNal(back + 2000), IDR_SLICE] }]
+      })
+    )
+    stampNow()
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(logs.join('\n')).contains('by its frame wall clocks')
+  })
+
+  it('places nothing while a writer’s own init segment is missing', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    // The last part listed has an init segment of its own, so this writer's
+    // is its own too.
+    writeFileSync(join(dir, 'init000002.mp4'), init)
+    const master = join(dir, LIVE_PLAYLIST_NAME)
+    writeFileSync(
+      master,
+      readFileSync(master, 'utf8').replace(
+        '#EXTINF:3.960000,',
+        '#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI="init000002.mp4"\n#EXTINF:3.960000,'
+      )
+    )
+    await comesBack(videoStartMs)
+    const written = hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+    writeFileSync(join(dir, 'seg000003.m4s'), written)
+    writerLists(['seg000003.m4s'], 'init000003.mp4')
+    stampNow()
+    expect(bytesOf('seg000003.m4s').equals(written)).equals(true)
+    expect(recordingLists('seg000003.m4s')).equals(false)
+    expect(logs.join('\n')).not.contains('continuation placed')
+
+    writeFileSync(join(dir, 'init000003.mp4'), init)
+    stampNow()
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+  })
+
+  it('places nothing while a sharing writer’s init segment is not whole', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init: previous } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const timescale = 45_000
+    const own = configuredInit(parameterSetNals(1), undefined, { timescale })
+    const written = hevcSegment(0, [wallClockNal(back), IDR_SLICE], {
+      timescale
+    })
+    writeFileSync(join(dir, WRITER_INIT_NAME), own.subarray(0, own.length - 9))
+    writeFileSync(join(dir, 'seg000003.m4s'), written)
+    writerLists(['seg000003.m4s'])
+    stampNow()
+    expect(bytesOf('init.mp4').equals(previous)).equals(true)
+    expect(bytesOf('seg000003.m4s').equals(written)).equals(true)
+    expect(recordingLists('seg000003.m4s')).equals(false)
+    expect(logs.join('\n')).not.contains('continuation placed')
+
+    writeFileSync(join(dir, WRITER_INIT_NAME), own)
+    stampNow()
+    expect(bytesOf('init.mp4').equals(own)).equals(true)
+    expect(
+      readFrameWall(own, bytesOf('seg000003.m4s'))?.pictureSec ?? 0
+    ).closeTo(41.96, 0.001)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+  })
+
+  it('reads a piece with its own init segment when both close during the stamp’s look', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    // The recording's picture is track 1, which is this writer's sound.
+    const own = configuredInit(parameterSetNals(1), undefined, {
+      soundFirst: true
+    })
+    stampWhile(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), own)
+      writeFileSync(
+        join(dir, 'seg000003.m4s'),
+        hevcSegment(0, [wallClockNal(back), IDR_SLICE], { soundFirst: true })
+      )
+    }, 'after')
+    expect(bytesOf('init.mp4').equals(own)).equals(true)
+    expect(
+      readFrameWall(own, bytesOf('seg000003.m4s'))?.pictureSec ?? 0
+    ).closeTo(41.96, 0.001)
+    expect(logs.join('\n')).contains('by its frame wall clocks')
+  })
+
+  it('places a return by its clock however late its first piece closes', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const now = Date.now
+    Date.now = () => now() + 25_000
+    try {
+      stampNow()
+      writeFileSync(
+        join(dir, 'seg000003.m4s'),
+        hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+      )
+      stampNow()
+    } finally {
+      Date.now = now
+    }
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(logs.join('\n')).contains('by its frame wall clocks')
+  })
+
+  it('places two pieces found at once by the first usable clock in them', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    writeFileSync(
+      join(dir, 'seg000003.m4s'),
+      hevcSegment(0, [wallClockNal(back - 5000, false), IDR_SLICE])
     )
     writeFileSync(
       join(dir, 'seg000004.m4s'),
       hevcSegment(4, [wallClockNal(back + 4000), IDR_SLICE])
     )
-    expect((await placedAt(init, 'seg000004.m4s', 10)) ?? 0).closeTo(
-      45.96,
-      0.001
+    stampNow()
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(startOf(init, 'seg000004.m4s')).closeTo(45.96, 0.001)
+  })
+
+  /** A piece whose picture run counts more samples than it holds. */
+  const damaged = (bytes: Buffer): Buffer => {
+    const out = Buffer.from(bytes)
+    out.writeUInt32BE(0xffff, out.lastIndexOf('trun') + 8)
+    return out
+  }
+
+  it('settles a return whose first piece cannot be parsed at the wall clock', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const first = damaged(hevcSegment(0, [wallClockNal(back), IDR_SLICE]))
+    expect(() => readFrameWall(init, first)).throws(/runs past its end/)
+    writeFileSync(join(dir, 'seg000003.m4s'), first)
+    stampNow()
+    const start = startOf(init, 'seg000003.m4s')
+    expect(start).closeTo(estimateSec(videoStartMs), 0.25)
+    expect(logs.join('\n')).contains('by the wall clock: no frame wall clocks')
+    const listed = bytesOf('seg000003.m4s')
+    writeFileSync(
+      join(dir, 'seg000004.m4s'),
+      hevcSegment(4, [wallClockNal(back + 4000), IDR_SLICE])
     )
+    stampNow()
+    expect(startOf(init, 'seg000004.m4s')).closeTo(start + 4, 0.001)
+    expect(bytesOf('seg000003.m4s').equals(listed)).equals(true)
+  })
+
+  it('passes over a piece that cannot be parsed for the clock of the next', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    writeFileSync(
+      join(dir, 'seg000003.m4s'),
+      damaged(hevcSegment(0, [wallClockNal(back), IDR_SLICE]))
+    )
+    writeFileSync(
+      join(dir, 'seg000004.m4s'),
+      hevcSegment(4, [wallClockNal(back + 4000), IDR_SLICE])
+    )
+    stampNow()
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(startOf(init, 'seg000004.m4s')).closeTo(45.96, 0.001)
+  })
+
+  it('looks again at a piece it could not read, rather than going by the wall clock', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const written = hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+    writeFileSync(join(dir, WRITER_INIT_NAME), init)
+    writeFileSync(join(dir, 'seg000003.m4s'), written)
+    writerLists(['seg000003.m4s'])
+    const restore = failing('openSync', 'seg000003.m4s', 1)
+    try {
+      stampNow()
+      expect(bytesOf('seg000003.m4s').equals(written)).equals(true)
+      expect(recordingLists('seg000003.m4s')).equals(false)
+      expect(logs.join('\n')).not.contains('continuation placed')
+      stampNow()
+    } finally {
+      restore()
+    }
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+    expect(logs.join('\n')).contains('by its frame wall clocks')
+  })
+
+  it('reads each piece for its clock once, however long another cannot be read', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const names = ['seg000003.m4s', 'seg000004.m4s', 'seg000005.m4s']
+    writeFileSync(join(dir, names[0]), hevcSegment(0, [IDR_SLICE]))
+    writeFileSync(join(dir, names[1]), hevcSegment(4, [IDR_SLICE]))
+    // An hour out: a clock nobody set, not a capture.
+    writeFileSync(
+      join(dir, names[2]),
+      hevcSegment(8, [wallClockNal(back - 3_600_000), IDR_SLICE])
+    )
+    const restore = failing('openSync', names[0], 3)
+    try {
+      expect(piecesReadBy(stampNow)).to.include.members(names)
+      expect(piecesReadBy(stampNow)).deep.equals([names[0]])
+      // One that closes meanwhile is read, once.
+      names.push('seg000006.m4s')
+      writeFileSync(join(dir, names[3]), hevcSegment(12, [IDR_SLICE]))
+      expect(new Set(piecesReadBy(stampNow))).deep.equals(
+        new Set([names[0], names[3]])
+      )
+      expect(logs.join('\n')).not.contains('continuation placed')
+      stampNow()
+    } finally {
+      restore()
+    }
+    const start = startOf(init, names[0])
+    expect(start).closeTo(estimateSec(videoStartMs), 0.25)
+    expect(startOf(init, names[3])).closeTo(start + 12, 0.001)
+    expect(logs.join('\n')).contains(
+      'by the wall clock: none of its frame wall clocks usable'
+    )
+  })
+
+  it('places a return by the next piece’s clock when the first cannot be read', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    writeFileSync(
+      join(dir, 'seg000003.m4s'),
+      hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+    )
+    writeFileSync(
+      join(dir, 'seg000004.m4s'),
+      hevcSegment(4, [wallClockNal(back + 4000), IDR_SLICE])
+    )
+    const restore = failing('openSync', 'seg000003.m4s', 1)
+    try {
+      stampNow()
+    } finally {
+      restore()
+    }
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(startOf(init, 'seg000004.m4s')).closeTo(45.96, 0.001)
+  })
+
+  /**
+   * Ends a return's writer just after `closes`, which writes its last files
+   * and returns what puts back anything it made fail. Only the looks the exit
+   * handling takes see them.
+   */
+  async function endsAfter(closes: () => () => void): Promise<void> {
+    const writer = writerForTest(KEY)!
+    let restore = (): void => {}
+    // Ahead of the exit handling, so its own looks are the only ones.
+    writer.prependOnceListener('exit', () => {
+      restore = closes()
+    })
+    await new Promise<void>(resolve => {
+      writer.once('exit', () => {
+        restore()
+        resolve()
+      })
+      writer.kill('SIGKILL')
+    })
+  }
+
+  /**
+   * Ends a return's writer just after it closes its only piece, with its init
+   * segment failing its first `failures` renames over `init.mp4`. The
+   * recording's picture is track 1, which is this writer's sound, so only its
+   * own init segment reads the piece.
+   */
+  async function endsUnrenamed(failures: number): Promise<Buffer> {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const own = configuredInit(parameterSetNals(1), undefined, {
+      soundFirst: true
+    })
+    await endsAfter(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), own)
+      writeFileSync(
+        join(dir, 'seg000003.m4s'),
+        hevcSegment(0, [wallClockNal(back), IDR_SLICE], { soundFirst: true })
+      )
+      writerLists(['seg000003.m4s'])
+      return failing('renameSync', WRITER_INIT_NAME, failures)
+    })
+    return own
+  }
+  const pictureSecOf = (init: Buffer, name: string): number =>
+    readFrameWall(init, bytesOf(name))?.pictureSec ?? Number.NaN
+
+  it('looks once more as a writer ends when its init segment could not be renamed', async function () {
+    const own = await endsUnrenamed(1)
+    expect(pictureSecOf(own, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+  })
+
+  it('places a writer that ended with its init segment never renamed, before anybody lists it', async function () {
+    const own = await endsUnrenamed(Number.POSITIVE_INFINITY)
+    expect(existsSync(join(dir, WRITER_INIT_NAME)), 'unrenamed').equals(true)
+    expect(recordingLists('seg000003.m4s')).equals(false)
+    expect(pictureSecOf(own, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(logs.join('\n')).contains('by its frame wall clocks')
+
+    // The camera never comes back: the close lists what the writer left.
+    const placed = bytesOf('seg000003.m4s')
+    expect(absorbWriterPlaylist(dir)).equals(true)
+    expect(bytesOf('init.mp4').equals(own)).equals(true)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+    expect(bytesOf('seg000003.m4s').equals(placed)).equals(true)
+  })
+
+  it('goes by the wall clock as a writer ends when a piece could not be read for its clock', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const estimate = estimateSec(videoStartMs)
+    await endsAfter(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      writeFileSync(join(dir, 'seg000003.m4s'), hevcSegment(0, [IDR_SLICE]))
+      writeFileSync(join(dir, 'seg000004.m4s'), hevcSegment(4, [IDR_SLICE]))
+      writerLists(['seg000003.m4s', 'seg000004.m4s'])
+      // Both looks for its clock, and not the read that stamps it.
+      return failing('openSync', 'seg000003.m4s', 2)
+    })
+    const start = startOf(init, 'seg000003.m4s')
+    expect(start).closeTo(estimate, 0.25)
+    expect(startOf(init, 'seg000004.m4s')).closeTo(start + 4, 0.001)
+    expect(recordingLists('seg000004.m4s')).equals(true)
+    expect(logs.join('\n')).contains('by the wall clock: no frame wall clocks')
+  })
+
+  it('lists nothing of an ended writer that could not be stamped, until the close puts it at its program date', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    const written = hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+    await endsAfter(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      writeFileSync(join(dir, 'seg000003.m4s'), written)
+      writerLists(['seg000003.m4s'], WRITER_INIT_NAME, back)
+      const restores = [
+        failing('renameSync', WRITER_INIT_NAME, 2),
+        // The stamped copy cannot go over the piece either.
+        failing(
+          'renameSync',
+          `seg000003.m4s.${process.pid}.stamp`,
+          Number.POSITIVE_INFINITY
+        )
+      ]
+      return () => {
+        for (const restore of restores.reverse()) restore()
+      }
+    })
+    expect(existsSync(join(dir, WRITER_INIT_NAME)), 'unrenamed').equals(false)
+    expect(bytesOf('seg000003.m4s').equals(written)).equals(true)
+    expect(recordingLists('seg000003.m4s')).equals(false)
+
+    // The fault has cleared, and the camera never comes back. The program
+    // dates trail the timeline by 1.4 s.
+    expect(absorbLastWriter(dir)).equals(undefined)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+    expect(startOf(init, 'seg000003.m4s')).closeTo(40.56, 0.001)
+    expect(pictureSecOf(init, 'seg000003.m4s')).closeTo(40.56, 0.001)
+    // Listed, it stays: a second close finds nothing to do.
+    const closed = [bytesOf('seg000003.m4s'), bytesOf(LIVE_PLAYLIST_NAME)]
+    expect(absorbLastWriter(dir)).equals(undefined)
+    expect(bytesOf('seg000003.m4s').equals(closed[0])).equals(true)
+    expect(bytesOf(LIVE_PLAYLIST_NAME).equals(closed[1])).equals(true)
+  })
+
+  it('puts every piece of an ended writer whose init segment could not be read in its place at the close', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    await endsAfter(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      for (const at of [0, 1, 2, 3, 4]) {
+        writeFileSync(
+          join(dir, `seg00000${3 + at}.m4s`),
+          hevcSegment(at * 4, [wallClockNal(back + at * 4000), IDR_SLICE])
+        )
+      }
+      writerLists(
+        [3, 4, 5, 6, 7].map(at => `seg00000${at}.m4s`),
+        WRITER_INIT_NAME,
+        back
+      )
+      return failing('readFileSync', 'init.mp4', Number.POSITIVE_INFINITY)
+    })
+    expect(recordingLists('seg000003.m4s')).equals(false)
+
+    // The last two start past the end of what is listed on their own clock.
+    expect(startOf(init, 'seg000007.m4s')).equals(16)
+    expect(absorbLastWriter(dir)).equals(undefined)
+    for (const at of [0, 1, 2, 3, 4]) {
+      const name = `seg00000${3 + at}.m4s`
+      expect(recordingLists(name), name).equals(true)
+      expect(startOf(init, name), name).closeTo(40.56 + at * 4, 0.001)
+    }
+  })
+
+  /** Ends a return's writer with the second of its three pieces unstamped. */
+  async function endsWithOneUnstamped(): Promise<Buffer> {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    await endsAfter(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      for (const at of [0, 1, 2]) {
+        writeFileSync(
+          join(dir, `seg00000${3 + at}.m4s`),
+          hevcSegment(at * 4, [wallClockNal(back + at * 4000), IDR_SLICE])
+        )
+      }
+      // Dated so far past their frame wall clocks that a look at the dates
+      // alone would take the pieces for unstamped.
+      writerLists(
+        ['seg000003.m4s', 'seg000004.m4s', 'seg000005.m4s'],
+        WRITER_INIT_NAME,
+        back + 5000
+      )
+      return failing(
+        'renameSync',
+        `seg000004.m4s.${process.pid}.stamp`,
+        Number.POSITIVE_INFINITY
+      )
+    })
+    expect(startOf(init, 'seg000004.m4s')).equals(4)
+    expect(startOf(init, 'seg000005.m4s')).closeTo(49.96, 0.001)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+    expect(recordingLists('seg000004.m4s')).equals(false)
+    return init
+  }
+
+  it('puts a piece an ended writer could not stamp between its others at the close, and nothing moves them after', async function () {
+    const init = await endsWithOneUnstamped()
+    const listed = bytesOf('seg000003.m4s')
+    expect(absorbLastWriter(dir)).equals(undefined)
+    expect(startOf(init, 'seg000004.m4s')).closeTo(45.96, 0.001)
+    const names = ['seg000003.m4s', 'seg000004.m4s', 'seg000005.m4s']
+    const closed = readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
+    expect(closed.match(/^seg\d+\.m4s$/gm)?.slice(-3)).deep.equals(names)
+    expect(bytesOf('seg000003.m4s').equals(listed)).equals(true)
+
+    // A camera back after the close judges none of them by its date.
+    const before = names.map(bytesOf)
+    expect(await recoverUnstampedSegments(dir, closed, 100)).deep.equals([])
+    names.forEach((name, at) => {
+      expect(bytesOf(name).equals(before[at]), name).equals(true)
+    })
+  })
+
+  it('closes without the one piece that still cannot be stamped, and keeps those after it in order', async function () {
+    const init = await endsWithOneUnstamped()
+    const restore = failing(
+      'renameSync',
+      `seg000004.m4s.${process.pid}.stamp`,
+      Number.POSITIVE_INFINITY
+    )
+    try {
+      expect(absorbLastWriter(dir)).contains('; seg000004.m4s stay unlisted')
+    } finally {
+      restore()
+    }
+    const closed = readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
     expect(
-      timelineStartSec(init, readFileSync(join(dir, 'seg000003.m4s')))
-    ).closeTo(41.96, 0.001)
+      closed.match(/^(?:seg\d+\.m4s|#EXT-X-DISC.*)$/gm)?.slice(-4)
+    ).deep.equals([
+      '#EXT-X-DISCONTINUITY',
+      'seg000003.m4s',
+      '#EXT-X-DISCONTINUITY',
+      'seg000005.m4s'
+    ])
+    expect(startOf(init, 'seg000004.m4s'), 'as it was written').equals(4)
+    // Neither a second close nor the next writer puts it after a later one.
+    expect(absorbLastWriter(dir)).contains('; seg000004.m4s stay unlisted')
+    expect(absorbWriterPlaylist(dir)).equals(true)
+    expect(readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8')).equals(closed)
+  })
+
+  // This server died under a camera's second publish, and the camera returns.
+  // The dates trail the timeline by 1.4 s, so by them the pieces it left
+  // belong at 40.56 s and 44.56 s, or 5 s later where they are dated so.
+  for (const [what, initName, atSec, datedAfterMs, cut] of [
+    ['unplaced pieces', WRITER_INIT_NAME, 0, 0, false],
+    ['unplaced pieces with their own init', 'init000003.mp4', 0, 0, false],
+    ['an unreadable piece', WRITER_INIT_NAME, 0, 0, true],
+    ['placed pieces', WRITER_INIT_NAME, 40.56, 5000, false]
+  ] as const) {
+    it(`lists what a crashed writer left at its final bytes when the camera returns: ${what}`, async function () {
+      const back = Date.now() - 300
+      const videoStartMs = back - 41_960
+      const { init } = firstPublishOnDisk(videoStartMs)
+      const names = ['seg000003.m4s', 'seg000004.m4s']
+      writeFileSync(join(dir, initName), init)
+      names.forEach((name, at) => {
+        const written = hevcSegment(atSec + at * 4, [IDR_SLICE])
+        writeFileSync(
+          join(dir, name),
+          cut && at === 0 ? written.subarray(0, 20) : written
+        )
+      })
+      writerLists(names, initName, back + datedAfterMs)
+      const written = names.map(bytesOf)
+
+      // Each piece as it is when a playlist naming it first goes into place.
+      const listedAs = new Map<string, Buffer>()
+      const fs = require('fs') as { renameSync: typeof renameSync }
+      const real = fs.renameSync
+      fs.renameSync = (from, to) => {
+        real(from, to)
+        if (basename(String(to)) !== LIVE_PLAYLIST_NAME) return
+        for (const name of names) {
+          if (recordingLists(name) && !listedAs.has(name)) {
+            listedAs.set(name, bytesOf(name))
+          }
+        }
+      }
+      try {
+        await comesBack(videoStartMs)
+        // And the return itself: its first piece closes and is listed.
+        let next: string[] = []
+        for (let i = 0; i < 250 && !next.includes('-start_number'); i++) {
+          await new Promise(resolve => setTimeout(resolve, 20))
+          if (!existsSync(argsFile)) continue
+          next = readFileSync(argsFile, 'utf8').trim().split('\n')
+        }
+        expect(argAfter(next, '-start_number')).equals('5')
+        const nextInit = argAfter(next, '-hls_fmp4_init_filename')!
+        writeFileSync(join(dir, nextInit), init)
+        writeFileSync(
+          join(dir, 'seg000005.m4s'),
+          hevcSegment(0, [wallClockNal(back + 20_000), IDR_SLICE])
+        )
+        writerLists(['seg000005.m4s'], nextInit)
+        stampNow()
+      } finally {
+        fs.renameSync = real
+      }
+
+      expect(recordingLists('seg000005.m4s')).equals(true)
+      expect(startOf(init, 'seg000005.m4s')).greaterThan(48.5)
+      const kept = cut ? names.slice(1) : names
+      expect([...listedAs.keys()]).deep.equals(kept)
+      for (const name of kept) {
+        expect(bytesOf(name).equals(listedAs.get(name)!), name).equals(true)
+        expect(startOf(init, name), name).closeTo(
+          name === names[0] ? 40.56 : 44.56,
+          0.001
+        )
+      }
+      if (atSec > 0) expect(names.map(bytesOf)).deep.equals(written)
+      if (cut) {
+        expect(recordingLists(names[0])).equals(false)
+        expect(bytesOf(names[0]).equals(written[0])).equals(true)
+        expect(logs.join('\n')).contains('; seg000003.m4s stay unlisted')
+      }
+    })
+  }
+
+  // A revocation finishes the recording without waiting for the writer it
+  // ends: the close can come before the stamper has seen the last piece.
+  for (const first of ['its first piece', 'a later piece'] as const) {
+    it(`never moves a piece the close listed before the stamper got to it: ${first}`, async function () {
+      const back = Date.now() - 300
+      const videoStartMs = back - 41_960
+      const { init } = firstPublishOnDisk(videoStartMs)
+      await comesBack(videoStartMs)
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      const names: string[] = []
+      const closes = (): string => {
+        const at = names.length
+        const name = `seg00000${3 + at}.m4s`
+        names.push(name)
+        writeFileSync(
+          join(dir, name),
+          hevcSegment(at * 4, [wallClockNal(back + at * 4000), IDR_SLICE])
+        )
+        writerLists(names, WRITER_INIT_NAME, back)
+        return name
+      }
+      if (first === 'a later piece') {
+        closes()
+        stampNow()
+        expect(startOf(init, names[0])).closeTo(41.96, 0.001)
+      }
+
+      // The piece closes and the recording is closed, with no look between.
+      const last = closes()
+      const atClose = startOf(init, last)
+      expect(absorbLastWriter(dir)).equals(undefined)
+      expect(recordingLists(last)).equals(true)
+      expect(startOf(init, last)).greaterThan(atClose + 40)
+      const listed = names.map(bytesOf)
+
+      stampNow()
+      expect(names.map(bytesOf), 'at the next look').deep.equals(listed)
+      // One that closes after is still the stamper's to place and list.
+      const next = closes()
+      stampNow()
+      expect(startOf(init, next)).closeTo(41.96 + (names.length - 1) * 4, 0.001)
+      expect(recordingLists(next)).equals(true)
+      const all = names.map(bytesOf)
+      await clearLiveSettled(KEY, 'streaming permission was removed')
+      expect(names.map(bytesOf), 'as the writer ends').deep.equals(all)
+      expect(all.slice(0, -1)).deep.equals(listed)
+      const playlist = readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
+      expect(playlist.match(/^seg\d+\.m4s$/gm)?.slice(3)).deep.equals(names)
+    })
+  }
+
+  it('stamps at its second look a piece an ended writer’s first could not', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack(videoStartMs)
+    await endsAfter(() => {
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      writeFileSync(
+        join(dir, 'seg000003.m4s'),
+        hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+      )
+      writerLists(['seg000003.m4s'])
+      return failing('renameSync', `seg000003.m4s.${process.pid}.stamp`, 1)
+    })
+    expect(startOf(init, 'seg000003.m4s')).closeTo(41.96, 0.001)
+    expect(recordingLists('seg000003.m4s')).equals(true)
+    const listed = bytesOf(LIVE_PLAYLIST_NAME)
+    expect(absorbLastWriter(dir), 'a healthy close').equals(undefined)
+    expect(bytesOf(LIVE_PLAYLIST_NAME).equals(listed)).equals(true)
+  })
+
+  it('goes by the wall clock, and says why, when a clock puts the return inside what is listed', async function () {
+    const back = Date.now() - 300
+    // The first publish's pictures end at 11.96 s; this one says 6.96 s.
+    const videoStartMs = back - 6_960
+    const { init } = firstPublishOnDisk(videoStartMs, 0)
+    await comesBack(videoStartMs)
+    writeFileSync(
+      join(dir, 'seg000003.m4s'),
+      hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+    )
+    stampNow()
+    expect(startOf(init, 'seg000003.m4s')).closeTo(11.96, 0.001)
+    expect(logs.join('\n')).contains(
+      'by the wall clock: none of its frame wall clocks usable'
+    )
+  })
+
+  it('goes by the wall clock, and says why, when no video start is known', async function () {
+    const back = Date.now() - 300
+    const videoStartMs = back - 41_960
+    const { init } = firstPublishOnDisk(videoStartMs)
+    await comesBack()
+    writeFileSync(
+      join(dir, 'seg000003.m4s'),
+      hevcSegment(0, [wallClockNal(back), IDR_SLICE])
+    )
+    stampNow()
+    expect(startOf(init, 'seg000003.m4s')).closeTo(
+      estimateSec(videoStartMs),
+      0.25
+    )
+    expect(logs.join('\n')).contains(
+      'by the wall clock: none of its frame wall clocks usable'
+    )
   })
 
   it('keeps the wall clock for a publisher that sends no frame wall clocks, or an unbelievable one', async function () {
@@ -1436,6 +2293,9 @@ describe('a live playlist through a reconnect', function () {
       0.25
     )
     expect(events.some(event => event.type === 'publisherPlaced')).equals(false)
+    expect(logs.join('\n')).contains(
+      'by the wall clock: none of its frame wall clocks usable'
+    )
   })
 
   it('places a return with no frame wall clocks by the wall clock its writer starts at, however long the recovery took', async function () {
@@ -1466,6 +2326,7 @@ describe('a live playlist through a reconnect', function () {
       (startedAt - firstDateMs) / 1000,
       0.25
     )
+    expect(logs.join('\n')).contains('by the wall clock: no frame wall clocks')
   })
 
   it('never puts a return on top of the pictures before it', async function () {
@@ -1482,6 +2343,7 @@ describe('a live playlist through a reconnect', function () {
       hevcSegment(0, [wallClockNal(back), IDR_SLICE])
     )
     expect((await placedAt(init, 'seg000003.m4s')) ?? 0).closeTo(11.96, 0.001)
+    expect(logs.join('\n')).contains('by its frame wall clocks')
     expect(
       continuationFromCapture(11.96, videoStartMs + 6_960, videoStartMs)
     ).equals(undefined)
@@ -1532,6 +2394,7 @@ describe('a live playlist through a reconnect', function () {
     // Streaming software: no frame wall clocks, so the wall clock settles it.
     writeFileSync(join(dir, 'seg000002.m4s'), hevcSegment(0, [IDR_SLICE]))
     expect((await placedAt(init, 'seg000002.m4s')) ?? 0).closeTo(14, 0.001)
+    expect(logs.join('\n')).contains('by the wall clock: no frame wall clocks')
   })
 
   it('tells the controller where a first publish starts, from its first picture’s wall clock', async function () {
