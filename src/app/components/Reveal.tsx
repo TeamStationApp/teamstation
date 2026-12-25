@@ -449,8 +449,15 @@ export function Reveal({
   const standing = useRef(false)
   // Whether, on the web, an observer keeps `natural` frame by frame.
   const observing = useRef(false)
-  const height = useSharedValue(appear && moving ? 0 : AUTO)
-  const opacity = useSharedValue(appear && moving ? 0 : 1)
+  // A phone draws a view that comes at the height and opacity these hold as it
+  // is drawn: what its first commit sets them to can be a frame late. So one
+  // not in the page yet that will grow from nothing has them at nothing before
+  // it comes. On the web `pin` sees to its first frame.
+  const fromNothing = moving && (appear || (Platform.OS !== 'web' && !shown))
+  const height = useSharedValue(fromNothing ? 0 : AUTO)
+  const opacity = useSharedValue(fromNothing ? 0 : 1)
+  // Whether they are known to be at nothing while it is out of the page.
+  const empty = useRef(fromNothing)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
   // styles. Its height and opacity are put back first, and a frame later the
@@ -612,7 +619,13 @@ export function Reveal({
           })
         })
     }
+    if (drawn || !moving) empty.current = false
     if (!drawn) {
+      if (Platform.OS !== 'web' && moving && !empty.current) {
+        empty.current = true
+        height.value = 0
+        opacity.value = 0
+      }
       // Drawn first already gone (an item that left while its list was not
       // drawn), there is nothing to wait for; gone at once, it has gone.
       if (was == null) ended.current?.()
