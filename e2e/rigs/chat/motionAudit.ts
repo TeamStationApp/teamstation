@@ -85,6 +85,11 @@ export interface ChangeOptions {
    */
   covers?: boolean
   /**
+   * It must be made while a request is held, and a phone's tree takes seconds
+   * to read before and after: its rows are not judged there.
+   */
+  quick?: boolean
+  /**
    * All it does is take an overlay away, which fades out in 120 ms: on a phone
    * up to five sixths of that in one frame passes for a late start.
    */
@@ -1145,9 +1150,10 @@ function mostIn(
   while (since > 0 && times[at] - times[since] < SKIPPED_S && !moved(since))
     since--
   const goesOn = since > 0 && moved(since)
+  // Two frames are a refresh apart, however close a recording puts them.
   const seconds = Math.min(
     SKIPPED_S,
-    times[at] - times[goesOn ? since : at - 1]
+    Math.max(LOST_S, times[at] - times[goesOn ? since : at - 1])
   )
   // A fade has done nearly all it does in a pause and a frame: with both, one
   // that popped in would pass.
@@ -1703,7 +1709,10 @@ export class MotionAudit {
       // A page that scrolls takes its rows further than any motion does, and a
       // menu's closing sheet and its copy of the message move over them.
       const strip =
-        made == null && asked.menu !== true && asked.covers !== true
+        made == null &&
+        asked.menu !== true &&
+        asked.covers !== true &&
+        asked.quick !== true
           ? await this.aboveTheComposer()
           : undefined
       await delay(250)

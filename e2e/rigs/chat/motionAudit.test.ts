@@ -586,6 +586,10 @@ describe('the motion audit of a phone’s recording', () => {
       at.map((frame, i) => 10 * (eased(frame) - eased(at[i - 1] ?? 0)))
     expect(verdict(curve([1, 2, 3, 4, 5, 6, 7, 8, 9]))).to.equal('moves')
     expect(verdict(curve([2, 3, 4, 5, 6, 7, 8, 9]))).to.equal('moves')
+    // Its frames told 8 and 25 ms apart in turn.
+    const uneven = between(curve([1, 2, 3, 4, 5, 6, 7, 8]))
+    const told = dense(uneven.length).map((t, i) => t - (i % 2) * 0.0085)
+    expect(verdictOf(uneven, told).verdict).to.equal('moves')
     expect(
       verdict(curve([2, 4, 6, 8, 10]).flatMap(step => [step, 0]))
     ).to.equal('moves')

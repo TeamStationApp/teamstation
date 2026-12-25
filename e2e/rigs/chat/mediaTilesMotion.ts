@@ -529,17 +529,27 @@ async function motionSteps(
           person: me,
           conversation: s.long
         })
-        await audit.change('notice-error-to-loading', 1, async () => {
-          await chat.tapId('chat-history-jump-retry')
-          // The app gives the request up after ten seconds, and a phone's
-          // tree takes most of them to read: the tap on Cancel finds it.
-          if (phone) await delay(500)
-          else await chat.shown({ id: 'chat-history-jump-cancel' })
-        })
-        await audit.change('notice-leaves', 1, async () => {
-          await chat.tapId('chat-history-jump-cancel')
-          await chat.gone({ id: 'chat-history-jump-cancel' })
-        })
+        await audit.change(
+          'notice-error-to-loading',
+          1,
+          async () => {
+            await chat.tapId('chat-history-jump-retry')
+            // The app gives the request up after ten seconds, and a phone's
+            // tree takes most of them to read: the tap on Cancel finds it.
+            if (phone) await delay(500)
+            else await chat.shown({ id: 'chat-history-jump-cancel' })
+          },
+          { quick: true }
+        )
+        await audit.change(
+          'notice-leaves',
+          1,
+          async () => {
+            await chat.tapId('chat-history-jump-cancel')
+            await chat.gone({ id: 'chat-history-jump-cancel' })
+          },
+          { quick: true }
+        )
       } finally {
         await clear()
       }
@@ -691,7 +701,7 @@ async function motionSteps(
           if (phone) await delay(500)
           else await chat.shown({ id: 'chat-attention-loading' })
         },
-        { about: OVER_THE_HISTORY }
+        { about: OVER_THE_HISTORY, quick: true }
       )
       await audit.change(
         'loading-strip-to-badge',
@@ -700,7 +710,7 @@ async function motionSteps(
           await clear()
           await chat.shown({ id: 'chat-attention-count' }, 40000)
         },
-        { maxMs: 20000, about: OVER_THE_HISTORY }
+        { maxMs: 20000, about: OVER_THE_HISTORY, quick: true }
       )
       await audit.change(
         'badge-1-to-2',
