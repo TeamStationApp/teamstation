@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - fixed: On the phone apps, a video that was playing when you left the app plays on from where it stopped when you come back, instead of staying paused until you tap it; one you paused stays paused
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing

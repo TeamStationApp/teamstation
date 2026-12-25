@@ -46952,6 +46952,226 @@
       "file": "e2e/tests/platform/web/scoring-viewport.e2e.ts"
     },
     {
+      "id": "playback/app-return/phone-app#grid",
+      "title": "A picture playing when the viewer leaves the phone app plays on from where it stopped when they come back, and a paused one stays paused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/nativeVideoHandle.ts",
+        "src/app/player/VideoView.native.tsx",
+        "src/app/player/attachHls.native.ts",
+        "src/app/player/multiCam/useMultiCam.ts",
+        "src/app/screens/GameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "production-shape"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/app-return/phone-app",
+      "file": "e2e/tests/playback/app-return/phone-app.e2e.ts"
+    },
+    {
+      "id": "playback/app-return/phone-app#home-card",
+      "title": "A picture playing when the viewer leaves the phone app plays on from where it stopped when they come back, and a paused one stays paused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/nativeVideoHandle.ts",
+        "src/app/player/VideoView.native.tsx",
+        "src/app/player/attachHls.native.ts",
+        "src/app/player/multiCam/useMultiCam.ts",
+        "src/app/screens/GameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "production-shape"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/app-return/phone-app",
+      "file": "e2e/tests/playback/app-return/phone-app.e2e.ts"
+    },
+    {
+      "id": "playback/app-return/phone-app#live-card",
+      "title": "A picture playing when the viewer leaves the phone app plays on from where it stopped when they come back, and a paused one stays paused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/nativeVideoHandle.ts",
+        "src/app/player/VideoView.native.tsx",
+        "src/app/player/attachHls.native.ts",
+        "src/app/player/multiCam/useMultiCam.ts",
+        "src/app/screens/GameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "production-shape"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/app-return/phone-app",
+      "file": "e2e/tests/playback/app-return/phone-app.e2e.ts"
+    },
+    {
+      "id": "playback/app-return/phone-app#recorded-card",
+      "title": "A picture playing when the viewer leaves the phone app plays on from where it stopped when they come back, and a paused one stays paused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/nativeVideoHandle.ts",
+        "src/app/player/VideoView.native.tsx",
+        "src/app/player/attachHls.native.ts",
+        "src/app/player/multiCam/useMultiCam.ts",
+        "src/app/screens/GameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "production-shape"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/app-return/phone-app",
+      "file": "e2e/tests/playback/app-return/phone-app.e2e.ts"
+    },
+    {
       "id": "playback/board-overlay/phone-size#before-picture",
       "title": "The board on a phone-size web player, single and every angle, upright and sideways",
       "kind": "e2e",
