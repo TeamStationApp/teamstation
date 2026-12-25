@@ -24,7 +24,9 @@ import {
 import { layOutEach } from '../../test/revealDom'
 import { changeTextSize, rowHeights } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { SpreadsheetCell } from '../components/SpreadsheetTable'
 import { WideTable } from '../components/WideTable'
 import { schedulerRun } from '../scheduling/schedulerRun'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -287,6 +289,35 @@ describe('grouping divisions for scheduling', () => {
         heads.find(({ children }) => children === name)?.numberOfLines,
         name
       ).equals(2)
+  })
+
+  it('widens its names with the text, up to part of the table, and a name’s field with them', async () => {
+    const undo = fakeWindowSize({ width: 375 })
+    const { client } = server([group('G', ['W1', 'E1'], { name: 'Group 1' })])
+    await show(client)
+    const names = document.querySelector<
+      HTMLElement & { __reactLayoutHandler?: (event: unknown) => void }
+    >('[data-testid="group-names"]')!
+    const field = (): number =>
+      propsOf<{ width: number }>(SpreadsheetCell)[0].width
+    try {
+      expect(getComputedStyle(names).width).equals('164px')
+      const back = await changeTextSize(1.5)
+      expect(getComputedStyle(names).width).equals('246px')
+      expect(getComputedStyle(names).maxWidth).equals('60%')
+      await tapLabel('Division group name: Group 1')
+      expect(field()).equals(246 - 15)
+      // It stops at 60% of the table.
+      await act(async () => {
+        names.__reactLayoutHandler?.({
+          nativeEvent: { layout: { x: 0, y: 0, width: 205, height: 400 } }
+        })
+      })
+      expect(field()).equals(205 - 15)
+      await back()
+    } finally {
+      undo()
+    }
   })
 
   it('draws only the division tapped again, of all the grid lists', async () => {

@@ -49,9 +49,11 @@ import {
 } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import {
+  PHONE_NAMES_REM,
   SpreadsheetCell,
   SpreadsheetCells,
-  useOpening
+  useOpening,
+  WIDE_NAMES_REM
 } from '../components/SpreadsheetTable'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useTextRem } from '../components/useTextRem'
@@ -422,8 +424,7 @@ function GroupGrid({
   scrollToKeyboard,
   ...given
 }: GroupGridProps): React.ReactElement {
-  const theme = useTheme()
-  const styles = getStyles(theme)
+  const styles = getStyles(useTheme())
   const textRem = useTextRem()
   const phone = useBreakpoint() === 'phone'
   const [naming, setNaming] = useState<string>()
@@ -444,7 +445,10 @@ function GroupGrid({
   )
   const spans = groupSpans(columns, groups)
   const rows = gridRows(columns, groups, spans)
-  const nameWidth = theme.rem(phone ? 10 : 12)
+  const nameWidth = textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM)
+  // What the names were given, which stop at part of the table: a name's
+  // field is as wide.
+  const [namesLaid, setNamesLaid] = useState<number>()
   const above = [...spans.values()].reduce((sum, span) => sum + span, 0)
   // Kept while nothing changes: a new list is news to `useLeaving`.
   const named = useSteady<{ key: string; name: string; span: number }>([
@@ -463,7 +467,13 @@ function GroupGrid({
     >
       <Animated.View style={[styles.card, fade]} testID="group-grid">
         <View style={styles.table}>
-          <View style={[styles.names, { width: nameWidth }]}>
+          <View
+            testID="group-names"
+            style={[styles.names, { width: nameWidth }]}
+            onLayout={event => {
+              setNamesLaid(event.nativeEvent.layout.width)
+            }}
+          >
             <View style={[styles.head, { height: textRem(HEAD_REM) }]}>
               <View style={styles.emblem} />
               <Text numberOfLines={2} style={styles.headText}>
@@ -487,7 +497,7 @@ function GroupGrid({
                     id={key}
                     name={item.name}
                     height={textRem(GROUP_ROW_REM * item.span)}
-                    width={nameWidth - 1}
+                    width={(namesLaid ?? nameWidth) - 1}
                     open={naming === key}
                     onOpen={() => {
                       setNaming(key)
@@ -898,6 +908,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // A rule down the names' side, where the leagues slide under.
   names: {
     flexShrink: 0,
+    maxWidth: '60%' as const,
     borderRightWidth: 1,
     borderRightColor: theme.defaultBorderColor
   },
