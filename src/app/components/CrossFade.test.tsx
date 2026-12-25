@@ -261,6 +261,77 @@ describe('a cross-fade', function () {
     }
   })
 
+  it('with stays, fades the old copy out where it stood once the page’s scroll is put back', async function () {
+    host = document.createElement('div')
+    host.style.overflowY = 'auto'
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (id: string): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <CrossFade id={id} stays>
+            <Text>{id}</Text>
+          </CrossFade>
+        )
+      })
+    }
+    const old = (): HTMLElement => copyOf(node('one')!).view
+    let top = 100
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => {
+        // Shorter, a page at its end is scrolled back, and the less so while
+        // an old copy as tall as before is still in the way.
+        const drawn = node('two') != null
+        const held = drawn && top === 163 && old().style.height !== '0px'
+        const at = !drawn ? 100 : held ? 140 : top
+        return new window.DOMRect(0, at, 300, 40)
+      }
+    })
+    // jsdom has no ResizeObserver: a stand-in that the test can fire.
+    const watching = new Set<() => void>()
+    const globals = globalThis as { ResizeObserver?: unknown }
+    const before = globals.ResizeObserver
+    globals.ResizeObserver = class {
+      constructor(private readonly heard: () => void) {}
+      observe(): void {
+        watching.add(this.heard)
+      }
+
+      unobserve(): void {}
+
+      disconnect(): void {
+        watching.delete(this.heard)
+      }
+    }
+    try {
+      await draw('one')
+      top = 163
+      await draw('two')
+      expect(old().style.top).equals('-63px')
+      expect(old().style.height).equals('')
+      // The page puts its scroll back, as it hears that it was moved.
+      top = 119
+      host.dispatchEvent(new window.Event('scroll'))
+      expect(old().style.top).equals('-19px')
+      // Or from an observer of its own, before this one.
+      top = 109
+      for (const heard of [...watching]) heard()
+      expect(old().style.top).equals('-9px')
+      // The page is painted: from here the old copy scrolls with it.
+      expect(watching.size).equals(0)
+      top = 50
+      host.dispatchEvent(new window.Event('scroll'))
+      expect(old().style.top).equals('-9px')
+      // Drawn again while it leaves, it stays there.
+      await draw('two')
+      expect(old().style.top).equals('-9px')
+    } finally {
+      globals.ResizeObserver = before
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+    }
+  })
+
   it('fades the first copy in too when it comes back after another', async function () {
     await render('a', 'Alpha')
     await render('b', 'Beta')
