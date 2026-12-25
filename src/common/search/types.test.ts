@@ -171,6 +171,12 @@ describe('asSearchResult', function () {
       ...person,
       avatarUrl: null
     })
+    // Whether a person's page opens is only said of somebody a slug found.
+    for (const opens of [false, true])
+      expect(asSearchResult({ ...person, opens })).deep.equals({
+        ...person,
+        opens
+      })
   })
 
   it('refuses a bad row', function () {
@@ -181,6 +187,7 @@ describe('asSearchResult', function () {
       { ...team, id: '' },
       { ...team, imageUrl: undefined },
       { ...person, userId: 'usr_1' },
+      { ...person, opens: 'no' },
       { ...person, associations: undefined }
     ])
       expect(() => asSearchResult(bad)).throws(TypeError)

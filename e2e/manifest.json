@@ -37354,6 +37354,114 @@
       "file": "e2e/tests/people/search/reach.e2e.ts"
     },
     {
+      "id": "people/slugs/find#add-player",
+      "title": "A whole slug finds its one team or person in Search, Add Player and a league’s Add players",
+      "kind": "e2e",
+      "covers": [
+        "src/server/slugs/**",
+        "src/server/search/**",
+        "src/server/users/rosterCandidates.ts",
+        "src/server/assessments/candidates.ts",
+        "src/app/components/KeptRows.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/hooks/useRosterCandidates.ts",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/scoring/ExistingPlayerSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search",
+        "existing-player"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/find",
+      "file": "e2e/tests/people/slugs/find.e2e.ts"
+    },
+    {
+      "id": "people/slugs/find#search-tab",
+      "title": "A whole slug finds its one team or person in Search, Add Player and a league’s Add players",
+      "kind": "e2e",
+      "covers": [
+        "src/server/slugs/**",
+        "src/server/search/**",
+        "src/server/users/rosterCandidates.ts",
+        "src/server/assessments/candidates.ts",
+        "src/app/components/KeptRows.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/hooks/useRosterCandidates.ts",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/scoring/ExistingPlayerSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search",
+        "existing-player"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/find",
+      "file": "e2e/tests/people/slugs/find.e2e.ts"
+    },
+    {
       "id": "people/stats/expanded-tables#box-score-order-link",
       "title": "Expanded team and player statistics scroll to every column, list only pitchers, and keep the batting order",
       "kind": "e2e",
