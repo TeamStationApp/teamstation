@@ -1564,7 +1564,7 @@ export function AutoSchedulerScreen({
             detail:
               size ===
               scheduledGroups.find(({ group }) => group === sizedGroup)
-                ?.settings.fieldSize
+                ?.settings?.fieldSize
                 ? 'Chosen'
                 : undefined,
             onPress: () => {
