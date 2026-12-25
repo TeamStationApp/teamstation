@@ -160,7 +160,10 @@ const PANELS: FrameSpec = {
 
 /**
  * The leaving view fades out in the arriving one's box as that one fades in:
- * on every frame one of them is above half, and the leaving one goes.
+ * on every frame one of them is drawn (the plan's "one of them is above 0",
+ * past the 0.02 noise floor), and the leaving one goes. Eased in and out
+ * together, both pass near half at the same moment, so a half floor would
+ * fail a correct cross-fade.
  */
 function crossFades(
   label: string,
@@ -179,7 +182,7 @@ function crossFades(
     expect(
       Math.max(out[at] ?? 0, into[at] ?? 0),
       `${label}: frame ${at} is not blank`
-    ).above(0.5)
+    ).above(0.02)
   })
   expect(out.at(-1) ?? 0, `${label}: ${leaving} gone`).at.most(0.02)
   expect(into.at(-1), `${label}: ${arriving} at rest`).closeTo(1, 0.03)
