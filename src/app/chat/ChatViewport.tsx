@@ -30,6 +30,8 @@ export type ChatViewportState = ReturnType<typeof chatLayout> & {
   rideOffset: number
   /** What the last docked keyboard covers of the frame, once measured. */
   dockedOverlap?: number
+  /** The height of an iPad's floating keyboard, once one has shown. */
+  floatingKeyboardHeight?: number
   softwareKeyboardOpen: boolean
   dockedKeyboardWidth?: number
   attachmentHandoff: boolean
@@ -38,6 +40,9 @@ export type ChatViewportState = ReturnType<typeof chatLayout> & {
   returnToKeyboard: () => void
   keyboardReturnSettled: () => void
 }
+
+/** Kept for the next conversation, whose field it must not raise either. */
+let lastFloatingHeight: number | undefined
 
 export function useChatViewport(
   options: {
@@ -59,6 +64,8 @@ export function useChatViewport(
   const measurement = useRef(0)
   const [frameBottom, setFrameBottom] = useState(window.height)
   const [nativeKeyboardTop, setNativeKeyboardTop] = useState<number>()
+  const [floatingKeyboardHeight, setFloatingHeight] =
+    useState(lastFloatingHeight)
   const [returningToKeyboard, setReturningToKeyboard] = useState(false)
   // iPad floating keyboards and hardware accessory bars do not occupy a dock.
   const docked = useRef(
@@ -147,6 +154,10 @@ export function useChatViewport(
         const fullWidth = width >= windowWidth - 2
         if (height > 80 && fullWidth)
           docked.current.set(windowWidth, { bottom: screenY + height, height })
+        if (Platform.OS === 'ios' && width > 0 && !fullWidth) {
+          lastFloatingHeight = height
+          setFloatingHeight(height)
+        }
         // A floating iPad keyboard can sit anywhere over the history.
         setNativeKeyboardTop(width > 0 && !fullWidth ? undefined : screenY)
         // Android's window bounds and IME animation can settle in either order.
@@ -258,6 +269,7 @@ export function useChatViewport(
     frame,
     measure,
     header: slot.headerHeight,
+    floatingKeyboardHeight,
     softwareKeyboardOpen: keyboardTop != null,
     dockedKeyboardWidth:
       remembered != null &&

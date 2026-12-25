@@ -15,7 +15,7 @@ import type {
 } from './composerLiftModel'
 
 /**
- * An Android phone's conversation over stand-ins for React Native,
+ * A phone's conversation over stand-ins for React Native,
  * keyboard-controller, Reanimated and Legend List, on a clock the test turns:
  * the lift and the history's end are the real modules, and each `frame` is
  * one frame of the UI thread. The scroll view is as late as a phone's: a new
@@ -70,6 +70,8 @@ export interface PhoneState {
   keyboard: number | undefined
   /** The docked keyboard measured in this conversation. */
   dock: number | undefined
+  /** An iPad's floating keyboard, once React has heard of it. */
+  floating?: number
   canAttach: boolean
   rest: number
   /** How far the conversation's frame ends above the window's foot. */
@@ -114,6 +116,7 @@ function viewportOf(
         overlap -
         (handoff ? PANEL_GAP : 0)
     ),
+    floatingKeyboardHeight: state.floating,
     softwareKeyboardOpen: state.keyboard != null,
     returningToKeyboard: state.returning
   }
@@ -153,6 +156,13 @@ export interface Phone {
   /** Moves the keyboard from one height to another, a frame at a time. */
   slide: (from: number, to: number, end?: boolean) => Promise<Step[]>
   step: () => Step
+  /**
+   * The field's foot as the last keyboard event left it, before any frame:
+   * what UIKit's keyboard animation carries.
+   */
+  told: () => number
+  /** The id of a lifted view, which React's tree has with its place. */
+  nativeId: (testID: string) => string | undefined
   list: () => Record<string, any>
   handle: () => ChatHistoryHandle
   history: () => ChatHistoryKeyboard
@@ -378,6 +388,8 @@ export async function openPhone(
   }
   let held: (() => void) | undefined
   let tags = 0
+  let toldFoot = 0
+  const nativeIds = new Map<string, string | undefined>()
   const placeOf = (style: any): Place => ({
     y: style?.transform?.[0].translateY ?? 0,
     opacity: style?.opacity ?? 1
@@ -387,6 +399,7 @@ export async function openPhone(
     const styles: any[] = [props.style].flat(3)
     const latest = React.useRef(styles)
     latest.current = styles
+    nativeIds.set(props.testID, props.nativeID)
     React.useImperativeHandle(props.ref, () => ({ tag }), [tag])
     React.useLayoutEffect(() => {
       const style = (): any =>
@@ -815,6 +828,7 @@ export async function openPhone(
     keyboard: async (event, height, progress) => {
       for (const handler of [...handlers])
         handler[event]({ height, progress: progress ?? (height > 0 ? 1 : 0) })
+      toldFoot = lift.bandBottom + drawer - (lift.raised?.y?.value ?? 0)
       flush()
       return await frame()
     },
@@ -829,6 +843,8 @@ export async function openPhone(
       return steps
     },
     step,
+    told: () => toldFoot,
+    nativeId: testID => nativeIds.get(testID),
     list: () => listProps,
     handle: () => handle.current!,
     history: () => keyboard,
@@ -888,7 +904,10 @@ export function largestMove(steps: Step[]): number {
   return most
 }
 
-/** Opens the keyboard as Android does: React hears of its end at the start. */
+/**
+ * Opens the keyboard as Android's controller does: React hears of its end at
+ * the start. An iPhone sends the same events, and its app the same news.
+ */
 export async function showKeyboard(
   phone: Phone,
   height = 300

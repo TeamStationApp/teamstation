@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, Keyboard, Platform } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { AppHeader } from '../components/AppHeader'
 import { AppNav } from '../components/AppNav'
 import { HeaderSlotProvider } from '../components/headerSlot'
@@ -108,6 +109,56 @@ describe('chat measured chrome and explicit focus', function () {
     await render(inbox(false))
     await scrollFrom(scroll, 20)
     expect(label()).includes('Chat')
+  })
+
+  it('remembers how tall an iPad’s floating keyboard is, and that it is not in the way', async function () {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    const restoreSize = fakeWindowSize({ width: 1024, height: 768 })
+    const listeners = new Map<string, (event: object) => void>()
+    const listener = Object.getOwnPropertyDescriptor(Keyboard, 'addListener')
+    Object.defineProperty(Keyboard, 'addListener', {
+      configurable: true,
+      value: (name: string, handler: (event: object) => void) => {
+        listeners.set(name, handler)
+        return { remove: () => listeners.delete(name) }
+      }
+    })
+    Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+    let seen: ReturnType<typeof useChatViewport>
+    function Probe(): React.ReactElement {
+      seen = useChatViewport({ composer: 52 })
+      return <ChatViewport viewport={seen}>{null}</ChatViewport>
+    }
+    const show = async (width: number, height: number): Promise<void> => {
+      await act(async () => {
+        listeners.get('keyboardWillShow')!({
+          endCoordinates: { screenY: 400, width, height }
+        })
+      })
+    }
+    try {
+      await render(<Probe key="first" />)
+      const width = 1024
+      const { composerBottom } = seen!
+      await show(width, 336)
+      expect(seen!.softwareKeyboardOpen).equals(true)
+      expect(seen!.floatingKeyboardHeight).equals(undefined)
+      await show(width - 200, 254)
+      expect(seen!).include({
+        softwareKeyboardOpen: false,
+        floatingKeyboardHeight: 254,
+        composerBottom
+      })
+      await show(width, 336)
+      expect(seen!.floatingKeyboardHeight, 'still known').equals(254)
+      await render(<Probe key="next" />)
+      expect(seen!.floatingKeyboardHeight, 'and next door').equals(254)
+    } finally {
+      restoreSize()
+      Object.defineProperty(Platform, 'OS', os)
+      if (listener == null) Reflect.deleteProperty(Keyboard, 'addListener')
+      else Object.defineProperty(Keyboard, 'addListener', listener)
+    }
   })
 
   it('shares visual keyboard clearance with navigation through scroll, zoom and rotation', async function () {
