@@ -1272,7 +1272,7 @@ export function shiftOf(
   }
   const stands = off(0)
   // Something small lights up there, and no row has moved.
-  if (stands < 2) return 0
+  if (stands < 0.7) return 0
   const offs = Array.from({ length: 2 * reach + 1 }, (_, i) => off(i - reach))
   const least = Math.min(...offs)
   if (least >= stands * 0.2) return undefined
