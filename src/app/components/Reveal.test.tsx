@@ -20,7 +20,11 @@ import {
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { ContentEase } from './contentEase'
 import { clipping } from './Expanding'
-import { useMovedTransition, useReorderedTransition } from './presenceMotion'
+import {
+  useMovedTransition,
+  useMovedTransitions,
+  useReorderedTransition
+} from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import { SharedMotionPreference } from './useMotionPreference'
 
@@ -1550,6 +1554,38 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+})
+
+describe('useMovedTransitions', () => {
+  type Moves = Record<'teams' | 'leagues', BaseAnimationBuilder | undefined>
+  function Lists({
+    teams,
+    leagues,
+    seen
+  }: {
+    teams: string
+    leagues: string
+    seen: (moves: Moves) => void
+  }): React.ReactElement {
+    seen(useMovedTransitions({ teams, leagues }))
+    return <Text>{teams + leagues}</Text>
+  }
+
+  it('gives a list’s rows a move only as their own list changes, not as one above them does', async () => {
+    let last: Moves | undefined
+    const record = (moves: Moves): void => {
+      last = moves
+    }
+    await prefer(true)
+    await render(<Lists teams="a" leagues="x" seen={record} />)
+    await wait(0)
+    await render(<Lists teams="a,b" leagues="x" seen={record} />)
+    expect(last?.teams, 'the list that grew').not.equals(undefined)
+    expect(last?.leagues, 'the one its section carries').equals(undefined)
+    await render(<Lists teams="a,b" leagues="x,y" seen={record} />)
+    expect(last?.teams).equals(undefined)
+    expect(last?.leagues).not.equals(undefined)
   })
 })
 
