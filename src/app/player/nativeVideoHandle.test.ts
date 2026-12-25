@@ -1664,6 +1664,42 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     left.handle.appLeft(true)
     left.handle.handleBuffer({ isBuffering: true })
     expect(left.handle.interrupted).equals(true)
+    expect(left.handle.props.paused).equals(true)
+    expect(left.heard).deep.equals(['pause'])
+    left.handle.appReturned()
+    expect(left.heard).deep.equals(['pause', 'play'])
+    // Sought to 5 s, and a second played since.
+    expect(left.handle.currentTime).equals(6)
+  })
+
+  it('U39 starts nothing out of sight when the leaving’s stop turns out a stall or a failure, and plays it once on the return', async function () {
+    for (const failed of [false, true]) {
+      const { handle, heard, calls, turn, leave } = await playing()
+      leave()
+      turn(500)
+      if (failed) handle.handleError(failure)
+      else handle.handleBuffer({ isBuffering: true })
+      expect(handle.props.paused).equals(true)
+      expect(handle.interrupted).equals(true)
+      expect(heard).deep.equals(['pause'])
+      expect(calls).deep.equals([])
+      turn(4000)
+      handle.appReturned()
+      expect(heard).deep.equals(['pause', 'play'])
+      expect(handle.props.paused).equals(false)
+      expect(handle.leftOffSec).equals(15)
+      expect(handle.currentTime).equals(15)
+    }
+  })
+
+  it('U39 gives a stall on another screen back while the app is away', async function () {
+    const { handle, heard, says } = await playing()
+    handle.external = true
+    handle.appLeft(true)
+    says(false)
+    handle.handleBuffer({ isBuffering: true })
+    expect(handle.props.paused).equals(false)
+    expect(heard).deep.equals(['pause', 'play'])
   })
 
   it('U22 takes nothing from a picture on another screen', async function () {
