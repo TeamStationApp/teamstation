@@ -95,8 +95,11 @@ const TABS: Array<{ id: Tab; label: string }> = [
 /** The id of each filter row's first pill, which stands for all of them. */
 const ALL = '*'
 
-const STATE_LABELS: Record<PublishedState, string> = {
-  scheduled: 'Scheduled',
+/**
+ * What a published game's box says of where it stands. One that is scheduled,
+ * as the page's title says of them all, says nothing.
+ */
+const STATE_LABELS: Record<Exclude<PublishedState, 'scheduled'>, string> = {
   awaiting: 'Waiting for approval',
   needsRescheduling: 'Needs rescheduling',
   rejected: 'Rejected',
@@ -472,6 +475,15 @@ export function SchedulePreviewScreen({
         ]
       })
     )
+    const states = new Map(
+      preview.published.map(game => [game.gameKey, game.state])
+    )
+    const stateLabels = new Map<string, string>()
+    for (const { key } of shown) {
+      const state = states.get(key)
+      if (state != null && state !== 'scheduled')
+        stateLabels.set(key, STATE_LABELS[state])
+    }
     return {
       filter,
       choices,
@@ -479,8 +491,10 @@ export function SchedulePreviewScreen({
       times,
       away,
       labels: fieldLabels(preview.fields),
-      // Where the published games stand, which their boxes say.
-      standing: preview.published.map(game => game.state).join(' '),
+      states,
+      stateLabels,
+      // What the boxes say of where their games stand.
+      standing: [...stateLabels].join(' '),
       divisions: divisionLabels(preview)
     }
   }, [preview, games, chosen])
@@ -545,8 +559,7 @@ export function SchedulePreviewScreen({
   const several = (preview.leagues?.length ?? 0) > 1
   const open = preview.status === 'open'
   const shownOption = preview.options[option]
-  const { filter, choices, weeks, times } = view
-  const states = new Map(preview.published.map(game => [game.gameKey, game]))
+  const { filter, choices, weeks, times, states, stateLabels } = view
   // The viewed option's rejected games, still to be placed again.
   const rejectedHere =
     open && preview.edits.option === option
@@ -609,7 +622,8 @@ export function SchedulePreviewScreen({
   }
   const box = (game: PlannedGame): React.ReactElement => {
     const field = fields.get(game.fieldId)
-    const state = states.get(game.key)?.state
+    const state = states.get(game.key)
+    const stateLabel = stateLabels.get(game.key)
     const canReject =
       open || (published && (state === 'scheduled' || state === 'awaiting'))
     const matchup = `${teamName(game.awayTeamId)} at ${teamName(game.homeTeamId)}`
@@ -638,8 +652,8 @@ export function SchedulePreviewScreen({
             )}
           </Text>
         )}
-        {state != null && (
-          <Text style={styles.boxDetail}>{STATE_LABELS[state]}</Text>
+        {stateLabel != null && (
+          <Text style={styles.boxDetail}>{stateLabel}</Text>
         )}
         {/* The away team over the home team, as a score line reads. */}
         <Text style={styles.boxTeam} numberOfLines={2}>

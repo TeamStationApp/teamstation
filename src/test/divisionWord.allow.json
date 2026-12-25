@@ -3898,9 +3898,6 @@
   "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:503",
   "src/server/autoScheduler/publish.integration.test.ts:2591",
   "src/app/screens/SchedulePreviewScreen.test.tsx:144",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:422",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:1284",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:1294",
   "src/app/screens/GroupDivisionsScreen.test.tsx:44",
   "src/app/screens/GroupDivisionsScreen.test.tsx:91",
   "src/app/screens/GroupDivisionsScreen.test.tsx:98",
@@ -4026,5 +4023,8 @@
   "src/app/screens/AutoSchedulerScreen.tsx:1745",
   "src/app/screens/AutoSchedulerScreen.tsx:1775",
   "src/app/screens/AutoSchedulerScreen.tsx:1776",
-  "src/app/screens/FieldManagerScreen.test.tsx:193"
+  "src/app/screens/FieldManagerScreen.test.tsx:193",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:435",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:1359",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:1369"
 ]
