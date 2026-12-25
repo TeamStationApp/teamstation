@@ -140,7 +140,12 @@ export async function navigationPhone(
     openPlayer: async () => {
       await phone.openTeam()
       await tap('Team')
-      await visible(ids.playerName)
+      // Clear of the tab bar, and of Android's own buttons under it.
+      await m.scrollUntilVisible({
+        element: { text: ids.playerName },
+        centerElement: true,
+        timeout: 15000
+      })
       await phone.open(ids.playerName, 'Player sections')
     },
     openGame: async () => {

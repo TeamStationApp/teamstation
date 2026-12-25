@@ -21,6 +21,7 @@ import { canAdminister, canManagePeople, currentActor } from '../groups/rights'
 import { canHoldRoles, groupName, heldAt } from '../invites/grants'
 import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
+import { slugFor } from '../slugs/slugs'
 import { readAvailability } from '../umpires/availability'
 import { umpireFamily } from '../umpires/context'
 import { umpireAcceptance } from '../umpires/schedule'
@@ -222,6 +223,11 @@ export async function personProfile(
       avatarUrl: space == null ? null : imageUrl(space, person.avatarPath),
       canHoldRoles: await canHoldRoles(db, userId)
     },
+    // Whoever opens the page sees it; no machine opens one, and its letters
+    // are the person's name.
+    slug: isMachine(fresh)
+      ? undefined
+      : await slugFor(db, { kind: 'user', id: userId }),
     guardianOf: umpireCard
       ? []
       : await guardianRows(db, space, ref, children, viewer, readsFull),
