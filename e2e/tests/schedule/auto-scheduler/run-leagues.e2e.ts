@@ -114,7 +114,7 @@ async function address(s: Session): Promise<string> {
 
 async function seasonEntry(ctx: HarnessContext): Promise<void> {
   const { ids, nonce }: World = await ctx.fixture(WORLD)
-  const s = await session(ctx, 'admin', SIZE)
+  const s = await session(ctx, 'admin', SIZE, false, false, true)
   const { web } = s
   const west = ids.westsideLeague
   await visit(s, `/groups/league/${encodeURIComponent(west)}?tab=divisions`)
@@ -174,7 +174,9 @@ async function seasonEntry(ctx: HarnessContext): Promise<void> {
 
   // The spinner fades out as what it waited for fades in.
   for (const reduced of [false, true]) {
-    const each = reduced ? await session(ctx, 'admin', SIZE, true) : s
+    const each = reduced
+      ? await session(ctx, 'admin', SIZE, true, false, true)
+      : s
     for (const [label, path, words] of [
       ['needs a season', schedulerOf(league), 'needs a season first.'],
       [
