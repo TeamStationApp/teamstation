@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { InPlaceFade } from './InPlaceFade'
 import { CarriedFade } from './Moved'
-import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 export interface SectionHeaderProps {
   title: string
@@ -79,28 +77,42 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   const styles = getStyles(useTheme())
   // The pills and the note on the header's first draw stand there at once, so
   // a screen looks and measures as it loads; one that joins later fades in,
-  // and one that leaves fades out where it stood.
+  // and one that leaves fades out where it stood. One that goes with its
+  // header has no fade of its own: an `exiting` would play once the part that
+  // holds the header had faded, and bring it back.
   const drawn = useRef(false)
   useEffect(() => {
     drawn.current = true
   }, [])
-  const hadActions = useRef(false)
-  if (actions.length > 0) hadActions.current = true
-  const pill =
-    (from: 'note' | 'end') =>
-    (action: HeaderAction): React.ReactElement => (
-      <Animated.View
-        key={`${from}:${action.label}`}
-        entering={drawn.current ? FADE_IN : undefined}
-        exiting={FADE_OUT}
-      >
-        {pillBody(from, action)}
-      </Animated.View>
-    )
-  const endPill = (action: HeaderAction): React.ReactElement => (
-    <React.Fragment key={action.label}>
-      {pillBody('end', action)}
-    </React.Fragment>
+  const had = useRef({ note: false, noteActions: false, actions: false })
+  if (note != null) had.current.note = true
+  if (noteActions.length > 0) had.current.noteActions = true
+  if (actions.length > 0) had.current.actions = true
+  /**
+   * The pills at one place as one group: a new set (Sort and Add for Cancel
+   * and Done) fades in where the old one fades out, drawn over it, so nothing
+   * beside them moves while they cross. As tall with none (a save under way),
+   * so the old ones fade where they stood.
+   */
+  const pills = (
+    from: 'note' | 'end',
+    set: HeaderAction[]
+  ): React.ReactElement => (
+    <InPlaceFade
+      id={set.map(action => action.label).join('\n')}
+      // Pills that join a header already drawn fade in too.
+      appear={drawn.current}
+      anchor="end"
+      style={styles.held}
+    >
+      <View style={styles.right}>
+        {set.map(action => (
+          <React.Fragment key={action.label}>
+            {pillBody(from, action)}
+          </React.Fragment>
+        ))}
+      </View>
+    </InPlaceFade>
   )
   function pillBody(
     from: 'note' | 'end',
@@ -165,7 +177,10 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     // while it has none (a save under way), so the section below does not jump
     // up and back.
     <View
-      style={[styles.row, (awaitsActions || hadActions.current) && styles.held]}
+      style={[
+        styles.row,
+        (awaitsActions || had.current.actions) && styles.held
+      ]}
     >
       {crosses ? (
         // As wide as the header leaves it, so an old title longer than the
@@ -177,18 +192,19 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         words
       )}
       <View style={styles.right}>
-        {noteActions.map(pill('note'))}
-        {note != null && (
+        {had.current.noteActions && pills('note', noteActions)}
+        {had.current.note && (
           // Each count in a pill of its own width, the old one leaving from
           // the same right edge: one pill would change its width in a frame.
-          <Animated.View
-            entering={drawn.current ? FADE_IN : undefined}
-            exiting={FADE_OUT}
+          <CarriedFade
+            id={note ?? ''}
+            appear={drawn.current}
+            anchor="end"
+            hold
+            style={styles.count}
           >
-            <CarriedFade id={note} anchor="end" hold>
-              {count}
-            </CarriedFade>
-          </Animated.View>
+            {count}
+          </CarriedFade>
         )}
         {actionLabel != null && onAction != null && (
           <Pressable
@@ -204,21 +220,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
             </View>
           </Pressable>
         )}
-        {(actions.length > 0 || hadActions.current) && (
-          // The end pills as one group: a new set (Sort and Add for Cancel
-          // and Done) fades in where the old one fades out, drawn over it,
-          // so nothing beside them moves while they cross. As tall with none
-          // (a save under way), so the old ones fade where they stood.
-          <InPlaceFade
-            id={actions.map(action => action.label).join('\n')}
-            // Pills that join a header already drawn fade in too.
-            appear={drawn.current}
-            anchor="end"
-            style={styles.held}
-          >
-            <View style={styles.right}>{actions.map(endPill)}</View>
-          </InPlaceFade>
-        )}
+        {had.current.actions && pills('end', actions)}
       </View>
     </View>
   )
@@ -244,6 +246,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // So a count that grows beside it moves no edge of it.
   ownWidth: { alignSelf: 'flex-start' as const },
   held: { minHeight: 48 },
+  // As tall with no count, which fades out where it stood.
+  count: { minHeight: theme.rem(1.5) },
   right: {
     flexDirection: 'row',
     alignItems: 'center',
