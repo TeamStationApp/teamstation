@@ -61,6 +61,7 @@ import {
 } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { tapPoint } from '../../../rigs/tapPoint'
+import { type FramingDragMeasure, framingDragSize } from './framingDrag'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
 export interface ConversationPeer {
@@ -3445,15 +3446,37 @@ export class Scenarios {
     // simulator), which a phone reads as 167 under 160. Its margin takes one
     // point of that rounding.
     const margin = ui.surface === 'ios' && ui.physical ? 6.5 : 7.5
-    const safe = (): boolean =>
+    // A bubble taller than the reader cannot fit between the pins and the
+    // composer; the rule below leaves it a window of a few points for its
+    // top, finer than eight drags can land with a phone's touch slop. A phone
+    // holds such a bubble at the centre of its part in the reader
+    // (`phoneHoldPoint`), so there it is framed once its top clears the
+    // header and pins and at least half the reader of it shows above the
+    // composer. Android's driver holds a frame's centre, so there it is
+    // framed once its top clears them and that centre is above the
+    // composer. Elsewhere (simulators, the web) the narrower rule stays.
+    const tallFramed = (): boolean =>
+      readerTall() &&
       intersects() &&
       current.box.y >= current.band.top + margin &&
-      current.box.y +
-        Math.min(
-          current.box.height,
-          current.band.bottom - current.band.top - 32
-        ) <=
-        current.band.bottom - margin
+      (ui.surface === 'ios' && ui.physical
+        ? current.band.bottom - margin - current.box.y >=
+          (current.band.bottom - current.band.top) / 2
+        : // Android's driver holds the frame's centre, so that centre must
+          // lie in the reader above the composer.
+          ui.surface === 'android' &&
+          current.box.y + current.box.height / 2 <=
+            current.band.bottom - margin)
+    const safe = (): boolean =>
+      tallFramed() ||
+      (intersects() &&
+        current.box.y >= current.band.top + margin &&
+        current.box.y +
+          Math.min(
+            current.box.height,
+            current.band.bottom - current.band.top - 32
+          ) <=
+          current.band.bottom - margin)
     // A target taller than the reader leaves only a narrow landing window.
     const readerTall = (): boolean =>
       current.box.height >= current.band.bottom - current.band.top - 32
@@ -3648,6 +3671,9 @@ export class Scenarios {
         )
       }
     }
+    let lastDrag: FramingDragMeasure | undefined
+    const framingDrags: Json[] = []
+    proof.framingDrags = framingDrags
     for (let step = 0; !safe(); step++) {
       assert(
         // A phone's slow, fling-free drags move a tall row a little at a
@@ -3675,9 +3701,17 @@ export class Scenarios {
       // 10 pt on iOS, 8 dp on the Pixel), so it can land in a 17 pt window; a
       // 48 pt minimum overshot it both ways for E10's reader-tall target.
       const slop = ui.surface === 'ios' ? 10 : 21
-      const size = slow
-        ? Math.min(limit, Math.max(20, Math.abs(desired) + slop))
-        : Math.min(limit, Math.max(48, Math.abs(desired)))
+      // A drag's reach differs by device: one iPhone's reader moved about
+      // 1.8 pt per point of a slow drag, so fixed-length drags overshot a
+      // 269 pt window both ways for ten drags. After the first, each drag is
+      // scaled by the movement the previous one measured.
+      const size = framingDragSize({
+        remaining: desired,
+        minimum: slow ? 20 : 48,
+        maximum: limit,
+        slop: slow ? slop : 0,
+        previous: lastDrag
+      })
       // An Android drag shorter than 48 px held for a second is still inside
       // the Pixel's 21 px touch slop when the long-press timeout ends, and
       // opens the message's actions; it moves in 300 ms instead, still far
@@ -3687,8 +3721,21 @@ export class Scenarios {
         : ui.surface === 'android' && size < 48
           ? ANDROID_SHORT_DRAG_MS
           : 1000
+      const from = current.box.y
       if (await swipe(Math.sign(desired) * size, duration)) return handoff()
+      lastDrag = {
+        size: Math.max(1, size - (slow ? slop : 0)),
+        moved: Math.abs(current.box.y - from)
+      }
+      framingDrags.push({
+        length: size,
+        effective: lastDrag.size,
+        moved: lastDrag.moved,
+        y: current.box.y
+      })
     }
+    if (tallFramed())
+      proof.tallTargetFramedByTop = { box: current.box, band: current.band }
     proof.outcome = 'passed'
     return current.nodes
   }
