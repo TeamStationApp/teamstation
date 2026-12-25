@@ -1,7 +1,8 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { useCallback } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { BackHandler, Linking, Platform } from 'react-native'
 
 import type { RosterCandidate } from '../../common/api'
 import type { ScoringAction } from '../../common/scoring/actions'
@@ -11,16 +12,31 @@ import type { GameState } from '../../common/scoring/state'
 import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
 import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
+import {
+  assignPitcher,
+  click,
+  menu,
+  node,
+  pitch,
+  pitcher,
+  press,
+  ready,
+  screen,
+  setLineup,
+  step,
+  wait
+} from '../../test/practiceGameDom'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { act } from '../../test/settledAct'
 import { testCachingClient } from '../../test/testCachingClient'
-import type { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'
+import type { Route } from '../navigation/routes'
 import {
   currentRoute,
   showRoute,
   useBrowserBack
 } from '../navigation/useAddressBar'
+import * as nativeBack from '../navigation/useAddressBar.native'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ScoringScreen } from '../scoring/ScoringScreen'
 import {
@@ -29,6 +45,7 @@ import {
   type ScoringSource
 } from '../scoring/scoringSource'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { useUmpireLeaveGuard } from '../umpires/useUmpireLeaveGuard'
 import {
   FREE_AGENTS,
   PLACEHOLDER_AWAY,
@@ -38,13 +55,7 @@ import { PracticeClient } from './practiceClient'
 import { PRACTICE_GAME_ID, type PracticeTeam } from './practiceGame'
 import { PracticeScoringSource } from './practiceSource'
 
-type Props = Parameters<typeof BaseballScreen>[0]
-interface Fiber {
-  type?: { name?: string } | null
-  memoizedProps?: unknown
-  child?: Fiber | null
-  sibling?: Fiber | null
-}
+type ScoringProps = Parameters<typeof ScoringScreen>[0]
 
 const RETURN_TO = { name: 'home' } as const
 const APP = { baseUrl: 'https://api.example.test/api/v1', token: 'session' }
@@ -57,55 +68,13 @@ const REAL: PracticeTeam = {
 }
 
 let root: Root | undefined
-let host: HTMLElement
 let restoreRects: () => void
 // eslint-disable-next-line @typescript-eslint/unbound-method
 const getContext = HTMLCanvasElement.prototype.getContext
 
-/** The 3D field draws nothing here: its props are read from React's tree. */
-function screen(): Props {
-  const find = (fiber: Fiber | null | undefined): Fiber | undefined => {
-    for (let node = fiber; node != null; node = node.sibling) {
-      if (node.type?.name === 'BaseballScreen') return node
-      const inside = find(node.child)
-      if (inside != null) return inside
-    }
-    return undefined
-  }
-  const key = Object.keys(host).find(name =>
-    name.startsWith('__reactContainer$')
-  )!
-  const container = (
-    host as unknown as Record<string, { stateNode: { current: Fiber } }>
-  )[key]
-  return find(container.stateNode.current)!.memoizedProps as Props
-}
-const node = (label: string): HTMLElement | null =>
-  document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
 const starting = (label: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`[aria-label^="${label}"]`)
 const text = (): string => document.body.textContent ?? ''
-const wait = async (ms = 10): Promise<void> => {
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms))
-  })
-}
-async function press(found: HTMLElement | null, label: string): Promise<void> {
-  expect(found, label).not.equals(null)
-  await act(async () => {
-    found!.click()
-  })
-  await wait()
-}
-/** Presses the control so named; the topmost sheet's, of several. */
-const click = async (label: string): Promise<void> => {
-  await press(
-    [...document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)].at(
-      -1
-    ) ?? null,
-    label
-  )
-}
 async function input(label: string, value: string): Promise<void> {
   await act(async () => {
     Object.getOwnPropertyDescriptor(
@@ -115,15 +84,9 @@ async function input(label: string, value: string): Promise<void> {
     node(label)!.dispatchEvent(new window.Event('input', { bubbles: true }))
   })
 }
-const step = async (run: () => void): Promise<void> => {
-  await act(async () => {
-    run()
-  })
-  await wait()
-}
 
 async function render(element: React.ReactElement): Promise<void> {
-  host = document.createElement('div')
+  const host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   await act(async () => {
@@ -144,11 +107,14 @@ interface Practice {
 async function practise({
   away = PLACEHOLDER_AWAY,
   dictation = false,
-  found = []
+  found = [],
+  within = scoring => scoring
 }: {
   away?: PracticeTeam
   dictation?: boolean
   found?: RosterCandidate[]
+  /** Draws the scoring screen in what holds it. */
+  within?: (scoring: React.ReactElement<ScoringProps>) => React.ReactElement
 } = {}): Promise<Practice> {
   const asked: string[] = []
   let exits = 0
@@ -174,54 +140,22 @@ async function practise({
     return session
   }
   await render(
-    <ScoringScreen
-      client={client}
-      gameId={PRACTICE_GAME_ID}
-      userId="scorer"
-      onExit={() => {
-        exits++
-      }}
-      source={source}
-      practice={{ returnTo: RETURN_TO }}
-    />
+    within(
+      <ScoringScreen
+        client={client}
+        gameId={PRACTICE_GAME_ID}
+        userId="scorer"
+        onExit={() => {
+          exits++
+        }}
+        source={source}
+        practice={{ returnTo: RETURN_TO }}
+      />
+    )
   )
   return { state: () => session!.state, asked, exits: () => exits }
 }
 
-const menu = async (label: string): Promise<void> => {
-  await click('Open scoring menu')
-  await click(label)
-}
-/** The first nine visitors bat, in roster order. */
-async function setLineup(): Promise<void> {
-  await menu('Set Team Rosters')
-  await click('Away Team')
-  await click('Lineup')
-  for (const entry of PLACEHOLDER_AWAY.roster.slice(0, 9))
-    await click(`Add ${entry.shortName} to Lineup`)
-  await click('Save Rosters')
-}
-async function assignPitcher(): Promise<void> {
-  await step(() => screen().field.onPlayerTap?.('empty-P'))
-  await press(
-    document.querySelector<HTMLElement>(
-      `[data-testid="Defensive player ${pitcher.gumboId}"]`
-    ),
-    pitcher.shortName
-  )
-}
-const pitcher = PLACEHOLDER_HOME.roster.find(entry =>
-  entry.positions.includes('P')
-)!
-async function ready(): Promise<void> {
-  await assignPitcher()
-  await setLineup()
-}
-const pitch = async (kind: Parameters<Props['onPitch']>[0]): Promise<void> => {
-  await step(() => {
-    screen().onPitch(kind)
-  })
-}
 /** Ends every runner's movement, as the field does once it has drawn it. */
 async function settle(): Promise<void> {
   for (let round = 0; round < 10; round++) {
@@ -472,6 +406,113 @@ describe('Practice Scoring on the scoring screen', function () {
       await act(async () => {
         observer.unmount()
       })
+    }
+  })
+
+  it('holds Android’s Back and an opened link until the question is answered', async function () {
+    const os = Platform.OS
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+    const addBack = BackHandler.addEventListener
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+    const addLink = Linking.addEventListener
+    let back: (() => boolean | null | undefined) | undefined
+    let open: ((event: { url: string }) => void) | undefined
+    const routes: string[] = []
+    Object.defineProperty(Platform, 'OS', {
+      value: 'android',
+      configurable: true
+    })
+    BackHandler.addEventListener = (_event, handler) => {
+      back = () => handler({ type: 'hardwareBackPress', timeStamp: 0 })
+      return { remove: () => undefined }
+    }
+    Linking.addEventListener = (
+      _event: string,
+      handler: (event: { url: string }) => void
+    ) => {
+      open = handler
+      return { remove: () => undefined }
+    }
+    /** The app's own joining of the two: a move waits for the leave guard. */
+    function Shell({
+      children
+    }: {
+      children: React.ReactElement<ScoringProps>
+    }): React.ReactElement {
+      const { guard, register } = useUmpireLeaveGuard()
+      const go = useCallback(
+        (route: Route, handled?: (accepted: boolean) => void): void => {
+          if (
+            guard(
+              () => {
+                go(route, handled)
+              },
+              () => handled?.(false)
+            )
+          )
+            return
+          routes.push(route.name)
+          handled?.(true)
+        },
+        [guard]
+      )
+      nativeBack.useBrowserBack(go)
+      return React.cloneElement(children, { onBeforeLeave: register })
+    }
+    const pressBack = async (): Promise<void> => {
+      await step(() => {
+        expect(back?.()).equals(true)
+      })
+    }
+    const start = (): void => {
+      nativeBack.seedRoute(null)
+      nativeBack.showRoute({ name: 'practiceSetup' })
+      nativeBack.showRoute({ name: 'practiceGame' })
+    }
+    try {
+      start()
+      await practise({ within: scoring => <Shell>{scoring}</Shell> })
+      await ready()
+      // No plays yet: nothing to ask.
+      await pressBack()
+      expect(routes).deep.equals(['practiceSetup'])
+      routes.length = 0
+      start()
+
+      await pitch('ball')
+      await pressBack()
+      expect(text()).includes(lstrings.practice_exit)
+      // Another Back meanwhile is swallowed, and Cancel puts the step back.
+      await pressBack()
+      expect(routes).deep.equals([])
+      await click('Cancel')
+      expect(routes).deep.equals([])
+      expect(nativeBack.currentRoute().name).equals('practiceGame')
+      expect(nativeBack.previousRoute()?.name).equals('practiceSetup')
+
+      await step(() => open?.({ url: 'teamstation://games/game_demo' }))
+      expect(text()).includes(lstrings.practice_exit)
+      await click('Cancel')
+      expect(routes).deep.equals([])
+      expect(nativeBack.currentRoute().name).equals('practiceGame')
+
+      await step(() => open?.({ url: 'teamstation://games/game_demo' }))
+      await click('Discard and Exit')
+      expect(routes).deep.equals(['game'])
+      expect(nativeBack.currentRoute().name).equals('game')
+
+      routes.length = 0
+      start()
+      await pitch('ball')
+      await pressBack()
+      await click('Discard and Exit')
+      expect(routes).deep.equals(['practiceSetup'])
+      expect(nativeBack.currentRoute().name).equals('practiceSetup')
+    } finally {
+      BackHandler.addEventListener = addBack
+      Linking.addEventListener = addLink
+      Object.defineProperty(Platform, 'OS', { value: os, configurable: true })
+      nativeBack.seedRoute(null)
     }
   })
 })
