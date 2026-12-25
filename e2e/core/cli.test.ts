@@ -787,6 +787,7 @@ describe('the declared scenario needs on the real tree', function () {
       'refresh-stalled': ['network-shaping'],
       'exit-stalled': ['network-shaping'],
       'drain-without-relaunch': ['network-shaping'],
+      'roster-notice-overlay': ['network-shaping'],
       'roster-status-line': ['network-shaping', 'appearance']
     })
     expect(
