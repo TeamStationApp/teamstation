@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { staying } from '../../staying'
 import {
   field,
   fieldReady,
@@ -231,7 +232,7 @@ describe('controls-and-layout-b rig', function () {
       ['.a', { timeout: 15000 }],
       ['.b', { hidden: true, timeout: 500 }]
     ])
-    page.nodes.add('.c')
+    page.nodes.add(staying('.c'))
     expect(await present({ m, page }, '.c')).equals(true)
     expect(await present({ m, page }, '.d')).equals(false)
     await fieldReady({ m, page })

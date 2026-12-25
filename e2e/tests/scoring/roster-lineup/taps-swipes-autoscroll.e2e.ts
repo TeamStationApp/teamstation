@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   centre,
   openRosters,
@@ -37,9 +38,6 @@ async function swipe(
     await r.up()
   }
 }
-
-const selected = (label: string): string =>
-  `[aria-label="${label}"][aria-selected="true"]`
 
 export default defineHarness({
   id: 'scoring/roster-lineup/taps-swipes-autoscroll',
@@ -95,9 +93,9 @@ export default defineHarness({
         ).equals(0)
       })
       await swipe(r, '[aria-label="Away Team"]', '[aria-label="Home Team"]')
-      await r.shown(selected('Home Team'))
+      await rosterPane(r.page, 'Home Team')
       await swipe(r, '[aria-label="Lineup"]', '[aria-label="Defense"]')
-      await r.shown(selected('Defense'))
+      await rosterPane(r.page, 'Defense')
       await r.tap('Clear P')
       // A tap in defense never implies a slot; a direct drag replaces C.
       await r.tap('Player 1')
@@ -133,7 +131,8 @@ export default defineHarness({
       })
       await swipe(r, '[aria-label="Home Team"]', '[aria-label="Away Team"]')
       await swipe(r, '[aria-label="Defense"]', '[aria-label="Lineup"]')
-      await r.shown(selected('Lineup'))
+      await rosterPane(r.page, 'Away Team')
+      await rosterPane(r.page, 'Lineup')
       const lineup = '[aria-label="Batting lineup"]'
       await r.wheel(
         'scrolled the lineup to its top',

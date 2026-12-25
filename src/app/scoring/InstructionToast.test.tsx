@@ -1,8 +1,9 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { act } from '../../test/settledAct'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -159,7 +160,9 @@ describe('scoring instruction and completion toast', function () {
       expect(panel.style.left).equals('20px')
       expect(panel.style.top).equals('100px')
       expect(panel.style.width).equals('340px')
-      expect(panel.style.backgroundColor).equals('rgb(102, 80, 22)')
+      expect((panel.firstChild as HTMLElement).style.backgroundColor).equals(
+        'rgb(102, 80, 22)'
+      )
     }
   })
   it('starts no higher than it is told, to stay clear of the menu button', async function () {

@@ -43,6 +43,7 @@ async function dragThrough(
     await f.shown(
       labelled(`Undo ${kind === 'Bunt' ? 'Bunt: ' : ''}Ball Caught`)
     )
+    await f.gone('[role="menu"]')
     await ctx.checkpoint(
       'ball-caught',
       {

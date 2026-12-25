@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { asRosterEntry } from '../../common/api'
@@ -29,6 +29,7 @@ import {
 import { guestCreator } from '../../test/guestPlayers'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { CreateRosterPlayer } from './createDictatedPlayers'

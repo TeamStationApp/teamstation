@@ -49,6 +49,7 @@ export function Expanding({
   resize = false,
   gentleClose = false,
   gentle = false,
+  inert = false,
   style,
   testID,
   children
@@ -96,6 +97,11 @@ export function Expanding({
    * up as they move and neither cuts off a line in its first frame.
    */
   gentle?: boolean
+  /**
+   * Whether it is out of use from the first frame of its collapse: it takes
+   * no press and is hidden from assistive technology while it leaves.
+   */
+  inert?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
@@ -216,10 +222,17 @@ export function Expanding({
    * It listens while it opens or shuts, or eases its own height.
    */
   const listens = web || resizes || clipped
+  const leaving = inert && !open
   return (
     <Animated.View
       testID={testID}
-      style={[style, (clipped || resizing) && clipping, sized]}
+      {...(leaving ? OUT_OF_USE : {})}
+      style={[
+        style,
+        (clipped || resizing) && clipping,
+        leaving && { pointerEvents: 'none' as const },
+        sized
+      ]}
     >
       <Animated.View
         ref={inner}
@@ -268,6 +281,13 @@ export function Expanding({
 
 const web = Platform.OS === 'web'
 
+/** What hides a view that is leaving from assistive technology. */
+const OUT_OF_USE = {
+  'aria-hidden': true,
+  accessibilityElementsHidden: true,
+  importantForAccessibility: 'no-hide-descendants'
+} as const
+
 /**
  * How it clips while it is shorter than its content. A phone draws both the
  * same, but Yoga lays a text inside a view of a set height out no taller
@@ -306,11 +326,14 @@ export const MOST_EASED = 10
  * draws nothing); an item that comes back before then opens again where it
  * is. Of a change of more than `MOST_EASED` items the first ones ease; the
  * rest come drawn or go at once (`useBulkChanges` tells the list, which can
- * cross-fade whole instead).
+ * cross-fade whole instead). An item whose key is in `atOnce` as it comes or
+ * goes does so at once too: a card dropped where a drag has already made its
+ * room.
  */
 export function useKept<T>(
   items: readonly T[],
-  keyOf: (item: T) => string
+  keyOf: (item: T) => string,
+  atOnce?: ReadonlySet<string>
 ): Array<Kept<T>> {
   const motion = useStateMotion()
   const exitMs = motion.reducedMotion ? REDUCED_MS : EXIT_MS
@@ -328,8 +351,12 @@ export function useKept<T>(
   const before = new Set(drawn.current.map(one => one.key))
   const arrived = current.filter(one => !before.has(one.key))
   for (const one of arrived.slice(MOST_EASED)) first.add(one.key)
+  for (const one of arrived)
+    if (atOnce?.has(one.key) === true) first.add(one.key)
   const left = drawn.current.filter(was => was.open && !now.has(was.key))
   for (const was of left.slice(MOST_EASED)) gone.current.add(was.key)
+  for (const was of left)
+    if (atOnce?.has(was.key) === true) gone.current.add(was.key)
   const result: Array<Kept<T>> = current.map(one => ({
     ...one,
     open: true,

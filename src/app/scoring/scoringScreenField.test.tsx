@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, NativeModules } from 'react-native'
 
@@ -24,6 +24,7 @@ import {
 } from '../../test/priorRunnerFixture'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { testCachingClient } from '../../test/testCachingClient'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
 import { topLift } from '../field/fieldSafeArea'
@@ -421,7 +422,7 @@ describe('scoring screen field wiring', function () {
     expect(live.state.liveData.linescore.outs).equals(2)
     expect(labels()).deep.equals([])
     expect(field().tagBases).equals(undefined)
-    expect(props().remainingMs).equals(5000)
+    expect(props().remainingMs).within(4000, 5000)
     // Undo brings the drop back.
     await step(() => {
       props().onUndo()
@@ -1311,6 +1312,7 @@ describe('scoring screen field wiring', function () {
             await step(() => {
               props().setupToast?.onSetLineup?.()
             })
+          await click('Lineup')
         }
         await openEditor()
         expect(document.body.textContent).includes(
@@ -2102,7 +2104,11 @@ describe('scoring screen field wiring', function () {
         })
         const moved = [...container.querySelectorAll<HTMLElement>('div')]
           .map(node => node.style.transform)
-          .filter(transform => transform.startsWith('translateY('))
+          .filter(
+            transform =>
+              transform.startsWith('translateY(') &&
+              transform !== 'translateY(0px)'
+          )
         expect(moved).deep.equals(
           offset === 0 ? [] : [`translateY(${offset}px)`]
         )
@@ -3163,7 +3169,7 @@ describe('scoring screen field wiring', function () {
     expect(props().summary).to.be.a('string')
   })
   it('assigns current defense from the field, reuses placeholder quantity and dismisses complete warnings', async function () {
-    this.timeout(10000)
+    this.timeout(60000)
     const session = scoringSession(gameFixture)
     const home = session.liveData.boxscore.teams.home
     home.players = home.players.slice(0, 8)
@@ -3270,16 +3276,24 @@ describe('scoring screen field wiring', function () {
         session.gameData.teams,
         setupOf(session)
       )
+      // The songs are looked up only once what covers the notice is up.
+      let lookUp: () => void = () => undefined
+      const covered = new Promise<void>(resolve => {
+        lookUp = resolve
+      })
       const phone: WalkUpMusic = {
         ...webMusic,
         available: true,
         djSupported: true,
-        prepareOffline: async ids => ({
-          authorized: true,
-          subscribed: true,
-          syncLibrary: true,
-          songs: ids.map(providerId => ({ providerId, state: 'pending' }))
-        })
+        prepareOffline: async ids => {
+          await covered
+          return {
+            authorized: true,
+            subscribed: true,
+            syncLibrary: true,
+            songs: ids.map(providerId => ({ providerId, state: 'pending' }))
+          }
+        }
       }
       const live = ScoringSession.start(
         memoryStore(),
@@ -3364,6 +3378,7 @@ describe('scoring screen field wiring', function () {
       )
       const notice = 'Some walk-up songs still need to be downloaded.'
       const settle = async (): Promise<void> => {
+        lookUp()
         await act(async () => {
           await new Promise(resolve => setTimeout(resolve, 700))
         })

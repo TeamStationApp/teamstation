@@ -12,6 +12,7 @@ import {
 } from '../../../core/spec'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { rosterPane } from '../../../rigs/rosterPane'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -738,6 +739,7 @@ class Web {
         ? `[aria-label="${label}"]`
         : `[aria-label="${label}"][role="${role}"]`
     )
+    if (role === 'tab') await rosterPane(this.page, label)
   }
 
   /** A click on an element, which on a cell highlights it. */
