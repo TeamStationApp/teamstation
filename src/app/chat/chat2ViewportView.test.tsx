@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, Keyboard, Platform } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { AppHeader } from '../components/AppHeader'
 import { AppNav } from '../components/AppNav'
 import { HeaderSlotProvider } from '../components/headerSlot'
@@ -108,6 +109,115 @@ describe('chat measured chrome and explicit focus', function () {
     await render(inbox(false))
     await scrollFrom(scroll, 20)
     expect(label()).includes('Chat')
+  })
+
+  describe('an iPad’s keyboard', function () {
+    let seen: ReturnType<typeof useChatViewport>
+    let undo: Array<() => void> = []
+    const listeners = new Map<string, (event: object) => void>()
+    afterEach(function () {
+      for (const run of undo.reverse()) run()
+      undo = []
+    })
+    function Probe(): React.ReactElement {
+      seen = useChatViewport({ composer: 52 })
+      return <ChatViewport viewport={seen}>{null}</ChatViewport>
+    }
+    const show = async (
+      width: number,
+      height: number,
+      screenY = 400
+    ): Promise<void> => {
+      await act(async () => {
+        listeners.get('keyboardWillShow')!({
+          endCoordinates: { screenY, width, height }
+        })
+      })
+    }
+    const open = async (width: number, height: number): Promise<void> => {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      const listener = Object.getOwnPropertyDescriptor(Keyboard, 'addListener')
+      undo.push(fakeWindowSize({ width, height }), () => {
+        Object.defineProperty(Platform, 'OS', os)
+        if (listener == null) Reflect.deleteProperty(Keyboard, 'addListener')
+        else Object.defineProperty(Keyboard, 'addListener', listener)
+      })
+      Object.defineProperty(Keyboard, 'addListener', {
+        configurable: true,
+        value: (name: string, handler: (event: object) => void) => {
+          listeners.set(name, handler)
+          return { remove: () => listeners.delete(name) }
+        }
+      })
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+      await render(<Probe key="first" />)
+      // One an earlier test left: known until a docked keyboard is as tall.
+      const known = seen!.floatingKeyboardHeight
+      if (known != null) {
+        await show(width, known)
+        await act(async () => {
+          listeners.get('keyboardWillHide')!({})
+        })
+      }
+      expect(seen!.floatingKeyboardHeight).equals(undefined)
+    }
+    it('is remembered by its height when it floats, and is not in the way', async function () {
+      await open(1024, 768)
+      const { composerBottom } = seen!
+      await show(1024, 336)
+      expect(seen!.softwareKeyboardOpen).equals(true)
+      expect(seen!.floatingKeyboardHeight).equals(undefined)
+      await show(320, 254)
+      expect(seen!).include({
+        softwareKeyboardOpen: false,
+        floatingKeyboardHeight: 254,
+        composerBottom
+      })
+      await show(1024, 336)
+      expect(seen!.floatingKeyboardHeight, 'still known').equals(254)
+      await render(<Probe key="next" />)
+      expect(seen!.floatingKeyboardHeight, 'and next door').equals(254)
+    })
+
+    it('is not taken to float as the iPad turns, nor once it has docked at that height', async function () {
+      await open(1024, 768)
+      // Told of at the new width before the window has it.
+      await show(768, 313)
+      expect(seen!.floatingKeyboardHeight).equals(undefined)
+      await show(320, 313)
+      expect(seen!.floatingKeyboardHeight).equals(313)
+      await show(1024, 313)
+      expect(seen!.floatingKeyboardHeight).equals(undefined)
+      await render(<Probe key="next" />)
+      expect(seen!.floatingKeyboardHeight, 'nor next door').equals(undefined)
+    })
+
+    it('counts what of it lies below a window that ends above the display’s foot', async function () {
+      await open(1024, 768)
+      const rest = seen!.restBottom
+      // The lift: the whole keyboard, less what the ride leaves out.
+      const lifted = (height: number): number =>
+        rest + height - seen!.rideOffset
+      for (const below of [200, 0]) {
+        await show(1024, 400, 768 + below - 400)
+        expect(seen!.composerBottom).equals(400 - below + 8)
+        expect(lifted(400), `${below} below`).equals(seen!.composerBottom)
+        expect(seen!.dockedOverlap).equals(400 - below)
+        await act(async () => {
+          listeners.get('keyboardWillHide')!({})
+        })
+        expect(lifted(400), 'known for the next').equals(400 - below + 8)
+        // And before React hears of the next conversation's first keyboard.
+        await render(<Probe key={`after ${below}`} />)
+        expect(lifted(400), 'and next door').equals(400 - below + 8)
+        expect(seen!.dockedOverlap, 'the drawer guesses').equals(undefined)
+      }
+      // A window of another size ends somewhere else.
+      await show(1024, 400, 568)
+      undo.push(fakeWindowSize({ width: 768, height: 1024 }))
+      await render(<Probe key="turned" />)
+      expect(seen!.rideOffset).equals(seen!.restBottom - 8)
+    })
   })
 
   it('shares visual keyboard clearance with navigation through scroll, zoom and rotation', async function () {
@@ -839,7 +949,11 @@ describe('chat measured chrome and explicit focus', function () {
           calls.push('focus')
           refocus()
         }
-        focus!()
+        // A phone's focus comes with the next commit, a browser's at once.
+        await act(async () => {
+          focus!()
+          expect(calls).deep.equals(platform === 'web' ? ['focus'] : [])
+        })
         expect(calls).deep.equals(
           platform === 'android' ? ['blur', 'focus'] : ['focus']
         )

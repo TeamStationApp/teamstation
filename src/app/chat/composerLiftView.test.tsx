@@ -362,12 +362,9 @@ describe('the composer’s drawer', function () {
     onPickerChange: () => {},
     ...over
   })
-  const asPhone = (): void => {
+  const asPhone = (os: 'android' | 'ios' = 'android'): void => {
     const saved = Object.getOwnPropertyDescriptor(Platform, 'OS')!
-    Object.defineProperty(Platform, 'OS', {
-      configurable: true,
-      value: 'android'
-    })
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: os })
     undo.push(() => {
       Object.defineProperty(Platform, 'OS', saved)
     })
@@ -454,4 +451,44 @@ describe('the composer’s drawer', function () {
     expect(calls).deep.equals(['expect', 'close'])
     expect(document.activeElement).equals(find('chat-composer'))
   })
+
+  for (const [os, waits] of [
+    ['ios', true],
+    ['android', true],
+    ['web', false]
+  ] as const)
+    it(`takes the focus ${waits ? 'after' : 'before'} the edit bar that comes with it is drawn: ${os}`, async function () {
+      if (os !== 'web') asPhone(os)
+      let edit: (() => void) | undefined
+      let focus: (() => void) | undefined
+      const input = props({
+        registerFocus: next => {
+          focus = next
+          return () => {}
+        }
+      })
+      function Field(): React.ReactElement {
+        const [editing, setEditing] = useState(false)
+        edit = () => {
+          setEditing(true)
+          focus!()
+        }
+        return (
+          <Composer
+            {...input}
+            context={editing ? { kind: 'edit' } : undefined}
+          />
+        )
+      }
+      await render(<Field />)
+      const drawn: boolean[] = []
+      find('chat-composer')!.addEventListener('focus', () => {
+        drawn.push(host.textContent?.includes(lstrings.chat_editing) === true)
+      })
+      await act(async () => {
+        edit!()
+        await settle()
+      })
+      expect(drawn).deep.equals([waits])
+    })
 })

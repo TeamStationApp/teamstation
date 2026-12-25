@@ -260,6 +260,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
   const editKey = useRef<string | undefined>(undefined)
   const pendingCaret = useRef<ComposerSelection | undefined>(undefined)
   const [caretRevision, setCaretRevision] = useState(0)
+  const [focusRevision, setFocusRevision] = useState(0)
   const latest = useRef(props)
   latest.current = props
   const canSend = sendAllowed({
@@ -304,19 +305,27 @@ export function Composer(props: ComposerProps): React.ReactElement {
         if (!latest.current.enabled || latest.current.asleep === true) return
         latest.current.expectKeyboard?.()
         closePickers()
-        const field = input.current
-        // Android keeps a field focused after Back hides its keyboard, and
-        // focusing it again shows nothing; refocusing brings the keyboard back.
-        if (Platform.OS === 'android' && field?.isFocused() === true)
-          field.blur()
-        field?.focus()
+        // A browser shows its keyboard only from within the press.
+        if (web) input.current?.focus()
+        else setFocusRevision(value => value + 1)
         if (caret != null) {
           pendingCaret.current = caret
           setCaretRevision(value => value + 1)
         }
       }),
-    [registerFocus, closePickers]
+    [registerFocus, closePickers, web]
   )
+  // After the reply or edit bar that came with it: one that grew the composer
+  // under a keyboard already on its way would send the messages to their new
+  // end at once.
+  useLayoutEffect(() => {
+    if (focusRevision === 0) return
+    const field = input.current
+    // Android keeps a field focused after Back hides its keyboard, and
+    // focusing it again shows nothing; refocusing brings the keyboard back.
+    if (Platform.OS === 'android' && field?.isFocused() === true) field.blur()
+    field?.focus()
+  }, [focusRevision])
   useLayoutEffect(() => {
     const caret = pendingCaret.current
     if (caret == null || !takes) return

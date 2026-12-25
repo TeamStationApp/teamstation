@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import {
   endOf,
+  floatsAt,
   liftOf,
   releaseOf,
   restPlaces,
@@ -74,5 +75,12 @@ describe('the composer’s lift, in numbers', function () {
     expect(strayed(208, 190)).equals(false)
     expect(strayed(0, 8)).equals(false)
     expect(strayed(0, 0)).equals(false)
+  })
+
+  it('knows a floating keyboard by its height, as a 32-bit float too', function () {
+    expect(floatsAt(undefined, 300)).equals(false)
+    expect(floatsAt(254.3, Math.fround(254.3))).equals(true)
+    expect(floatsAt(254, 336)).equals(false)
+    expect(floatsAt(254, 0), 'closed').equals(false)
   })
 })
