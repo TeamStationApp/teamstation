@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, Switch, Text, View } from 'react-native'
+import { Platform, Pressable, Switch, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
@@ -20,6 +20,7 @@ import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
 import { ListRow } from '../components/ListRow'
 import { MovedView } from '../components/MovedView'
+import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import {
   OpenedInView,
@@ -496,6 +497,12 @@ export function GameFormScreen({
   const title = creating ? titles[eventType] : 'Game Settings'
   const handoff = useTitleHandoff(title)
   const page = useOpensInView()
+  // What stands above whatever the error and the confirmations move.
+  const arrangement = `${error} ${confirmation ?? ''}`
+  // The phones see a view move only in the one around it, which here is the
+  // card's `Reveal`; a browser sees the `MovedView` in it move.
+  const moved = useMovedTransition(arrangement)
+  const cardMove = Platform.OS === 'web' ? undefined : moved
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
       <Text style={styles.title} accessibilityRole="header">
@@ -542,8 +549,6 @@ export function GameFormScreen({
   // Offered to whoever may score the finished game, with the plays it confirms.
   const reopening = loaded?.plays == null ? undefined : loaded.reopen
   const withdrawable = loaded?.canPropose === true ? loaded.withdrawTeamIds : []
-  // What stands above whatever the error and the confirmations move.
-  const arrangement = `${error} ${confirmation ?? ''}`
   // A game scored outside TeamStation keeps its sides.
   const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
   const swapInert = busy || scoredElsewhere || (!permitted && !swapOnly)
@@ -623,6 +628,7 @@ export function GameFormScreen({
       key={name}
       shown={confirmation === name}
       gapBefore={theme.rem(FORM_GAP_REM)}
+      layout={cardMove}
       fadesEvenly
     >
       <MovedView arrangement={arrangement}>
