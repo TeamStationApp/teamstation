@@ -354,7 +354,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row',
     flexWrap: 'wrap-reverse',
     alignItems: 'center',
-    columnGap: theme.rem(theme.spaceSmRem)
+    columnGap: theme.rem(theme.spaceSmRem),
+    rowGap: theme.rem(0.25)
   },
   room: { marginLeft: 'auto' },
   place: { position: 'absolute', top: 0, right: 0 },

@@ -411,7 +411,8 @@ async function seeAndCopyOnPhone(ctx: HarnessContext): Promise<void> {
     await tapOnPhone(m, 'Find a person')
     await m.inputText({ text: world.accounts.slugger.email })
     await m.assertVisible({ text: '.*Mookie Betts.*', timeout: 30000 })
-    if (ctx.surface === 'ios-app') await m.hideKeyboard()
+    // The keyboard would cover the card's slug.
+    await m.hideKeyboard()
     await tapOnPhone(m, '.*Mookie Betts.*')
   }
   const pages = await pagesOf(ctx, world)
