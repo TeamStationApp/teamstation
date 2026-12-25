@@ -119,7 +119,7 @@ export function TabSlot(props: {
   const sized = phase !== 'rest' && !reduced
   return (
     <Animated.View
-      testID="tab-slot"
+      testID="pill-slot"
       pointerEvents={shown ? 'auto' : 'none'}
       accessibilityElementsHidden={!shown}
       aria-hidden={shown ? undefined : true}
