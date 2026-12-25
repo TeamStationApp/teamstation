@@ -15,7 +15,6 @@ import {
   LEADING_BOX_BYTES,
   listedSegments,
   listedTimelineEndSec,
-  moveSegmentOnTimeline,
   placedBelowOnDisk,
   placeSegmentOnTimeline,
   readFrameWall,
@@ -23,7 +22,6 @@ import {
   readLeadingBoxesSync,
   recordPlacedBelow,
   recoverUnstampedSegments,
-  restampSegments,
   segmentName,
   segmentNumber,
   segmentsFrom,
@@ -548,6 +546,77 @@ describe('the wall clock a segment carries', function () {
     )
   })
 
+  it('reads a later picture’s when the earlier ones have none on the server’s clock', function () {
+    const pictures = [
+      { decodeSec: 13, nals: [IDR_SLICE] },
+      { decodeSec: 14, nals: [wallClockNal(captured + 2000), IDR_SLICE] },
+      { decodeSec: 15, nals: [wallClockNal(captured + 3000), IDR_SLICE] }
+    ]
+    const found = readFrameWall(
+      hevcInit(),
+      hevcSegment(12, [wallClockNal(captured, false), IDR_SLICE], {
+        compositionSec: 0.5,
+        later: pictures
+      })
+    )
+    expect(found?.capturedAtMs).equals(captured + 2000)
+    expect(found?.pictureSec).closeTo(14.5, 1e-9)
+    // In a fragment after the first, too.
+    const fragments = Buffer.concat([
+      hevcSegment(8, [IDR_SLICE]),
+      hevcSegment(12, [wallClockNal(captured), IDR_SLICE])
+    ])
+    expect(readFrameWall(hevcInit(), fragments)).deep.equals({
+      capturedAtMs: captured,
+      pictureSec: 12
+    })
+    expect(
+      readFrameWall(
+        hevcInit(),
+        hevcSegment(12, [wallClockNal(captured, false), IDR_SLICE], {
+          later: [
+            { decodeSec: 13, nals: [IDR_SLICE] },
+            {
+              decodeSec: 14,
+              nals: [wallClockNal(captured + 2000, false), IDR_SLICE]
+            }
+          ]
+        })
+      )
+    ).equals(undefined)
+  })
+
+  it('reads the picture track by its id, whichever track is listed first', function () {
+    const segment = hevcSegment(12, [wallClockNal(captured), IDR_SLICE], {
+      soundFirst: true
+    })
+    expect(
+      readFrameWall(hevcInit(90_000, { soundFirst: true }), segment)
+    ).deep.equals({ capturedAtMs: captured, pictureSec: 12 })
+    expect(readFrameWall(hevcInit(), segment)).equals(undefined)
+  })
+
+  it('reads only what is whole in bytes cut in the middle of a picture', function () {
+    const nal = wallClockNal(captured + 1000)
+    const segment = hevcSegment(
+      12,
+      [wallClockNal(captured, false), IDR_SLICE],
+      {
+        later: [{ decodeSec: 13, nals: [nal, IDR_SLICE] }]
+      }
+    )
+    const at = segment.indexOf(nal)
+    const cut = (end: number): ReturnType<typeof readFrameWall> =>
+      readFrameWall(hevcInit(), segment.subarray(0, end))
+    expect(cut(at + nal.length - 1)).equals(undefined)
+    expect(cut(at)).equals(undefined)
+    // Its clock whole, its slice not.
+    expect(cut(at + nal.length + 5)).deep.equals({
+      capturedAtMs: captured + 1000,
+      pictureSec: 13
+    })
+  })
+
   it('reads it from the opening bytes alone, behind a large picture', function () {
     const big = Buffer.concat([IDR_SLICE, Buffer.alloc(300_000, 0x55)])
     const dir = mkdtempSync(join(tmpdir(), 'ts-frame-wall-'))
@@ -567,44 +636,22 @@ describe('the wall clock a segment carries', function () {
   })
 })
 
-describe('moving a segment already placed', function () {
-  it('moves it back as exactly as forward, and never before zero', function () {
-    const segment = Buffer.concat([
-      sidx(1, 1000, 5n),
-      fragment(1, 1, 0n),
-      fragment(2, 0, 100n)
-    ])
-    const placed = placeSegmentOnTimeline(init, segment, 30.7)!
-    const back = moveSegmentOnTimeline(init, placed, 30.7, 30)!
-    expect(back.equals(placeSegmentOnTimeline(init, segment, 30)!)).equals(true)
-    expect(() => moveSegmentOnTimeline(init, placed, 30.7, -1)).throws(
-      /before zero/
-    )
-  })
-
-  it('restamps only the segments it is given', function () {
-    const dir = mkdtempSync(join(tmpdir(), 'ts-restamp-'))
+describe('the segments in a directory', function () {
+  it('stamps the segments it is given and no other', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'ts-stamp-'))
     try {
       writeFileSync(join(dir, 'init.mp4'), init)
       const segment = Buffer.concat([sidx(1, 1000, 0n), fragment(1, 1, 0n)])
-      const listed = placeSegmentOnTimeline(init, segment, 10)!
-      writeFileSync(join(dir, 'seg000000.m4s'), listed)
-      writeFileSync(
-        join(dir, 'seg000001.m4s'),
-        placeSegmentOnTimeline(init, segment, 40)!
-      )
+      const names = ['seg000000.m4s', 'seg000001.m4s', 'seg000002.m4s']
+      for (const name of names) writeFileSync(join(dir, name), segment)
       expect(
-        restampSegments(dir, ['seg000001.m4s', 'gone.m4s'], 40, 40.7)
+        stampNewSegments(dir, 40.7, ['seg000001.m4s', 'gone.m4s'])
       ).deep.equals(['seg000001.m4s'])
-      const start = (name: string): number | undefined =>
-        timelineStartSec(init, readFileSync(join(dir, name)))
-      expect(start('seg000001.m4s')).closeTo(40.7, 1e-9)
-      expect(readFileSync(join(dir, 'seg000000.m4s')).equals(listed)).equals(
-        true
-      )
-      expect(restampSegments(dir, ['seg000001.m4s'], 40.7, 40.7)).deep.equals(
-        []
-      )
+      expect(
+        timelineStartSec(init, readFileSync(join(dir, 'seg000001.m4s')))
+      ).closeTo(40.7, 1e-9)
+      for (const name of ['seg000000.m4s', 'seg000002.m4s'])
+        expect(readFileSync(join(dir, name)).equals(segment)).equals(true)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

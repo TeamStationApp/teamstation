@@ -38,7 +38,6 @@ import {
   readLeadingBoxesSync,
   recordPlacedBelow,
   recoverUnstampedSegments,
-  restampSegments,
   segmentName,
   segmentNumber,
   segmentsFrom,
@@ -392,19 +391,23 @@ interface OutputRuntime {
  * the video starts are decided here, and the multi-camera view lines a game's
  * angles up by that start and that timeline.
  *
- * The first segment whose picture carries one places the writer. A first writer, on an
- * empty playlist, says where the video starts. A writer continuing a playlist
- * — a publisher that came back, or this server restarted — is moved to where
- * its pictures were captured, and the segments it already stamped at the wall
- * clock move with it. The wall clock trails the capture by the publisher's
- * picture queue, the network and the writer's own start, which put every
- * return earlier than the first publish and than the publisher's recording.
+ * A first writer, on an empty playlist, says where the video starts, from the
+ * first segment whose pictures carry one. A writer continuing a playlist — a
+ * publisher that came back, or this server restarted — goes where its pictures
+ * were captured. The wall clock trails the capture by the publisher's picture
+ * queue, the network and the writer's own start, which put every return
+ * earlier than the first publish and than the publisher's recording.
  *
- * A publisher that sends none on the server's clock, an older build or one
- * that has not measured that clock, is placed as before: the first publish by
- * the time its publisher reports (`placeByPublisher`), a return by the
- * server's wall clock. They are looked for until `FRAME_WALL_WAIT_MS` after
- * the writer started.
+ * A continuing writer is placed once, by the first of its closed segments
+ * anyone looks at, before any of them is stamped or listed: a player may have
+ * fetched whatever is listed, so a segment never moves after that. With no
+ * usable clock in that look it goes by the server's wall clock, for the rest
+ * of the publish.
+ *
+ * A first publisher that sends none on the server's clock, an older build or
+ * one that has not measured that clock, is placed by the time it reports
+ * (`placeByPublisher`). Its clocks are looked for until `FRAME_WALL_WAIT_MS`
+ * after the writer started.
  */
 interface WriterPlacement {
   /** When the writer started, in milliseconds. */
@@ -415,12 +418,22 @@ interface WriterPlacement {
   continuing: boolean
   /** The end of the timeline already listed. A continuation never starts before it. */
   floorSec: number
-  /** Where this writer's segments are stamped now. Nought for a first writer. */
+  /**
+   * Where this writer's segments are stamped: the wall clock's estimate until
+   * the placement is settled, and fixed from then on. Nought for a first writer.
+   */
   offsetSec: number
-  /** Where the wall clock put them. */
+  /** Where the wall clock puts them. */
   wallClockSec: number
-  /** Placed by a frame wall clock, or no longer looking. */
+  /** Placed, or no longer looking. Nothing of a continuation is stamped before. */
   settled: boolean
+  /**
+   * The segments read, while it was not settled, without a wall clock to
+   * place it by. None is read for one again.
+   */
+  clockless: Set<string>
+  /** One of those had a wall clock, only not a usable one. */
+  clocked: boolean
   /** The segments this writer has stamped, all at `offsetSec`. */
   stamped: Set<string>
 }
@@ -1307,6 +1320,8 @@ async function spawnPrepared(
           offsetSec: wallClockSec,
           wallClockSec,
           settled: false,
+          clockless: new Set<string>(),
+          clocked: false,
           stamped: new Set<string>()
         }
       }
@@ -1320,6 +1335,8 @@ async function spawnPrepared(
         offsetSec: 0,
         wallClockSec: 0,
         settled: false,
+        clockless: new Set<string>(),
+        clocked: false,
         stamped: new Set<string>()
       }
     }
@@ -1351,25 +1368,49 @@ async function spawnPrepared(
           held.continuing ? cursor : Number.POSITIVE_INFINITY
         )
         let promoted = false
+        // The writer has ended unplaced, and this look has to place it.
+        let lastLook = false
         // What the last carry onto the recording saw: nothing new can be
         // listed until the cursor or the writer's playlist moves on, and the
         // carry's own write to the recording's playlist is a watch event too.
         let carried = ''
+        const placed = (name: string): boolean =>
+          (segmentNumber(name) ?? cursor) < cursor
         const stamp = (): void => {
-          // Before any segment of this writer's is read with `init.mp4`.
-          if (writerInit === WRITER_INIT_NAME && !promoted) {
+          const owesInit = writerInit === WRITER_INIT_NAME && !promoted
+          if (held.settled && held.offsetSec <= 0 && !owesInit) return
+          // The only look at what is closed, for placing the writer and for
+          // stamping: a segment stamped without its clock having been read
+          // could not be moved once that was known. One that closes from
+          // here on waits for the next stamp.
+          const fresh = unhandled()
+          // After that look, and before any of those segments is read with
+          // `init.mp4`: FFmpeg closes the init segment before its first
+          // segment, so theirs is whole by now. One that still cannot be
+          // renamed leaves them for the next stamp.
+          if (owesInit) {
             promoted = promoteWriterInit(entry.hlsDir)
+            if (
+              !promoted &&
+              fresh.length > 0 &&
+              existsSync(`${entry.hlsDir}/${WRITER_INIT_NAME}`)
+            ) {
+              if (!lastLook) return
+              // Not waited for any longer: they are read with it where it is.
+              held.init = WRITER_INIT_NAME
+            }
           }
-          if (!held.settled) {
-            const fresh = unhandled()
-            placeFromFrameWalls(entry, held, fresh)
-            if (held.offsetSec <= 0) for (const name of fresh) handle(name)
+          if (!held.settled) placeFromFrameWalls(entry, held, fresh, lastLook)
+          if (held.offsetSec <= 0) {
+            for (const name of fresh) handle(name)
+            return
           }
-          if (held.offsetSec <= 0) return
+          // Once stamped and listed a segment stays put, so not before that.
+          if (!held.settled) return
           for (const name of stampNewSegments(
             entry.hlsDir,
             held.offsetSec,
-            unhandled(),
+            fresh,
             held.init
           )) {
             handle(name)
@@ -1381,14 +1422,7 @@ async function spawnPrepared(
           const carry = `${String(cursor)} ${fileStamp(`${entry.hlsDir}/${WRITER_PLAYLIST_NAME}`)}`
           if (carry === carried) return
           // One held back by the rename is tried again on the next event.
-          if (
-            absorbWriterPlaylist(
-              entry.hlsDir,
-              name => (segmentNumber(name) ?? cursor) < cursor
-            )
-          ) {
-            carried = carry
-          }
+          if (absorbWriterPlaylist(entry.hlsDir, placed)) carried = carry
           // Once this writer has a segment, its init segment was written
           // before it: gone from beside the playlist means renamed.
           if (writerInit === WRITER_INIT_NAME && !promoted && cursor > next) {
@@ -1407,7 +1441,16 @@ async function spawnPrepared(
         output.stopStamp = () => {
           watcher?.close()
           stamp()
-          if (writerInit != null) absorbWriterPlaylist(entry.hlsDir)
+          // A file that could not be read or renamed left the writer
+          // unplaced, or a segment unstamped, and there is no later event to
+          // look again on, so they are stamped now.
+          if (!held.settled || unhandled().length > 0) {
+            lastLook = true
+            stamp()
+          }
+          // One that look could not stamp is still on the writer's own clock:
+          // listed here, it would be at zero.
+          if (writerInit != null) absorbWriterPlaylist(entry.hlsDir, placed)
           output.stampSegments = undefined
           output.stopStamp = undefined
           output.placement = undefined
@@ -1928,10 +1971,11 @@ export function playlistContinuation(
 }
 
 /**
- * How long after a writer starts its segments are looked at for a frame wall
- * clock on the server's clock. A publisher that sends them stamps every
+ * How long after a first writer starts its segments are looked at for a frame
+ * wall clock on the server's clock. A publisher that sends them stamps every
  * frame, so the first segment has one unless the publisher had not yet
- * measured the server's clock; past this, the publisher sends none.
+ * measured the server's clock; past this, the publisher sends none. A return
+ * is placed by the first segments looked at, however late they close.
  */
 export const FRAME_WALL_WAIT_MS = 20_000
 /**
@@ -1985,25 +2029,46 @@ export function continuationFromCapture(
   return Math.round(Math.max(offsetSec, floorSec) * 1_000_000) / 1_000_000
 }
 
+/** {@link readFrameWall}, or undefined for bytes that do not parse. */
+function parsedFrameWall(init: Buffer, segment: Buffer): FrameWall | undefined {
+  try {
+    return readFrameWall(init, segment)
+  } catch {
+    return undefined
+  }
+}
+
 /**
- * Places a writer by the first of `fresh`, its newly closed segments, whose
- * first picture carries a believable wall clock on the server's clock. A first writer tells the controller
- * where the video starts. A continuing one moves to where its pictures were
- * captured, and so do the segments it already stamped.
+ * Places a writer by the first of `fresh`, its newly closed segments, that
+ * carries a believable wall clock on the server's clock. A first writer tells
+ * the controller where the video starts. A continuing one goes where its
+ * pictures were captured or, with no such clock in `fresh`, where the wall
+ * clock puts it: either way it is settled by the first segments looked at,
+ * before any is stamped, and stays there. Only a file that cannot be read
+ * leaves it for the next look: the init segment, or a segment whose clock may
+ * be the only one. That look reads only what no look has read yet, however
+ * long the fault lasts. A segment whose bytes do not parse has no clock.
+ *
+ * `lastLook` is a look with none after it, the writer having ended: a segment
+ * that cannot be read then no longer keeps the others from the wall clock.
  */
 function placeFromFrameWalls(
   entry: LiveEntry,
   placement: WriterPlacement,
-  fresh: string[]
+  fresh: string[],
+  lastLook: boolean
 ): void {
   const { log, onEvent } = requireConfig()
-  if (Date.now() - placement.startedAt > FRAME_WALL_WAIT_MS) {
+  const estimated = placement.continuing && placement.offsetSec > 0
+  const settleByWallClock = (reason: string): void => {
     placement.settled = true
-    if (placement.continuing) {
-      log(
-        `[live:${entry.liveStreamId}] continuation placed at ${placement.offsetSec.toFixed(3)} s by the wall clock: no frame wall clocks`
-      )
-    }
+    if (!placement.continuing) return
+    log(
+      `[live:${entry.liveStreamId}] continuation placed at ${placement.offsetSec.toFixed(3)} s by the wall clock: ${reason}`
+    )
+  }
+  if (!estimated && Date.now() - placement.startedAt > FRAME_WALL_WAIT_MS) {
+    settleByWallClock('no frame wall clocks')
     return
   }
   if (fresh.length === 0) return
@@ -2013,17 +2078,26 @@ function placeFromFrameWalls(
   } catch {
     return
   }
+  let unread = false
   for (const name of fresh) {
-    let wall
+    if (placement.clockless.has(name)) continue
+    const path = `${entry.hlsDir}/${name}`
+    let wall: FrameWall | undefined
     try {
-      wall = readFrameWall(
-        init,
-        readLeadingBoxesSync(`${entry.hlsDir}/${name}`)
-      )
+      wall = parsedFrameWall(init, readLeadingBoxesSync(path))
+      // A phone app relaunched mid-game measures the server's clock while its
+      // first segment is being filled, past those opening bytes.
+      if (wall == null && placement.continuing) {
+        wall = parsedFrameWall(init, readFileSync(path))
+      }
     } catch {
+      unread = true
       continue
     }
+    // A usable clock settles the placement below, and ends the looking.
+    placement.clockless.add(name)
     if (wall == null) continue
+    placement.clocked = true
     const zero = writerZeroCapturedAt(wall, placement.startedAt)
     if (zero == null) continue
     if (!placement.continuing) {
@@ -2046,18 +2120,18 @@ function placeFromFrameWalls(
     )
     if (offsetSec == null) continue
     placement.settled = true
-    const moved = restampSegments(
-      entry.hlsDir,
-      placement.stamped,
-      placement.offsetSec,
-      offsetSec,
-      placement.init
-    )
     placement.offsetSec = offsetSec
     log(
-      `[live:${entry.liveStreamId}] continuation placed at ${offsetSec.toFixed(3)} s by its frame wall clocks (wall clock ${placement.wallClockSec.toFixed(3)} s, ${String(moved.length)} segments moved)`
+      `[live:${entry.liveStreamId}] continuation placed at ${offsetSec.toFixed(3)} s by its frame wall clocks (wall clock ${placement.wallClockSec.toFixed(3)} s)`
     )
     return
+  }
+  if (estimated && (lastLook || !unread)) {
+    settleByWallClock(
+      placement.clocked
+        ? 'none of its frame wall clocks usable'
+        : 'no frame wall clocks'
+    )
   }
 }
 
@@ -3323,9 +3397,9 @@ export class FinalPieces implements Iterable<string> {
 }
 
 /**
- * Listed fragments a continuing writer stamped before its frame wall clocks
- * placed it. Placing it moves them (`restampSegments`) after they may have
- * been uploaded, so an uploader must keep checking them until then.
+ * Listed fragments of a continuing writer that is not placed yet, which an
+ * uploader must keep checking. A writer stamps nothing before it is placed, so
+ * there are none.
  */
 export function movableSegments(liveStreamId: string): ReadonlySet<string> {
   const entry = [...entries.values()].find(
