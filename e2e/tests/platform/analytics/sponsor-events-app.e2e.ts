@@ -104,15 +104,19 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
       `games/${setup.gameId}?angles=${game.video}&t=${Math.max(0, game.startSec - 1).toFixed(1)}`
     )
     await device.assertVisible({ id: 'sponsor-reel', timeout: 60_000 })
-    await wait(6500)
+    // The checkpoint is taken as the reel shows, and the 6.5 s view is
+    // made up after it: a checkpoint's tree reads take seconds on an
+    // iPhone with iOS 27, and taken after the wait it found the 12 s reel
+    // gone (R6's run on iPhone 15, 2026-12-25).
+    const shownAt = Date.now()
     if (play === 0) {
       await ctx.checkpoint('reel-viewed', {
         expect: [{ id: 'sponsor-reel' }],
         golden: { mask: [{ id: 'sponsor-reel' }] }
       })
-    } else {
-      await device.assertVisible({ id: 'sponsor-reel', timeout: 1000 })
     }
+    await wait(Math.max(0, 6500 - (Date.now() - shownAt)))
+    await device.assertVisible({ id: 'sponsor-reel', timeout: 1000 })
     // Out of the reel before the next play of it.
     await open(
       `games/${setup.gameId}?angles=${game.video}&t=${Math.max(0, game.startSec + REEL_MS / 1000 + 3).toFixed(1)}`
