@@ -12,6 +12,7 @@ import {
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PersonProfileScreen } from './PersonProfileScreen'
 
@@ -203,8 +204,8 @@ describe('the person profile', function () {
     expect(document.body.textContent).equals(before)
   })
 
-  it('puts the Message pill at the hero card’s bottom right, under the name’s row', async function () {
-    await render([profile()], { messages: true })
+  it('puts the slug and the Message pill on the hero card’s last line, under the name’s row', async function () {
+    await render([profile({ slug: 'patn-0a1b2c3d' })], { messages: true })
     const pill = document.querySelector<HTMLElement>(
       '[data-testid="person-message"]'
     )
@@ -212,18 +213,34 @@ describe('the person profile', function () {
     const heading = [
       ...document.querySelectorAll<HTMLElement>('[role="heading"]')
     ].find(node => node.textContent === 'Pat Neshek')!
-    // Not in the row with the photo and name, but in the same card, after it.
+    // Not in the row with the photo and name, but in the same card, last.
     const row = heading.parentElement!.parentElement!
     expect(row.contains(pill)).equals(false)
-    const line = pill!.parentElement!.parentElement!
+    const line = pill!.closest('[data-testid="person-message-row"]')!
     expect(line.parentElement).equals(row.parentElement)
-    expect(line.previousElementSibling).equals(row)
-    expect(getComputedStyle(line).alignSelf).equals('flex-end')
+    expect(line.nextElementSibling).equals(null)
+    // The slug at its left, the pill at its right.
+    const room = pill!.closest('[data-testid="person-message-room"]')!
+    expect(line.lastElementChild).equals(room)
+    expect(getComputedStyle(room).marginLeft).equals('auto')
+    expect(
+      line.firstElementChild!.getAttribute('data-testid') === 'hero-slug-line'
+    ).equals(true)
+    expect(heroSlugLines()).deep.equals([
+      {
+        slug: 'patn-0a1b2c3d',
+        copy: 'Copy the slug of Pat Neshek',
+        first: 'copy'
+      }
+    ])
     expect(text().indexOf('Message')).lessThan(text().indexOf('TEAM ROLES'))
   })
 
-  it('draws no Message pill without a DM opener', async function () {
-    await render([profile()])
+  it('draws the slug alone, with no Message pill, without a DM opener', async function () {
+    await render([profile({ slug: 'patn-0a1b2c3d' })])
+    expect(heroSlugLines().map(line => line.slug)).deep.equals([
+      'patn-0a1b2c3d'
+    ])
     expect(document.querySelector('[data-testid="person-message"]')).equals(
       null
     )

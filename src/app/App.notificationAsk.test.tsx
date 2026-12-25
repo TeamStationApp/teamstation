@@ -126,6 +126,7 @@ describe('the app’s ask about notifications', function () {
         avatarUrl: null,
         canHoldRoles: true
       },
+      slug: undefined,
       guardianOf: [],
       sections: [],
       viewer: { manages: false, admin: false, self: false }
