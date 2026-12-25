@@ -7,9 +7,12 @@ import { PlayerCountPicker } from './PlayerCountPicker'
 import { ScoringError, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 export function PlaceholderPlayersSheet({
+  visible = true,
   onClose,
   onAdd
 }: {
+  /** False while the sheet it opened over slides away (`PlayerEntrySheet`). */
+  visible?: boolean
   onClose: () => void
   onAdd: (count: number) => void | Promise<void>
 }): React.ReactElement {
@@ -43,6 +46,7 @@ export function PlaceholderPlayersSheet({
       title="Select number of players to create."
       placement="center"
       textCancel
+      visible={visible}
       onClose={() => {
         if (!saving.current) onClose()
       }}

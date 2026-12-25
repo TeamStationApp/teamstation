@@ -6,6 +6,7 @@ import { Platform } from 'react-native'
 
 import { guestCreator } from '../../test/guestPlayers'
 import { scoringSession } from '../../test/scoringSession'
+import { endModalMotion } from '../../test/tessTestKit'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -75,6 +76,9 @@ describe('placeholder count sheet and platform adapters', function () {
     await click('Create Placeholder Player')
     await click('Player count 3')
     await click('Create')
+    // Both sheets slide away first, still drawn.
+    expect(node('First Name')).not.equals(null)
+    await endModalMotion()
     expect(node('First Name')).equals(null)
     expect(node('Number of placeholder players')).equals(null)
     expect(node('Save Rosters')).not.equals(null)

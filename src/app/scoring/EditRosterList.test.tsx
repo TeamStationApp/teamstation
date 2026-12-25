@@ -9,6 +9,7 @@ import { asRosterEntry } from '../../common/api'
 import { copyState } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringSession } from '../../test/scoringSession'
+import { endModalMotion } from '../../test/tessTestKit'
 import { eventually } from '../../test/testTime'
 import { Expanding } from '../components/Expanding'
 import { FADE_OUT_MS } from '../components/presenceMotion'
@@ -549,6 +550,7 @@ interface Fiber {
   sibling: Fiber | null
   return: Fiber | null
   alternate: Fiber | null
+  stateNode?: unknown
 }
 
 /** Every component in the current tree under `host`'s root. */
@@ -1071,6 +1073,88 @@ describe('Roster tab cards: spacing and motion', function () {
       expect(offsets.away).equals(40)
       await wait(EXIT_MS + STALL_MS)
       expect(lists()).length(1)
+    })
+
+    it('L4: draws a created player’s card unseen until its fade in starts, the Create Player sheet sliding away', async function () {
+      mount()
+      // A new element each time, so the editor and its list render again.
+      const editor = (): React.ReactElement => (
+        <RosterEditor
+          state={state}
+          onCreatePlayer={async (_team, player) =>
+            asRosterEntry({
+              userId: userIdOfGumbo(4242),
+              gumboId: 4242,
+              shortName: `${player.firstName} ${player.lastName.slice(0, 1)}`,
+              jersey: '',
+              positions: [],
+              isPlayer: true,
+              role: 'member',
+              section: 'player',
+              staffRoles: [],
+              inheritedFrom: null
+            })
+          }
+          onSave={() => undefined}
+        />
+      )
+      await draw(editor())
+      const before = new Set(wrappersOf(host).keys())
+      await press('Create Player')
+      for (const [label, value] of [
+        ['First Name', 'Larry'],
+        ['Last Name', 'Doby']
+      ]) {
+        const field = document.querySelector<HTMLInputElement>(
+          `[aria-label="${label}"]`
+        )!
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(
+            window.HTMLInputElement.prototype,
+            'value'
+          )!.set!.call(field, value)
+          field.dispatchEvent(new window.Event('input', { bubbles: true }))
+        })
+      }
+      const sheet = document.querySelector<HTMLElement>(
+        '[data-testid="Scoring sheet"]'
+      )!
+      // The sheet's own Create Player, not the list's.
+      const save = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[aria-label="Create Player"]'
+        )
+      ].find(one => sheet.contains(one))!
+      await act(async () => {
+        save.click()
+      })
+      const joined = [...wrappersOf(host).keys()].filter(
+        key => !before.has(key)
+      )
+      expect(joined).length(1)
+      const fiber = fibersOf(host).find(one => one.key === joined[0])!
+      expect(fiber.memoizedProps?.entering, 'its entering').not.equals(
+        undefined
+      )
+      let element: Fiber | null = fiber
+      while (element != null && !(element.stateNode instanceof HTMLElement))
+        element = element.child
+      const box = element!.stateNode as HTMLElement
+      expect(box.textContent).includes('Larry')
+      // Reanimated starts the fade in the next animation frame (never, in
+      // JSDOM): until then the card is hidden, through every render before
+      // it, as the list renders again when the cards below are laid out.
+      expect(getComputedStyle(box).visibility).equals('hidden')
+      await draw(editor())
+      expect(getComputedStyle(box).visibility).equals('hidden')
+      // The sheet slides back down, still drawn, until its modal reports
+      // that it has gone (its animation's end, which JSDOM never plays).
+      expect(document.body.contains(sheet)).equals(true)
+      await wait(FADE_OUT_MS + SETTLED)
+      expect(document.body.contains(sheet)).equals(true)
+      await endModalMotion()
+      expect(document.body.contains(sheet)).equals(false)
+      expect(document.querySelector('[aria-label="First Name"]')).equals(null)
     })
 
     it('L9: cross-fades the Roster and Lineup panels, and rebuilds the drag group at each showing', async function () {

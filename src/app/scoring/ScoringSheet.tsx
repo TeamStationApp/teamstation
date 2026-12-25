@@ -198,6 +198,7 @@ function SheetContent({
   scroll = true,
   scrollReset = 0,
   onShow,
+  onDismiss,
   onBackdropPress,
   onClose,
   keyboardVerticalOffset,
@@ -245,6 +246,8 @@ function SheetContent({
   /** Increment to return a repeated-entry form to its first field. */
   scrollReset?: number
   onShow?: () => void
+  /** Once its modal has gone after `visible` turned false (`Modal`). */
+  onDismiss?: () => void
   onBackdropPress?: () => void
   onClose: () => void
   /**
@@ -316,6 +319,7 @@ function SheetContent({
       animationType="slide"
       supportedOrientations={MODAL_ORIENTATIONS}
       onShow={onShow}
+      onDismiss={onDismiss}
       onRequestClose={onClose}
     >
       {!hidden && visible && (fullScreen || tall) && (

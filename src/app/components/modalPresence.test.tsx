@@ -4,9 +4,10 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform, View } from 'react-native'
 
-import { Modal } from './Modal'
+import { Modal, useModalDrawn } from './Modal'
 import {
   createModalPresence,
+  DISMISS_MS,
   ModalPresenceProvider,
   useModalMayOpen,
   useModalsOpen,
@@ -208,5 +209,54 @@ describe('the count of modals on show', function () {
     })
     expect(document.querySelector('[data-testid="alone"]')).not.equals(null)
     expect(read.at(-1)).equals(0)
+  })
+})
+
+describe('useModalDrawn', function () {
+  afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.innerHTML = ''
+  })
+
+  it('keeps a closed modal drawn until it reports it has gone, or for DISMISS_MS', async function () {
+    let drawn = false
+    let dismiss: () => void = () => undefined
+    function Reader({ open }: { open: boolean }): React.ReactElement {
+      const modal = useModalDrawn(open)
+      drawn = modal.drawn
+      dismiss = modal.onDismiss
+      return <View />
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const show = async (open: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(<Reader open={open} />)
+      })
+    }
+    await show(false)
+    expect(drawn).equals(false)
+    await show(true)
+    expect(drawn).equals(true)
+    // A dismissal reported while it shows changes nothing.
+    await act(async () => {
+      dismiss()
+    })
+    expect(drawn).equals(true)
+    await show(false)
+    expect(drawn).equals(true)
+    await act(async () => {
+      dismiss()
+    })
+    expect(drawn).equals(false)
+    // Nothing reports it: let go after DISMISS_MS.
+    await show(true)
+    await show(false)
+    await wait(DISMISS_MS / 2)
+    expect(drawn).equals(true)
+    await wait(DISMISS_MS / 2 + 100)
+    expect(drawn).equals(false)
   })
 })

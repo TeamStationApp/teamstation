@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
 import { scoringSession } from '../../test/scoringSession'
+import { endModalMotion } from '../../test/tessTestKit'
 import { fittedTextScale } from '../components/fittedText'
 import { EXIT_MS, STALL_MS } from '../components/stateMotion'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
@@ -202,6 +203,7 @@ describe('roster screen bottom bar and slider', function () {
     await act(async () => {
       close.click()
     })
+    await endModalMotion()
     expect(field()).equals(null)
   })
 

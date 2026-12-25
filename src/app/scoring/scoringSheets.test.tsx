@@ -12,6 +12,7 @@ import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { scoringSession } from '../../test/scoringSession'
+import { endModalMotion } from '../../test/tessTestKit'
 import { testCachingClient } from '../../test/testCachingClient'
 import { EXIT_MS, STALL_MS } from '../components/stateMotion'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
@@ -831,6 +832,7 @@ describe('scoring slide-up sheets', function () {
     await click('Create Placeholder Player')
     await click('Player count 3')
     await click('Create')
+    await endModalMotion()
     expect(document.querySelector('[aria-label="First Name"]')).equals(null)
     expect(
       document.querySelector('[data-roster-target="roster"]')!.textContent
@@ -857,6 +859,8 @@ describe('scoring slide-up sheets', function () {
         await input('Last Name', last)
         if (jersey !== '') await input('Jersey Number', jersey)
         await click('Create Player')
+        // The sheet slides away before the next opens.
+        await endModalMotion()
       }
       // Each card's name, without its grip's three bars.
       const roster = (): string[] =>

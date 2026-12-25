@@ -43,6 +43,8 @@ const FIELD_TEST_IDS = {
 } as const
 
 export function PlayerEntrySheet({
+  visible = true,
+  onDismiss,
   onClose,
   onCancel = onClose,
   onAddPlaceholders,
@@ -52,6 +54,9 @@ export function PlayerEntrySheet({
   ownBats = null,
   onAdd
 }: {
+  /** False while it slides away after it closed (`useModalDrawn`). */
+  visible?: boolean
+  onDismiss?: () => void
   onClose: () => void
   onCancel?: () => void
   onAddPlaceholders?: (count: number) => void | Promise<void>
@@ -291,6 +296,8 @@ export function PlayerEntrySheet({
             : 'Create Player'
       }
       textCancel
+      visible={visible}
+      onDismiss={onDismiss}
       scrollReset={scrollReset}
       onClose={onCancel}
       onShow={editing || existing != null ? focus : undefined}
@@ -477,6 +484,7 @@ export function PlayerEntrySheet({
       </View>
       {placeholders && onAddPlaceholders != null && (
         <PlaceholderPlayersSheet
+          visible={visible}
           onClose={() => {
             setPlaceholders(false)
           }}
