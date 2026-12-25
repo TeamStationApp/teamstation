@@ -1,7 +1,9 @@
 import { expect } from 'chai'
 
 import type { PlannedGame } from '../../../../src/common/autoScheduler/types'
+import type { ScheduleSetup } from '../../../../src/common/divisionScheduling'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
+import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
 import {
@@ -700,9 +702,9 @@ async function setupHeld(
   await page.setRequestInterception(true)
   page.on('request', intercept)
   return async () => {
-    page.off('request', intercept)
     for (const request of held) await request.continue()
     await page.setRequestInterception(false)
+    page.off('request', intercept)
   }
 }
 
@@ -808,6 +810,17 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       await motion(s, 'league and its grid gone', async () => {
         await tapUncovered(web.m, labelCss(`Remove Northside ${world.nonce}`))
         await labelled(web, `Northside ${world.nonce} divisions`, false)
+      })
+      // Saved without it before the page is next opened.
+      await eventually(async () => {
+        const { crossSchedule } = await api<ScheduleSetup>(
+          web,
+          'GET',
+          setupPath(leagueOf(world, 'westside'))
+        )
+        expect(crossSchedule?.leagues.map(each => each.leagueId)).deep.equals([
+          leagueOf(world, 'eastside')
+        ])
       })
     }
     const checks = async (s: Session): Promise<void> => {
