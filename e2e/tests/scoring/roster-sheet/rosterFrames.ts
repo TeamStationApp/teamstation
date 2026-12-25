@@ -62,8 +62,13 @@ function startFrames(spec: FrameSpec): boolean {
   const nameOf = (one: Element, at: number): string => {
     const own = one.getAttribute('aria-label')
     if (own !== null) return own
-    const labelled = one.querySelector('[aria-label]')
-    if (labelled !== null) {
+    // The first label it draws for itself, not one in a copy fading out
+    // inside it (a card's old text as its new text fades in).
+    const layer = one.closest('[aria-hidden="true"]')
+    const labelled = Array.from(one.querySelectorAll('[aria-label]')).find(
+      inner => inner.closest('[aria-hidden="true"]') === layer
+    )
+    if (labelled !== undefined) {
       const inner = labelled.getAttribute('aria-label')
       if (inner !== null) return inner
     }

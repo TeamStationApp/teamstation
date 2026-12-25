@@ -100,7 +100,10 @@ async function rows(web: MasonPage): Promise<Array<Box & { name: string }>> {
     const round = (value: number): number => Math.round(value * 100) / 100
     return Array.from(document.querySelectorAll(selector)).map(one => {
       const box = one.getBoundingClientRect()
-      const labelled = one.querySelector('[aria-label]')
+      // The card's shown label, not that of its old text fading out.
+      const labelled = one.querySelector(
+        '[aria-label]:not([aria-hidden="true"] *)'
+      )
       let name = ''
       if (labelled !== null) name = String(labelled.getAttribute('aria-label'))
       return {
@@ -321,6 +324,8 @@ export default defineHarness({
       })
       await typeIntoField(m, fieldRef('First Name'), 'Larry')
       await typeIntoField(m, fieldRef('Last Name'), 'Doby')
+      // Numbered, he sorts first: the move then has two cards to pass.
+      await typeIntoField(m, fieldRef('Jersey Number'), '14')
       const before = await rows(web)
       let joining: Frame[] = []
       await recordScreen(m, ctx.runDir, 'roster-card-joins-web', async () => {
@@ -347,7 +352,8 @@ export default defineHarness({
       expect(added, 'the created player’s card').not.equals(undefined)
       joinFrames(joining, added!.name)
 
-      // The move: the guest's number sorts their card past two others.
+      // The move: the guest's number sorts their card past two others
+      // (Doby #14 and Kershaw #22 above Mike T #27, who becomes #0).
       const order = (await rows(web)).map(row => row.name)
       const guest = order.findIndex(name => name.includes('game-only player'))
       expect(guest, 'the guest’s card').at.least(0)
