@@ -440,8 +440,9 @@ describe('the pinned head in a browser', function () {
     }
     try {
       await mount()
-      // Watched from the first commit: the card, the tab and the page.
+      // Watched from the first commit: the bands, the tab and the page.
       expect(observed.has(named('card'))).equals(true)
+      expect(observed.has(named('pills'))).equals(true)
       expect(observed.has(named('content'))).equals(true)
       expect(observed.has(named('scroller'))).equals(true)
       const oldContent = named('content')
@@ -985,6 +986,24 @@ describe('the pinned head in a browser', function () {
       LAYOUT.pills.top = saved.pills
       LAYOUT.content.top = saved.content
       LAYOUT.row.top = saved.row
+      resizes.restore()
+    }
+  })
+
+  it('keeps the room for the pills to pin as their band loses a row', async function () {
+    const resizes = watchResizes()
+    const saved = { ...LAYOUT.content }
+    try {
+      LAYOUT.content.height = 300
+      await mount()
+      const room = (): number => parseFloat(named('spacer').style.height)
+      const before = room()
+      expect(before).greaterThan(0)
+      LAYOUT.content.top -= 30
+      await resizes.fire([{ target: named('pills') }])
+      expect(room()).equals(before + 30)
+    } finally {
+      Object.assign(LAYOUT.content, saved)
       resizes.restore()
     }
   })

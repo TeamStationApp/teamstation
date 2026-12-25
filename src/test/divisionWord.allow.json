@@ -886,10 +886,6 @@
   "src/app/screens/LeagueSearchScreen.tsx:375",
   "src/app/screens/NeedsSeason.test.tsx",
   "src/app/screens/NeedsSeason.tsx",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:135",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:413",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:1065",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:1075",
   "src/app/screens/SeasonPickScreen.test.tsx",
   "src/app/screens/SeasonPickScreen.tsx",
   "src/app/screens/homeListExpanded.test.ts:14",
@@ -4025,5 +4021,9 @@
   "src/app/screens/GroupDivisionsScreen.tsx:213",
   "src/app/screens/GroupDivisionsScreen.tsx:236",
   "src/app/screens/GroupDivisionsScreen.tsx:254",
-  "src/app/screens/GroupDivisionsScreen.tsx:386"
+  "src/app/screens/GroupDivisionsScreen.tsx:386",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:141",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:419",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:1129",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:1139"
 ]

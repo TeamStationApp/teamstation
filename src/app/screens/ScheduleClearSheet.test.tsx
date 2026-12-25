@@ -19,6 +19,7 @@ import {
   standing,
   standingText
 } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
 import {
   find,
   mount,
@@ -28,6 +29,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { ListRow } from '../components/ListRow'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 
 const SETTINGS: ScheduleSettings = {
@@ -258,6 +260,16 @@ describe('the sheet that clears games and practices', function () {
     } finally {
       undo()
     }
+  })
+
+  it('says in whole which game requests it withdraws', async function () {
+    await open(async () => ({ ...REVIEW, pendingRequests: 2 }))
+    await press('Review clearing')
+    expect(
+      propsOf<{ title: string; titleNumberOfLines?: number }>(ListRow).find(
+        ({ title }) => title === 'Pending game requests to withdraw'
+      )?.titleNumberOfLines
+    ).equals(2)
   })
 
   it('says how many interleague games it leaves, and with whose league', async function () {

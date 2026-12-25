@@ -4,6 +4,7 @@ import React from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import type { PracticePreview } from '../../common/practicePreviews'
+import { copyOf, firstStanding } from '../../test/fadingCopy'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import { PracticePreviewScreen } from './PracticePreviewScreen'
 
@@ -218,6 +219,42 @@ describe('practice preview screen', () => {
     await press('Discard preview')
     expect(discarded).deep.equals(['preview'])
     expect(closed).equals(1)
+  })
+  it('fades the spinner, the reason it could not load and the practices into each other', async () => {
+    let give: () => void = () => undefined
+    let fail: () => void = () => undefined
+    await show({
+      practicePreview: async () => {
+        await new Promise<void>((resolve, reject) => {
+          give = resolve
+          fail = () => {
+            reject(new Error('Unable to open the preview.'))
+          }
+        })
+        return open
+      }
+    })
+    const spinner = firstStanding('[aria-label="Loading practice preview"]')!
+    expect(copyOf(spinner).opacity).equals(1)
+    fail()
+    await settle(20)
+    const alert = firstStanding('[role="alert"]')!
+    expect(copyOf(alert).opacity).lessThan(1)
+    expect(copyOf(spinner).leaving).equals(true)
+    await settle(400)
+    await press('Retry')
+    await settle(400)
+    const again = firstStanding('[aria-label="Loading practice preview"]')!
+    give()
+    await settle(20)
+    expect(copyOf(again).leaving).equals(true)
+    const publish = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].find(node => node.textContent === 'Publish practices')!
+    expect(copyOf(publish).opacity).lessThan(1)
+    await settle(400)
+    expect(again.isConnected).equals(false)
+    expect(copyOf(publish).opacity).equals(1)
   })
   it('can retry after a failed load and shows an empty build', async () => {
     let attempts = 0

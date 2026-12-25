@@ -289,9 +289,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     paint()
   }, [headerHeight, paint])
 
-  // A card or tab that changes height after its tab was anchored — a window
-  // resized until the team's name wraps, a font arriving late — moves where
-  // the pills pin and how much room the tab needs. Both are read again then.
+  // A card, pills or tab that change height after the tab was anchored — a
+  // window resized until the team's name wraps, a font arriving late, rows of
+  // pills that ease away — move where the pills pin and how much room the tab
+  // needs. Both are read again then.
   //
   // A tab that shrinks where it is — a filter that leaves less to show —
   // under a page scrolled to its end has the page pulled back by the
@@ -338,7 +339,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   )
   const remeasureRef = useRef(remeasure)
   remeasureRef.current = remeasure
-  // Made on the first commit that can use it, so the card, the tab and the
+  // Made on the first commit that can use it, so the bands, the tab and the
   // page are watched from the start; a node that has left the page (each tab
   // is a new view) is let go of, so it is not kept alive by the watching.
   const observer = useRef<ResizeObserver | undefined>(undefined)
@@ -347,7 +348,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     if (typeof ResizeObserver === 'undefined') return
     observer.current ??= new ResizeObserver(
       (entries: readonly ResizeObserverEntry[] | undefined) => {
-        // Only the content resized (not the card, the page or the window):
+        // Only the content resized (not a band, the page or the window):
         // the light read, with nothing lifted.
         const resized = entries ?? []
         remeasureRef.current(
@@ -358,7 +359,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     )
     const watch = observer.current
     const now = new Set<Element>(
-      [card.current, content.current, scroller()].filter(
+      [card.current, pills.current, content.current, scroller()].filter(
         (node): node is HTMLElement => node != null
       )
     )

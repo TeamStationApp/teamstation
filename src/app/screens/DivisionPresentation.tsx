@@ -1017,7 +1017,7 @@ export function DivisionPresentation(
                 >
                   <SectionHeader
                     title="Standings"
-                    note={`${standings?.rows.length ?? 0} teams`}
+                    note={`${standings?.rows.length ?? 0} ${standings?.rows.length === 1 ? 'team' : 'teams'}`}
                   />
                   {standings == null || standings.rows.length === 0 ? (
                     <Card>

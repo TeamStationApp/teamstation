@@ -17,7 +17,13 @@ import type {
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
 import { MAIN_FIELD } from '../../common/venues'
-import { leaves, standing, standingText } from '../../test/fadingCopy'
+import {
+  copyOf,
+  firstStanding,
+  leaves,
+  standing,
+  standingText
+} from '../../test/fadingCopy'
 import {
   mount,
   preferMotion,
@@ -418,6 +424,64 @@ describe('a schedule preview', () => {
     await tapText('Option 2')
     expect(text()).includes('Demo Hawks plays 4 of its 5 games on Saturdays')
     expect(standingText()).not.includes('What couldn’t be met'.toUpperCase())
+  })
+
+  it('fades the spinner over into the schedule or the reason it could not load', async () => {
+    const { client } = fakeClient(previewOf())
+    const read = client.schedulePreview.bind(client)
+    let give: () => void = () => undefined
+    let fail: () => void = () => undefined
+    client.schedulePreview = async id => {
+      await new Promise<void>((resolve, reject) => {
+        give = resolve
+        fail = () => {
+          reject(new Error('down'))
+        }
+      })
+      return await read(id)
+    }
+    await show(client)
+    const spinner = firstStanding('[aria-label="Loading the preview"]')!
+    expect(copyOf(spinner).opacity).equals(1)
+    fail()
+    await settle(20)
+    const alert = firstStanding('[role="alert"]')!
+    expect(copyOf(alert).opacity).lessThan(1)
+    expect(copyOf(spinner).leaving).equals(true)
+    await settle(400)
+    await press('Retry')
+    await settle(400)
+    expect(alert.isConnected).equals(false)
+    const again = firstStanding('[aria-label="Loading the preview"]')!
+    give()
+    await settle(20)
+    const tabs = firstStanding('[aria-label="Preview sections"]')!
+    expect(copyOf(tabs).opacity).lessThan(1)
+    expect(again.closest('[aria-hidden="true"]')).not.equals(null)
+    await settle(500)
+    expect(firstStanding('[aria-label="Preview sections"]')).equals(tabs)
+    expect(again.isConnected).equals(false)
+  })
+
+  it('slides Schedule and Fairness past each other, the filters fading over', async () => {
+    const undo = preferMotion(false)
+    try {
+      await show(fakeClient(previewOf()).client)
+      const pages = (): Array<string | undefined> =>
+        [...document.querySelectorAll<HTMLElement>('[data-page]')].map(
+          page => page.dataset.page
+        )
+      expect(pages()).deep.equals(['schedule'])
+      const filters = firstStanding('[aria-label="Teams"]')!
+      await tapText('Fairness')
+      expect(pages()).deep.equals(['schedule', 'fairness'])
+      expect(leaves(filters)).equals(true)
+      await settle(500)
+      expect(pages()).deep.equals(['fairness'])
+      expect(filters.isConnected).equals(false)
+    } finally {
+      undo()
+    }
   })
 
   it('lays the games out in weeks, a row for each game on the busiest day', async () => {

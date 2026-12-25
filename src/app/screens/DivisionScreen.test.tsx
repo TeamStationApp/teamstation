@@ -1428,6 +1428,15 @@ describe('the division screen', function () {
     expect(text()).includes('Alta Hawks')
   })
 
+  it('counts one team in the standings as one', async function () {
+    await mount({
+      standings: async () => STANDINGS.slice(0, 1),
+      initialTab: 'standings'
+    })
+    expect(text()).includes('1 team')
+    expect(text()).not.includes('1 teams')
+  })
+
   it('says when nothing in the division has been scored', async function () {
     await mount({ standings: async () => [], initialTab: 'standings' })
     expect(text()).includes('0 teams')
