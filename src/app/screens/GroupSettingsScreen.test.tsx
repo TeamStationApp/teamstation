@@ -17,6 +17,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { CardDivider } from '../components/Card'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
@@ -769,6 +770,33 @@ describe('group settings identity and individual saves', () => {
         expect(opened).deep.equals([{ kind, id: 'canonical' }])
       }
     })
+  it('shows a team its slug, and a league or a division none', async () => {
+    for (const kind of ['team', 'division', 'league'] as const) {
+      const { client } = fixture(kind)
+      const read = client.group.bind(client)
+      client.group = async ref => ({
+        ...(await read(ref)),
+        ...(kind === 'team' && { slug: 'bluebirds-0a1b2c3d4' })
+      })
+      await mount(
+        <GroupSettingsScreen client={client} groupRef={{ kind, id: 'alias' }} />
+      )
+      await settle()
+      expect(text()).includes('Bluebirds')
+      expect(heroSlugLines(), kind).deep.equals(
+        kind === 'team'
+          ? [
+              {
+                slug: 'bluebirds-0a1b2c3d4',
+                copy: 'Copy the slug of Bluebirds',
+                first: 'slug'
+              }
+            ]
+          : []
+      )
+      await unmount()
+    }
+  })
   it('saves pictures through the sheet and preserves an unsaved name', async () => {
     const f = fixture()
     await mount(
