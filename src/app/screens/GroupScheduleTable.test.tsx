@@ -201,7 +201,8 @@ describe('the division groups’ table', () => {
     const cell = (column: string): HTMLElement =>
       document.querySelector(`[data-testid="group-cell-grp_majors-${column}"]`)!
     const unread = ['fieldSize', 'gameMinutes', 'bufferMinutes']
-    const words = (): string[] => unread.map(column => cell(column).textContent)
+    const words = (): Array<string | null> =>
+      unread.map(column => cell(column).textContent)
     /** Whether each cell, the check box last, can't be changed. */
     const held = (): boolean[] =>
       [
