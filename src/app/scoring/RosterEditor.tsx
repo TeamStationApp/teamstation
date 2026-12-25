@@ -55,6 +55,7 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Expanding } from '../components/Expanding'
 import { useSharedFit } from '../components/fittedText'
+import { useModalDrawn } from '../components/Modal'
 import { FADE_OUT_MS, useEasedOpacity } from '../components/presenceMotion'
 import { StateCrossFade } from '../components/StateCrossFade'
 import {
@@ -584,6 +585,8 @@ export function RosterEditor({
     ? defenseRosterMinimum(areaHeight, dense)
     : 0
   const [adding, setAdding] = useState(false)
+  /** Each opening of Create Player, so one opened as the last slides away is new. */
+  const [addOpens, setAddOpens] = useState(0)
   const [searching, setSearching] = useState(false)
   const [chosen, setChosen] = useState<RosterCandidate>()
   const [sharing, setSharing] = useState(false)
@@ -794,6 +797,9 @@ export function RosterEditor({
   const canEditLocal = rosterLoading !== true && state.readOnly !== true
   const canCreateRosterPlayer =
     canEditTeams == null || canEditTeams[draft.gameData.teams[side].id]
+  // Closed, Create Player slides back down rather than going in one frame.
+  const { drawn: createSheetDrawn, onDismiss: handleCreateSheetGone } =
+    useModalDrawn(adding && canCreateRosterPlayer)
   /**
    * Puts an existing player the server took into the draft, with the
    * candidate's short name and hands and the jersey and positions chosen,
@@ -1345,6 +1351,7 @@ export function RosterEditor({
               }
               onCreatePlayer={() => {
                 setAdding(true)
+                setAddOpens(opens => opens + 1)
               }}
               {...(client == null || onAddExistingGuest == null
                 ? {}
@@ -1762,8 +1769,11 @@ export function RosterEditor({
           onAdd={addPlaceholders}
         />
       )}
-      {adding && canCreateRosterPlayer && (
+      {createSheetDrawn && canCreateRosterPlayer && (
         <PlayerEntrySheet
+          key={addOpens}
+          visible={adding}
+          onDismiss={handleCreateSheetGone}
           onClose={() => {
             setAdding(false)
           }}

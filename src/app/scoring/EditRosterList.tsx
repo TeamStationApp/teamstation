@@ -18,6 +18,7 @@ import Animated from 'react-native-reanimated'
 import { AddPersonGlyph } from '../components/AddPersonGlyph'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Expanding } from '../components/Expanding'
+import { webStyle } from '../components/glass'
 import { useMovedTransition } from '../components/presenceMotion'
 import { MOVE_MS, useStateMotion } from '../components/stateMotion'
 import { lstrings } from '../locales/strings'
@@ -189,6 +190,17 @@ const EXISTING_KEY = 'existing'
 const RAISED =
   Platform.OS === 'android' ? { zIndex: 1, elevation: 1 } : { zIndex: 1 }
 
+/**
+ * A card that fades in, on the web, until its fade starts. Reanimated starts
+ * a web entering fade in the next animation frame and hides the view only in
+ * its first render; a render before that frame (the list renders again as
+ * the cards below it are laid out) would draw it whole for a frame. Held
+ * through those renders, the style never changes, so React leaves the
+ * visibility the fade sets as it starts.
+ */
+const UNSEEN =
+  Platform.OS === 'web' ? webStyle({ visibility: 'hidden' }) : undefined
+
 export function EditRosterList({
   rows,
   loading,
@@ -317,7 +329,7 @@ export function EditRosterList({
       entering={entering.has(key) ? motion.entering : undefined}
       exiting={motion.exiting}
       layout={layout}
-      style={raised.has(key) ? RAISED : undefined}
+      style={[raised.has(key) && RAISED, entering.has(key) && UNSEEN]}
     >
       {node}
     </Animated.View>

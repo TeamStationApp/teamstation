@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Modal as NativeModal, type ModalProps, Platform } from 'react-native'
 
 import {
+  DISMISS_MS,
   type ModalPresence,
   useModalPresence,
   useScreenClaimed
@@ -92,4 +93,35 @@ function useHeldUntilDismissed(
     }
   }, [shown, claims, presence])
   return dismissing
+}
+
+/**
+ * Whether a modal that `open` shows is still drawn, and the `onDismiss` to
+ * hand it: drawn from its opening until it has gone after it closed, so it
+ * leaves the way it came (a sheet slides back down) rather than going with
+ * the view that drew it in one frame. Draw it while `drawn`, with `visible`
+ * from `open`. Where its dismissal is not reported (Android, a test page),
+ * it is let go `DISMISS_MS` after the close.
+ */
+export function useModalDrawn(open: boolean): {
+  drawn: boolean
+  onDismiss: () => void
+} {
+  const [held, setHeld] = useState(open)
+  if (open && !held) setHeld(true)
+  const openNow = useRef(open)
+  openNow.current = open
+  useEffect(() => {
+    if (open || !held) return
+    const timer = setTimeout(() => {
+      setHeld(false)
+    }, DISMISS_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [open, held])
+  const onDismiss = useCallback((): void => {
+    if (!openNow.current) setHeld(false)
+  }, [])
+  return { drawn: open || held, onDismiss }
 }

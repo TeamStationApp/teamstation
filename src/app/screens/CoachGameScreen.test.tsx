@@ -41,6 +41,7 @@ import {
 import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
+import { endModalMotion } from '../../test/tessTestKit'
 import { App } from '../App'
 import { EXIT_MS, STALL_MS } from '../components/stateMotion'
 import { edgeMarginRem } from '../layout/margins'
@@ -1311,6 +1312,7 @@ describe('Coach Game (U25)', function () {
     expect(
       (sent[0] as { player: { firstName: string } }).player.firstName
     ).equals('Mookie')
+    await endModalMotion()
     expect(node('First Name')).equals(null)
     await click('Roster', 'tab')
     held.client.gameLineups = async () => lineups('mine', true)
@@ -1444,6 +1446,7 @@ describe('Coach Game (U25)', function () {
       cancels[cancels.length - 1].click()
     })
     await settle()
+    await endModalMotion()
     expect(node('First Name')).equals(null)
   })
 
