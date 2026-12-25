@@ -9,7 +9,7 @@ import {
   LinearTransition
 } from 'react-native-reanimated'
 
-import { useMovedTransition } from './presenceMotion'
+import { afterDrawn, useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -406,6 +406,25 @@ describe('Reveal, on the phones', () => {
   let restore: () => void = () => undefined
   afterEach(() => {
     restore()
+  })
+
+  it('starts an ease at once on an iPhone, asking nothing a shared value may not tell there yet, and on Android unless it was overtaken', async () => {
+    let started = 0
+    const start = (): void => {
+      started++
+    }
+    restore = onPhone()
+    afterDrawn(() => false, start)
+    expect(started).equals(1)
+    restore()
+    restore = onPhone('android')
+    afterDrawn(() => false, start)
+    await wait(80)
+    expect(started, 'overtaken').equals(1)
+    afterDrawn(() => true, start)
+    expect(started, 'not before it is drawn').equals(1)
+    await wait(80)
+    expect(started).equals(2)
   })
 
   it('goes on Android from the frame after the render that sends it is drawn, unless it is on again by then', async () => {

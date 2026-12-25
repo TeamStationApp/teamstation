@@ -439,7 +439,6 @@ function Moving({
       aim.value = to
       const go = (): void => {
         'worklet'
-        if (aim.value !== to) return
         height.value = withTiming(to, further ? FURTHER : SIZE, done => {
           if (done !== true) return
           if (autoAtRest) height.value = AUTO
@@ -447,8 +446,14 @@ function Moving({
           if (comes) scheduleOnRN(whole)
         })
       }
-      if (drawing) afterDrawn(go)
-      else go()
+      if (!drawing) {
+        go()
+        return
+      }
+      afterDrawn(() => {
+        'worklet'
+        return aim.value === to
+      }, go)
     },
     [height, way, aim, autoAtRest, whole]
   )
@@ -645,9 +650,12 @@ function Moving({
     if (Platform.OS !== 'web' || height.value === AUTO) height.value = from
     way.value = MOVES
     aim.value = LEAVES
-    afterDrawn(() => {
+    const leaves = (): boolean => {
       'worklet'
-      if (aim.value !== LEAVES) return
+      return aim.value === LEAVES
+    }
+    afterDrawn(leaves, () => {
+      'worklet'
       height.value = withTiming(none, SIZE, done => {
         if (done === true) scheduleOnRN(gone)
       })
