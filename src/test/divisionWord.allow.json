@@ -4023,8 +4023,8 @@
   "src/app/screens/FieldRanksScreen.tsx:163",
   "src/app/screens/FieldRanksScreen.tsx:202",
   "src/app/screens/FieldManagerScreen.test.tsx:192",
-  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:140",
-  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:390",
+  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:138",
+  "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:388",
   "scripts/auto-scheduler-coverage.mjs:378",
   "scripts/auto-scheduler-coverage.mjs:382"
 ]
