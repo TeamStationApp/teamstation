@@ -3,10 +3,14 @@ import { expect } from 'chai'
 import { makeId } from '../../../../src/common/ids'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
+  absent,
   apiAs,
   contains,
+  dateOf,
   type Division,
   divisionOf,
+  fill,
+  gameRow,
   holding,
   pageText,
   pathMatches,
@@ -36,6 +40,13 @@ import {
  * box score gives the child's line C's average to date, .500, and his name
  * opens his Player screen on C, whose average is the same .500. The game's
  * own division and Comets, which it used to open, read .333.
+ *
+ * `crossover-settings`: games the Auto-Scheduler placed between two divisions
+ * (`cross_division_id`), in Game Settings. Counts in names both and moves to
+ * neither. Demo Hawks play one with Demo Eagles of League B, whose
+ * administrator approves its cancelling, and one that Demo Hawks withdraw
+ * from, which asks nobody. One with a division of the admin's own is changed
+ * and canceled at once, though Demo Visitors in it are not the admin's.
  */
 
 const SIZE = { width: 1280, height: 800 }
@@ -338,12 +349,194 @@ async function boxScorePlayerAgree(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('player-after.png'))
 }
 
+/** A game to come of Demo Hawks, at home, with a team of another division. */
+async function crossover(
+  { ctx, ids, world }: Division,
+  away: string,
+  division: string
+): Promise<string> {
+  const id = makeId('game')
+  await rows(
+    ctx,
+    `insert into games (id, home_team_id, away_team_id, division_id,
+                        cross_division_id, counts_in_both, start_at, venue,
+                        status, timezone)
+     values ($1, $2, $3, $4, $5, true, $6, 'Demo Field', 'scheduled', 'UTC')`,
+    [
+      id,
+      ids.Hawks,
+      away,
+      ids.division,
+      division,
+      dateOf(world, '2026-10-21T18:00:00Z').toISOString()
+    ]
+  )
+  return id
+}
+
+/** Has a team play in `division`, and no longer in Demo Regular. */
+async function playsIn(
+  { ctx, ids }: Division,
+  team: string,
+  division: string
+): Promise<void> {
+  await rows(
+    ctx,
+    `update division_teams set active = false
+      where division_id = $1 and team_id = $2`,
+    [ids.division, team]
+  )
+  await rows(
+    ctx,
+    `insert into division_teams (division_id, team_id, active)
+     values ($1, $2, true)`,
+    [division, team]
+  )
+}
+
+/** Sends the admin's cancelling of a game, which the form has no button for. */
+async function cancel(
+  { ctx, ids, world }: Division,
+  gameId: string
+): Promise<{ id: string; status: string }> {
+  const { body } = await apiAs(
+    ctx,
+    world,
+    'admin',
+    'GET',
+    `/games/${gameId}/scheduling`
+  )
+  const sent = await apiAs(ctx, world, 'admin', 'POST', '/game-requests', {
+    sender: { kind: 'team', id: ids.Hawks },
+    initiatingTeamId: ids.Hawks,
+    gameId,
+    expected: body.version,
+    game: { ...body.game, status: 'cancelled' },
+    idempotencyKey: `cancel-${gameId}`
+  })
+  expect(sent.status, 'the cancelling is sent').equals(201)
+  return sent.body
+}
+
+async function crossoverSettings(ctx: HarnessContext): Promise<void> {
+  const s = await divisionOf(ctx)
+  const { ids, names, world } = s
+  await playsIn(s, ids.Eagles, ids.divisionB)
+  await playsIn(s, ids.Visitors, ids.playoffs)
+  const web = await signedIn(ctx, 'admin', SIZE)
+  const open = async (gameId: string, other: string): Promise<void> => {
+    await visit(ctx, web, `/games/${gameId}/settings`)
+    await contains(web, 'Swap home and away')
+    // Each division under Counts in: whether chosen, and whether it takes a tap.
+    const counts = await web.page.evaluate(() =>
+      Array.from(document.querySelectorAll('[role="radio"]'))
+        .map(node => [
+          String(node.getAttribute('aria-label')),
+          node.getAttribute('aria-checked') === 'true',
+          node.getAttribute('aria-disabled') !== 'true'
+        ])
+        .filter(([label]) => String(label).startsWith('Counts in '))
+    )
+    expect(counts).deep.equals([
+      [`Counts in ${names.regular}`, true, false],
+      [`Counts in ${other} ${world.nonce}`, false, false]
+    ])
+  }
+  const mustApprove = (team: string): string =>
+    `An administrator, coach or assistant of ${team} must approve changes.`
+  const status = async (gameId: string): Promise<unknown> =>
+    (await gameRow(ctx, gameId)).status
+
+  // League B's administrator approves what the admin asks.
+  const asked = await crossover(s, ids.Eagles, ids.divisionB)
+  await open(asked, 'Demo Tournament')
+  await ctx.checkpoint('one-side-asks', {
+    expect: [
+      { text: holding(mustApprove(names.Eagles)) },
+      { text: `Withdraw ${names.Hawks}` },
+      { text: `Withdraw ${names.Eagles}`, absent: true }
+    ],
+    readBack: async () => {
+      const moved = await apiAs(
+        ctx,
+        world,
+        'admin',
+        'PUT',
+        `/games/${asked}/division`,
+        { divisionId: ids.divisionB }
+      )
+      expect(moved.status, 'a move of where it counts').equals(409)
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('crossover-settings.png'))
+  const request = await cancel(s, asked)
+  expect(request.status).equals('pending')
+  expect(await status(asked)).equals('scheduled')
+  const opponent = await signedIn(ctx, 'opponent', SIZE)
+  await visit(ctx, opponent, `/notifications/${request.id}`)
+  await tap(opponent, 'Accept invitation')
+  await ctx.checkpoint(
+    'other-side-cancels',
+    {
+      expect: [{ text: 'Accepted' }],
+      readBack: async () => {
+        expect(await status(asked)).equals('cancelled')
+      }
+    },
+    opponent.m
+  )
+
+  // Demo Hawks withdraw with nobody asked.
+  const left = await crossover(s, ids.Eagles, ids.divisionB)
+  await open(left, 'Demo Tournament')
+  await tap(web, `Withdraw ${names.Hawks}`)
+  await tap(web, 'Confirm withdrawal')
+  await ctx.checkpoint('withdrawn', {
+    expect: [{ text: holding('Game changes saved') }],
+    readBack: async () => {
+      expect(await gameRow(ctx, left)).includes({
+        status: 'cancelled',
+        cancellation_reason: 'withdrawal',
+        withdrawn_by_team_id: ids.Hawks
+      })
+      expect(
+        await rows(ctx, 'select id from group_requests where game_id = $1', [
+          left
+        ])
+      ).deep.equals([])
+    }
+  })
+
+  // The admin runs both divisions of this one, and changes it at once.
+  const own = await crossover(s, ids.Visitors, ids.playoffs)
+  await open(own, 'Demo Playoffs')
+  await absent(web, mustApprove(names.Visitors))
+  await fill(web, 'Venue name (optional)', 'Demo Crossover Field')
+  await tap(web, 'Save')
+  await ctx.checkpoint('both-sides-save', {
+    expect: [{ text: holding('Game changes saved') }],
+    readBack: async () => {
+      expect(await gameRow(ctx, own)).includes({
+        status: 'scheduled',
+        venue: 'Demo Crossover Field',
+        division_id: ids.division,
+        cross_division_id: ids.playoffs,
+        counts_in_both: true
+      })
+    }
+  })
+  expect((await cancel(s, own)).status).equals('accepted')
+  expect(await status(own)).equals('cancelled')
+}
+
 export default defineHarness({
   id: 'schedule/divisions/cross-division',
   title:
     "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
   kind: 'e2e',
   covers: [
+    'src/app/screens/GameFormScreen.tsx',
+    'src/server/schedule/divisionGameConsent.ts',
     'src/server/seasons/crossDivision.ts',
     'src/server/stats/rows.ts',
     'src/server/routes/stats.ts',
@@ -368,6 +561,7 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'listed-both-sides': listedBothSides,
-    'box-score-player-agree': boxScorePlayerAgree
+    'box-score-player-agree': boxScorePlayerAgree,
+    'crossover-settings': crossoverSettings
   }
 })

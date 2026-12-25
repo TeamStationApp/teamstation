@@ -27,7 +27,7 @@ import { postGamePlays, readPlays } from '../events/postPlays'
 import { lineupsAnswer, storedLineupsDigest } from '../events/teamLineups'
 import { applyParents, previewParents } from '../groups/relationships'
 import { setScopeRoles } from '../invites/people'
-import { withdrawFromGame } from './gameApprovals'
+import { requireImmediateGameConsent, withdrawFromGame } from './gameApprovals'
 
 /** The away leadoff, due up before the first pitch. */
 async function awayLeadoff(
@@ -743,6 +743,65 @@ describe('approved games and shared schedule ownership', function () {
       const outright = await crossover(away)
       expect((await cancel(outright, 101)).status).equals('accepted')
       expect((await stored(outright)).status).equals('cancelled')
+    })
+
+    it('moves and swaps its sides outright for an admin of both divisions alone, and waits for one of a single division', async () => {
+      // The visitors only play in the playoffs, so nobody there runs the team.
+      const away = { divisionId: f.playoffs, teamId: f.standaloneTeam }
+      // Moved too: a swap alone is any scorekeeper's of either team.
+      const swapped = {
+        homeTeamId: f.standaloneTeam,
+        awayTeamId: f.teamA,
+        startAt: '2029-07-08T19:00:00.000Z'
+      }
+      const id = await crossover(away)
+      await grantDivision(106, f.divisionA)
+      const sides = async (): Promise<unknown> =>
+        await f.h.db
+          .selectFrom('games')
+          .select([
+            'home_team_id',
+            'away_team_id',
+            'division_id',
+            'cross_division_id',
+            'start_at'
+          ])
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      const before = await sides()
+      const swap = async (user: number): Promise<{ status: string }> =>
+        await propose(id, user, { kind: 'division', id: f.divisionA }, swapped)
+      const consent = async (user: number): Promise<string> => {
+        try {
+          await requireImmediateGameConsent(f.h.db, actor(user), [
+            {
+              ...game(f.divisionA),
+              ...swapped,
+              crossDivisionId: f.playoffs
+            }
+          ])
+          return 'given'
+        } catch (error) {
+          return (error as Error).message
+        }
+      }
+
+      expect((await swap(106)).status).equals('pending')
+      expect(await consent(106)).equals(
+        'Additional approval is required; use game proposals'
+      )
+      expect(await sides()).deep.equals(before)
+
+      // League A's admin runs both its divisions, and not the visitors.
+      expect(await consent(101)).equals('given')
+      expect((await swap(101)).status).equals('accepted')
+      expect(await sides()).deep.equals({
+        home_team_id: f.standaloneTeam,
+        away_team_id: f.teamA,
+        division_id: f.playoffs,
+        cross_division_id: f.divisionA,
+        start_at: new Date(swapped.startAt)
+      })
     })
 
     it('names its other division in its scheduling state, and an ordinary game names none', async () => {
