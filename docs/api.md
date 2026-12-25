@@ -630,6 +630,15 @@ answered `{ "unchanged": true }` while no draft of the season, none of the
 pool's assessments and not the league's age cutoff has changed; at least once a
 minute the whole board is answered again.
 
+`GET …/assessments/{assessmentId}/results` answers its JSON with a `token` too.
+Sent back as `?since=` with the same `player` and `assessor` filters, it is
+answered `{ "unchanged": true }` while the assessment, its people, readings,
+notes and inclusions stand as they were for the same reader with the same
+rights. A reader who may no longer see the assessment is answered 404, never
+`unchanged`. The token does not cover a changed name (a person's or the
+season's) or a closed account: those arrive with the whole answer, sent again
+at least once a minute. A CSV format with `since` is answered 400.
+
 ### Assessment rating definitions
 
 An assessment is in `setup`, `open` or `closed`. Its ratings are saved with

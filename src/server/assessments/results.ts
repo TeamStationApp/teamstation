@@ -1,11 +1,13 @@
-import type { Kysely, Selectable, Transaction } from 'kysely'
+import { createHash } from 'node:crypto'
+
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import {
   makePlayerRater,
   numericRating,
   type RatingDefinition
 } from '../../common/assessmentRubric'
-import { notFound } from '../../common/errors'
+import { badRequest, notFound } from '../../common/errors'
 import type {
   AssessmentDetail,
   AssessmentList,
@@ -21,6 +23,7 @@ import { shortParts } from '../../common/names'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { sentToken, stands } from '../drafts/boardToken'
 import { adminReadsInFull } from '../seasons/players'
 import { leagueSeason } from '../seasons/seasons'
 import { shortNamesOf } from '../users/nameBook'
@@ -445,13 +448,115 @@ export async function readAssessmentResults(
   })
 }
 
+/**
+ * What a write to the assessment moves: its own version, which its setup, its
+ * people and their numbers, a removal and a merge of accounts raise, and those
+ * of its readings and inclusions, which only go up.
+ */
+async function resultVersions(
+  db: Kysely<Database>,
+  id: string
+): Promise<string | undefined> {
+  const { rows } = await sql<{ held: string }>`
+    select concat_ws('.', a.version,
+      (select coalesce(sum(e.version), 0) from assessment_entries e
+        where e.assessment_id = a.id),
+      (select coalesce(sum(i.version), 0) from assessment_inclusions i
+        where i.assessment_id = a.id)
+    ) as held
+    from league_assessments a
+    where a.id = ${id}`.execute(db)
+  return rows[0]?.held
+}
+
+/** Those versions, for this reader, as what they are, and what they asked. */
+function resultsToken(
+  actor: Actor,
+  admin: boolean,
+  id: string,
+  versions: string | undefined,
+  playerIds?: readonly string[],
+  assessorId?: string
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        id,
+        // Who names are written for, which a machine and a model change.
+        actor.userId,
+        readerOf(actor) ?? null,
+        isSpoken(),
+        admin,
+        playerIds == null ? null : [...playerIds].sort(),
+        assessorId ?? null,
+        versions
+      ])
+    )
+    .digest('base64url')
+}
+
+/**
+ * The results with their token, or that nothing changed since the ones their
+ * reader holds, whose token `since` is. Saying so reads no rows and takes no
+ * lock, and only after checking that the reader may still see the assessment.
+ * What the token does not cover (a name, a closed account) reaches an open
+ * page within `WHOLE_AFTER_MS`, as it does an open draft board.
+ */
+export async function pollAssessmentResults(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  since: unknown,
+  playerIds?: readonly string[],
+  assessorId?: string
+): Promise<(AssessmentResults & { token: string }) | { unchanged: true }> {
+  const tokenOf = (admin: boolean, versions: string | undefined): string =>
+    resultsToken(actor, admin, id, versions, playerIds, assessorId)
+  if (since !== undefined) {
+    if (typeof since !== 'string' || since === '')
+      throw badRequest('Send the token of the results you hold')
+    const asked = await db
+      .selectFrom('league_assessments')
+      .select('season_id')
+      .where('id', '=', id)
+      .where('league_id', '=', leagueId)
+      .executeTakeFirst()
+    if (asked == null) throw notFound()
+    const access = await seasonAssessmentAccess(db, actor, {
+      leagueId,
+      seasonId: asked.season_id,
+      assessmentId: id
+    })
+    if (!access.view) throw notFound()
+    if (stands(since, tokenOf(access.admin, await resultVersions(db, id))))
+      return { unchanged: true }
+  }
+  return await atomic(db, async trx => {
+    // Before what they stand for: a change in between is read twice, not missed.
+    const versions = await resultVersions(trx, id)
+    const results = await readAssessmentResults(
+      trx,
+      actor,
+      leagueId,
+      id,
+      playerIds,
+      assessorId
+    )
+    const token = tokenOf(results.assessment.canAdmin, versions)
+    return { ...results, token: sentToken(token) }
+  })
+}
+
 /** Project only players that the caller has authorized through this draft’s saved source links. */
 export async function readDraftSource(
   trx: Transaction<Database>,
   actor: Actor,
   leagueId: string,
   id: string,
-  importedPlayerIds: readonly string[]
+  importedPlayerIds: readonly string[],
+  /** For a league administrator choosing whom to import, by their full names. */
+  admin = false
 ): Promise<AssessmentResults> {
   if (importedPlayerIds.length === 0) throw notFound()
   const a = await lockedAssessment(trx, leagueId, id, false)
@@ -459,7 +564,7 @@ export async function readDraftSource(
     trx,
     actor,
     a,
-    false,
+    admin,
     importedPlayerIds,
     false
   )
