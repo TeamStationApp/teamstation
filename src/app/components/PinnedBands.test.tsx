@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -9,7 +9,9 @@ import {
   Text
 } from 'react-native'
 
+import { mount, preferMotion, unmount } from '../../test/gameFormDom'
 import { transitionOf } from '../../test/handbackTransition'
+import { movedViews, movingEverything } from '../../test/movedViews'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PillBand, PinnedContent } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
@@ -327,5 +329,52 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(pane('team').children.length).equals(2)
     expect(shown(pane('team'))).equals('1')
     expect(panes.at(-1)).equals(pane('team'))
+  })
+})
+
+describe('the band of pills under a card', function () {
+  const part: PinnedHead['pillBand'] = {
+    style: {},
+    glassKey: {},
+    glassRef: () => undefined,
+    floorStyle: {},
+    setTop: () => undefined
+  }
+  afterEach(unmount)
+
+  it('fades to where the card’s new height puts it with Reduce Motion on, only as what is above it changes, and goes along with motion', async function () {
+    for (const reduced of [true, false]) {
+      let change: (above: string) => void = () => undefined
+      function Page(): React.ReactElement {
+        const [above, setAbove] = useState('Every team')
+        const [, draw] = useState(0)
+        change = next => {
+          setAbove(next)
+          draw(count => count + 1)
+        }
+        return (
+          <PillBand part={part} above={above}>
+            <Text>Schedule</Text>
+          </PillBand>
+        )
+      }
+      const undo = preferMotion(reduced)
+      await mount(<Page />)
+      const back = movingEverything()
+      try {
+        await act(async () => {
+          change('Every team')
+        })
+        expect(movedViews()).deep.equals([])
+        await act(async () => {
+          change('Every team · published Feb 1')
+        })
+        expect(movedViews()).deep.equals(reduced ? ['Schedule'] : [])
+      } finally {
+        back()
+        undo()
+        await unmount()
+      }
+    }
   })
 })
