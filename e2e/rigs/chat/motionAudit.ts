@@ -1288,17 +1288,18 @@ export function shiftOf(
 /**
  * The jumps of the rows above the composer, one line for each: a frame in
  * which they went more than 8 points, and more of their whole way than the
- * app's curve does in that time.
+ * app's curve does in that time. A way read `further` than the strip, where a
+ * picture that fades can look like one, only makes the whole way longer.
  */
 export function rowJumps(
-  shifts: Array<number | undefined>,
+  shifts: Array<number | { further: number } | undefined>,
   times: number[],
   point: number
 ): { jumps: string[]; skipped: boolean } {
   const jumps: string[] = []
   let skipped = false
   shifts.forEach((by, at) => {
-    if (by == null || at === 0 || Math.abs(by) <= 8 * point) return
+    if (typeof by !== 'number' || at === 0 || Math.abs(by) <= 8 * point) return
     let whole = Math.abs(by)
     for (const dir of [-1, 1])
       for (
@@ -1308,7 +1309,8 @@ export function rowJumps(
         Math.abs(times[i] - times[at]) <= MOTION_S;
         i += dir
       ) {
-        const near = shifts[i]
+        const read = shifts[i]
+        const near = typeof read === 'object' ? read.further : read
         if (near == null || near === 0) continue
         if (Math.sign(near) !== Math.sign(by)) break
         whole += Math.abs(near)
@@ -1518,23 +1520,32 @@ export function judgeChange(
             if (i === 0 || recording.lifted[first + i]) return undefined
             const top = Math.round(strip.top * recording.lines)
             const over = Math.min(top, Math.round(HEADER * recording.lines))
-            const cut = (from: Profile): Profile =>
-              from.subarray(
-                over * COLUMNS,
-                Math.round(strip.bottom * recording.lines) * COLUMNS
-              )
-            const by = shiftOf(cut(all[i - 1]), cut(profile), top - over)
-            return by == null ? undefined : by * PER_LINE
+            const shift = (above: number): number | undefined => {
+              const cut = (from: Profile): Profile =>
+                from.subarray(
+                  (top - above) * COLUMNS,
+                  Math.round(strip.bottom * recording.lines) * COLUMNS
+                )
+              return shiftOf(cut(all[i - 1]), cut(profile), above)
+            }
+            const by = shift(0)
+            if (by != null) return by * PER_LINE
+            // Further than the strip tells: as a part of a longer move alone.
+            const further = shift(top - over)
+            return further == null ? undefined : { further: further * PER_LINE }
           }),
           at,
           // A phone is about 850 points tall.
           recording.height / 850
         )
-  const seen = [whole, place].filter(one => one.verdict !== 'unseen')
+  // Something small is hardly there in the whole: its own place tells.
+  const judged =
+    means[most] < SMALL && place.verdict !== 'unseen' ? [place] : [whole, place]
+  const seen = judged.filter(one => one.verdict !== 'unseen')
   const snaps =
     rows.jumps.length > 0 || seen.some(one => one.verdict === 'snaps')
   const skipped =
-    rows.skipped || [whole, place].some(one => one.detail.includes('skipped'))
+    rows.skipped || judged.some(one => one.detail.includes('skipped'))
   return {
     verdict: snaps
       ? 'snaps'

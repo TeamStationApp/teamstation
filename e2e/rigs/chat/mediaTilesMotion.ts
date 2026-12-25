@@ -461,13 +461,19 @@ async function motionSteps(
     await chat.tap('Report')
     await chat.shown({ id: 'chat-safety-confirm' })
     await delay(500)
-    await audit.change('reported-line-comes', 1, async () => {
-      await chat.tapId('chat-safety-confirm')
-      await chat.shown(
-        { text: '.*administrators can now read that message.*' },
-        20000
-      )
-    })
+    await audit.change(
+      'reported-line-comes',
+      1,
+      async () => {
+        await chat.tapId('chat-safety-confirm')
+        await chat.shown(
+          { text: '.*administrators can now read that message.*' },
+          20000
+        )
+      },
+      // The question's sheet goes down over the rows as the line comes.
+      { covers: true }
+    )
     await chat.toEnd()
     await chat.menu(reported)
     await audit.change(

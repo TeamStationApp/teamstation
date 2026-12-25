@@ -634,6 +634,17 @@ describe('the motion audit of a phone’s recording', () => {
     )
     expect(ways(way)).to.deep.equal([])
     expect(ways([6])).to.deep.equal([])
+    // A long message's first step is further than the strip tells; a picture
+    // that fades can look like one, and is no jump by itself.
+    const far = (...shifts: Parameters<typeof rowJumps>[0]): string[] =>
+      rowJumps(
+        [...between([]), ...shifts, ...between([])],
+        dense(80 + shifts.length),
+        1
+      ).jumps
+    expect(far({ further: -160 }, -42, -25, -3)).to.deep.equal([])
+    expect(far(undefined, -60, -10, -3)).to.have.length(1)
+    expect(far({ further: 234 }, 0, { further: -226 })).to.deep.equal([])
   })
 
   const recording = (over: Partial<Recording>): Recording => {
