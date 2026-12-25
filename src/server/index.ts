@@ -188,6 +188,7 @@ import { rosterCacheOn, startRosterBumpPrune } from './teams/rosterCore'
 import { startTessClearing } from './tess/changes'
 import { loopbackOrigin } from './tess/loopback'
 import { startUmpireDigests } from './umpires/notices'
+import { nameCursors } from './users/namePages'
 import { sharedBudgets } from './valkey/apiBudgets'
 
 /**
@@ -945,7 +946,13 @@ function runWorker(): void {
   app.use('/api/v1', guardianRoutes(db, { sendInvite, publicUrl }))
   app.use('/api/v1', followRoutes(db, mediaContext))
   app.use('/api/v1', divisionRoutes(db, mediaContext))
-  app.use('/api/v1', seasonRoutes(db, mediaContext))
+  // The lists of people a season's administrator pages through.
+  // Every worker opens a cursor another sealed: with no `sessionSecret`, by
+  // the media key, which the primary makes for them all.
+  const cursors = nameCursors(
+    serverConfig.sessionSecret === '' ? mediaSecret : serverConfig.sessionSecret
+  )
+  app.use('/api/v1', seasonRoutes(db, mediaContext, { cursors }))
   app.use(
     '/api/v1',
     eventListRoutes(db, mediaContext, { store: scoreboard.store })
@@ -1033,7 +1040,7 @@ function runWorker(): void {
   app.use('/api/v1', statsRoutes(db, mediaContext))
   app.use('/api/v1', playerRoutes(db, mediaContext, rosterCache))
   app.use('/api/v1', walkUpSongRoutes(db))
-  app.use('/api/v1', userRoutes(db, mediaContext.space))
+  app.use('/api/v1', userRoutes(db, mediaContext.space, cursors))
   app.use('/api/v1', meRoutes(db, serverConfig.buildsUrl, mediaContext))
   // Tess's tools call this same server back, as the person they act for.
   app.use(
