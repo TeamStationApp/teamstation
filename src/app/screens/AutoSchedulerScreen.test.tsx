@@ -1593,6 +1593,106 @@ describe('the Auto-Scheduler setup', () => {
       expect(disabled(buildButton())).equals(false)
     })
 
+    describe('and one of them still to be read', () => {
+      const card = (testID: string): string | undefined =>
+        document.querySelector(`[data-testid="${testID}"]`)?.textContent ??
+        undefined
+      const teams = (league: string, count: number): SetupDivision['teams'] =>
+        Array.from({ length: count }, (_, n) => ({
+          id: `tem_${league}_${n + 1}`,
+          name: `${league} ${n + 1}`
+        }))
+      /** A run whose Majors have 7 teams here and `east` in Eastside. */
+      function grouped(
+        east: number,
+        own: Partial<ScheduleSetup> = {}
+      ): ReturnType<typeof run> & { land: () => Promise<void> } {
+        const made = run(undefined, [majors()])
+        made.control.setup = {
+          divisions: [
+            division({
+              id: 'sea_e',
+              name: 'East Regular',
+              participants: east,
+              teams: teams('east', east)
+            })
+          ]
+        }
+        const { client } = made.fake
+        const read = client.scheduleSetup.bind(client)
+        let go: () => void = () => undefined
+        const landing = new Promise<void>(resolve => {
+          go = resolve
+        })
+        client.scheduleSetup = async (...args) => {
+          if (args[0] === EAST) {
+            await landing
+            return await read(...args)
+          }
+          return {
+            ...(await read(...args)),
+            divisions: [division({ teams: teams('west', 7) })],
+            ...own
+          }
+        }
+        return {
+          ...made,
+          land: async () => {
+            await act(async () => {
+              go()
+              await settle(400)
+            })
+          }
+        }
+      }
+
+      it('says nothing of a group that can pair up, then or once it is read', async () => {
+        const { fake, land } = grouped(7)
+        await open(fake.client, 'szn_now')
+        expect(text()).includes('Majors')
+        expect(card('group-warnings')).equals(undefined)
+        await land()
+        expect(row('run-fields', EAST).textContent).includes('1 field')
+        expect(card('group-warnings')).equals(undefined)
+      })
+
+      it('says why a group cannot pair up once it is read, with every team counted', async () => {
+        const { fake, land } = grouped(6)
+        await open(fake.client, 'szn_now')
+        expect(card('group-warnings')).equals(undefined)
+        await land()
+        expect(card('group-warnings')).equals(
+          'Majors can’t pair up: Demo Regular · Demo League A needs 7 interleague games, and the other divisions can play 6.'
+        )
+      })
+
+      it('says nothing of pairing for a league that could not be read, only its own error, until Retry reads it', async () => {
+        const { fake, control, land } = grouped(6)
+        control.fail = true
+        await open(fake.client, 'szn_now')
+        await land()
+        expect(row('run-season', EAST).textContent).includes('could not load')
+        expect(card('group-warnings')).equals(undefined)
+        control.fail = false
+        await press('Retry')
+        await settle(400)
+        expect(card('group-warnings')).includes('can play 6')
+      })
+
+      it('misses no division or field that it may bring', async () => {
+        const { fake, control, land } = grouped(7, {
+          fields: [],
+          fieldIds: []
+        })
+        control.fields = []
+        await open(fake.client, 'szn_now')
+        const missed = 'has no chosen field'
+        expect(text()).not.includes(missed)
+        await land()
+        expect(card('early-warnings')).includes(missed)
+      })
+    })
+
     it('says that an added league’s season has no divisions', async () => {
       const { fake, control } = run()
       control.setup = { divisions: [], divisionIds: [] }

@@ -47,13 +47,17 @@ const scheduled = (group: CrossGroup): ScheduledGroup => ({
 
 let saved: unknown[][] = []
 let show: (groups: ScheduledGroup[]) => void = () => undefined
+/** Has every league of the run read, or one still to be. */
+let read: (every: boolean) => void = () => undefined
 const handle = createRef<SpreadsheetHandle>()
 /** Changes what stands above the table on its page. */
 let above: (words: string) => void = () => undefined
 function Page({ first }: { first: ScheduledGroup[] }): React.ReactElement {
   const [groups, setGroups] = useState(first)
   const [words, setWords] = useState('')
+  const [every, setEvery] = useState(true)
   show = setGroups
+  read = setEvery
   above = setWords
   return (
     <MoveScope
@@ -62,7 +66,7 @@ function Page({ first }: { first: ScheduledGroup[] }): React.ReactElement {
       <GroupScheduleTable
         handle={handle}
         groups={groups}
-        members={MEMBERS}
+        members={every ? MEMBERS : undefined}
         emptyNote="Group divisions in step 4."
         gap={16}
         onChooseSize={(...args) => {
@@ -183,6 +187,39 @@ describe('the division groups’ table', () => {
     })
     await settle(300)
     expect(warnings()).equals(undefined)
+  })
+
+  it('says nothing of pairing, nor what a group plays at, until that is read', async () => {
+    await mount(<Page first={[]} />)
+    await act(async () => {
+      read(false)
+      show([{ group: { ...majors, interleagueGames: 1 } }])
+    })
+    await settle(300)
+    const cell = (column: string): HTMLElement =>
+      document.querySelector(`[data-testid="group-cell-grp_majors-${column}"]`)!
+    const unread = ['fieldSize', 'gameMinutes', 'bufferMinutes']
+    for (const column of unread) {
+      expect(cell(column).textContent).equals('')
+      expect(cell(column).getAttribute('aria-disabled')).equals('true')
+    }
+    // The group's own number is the run's, and can be typed over.
+    expect(cell('interleagueGames').textContent).equals('1')
+    expect(cell('interleagueGames').getAttribute('aria-disabled')).equals(null)
+    expect(warnings()).equals(undefined)
+    await act(async () => {
+      read(true)
+      show([scheduled({ ...majors, interleagueGames: 1 })])
+    })
+    const card = document.querySelector('[data-testid="group-warnings"]')!
+    expect(propsAbove<RevealProps>(card, Reveal)[0].shown).equals(true)
+    await settle(300)
+    expect(unread.map(column => cell(column).textContent)).deep.equals([
+      '46/60',
+      '120',
+      '15'
+    ])
+    expect(warnings()).includes('Majors can’t pair up: 7 teams')
   })
 
   it('names a division that needs more than the others can play, and nothing of one unread', () => {

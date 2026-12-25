@@ -74,7 +74,6 @@ import {
   changeRunSetup,
   clearRunLeft,
   type GroupSettings,
-  NEW_GROUP_SETTINGS,
   readRunLeagues,
   readSchedulerRun,
   removeRunLeague,
@@ -940,6 +939,9 @@ export function AutoSchedulerScreen({
     divisions: row.setup == null ? [] : scheduledDivisions(row.setup, groups)
   }))
   const divisions = scheduled[0].divisions
+  /** A league of the run still to be read, without which nothing is built. */
+  const partial = rows.some(row => row.setup == null)
+  // Such a league may bring the division or the field that is missed.
   const checks = schedulingChecks(
     scheduled.flatMap(league =>
       league.divisions.map(division => ({
@@ -949,24 +951,26 @@ export function AutoSchedulerScreen({
       }))
     ),
     runFields(scheduled)
+  ).filter(
+    ({ kind }) => !partial || (kind !== 'noDivisions' && kind !== 'noField')
   )
-  /** A league of the run still to be read, without which nothing is built. */
-  const partial = rows.some(row => row.setup == null)
   const editedDivision =
     editing == null
       ? undefined
       : inRunDivisions.get(editing.divisionId)?.division
-  const members = new Map<string, GroupMember>(
-    [...inRunDivisions].map(([id, { name, division }]) => [
-      id,
-      { id, name, teams: division.teams }
-    ])
-  )
+  const members = partial
+    ? undefined
+    : new Map<string, GroupMember>(
+        [...inRunDivisions].map(([id, { name, division }]) => [
+          id,
+          { id, name, teams: division.teams }
+        ])
+      )
   const scheduledGroups = groups.map((group): ScheduledGroup => {
     const settings = group.divisionIds
       .map(id => inRunDivisions.get(id)?.division.settings)
       .find(found => found != null)
-    return { group, settings: settings ?? NO_SETTINGS }
+    return { group, settings }
   })
   const sizedGroup = groups.find(group => group.id === sizing)
   /** Writes what a group plays at into each of its divisions' settings. */
@@ -1767,9 +1771,6 @@ function LeagueGrids({
 }
 
 const rowId = ({ id }: RunRow): string => id
-
-/** What a group plays at until its divisions are read. */
-const NO_SETTINGS: GroupSettings = NEW_GROUP_SETTINGS
 
 /**
  * Why a run can't be built with these groups: a division that plays fewer

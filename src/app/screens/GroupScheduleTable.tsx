@@ -28,7 +28,8 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 /** A division group as the table lists it. */
 export interface ScheduledGroup {
   group: CrossGroup
-  settings: GroupSettings
+  /** What its divisions play at; undefined until one of them is read. */
+  settings?: GroupSettings
 }
 
 /** A number of the table: the group's own, or its divisions' settings'. */
@@ -63,11 +64,15 @@ export interface GroupMember {
 const games = (count: number): string =>
   `${count} interleague game${count === 1 ? '' : 's'}`
 
-/** Why a group's teams can't all pair up, a line for each reason. */
+/**
+ * Why a group's teams can't all pair up, a line for each reason: none until
+ * the run's divisions are read.
+ */
 export function balanceLines(
   group: CrossGroup,
-  members: ReadonlyMap<string, GroupMember>
+  members: ReadonlyMap<string, GroupMember> | undefined
 ): string[] {
+  if (members == null) return []
   const teams = Object.fromEntries(
     group.divisionIds.map(id => [
       id,
@@ -112,8 +117,8 @@ export function GroupScheduleTable({
   handle
 }: {
   groups: readonly ScheduledGroup[]
-  /** The run's divisions, by id. */
-  members: ReadonlyMap<string, GroupMember>
+  /** The run's divisions, by id; undefined until every league is read. */
+  members: ReadonlyMap<string, GroupMember> | undefined
   /** What stands in the table's place without a group. */
   emptyNote: string
   /** The gap the page leaves before each part. */
@@ -181,7 +186,10 @@ export function GroupScheduleTable({
                 <SpreadsheetCell
                   testID={`group-cell-${group.id}-${id}`}
                   label={`${group.name} ${column.title}`}
-                  text={fieldSizeLabel(settings.fieldSize)}
+                  text={
+                    settings == null ? '' : fieldSizeLabel(settings.fieldSize)
+                  }
+                  disabled={settings == null}
                   open={false}
                   width={width}
                   onOpen={() => {
@@ -193,12 +201,15 @@ export function GroupScheduleTable({
               )
             const { min, max, step } = NUMBERS[id]
             const value =
-              id === 'interleagueGames' ? group.interleagueGames : settings[id]
+              id === 'interleagueGames'
+                ? group.interleagueGames
+                : settings?.[id]
             return (
               <SpreadsheetCell
                 testID={`group-cell-${group.id}-${id}`}
                 label={`${group.name} ${column.title}`}
-                text={String(value)}
+                text={String(value ?? '')}
+                disabled={value == null}
                 open={cursor.isOpen(row.id, id)}
                 width={width}
                 keyboardType="number-pad"

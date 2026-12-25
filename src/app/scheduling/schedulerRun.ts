@@ -620,7 +620,7 @@ export async function runSeasonOf(
 }
 
 /** What a new group's divisions play at. */
-export const NEW_GROUP_SETTINGS = {
+const NEW_GROUP_SETTINGS = {
   fieldSize: '46/60',
   gameMinutes: 120,
   bufferMinutes: 15
