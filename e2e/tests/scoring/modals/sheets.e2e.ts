@@ -110,11 +110,11 @@ export async function behavior(run: Sheets): Promise<void> {
   }
   await s.tap('Reset shown count')
   await s.shown('Switch-hitter help shown 0 of 3 times')
-  await s.reach('Done', { foot: 100 })
+  await s.reach('Done')
   await s.tap('Done')
   await s.menu('Settings')
   await s.shown('Switch-hitter help shown 0 of 3 times')
-  await s.reach('Done', { foot: 100 })
+  await s.reach('Done')
   await s.tap('Done')
   await s.tap('Ball')
   await s.shown('Undo Ball')
@@ -504,7 +504,7 @@ async function shells(run: Sheets, section: string): Promise<void> {
     await s.menu('Settings')
     await s.shown('^Scoring sound$')
     await capture(run, 'settings')
-    await s.reach('Done', { foot: 100 })
+    await s.reach('Done')
     await s.tap('Done')
   }
   await s.menu('Set Team Rosters')
@@ -712,7 +712,7 @@ function section(name: string): HarnessScenario {
         await run.s.menu('Settings')
         await run.s.shown('Scoring sound')
         await capture(run, 'settings')
-        await run.s.reach('Done', { foot: 100 })
+        await run.s.reach('Done')
         await run.s.tap('Done')
         return
       case 'defensive':
