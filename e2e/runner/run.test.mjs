@@ -2052,6 +2052,22 @@ describe('the runner', () => {
     )
     assert.equal(needsSeen[2].build, GOLDEN_CHROMIUM_BUILD)
     assert.ok(!said.some(line => line.includes('has no -mesh pin')))
+    // A Mac pin whose object was never imported: a mesh row fetches only its own class's pins, so it blocks nothing.
+    const unimported = `${needs.id}#one/second/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mac`
+    const unimportedFile = pinFile(checkout, SUITE, unimported)
+    mkdirSync(dirname(unimportedFile), { recursive: true })
+    writeFileSync(
+      unimportedFile,
+      `${sha256Of(Buffer.from('PNG never imported'))}\n`
+    )
+    // A -mesh-gpu pin never imported: a generic row never leases a GPU browser, so it neither fetches nor blocks on that class.
+    const unimportedGpu = `${needs.id}#one/second/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mesh-gpu`
+    const unimportedGpuFile = pinFile(checkout, SUITE, unimportedGpu)
+    mkdirSync(dirname(unimportedGpuFile), { recursive: true })
+    writeFileSync(
+      unimportedGpuFile,
+      `${sha256Of(Buffer.from('PNG gpu never imported'))}\n`
+    )
     // A mesh pin under the scenario: a golden row, on the pinned build only.
     pinned(
       `${needs.id}#one/first/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mesh`,
@@ -2068,6 +2084,25 @@ describe('the runner', () => {
       'browser-generic-2@node-m'
     )
     assert.equal(needsSeen[3].build, GOLDEN_CHROMIUM_BUILD)
+    const fetchedIn = join(dir, 'run2', 'goldens-in')
+    assert.ok(
+      existsSync(
+        join(
+          fetchedIn,
+          `${needs.id}#one/first/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mesh.png`
+        )
+      )
+    )
+    assert.ok(!existsSync(join(fetchedIn, `${unimported}.png`)))
+    assert.ok(!existsSync(join(fetchedIn, `${unimportedGpu}.missing`)))
+    assert.ok(
+      !existsSync(
+        join(
+          fetchedIn,
+          `${needs.id}#one/first/web-chromium@chromium-1280x800-153-mac.png`
+        )
+      )
+    )
     // Only the other build in the mesh: Blocked before any stack or lease, never leased on it.
     runs = []
     const only = fakeMaestro({
@@ -2085,6 +2120,78 @@ describe('the runner', () => {
       `runner:needs-mason-browser:generic@chromium-${GOLDEN_CHROMIUM_BUILD}: no free Mason browser carries generic on Chromium ${GOLDEN_CHROMIUM_BUILD} (a golden row runs only on GOLDEN_CHROMIUM_BUILD) (the mesh lists browser-generic-1@node-m chromium-${OTHER})`
     )
     assert.ok(!only.calls.some(call => call[0] === 'lease'))
+    assert.equal(runs.length, 0)
+    // A -mesh pin of the row's own class never imported: Blocked with the marker's reason before any stack or lease.
+    const unimportedMesh = `${needs.id}#one/second/web-chromium@chromium-1280x900-${GOLDEN_CHROMIUM_BUILD}-mesh`
+    const unimportedMeshSha = sha256Of(Buffer.from('PNG mesh never imported'))
+    const unimportedMeshFile = pinFile(checkout, SUITE, unimportedMesh)
+    mkdirSync(dirname(unimportedMeshFile), { recursive: true })
+    writeFileSync(unimportedMeshFile, `${unimportedMeshSha}\n`)
+    runs = []
+    const free = fakeMaestro({ devices: devices() })
+    const missingMesh = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run4') }),
+      depsOf({ needs, maestro: free })
+    )
+    assert.equal(missingMesh.code, 2, said.join('\n'))
+    assert.equal(missingMesh.result.status, 'blocked')
+    assert.equal(
+      missingMesh.result.reason,
+      `setup-gap:goldens-imported: golden ${unimportedMesh} is pinned at ${unimportedMeshSha}, which no stage of paul_newFeature > develop > master holds; import the pinned goldens into the testing Space`
+    )
+    assert.ok(
+      missingMesh.result.runner.shortfalls.some(
+        row =>
+          row.capability === 'setup-gap:goldens-imported' &&
+          row.step === 'goldens'
+      ),
+      JSON.stringify(missingMesh.result.runner.shortfalls)
+    )
+    assert.ok(!free.calls.some(call => call[0] === 'lease'))
+    assert.equal(runs.length, 0)
+    // A row with features takes a GPU browser: the missing plain -mesh pin is not its class, so it leases and runs.
+    const gpuNeeds = needsOf({
+      apps: [],
+      surfaces: {
+        'web-chromium': {
+          devices: [],
+          browser: { role: 'browser', needs: ['gpu'], placement: 'mesh' }
+        }
+      },
+      scenarios: ['one']
+    })
+    const gpuDevices = () => [
+      meshBrowser('browser-gpu-1', { features: ['gpu'], model: PINNED_MODEL })
+    ]
+    pinned(unimportedGpu, 'PNG gpu golden row')
+    runs = []
+    const gpuRow = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run5') }),
+      depsOf({
+        needs: gpuNeeds,
+        maestro: fakeMaestro({ devices: gpuDevices() })
+      })
+    )
+    assert.equal(gpuRow.code, 0, said.join('\n'))
+    assert.equal(gpuRow.result.runner.browser.device, 'browser-gpu-1@node-m')
+    const gpuIn = join(dir, 'run5', 'goldens-in')
+    assert.ok(existsSync(join(gpuIn, `${unimportedGpu}.png`)))
+    assert.ok(!existsSync(join(gpuIn, `${unimportedMesh}.missing`)))
+    // Its own class's pin never imported: Blocked before any stack or lease.
+    const gpuSha = sha256Of(Buffer.from('PNG gpu never imported again'))
+    writeFileSync(unimportedGpuFile, `${gpuSha}\n`)
+    runs = []
+    const gpuFree = fakeMaestro({ devices: gpuDevices() })
+    const missingGpu = await runOne(
+      options({ apps: {}, runDir: join(dir, 'run6') }),
+      depsOf({ needs: gpuNeeds, maestro: gpuFree })
+    )
+    assert.equal(missingGpu.code, 2, said.join('\n'))
+    assert.equal(
+      missingGpu.result.reason,
+      `setup-gap:goldens-imported: golden ${unimportedGpu} is pinned at ${gpuSha}, which no stage of paul_newFeature > develop > master holds; import the pinned goldens into the testing Space`
+    )
+    assert.ok(!gpuFree.calls.some(call => call[0] === 'lease'))
     assert.equal(runs.length, 0)
   })
 
@@ -2299,7 +2406,7 @@ describe('the runner', () => {
 
   it('accepts no goldens, writes no ledger row and ends a harness-error when it settles after the sweep abandoned it', async () => {
     const held = new HeldReleases()
-    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-phone@x'
+    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-app@x'
     const row = {
       scenario: 'a#b',
       fault: 'api-hang',
@@ -3638,20 +3745,53 @@ describe('the runner', () => {
     assert.ok(said.includes(`result: ${join(runDir, 'result.json')} (exit 3)`))
   })
 
-  it('blocks, exit 2, a scenario whose pinned golden no stage holds, naming it, with a setup-gap shortfall row, before anything is leased', async () => {
-    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-phone@x'
+  it('marks a pinned golden no stage holds, and the row is Blocked, exit 2, with a setup-gap shortfall row only when its compare reads that key', async () => {
+    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-app@x'
     const file = pinFile(checkout, SUITE, goldenKey)
     mkdirSync(dirname(file), { recursive: true })
     const sha = sha256Of(Buffer.from('PNG never imported'))
     writeFileSync(file, `${sha}\n`)
-    const deps = depsOf()
-    const { code, result } = await runOne(options(), deps)
+    const reason = `setup-gap:goldens-imported: golden ${goldenKey} is pinned at ${sha}, which no stage of paul_newFeature > develop > master holds; import the pinned goldens into the testing Space`
+    // A row that never compares that key (the pin is of a class its device is not) is not stopped by it.
+    const unused = await runOne(options(), depsOf())
+    assert.equal(unused.code, 0, said.join('\n'))
+    const marker = join(dir, 'run', 'goldens-in', `${goldenKey}.missing`)
+    assert.equal(readFileSync(marker, 'utf8'), `${reason}\n`)
+    assert.ok(
+      said.includes(
+        `goldens: ${goldenKey} has no stored object in any stage; a compare against it is Blocked setup-gap:goldens-imported`
+      ),
+      said.join('\n')
+    )
+    // A row whose compare reads it ends as core/visual.ts compareGoldenInDir ends it: Blocked with the marker's reason.
+    const comparing = {
+      ...harnessOf(),
+      runScenario: async (spec, scenario, handoff) => {
+        runs.push({ spec, scenario, handoff })
+        const result = {
+          scenario: `${spec.id}#${scenario}`,
+          surface: handoff.surface,
+          status: 'blocked',
+          reason: readFileSync(
+            join(handoff.goldensDir, `${goldenKey}.missing`),
+            'utf8'
+          ).trim(),
+          checkpoints: []
+        }
+        writeFileSync(
+          join(handoff.runDir, 'result.json'),
+          JSON.stringify(result)
+        )
+        return result
+      }
+    }
+    const { code, result } = await runOne(
+      options({ runDir: join(dir, 'run-compare') }),
+      depsOf({ harness: comparing })
+    )
     assert.equal(code, 2)
     assert.equal(result.status, 'blocked')
-    assert.equal(
-      result.reason,
-      `setup-gap:goldens-imported: golden ${goldenKey} is pinned at ${sha}, which no stage of paul_newFeature > develop > master holds; import the pinned goldens into the testing Space`
-    )
+    assert.equal(result.reason, reason)
     assert.ok(
       result.runner.shortfalls.some(
         row =>
@@ -3660,12 +3800,10 @@ describe('the runner', () => {
       ),
       JSON.stringify(result.runner.shortfalls)
     )
-    assert.ok(!deps.maestro.calls.some(call => call[0] === 'lease'))
-    assert.equal(runs.length, 0)
   })
 
   it("fetches the scenario's pins into goldensDir, lets --stage override the checkout's stage, and refuses --accept-goldens into develop", async () => {
-    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-phone@x'
+    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-app@x'
     const bytes = Buffer.from('PNG golden')
     const file = pinFile(checkout, SUITE, goldenKey)
     mkdirSync(dirname(file), { recursive: true })
@@ -3706,7 +3844,7 @@ describe('the runner', () => {
   })
 
   it("accepts a candidate into the run's stage after an unbaselined run, rewriting the pin", async () => {
-    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-phone@x'
+    const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-app@x'
     const harness = harnessOf({
       status: 'unbaselined',
       goldens: { differs: [], missing: [goldenKey] }
@@ -5376,7 +5514,7 @@ describe('the runner', () => {
     })
 
     it('is blocked naming the lease, not the scenario, when it ended under a scenario that did not pass, accepting no golden and writing no fault row', async () => {
-      const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-phone@x'
+      const goldenKey = 'app-shell/splash/phone-launch#frames/first/ios-app@x'
       for (const status of ['failed', 'quarantined', 'harness-error']) {
         const { maestro, end } = endingMesh()
         const harness = scenarioThat(

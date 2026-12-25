@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { HarnessError } from './result'
+import { BlockedError, HarnessError } from './result'
 
 /** The default share of pixels allowed to differ, and the most any checkpoint may. */
 export const DEFAULT_MAX_DIFFERING_PERCENT = 0.1
@@ -84,6 +84,14 @@ export interface DirCompareInputs {
   drawn?: (css: string) => Promise<number[]>
 }
 
+/**
+ * The marker the runner writes beside the goldens it fetched, in place of a
+ * pinned golden no stage of the testing Space holds:
+ * `<goldensDir>/<goldenKey>.missing`, holding the `setup-gap:goldens-imported`
+ * reason (runner/goldens.mjs MISSING_SUFFIX).
+ */
+export const MISSING_GOLDEN = '.missing'
+
 /** Where a screen that differs from its golden, or has none, is written for the caller. */
 export function goldensOutPath(runDir: string, key: string): string {
   return join(runDir, 'goldens-out', `${key}.png`)
@@ -95,12 +103,18 @@ export function goldensOutPath(runDir: string, key: string): string {
  * differs, or has no golden, is written to
  * `<runDir>/goldens-out/<goldenKey>.png` for the caller to look at and
  * accept; one with no golden in the directory is unbaselined whatever the
- * device answers.
+ * device answers. A key whose pin the runner could not fetch (its
+ * MISSING_GOLDEN marker) is Blocked with the marker's setup-gap reason
+ * before anything is captured: the pin is broken, so the compare cannot
+ * stand, and only the row that compares against it is stopped.
  */
 export async function compareGoldenInDir(
   inputs: DirCompareInputs
 ): Promise<VisualVerdict> {
   const { device, runDir, key, golden, goldensDir } = inputs
+  const missing = join(goldensDir, `${key}${MISSING_GOLDEN}`)
+  if (existsSync(missing))
+    throw new BlockedError(readFileSync(missing, 'utf8').trim())
   const expected = join(goldensDir, `${key}.png`)
   const capture = join(runDir, 'captures', `${key}.png`)
   mkdirSync(dirname(capture), { recursive: true })

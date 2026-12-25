@@ -147,7 +147,9 @@ import {
   acceptGoldens,
   checkAccept,
   goldenRows,
+  isMeshPin,
   noMeshPinNote,
+  pinFitsRow,
   prefetch,
   readSuite,
   scenarioPrefix,
@@ -182,7 +184,14 @@ import {
   webcamCropOf,
   webcamGap
 } from './mesh.mjs'
-import { browserGap, browserPool, goldenNeed } from './meshBrowsers.mjs'
+import {
+  browserGap,
+  browserPool,
+  featuresFor,
+  GOLDEN_CHROMIUM_BUILD,
+  goldenNeed,
+  takesGpuBrowser
+} from './meshBrowsers.mjs'
 import { requirePushed } from './pushed.mjs'
 import {
   Blocked,
@@ -1190,14 +1199,24 @@ async function runScoped(options, deps, containment) {
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
     const goldensDir = join(runDir, 'goldens-in')
-    await prefetch(space, {
+    const { missing: unimported } = await prefetch(space, {
       checkout,
       suite,
       stage,
       prefix,
       dir: goldensDir,
+      // Only the pins this row can compare against: its own surface, and for a mesh browser the mesh class at the golden build, of the row's GPU class (-gpu exactly when its need has features, as the lease serves it). Another class's pin (a Mac's -mac, or the other GPU class's) is never fetched, so its missing object blocks no mesh row.
+      keep: goldenKey =>
+        pinFitsRow(goldenKey, {
+          surface,
+          meshBuild: wantsBrowser ? GOLDEN_CHROMIUM_BUILD : undefined,
+          meshGpu: takesGpuBrowser(featuresFor(surfaceNeeds.browser))
+        }),
       say
     })
+    // A mesh browser's class is known before any lease (keep took only this surface's -mesh pins of the row's GPU class at the golden build), so a missing one blocks here, before any stack or browser. A device class is known only once the harness reads the device: its compare is Blocked by the marker.
+    const unimportedMesh = unimported.find(row => isMeshPin(row.goldenKey))
+    if (unimportedMesh != null) throw new Blocked(unimportedMesh.reason)
     // A golden row's mesh browser runs the pinned Chromium build only: its need carries the build (meshBrowsers.mjs goldenNeed).
     const goldenRow =
       wantsBrowser &&

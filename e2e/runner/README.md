@@ -36,7 +36,18 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    the scenario needs that the caller did not hand over from Mason by name
    (see "Secrets"), checks the app ids and declared secrets, then fetches
    the scenario's pinned goldens from the testing Space, before it asks
-   for anything.
+   for anything: only the pins of the row's own surface, and for a mesh
+   browser row only the mesh class at `GOLDEN_CHROMIUM_BUILD` of the row's
+   GPU class (`goldens.mjs` pinFitsRow): `-mesh-gpu` for a need with
+   features, which always gets a GPU browser, plain `-mesh` for a generic
+   one, which never does (`meshBrowsers.mjs` takesGpuBrowser). A pin of
+   the other GPU class is neither fetched nor blocking. A kept pin no
+   stage holds is written as `goldens-in/<goldenKey>.missing` (the
+   scenario's markers from an earlier run into the same directory are
+   removed first). A missing pin of the row's mesh class blocks the run
+   here, before anything is procured, since a mesh browser's class is
+   known now; a device class is known only once the harness reads the
+   device, so only a compare against that key is Blocked by it.
 4. It procures: the stack `--stack` names, the one whose handle
    `--stack-handle` gives (a sweep's, which the sweep owns; such a run needs
    no DigitalOcean key, and the Mason target only for a device role or a
@@ -193,8 +204,9 @@ none), and each
 `testing-secrets`, `webcam-crops`, `pinned-target`, `build-trigger-key`),
 and each `setup-gap:<what>` one names: `setup-gap:goldens-imported`, a
 pinned golden no stage of the testing Space holds (the goldens were not
-imported; the run is blocked, exit 2, naming the key, the hash and the
-stage chain). A run's
+imported; a row whose checkpoint compares against it is blocked, exit 2,
+naming the key, the hash and the stage chain, and a row that never
+compares it, such as one whose device is of another class, is not). A run's
 `result.json` carries them, with those the harness met at run time, as
 `runner.shortfalls` (`{ scenario, step, tool | capability, why, issue }`,
 each once); its `run.log` ends with the **Mason shortfalls** section. A
