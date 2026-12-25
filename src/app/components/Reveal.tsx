@@ -39,6 +39,7 @@ import {
   withFirstFrameTiming,
   withPacedTiming
 } from './presenceMotion'
+import { holdScrollThisRender, pulledBack } from './scrollAnchoring'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -697,6 +698,11 @@ function MovingReveal({
       return
     const box = (inner.current as unknown as HTMLElement | null)?.parentElement
     if (box == null) return
+    // A box whose height is set keeps the browser from scrolling for the next
+    // layout, not for those after it: of a line above that comes, laid out
+    // whole and then at the nothing it grows from, it would follow the second
+    // alone, and take the page along by the line's height.
+    holdScrollThisRender(box)
     box.style.height = `${natural.current}px`
     heldBox.current = box
   })
@@ -799,7 +805,13 @@ function MovingReveal({
       if (before == null || Math.abs(now - before) < 1) return
       if (!web) return
       sizing.current = true
+      // One that `swaps` was held as tall as before.
+      const pulled =
+        now < before && !swaps
+          ? pulledBack(inner.current as unknown as HTMLElement, before - now)
+          : undefined
       pin(inner.current, before)
+      pulled?.putBack()
       height.value = before
       if (swaps && now < before) fadedAt.current = Date.now() + HIDE.duration
       ease(now, { from: before })
