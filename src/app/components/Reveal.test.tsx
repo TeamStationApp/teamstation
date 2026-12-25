@@ -408,6 +408,43 @@ describe('Reveal, on the phones', () => {
     restore()
   })
 
+  it('on Android has what comes wait with what goes in the same render, never both whole', async () => {
+    await prefer(false)
+    const page = laidOutAsDrawn({ r: 52, s: 30 })
+    const back = onPhone('android')
+    restore = () => {
+      back()
+      page()
+    }
+    const view = (first: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="r" shown={first}>
+          <Text>Composer</Text>
+        </Reveal>
+        <Reveal testID="s" shown={!first}>
+          <Text>Banner</Text>
+        </Reveal>
+      </>
+    )
+    await render(view(true))
+    await wait(50)
+    const real = globalThis.requestAnimationFrame
+    const frames: FrameRequestCallback[] = []
+    globalThis.requestAnimationFrame = callback => frames.push(callback)
+    try {
+      await render(view(false))
+      await wait(120)
+      expect(heightOf('s'), 'waits').equals('0px')
+    } finally {
+      globalThis.requestAnimationFrame = real
+      for (const one of frames) real(one)
+    }
+    await wait(600)
+    expect(outer('r')).equals(null)
+    expect(opacityOf('s')).equals(1)
+    expect(heightOf('s')).not.equals('0px')
+  })
+
   it('starts an ease at once on an iPhone, asking nothing a shared value may not tell there yet, and on Android unless it was overtaken', async () => {
     let started = 0
     const start = (): void => {

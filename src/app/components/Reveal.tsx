@@ -486,15 +486,28 @@ function Moving({
     },
     [ease, height, autoAtRest]
   )
+  // Made in the render that draws it (`drawing`), it begins with what goes in
+  // that render, so that neither stands whole beside the other.
   const grow = useCallback(
-    (to: number) => {
+    (to: number, drawing = false) => {
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = withTiming(1, SHOW)
-      ease(to, true)
+      ease(to, true, false, drawing)
+      const show = (): void => {
+        'worklet'
+        opacity.value = withTiming(1, SHOW)
+      }
+      if (!drawing) {
+        show()
+        return
+      }
+      afterDrawn(() => {
+        'worklet'
+        return aim.value === to
+      }, show)
     },
-    [ease, opacity]
+    [ease, opacity, aim]
   )
 
   // Each render: whether it comes, goes or changes size.
@@ -556,7 +569,7 @@ function Moving({
       way.value = MOVES
       height.value = none
       opacity.value = 0
-      if (now != null) grow(now)
+      if (now != null) grow(now, true)
       return
     }
     if (shown) {
@@ -575,7 +588,7 @@ function Moving({
       }
       // Still waiting to grow: its height may have come with this render.
       if (growing.current) {
-        if (now != null) grow(now)
+        if (now != null) grow(now, true)
         return
       }
       if (was?.shown === false) {
