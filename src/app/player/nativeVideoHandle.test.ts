@@ -1703,6 +1703,183 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     expect(heard).deep.equals(['pause', 'play'])
   })
 
+  describe('U38 a picture paused around an absence keeps its place', function () {
+    const seeksIn = (calls: string[]): string[] =>
+      calls.filter(call => call.startsWith('seek'))
+
+    /** Paused at 60 s, then left. */
+    async function pausedAt60(): Promise<Away> {
+      const away = await playing()
+      away.at(60)
+      away.handle.pause()
+      away.handle.appLeft(true)
+      away.turn(90_000)
+      return away
+    }
+
+    it('when the player that fails on the return first reports somewhere else', async function () {
+      const { handle, heard, at } = await pausedAt60()
+      handle.appReturned()
+      at(88)
+      expect(handle.currentTime).equals(60)
+      handle.handleError(failure)
+      at(88)
+      expect(handle.currentTime).equals(60)
+      expect(handle.interrupted).equals(false)
+      expect(handle.leftOffSec).equals(null)
+      expect(handle.paused).equals(true)
+      expect(heard).deep.equals(['pause'])
+    })
+
+    it('when it is paused while the app is away, before or after the player lost it', async function () {
+      for (const jumped of [false, true]) {
+        const { handle, at, leave } = await playing()
+        at(60)
+        leave()
+        if (jumped) at(88)
+        handle.pause()
+        at(88)
+        handle.appReturned()
+        at(88)
+        expect(handle.currentTime).equals(60)
+        expect(handle.interrupted).equals(false)
+        expect(handle.paused).equals(true)
+      }
+    })
+
+    it('takes a report near it for where it stands, Android’s next frame too, and plays on without a seek', async function () {
+      for (const near of [60, 60 + 1 / 30, 60.4]) {
+        const { handle, calls, at } = await pausedAt60()
+        handle.appReturned()
+        at(near)
+        expect(handle.currentTime).equals(near)
+        await handle.play()
+        expect(handle.paused).equals(false)
+        expect(seeksIn(calls)).deep.equals([])
+      }
+    })
+
+    it('sends a player that moved without failing back there when it is played', async function () {
+      for (const byPlayer of [false, true]) {
+        const { handle, calls, at, says, turn } = await pausedAt60()
+        handle.appReturned()
+        turn(RETURN_REPORT_MS + 1)
+        at(88)
+        expect(seeksIn(calls), 'not while it is paused').deep.equals([])
+        if (byPlayer) says(true)
+        else await handle.play()
+        expect(handle.paused).equals(false)
+        expect(seeksIn(calls)).deep.equals(['seek 60'])
+        expect(handle.currentTime).equals(60)
+        handle.handleSeek(seeked(60))
+        at(60.25)
+        expect(handle.currentTime).equals(60.25)
+      }
+    })
+
+    it('sends it back after a pause while away found it moved', async function () {
+      const { handle, calls, at, leave } = await playing()
+      at(60)
+      leave()
+      at(88)
+      handle.pause()
+      handle.appReturned()
+      await handle.play()
+      expect(seeksIn(calls)).deep.equals(['seek 60'])
+    })
+
+    it('plays from the oldest footage left when the place is gone', async function () {
+      const { handle, at } = await pausedAt60()
+      handle.appReturned()
+      at(95)
+      await handle.play()
+      // The player can go no further back than its window's start.
+      handle.handleSeek({ currentTime: 95, seekTime: 60 })
+      at(95.25)
+      expect(handle.currentTime).equals(95.25)
+      expect(handle.paused).equals(false)
+    })
+
+    it('keeps it through a second pause', async function () {
+      const { handle, at } = await pausedAt60()
+      handle.appReturned()
+      handle.pause()
+      at(88)
+      expect(handle.currentTime).equals(60)
+    })
+
+    it('takes the player’s word again from a load on', async function () {
+      const { handle, calls, load, at } = await pausedAt60()
+      handle.appReturned()
+      at(88)
+      load(40)
+      expect(handle.currentTime).equals(40)
+      at(40.5)
+      expect(handle.currentTime).equals(40.5)
+      await handle.play()
+      expect(seeksIn(calls)).deep.equals([])
+    })
+
+    it('moves it with a seek', async function () {
+      const { handle, calls, at } = await pausedAt60()
+      handle.appReturned()
+      at(88)
+      handle.currentTime = 30
+      handle.handleSeek(seeked(30))
+      at(30.2)
+      expect(handle.currentTime).equals(30.2)
+      await handle.play()
+      expect(seeksIn(calls), 'the viewer’s own alone').deep.equals(['seek 30'])
+    })
+
+    it('ends it with a play, by the viewer or by the player itself', async function () {
+      for (const byPlayer of [false, true]) {
+        const { handle, at, says, turn } = await pausedAt60()
+        handle.appReturned()
+        turn(RETURN_REPORT_MS + 1)
+        if (byPlayer) says(true)
+        else await handle.play()
+        at(88)
+        expect(handle.currentTime).equals(88)
+        // And a pause in front is an ordinary one again.
+        handle.pause()
+        at(95)
+        expect(handle.currentTime).equals(95)
+      }
+    })
+
+    it('ends it with a new source and with the end', async function () {
+      const fresh = await pausedAt60()
+      fresh.handle.reset()
+      fresh.load(0)
+      fresh.at(88)
+      expect(fresh.handle.currentTime).equals(88)
+
+      const ended = await pausedAt60()
+      ended.handle.handleEnd()
+      ended.at(88)
+      expect(ended.handle.currentTime).equals(88)
+    })
+
+    it('has none before the source has loaded, nor on another screen', async function () {
+      const early = opening()
+      early.handle.appLeft(true)
+      early.handle.appReturned()
+      early.at(88)
+      expect(early.handle.currentTime).equals(88)
+
+      const { handle, at } = await playing()
+      handle.external = true
+      handle.pause()
+      handle.appLeft(true)
+      at(88)
+      expect(handle.currentTime).equals(88)
+      handle.pause()
+      at(120)
+      expect(handle.currentTime).equals(120)
+    })
+  })
+
   it('U22 takes nothing from a picture on another screen', async function () {
     const { handle, calls, heard, says } = await playing()
     handle.external = true

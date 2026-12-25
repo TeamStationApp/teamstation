@@ -4,6 +4,7 @@
 
 - fixed: On the phone apps, a video that was playing when you left the app plays on from where it stopped when you come back, instead of staying paused until you tap it; one you paused stays paused
 - fixed: On an iPhone, a live game that comes back as a black picture after you have been away from the app loads itself again and plays on from where you left it, instead of staying black
+- fixed: On an iPhone, a live game you paused before leaving the app is still at the moment you paused it when you come back, instead of moving on by up to half a minute
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
