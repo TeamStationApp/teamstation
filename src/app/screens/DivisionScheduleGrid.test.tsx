@@ -15,6 +15,7 @@ import {
 } from '../../test/gameFormDom'
 import { changeTextSize, rowHeights } from '../../test/textSize'
 import { hasLabel, tapLabel } from '../../test/venueDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { DivisionScheduleGrid, type GridColumn } from './DivisionScheduleGrid'
 
 const DIVISION: SetupDivision = {
@@ -426,6 +427,30 @@ describe('one league’s division schedule grid in a run', () => {
     expect(constraints()).equals('138px')
     await back()
     expect(constraints()).equals('92px')
+  })
+
+  it('has room beside the check box for a long word of a name at any text size, and for the cells beside the names', async () => {
+    const names = (): CSSStyleDeclaration =>
+      getComputedStyle(
+        document.querySelector('[data-testid="division-schedule-names"]')!
+      )
+    for (const [width, normal, larger] of [
+      [375, '164px', '246px'],
+      [1280, '192px', '288px']
+    ] as const) {
+      const undo = fakeWindowSize({ width })
+      try {
+        await mountGrid({}, ['sea_a'])
+        expect(names().width).equals(normal)
+        const back = await changeTextSize(1.5)
+        expect(names().width).equals(larger)
+        expect(names().maxWidth).equals('60%')
+        await back()
+      } finally {
+        await unmount()
+        undo()
+      }
+    }
   })
 
   it('names the league at the head of its names, beside its emblem', async () => {

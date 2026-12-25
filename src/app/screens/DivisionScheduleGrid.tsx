@@ -83,6 +83,14 @@ export function teamsLabel(division: SetupDivision): string {
  */
 const CONSTRAINTS_WIDTH_REM = 5.75
 
+/**
+ * The names' width on a phone. A division's own row leaves its name 63 px
+ * less, for its check box and the room around both; `Intermediate`, the
+ * longest word of the usual names, is about 99 px at 1 rem, so the next
+ * quarter rem up.
+ */
+const PHONE_NAMES_REM = 10.25
+
 export const GRID_COLUMNS: Column[] = [
   {
     id: 'teams',
@@ -295,7 +303,10 @@ export function DivisionScheduleGrid({
         {/* The names stay put while the cells scroll beside them. */}
         <View
           testID="division-schedule-names"
-          style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}
+          style={[
+            styles.names,
+            { width: textRem(phone ? PHONE_NAMES_REM : 12) }
+          ]}
         >
           <View style={head}>
             {leagueEmblem == null ? (
@@ -531,9 +542,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     overflow: 'hidden' as const
   },
   table: { flexDirection: 'row' as const },
-  // A rule down the names' side, where the cells slide under.
+  // A rule down the names' side, where the cells slide under. However large
+  // the text, the cells keep room to be read in beside the names.
   names: {
     flexShrink: 0,
+    maxWidth: '60%' as const,
     borderRightWidth: 1,
     borderRightColor: theme.defaultBorderColor
   },
