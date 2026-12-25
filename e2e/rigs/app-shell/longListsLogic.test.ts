@@ -41,7 +41,6 @@ import {
   sectionPill,
   statsPill,
   tallestRow,
-  titlePlace,
   travel,
   travelPoints,
   type ViewNode,
@@ -168,19 +167,6 @@ describe('longListsLogic', function () {
       'notification-row-a',
       'notification-row-b'
     ])
-  })
-
-  it('says where a page’s title stands', function () {
-    const title = (y: number): ViewNode => ({
-      text: 'Notifications',
-      bounds: box(16, y, 200, 34)
-    })
-    const place = (...titles: ViewNode[]): string =>
-      titlePlace([SCREEN, ...titles], 'Notifications')
-    expect(place(title(126), title(66))).equals('page')
-    expect(place(title(40), title(66))).equals('header')
-    expect(place(title(-60))).equals('none')
-    expect(place()).equals('none')
   })
 
   it('says how far a page scrolls to bring a pill just below the header', function () {

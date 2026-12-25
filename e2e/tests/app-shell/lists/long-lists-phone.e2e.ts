@@ -35,7 +35,6 @@ import {
   scaleOf,
   screenOf,
   THEN_BY,
-  titlePlace,
   travel,
   travelPoints,
   type ViewNode,
@@ -60,6 +59,7 @@ import {
   visible
 } from '../../../rigs/app-shell/longListsPhone'
 import { personApi } from '../../../rigs/app-shell/personApi'
+import { titleDrawn } from '../../../rigs/app-shell/titleDrawn'
 import { turnWheel, wheelAt, type WheelNode } from '../../../rigs/iosWheel'
 
 /**
@@ -419,11 +419,28 @@ async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
   expect(opening[0], `reminders come first, in ${opening.join(' ')}`).equals(
     firstReminder
   )
-  // The title stands on the page at its top, in the header once the page has
-  // scrolled a little, and somewhere once History has replaced a shorter list.
-  // How it fades from one to the other is judged from the recording.
-  const title = async (): Promise<string> =>
-    titlePlace(await settled(m), 'Notifications')
+  // The title is drawn once: on the page at its top, in the header once the
+  // page has scrolled a little, and there still when another list replaces
+  // the one shown. How it fades between the two is judged from the recording.
+  const title = async (): Promise<string> => {
+    const nodes = await settled(m)
+    return titleDrawn(await m.screenshot(), nodes, 'Notifications')
+  }
+  /** How far, in points, the pills stand from just below the header. */
+  const pills = async (): Promise<number> => {
+    const nodes = await settled(m)
+    return belowHeader(nodes, 'History') / scaleOf(nodes)
+  }
+  /** Presses `mode`'s pill, and waits for its rows in place of those shown. */
+  const change = async (mode: string): Promise<void> => {
+    const nodes = await settled(m)
+    const before = idsWith(nodes, ROW)
+    await tapAt(m, highest(nodes, mode)!.bounds!)
+    for (let read = 0; !replaced(before, await rowsOnShow()); read++) {
+      expect(read, `reads before ${mode} opened`).lessThan(20)
+      await pause(500)
+    }
+  }
   await recordScreen(m, ctx.runDir, 'notifications-title', async () => {
     expect(await title(), 'at rest').equals('page')
     // Far enough for the title to go under the header, and no farther than
@@ -439,26 +456,20 @@ async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
       duration: 900
     })
     expect(await title(), 'scrolled').equals('header')
-    const scrolled = await settled(m)
-    expect(
-      belowHeader(scrolled, 'History') / scaleOf(scrolled),
-      'the History pill, from its place just below the header'
-    ).within(-PILL_ROOM, PILL_ROOM)
-    const pendingRows = idsWith(scrolled, ROW)
-    await tapAt(m, highest(scrolled, 'History')!.bounds!)
-    // History's own rows, in place of Pending's.
-    for (let read = 0; !replaced(pendingRows, await rowsOnShow()); read++) {
-      expect(read, 'reads before History opened').lessThan(20)
-      await pause(500)
-    }
-    expect(['page', 'header'], 'History, pressed while scrolled').includes(
-      await title()
+    const place = await pills()
+    expect(place, 'the pills, from their place below the header').within(
+      -PILL_ROOM,
+      PILL_ROOM
     )
-    await toPills()
-    await tapAt(m, highest(await all(m), 'Pending')!.bounds!)
+    // Each list is longer than the screen, so the page has no cause to move.
+    for (const mode of ['History', 'Sent', 'Pending']) {
+      await change(mode)
+      expect(await pills(), `the page’s place on ${mode}`).closeTo(place, 1)
+      expect(await title(), `${mode}, pressed while scrolled`).equals('header')
+    }
+    await m.swipe({ start: '50%, 40%', end: '50%, 70%', duration: 400 })
     await m.assertVisible({ id: firstReminder, timeout: 30000 })
-    await toPills()
-    expect(await title(), 'Pending again').equals('page')
+    expect(await title(), 'back at the top').equals('page')
     await tap(m, 'Dismiss')
     await pause(1200)
     expect(await title(), 'a reminder dismissed').equals('page')
