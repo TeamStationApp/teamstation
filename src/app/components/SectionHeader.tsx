@@ -73,28 +73,41 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   const styles = getStyles(useTheme())
   // The pills and the note on the header's first draw stand there at once, so
   // a screen looks and measures as it loads; one that joins later fades in,
-  // and one that leaves fades out where it stood.
+  // and one that leaves fades out where it stood. Pills that go with their
+  // header have no fade of their own: an `exiting` would play once the part
+  // that holds the header had faded, and bring them back.
   const drawn = useRef(false)
   useEffect(() => {
     drawn.current = true
   }, [])
-  const hadActions = useRef(false)
-  if (actions.length > 0) hadActions.current = true
-  const pill =
-    (from: 'note' | 'end') =>
-    (action: HeaderAction): React.ReactElement => (
-      <Animated.View
-        key={`${from}:${action.label}`}
-        entering={drawn.current ? FADE_IN : undefined}
-        exiting={FADE_OUT}
-      >
-        {pillBody(from, action)}
-      </Animated.View>
-    )
-  const endPill = (action: HeaderAction): React.ReactElement => (
-    <React.Fragment key={action.label}>
-      {pillBody('end', action)}
-    </React.Fragment>
+  const had = useRef({ noteActions: false, actions: false })
+  if (noteActions.length > 0) had.current.noteActions = true
+  if (actions.length > 0) had.current.actions = true
+  /**
+   * The pills at one place as one group: a new set (Sort and Add for Cancel
+   * and Done) fades in where the old one fades out, drawn over it, so nothing
+   * beside them moves while they cross. As tall with none (a save under way),
+   * so the old ones fade where they stood.
+   */
+  const pills = (
+    from: 'note' | 'end',
+    set: HeaderAction[]
+  ): React.ReactElement => (
+    <CrossFade
+      id={set.map(action => action.label).join('\n')}
+      // Pills that join a header already drawn fade in too.
+      appear={drawn.current}
+      anchor="end"
+      style={styles.held}
+    >
+      <View style={styles.right}>
+        {set.map(action => (
+          <React.Fragment key={action.label}>
+            {pillBody(from, action)}
+          </React.Fragment>
+        ))}
+      </View>
+    </CrossFade>
   )
   function pillBody(
     from: 'note' | 'end',
@@ -157,7 +170,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   return (
     // Once it has held pills, as tall as they are while it has none (a save
     // under way), so the section below does not jump up and back.
-    <View style={[styles.row, hadActions.current && styles.held]}>
+    <View style={[styles.row, had.current.actions && styles.held]}>
       {crosses ? (
         // As wide as the header leaves it, so an old title longer than the
         // new one keeps its line as it fades out.
@@ -168,7 +181,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         words
       )}
       <View style={styles.right}>
-        {noteActions.map(pill('note'))}
+        {had.current.noteActions && pills('note', noteActions)}
         {note != null && (
           // Each count in a pill of its own width, the old one leaving from
           // the same right edge: one pill would change its width in a frame.
@@ -195,21 +208,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
             </View>
           </Pressable>
         )}
-        {(actions.length > 0 || hadActions.current) && (
-          // The end pills as one group: a new set (Sort and Add for Cancel
-          // and Done) fades in where the old one fades out, drawn over it,
-          // so nothing beside them moves while they cross. As tall with none
-          // (a save under way), so the old ones fade where they stood.
-          <CrossFade
-            id={actions.map(action => action.label).join('\n')}
-            // Pills that join a header already drawn fade in too.
-            appear={drawn.current}
-            anchor="end"
-            style={styles.held}
-          >
-            <View style={styles.right}>{actions.map(endPill)}</View>
-          </CrossFade>
-        )}
+        {had.current.actions && pills('end', actions)}
       </View>
     </View>
   )

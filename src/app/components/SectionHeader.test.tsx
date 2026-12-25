@@ -6,15 +6,57 @@ import Animated from 'react-native-reanimated'
 
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove } from '../../test/fiberProps'
+import { installFrameClock, runFrames } from '../../test/frameClock'
 import { layOutAll, mount, settle, unmount } from '../../test/gameFormDom'
+import { layOutEach } from '../../test/revealDom'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { CrossFade } from './CrossFade'
 import { FADE_IN } from './presenceMotion'
-import { SectionHeader } from './SectionHeader'
+import { SectionHeader, type SectionHeaderProps } from './SectionHeader'
 
 const title = (text: string): HTMLElement =>
   [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
     node => node.textContent === text
   )!
+
+/**
+ * Draws a header in a part of the page that another takes the place of, from
+ * `of` 2 to 3, and runs the frames of the fade between them.
+ */
+async function replaced(
+  props: (of: number) => Partial<SectionHeaderProps>
+): Promise<void> {
+  let swap: () => void = () => undefined
+  function Part(): React.ReactElement {
+    const [of, setOf] = React.useState(2)
+    swap = () => {
+      setOf(3)
+    }
+    return (
+      <CrossFade id={String(of)}>
+        <SectionHeader title="Standings" {...props(of)} />
+      </CrossFade>
+    )
+  }
+  // Reanimated has a view that goes with an `exiting` stand again, in a copy
+  // it puts in the view's offset parent.
+  const layOut = layOutEach(() => 24)
+  const clock = installFrameClock()
+  try {
+    await mount(<Part />)
+    const old = title('STANDINGS')
+    await act(async () => {
+      swap()
+    })
+    expect(copyOf(old).leaving).equals(true)
+    await runFrames(clock, 400)
+    expect(old.isConnected).equals(false)
+    expect(copyOf(title('STANDINGS')).opacity).equals(1)
+  } finally {
+    clock.restore()
+    layOut()
+  }
+}
 
 describe('a section’s header', function () {
   afterEach(unmount)
@@ -139,6 +181,15 @@ describe('a section header’s pills', function () {
     const old = copyOf(pill('Done'))
     expect(old.leaving).equals(true)
     expect(getComputedStyle(old.view.parentElement!).minHeight).equals('48px')
+  })
+
+  it('has the pills beside the count go with it, with no fade of their own', async function () {
+    await replaced(of => ({
+      noteActions: [{ label: `Add ${of}`, onPress: () => undefined }]
+    }))
+    expect(title('Add 2')).equals(undefined)
+    expect(title('Add 3')).not.equals(undefined)
+    await unmount()
   })
 })
 
