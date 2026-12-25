@@ -6,7 +6,7 @@ import type { VenueSummary } from '../../common/venues'
 import { Badge, Button, Card, Screen, TextField } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { CrossFade } from '../components/CrossFade'
-import { CarriedFade, Moved, MoveScope } from '../components/Moved'
+import { Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { NameLine } from '../components/NameLine'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -277,11 +277,11 @@ function VenueGroup({
         size={title}
         style={styles.groupHead}
       >
-        <CarriedFade id={title}>
+        <CrossFade id={title} stays>
           <Text accessibilityRole="header" style={styles.groupTitle}>
             {title}
           </Text>
-        </CarriedFade>
+        </CrossFade>
       </MovedReveal>
       {entries.map(({ key, item, shown, fresh }) => (
         <MovedReveal

@@ -3884,7 +3884,6 @@
   "src/app/screens/FieldRanksScreen.tsx:135",
   "src/app/screens/FieldRanksScreen.tsx:163",
   "src/app/screens/FieldRanksScreen.tsx:202",
-  "src/app/screens/FieldManagerScreen.test.tsx:192",
   "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:144",
   "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:402",
   "scripts/auto-scheduler-coverage.mjs:378",
@@ -4026,5 +4025,6 @@
   "src/app/screens/AutoSchedulerScreen.tsx:1400",
   "src/app/screens/AutoSchedulerScreen.tsx:1745",
   "src/app/screens/AutoSchedulerScreen.tsx:1775",
-  "src/app/screens/AutoSchedulerScreen.tsx:1776"
+  "src/app/screens/AutoSchedulerScreen.tsx:1776",
+  "src/app/screens/FieldManagerScreen.test.tsx:193"
 ]
