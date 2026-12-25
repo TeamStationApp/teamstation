@@ -47000,6 +47000,9 @@
       ],
       "installs": {
         "live-card": {
+          "phone": [
+            "teamstation-stack"
+          ],
           "android-phone": [
             "teamstation-stack"
           ]
@@ -47064,6 +47067,9 @@
       ],
       "installs": {
         "live-card": {
+          "phone": [
+            "teamstation-stack"
+          ],
           "android-phone": [
             "teamstation-stack"
           ]
@@ -47128,6 +47134,9 @@
       ],
       "installs": {
         "live-card": {
+          "phone": [
+            "teamstation-stack"
+          ],
           "android-phone": [
             "teamstation-stack"
           ]
@@ -47192,6 +47201,9 @@
       ],
       "installs": {
         "live-card": {
+          "phone": [
+            "teamstation-stack"
+          ],
           "android-phone": [
             "teamstation-stack"
           ]
