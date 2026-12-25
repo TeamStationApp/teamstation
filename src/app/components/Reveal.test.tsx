@@ -22,6 +22,7 @@ import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
+import { Moved, MoveScope } from './Moved'
 import {
   useMovedTransition,
   useMovedTransitions,
@@ -2086,6 +2087,70 @@ describe('Reveal, with Reduce Motion on', () => {
       }
       await render(view(false))
       expect(drawn).deep.equals([['absolute', '-60px', 'auto', 'visible']])
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'cloneNode')
+      restore()
+    }
+  })
+
+  it('carries a view in it that has a move of its own out from where both stood as the page is scrolled back, still the same view', async () => {
+    await prefer(true)
+    const restore = laidOutAsDrawn({ r: 40 })
+    const clone = Object.getOwnPropertyDescriptor(Node.prototype, 'cloneNode')!
+    try {
+      let mounts = 0
+      function Words(): React.ReactElement {
+        useLayoutEffect(() => {
+          mounts++
+        }, [])
+        return <Text>Field 1</Text>
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <MoveScope arrangement={String(shown)}>
+          <Reveal testID="r" shown={shown}>
+            <Moved>
+              <Words />
+            </Moved>
+          </Reveal>
+        </MoveScope>
+      )
+      await render(view(true))
+      const box = outer()!
+      const content = box.firstElementChild!
+      const moved = content.firstElementChild as HTMLElement
+      // The page is scrolled 100 px while the box holds it up, 40 px without.
+      const out = (): boolean => box.style.position === 'absolute'
+      Object.defineProperty(host, 'scrollTop', {
+        configurable: true,
+        get: () => (out() ? 40 : 100)
+      })
+      const rect = (): DOMRect =>
+        new window.DOMRect(
+          0,
+          (out() ? parseFloat(box.style.top) : 0) - host.scrollTop,
+          300,
+          40
+        )
+      for (const node of [box, moved])
+        Object.defineProperty(node, 'getBoundingClientRect', {
+          configurable: true,
+          value: rect
+        })
+      const left: Array<[string, string, boolean]> = []
+      HTMLElement.prototype.cloneNode = function (this: HTMLElement, deep) {
+        // Reanimated's copy, which fades out, is made of the view as drawn.
+        if (this === box)
+          left.push([
+            box.style.top,
+            moved.style.animationName,
+            box.lastElementChild === content
+          ])
+        return (clone.value as typeof this.cloneNode).call(this, deep)
+      }
+      await render(view(false))
+      expect(left).deep.equals([['-60px', '', true]])
+      expect(moved.textContent).equals('Field 1')
+      expect(mounts).equals(1)
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'cloneNode')
       restore()
