@@ -5,7 +5,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Text, TextInput } from 'react-native'
 
 import { useKeyboardControllerOwner } from '../components/keyboardControllerOwner'
+import { SharedMotionPreference } from '../components/useMotionPreference'
+import { ThemeProvider } from '../theme/ThemeContext'
 import { dismissKeyboard, KeyboardSpacer, SearchDock } from './SearchDock'
+import { SearchFieldDock } from './SearchFieldDock'
 
 let root: Root | undefined
 afterEach(async () => {
@@ -69,5 +72,78 @@ describe('the Search dock with no keyboard to ride', function () {
       dismissKeyboard()
     })
     expect(document.activeElement).not.equals(input)
+  })
+})
+
+/** Has every view laid out 40 points tall, as jsdom lays out nothing. */
+function laidOut(): () => void {
+  const proto = window.HTMLElement.prototype
+  const was = (['offsetParent', 'offsetHeight'] as const).map(
+    name => [name, Object.getOwnPropertyDescriptor(proto, name)!] as const
+  )
+  Object.defineProperty(proto, 'offsetParent', {
+    configurable: true,
+    get: () => document.body
+  })
+  Object.defineProperty(proto, 'offsetHeight', {
+    configurable: true,
+    get: () => 40
+  })
+  return () => {
+    for (const [name, own] of was) Object.defineProperty(proto, name, own)
+  }
+}
+
+describe("Search's field with its pills", function () {
+  const ground = (): string =>
+    getComputedStyle(
+      document.querySelector('[data-testid="search-dock-ground"]')!
+    ).backgroundColor
+  const dock = (pills: boolean): React.ReactElement => (
+    <ThemeProvider>
+      <SharedMotionPreference.Provider value={false}>
+        <SearchFieldDock
+          bottom={0}
+          active
+          side={{ left: 0, right: 0 }}
+          field={<TextInput accessibilityLabel="Typed" />}
+          pills={pills && <Text testID="pill">Demo City</Text>}
+          onHeight={() => undefined}
+        />
+      </SharedMotionPreference.Provider>
+    </ThemeProvider>
+  )
+  /** In one go, so no frame of the motion passes before a check, however slow. */
+  const redraw = (pills: boolean): void => {
+    act(() => {
+      root!.render(dock(pills))
+    })
+  }
+  const pill = (): Element | null =>
+    document.querySelector('[data-testid="pill"]')
+
+  it('keeps its ground under pills that are going until they have gone, and its input mounted', async function () {
+    const restore = laidOut()
+    try {
+      await mount(dock(false))
+      const bare = ground()
+      const input = document.querySelector('[aria-label="Typed"]')
+      redraw(true)
+      const under = ground()
+      expect(under).not.equals(bare)
+      expect(pill()!.closest('[aria-hidden="true"]')).equals(null)
+      redraw(false)
+      // Still drawn, over its ground, and out of assistive tech's reach.
+      expect(pill()!.closest('[aria-hidden="true"]')).not.equals(null)
+      expect(ground()).equals(under)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 900))
+      })
+      expect(pill()).equals(null)
+      expect(ground()).equals(bare)
+      expect(document.querySelector('[aria-label="Typed"]')).equals(input)
+    } finally {
+      restore()
+    }
   })
 })
