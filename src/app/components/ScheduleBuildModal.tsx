@@ -102,7 +102,16 @@ const FOOT_TRIES = 5
  * tests and timing logs to read, hidden from screen readers: on the web
  * always, and on a phone only in a develop build, `driverLog`.
  */
-export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
+export function ScheduleBuildModal({
+  visible = true,
+  onGone,
+  ...props
+}: BuildCardProps & {
+  /** Hidden, it is on its way out, and `onGone` follows. */
+  visible?: boolean
+  /** Once it has finished going, where the platform says so. */
+  onGone?: () => void
+}): React.ReactElement {
   const styles = getStyles(useTheme())
   const { state, onCancel, onClose } = props
   // What the card holds besides its log.
@@ -111,7 +120,11 @@ export function ScheduleBuildModal(props: BuildCardProps): React.ReactElement {
     <Modal
       transparent
       animationType="fade"
-      visible
+      visible={visible}
+      // iOS drops a modal shown while this one is still going, such as the
+      // question whether to replace the games a build found.
+      claims={Platform.OS === 'ios'}
+      onDismiss={onGone}
       onRequestClose={endedIn(state) ? onClose : onCancel}
     >
       <View style={styles.scrim}>
@@ -407,7 +420,17 @@ export function useScheduleBuild(
   const [shown, setShown] = useState<{
     state: ScheduleBuildState
     log: BuildLog
+    /** Closed, but still drawn, until iOS says that it has gone. */
+    closed?: boolean
   }>()
+  /** iOS says when the modal has gone only while it is still drawn. */
+  const close = useCallback((): void => {
+    setShown(current =>
+      current != null && Platform.OS === 'ios'
+        ? { ...current, closed: true }
+        : undefined
+    )
+  }, [])
   const [running, setRunning] = useState(false)
   const controller = useRef<AbortController>(undefined)
   const decide = useRef<(decision: EngineDecision) => void>(undefined)
@@ -417,7 +440,7 @@ export function useScheduleBuild(
     state?: (current: ScheduleBuildState) => ScheduleBuildState
   ): void => {
     setShown(current =>
-      current == null
+      current == null || current.closed === true
         ? current
         : {
             state: state == null ? current.state : state(current.state),
@@ -511,7 +534,7 @@ export function useScheduleBuild(
           })
         // The screen went away: nothing it built is handed back.
         if (!mounted.current) return undefined
-        setShown(undefined)
+        close()
         // A preview that comes back after Cancel was already stored, and the
         // server kept it, so it opens rather than lingering unseen.
         return preview
@@ -521,7 +544,7 @@ export function useScheduleBuild(
           (failure instanceof EngineFailureError &&
             failure.failure === 'canceled')
         ) {
-          if (mounted.current) setShown(undefined)
+          if (mounted.current) close()
           return undefined
         }
         if (
@@ -534,7 +557,7 @@ export function useScheduleBuild(
         if (failure instanceof HttpError && isRecord(failure.details)) {
           // A refusal the screen answers, such as divisions that already
           // have games.
-          setShown(undefined)
+          close()
           throw failure
         }
         show({
@@ -551,7 +574,7 @@ export function useScheduleBuild(
         if (mounted.current) setRunning(false)
       }
     },
-    []
+    [close]
   )
   const run = useCallback(
     async (
@@ -580,10 +603,15 @@ export function useScheduleBuild(
       <ScheduleBuildModal
         state={shown.state}
         log={shown.log}
+        visible={shown.closed !== true}
+        onGone={() => {
+          // Unless another build has opened it again.
+          setShown(current => (current?.closed === true ? undefined : current))
+        }}
         onCancel={() => {
           controller.current?.abort()
           answer('cancel')
-          setShown(undefined)
+          close()
         }}
         onContinue={() => {
           answer('continue')
@@ -595,7 +623,7 @@ export function useScheduleBuild(
           answer('use')
           const at = Date.now()
           setShown(current => {
-            if (current == null) return current
+            if (current == null || current.closed === true) return current
             const log = logReducer(current.log, { type: 'resume', at })
             // With no schedule found yet, the engine waits for its first.
             if (
@@ -611,7 +639,7 @@ export function useScheduleBuild(
           })
         }}
         onClose={() => {
-          setShown(undefined)
+          close()
         }}
       />
     )
