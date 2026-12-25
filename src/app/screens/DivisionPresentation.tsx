@@ -58,6 +58,8 @@ import { CrossFade } from '../components/CrossFade'
 import { FollowButton } from '../components/FollowButton'
 import { KindOverFollow, KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
+import { MoveScope } from '../components/Moved'
+import { MovedReveal } from '../components/MovedReveal'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { Reveal } from '../components/Reveal'
@@ -303,9 +305,10 @@ function GamesTable({
           onPress={onRetry}
         />
       </Reveal>
-      <Reveal
+      <MovedReveal
         resizes
         shown={shownExhibitions != null || error === ''}
+        size={String(shownExhibitions)}
         gapBefore={gap}
       >
         <CrossFade id={String(shownExhibitions ?? 'loading')}>
@@ -315,7 +318,7 @@ function GamesTable({
             <View style={styles.section}>{children}</View>
           )}
         </CrossFade>
-      </Reveal>
+      </MovedReveal>
     </>
   )
 }
@@ -988,7 +991,10 @@ export function DivisionPresentation(
       <TabPages keep page={tab} index={tabs.findIndex(item => item.id === tab)}>
         <View key={tab} style={styles.page}>
           {mayView && (tab === 'standings' || tab === 'stats') && (
-            <View style={styles.section}>
+            <MoveScope
+              style={styles.section}
+              arrangement={tab === 'standings' ? standingsError : statsError}
+            >
               <SegmentedPill
                 options={EXHIBITION_TABS}
                 selected={includeExhibitions ? 'all' : 'inSeason'}
@@ -1078,7 +1084,7 @@ export function DivisionPresentation(
                   )}
                 </GamesTable>
               )}
-            </View>
+            </MoveScope>
           )}
           {tab === 'schedule' && !opening && (
             <View style={styles.section}>

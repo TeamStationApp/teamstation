@@ -28,6 +28,7 @@ import {
 import { leaves, standing, standingText } from '../../test/fadingCopy'
 import { FakeScopeSocket } from '../../test/fakeScreenScope'
 import { expectSpacedRows } from '../../test/listGaps'
+import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { pageOfGames } from '../../test/pageOf'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
@@ -1183,6 +1184,29 @@ describe('a division’s standings and statistics', function () {
       await delay(400)
     })
     expect(before.isConnected).equals(false)
+  })
+
+  it('moves the tables with Reduce Motion on as the error of a read comes over them or goes', async function () {
+    const { reads } = await open('standings')
+    await of(reads, 'standings')[0].answer(table(3))
+    await act(async () => {
+      await delay(400)
+    })
+    const back = movingEverything()
+    try {
+      await choose('Include Exhibitions')
+      expect(movedViews()).deep.equals([])
+      await of(reads, 'standings')[1].fail()
+      expect(standingText()).includes('Cannot be read now')
+      expect(movedViews()).length(1)
+      expect(movedViews()[0]).includes('Hawks')
+      standStill()
+      await choose('Retry standings')
+      expect(movedViews()).length(1)
+      expect(movedViews()[0]).includes('Hawks')
+    } finally {
+      back()
+    }
   })
 
   it('counts the statistics by the same pill, and keeps them when a re-read fails', async function () {
