@@ -442,7 +442,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingRight: 0,
     paddingLeft: theme.rem(1),
     minWidth: theme.rem(3),
-    alignItems: 'flex-end'
+    justifyContent: 'flex-end'
   },
   column: {
     width: '100%',
