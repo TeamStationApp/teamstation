@@ -1,34 +1,24 @@
-import React, {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef
-} from 'react'
-import { Platform, type View, type ViewStyle } from 'react-native'
+import type React from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Platform, type View } from 'react-native'
 import type Animated from 'react-native-reanimated'
 import {
   type AnimatedRef,
   cancelAnimation,
-  ReduceMotion,
   scrollTo,
   type SharedValue,
   useAnimatedReaction,
   useAnimatedRef,
-  useAnimatedStyle,
   useScrollOffset,
   useSharedValue,
-  withDelay,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 import { useTheme } from '../theme/ThemeContext'
 import { SIZE } from './easedSize'
 import { fromFirstFrame } from './fromFirstFrame'
 import { useHeaderSlot } from './headerSlot'
-import { HeldBox, useHeldTurn } from './HeldBox'
-import { MovedView } from './MovedView'
-import { JUMP, MOVE_OUT } from './presenceMotion'
 import { columnSpace, useScreenBottom } from './Screen'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -97,12 +87,6 @@ export interface OpensInView {
   scroll: Scroller
   /** For the screen's `onScrollBeginDrag`: a finger on the page keeps it. */
   handleScrollBeginDrag: () => void
-  /**
-   * For what holds the whole page (`OpensInViewPage`): on the phones,
-   * with Reduce Motion on, the page fades out where it was and in where it is
-   * moved to, as what moves on it does (`useMovedTransition`).
-   */
-  style: ViewStyle | undefined
   /** The `ref` of the view that opens as `name`. */
   view: (name: string) => (node: Node | null) => void
   /** The `ref` of the failure that comes above them. */
@@ -116,11 +100,6 @@ export interface OpensInView {
   showFailure: () => void
   /** Leaves the page where it is, however far it has come. */
   letGo: () => void
-  /**
-   * For the `onHold` of the `HeldBox` around a phone's page (`OpensInViewPage`): told
-   * how much shorter the page gets, fades it if that moves it.
-   */
-  handleHold: (shorter: number) => boolean
 }
 
 /**
@@ -130,9 +109,9 @@ export interface OpensInView {
  * shows its top if there is no room for all of it, and not at all if it is in
  * view already. A failure that comes above the open view, pushing it down,
  * takes the page with it too. The page moves as the `Reveal` grows, by the
- * same clock and curve. With Reduce Motion on nothing slides: the page fades
- * out where it was and in where it goes, as `MovedView` does for a page the
- * browser scrolls.
+ * same clock and curve. With Reduce Motion on it is there at once, and in a
+ * browser fades out where it was and in where it goes, by the `MovedView`
+ * around all it holds.
  *
  * `OpenedInView`, drawn after the views, says when.
  */
@@ -143,8 +122,6 @@ export function useOpensInView(): OpensInView {
   /** Where the page is on its way, in this frame. */
   const at = useSharedValue(STILL)
   const reduced = useMotionPreference(true)
-  const { fade, hold } = useHeldTurn(() => false)
-  const style = useAnimatedStyle(() => ({ opacity: fade.value }))
   const { headerHeight } = useHeaderSlot()
   const top = headerHeight + columnSpace(useTheme())
   const bottom = useScreenBottom()
@@ -185,18 +162,11 @@ export function useOpensInView(): OpensInView {
         return
       }
       if (reduced) {
-        hold()
-        at.value = withDelay(
-          MOVE_OUT.duration,
-          withTiming(to, JUMP, done => {
-            if (done !== true) return
-            // `at` has this frame's value only once this has returned.
-            requestAnimationFrame(() => {
-              land(scroll, at, offset, to, LANDING)
-            })
-          }),
-          ReduceMotion.Never
-        )
+        at.value = to
+        scheduleOnUI(() => {
+          'worklet'
+          land(scroll, at, offset, to, LANDING)
+        })
         return
       }
       at.value = web ? page.scrollTop : offset.value
@@ -221,7 +191,7 @@ export function useOpensInView(): OpensInView {
         page.removeEventListener('touchmove', letGo)
       }
     },
-    [at, hold, letGo, offset, reduced, scroll, web]
+    [at, letGo, offset, reduced, scroll, web]
   )
 
   /** The page, where it stands, and how to read a view's place on it. */
@@ -269,31 +239,17 @@ export function useOpensInView(): OpensInView {
     if (Math.abs(to - now.from) >= 1) move(now.page, to)
   }, [letGo, move, read, top])
 
-  const handleHold = useCallback(
-    (shorter: number): boolean => {
-      const now = read()
-      if (now == null) return false
-      const content = now.page.getInnerViewRef?.()
-      const end = rectOf(content).height - shorter - rectOf(now.page).height
-      return now.from - Math.max(end, 0) >= 1 && hold()
-    },
-    [hold, read]
-  )
-
   return useMemo(
     () => ({
       scroll,
       handleScrollBeginDrag: letGo,
       letGo,
-      // Drawn by an `Animated.View`, which takes it as any other style.
-      style: web ? undefined : (style as ViewStyle),
       view,
       failure,
-      handleHold,
       show,
       showFailure
     }),
-    [letGo, scroll, handleHold, show, showFailure, style, view, web]
+    [letGo, scroll, show, showFailure, view]
   )
 }
 
@@ -324,31 +280,4 @@ export function OpenedInView({
       latest.current.page.showFailure()
   }, [failure])
   return null
-}
-
-/**
- * The page these open on: a `MovedView`, `whole`. A phone's page at its end
- * moves as what is open there closes, for it is no longer as long. With Reduce
- * Motion on it is kept as long as it was until it has faded out, and fades in
- * where it then stands. A browser's is drawn in its new place at once, and
- * fades as `MovedView` does.
- */
-export function OpensInViewPage({
-  page,
-  arrangement,
-  style,
-  children
-}: {
-  page: OpensInView
-  arrangement: string
-  style: ViewStyle
-  children: React.ReactNode
-}): React.ReactElement {
-  const whole = (
-    <MovedView arrangement={arrangement} whole style={[style, page.style]}>
-      {children}
-    </MovedView>
-  )
-  if (Platform.OS === 'web') return whole
-  return <HeldBox onHold={page.handleHold}>{whole}</HeldBox>
 }

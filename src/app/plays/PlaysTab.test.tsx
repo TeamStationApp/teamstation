@@ -18,6 +18,7 @@ import {
 } from '../../test/gameFormDom'
 import { laidOut } from '../../test/laidOut'
 import { editsBetween, LIVE_READ, liveGames } from '../../test/playsLive'
+import { movesOf } from '../../test/reanimatedMoves'
 import {
   finalGame,
   importedThenScoredGame,
@@ -1337,32 +1338,49 @@ describe('the Plays tab stream, reopened and ended', function () {
       return drawn
     }
 
-    it('brings the pitches of an opened line only once those below have gone from where they stood', async () => {
+    it('fades the pitches of an opened line in where they stand, cut at their own end, and takes them away again', async () => {
       await start(final)
       const at = testIds('plays-line-')
         .map(id => Number(id.slice(11)))
         .find(index => lineButton(index) != null)!
       await tap(at)
       const [pitch] = pitchesOf(at)
-      expect(seen(pitch)).equals(0)
+      let box: HTMLElement | null = pitch
+      while (box != null && getComputedStyle(box).overflowY !== 'hidden')
+        box = box.parentElement
+      // The box of the pitches alone, not the line's.
+      expect(box!.contains(lineButton(at))).equals(false)
+      expect(movesOf(line(at))).deep.equals([])
       await layOut()
-      await settle(40)
-      expect(seen(pitch)).equals(0)
-      await settle(300)
+      await settle(400)
       expect(seen(pitch)).equals(1)
+      await tap(at)
+      await settle(400)
+      expect(pitchesOf(at)).deep.equals([])
     })
 
-    it('brings a line that arrives only once those below have gone from where they stood', async () => {
-      const { become } = await start(reopened(final), 'inProgress')
-      const before = new Set(testIds('plays-'))
+    it('has the figures of a half come over nothing, and go at once', async () => {
+      const { become } = await start(final)
+      const summary = `plays-summary-${testIds('plays-half-').at(-1)!.slice(11)}`
+      expect(byId(summary)).not.equals(null)
+      const standing = (): void => {
+        for (const id of [
+          ...testIds('plays-half-'),
+          ...testIds('plays-line-')
+        ]) {
+          expect(seen(byId(id)!), id).equals(1)
+          expect(movesOf(byId(id)!), id).deep.equals([])
+        }
+      }
+      await become(reopened(final), 'inProgress')
+      expect(byId(summary)).equals(null)
+      standing()
       await become(final, 'final')
-      const [came] = testIds('plays-').filter(id => !before.has(id))
-      expect(came).not.equals(undefined)
+      expect(byId(summary)).not.equals(null)
+      standing()
       await layOut()
-      await settle(40)
-      expect(seen(byId(came)!)).equals(0)
-      await settle(300)
-      expect(seen(byId(came)!)).equals(1)
+      await settle(400)
+      expect(seen(byId(summary)!)).equals(1)
     })
   })
 

@@ -30,7 +30,7 @@ const LEAVE = { ...ARRIVE, duration: 120 }
 
 /**
  * Starts a view's fade, once, as it is first drawn: on the phones in the
- * layout of that render, with all else that moves in it (`beginTurn`).
+ * layout of that render, with all else that moves in it.
  */
 export function useFadeStart(start: () => void): void {
   const latest = useRef(start)
@@ -55,7 +55,7 @@ export function FadesIn({
 }: {
   ref?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void
-  /** Comes only once what it takes the place of has faded out (`TURN_IN`). */
+  /** Comes only once what it takes the place of has faded out. */
   turns?: boolean
   children: React.ReactNode
 }): React.ReactElement {

@@ -7,6 +7,7 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
   Easing,
   ReduceMotion,
   useAnimatedStyle,
@@ -18,15 +19,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { SIZE } from './easedSize'
 import { useArrival } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
-import {
-  EASE_OUT,
-  FADE_IN,
-  FADE_OUT,
-  type LayoutMotion,
-  TURN_IN,
-  TURN_OUT
-} from './presenceMotion'
-import { beginTurn } from './turnClock'
+import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -154,6 +147,8 @@ export interface RevealProps {
    * for.
    */
   still?: boolean
+  /** Where it would only fade, comes and goes at once instead (`useSnaps`). */
+  snaps?: boolean
   /**
    * The gap its parent leaves before it (the parent's `gap`), which comes
    * and goes with it. Not for its parent's first child.
@@ -165,7 +160,7 @@ export interface RevealProps {
    * Its own move when what is above it comes or goes (`useMovedTransition`),
    * while it only fades.
    */
-  layout?: LayoutMotion
+  layout?: BaseAnimationBuilder
   /**
    * On the phones too, eases a change of its children's height made in a
    * render (the web always does), standing at their height in pixels so that
@@ -233,6 +228,7 @@ export function Reveal(props: RevealProps): React.ReactElement | null {
 function Still({
   shown = true,
   appear = false,
+  snaps = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -247,9 +243,6 @@ function Still({
   const web = Platform.OS === 'web'
   const [out, setOut] = useState(!shown)
   if (shown && out) setOut(false)
-  // On the phones it goes in this render: one made of it later could push the
-  // views below it to their new places before their own `layout` has begun.
-  if (!web && !shown && !out) setOut(true)
   const drawn = shown || (!out && web)
   const kept = useRef(children)
   if (shown) kept.current = children
@@ -285,8 +278,8 @@ function Still({
     <Animated.View
       ref={box}
       testID={testID}
-      entering={!web && coming ? FADE_IN : undefined}
-      exiting={web ? undefined : FADE_OUT}
+      entering={!web && !snaps && coming ? FADE_IN : undefined}
+      exiting={web || snaps ? undefined : FADE_OUT}
       layout={layout}
       aria-hidden={!shown}
       style={[
@@ -311,6 +304,7 @@ function Moving({
   shown = true,
   appear = false,
   still = false,
+  snaps = false,
   resizes = false,
   rewraps = false,
   overhang = 0,
@@ -342,8 +336,6 @@ function Moving({
   // Going with Reduce Motion on, or still, the web fades it itself, where it
   // stood; elsewhere it goes at once, and Reanimated fades it.
   const atOnce = !moving && Platform.OS !== 'web'
-  // It goes in this render, as `Still` does.
-  if (atOnce && !shown && !out) setOut(true)
   const drawn = shown || (!out && !atOnce)
   // What it draws while it goes: its children as they last were on show.
   const kept = useRef(children)
@@ -465,7 +457,6 @@ function Moving({
   useLayoutEffect(() => {
     const was = last.current
     last.current = { drawn, shown }
-    if (atOnce && was != null && was.drawn !== drawn) beginTurn()
     if (Platform.OS !== 'web' && fading.current !== !moving) {
       fading.current = !moving
       emptied.current = false
@@ -629,19 +620,11 @@ function Moving({
       // Each way of moving alone: Reanimated's own fades and moves would
       // otherwise fight the opacity it eases.
       entering={
-        !moving && coming && Platform.OS !== 'web'
-          ? reduced
-            ? TURN_IN
-            : FADE_IN
+        !moving && !snaps && coming && Platform.OS !== 'web'
+          ? FADE_IN
           : undefined
       }
-      exiting={
-        moving || Platform.OS === 'web'
-          ? undefined
-          : reduced
-            ? TURN_OUT
-            : FADE_OUT
-      }
+      exiting={moving || snaps || Platform.OS === 'web' ? undefined : FADE_OUT}
       layout={moving ? undefined : layout}
       aria-hidden={!shown}
       style={[

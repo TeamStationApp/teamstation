@@ -114,12 +114,21 @@ describe('MovedReveal', () => {
     expect(mover().style.opacity).equals('')
   })
 
-  it('on a phone is moved by the view around it, which draws nothing of its own', async () => {
+  it('on a phone with Reduce Motion on comes, moves and goes in the render that says so, wholly seen', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
-    await start(true)
-    expect(mover().parentElement).equals(find('above')!.parentElement)
+    await start(true, false)
+    await wait(100)
+    const still = (): void => {
+      for (const view of [mover(), find('row')!]) {
+        expect(view.style.transform).equals('')
+        expect(view.style.opacity).oneOf(['', '1'])
+      }
+    }
+    await draw('stats', true)
+    still()
     await draw('')
-    expect(mover().style.transform).equals('')
-    expect(mover().style.opacity).equals('')
+    still()
+    await draw('', false)
+    expect(find('row')).equals(null)
   })
 })

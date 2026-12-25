@@ -30,7 +30,7 @@ import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
 import { useMoved } from './MovedView'
 import type { PillTabsProps } from './PillTabs'
-import { MOVE_IN, MOVE_OUT } from './presenceMotion'
+import { MOVE_IN, MOVE_OUT, useSnaps } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
@@ -242,8 +242,9 @@ export function GlassTabs<Id extends string = string>(
       }
       if (Math.abs(shift) < 1) continue
       if (reduced) {
-        // Each moved tab fades to its place (`MovingTab`), its pill with it.
-        if (!pilled) continue
+        // On the web each moved tab fades to its place (`MovingTab`), its pill
+        // with it. The phones have both there at once.
+        if (!pilled || Platform.OS !== 'web') continue
         carry.value = shift
         carry.value = fromFirstFrame(
           withDelay(
@@ -621,8 +622,9 @@ const TabShift = React.createContext<SharedValue<number> | undefined>(undefined)
 
 /**
  * A tab in a strip that `easesTabs`. It fades in when it joins a strip
- * already laid out. When its place changes the strip slides it there, or,
- * with Reduce Motion on, it fades out where it was and in where it goes.
+ * already laid out. When its place changes the strip slides it there, or, on
+ * the web with Reduce Motion on, it fades out where it was and in where it
+ * goes; the phones then have it there, and any that joins, at once.
  */
 function MovingTab({
   id,
@@ -641,9 +643,10 @@ function MovingTab({
   movers: React.RefObject<Map<string, Mover>>
   children: React.ReactNode
 }): React.ReactElement {
-  const { node, layout, style: moved } = useMoved(after)
+  const { node, style: moved } = useMoved(after)
+  const snaps = useSnaps()
   const shift = useSharedValue(0)
-  const [joined] = React.useState(joins)
+  const [joined] = React.useState(joins && !snaps)
   React.useLayoutEffect(() => {
     const all = movers.current
     all.set(id, { node, shift })
@@ -658,7 +661,6 @@ function MovingTab({
     <Animated.View
       ref={node}
       testID="glass-tab-place"
-      layout={layout}
       style={[moved ?? style, over && OVER]}
     >
       <TabShift.Provider value={shift}>

@@ -243,7 +243,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
         ]}
       >
         {replay != null && (
-          <CrossFade id={replay.kind} moves>
+          <CrossFade id={replay.kind}>
             <View style={styles.replayButton}>
               <HeroReplayButton {...replay} />
             </View>
@@ -552,12 +552,7 @@ function ScoreLine(props: {
   // edge with it: held to the other edge, the star fades where it stood.
   const named = (
     <View style={styles.sideNamed}>
-      {/* Right-aligned, its own row takes it along. */}
-      <MovedView
-        arrangement={String(won)}
-        carried={alignEnd}
-        style={styles.sideNameBox}
-      >
+      <MovedView arrangement={String(won)} style={styles.sideNameBox}>
         {nameText}
       </MovedView>
       <CrossFade

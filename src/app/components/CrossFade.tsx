@@ -20,7 +20,7 @@ import { useTheme } from '../theme/ThemeContext'
 import { type BoxSize, useEasedSize } from './easedSize'
 import { FadesIn, useFadeStart } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT, MOVE_OUT } from './presenceMotion'
+import { EASE_OUT, MOVE_OUT, useSnaps } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -57,11 +57,6 @@ export interface CrossFadeProps {
    */
   rewraps?: boolean
   /**
-   * What changes it can move it as well. On the phones with Reduce Motion on,
-   * the old has then faded out before the new comes.
-   */
-  moves?: boolean
-  /**
    * For a place whose left edge moves as its width does: the edge it is held
    * to. Its width and height then ease from one's to the other's, and what
    * shares its row gives way. It takes no touches of its own.
@@ -91,9 +86,37 @@ export interface CrossFadeProps {
  * and so does one whose `id` stays, whatever its children do. Until it first
  * changes it is a view around its children and no more, so a table or a long
  * list can hold one for each thing that may change.
+ *
+ * On the phones with Reduce Motion on (`useSnaps`), one that takes another size
+ * moves what is around it, and changes at once: one that `resizes`, one that is
+ * `pinned`, and any that comes from nothing or leaves to it. The others fade,
+ * what goes no further than the new children reach.
  */
 export function CrossFade(props: CrossFadeProps): React.ReactElement {
-  const { pinned, atOnce = false } = props
+  const { pinned, resizes = false } = props
+  return pinned != null || resizes ? (
+    <Sized {...props} />
+  ) : (
+    <InPlace {...props} />
+  )
+}
+
+/** One whose size is its row's or its page's too. */
+function Sized(props: CrossFadeProps): React.ReactElement {
+  const { id, pinned, atOnce = false, size, style, testID, children } = props
+  if (useSnaps())
+    return (
+      <View
+        testID={testID}
+        style={[
+          pinned != null && [styles.box, styles.untouched],
+          style,
+          size != null && sizeOf(id, size)
+        ]}
+      >
+        {id != null && children}
+      </View>
+    )
   if (pinned == null) return <InPlace {...props} />
   return atOnce && pinned !== 'center' ? (
     <AtOnce {...props} pinned={pinned} />
@@ -114,6 +137,8 @@ interface Turns {
   id: string | null
   /** How many times it has changed: names what is shown now. */
   count: number
+  /** What is shown now came where nothing was. */
+  alone: boolean
   leaving: Leaving[]
 }
 
@@ -122,13 +147,19 @@ function useTurns(
   children: React.ReactNode,
   shown: React.RefObject<Node | null>
 ): Turns & { gone: (key: number) => void } {
-  const [turns, setTurns] = useState<Turns>({ id, count: 0, leaving: [] })
+  const [turns, setTurns] = useState<Turns>({
+    id,
+    count: 0,
+    alone: false,
+    leaving: []
+  })
   const last = useRef(children)
   if (turns.id !== id) {
     const node = shown.current as unknown as HTMLElement | null
     setTurns({
       id,
       count: turns.count + 1,
+      alone: turns.id == null,
       leaving:
         turns.id == null
           ? turns.leaving
@@ -154,35 +185,24 @@ function useTurns(
   return { ...turns, gone }
 }
 
-/**
- * Whether, on the phones, the old has faded out before the new comes in, as
- * views change places: always, or with Reduce Motion on. For the two that
- * could otherwise run over what stands beside or below them.
- */
-type Turning = 'always' | 'reduced'
-
-function useTurning(turning: Turning | undefined): boolean {
-  const reduced = useMotionPreference(true)
-  if (Platform.OS === 'web') return false
-  return turning === 'always' || (turning === 'reduced' && reduced)
-}
-
 /** What is shown now, fading in unless it was there from the first. */
 function Shown({
   ref,
   fresh,
-  turning,
+  alone = false,
+  turns,
   onLayout,
   children
 }: {
   ref: React.RefObject<Node | null>
   fresh: boolean
-  turning?: Turning
+  alone?: boolean
+  turns?: boolean
   onLayout?: (event: LayoutChangeEvent) => void
   children: React.ReactNode
 }): React.ReactElement {
   return fresh ? (
-    <Fresh ref={ref} turning={turning} onLayout={onLayout}>
+    <Fresh ref={ref} alone={alone} turns={turns} onLayout={onLayout}>
       {children}
     </Fresh>
   ) : (
@@ -193,41 +213,51 @@ function Shown({
 }
 
 function Fresh({
-  turning,
+  alone,
   ...rest
 }: React.ComponentProps<typeof FadesIn> & {
-  turning?: Turning
+  alone: boolean
 }): React.ReactElement {
-  return <FadesIn {...rest} turns={useTurning(turning)} />
+  const { ref, onLayout, children } = rest
+  return useSnaps() && alone ? (
+    <View ref={ref} onLayout={onLayout}>
+      {children}
+    </View>
+  ) : (
+    <FadesIn {...rest} />
+  )
 }
 
 /** Fades out under the new children, out of the layout. */
 function FadingOut({
   name,
   place,
-  turning,
+  turns = false,
   onGone,
   children
 }: {
   name: number
   place: ViewStyle
-  turning?: Turning
+  /** Has gone before what takes its place comes (`FadesIn`). */
+  turns?: boolean
   onGone: (name: number) => void
   children: React.ReactNode
 }): React.ReactElement {
   const opacity = useSharedValue(1)
-  const turns = useRef(false)
-  turns.current = useTurning(turning)
+  const snaps = useSnaps()
   useFadeStart(() => {
     opacity.value = fromFirstFrame(
-      withTiming(0, turns.current ? MOVE_OUT : LEAVE, done => {
+      withTiming(0, turns ? MOVE_OUT : LEAVE, done => {
         if (done === true) scheduleOnRN(onGone, name)
       })
     )
   })
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
-    <Animated.View aria-hidden style={[styles.leaving, place, style]}>
+    <Animated.View
+      aria-hidden
+      style={[styles.leaving, place, snaps && styles.within, style]}
+    >
       {children}
     </Animated.View>
   )
@@ -238,7 +268,6 @@ function InPlace({
   id,
   resizes = false,
   rewraps = false,
-  moves = false,
   style,
   testID,
   children
@@ -247,8 +276,8 @@ function InPlace({
   'pinned' | 'room' | 'atOnce' | 'size'
 >): React.ReactElement {
   const shown = useRef<Node>(null)
-  const { count, leaving, gone } = useTurns(id, children, shown)
-  const turning = rewraps ? 'always' : resizes || moves ? 'reduced' : undefined
+  const { count, alone, leaving, gone } = useTurns(id, children, shown)
+  const turns = rewraps && Platform.OS !== 'web'
   const drawn = (
     <>
       {leaving.map(each => (
@@ -258,14 +287,20 @@ function InPlace({
           place={
             each.width == null ? styles.across : { left: 0, width: each.width }
           }
-          turning={turning}
+          turns={turns}
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0} turning={turning}>
+        <Shown
+          key={count}
+          ref={shown}
+          fresh={count > 0}
+          alone={alone}
+          turns={turns}
+        >
           {children}
         </Shown>
       )}
@@ -309,6 +344,7 @@ function AtOnce({
   const shown = useRef<Node>(null)
   const { count, leaving, gone } = useTurns(id, children, shown)
   const width = useRoom(room)
+  const turns = Platform.OS !== 'web'
   return (
     <View testID={testID} style={[styles.box, styles.untouched, style]}>
       {leaving.map(each => (
@@ -316,14 +352,14 @@ function AtOnce({
           key={`leaving ${each.key}`}
           name={each.key}
           place={{ ...styles[pinned], width }}
-          turning="always"
+          turns={turns}
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0} turning="always">
+        <Shown key={count} ref={shown} fresh={count > 0} turns={turns}>
           {children}
         </Shown>
       )}
@@ -433,6 +469,7 @@ function sizeOf(id: string | null, size: BoxSize | undefined): BoxSize {
 const styles = StyleSheet.create({
   leaving: { position: 'absolute', top: 0, pointerEvents: 'none' },
   across: { left: 0, right: 0 },
+  within: { bottom: 0, overflow: 'hidden' },
   box: { flexShrink: 0 },
   untouched: { pointerEvents: 'none' },
   room: { position: 'absolute', pointerEvents: 'none' },

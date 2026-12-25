@@ -1,11 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-import {
-  type LayoutChangeEvent,
-  Platform,
-  type StyleProp,
-  type View,
-  type ViewStyle
-} from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
   type SharedValue,
@@ -17,8 +11,7 @@ import Animated, {
 } from 'react-native-reanimated'
 
 import { fromFirstFrame } from './fromFirstFrame'
-import { JUMP, MOVE_IN, MOVE_OUT, useHeldLayout } from './presenceMotion'
-import { beginTurn } from './turnClock'
+import { JUMP, MOVE_IN, MOVE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 type Node = React.ComponentRef<typeof View>
@@ -26,28 +19,25 @@ type Node = React.ComponentRef<typeof View>
 /** The height of a box that stands at its children's own. */
 const AUTO = -1
 
-/** How long a hold and what then fades in take, in ms. */
-const TURN = MOVE_OUT.duration + MOVE_IN.duration
-
 export interface HeldBoxProps {
   /**
-   * Called in the commit that gives it another height, with Reduce Motion on:
-   * what stands below it moves `MOVE_OUT.duration` later, and is to be unseen
-   * by then (`useHeldTurn`). Told how much shorter it gets (below 0, taller);
-   * answers whether it is to be held. On the web it is held only for one who
-   * asks to be told.
+   * Called in the commit that makes it shorter, on the web with Reduce Motion
+   * on: what stands below it moves `MOVE_OUT.duration` later, and is to be
+   * unseen by then (`useHeldTurn`). Answers whether it is to be held, which it
+   * is only for one who asks to be told.
    */
-  onHold?: (shorter: number) => boolean
+  onHold?: () => boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
 }
 
 /**
- * A card whose rows come and go. With Reduce Motion on, a render that changes
- * its height leaves it, and so all below it, at the height it had until what
- * it holds has faded out where it was; it then takes the new one at once, and
- * what moved fades in. Moving, it follows its children, which ease.
+ * A card whose rows come and go. On the web with Reduce Motion on, a render
+ * that makes it shorter leaves it, and so all below it, at the height it had
+ * until what it holds has faded out where it was; it then takes the new one at
+ * once, and what moved fades in. Otherwise it follows its children: moving,
+ * they ease, and on the phones they are in their places at once (`useSnaps`).
  *
  * Held, it takes no tap: what comes lies unseen where what goes is still seen,
  * and would be pressed in its stead.
@@ -58,11 +48,14 @@ export function HeldBox({
   testID,
   children
 }: HeldBoxProps): React.ReactElement {
-  const Box = Platform.OS === 'web' ? OnWeb : OnPhone
-  return (
-    <Box onHold={onHold} style={style} testID={testID}>
+  return Platform.OS === 'web' ? (
+    <OnWeb onHold={onHold} style={style} testID={testID}>
       {children}
-    </Box>
+    </OnWeb>
+  ) : (
+    <View style={style} testID={testID}>
+      {children}
+    </View>
   )
 }
 
@@ -93,8 +86,8 @@ export function useHeldTurn(unseen: () => boolean): {
 }
 
 /**
- * On the web only one that gets shorter is held: what comes there fades in at
- * once, and would be drawn past the edge of one held short.
+ * Only one that gets shorter is held: what comes fades in at once, and would
+ * be drawn past the edge of one held short.
  */
 function OnWeb({
   onHold,
@@ -122,7 +115,7 @@ function OnWeb({
       node.style.height = `${before}px`
       return
     }
-    if (before - now < 1 || !onHold(before - now)) {
+    if (before - now < 1 || !onHold()) {
       if (holding) height.value = AUTO
       return
     }
@@ -173,81 +166,4 @@ function OnWeb({
 function heightOf(view: Node | null): number | undefined {
   const node = view as unknown as HTMLElement | null
   return node?.offsetParent == null ? undefined : node.offsetHeight
-}
-
-/**
- * On the phones the view around it stands at its height in pixels, which
- * Reanimated holds through a render that changes it, and it is itself drawn
- * at the size it had (`useHeldLayout`).
- */
-function OnPhone({
-  onHold,
-  style,
-  testID,
-  children
-}: HeldBoxProps): React.ReactElement {
-  const reduced = useMotionPreference(true)
-  const layout = useHeldLayout()
-  const box = useRef<Node>(null)
-  const height = useSharedValue(AUTO)
-  const last = useRef<number | undefined>(undefined)
-  /** When the latest hold began. */
-  const since = useRef(-TURN)
-  useLayoutEffect(() => {
-    if (!reduced) {
-      if (last.current != null) height.value = AUTO
-      last.current = undefined
-      return
-    }
-    const node = box.current as unknown as HTMLElement | null
-    if (node?.offsetParent == null) return
-    const now = node.getBoundingClientRect().height
-    const before = last.current
-    if (before != null && Math.abs(now - before) < 1) return
-    last.current = now
-    if (before == null || onHold?.(before - now) === false) {
-      height.value = now
-      return
-    }
-    since.current = performance.now()
-    beginTurn()
-    height.value = withDelay(
-      MOVE_OUT.duration,
-      withTiming(now, JUMP),
-      ReduceMotion.Never
-    )
-  })
-  // A height it takes between renders, as the phone is turned: at once. One
-  // whose screen is hidden is laid out at none.
-  const onLayout = (event: LayoutChangeEvent): void => {
-    if (!reduced || event.nativeEvent.layout.height === 0) return
-    // Its height now: the event can be late, and tell of an earlier render's.
-    const node = box.current as unknown as HTMLElement | null
-    const now = node?.getBoundingClientRect().height ?? 0
-    if (now === 0) return
-    if (Math.abs(now - (last.current ?? AUTO)) < 1) return
-    last.current = now
-    height.value = now
-  }
-  const stands = useAnimatedStyle(() => ({
-    height: height.value === AUTO ? 'auto' : height.value
-  }))
-  return (
-    <Animated.View
-      style={stands}
-      onStartShouldSetResponderCapture={() =>
-        performance.now() - since.current < TURN
-      }
-    >
-      <Animated.View
-        ref={box}
-        testID={testID}
-        layout={layout}
-        onLayout={onLayout}
-        style={style}
-      >
-        {children}
-      </Animated.View>
-    </Animated.View>
-  )
 }

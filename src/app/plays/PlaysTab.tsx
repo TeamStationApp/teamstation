@@ -30,7 +30,6 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withDelay,
   withTiming
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
@@ -46,7 +45,7 @@ import { Emblem } from '../components/Emblem'
 import { fromFirstFrame } from '../components/fromFirstFrame'
 import { MovedReveal } from '../components/MovedReveal'
 import { PersonEmblem } from '../components/PersonEmblem'
-import { EASE_OUT, MOVE_IN, MOVE_OUT } from '../components/presenceMotion'
+import { EASE_OUT, useSnaps } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, plural, sprintf } from '../locales/strings'
@@ -439,18 +438,6 @@ function heightOf(eased: EasedHeight): number {
   )
 }
 
-/**
- * With Reduce Motion on, a piece that comes where others move for it: on the
- * phones it fades in once they have faded out where they were.
- */
-function comeIn(ms: number): number {
-  return fromFirstFrame(
-    Platform.OS === 'web'
-      ? withTiming(1, { duration: ms, reduceMotion: ReduceMotion.Never })
-      : withDelay(MOVE_OUT.duration, withTiming(1, MOVE_IN), ReduceMotion.Never)
-  )
-}
-
 function setHeight(eased: EasedHeight, value: number): void {
   eased.from.value = value
   eased.to.value = value
@@ -532,7 +519,13 @@ function Smooth(props: {
     const first = height.to.value <= 0
     if ((first && !grows) || reduced || turned || height.to.value < 0) {
       setHeight(height, layout.height)
-      if (first && grows && reduced) fade.value = comeIn(120)
+      if (first && grows && reduced)
+        fade.value = fromFirstFrame(
+          withTiming(1, {
+            duration: 120,
+            reduceMotion: ReduceMotion.Never
+          })
+        )
       return
     }
     ease?.(layout.height - heightOf(height), OPEN_MS)
@@ -896,18 +889,9 @@ function Disclosure(props: {
   const [grows] = useState(
     () => settled.current && props.arrivesOpen && !props.there
   )
-  // Opened by the viewer, over lines that fade out where they stood.
-  const [turns] = useState(
-    () =>
-      Platform.OS !== 'web' &&
-      reduced &&
-      settled.current &&
-      !props.arrivesOpen &&
-      !props.there
-  )
   const height = useEasedHeight(0)
   // With Reduce Motion on, pitches arriving open fade in instead.
-  const fade = useSharedValue(there || turns || (grows && reduced) ? 0 : 1)
+  const fade = useSharedValue(there || (grows && reduced) ? 0 : 1)
   const style = useAnimatedStyle(() => {
     const open = unit(progress.value)
     const full = heightOf(height)
@@ -933,10 +917,12 @@ function Disclosure(props: {
     if (props.open) ease?.(full * (1 - now), OPEN_MS)
     else ease?.(-full * now, SHUT_MS)
   }, [props.open, reduced, progress, height, ease])
+  // With Reduce Motion on, it takes its height at once and the web cuts
+  // nothing: a pitch that goes fades where it stood, past its new end. The
+  // phones give it that height some frames after its pitches are drawn.
+  const cuts = !reduced || Platform.OS !== 'web'
   return (
-    // With Reduce Motion on, it takes its height at once and cuts nothing: a
-    // pitch that goes fades where it stood, past its new end.
-    <Animated.View style={[!reduced && { overflow: 'hidden' }, style]}>
+    <Animated.View style={[cuts && { overflow: 'hidden' }, style]}>
       <View
         style={!there && APART}
         onLayout={event => {
@@ -948,7 +934,6 @@ function Disclosure(props: {
           const first = height.to.value === 0
           if (first && !grows) {
             setHeight(height, measured)
-            if (turns) fade.value = comeIn(0)
             const now = unit(progress.value)
             if (there) ease?.(measured, SIZE.duration)
             else if (!reduced && now < 1) ease?.(measured * (1 - now), OPEN_MS)
@@ -959,7 +944,13 @@ function Disclosure(props: {
             // arrive open fade in as a whole; a pitch added to a drawn list
             // fades in on its own (`Row`), and the pitches above stay still.
             setHeight(height, measured)
-            if (first) fade.value = comeIn(120)
+            if (first)
+              fade.value = fromFirstFrame(
+                withTiming(1, {
+                  duration: 120,
+                  reduceMotion: ReduceMotion.Never
+                })
+              )
             return
           }
           ease?.((measured - heightOf(height)) * unit(progress.value), OPEN_MS)
@@ -1360,6 +1351,7 @@ function Rows(props: {
     [rows]
   )
   const { entries, gone } = useLeaving(items, keyOfRow)
+  const snaps = useSnaps()
   return (
     <View
       style={rows.length > 0 && styles.rows}
@@ -1369,6 +1361,7 @@ function Rows(props: {
         <Reveal
           key={key}
           still
+          snaps={snaps}
           shown={shown}
           onGone={() => {
             gone(key)

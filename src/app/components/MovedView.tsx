@@ -1,18 +1,15 @@
 import React, {
   createContext,
   type RefObject,
-  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
-  useRef,
-  useState
+  useRef
 } from 'react'
 import {
-  type LayoutChangeEvent,
   Platform,
   type StyleProp,
-  View,
+  type View,
   type ViewStyle
 } from 'react-native'
 import Animated, {
@@ -24,17 +21,9 @@ import Animated, {
   withSequence,
   withTiming
 } from 'react-native-reanimated'
-import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { fromFirstFrame } from './fromFirstFrame'
-import {
-  JUMP,
-  type LayoutMotion,
-  MOVE_IN,
-  MOVE_OUT,
-  useMovedTransition
-} from './presenceMotion'
-import { beginTurn } from './turnClock'
+import { JUMP, MOVE_IN, MOVE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 type Node = React.ComponentRef<typeof View>
@@ -55,39 +44,24 @@ const rectOf = (node: RefObject<Node | null>): DOMRect | undefined =>
 interface Move {
   node: RefObject<Node | null>
   place: Place
-  layout: LayoutMotion | undefined
-  handleLayout: ((event: LayoutChangeEvent) => void) | undefined
   style: AnimatedStyle<ViewStyle> | undefined
 }
 
 /**
  * What an `Animated.View` that is moved by what comes and goes above it
- * carries. With Reduce Motion on, it fades out where it was and in where it
- * goes whenever `arrangement`, which names what is above it, changes.
- * Otherwise it goes along through the layout.
+ * carries. On the web with Reduce Motion on, it fades out where it was and in
+ * where it goes whenever `arrangement`, which names what is above it, changes.
+ * Otherwise, and on the phones always, it goes along through the layout.
  *
- * The phones do that with `useMovedTransition`. The web's version of that
- * transition stretches a view whose own size changed too, and moves one
- * inside another twice, so here it is drawn from its old place by the
- * distance it moved in the view around it. On the phones a move that
- * `arrangement` does not name, as by a line of words more above it, begins a
- * turn of its own as it is laid out.
+ * `useMovedTransition` would stretch a view whose own size changed too, and
+ * move one inside another twice, so here it is drawn from its old place by the
+ * distance it moved in the view around it.
  *
  * `held` says that the page keeps it where it is, moving with what is above
  * (`PinnedHead.holds`), as the browser lays that out: it then makes no move.
- *
- * `whole` is for all that a page holds, which nothing above it moves: the
- * browser does, scrolling a page that gets shorter under a reader at its end;
- * or for what a held box above it moves (`HeldBox`), whose owner fades it. The
- * phones see no move of it.
  */
-export function useMoved(
-  arrangement: string,
-  held?: () => boolean,
-  whole = false
-): Move {
+export function useMoved(arrangement: string, held?: () => boolean): Move {
   const web = Platform.OS === 'web'
-  const transition = useMovedTransition(arrangement)
   const reduced = useMotionPreference(true)
   const around = useContext(Around)
   const node = useRef<Node>(null)
@@ -158,136 +132,33 @@ export function useMoved(
           transform: [{ translateX: x.value }, { translateY: y.value }]
         }
   )
-  const laidAt = useRef<{ x: number; y: number } | undefined>(undefined)
-  const handleLayout = ({ nativeEvent }: LayoutChangeEvent): void => {
-    const { x: left, y: top } = nativeEvent.layout
-    const before = laidAt.current
-    laidAt.current = { x: left, y: top }
-    if (before == null) return
-    if (Math.abs(left - before.x) >= 1 || Math.abs(top - before.y) >= 1)
-      beginTurn(true)
-  }
   return {
     node,
     place,
-    layout: web || whole ? undefined : transition,
-    // Moving, it would be told of every frame.
-    handleLayout: web || whole || !reduced ? undefined : handleLayout,
     style: reduced && web ? animated : undefined
   }
-}
-
-interface MovedViewProps {
-  arrangement: string
-  /**
-   * It keeps its own place in a parent that moves, as in a pinned band. The
-   * phones then see no move of it, and it fades in by itself (`Carried`).
-   */
-  carried?: boolean
-  held?: () => boolean
-  whole?: boolean
-  style?: StyleProp<ViewStyle>
-  testID?: string
-  children?: React.ReactNode
 }
 
 /** A view that what comes and goes above it moves (`useMoved`). */
 export function MovedView({
   arrangement,
-  carried = false,
   held,
-  whole,
   style,
   testID,
   children
-}: MovedViewProps): React.ReactElement {
-  const look = { arrangement, style, testID }
-  return carried && Platform.OS !== 'web' ? (
-    <Carried {...look}>{children}</Carried>
-  ) : (
-    <Moved {...look} held={held} whole={whole}>
-      {children}
-    </Moved>
-  )
-}
-
-/**
- * On the phones, with Reduce Motion on: unseen from the commit that moves it
- * until what it could cross has faded out, and then it fades in. The view
- * around it is React's alone, so that commit itself hides it: what Reanimated
- * is given there is seen a frame later, with all of it in its new place.
- */
-function Carried({
-  arrangement,
-  style,
-  testID,
-  children
-}: Omit<MovedViewProps, 'carried' | 'held' | 'whole'>): React.ReactElement {
-  const reduced = useMotionPreference(true)
-  const [turn, setTurn] = useState({ arrangement, count: 0, hidden: false })
-  if (turn.arrangement !== arrangement)
-    setTurn({ arrangement, count: turn.count + 1, hidden: reduced })
-  const { count, hidden } = turn
-  const opacity = useSharedValue(1)
-  const since = useRef(0)
-  const unseen = useCallback((which: number): void => {
-    setTurn(now => (now.count === which ? { ...now, hidden: false } : now))
-  }, [])
-  useLayoutEffect(() => {
-    if (count === 0) return
-    if (hidden) {
-      since.current = performance.now()
-      opacity.value = 0
-      scheduleOnUI(() => {
-        'worklet'
-        // Reanimated draws that in this frame, and only then may the view
-        // around it let it be seen.
-        requestAnimationFrame(() => {
-          scheduleOnRN(unseen, count)
-        })
-      })
-      // Should that frame not come, it is never left out of sight.
-      const timer = setTimeout(unseen, LONGEST, count)
-      return () => {
-        clearTimeout(timer)
-      }
-    }
-    const gone = performance.now() - since.current
-    opacity.value = withDelay(
-      Math.max(0, MOVE_OUT.duration - gone),
-      withTiming(1, MOVE_IN),
-      ReduceMotion.Never
-    )
-  }, [count, hidden, opacity, unseen])
-  const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
-  return (
-    <View testID={testID} collapsable={false} style={[style, hidden && HIDDEN]}>
-      <Animated.View style={faded}>{children}</Animated.View>
-    </View>
-  )
-}
-
-const HIDDEN = { opacity: 0, pointerEvents: 'none' } as const
-
-/** The longest it waits for the frame that lets it be seen again, in ms. */
-const LONGEST = 100
-
-function Moved({
-  arrangement,
-  held,
-  whole,
-  style,
-  testID,
-  children
-}: Omit<MovedViewProps, 'carried'>): React.ReactElement {
-  const moved = useMoved(arrangement, held, whole)
+}: {
+  arrangement: string
+  held?: () => boolean
+  style?: StyleProp<ViewStyle>
+  testID?: string
+  children?: React.ReactNode
+}): React.ReactElement {
+  const moved = useMoved(arrangement, held)
   return (
     <Around.Provider value={moved.place}>
       <Animated.View
         ref={moved.node}
         testID={testID}
-        layout={moved.layout}
-        onLayout={moved.handleLayout}
         style={[style, moved.style]}
       >
         {children}

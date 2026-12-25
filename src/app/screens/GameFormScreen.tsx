@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Platform, Pressable, Switch, Text, View } from 'react-native'
+import { Pressable, Switch, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
@@ -20,13 +20,9 @@ import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
 import { ListRow } from '../components/ListRow'
 import { MovedView } from '../components/MovedView'
-import { useMovedTransition } from '../components/presenceMotion'
+import { useSnaps } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
-import {
-  OpenedInView,
-  OpensInViewPage,
-  useOpensInView
-} from '../components/useOpensInView'
+import { OpenedInView, useOpensInView } from '../components/useOpensInView'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
@@ -499,10 +495,7 @@ export function GameFormScreen({
   const page = useOpensInView()
   // What stands above whatever the error and the confirmations move.
   const arrangement = `${error} ${confirmation ?? ''}`
-  // The phones see a view move only in the one around it, which here is the
-  // card's `Reveal`; a browser sees the `MovedView` in it move.
-  const moved = useMovedTransition(arrangement)
-  const cardMove = Platform.OS === 'web' ? undefined : moved
+  const snaps = useSnaps()
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
       <Text style={styles.title} accessibilityRole="header">
@@ -628,7 +621,7 @@ export function GameFormScreen({
       key={name}
       shown={confirmation === name}
       gapBefore={theme.rem(FORM_GAP_REM)}
-      layout={cardMove}
+      snaps={snaps}
       fadesEvenly
     >
       <MovedView arrangement={arrangement}>
@@ -672,11 +665,7 @@ export function GameFormScreen({
       scrollRef={page.scroll}
       onScrollBeginDrag={page.handleScrollBeginDrag}
     >
-      <OpensInViewPage
-        page={page}
-        arrangement={arrangement}
-        style={styles.page}
-      >
+      <MovedView arrangement={arrangement} style={styles.page}>
         {heading}
         {creating && sourceKind === 'team' && (
           <EventTypeRow
@@ -903,7 +892,11 @@ export function GameFormScreen({
                 {creating ? ' this game.' : ' changes.'}
               </Text>
             )}
-            <Reveal shown={error !== ''} gapBefore={theme.rem(FORM_GAP_REM)}>
+            <Reveal
+              snaps={snaps}
+              shown={error !== ''}
+              gapBefore={theme.rem(FORM_GAP_REM)}
+            >
               <View ref={page.failure} collapsable={false} style={styles.page}>
                 <CrossFade resizes id={error}>
                   <Text accessibilityRole="alert" style={styles.error}>
@@ -991,7 +984,7 @@ export function GameFormScreen({
             <OpenedInView page={page} open={confirmation} failure={error} />
           </>
         )}
-      </OpensInViewPage>
+      </MovedView>
       {choosingField && (
         <FieldPickerScene
           forGames

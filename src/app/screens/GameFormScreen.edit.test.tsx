@@ -2,7 +2,6 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
-import type { LayoutAnimationFunction } from 'react-native-reanimated'
 
 import { type ReopenConfirmed, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -23,6 +22,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { laidOut } from '../../test/laidOut'
+import { movesOf } from '../../test/reanimatedMoves'
 import { CachingClient, OFFLINE_CREATE_MESSAGE } from '../sync/cachingClient'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
@@ -1379,38 +1379,31 @@ describe('reopening from the game settings in the shared game scene', () => {
       expect(drawnFrom(label), label).equals('its place')
   })
 
-  it('on a phone with Reduce Motion on has the open card itself fade to where a failure moves it, and not only what stands in it', async () => {
+  it('on a phone with Reduce Motion on has the card, a failure and all they move in place at once', async () => {
     const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     restores.push(preferMotion(true), () => {
       Object.defineProperty(Platform, 'OS', os)
     })
     Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
-    await open(finished('undo'))
+    await open(finished('undo'), async () => {
+      throw new Error('Refused.')
+    })
+    const standing = (labels: string[]): void => {
+      for (const label of labels) {
+        expect(movesOf(button(label)), label).deep.equals([])
+        for (
+          let at: HTMLElement | null = button(label);
+          at != null;
+          at = at.parentElement
+        )
+          expect(['', '1'], label).includes(at.style.opacity)
+      }
+    }
     await press('Reopen game')
-    interface Drawn {
-      return: Drawn | null
-      memoizedProps: { layout?: LayoutAnimationFunction } | null
-    }
-    const node = button('Confirm reopen') as unknown as Record<string, Drawn>
-    const own = Object.keys(node).find(key => key.startsWith('__reactFiber'))!
-    const down = {
-      currentOriginX: 0,
-      currentOriginY: 0,
-      targetOriginX: 0,
-      targetOriginY: 60
-    } as unknown as Parameters<LayoutAnimationFunction>[0]
-    const fading = new Set<string>()
-    let depth = 0
-    for (let at: Drawn | null = node[own]; at != null; at = at.return) {
-      const layout = at.memoizedProps?.layout
-      const above = at.return?.memoizedProps?.layout
-      // The innermost of those a view hands its `layout` down through.
-      if (typeof layout === 'function' && layout !== above)
-        if ('opacity' in layout(down).animations) fading.add(String(depth))
-      depth++
-    }
-    // The card's view, which moves, and the one in it a browser moves.
-    expect(fading.size).equals(2)
+    standing(['Save', 'Cancel', 'Reopen game', 'Confirm reopen'])
+    await press('Confirm reopen')
+    expect(document.querySelector('[role="alert"]')).not.equals(null)
+    standing(['Save', 'Cancel', 'Reopen game', 'Confirm reopen'])
   })
 
   it('with Reduce Motion on leaves the buttons in their place when a failure is answered with another before they have moved', async () => {

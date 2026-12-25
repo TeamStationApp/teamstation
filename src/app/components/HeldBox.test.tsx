@@ -25,8 +25,6 @@ let laid = true
 let told: ((reduced: boolean) => void) | undefined
 /** How often it was held, and whether it is out of sight. */
 let held = 0
-/** How much shorter it last said it gets. */
-let by = 0
 /** The presses that reached what the card holds. */
 let presses = 0
 let unseen = false
@@ -48,13 +46,6 @@ beforeEach(() => {
       return Number.isNaN(own) ? rows(this) : own
     }
   })
-  // Asked on the phones, of the view inside, which nothing holds.
-  Object.defineProperty(proto, 'getBoundingClientRect', {
-    configurable: true,
-    value(this: HTMLElement) {
-      return new window.DOMRect(0, 0, 9, rows(this))
-    }
-  })
 })
 
 afterEach(async () => {
@@ -65,7 +56,6 @@ afterEach(async () => {
   document.body.replaceChildren()
   Object.defineProperty(Platform, 'OS', os)
   for (const [key, own] of kept) Object.defineProperty(proto, key, own)
-  Reflect.deleteProperty(proto, 'getBoundingClientRect')
   AccessibilityInfo.isReduceMotionEnabled = query
   AccessibilityInfo.addEventListener = subscribe
 })
@@ -79,8 +69,7 @@ async function wait(ms: number): Promise<void> {
 function Page({ told = true }: { told?: boolean }): React.ReactElement {
   const { fade, hold } = useHeldTurn(() => unseen)
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
-  const onHold = (shorter: number): boolean => {
-    by = shorter
+  const onHold = (): boolean => {
     const holds = hold()
     if (holds) held++
     return holds
@@ -136,10 +125,7 @@ async function start(on: 'web' | 'ios', reduced = true): Promise<void> {
 const find = (testID: string): HTMLElement =>
   host.querySelector<HTMLElement>(`[data-testid="${testID}"]`)!
 /** The height that what is below the card stands at: its own, or in px. */
-const stands = (): string => {
-  const card = find('card')
-  return (Platform.OS === 'web' ? card : card.parentElement!).style.height
-}
+const stands = (): string => find('card').style.height
 /** Begins a press on what the card holds, then ends it. */
 const down = (): void => {
   for (const type of ['pointerdown', 'mousedown'])
@@ -164,199 +150,163 @@ const seen = (): number => Number(find('below').style.opacity)
 
 /** At rest: as tall as its rows, taking taps, with all below it on show. */
 function atRest(height: number): void {
-  expect(stands()).oneOf(Platform.OS === 'web' ? ['', 'auto'] : [`${height}px`])
+  expect(stands()).oneOf(['', 'auto'])
+  expect(find('card').offsetHeight).equals(height)
   expect(seen()).equals(1)
   expect(takesTap()).equals(true)
 }
 
-/** Tells the card, on a phone, of a height it was laid out at. */
-async function layOut(height: number): Promise<void> {
-  const card = find('card') as HTMLElement & {
-    __reactLayoutHandler?: (event: unknown) => void
-  }
-  await act(async () => {
-    card.__reactLayoutHandler?.({
-      nativeEvent: { layout: { x: 0, y: 0, width: 9, height } }
-    })
-  })
-  await wait(10)
-}
-
 describe('HeldBox', function () {
-  for (const on of ['web', 'ios'] as const)
-    describe(on === 'web' ? 'on the web' : 'on a phone', function () {
-      it('keeps the height it had until all below it has faded out', async function () {
-        await start(on)
-        expect(held).equals(0)
-        const drawn: Array<{ height: string; opacity: number }> = []
-        const watch = new MutationObserver(() => {
-          drawn.push({ height: stands(), opacity: seen() })
-        })
-        watch.observe(host, { attributeFilter: ['style'], subtree: true })
-        await draw(60)
-        expect(stands()).equals('100px')
-        expect(held).equals(1)
-        expect(by).equals(40)
-        await wait(400)
-        watch.disconnect()
-        const moved = drawn.findIndex(({ height }) => height !== '100px')
-        expect(
-          drawn
-            .slice(0, moved)
-            .some(({ opacity }) => opacity > 0 && opacity < 1)
-        ).equals(true)
-        expect(drawn[moved].opacity).lessThan(0.5)
-        atRest(60)
+  describe('on the web', function () {
+    it('keeps the height it had until all below it has faded out', async function () {
+      await start('web')
+      expect(held).equals(0)
+      const drawn: Array<{ height: string; opacity: number }> = []
+      const watch = new MutationObserver(() => {
+        drawn.push({ height: stands(), opacity: seen() })
       })
-
-      it('ends at its rows’ height when they change again while it is held', async function () {
-        await start(on)
-        await draw(60)
-        await wait(30)
-        await draw(40)
-        expect(stands()).equals('100px')
-        expect(held).equals(2)
-        await wait(400)
-        atRest(40)
-        // And is held for a height it was held for before.
-        await draw(100)
-        await wait(400)
-        atRest(100)
-        await draw(40)
-        expect(stands()).equals('100px')
-        await wait(400)
-        atRest(40)
-      })
-
-      it('ends at its rows’ height when they take their old one again while it is held', async function () {
-        await start(on)
-        await draw(60)
-        await wait(30)
-        await draw(100)
-        await wait(400)
-        atRest(100)
-      })
-
-      it('is let go once for one change, however often it is drawn', async function () {
-        await start(on)
-        await draw(60)
-        await wait(30)
-        await draw(60)
-        expect(stands()).equals('100px')
-        expect(held).equals(1)
-        await wait(400)
-        atRest(60)
-      })
-
-      it('takes no tap while it is held, and every other', async function () {
-        await start(on)
-        expect(takesTap()).equals(true)
-        await draw(60)
-        expect(takesTap()).equals(false)
-        // Begun while it was held, and ended after.
-        down()
-        await wait(400)
-        up()
-        expect(presses).equals(1)
-        // From a keyboard, after a press that came to nothing.
-        if (on === 'web') {
-          find('row').click()
-          expect(presses).equals(2)
-        }
-        atRest(60)
-      })
-
-      it('is let go while its screen is hidden', async function () {
-        await start(on)
-        await draw(60)
-        laid = false
-        await draw(60)
-        await wait(400)
-        laid = true
-        await draw(60)
-        atRest(60)
-        expect(held).equals(1)
-      })
-
-      it('is let go when Reduce Motion is turned off while it is held', async function () {
-        await start(on)
-        await draw(60)
-        await act(async () => {
-          told?.(false)
-        })
-        await wait(400)
-        expect(stands()).oneOf(['', 'auto'])
-        expect(seen()).equals(1)
-        expect(takesTap()).equals(true)
-        await draw(100)
-        expect(stands()).oneOf(['', 'auto'])
-        expect(held).equals(1)
-      })
-
-      it('takes its rows’ height at once out of sight', async function () {
-        await start(on)
-        unseen = true
-        await draw(60)
-        await wait(20)
-        expect(held).equals(0)
-        atRest(60)
-      })
-
-      it('moving, follows its rows', async function () {
-        await start(on, false)
-        await draw(60)
-        expect(stands()).oneOf(['', 'auto'])
-        expect(held).equals(0)
-      })
-
-      it('goes while it is held', async function () {
-        await start(on)
-        await draw(60)
-        await act(async () => {
-          root!.render(null)
-        })
-        await wait(200)
-        expect(host.childElementCount).equals(0)
-      })
+      watch.observe(host, { attributeFilter: ['style'], subtree: true })
+      await draw(60)
+      expect(stands()).equals('100px')
+      expect(held).equals(1)
+      await wait(400)
+      watch.disconnect()
+      const moved = drawn.findIndex(({ height }) => height !== '100px')
+      expect(
+        drawn.slice(0, moved).some(({ opacity }) => opacity > 0 && opacity < 1)
+      ).equals(true)
+      expect(drawn[moved].opacity).lessThan(0.5)
+      atRest(60)
     })
 
-  it('on the web grows at once, and is held only for one who is told', async function () {
-    await start('web')
-    await draw(140)
-    atRest(140)
-    expect(held).equals(0)
-    await draw(60, false)
-    atRest(60)
+    it('ends at its rows’ height when they change again while it is held', async function () {
+      await start('web')
+      await draw(60)
+      await wait(30)
+      await draw(40)
+      expect(stands()).equals('100px')
+      expect(held).equals(2)
+      await wait(400)
+      atRest(40)
+      // And is held for a height it was held for before.
+      await draw(100)
+      await wait(400)
+      atRest(100)
+      await draw(40)
+      expect(stands()).equals('100px')
+      await wait(400)
+      atRest(40)
+    })
+
+    it('ends at its rows’ height when they take their old one again while it is held', async function () {
+      await start('web')
+      await draw(60)
+      await wait(30)
+      await draw(100)
+      await wait(400)
+      atRest(100)
+    })
+
+    it('is let go once for one change, however often it is drawn', async function () {
+      await start('web')
+      await draw(60)
+      await wait(30)
+      await draw(60)
+      expect(stands()).equals('100px')
+      expect(held).equals(1)
+      await wait(400)
+      atRest(60)
+    })
+
+    it('takes no tap while it is held, and every other', async function () {
+      await start('web')
+      expect(takesTap()).equals(true)
+      await draw(60)
+      expect(takesTap()).equals(false)
+      // Begun while it was held, and ended after.
+      down()
+      await wait(400)
+      up()
+      expect(presses).equals(1)
+      // From a keyboard, after a press that came to nothing.
+      find('row').click()
+      expect(presses).equals(2)
+      atRest(60)
+    })
+
+    it('is let go while its screen is hidden', async function () {
+      await start('web')
+      await draw(60)
+      laid = false
+      await draw(60)
+      await wait(400)
+      laid = true
+      await draw(60)
+      atRest(60)
+      expect(held).equals(1)
+    })
+
+    it('is let go when Reduce Motion is turned off while it is held', async function () {
+      await start('web')
+      await draw(60)
+      await act(async () => {
+        told?.(false)
+      })
+      await wait(400)
+      expect(stands()).oneOf(['', 'auto'])
+      expect(seen()).equals(1)
+      expect(takesTap()).equals(true)
+      await draw(100)
+      expect(stands()).oneOf(['', 'auto'])
+      expect(held).equals(1)
+    })
+
+    it('takes its rows’ height at once out of sight', async function () {
+      await start('web')
+      unseen = true
+      await draw(60)
+      await wait(20)
+      expect(held).equals(0)
+      atRest(60)
+    })
+
+    it('moving, follows its rows', async function () {
+      await start('web', false)
+      await draw(60)
+      expect(stands()).oneOf(['', 'auto'])
+      expect(held).equals(0)
+    })
+
+    it('goes while it is held', async function () {
+      await start('web')
+      await draw(60)
+      await act(async () => {
+        root!.render(null)
+      })
+      await wait(200)
+      expect(host.childElementCount).equals(0)
+    })
+
+    it('grows at once, and is held only for one who is told', async function () {
+      await start('web')
+      await draw(140)
+      atRest(140)
+      expect(held).equals(0)
+      await draw(60, false)
+      atRest(60)
+    })
   })
 
-  it('on a phone is held as it grows too, and takes at once a height that no render gave it', async function () {
-    await start('ios')
-    await draw(140)
-    expect(stands()).equals('100px')
-    expect(by).equals(-40)
-    await wait(400)
-    atRest(140)
-    find('row').textContent = '180'
-    await layOut(180)
-    atRest(180)
-    // Its screen is hidden.
-    await layOut(0)
-    atRest(180)
-    expect(held).equals(1)
-  })
-
-  it('on a phone stays held when the layout of the render before is reported late', async function () {
-    await start('ios')
-    await draw(140)
-    await wait(20)
-    await draw(180)
-    // The phone tells of each in turn, both after the second was drawn.
-    for (const height of [140, 180]) {
-      await layOut(height)
-      expect(stands(), `told of ${height}`).equals('100px')
-    }
-    await wait(400)
-    atRest(180)
-    expect(held).equals(2)
-  })
+  for (const reduced of [true, false])
+    it(`on a phone ${reduced ? 'with Reduce Motion on' : 'moving'} is as tall as its rows in the render that changes them, taking taps, and hides nothing`, async function () {
+      await start('ios', reduced)
+      for (const height of [60, 140]) {
+        await draw(height)
+        atRest(height)
+        expect(find('card').getAttribute('style')).equals(null)
+        await wait(40)
+        atRest(height)
+      }
+      expect(held).equals(0)
+    })
 })

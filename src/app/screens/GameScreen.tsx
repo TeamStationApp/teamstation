@@ -501,7 +501,7 @@ function SectionBody({
 }): React.ReactElement {
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   return (
-    <MovedView arrangement={arrangement} whole held={held}>
+    <MovedView arrangement={arrangement} held={held}>
       <Animated.View style={[style, faded]}>{children}</Animated.View>
     </MovedView>
   )
@@ -2660,7 +2660,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // Which way a section change slides: by the pills' order.
   const tabIndex = pills.findIndex(item => item.id === tab)
   const tabs = (
-    <MovedView arrangement={heroRows} whole held={pinned.holds}>
+    <MovedView arrangement={heroRows} held={pinned.holds}>
       <Animated.View style={stripFade}>
         <PillTabs
           tabs={pills}

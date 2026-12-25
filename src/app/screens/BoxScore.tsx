@@ -1,7 +1,6 @@
 import React from 'react'
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -9,7 +8,6 @@ import {
   View,
   type ViewStyle
 } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import type {
   BattingRow,
@@ -21,7 +19,7 @@ import type {
 import type { Side } from '../../common/scoring/state'
 import { FrozenNameTable } from '../components/FrozenNameTable'
 import { MovedView } from '../components/MovedView'
-import { useHeldLayout } from '../components/presenceMotion'
+import { useSnaps } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
@@ -119,13 +117,13 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
   const gap = theme.rem(theme.spaceMdRem)
-  const held = useHeldLayout()
+  const snaps = useSnaps()
 
   const notStarted =
     first != null && game.linescore == null && !game.nonMemberView
   const lined = game.linescore != null || notStarted
   const lineScore = (
-    <Reveal shown={lined} gapAfter={gap}>
+    <Reveal snaps={snaps} shown={lined} gapAfter={gap}>
       {lined && <LineScore game={game} theme={theme} empty={notStarted} />}
     </Reveal>
   )
@@ -204,14 +202,14 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   // What is above each block, which names the move it makes when that changes.
   const over = `${lined} ${notStarted}`
   const drawn = lines.map(
-    side => `${rowsOf(side.batting)} ${rowsOf(side.pitching)}`
+    side => `${side.batting.length > 0} ${side.pitching.length > 0}`
   )
   const keyed =
     box.batting.length > 0 || box.pitching.length > 0 || first != null
   return (
     <View style={styles.boxScore}>
       {lineScore}
-      <Reveal shown={notStarted} gapBefore={gap}>
+      <Reveal snaps={snaps} shown={notStarted} gapBefore={gap}>
         <Text style={styles.notice}>{lstrings.box_score_not_started}</Text>
       </Reveal>
 
@@ -226,23 +224,19 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
           </View>
         ) : (
           <View style={styles.boxSide}>
-            {/* On the phones a new line, which is drawn at once, stays
-                covered until what is below has gone from under it. */}
-            <Animated.View
-              key={shown[0].key}
-              layout={held}
-              style={held != null && { overflow: 'hidden' }}
-            >
-              {tables(0)}
-            </Animated.View>
-            <MovedView key={shown[1].key} arrangement={drawn[0]}>
-              {tables(1)}
-            </MovedView>
+            {shown.map((side, index) => (
+              <MovedView
+                key={side.key}
+                arrangement={index === 0 ? '' : drawn[index - 1]}
+              >
+                {tables(index)}
+              </MovedView>
+            ))}
           </View>
         )}
       </MovedView>
-      <Reveal shown={keyed} gapBefore={gap}>
-        <MovedView arrangement={[over, ...drawn].join()} carried>
+      <Reveal snaps={snaps} shown={keyed} gapBefore={gap}>
+        <MovedView arrangement={[over, ...drawn].join()}>
           <StatsKey
             kind="box"
             columns={[
@@ -256,13 +250,6 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
     </View>
   )
 }
-
-/**
- * Names a table for what stands below it: on the phones by its rows, for a new
- * one moves that there too.
- */
-const rowsOf = ({ length }: readonly unknown[]): string =>
-  String(Platform.OS === 'web' ? length > 0 : length)
 
 /** A side's lines in the box. */
 interface SideLines {
@@ -284,9 +271,10 @@ function SideTables({
 }): React.ReactElement {
   const { batting, pitching } = lines
   const both = batting.length > 0 && pitching.length > 0
+  const snaps = useSnaps()
   return (
     <View>
-      <Reveal shown={batting.length > 0}>
+      <Reveal snaps={snaps} shown={batting.length > 0}>
         {batting.length > 0 && (
           <BattingTable
             name={name}
@@ -297,12 +285,12 @@ function SideTables({
         )}
       </Reveal>
       {/* Between the two, whichever of them comes or goes. */}
-      <Reveal shown={both}>
+      <Reveal snaps={snaps} shown={both}>
         <View style={{ height: theme.rem(theme.spaceMdRem) }} />
       </Reveal>
-      <Reveal shown={pitching.length > 0}>
+      <Reveal snaps={snaps} shown={pitching.length > 0}>
         {pitching.length > 0 && (
-          <MovedView arrangement={rowsOf(batting)} carried>
+          <MovedView arrangement={String(batting.length > 0)}>
             <PitchingTable
               name={name}
               rows={pitching}
