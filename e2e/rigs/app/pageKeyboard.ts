@@ -367,6 +367,9 @@ export function fadeRead(pictures: Picture[], rows: Rows, slack = 4): FadeRead {
   }
   pictures.forEach((picture, n) => {
     const before = n < turn
+    // Rows that show nothing at one place, as labels that stand between the
+    // columns read, tell nothing of the frames there.
+    if ((before ? first : last) * 10 < Math.max(first, last)) return
     const place = before ? pictures[0] : pictures[pictures.length - 1]
     const share = full[n] / Math.max(before ? first : last, 1e-6)
     if (share < 0.9) read.faded++

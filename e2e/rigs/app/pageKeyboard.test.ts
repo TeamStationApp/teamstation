@@ -264,6 +264,21 @@ describe('what a page did in a recording', function () {
     ).deep.equals([3])
   })
 
+  it('leaves out the frames at a place where the rows show nothing', () => {
+    const faint = picture(0, 0.02)
+    // The page's own colour, not that of the band the rows are in.
+    const other: Picture = {
+      at: 0,
+      columns: picture(0, 0.01).columns.map(column => column.map(v => v - 20))
+    }
+    expect(
+      read(faint, other, out, picture(30, 0.5), picture(30)).astray
+    ).deep.equals([])
+    expect(
+      read(faint, other, out, picture(20, 0.5), picture(30)).astray
+    ).deep.equals([3])
+  })
+
   it('finds a page that comes back where it was, and then snaps', () => {
     expect(
       read(picture(0), out, picture(0, 0.5), picture(0), picture(30)).astray
