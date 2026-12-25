@@ -50,6 +50,7 @@ import {
 import { Reveal, useLeaving } from './Reveal'
 import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
+import { useTextRem } from './useTextRem'
 import { WideTable, type WideTableSpan } from './WideTable'
 
 type Input = React.ComponentRef<typeof TextInput>
@@ -83,7 +84,7 @@ const webPage = globalThis as unknown as {
   }
 }
 
-/** A body row's height, its rule included. */
+/** A body row's height, its rule included, at the normal text size. */
 export const SPREADSHEET_ROW_REM = 4
 
 /** Colour and opacity only, so Reduce Motion keeps them. */
@@ -315,6 +316,7 @@ export function SpreadsheetCell(
 ): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const textRem = useTextRem()
   const {
     label,
     text,
@@ -322,7 +324,7 @@ export function SpreadsheetCell(
     entry = text,
     open,
     width,
-    height = theme.rem(SPREADSHEET_ROW_REM) - 1,
+    height = textRem(SPREADSHEET_ROW_REM) - 1,
     fontRem = 0.9375,
     align = 'left',
     boxed = false,
@@ -844,6 +846,7 @@ function TableFrame<R extends SpreadsheetRow>({
   handle
 }: SpreadsheetTableProps<R>): React.ReactElement {
   const theme = useTheme()
+  const textRem = useTextRem()
   const styles = getStyles(theme)
   const phone = useBreakpoint() === 'phone'
   const [why, setWhy] = useState('')
@@ -946,9 +949,9 @@ function TableFrame<R extends SpreadsheetRow>({
   )
   const head = [
     styles.row,
-    { height: headerHeight ?? theme.rem(HEADER_HEIGHT_REM) }
+    { height: headerHeight ?? textRem(HEADER_HEIGHT_REM) }
   ]
-  const body = [styles.row, styles.body]
+  const body = [styles.row, { height: textRem(SPREADSHEET_ROW_REM) }]
   /** One half of each row, which comes, goes and moves with its other half. */
   const half = (
     draw: (row: R) => React.ReactNode,
@@ -1154,7 +1157,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.defaultBorderColor
   },
-  body: { height: theme.rem(SPREADSHEET_ROW_REM) },
   headText: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.75),

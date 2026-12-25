@@ -13,6 +13,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { changeTextSize, rowHeights } from '../../test/textSize'
 import { hasLabel, tapLabel } from '../../test/venueDom'
 import { DivisionScheduleGrid, type GridColumn } from './DivisionScheduleGrid'
 
@@ -397,6 +398,35 @@ describe('one league’s division schedule grid in a run', () => {
   }
   const labelled = (label: string): HTMLElement =>
     document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+
+  it('keeps its names level with their cells at a larger text size, its columns as wide as their words', async () => {
+    await mountGrid({}, ['sea_a'])
+    const grid = document.querySelector(
+      '[data-testid="division-schedule-grid"]'
+    )!
+    const [names, cells] = grid.firstElementChild!.children
+    const heights = (): string[][] =>
+      [names, cells].map(part =>
+        rowHeights(part, '*').filter(height => /^(52|64|78|96)px$/.test(height))
+      )
+    const constraints = (): string =>
+      getComputedStyle(
+        document.querySelector('[data-testid^="grid-constraints-"]')!
+      ).width
+    expect(heights()).deep.equals([
+      ['52px', '64px'],
+      ['52px', '64px']
+    ])
+    expect(constraints()).equals('92px')
+    const back = await changeTextSize(1.5)
+    expect(heights()).deep.equals([
+      ['78px', '96px'],
+      ['78px', '96px']
+    ])
+    expect(constraints()).equals('138px')
+    await back()
+    expect(constraints()).equals('92px')
+  })
 
   it('names the league at the head of its names, beside its emblem', async () => {
     await mountGrid({})

@@ -27,6 +27,7 @@ import {
   SpreadsheetTable,
   useCellCursor
 } from './SpreadsheetTable'
+import { useTextRem } from './useTextRem'
 
 /** A field's column: a shortened venue and its field, on up to three lines. */
 export const RANK_COLUMN_REM = 6
@@ -105,6 +106,7 @@ export function PriorityRankTable({
 }: PriorityRankTableProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const textRem = useTextRem()
   const titles = useMemo(() => rankColumnTitles(fields), [fields])
   /** Each division's number on every field it can use, and on no other. */
   const usable = useMemo(
@@ -167,7 +169,7 @@ export function PriorityRankTable({
   const merged = (priorityLevels(usable.values()).at(-1)?.length ?? 0) > 1
   const box = {
     width: theme.rem(RANK_COLUMN_REM),
-    height: theme.rem(SPREADSHEET_ROW_REM) - 1
+    height: textRem(SPREADSHEET_ROW_REM) - 1
   }
   return (
     <View>
@@ -183,7 +185,7 @@ export function PriorityRankTable({
                 .map(line => (typeof line === 'string' ? line : line.id))
                 .join(' ')
         }
-        headerHeight={theme.rem(RANK_HEAD_REM)}
+        headerHeight={textRem(RANK_HEAD_REM)}
         scrollToKeyboard={scrollToKeyboard}
         onPressRow={division => {
           onFocus({ line: 'division', id: division.id })
