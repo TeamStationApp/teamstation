@@ -205,9 +205,9 @@ async function write(
   clearTimeout(entry.timer)
   entry.timer = undefined
   // It starts once `writing` is set, so its end always clears it.
-  entry.writing ??= Promise.resolve().then(
-    async () => await saveChanges(client, leagueId, entry)
-  )
+  entry.writing ??= Promise.resolve().then(async () => {
+    await saveChanges(client, leagueId, entry)
+  })
   await entry.writing
 }
 
