@@ -4002,12 +4002,6 @@
   "src/app/screens/FieldRanksScreen.test.tsx:139",
   "src/app/screens/FieldRanksScreen.test.tsx:144",
   "src/app/screens/FieldRanksScreen.test.tsx:180",
-  "src/app/screens/FieldRanksScreen.test.tsx:338",
-  "src/app/screens/FieldRanksScreen.test.tsx:340",
-  "src/app/screens/FieldRanksScreen.test.tsx:353",
-  "src/app/screens/FieldRanksScreen.test.tsx:357",
-  "src/app/screens/FieldRanksScreen.test.tsx:385",
-  "src/app/screens/FieldRanksScreen.test.tsx:391",
   "src/app/screens/FieldRanksScreen.tsx:28",
   "src/app/screens/FieldRanksScreen.tsx:78",
   "src/app/screens/FieldRanksScreen.tsx:85",
@@ -4025,5 +4019,11 @@
   "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:65",
   "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts:501",
   "scripts/auto-scheduler-coverage.mjs:378",
-  "scripts/auto-scheduler-coverage.mjs:382"
+  "scripts/auto-scheduler-coverage.mjs:382",
+  "src/app/screens/FieldRanksScreen.test.tsx:346",
+  "src/app/screens/FieldRanksScreen.test.tsx:348",
+  "src/app/screens/FieldRanksScreen.test.tsx:361",
+  "src/app/screens/FieldRanksScreen.test.tsx:365",
+  "src/app/screens/FieldRanksScreen.test.tsx:393",
+  "src/app/screens/FieldRanksScreen.test.tsx:399"
 ]
