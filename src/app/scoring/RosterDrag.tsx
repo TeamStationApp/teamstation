@@ -26,10 +26,15 @@ import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
 import {
   RosterClipContext,
   type RosterHover,
+  RosterOutContext,
   useRosterGesture,
   useRosterHover
 } from './RosterDragContext'
-import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
+import {
+  rosterCardOut,
+  type RosterDragProps,
+  type RosterGripProps
+} from './rosterDragProps'
 import type { RosterPoint, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
@@ -136,9 +141,28 @@ export function RosterGrip({
 }
 
 export function RosterDrag(props: RosterDragProps): React.ReactElement {
+  const out = useContext(RosterOutContext)
+  return (
+    <DragCard
+      {...(out ? rosterCardOut(props) : props)}
+      shownId={props.playerId}
+    />
+  )
+}
+
+function DragCard(
+  props: RosterDragProps & {
+    /** The player drawn, whom a card on its way out still shows. */
+    shownId?: number
+  }
+): React.ReactElement {
   const engine = useRosterGesture()
   const source = useId()
   const lifted = useRosterLifted(source)
+  const { onLifted } = props
+  useLayoutEffect(() => {
+    onLifted?.(lifted)
+  }, [lifted, onLifted])
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const node = useRef<HTMLDivElement>(null)
@@ -198,8 +222,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     hold.cancel()
     contact.current = null
     pressed.current = null
-    if (engine.active?.id === latest.current.playerId) engine.cancel()
-  }, [engine, hold])
+    if (engine.active?.source === source) engine.cancel()
+  }, [engine, hold, source])
   useEffect(() => {
     const host = node.current!
     const start = (event: TouchEvent): void => {
@@ -414,7 +438,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   return (
     <div
       ref={node}
-      data-roster-player={props.playerId}
+      data-roster-player={props.shownId}
       data-roster-target={props.targetId}
       role={
         props.onTap != null
@@ -449,7 +473,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
             : undefined,
         flexDirection: 'column',
         gap: ROSTER_CARD_GAP,
-        marginBottom: lifted ? -ROSTER_CARD_GAP : undefined,
+        marginBottom: lifted && onLifted == null ? -ROSTER_CARD_GAP : undefined,
         // An immediate card owns its touches: the field it sits on never
         // scrolls, and the browser must not take a short move for a pan.
         touchAction: props.immediate === true ? 'none' : 'auto',
@@ -615,7 +639,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           <RosterCardSlot
             source={source}
             target={props.targetId}
-            player={props.playerId}
+            player={props.shownId}
           >
             {props.children}
           </RosterCardSlot>
@@ -624,7 +648,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         <RosterCardSlot
           source={source}
           target={props.targetId}
-          player={props.playerId}
+          player={props.shownId}
         >
           {props.children}
         </RosterCardSlot>

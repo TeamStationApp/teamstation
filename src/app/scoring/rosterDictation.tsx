@@ -19,7 +19,7 @@ import {
   createDictatedPlayers,
   type CreateRosterPlayer
 } from './createDictatedPlayers'
-import { AskCard, useDictationControls } from './DictationButton'
+import { AskCard, askId, useDictationControls } from './DictationButton'
 import { upcoming } from './dictationHook'
 import type { DictationSocket, OpenMicrophone } from './dictationTypes'
 import type { PlayerDraft } from './playerDraft'
@@ -385,6 +385,16 @@ export function useRosterDictation({
               }}
             />
           ) : undefined
+        }
+        askId={
+          ask != null
+            ? askId(ask)
+            : question == null
+              ? undefined
+              : [
+                  question.question,
+                  ...question.options.map(option => option.label)
+                ].join('|')
         }
       />
     ),

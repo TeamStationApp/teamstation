@@ -1,5 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { useKept } from '../components/Expanding'
+import { EXIT_MS, usePresence } from '../components/stateMotion'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { outcomeAvailable } from './battedBall'
@@ -20,7 +22,8 @@ import {
   SCORING_MENU,
   ScoringMenuLabel
 } from './ScoringMenuAppearance'
-import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
+import { restingRect, rowAt, ScoringMenuPanel } from './ScoringMenuPanel'
+import { scoringMenuRow } from './scoringMenuWebStyle'
 
 export { PRIMARY_OUTCOMES }
 
@@ -80,7 +83,8 @@ export function OutcomePicker({
   const outPanel = useRef<HTMLDivElement>(null)
   // Over the deck, as the native menu is: right-aligned with this button, its
   // submenu to its left, both inside the deck's width and so the field column.
-  const anchor = useMenuAnchor(mode != null, trigger)
+  const drawn = usePresence(mode != null, EXIT_MS)
+  const anchor = useMenuAnchor(drawn, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
   const panelWidth =
     anchor == null
@@ -157,12 +161,19 @@ export function OutcomePicker({
     close()
     onChoose(value as Outcome)
   }
-  const hoverAt = (x: number, y: number): HTMLElement | undefined => {
-    return (
-      document
-        .elementsFromPoint(x, y)
-        .map(node => node.closest<HTMLElement>('[data-outcome]'))
-        .find(node => node != null) ?? undefined
+  const hoverAt = (x: number, y: number): HTMLElement | undefined =>
+    rowAt([outPanel.current, main.current], '[data-outcome]', x, y)
+  /** Where the submenu of a row opens: level with where the row rests. */
+  const levelWith = (item: HTMLElement): void => {
+    if (main.current == null) return
+    setSubmenuTop(
+      Math.max(
+        12,
+        Math.min(
+          window.innerHeight - menuBottom - SCORING_MENU.outPanelHeight,
+          restingRect(item, main.current).top
+        )
+      )
     )
   }
   const move = (event: React.PointerEvent): void => {
@@ -185,15 +196,7 @@ export function OutcomePicker({
       grace.clear()
       aimFrom.current = pointer
       setSubmenu(value)
-      setSubmenuTop(
-        Math.max(
-          12,
-          Math.min(
-            window.innerHeight - menuBottom - SCORING_MENU.outPanelHeight,
-            item.getBoundingClientRect().top
-          )
-        )
-      )
+      levelWith(item)
     } else if (item != null && main.current?.contains(item) === true) {
       // Another row, crossed on the way to the open submenu, waits out the
       // grace; one the pointer rests on, or reaches heading elsewhere, closes it.
@@ -282,6 +285,10 @@ export function OutcomePicker({
     WebkitUserSelect: 'none',
     WebkitTouchCallout: 'none'
   }
+  const submenus = useKept(
+    mode != null && submenu != null ? [submenu] : [],
+    key => key
+  )
   return (
     <div
       style={{
@@ -362,153 +369,127 @@ export function OutcomePicker({
         <ControlFace kind="contact" contact={contactKind} />
       </button>
       {mode != null && (
-        <>
-          <div
-            aria-label="Dismiss outcomes"
-            onClick={close}
-            style={{ position: 'fixed', inset: 0, zIndex: 19 }}
-          />
-          <div
-            ref={main}
-            role="menu"
-            aria-label={`${label} outcomes`}
-            style={{
-              ...scoringMenuPanel,
-              position: 'fixed',
-              zIndex: 20,
-              right:
-                anchor == null ? 12 : window.innerWidth - anchor.triggerRight,
-              bottom: menuBottom,
-              width: panelWidth ?? 'min(230px, 46vw)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 0,
-              maxHeight: `calc(100dvh - ${menuBottom + 12}px)`,
-              overflowY: 'auto'
-            }}
-          >
-            {(mode === 'drag' ? [...outcomes].reverse() : outcomes).map(
-              value => (
-                <button
-                  role="menuitem"
-                  data-outcome={value}
-                  key={value}
-                  aria-label={value}
-                  onPointerEnter={() => {
-                    setHover(value)
-                  }}
-                  onPointerLeave={() => {
-                    setHover('')
-                  }}
-                  onFocus={() => {
-                    setHover(value)
-                  }}
-                  onBlur={() => {
-                    setHover('')
-                  }}
-                  style={{
-                    ...scoringMenuRow(hover === value)
-                  }}
-                  onClick={event => {
-                    if (parents.includes(value))
-                      setSubmenuTop(
-                        Math.max(
-                          12,
-                          Math.min(
-                            window.innerHeight -
-                              menuBottom -
-                              SCORING_MENU.outPanelHeight,
-                            event.currentTarget.getBoundingClientRect().top
-                          )
-                        )
-                      )
-                    select(value)
-                  }}
-                >
-                  <ScoringMenuLabel
-                    label={
-                      value === DOUBLE_PLAY
-                        ? lstrings.scoring_double_play
-                        : value
-                    }
-                    active={hover === value}
-                    chevron={parents.includes(value) ? 'left' : undefined}
-                  />
-                </button>
-              )
-            )}
-          </div>
-          {submenu != null && (
-            <div
-              key={submenu}
-              role="menu"
-              aria-label={
-                submenu === DOUBLE_PLAY
-                  ? lstrings.scoring_double_play_menu
-                  : 'Batter Out options'
-              }
-              ref={outPanel}
+        <div
+          aria-label="Dismiss outcomes"
+          onClick={close}
+          style={{ position: 'fixed', inset: 0, zIndex: 19 }}
+        />
+      )}
+      <ScoringMenuPanel
+        open={mode != null}
+        label={`${label} outcomes`}
+        panelRef={main}
+        origin="100% 100%"
+        maxHeight={`calc(100dvh - ${menuBottom + 12}px)`}
+        frame={{
+          right: anchor == null ? 12 : window.innerWidth - anchor.triggerRight,
+          bottom: menuBottom,
+          width: panelWidth ?? 'min(230px, 46vw)'
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          {(mode === 'drag' ? [...outcomes].reverse() : outcomes).map(value => (
+            <button
+              role="menuitem"
+              data-outcome={value}
+              key={value}
+              aria-label={value}
+              onPointerEnter={() => {
+                setHover(value)
+              }}
+              onPointerLeave={() => {
+                setHover('')
+              }}
+              onFocus={() => {
+                setHover(value)
+              }}
+              onBlur={() => {
+                setHover('')
+              }}
               style={{
-                ...scoringMenuPanel,
-                position: 'fixed',
-                zIndex: 20,
-                left: outLeft,
-                top: submenuTop,
-                maxHeight: `calc(100dvh - ${menuBottom + 12}px)`,
-                overflowY: 'auto',
-                width: panelWidth ?? 'min(230px, 46vw)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 0
+                ...scoringMenuRow(hover === value)
+              }}
+              onClick={event => {
+                if (parents.includes(value)) levelWith(event.currentTarget)
+                select(value)
               }}
             >
-              {submenu === DOUBLE_PLAY ? null : <OutTypeHeader />}
-              {(submenu === DOUBLE_PLAY
-                ? doublePlays
-                : OUT_TYPES.map(value => ({
-                    key: value,
-                    label: value,
-                    subtext: undefined,
-                    bases: undefined
-                  }))
-              ).map(item => (
-                <button
-                  role="menuitem"
-                  key={item.key}
-                  data-outcome={item.key}
-                  aria-label={item.label}
-                  onPointerEnter={() => {
-                    setHover(item.key)
-                  }}
-                  onPointerLeave={() => {
-                    setHover('')
-                  }}
-                  onFocus={() => {
-                    setHover(item.key)
-                  }}
-                  onBlur={() => {
-                    setHover('')
-                  }}
-                  style={{
-                    ...scoringMenuRow(hover === item.key)
-                  }}
-                  onClick={() => {
-                    if (disabled) return
-                    select(item.key)
-                  }}
-                >
-                  <ScoringMenuLabel
-                    label={item.label}
-                    subtext={item.subtext}
-                    bases={item.bases}
-                    active={hover === item.key}
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-        </>
-      )}
+              <ScoringMenuLabel
+                label={
+                  value === DOUBLE_PLAY ? lstrings.scoring_double_play : value
+                }
+                active={hover === value}
+                chevron={parents.includes(value) ? 'left' : undefined}
+              />
+            </button>
+          ))}
+        </div>
+      </ScoringMenuPanel>
+      {submenus.map(panel => (
+        <ScoringMenuPanel
+          key={panel.key}
+          open={panel.open}
+          label={
+            panel.key === DOUBLE_PLAY
+              ? lstrings.scoring_double_play_menu
+              : 'Batter Out options'
+          }
+          panelRef={outPanel}
+          origin="100% 0%"
+          maxHeight={`calc(100dvh - ${menuBottom + 12}px)`}
+          frame={{
+            left: outLeft,
+            top: submenuTop,
+            width: panelWidth ?? 'min(230px, 46vw)'
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {panel.key === DOUBLE_PLAY ? null : <OutTypeHeader />}
+            {(panel.key === DOUBLE_PLAY
+              ? doublePlays
+              : OUT_TYPES.map(value => ({
+                  key: value,
+                  label: value,
+                  subtext: undefined,
+                  bases: undefined
+                }))
+            ).map(item => (
+              <button
+                role="menuitem"
+                key={item.key}
+                data-outcome={item.key}
+                aria-label={item.label}
+                onPointerEnter={() => {
+                  setHover(item.key)
+                }}
+                onPointerLeave={() => {
+                  setHover('')
+                }}
+                onFocus={() => {
+                  setHover(item.key)
+                }}
+                onBlur={() => {
+                  setHover('')
+                }}
+                style={{
+                  ...scoringMenuRow(hover === item.key)
+                }}
+                onClick={() => {
+                  if (disabled) return
+                  select(item.key)
+                }}
+              >
+                <ScoringMenuLabel
+                  label={item.label}
+                  subtext={item.subtext}
+                  bases={item.bases}
+                  active={hover === item.key}
+                />
+              </button>
+            ))}
+          </div>
+        </ScoringMenuPanel>
+      ))}
     </div>
   )
 }

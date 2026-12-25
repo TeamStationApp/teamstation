@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { dictationModelOf } from '../../common/api'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { scoringPreferences } from './scoringPreferences'
 import { ScoringSettings } from './ScoringSettings'

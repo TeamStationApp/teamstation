@@ -5,6 +5,7 @@ import type { Page } from '../../../core/web'
 import { type FieldDriver, maestroDriver } from '../../fieldPointer'
 import { FIELD_SCENE_PROBE, THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { staying } from '../../staying'
 import { enabled, pressControl } from '../webScorer'
 
 /**
@@ -250,7 +251,7 @@ export class ScoringField {
 
   /** Whether anything matches `css` now. */
   async has(css: string): Promise<boolean> {
-    return (await this.page.$(css)) != null
+    return (await this.page.$(staying(css))) != null
   }
 
   /** The box of the first match of `css`. */
@@ -260,9 +261,9 @@ export class ScoringField {
     )) as Rect
   }
 
-  /** The centre of the control labelled `label`. */
+  /** The centre of the control labelled `label`, once it holds still. */
   async centre(label: string): Promise<Point> {
-    const r = await this.rect(labelled(label))
+    const r = await this.still(labelled(label))
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
   }
 

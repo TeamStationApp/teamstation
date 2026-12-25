@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { completeMotions } from '../../test/scoringHelpers'
+import { act } from '../../test/settledAct'
 import { errorState } from './errorAttribution.test'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { scoringReducer } from './scoringMachine'
@@ -76,5 +77,43 @@ it('lists involved error defenders once with jersey then full name and preserves
     await act(async () => {
       root.unmount()
     })
+  }
+})
+
+it('names a stand-in at an empty position by the position, and credits the error to it', async function () {
+  const state = scoringReducer(completeMotions(errorState()), {
+    type: 'DEFENDER',
+    generation: 0
+  })
+  state.runnerAction!.defensiveRoute!.push({
+    id: 'SS',
+    point: { x: -10, z: -30 }
+  })
+  const events: ScoringEvent[] = []
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(
+        <ErrorCreditSheet
+          state={state}
+          dispatch={e => {
+            events.push(e)
+          }}
+        />
+      )
+    })
+    await act(async () => {
+      document.querySelector<HTMLElement>('[aria-label="Error by SS"]')!.click()
+    })
+    expect(events).deep.equals([
+      { type: 'ERROR_CREDIT', id: 'SS', generation: 0 }
+    ])
+  } finally {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
   }
 })

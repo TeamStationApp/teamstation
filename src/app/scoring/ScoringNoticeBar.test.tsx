@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Animated, Platform, Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -103,34 +104,34 @@ describe('the scoring notice bar', function () {
   })
   it('keeps the report still when the text changes and slides only on entry and exit', async () => {
     reduced = false
-    const timing = Animated.timing
-    const moves: number[] = []
-    const observedTiming: typeof Animated.timing = (value, config) => {
-      moves.push(Number(config.toValue))
-      expect(config.duration).equals(200)
-      return timing(value, { ...config, duration: 1 })
+    /** The distances it was drawn off its place while `notice` came in. */
+    const slid = async (notice: ScoringNotice | null): Promise<number[]> => {
+      const seen: number[] = []
+      const watching = setInterval(() => {
+        const strip = host.firstElementChild as HTMLElement | null
+        const moved = /translateY\(([\d.]+)px\)/.exec(
+          strip?.style.transform ?? ''
+        )
+        if (moved != null) seen.push(Number(moved[1]))
+      }, 5)
+      try {
+        await draw(notice)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 400))
+        })
+      } finally {
+        clearInterval(watching)
+      }
+      return seen
     }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      value: observedTiming
-    })
-    try {
-      await draw(null)
-      await draw(report('First report'))
-      await draw(report('Second report'))
-      expect(label().textContent).equals('Second report')
-      await draw(null)
-      expect(moves).deep.equals([0, 1])
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60))
-      })
-      expect(host.textContent).equals('')
-    } finally {
-      Object.defineProperty(Animated, 'timing', {
-        configurable: true,
-        value: timing
-      })
-    }
+    await draw(null)
+    const entry = await slid(report('First report'))
+    expect(Math.max(...entry)).greaterThan(0)
+    expect(entry.at(-1)).equals(0)
+    expect(Math.max(...(await slid(report('Second report'))))).equals(0)
+    expect(label().textContent).equals('Second report')
+    expect(Math.max(...(await slid(null)))).greaterThan(0)
+    expect(host.textContent).equals('')
   })
   it('shows full details and the discard and retry choices from the held button', async () => {
     await draw({ kind: 'held', text: 'Not sent: Refused lineup' })

@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { Health } from '../../common/api'
@@ -16,8 +16,11 @@ import {
 import { FakeDictationSocket } from '../../test/dictationFakes'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
+import * as webButton from './DictationButton'
 import { useDictationControls } from './DictationButton'
+import * as nativeButton from './DictationButton.native'
 import type { DictationButtonProps } from './dictationTypes'
 import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
 import { gameFixture } from './isUnscoredGame.test'
@@ -1590,5 +1593,11 @@ describe('the dictation socket address', function () {
       'ws://127.0.0.1:9100/api/v1/dictation'
     )
     expect(dictationUrl('/api/v1')).equals('ws://localhost/api/v1/dictation')
+  })
+})
+
+describe('the dictation button on a phone', function () {
+  it('exports all that the browser one does', function () {
+    expect(nativeButton).to.have.all.keys(Object.keys(webButton))
   })
 })

@@ -1,12 +1,13 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { GameLineupsResponse } from '../../common/api'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { copyState, type GameState } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { guestRenames } from './guestRenames'
@@ -154,6 +155,11 @@ describe('a roster screen following the lineups', function () {
     host.querySelectorAll('[aria-label^="Reorder "]').length
   /** The last batter taken out of the lineup: the draft is dirty. */
   const dirty = async (): Promise<void> => {
+    await act(async () => {
+      host
+        .querySelector<HTMLElement>('[role="tab"][aria-label="Lineup"]')!
+        .click()
+    })
     const remove = [
       ...host.querySelectorAll<HTMLElement>('[aria-label^="Remove "]')
     ].at(-1)
@@ -365,6 +371,11 @@ describe('a roster screen following the lineups', function () {
     await click('Cancel')
     expect(banner()).equals(null)
     expect(reloads()).equals(1)
+    await act(async () => {
+      host
+        .querySelector<HTMLElement>('[role="tab"][aria-label="Lineup"]')!
+        .click()
+    })
     expect(lineup()).equals(9)
   })
 

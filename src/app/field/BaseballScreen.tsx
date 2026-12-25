@@ -30,8 +30,10 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { GlassView } from '../components/GlassView'
 import { PillButton } from '../components/PillTabs'
 import { EASE_OUT } from '../components/presenceMotion'
+import { EXIT_MS, useHeld, usePresence } from '../components/stateMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
+import { FIELD_SCALE, FieldMotion } from '../scoring/FieldMotion'
 import {
   InstructionToast,
   type ScoreboardBounds,
@@ -558,6 +560,8 @@ function StripLine({
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
+  /** Where the popup opened, kept while it goes back into the button. */
+  const historyDrawn = useHeld(historyBounds, EXIT_MS)
   const undoButton = useRef<React.ComponentRef<typeof View>>(null)
   const undoStrength = useStrength(props.historyLabel != null, 0.5)
   const {
@@ -620,6 +624,11 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const showDone =
     (props.instruction != null || props.remainingMs != null) &&
     (props.onFinish != null || props.remainingMs != null)
+  const controlsShown =
+    props.walkUpControl != null || props.dictationControl != null || showDone
+  const controlRow = usePresence(controlsShown, EXIT_MS)
+  // The microphone keeps its place in the row until it has gone.
+  const microphone = usePresence(props.dictationControl != null, EXIT_MS)
   return (
     <View
       // Over a kept field, the field shows through, and takes the touches
@@ -637,10 +646,11 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
         setViewportWidth(event.nativeEvent.layout.width)
       }}
     >
-      {historyBounds != null && (
+      {historyDrawn != null && (
         <HistoryPopup
+          open={historyBounds != null}
           viewport={{ width: viewportWidth, height: viewportHeight }}
-          bounds={historyBounds}
+          bounds={historyDrawn}
           rows={(props.historyRows ?? []).slice(-6)}
           onClose={closeHistory}
           onSelect={target => {
@@ -719,7 +729,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                 pointerEvents="box-none"
                 style={{ position: 'absolute', top: 0, left: 0, right: 0 }}
               >
-                {props.dictationLog}
+                <FieldMotion open={props.dictationLog != null}>
+                  {props.dictationLog}
+                </FieldMotion>
               </View>
             </View>
           )}
@@ -772,9 +784,11 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           minTop={toastTopBelow(menuButton)}
           below={props.dictationLog == null ? 0 : DICTATION_LOG_HEIGHT + 8}
         />
-        {props.onDismissHint != null && (
-          <SwitchHitterHint bounds={bounds} onDismiss={props.onDismissHint} />
-        )}
+        <SwitchHitterHint
+          open={props.onDismissHint != null}
+          bounds={bounds}
+          onDismiss={props.onDismissHint}
+        />
         {props.children}
         <View
           pointerEvents="box-none"
@@ -801,9 +815,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
             controlsAboveStyle(props.controlsAbove === true, Platform.OS)
           ]}
         >
-          {(props.walkUpControl != null ||
-            props.dictationControl != null ||
-            showDone) && (
+          {controlRow && (
             <View
               pointerEvents="box-none"
               testID="walk-up-row"
@@ -818,38 +830,43 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
               }}
             >
               <View pointerEvents="box-none" style={{ width: row.buttonWidth }}>
-                {props.walkUpControl}
+                <FieldMotion
+                  open={props.walkUpControl != null}
+                  from={FIELD_SCALE}
+                  appear={false}
+                >
+                  {props.walkUpControl}
+                </FieldMotion>
               </View>
               <View pointerEvents="none" style={{ flex: 1 }} />
-              {showDone && (
-                <View
-                  pointerEvents="box-none"
-                  style={{
-                    width: DONE_WIDTH,
-                    marginRight: props.dictationControl == null ? 0 : 6
-                  }}
-                >
-                  <PillButton
-                    testID="scoring-done-pill"
-                    fitLabel
-                    label={lstrings.common_done}
-                    accessibilityLabel={sprintf(
-                      lstrings.scoring_bottom_action,
-                      props.finishLabel ?? lstrings.scoring_finish_at_bat
-                    )}
-                    disabled={props.canFinish !== true}
-                    onPress={props.onFinish}
-                  />
-                </View>
-              )}
-              {props.dictationControl != null && (
-                <View
-                  pointerEvents="box-none"
-                  style={{ width: row.buttonWidth }}
-                >
-                  {props.dictationControl}
-                </View>
-              )}
+              <FieldMotion
+                open={showDone}
+                from={FIELD_SCALE}
+                style={{
+                  width: DONE_WIDTH,
+                  marginRight: microphone ? 6 : 0
+                }}
+              >
+                <PillButton
+                  testID="scoring-done-pill"
+                  fitLabel
+                  label={lstrings.common_done}
+                  accessibilityLabel={sprintf(
+                    lstrings.scoring_bottom_action,
+                    props.finishLabel ?? lstrings.scoring_finish_at_bat
+                  )}
+                  disabled={props.canFinish !== true}
+                  onPress={props.onFinish}
+                />
+              </FieldMotion>
+              <FieldMotion
+                open={props.dictationControl != null}
+                from={FIELD_SCALE}
+                appear={false}
+                style={{ width: row.buttonWidth }}
+              >
+                {props.dictationControl}
+              </FieldMotion>
             </View>
           )}
           <View
