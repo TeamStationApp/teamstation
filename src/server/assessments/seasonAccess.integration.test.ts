@@ -362,13 +362,22 @@ describe('who sees a season’s assessments', function () {
       assessment: `${root()}/rule-mine`,
       results: `${root()}/rule-mine/results`,
       csv: `${root()}/rule-mine/results?format=csv`,
-      board: `/leagues/${f.leagueA}/drafts/rule-draft`
+      board: `/leagues/${f.leagueA}/drafts/rule-draft`,
+      preview: `/leagues/${f.leagueA}/drafts/rule-draft/import-preview`
     }
     /** What each read shows of Hank Aaron: his full name, a short one, or a refusal. */
     const shown = async (user: number): Promise<Record<string, string>> => {
       const all: Record<string, string> = {}
       for (const [read, path] of Object.entries(reads)) {
-        const answer = await f.h.request('GET', path, undefined, user)
+        const answer =
+          read === 'preview'
+            ? await f.h.request(
+                'POST',
+                path,
+                { assessmentIds: ['rule-mine'] },
+                user
+              )
+            : await f.h.request('GET', path, undefined, user)
         const text = await answer.text()
         if (answer.status !== 200) {
           expect(answer.status, `${user} ${read}`).within(403, 404)
@@ -389,7 +398,8 @@ describe('who sees a season’s assessments', function () {
       season: 'refused',
       assessment: 'short',
       results: 'short',
-      board: 'refused'
+      board: 'refused',
+      preview: 'refused'
     })
     expect((await shown(ASSESSOR)).csv, 'assessor').not.equals('full')
     expect(await shown(HEAD_COACH), 'head coach').deep.equals({
