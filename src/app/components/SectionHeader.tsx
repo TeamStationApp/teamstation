@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CrossFade } from './CrossFade'
 import { CarriedFade } from './Moved'
-import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 export interface SectionHeaderProps {
   title: string
@@ -73,14 +71,15 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   const styles = getStyles(useTheme())
   // The pills and the note on the header's first draw stand there at once, so
   // a screen looks and measures as it loads; one that joins later fades in,
-  // and one that leaves fades out where it stood. Pills that go with their
-  // header have no fade of their own: an `exiting` would play once the part
-  // that holds the header had faded, and bring them back.
+  // and one that leaves fades out where it stood. One that goes with its
+  // header has no fade of its own: an `exiting` would play once the part that
+  // holds the header had faded, and bring it back.
   const drawn = useRef(false)
   useEffect(() => {
     drawn.current = true
   }, [])
-  const had = useRef({ noteActions: false, actions: false })
+  const had = useRef({ note: false, noteActions: false, actions: false })
+  if (note != null) had.current.note = true
   if (noteActions.length > 0) had.current.noteActions = true
   if (actions.length > 0) had.current.actions = true
   /**
@@ -182,17 +181,18 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
       )}
       <View style={styles.right}>
         {had.current.noteActions && pills('note', noteActions)}
-        {note != null && (
+        {had.current.note && (
           // Each count in a pill of its own width, the old one leaving from
           // the same right edge: one pill would change its width in a frame.
-          <Animated.View
-            entering={drawn.current ? FADE_IN : undefined}
-            exiting={FADE_OUT}
+          <CarriedFade
+            id={note ?? ''}
+            appear={drawn.current}
+            anchor="end"
+            hold
+            style={styles.count}
           >
-            <CarriedFade id={note} anchor="end" hold>
-              {count}
-            </CarriedFade>
-          </Animated.View>
+            {count}
+          </CarriedFade>
         )}
         {actionLabel != null && onAction != null && (
           <Pressable
@@ -234,6 +234,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // So a count that grows beside it moves no edge of it.
   ownWidth: { alignSelf: 'flex-start' as const },
   held: { minHeight: 48 },
+  // As tall with no count, which fades out where it stood.
+  count: { minHeight: theme.rem(1.5) },
   right: {
     flexDirection: 'row',
     alignItems: 'center',
