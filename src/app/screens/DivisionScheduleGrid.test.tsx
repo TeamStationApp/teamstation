@@ -14,7 +14,9 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { gridDraws } from '../../test/gridDraws'
+import { changeTextSize, rowHeights } from '../../test/textSize'
 import { hasLabel, tapLabel } from '../../test/venueDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { ControlsBusy } from '../components/RemoveText'
 import {
   DivisionScheduleGrid,
@@ -486,6 +488,59 @@ describe('one league’s division schedule grid in a run', () => {
   }
   const labelled = (label: string): HTMLElement =>
     document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+
+  it('keeps its names level with their cells at a larger text size, its columns as wide as their words', async () => {
+    await mountGrid({}, ['sea_a'])
+    const grid = document.querySelector(
+      '[data-testid="division-schedule-grid"]'
+    )!
+    const [names, cells] = grid.firstElementChild!.children
+    const heights = (): string[][] =>
+      [names, cells].map(part =>
+        rowHeights(part, '*').filter(height => /^(52|64|78|96)px$/.test(height))
+      )
+    const constraints = (): string =>
+      getComputedStyle(
+        document.querySelector('[data-testid^="grid-constraints-"]')!
+      ).width
+    expect(heights()).deep.equals([
+      ['52px', '64px'],
+      ['52px', '64px']
+    ])
+    expect(constraints()).equals('92px')
+    const back = await changeTextSize(1.5)
+    expect(heights()).deep.equals([
+      ['78px', '96px'],
+      ['78px', '96px']
+    ])
+    expect(constraints()).equals('138px')
+    await back()
+    expect(constraints()).equals('92px')
+  })
+
+  it('has room beside the check box for a long word of a name at any text size, and for the cells beside the names', async () => {
+    const names = (): CSSStyleDeclaration =>
+      getComputedStyle(
+        document.querySelector('[data-testid="division-schedule-names"]')!
+      )
+    for (const [width, normal, larger] of [
+      [375, '164px', '246px'],
+      [1280, '192px', '288px']
+    ] as const) {
+      const undo = fakeWindowSize({ width })
+      try {
+        await mountGrid({}, ['sea_a'])
+        expect(names().width).equals(normal)
+        const back = await changeTextSize(1.5)
+        expect(names().width).equals(larger)
+        expect(names().maxWidth).equals('60%')
+        await back()
+      } finally {
+        await unmount()
+        undo()
+      }
+    }
+  })
 
   it('names the league at the head of its names, beside its emblem', async () => {
     await mountGrid({})

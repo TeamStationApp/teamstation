@@ -4,13 +4,17 @@ import React, { act, createRef, useState } from 'react'
 
 import type { CrossGroup } from '../../common/divisionScheduling'
 import { TEAM_TINTS } from '../../common/teamTints'
-import { propsAbove } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
+import { changeTextSize } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
-import type { SpreadsheetHandle } from '../components/SpreadsheetTable'
+import {
+  SpreadsheetCell,
+  type SpreadsheetHandle
+} from '../components/SpreadsheetTable'
 import {
   balanceLines,
   type GroupMember,
@@ -110,6 +114,50 @@ describe('the division groups’ table', () => {
     saved = []
   })
 
+  it('has columns as wide as their words at a larger text size, their cells as wide as their heads', async () => {
+    await mount(<Page first={[scheduled(majors)]} />)
+    const width = (node: Element): string => getComputedStyle(node).width
+    /** How wide a column's head is, and the box of its cell around a control. */
+    const widths = (
+      title: string,
+      inside: string
+    ): Array<string | undefined> => [
+      width(
+        [...document.querySelectorAll('[dir="auto"]')].find(
+          node => node.textContent === title
+        )!
+      ),
+      [...parents(document.querySelector(inside)!)]
+        .map(width)
+        // Not the check box's own target, 48 points at any text size.
+        .find(size => parseFloat(size) > 48)
+    ]
+    const columns = (size: string, exhibition: string): void => {
+      expect([
+        widths('Field size', '[data-testid="group-cell-grp_majors-fieldSize"]'),
+        widths(
+          'Make interleague exhibition',
+          '[aria-label="Majors: Make interleague exhibition"]'
+        )
+      ]).deep.equals([
+        [size, size],
+        [exhibition, exhibition]
+      ])
+    }
+    const names = (): string =>
+      width(
+        document.querySelector('[data-testid="group-schedule-table"]')!
+          .firstElementChild!.firstElementChild!
+      )
+    columns('96px', '136px')
+    // As wide as the division grids' under it.
+    expect(names()).equals('164px')
+    const back = await changeTextSize(1.5)
+    columns('144px', '204px')
+    expect(names()).equals('246px')
+    await back()
+  })
+
   it('has a row a group under its headers, and saves each cell typed in it', async () => {
     await mount(<Page first={[scheduled(majors)]} />)
     for (const header of [
@@ -169,6 +217,33 @@ describe('the division groups’ table', () => {
     expect(parseFloat(getComputedStyle(box).left) + 12).equals(
       parseFloat(getComputedStyle(padded).paddingLeft)
     )
+  })
+
+  it('draws only the cells a tap changes, and none for a change of its page', async () => {
+    const minors = { ...majors, id: 'grp_minors', name: 'Minors' }
+    await mount(<Page first={[scheduled(majors), scheduled(minors)]} />)
+    const cells = (): Array<{ testID: string }> => propsOf(SpreadsheetCell)
+    let before = cells()
+    expect(before).length(8)
+    /** Each cell drawn since the last ask. */
+    const drawn = (): string[] => {
+      const now = cells()
+      const changed = now.filter(props => !before.includes(props))
+      before = now
+      return changed.map(({ testID }) => testID)
+    }
+    await act(async () => {
+      above('An alert')
+      show([scheduled(majors), scheduled(minors)])
+    })
+    expect(drawn()).deep.equals([])
+    await tapLabel('Majors Game minutes: 120')
+    await settle(20)
+    expect(drawn()).deep.equals(['group-cell-grp_majors-gameMinutes'])
+    await act(async () => {
+      show([scheduled({ ...majors, interleagueGames: 4 }), scheduled(minors)])
+    })
+    expect(drawn()).deep.equals(['group-cell-grp_majors-interleagueGames'])
   })
 
   it('says why a group cannot pair up, in the yellow card, while it cannot', async () => {
