@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   fill,
@@ -315,6 +316,44 @@ describe('one league’s Field Manager', () => {
     ).not.equals(null)
     expect(named()).deep.equals(['Eastside'])
     expect(titled('Eastside venues')).equals('Eastside venues')
+  })
+
+  it('fades the old heading out where it stood, with Reduce Motion on, as the league’s name takes two lines above it', async () => {
+    const { client } = fake()
+    let answer: () => void = () => undefined
+    client.group = (async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return { group: { name: 'Greater Eastside' } }
+    }) as unknown as TeamStationClient['group']
+    await show(client)
+    const heading = (words: string): Element =>
+      [...document.querySelectorAll('[role="heading"]')].find(
+        node => node.textContent === words
+      )!
+    // Where the page has everything, before the name and after.
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () =>
+        new window.DOMRect(
+          0,
+          heading('Greater Eastside venues') == null ? 228 : 247,
+          300,
+          20
+        )
+    })
+    try {
+      await act(async () => {
+        answer()
+      })
+      const old = copyOf(heading('The league’s venues'))
+      expect(old.leaving).equals(true)
+      expect(old.view.style.top).equals('-19px')
+      expect(copyOf(heading('Greater Eastside venues')).leaving).equals(false)
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+    }
   })
 
   it('swaps what it says of an empty list where it stands', async () => {

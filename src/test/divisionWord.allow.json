@@ -3996,7 +3996,6 @@
   "src/app/screens/FieldRanksScreen.tsx:135",
   "src/app/screens/FieldRanksScreen.tsx:163",
   "src/app/screens/FieldRanksScreen.tsx:202",
-  "src/app/screens/FieldManagerScreen.test.tsx:192",
   "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:144",
   "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts:402",
   "scripts/auto-scheduler-coverage.mjs:378",
@@ -4026,5 +4025,6 @@
   "src/app/screens/GroupDivisionsScreen.tsx:260",
   "src/app/screens/GroupDivisionsScreen.tsx:392",
   "e2e/tests/schedule/divisions/android-pages-and-game-settings.e2e.ts:399",
-  "e2e/tests/schedule/divisions/android-pages-and-game-settings.e2e.ts:420"
+  "e2e/tests/schedule/divisions/android-pages-and-game-settings.e2e.ts:420",
+  "src/app/screens/FieldManagerScreen.test.tsx:193"
 ]
