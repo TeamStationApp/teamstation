@@ -72,8 +72,17 @@ export function closing(): void {
     const said = commits.map(({ at, names }) => `C${at - began}:${names}`)
     const from = began
     began = 0
-    told?.(`PROBE ${from} | ${said.join(' ; ')} | ${frames}`)
+    told?.(`PROBE ${from} | ${said.join(' ; ')} | ${frames} | ${beats}`)
   }, 2500)
+}
+
+let beats = ''
+/** The pauses of the thread that draws, from the press on, longer than two frames. */
+export function beat(pressed: number, gaps: number[]): void {
+  const out: string[] = []
+  for (let i = 0; i < gaps.length; i += 2)
+    out.push(`${gaps[i] - pressed}+${gaps[i + 1]}`)
+  beats = `P ${pressed} gaps ${out.join(' ')}`
 }
 
 let frames = ''

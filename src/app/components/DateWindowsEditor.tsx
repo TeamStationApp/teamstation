@@ -9,6 +9,7 @@ import React, {
 } from 'react'
 import { Text, View } from 'react-native'
 import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { addDays, daysBetween, monthDay } from '../../common/calendarDates'
 import { calendarDateText } from '../../common/groupCreation'
@@ -19,7 +20,7 @@ import {
   MAX_WINDOW_PERIODS,
   type WindowPeriod
 } from '../../common/windowPeriods'
-import { onTold } from '../native/closeProbe'
+import { beat, onTold } from '../native/closeProbe'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionRow, CardThemeScope } from './ActionRow'
 import { dateLabel } from './BlackoutDatesEditor'
@@ -715,7 +716,23 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
           steps.current.update(id, patch)
         },
         remove: () => {
-          steps.current.remove(id)
+          const pressed = Date.now()
+          scheduleOnUI(() => {
+            'worklet'
+            const gaps: number[] = []
+            let last = Date.now()
+            const look = (): void => {
+              const now = Date.now()
+              if (now - last > 34) gaps.push(last, now - last)
+              last = now
+              if (now - pressed < 2500) requestAnimationFrame(look)
+              else scheduleOnRN(beat, pressed, gaps)
+            }
+            requestAnimationFrame(look)
+          })
+          setTimeout(() => {
+            steps.current.remove(id)
+          }, 1000)
         }
       }
       actions.set(id, found)
