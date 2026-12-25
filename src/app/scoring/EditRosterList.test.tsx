@@ -9,6 +9,7 @@ import { asRosterEntry } from '../../common/api'
 import { copyState } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringSession } from '../../test/scoringSession'
+import { eventually } from '../../test/testTime'
 import { Expanding } from '../components/Expanding'
 import { FADE_OUT_MS } from '../components/presenceMotion'
 import { StateCrossFade } from '../components/StateCrossFade'
@@ -605,6 +606,23 @@ const wait = async (ms: number): Promise<void> => {
 /** A frame or two past a fade, as the page draws them. */
 const SETTLED = 80
 
+/**
+ * Waits until `element()`'s opacity is `to`. A fade ends on its frames, and
+ * its first frame starts it: on a busy machine (the commit gate runs the
+ * whole suite at once) that frame comes late, so the fade's end is waited
+ * for, not timed.
+ */
+const fadedTo = async (element: () => Element, to: string): Promise<void> => {
+  await eventually(
+    `opacity ${to}`,
+    async () => {
+      await wait(1)
+      return getComputedStyle(element()).opacity
+    },
+    opacity => opacity === to
+  )
+}
+
 /** The first match outside what is leaving. */
 const shownIn = (within: ParentNode, css: string): HTMLElement | null =>
   [...within.querySelectorAll<HTMLElement>(css)].find(
@@ -909,8 +927,7 @@ describe('Roster tab cards: spacing and motion', function () {
     expect(wrapper().style.width).equals('48%')
     await draw(card({ disabled: false, width: '48%' }))
     expect(Number(getComputedStyle(wrapper()).opacity)).lessThan(1)
-    await wait(160 + SETTLED)
-    expect(getComputedStyle(wrapper()).opacity).equals('1')
+    await fadedTo(wrapper, '1')
     // Beside a switch, the wrapper takes the card's share of the row.
     await draw(
       card({
@@ -942,6 +959,22 @@ describe('Roster tab cards: spacing and motion', function () {
       const found = button(label)
       expect(found, label).not.equals(null)
       await act(async () => {
+        found!.click()
+      })
+    }
+    /**
+     * `press` in a synchronous `act`, for a read of what the tap leaves
+     * drawn only for `FADE_OUT_MS` (a leaving pane, a lagged arrangement):
+     * the tap's renders and effects are all flushed before it returns, and
+     * no timer runs until the reads after it are done. An awaited `act`
+     * yields to the event loop between its flushes, and on a busy machine
+     * (the commit gate runs the whole suite at once) the pane's timer can
+     * run out inside it.
+     */
+    const pressNow = (label: string): void => {
+      const found = button(label)
+      expect(found, label).not.equals(null)
+      act(() => {
         found!.click()
       })
     }
@@ -1045,15 +1078,16 @@ describe('Roster tab cards: spacing and motion', function () {
       await draw(<RosterEditor state={state} onSave={() => undefined} />)
       const roster = (): HTMLElement => testId('Roster panel')
       const lineup = (): HTMLElement => testId('Lineup panel')
-      await press('Lineup')
+      pressNow('Lineup')
       const first = dragKey()
       // Leaving, the Roster panel lies over the Lineup one, fading out.
       expect(getComputedStyle(roster()).position).equals('absolute')
       expect(roster().getAttribute('aria-hidden')).equals('true')
       await wait(FADE_OUT_MS + SETTLED)
       expect(getComputedStyle(roster()).display).equals('none')
+      await fadedTo(roster, '0')
       await press('Defense')
-      await press('Roster')
+      pressNow('Roster')
       // Shown again, faded in from nothing; nothing in it moves.
       expect(Number(getComputedStyle(roster()).opacity)).lessThan(1)
       for (const props of wrappersOf(host).values())
@@ -1066,9 +1100,9 @@ describe('Roster tab cards: spacing and motion', function () {
       expect(
         lineup().querySelector('[data-testid="Defense roster grid"]')
       ).not.equals(null)
-      await wait(160 + SETTLED)
+      await wait(FADE_OUT_MS + SETTLED)
       expect(getComputedStyle(lineup()).display).equals('none')
-      expect(getComputedStyle(roster()).opacity).equals('1')
+      await fadedTo(roster, '1')
       await press('Lineup')
       expect(dragKey()).not.equals(first)
     })
@@ -1111,7 +1145,7 @@ describe('Roster tab cards: spacing and motion', function () {
       const pillColor = getComputedStyle(
         testId('Box Score pill')
       ).backgroundColor
-      await press('Plan')
+      pressNow('Plan')
       // Box Score fades out over Plan, still drawn, untouchable.
       expect(getComputedStyle(box()).position).equals('absolute')
       expect(getComputedStyle(box()).pointerEvents).equals('none')
@@ -1119,22 +1153,22 @@ describe('Roster tab cards: spacing and motion', function () {
       expect(box().textContent).includes('Line score here')
       expect(getComputedStyle(plan()).position).not.equals('absolute')
       expect(Number(getComputedStyle(plan()).opacity)).lessThan(1)
-      await wait(160 + SETTLED)
+      await wait(FADE_OUT_MS + SETTLED)
       expect(getComputedStyle(box()).display).equals('none')
       expect(box().textContent).equals('')
-      expect(getComputedStyle(thumb).opacity).equals('1')
-      expect(getComputedStyle(fill).opacity).equals('0')
+      await fadedTo(() => thumb, '1')
+      await fadedTo(() => fill, '0')
       // The pill's own colour is the idle one whether or not it is chosen.
       expect(getComputedStyle(testId('Box Score pill')).backgroundColor).equals(
         pillColor
       )
-      await press('Box Score')
+      pressNow('Box Score')
       expect(getComputedStyle(plan()).position).equals('absolute')
       expect(plan().getAttribute('aria-hidden')).equals('true')
-      await wait(160 + SETTLED)
+      await wait(FADE_OUT_MS + SETTLED)
       expect(getComputedStyle(plan()).display).equals('none')
       // Box Score to Roster: the box score fades out over the roster.
-      await press('Roster')
+      pressNow('Roster')
       expect(getComputedStyle(box()).position).equals('absolute')
       expect(box().getAttribute('aria-hidden')).equals('true')
       // His one team: a press of every tab never leaves a list behind.
@@ -1144,7 +1178,7 @@ describe('Roster tab cards: spacing and motion', function () {
       }
       await wait(FADE_OUT_MS + SETTLED)
       // Roster to Box Score: the roster fades out over it.
-      await press('Box Score')
+      pressNow('Box Score')
       expect(getComputedStyle(testId('Roster panel')).position).equals(
         'absolute'
       )
@@ -1565,7 +1599,7 @@ describe('Roster tab cards: spacing and motion', function () {
         const selectorFibers = (): Fiber[] =>
           fibersOf(host).filter(one => one.type === RosterSelector)
         const before = selectorFibers()
-        await press('Defense')
+        pressNow('Defense')
         // At the tap the block keeps its arrangement and fades out, while
         // the thumb is already on its way to Defense.
         expect(block().style.flexDirection).equals('column')
@@ -1574,8 +1608,7 @@ describe('Roster tab cards: spacing and motion', function () {
         expect(Number(getComputedStyle(block()).opacity)).lessThan(1)
         await wait(FADE_OUT_MS / 2 + SETTLED)
         expect(block().style.flexDirection).equals('row')
-        await wait(160 + SETTLED)
-        expect(getComputedStyle(block()).opacity).equals('1')
+        await fadedTo(block, '1')
         // The same two pills throughout: neither was mounted again. (The team
         // pill's captions go in a row, so its views under them are new.)
         const after = selectorFibers()
