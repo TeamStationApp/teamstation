@@ -1,13 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { ScrollView, Text } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { AssessmentSummary } from '../../common/leagueAssessments'
 import type { DraftBoard, ImportPreview } from '../../common/leagueDrafts'
 import { Button, ListCard } from '../components'
+import { Card, CardDivider } from '../components/Card'
 import { Expanding } from '../components/Expanding'
+import {
+  type PagePlace,
+  RowHeights,
+  usePagePlace,
+  useRowsNear,
+  useWatchedPlace
+} from '../components/rowWindow'
 import { StateCrossFade } from '../components/StateCrossFade'
 import { SwitchRow } from '../components/SwitchRow'
+import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 
 /** `list` with `id` in it when `on`, and out of it when not. */
@@ -15,6 +24,9 @@ const choose = (list: string[], id: string, on: boolean): string[] => [
   ...list.filter(item => item !== id),
   ...(on ? [id] : [])
 ]
+
+/** A row's height in rem, until one like it has been laid out. */
+const ROW_REM = 3.75
 
 export function DraftImports({
   client,
@@ -90,12 +102,20 @@ export function DraftImports({
       ])
     )
   }, [review])
+  // Where the page of players stands over its card, which draws those near.
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const card = useRef<React.ComponentRef<typeof View>>(null)
+  const over = usePagePlace(scroller, card)
   const page = (
     title: string,
     rows: React.ReactNode,
-    cancelDisabled: boolean
+    cancelDisabled: boolean,
+    long?: Pick<
+      React.ComponentProps<typeof ScrollView>,
+      'onScroll' | 'scrollEventThrottle'
+    > & { ref: typeof scroller }
   ): React.ReactElement => (
-    <ScrollView contentContainerStyle={{ gap: 10 }}>
+    <ScrollView {...long} contentContainerStyle={{ gap: 10 }}>
       <UmpireHeading>{title}</UmpireHeading>
       <Expanding testID="draft-import-error" open={error !== ''} gap={10}>
         <Text accessibilityRole="alert" style={s.error}>
@@ -181,21 +201,16 @@ export function DraftImports({
                 {review.sources.length}{' '}
                 {review.sources.length === 1 ? 'assessment' : 'assessments'}
               </Text>
-              <ListCard>
-                {review.players.map(p => (
-                  <SwitchRow
-                    key={p.userId}
-                    id={p.userId}
-                    title={p.name}
-                    subtitle={sourcesOf.get(p.userId)}
-                    disabled={busy}
-                    switchLabel={'Import ' + p.name}
-                    value={chosenPlayers.has(p.userId)}
-                    detail={p.inPool ? 'Already in draft pool' : undefined}
-                    onToggle={togglePlayer}
-                  />
-                ))}
-              </ListCard>
+              <View ref={card} onLayout={over.handleLayout}>
+                <ImportedPlayers
+                  players={review.players}
+                  sourcesOf={sourcesOf}
+                  chosen={chosenPlayers}
+                  busy={busy}
+                  place={over.place}
+                  onToggle={togglePlayer}
+                />
+              </View>
               <UmpireHeading>Rating columns</UmpireHeading>
               {review.metrics.map(m => (
                 <Text style={s.text} key={m.id}>
@@ -248,8 +263,72 @@ export function DraftImports({
                 }}
               />
             </>,
-            busy
+            busy,
+            {
+              ref: scroller,
+              onScroll: over.handleScroll,
+              scrollEventThrottle: 16
+            }
           )}
     </StateCrossFade>
+  )
+}
+
+/**
+ * The players an import would add, each with a switch, in one card. An
+ * assessment can hold every player of its season, so only the rows near the
+ * screen are drawn; the rest are blank, as high as they will be.
+ */
+function ImportedPlayers({
+  players,
+  sourcesOf,
+  chosen,
+  busy,
+  place,
+  onToggle
+}: {
+  players: ImportPreview['players']
+  /** The assessments each one comes from. */
+  sourcesOf: ReadonlyMap<string, string>
+  chosen: ReadonlySet<string>
+  busy: boolean
+  place: PagePlace
+  onToggle: (id: string, on: boolean) => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const [heights] = useState(() => new RowHeights(theme.rem(ROW_REM)))
+  const { near, tops, scrolled } = useRowsNear(
+    players.map(p => heights.of(p.userId, p.inPool)),
+    heights,
+    place.past
+  )
+  useWatchedPlace(place, scrolled)
+  const to = Math.min(near.to, players.length)
+  return (
+    <Card testID="draft-import-players" flush>
+      <View style={{ height: tops[near.from] }} />
+      {players.slice(near.from, to).map((p, at) => (
+        <View
+          key={p.userId}
+          onLayout={event => {
+            heights.set(p.userId, p.inPool, event.nativeEvent.layout.height)
+          }}
+        >
+          {/* Inside what is measured: the rows' heights are all there is. */}
+          {near.from + at > 0 && <CardDivider />}
+          <SwitchRow
+            id={p.userId}
+            title={p.name}
+            subtitle={sourcesOf.get(p.userId)}
+            disabled={busy}
+            switchLabel={'Import ' + p.name}
+            value={chosen.has(p.userId)}
+            detail={p.inPool ? 'Already in draft pool' : undefined}
+            onToggle={onToggle}
+          />
+        </View>
+      ))}
+      <View style={{ height: tops[players.length] - tops[to] }} />
+    </Card>
   )
 }

@@ -280,6 +280,31 @@ describe('league field entry and review', () => {
     expect(hasButton('Back')).eq(false)
     expect(back).eq(0)
   })
+  it('keeps two players of one name in one order, whichever way the names are sorted', async () => {
+    const data = fieldExample()
+    data.players = ['b', 'c', 'a'].map((userId, at) => ({
+      ...data.players[0],
+      userId,
+      name: userId === 'c' ? 'Ernie Banks' : 'Babe Ruth',
+      number: 30 + at
+    }))
+    close = await mountAssessment(
+      <AssessmentEntry
+        data={data}
+        userId="cal"
+        onWrite={async () => ({ version: 1 })}
+      />
+    )
+    const numbers = (): string[] =>
+      (document.body.textContent ?? '').match(/3[012](?!\d)/g) ?? []
+    expect(numbers()).deep.eq(['30', '31', '32'])
+    await click('Player name')
+    await listed()
+    expect(numbers()).deep.eq(['32', '30', '31'])
+    await click('Player name ascending')
+    await listed()
+    expect(numbers()).deep.eq(['31', '32', '30'])
+  })
   it('dismisses an unchanged note without enqueuing an edit and saves a deliberate clear', async () => {
     const writes: EntryCell[] = []
     close = await mountAssessment(

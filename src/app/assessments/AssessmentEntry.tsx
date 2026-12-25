@@ -34,6 +34,7 @@ import {
   type RatingDefinition
 } from '../../common/assessmentRubric'
 import type { AssessmentResults } from '../../common/leagueAssessments'
+import { compareIds, compareText } from '../../common/nameOrder'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { DragSheet } from '../components/DragSheet'
@@ -242,10 +243,10 @@ export function AssessmentEntry({
         return a.number == null ? 1 : -1
       const cmp =
         order.column === 'name'
-          ? a.name.localeCompare(b.name)
+          ? compareText(a.name, b.name)
           : (a.number ?? 0) - (b.number ?? 0)
       return cmp === 0
-        ? a.userId.localeCompare(b.userId)
+        ? compareIds(a.userId, b.userId)
         : order.descending
           ? -cmp
           : cmp
