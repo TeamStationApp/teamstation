@@ -1965,6 +1965,85 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
       expect(unseen).deep.equals([])
     })
 
+    /** Home and straight back: the player has said nothing of it. */
+    async function straightBack(): Promise<Away & { unseen: number[] }> {
+      const away = await playing()
+      const unseen: number[] = []
+      away.handle.onUnseen = () => {
+        unseen.push(away.handle.currentTime)
+      }
+      away.handle.appLeft(false)
+      away.handle.appLeft(true)
+      away.run(500)
+      away.handle.appReturned()
+      return { ...away, unseen }
+    }
+
+    it('U40 waits for no picture of a player that was never stopped', async function () {
+      const { handle, heard, says, run, turn, unseen } = await straightBack()
+      run(RETURN_REPORT_MS + 250)
+      // A stop later on is a pause, and its play another matter.
+      says(false)
+      turn(500)
+      await handle.play()
+      says(true)
+      run(10_000)
+      expect(unseen).deep.equals([])
+      expect(heard).deep.equals(['pause', 'play', 'playing'])
+    })
+
+    it('U40 waits for one when the leaving’s stop is said just after the return, or just before the leaving', async function () {
+      const late = await straightBack()
+      late.turn(RETURN_REPORT_MS)
+      late.says(false)
+      late.says(true)
+      late.run(UNSEEN_MS)
+      expect(late.unseen).deep.equals([])
+      late.run(250)
+      expect(late.unseen).deep.equals([15.5])
+
+      const early = await playing()
+      const unseen: number[] = []
+      early.handle.onUnseen = () => {
+        unseen.push(early.handle.currentTime)
+      }
+      early.says(false)
+      early.handle.appLeft(true)
+      early.turn(90_000)
+      early.handle.appReturned()
+      early.says(true)
+      early.run(UNSEEN_MS + 250)
+      expect(unseen).deep.equals([15])
+    })
+
+    it('U40 waits for one stopped in mid-seek, and for one still due when the app leaves again', async function () {
+      const { handle, says, run, turn, unseen } = await straightBack()
+      handle.appLeft(true)
+      handle.handlePlaybackState({ isPlaying: false, isSeeking: true })
+      turn(5000)
+      handle.appReturned()
+      // Away again before it has played: it has no second stop to report.
+      turn(200)
+      handle.appLeft(true)
+      turn(5000)
+      handle.appReturned()
+      says(true)
+      run(UNSEEN_MS + 250)
+      expect(unseen).deep.equals([15.5])
+    })
+
+    it('U40 takes no pause of the viewer’s just after the return for the leaving’s stop', async function () {
+      const { handle, says, run, turn, unseen } = await straightBack()
+      turn(300)
+      handle.pause()
+      says(false)
+      turn(300)
+      await handle.play()
+      says(true)
+      run(5000)
+      expect(unseen).deep.equals([])
+    })
+
     it('U28 takes a seek made meanwhile for the place, and waits afresh', async function () {
       const { handle, says, run, at, unseen } = await returned()
       says(true)
@@ -1979,11 +2058,12 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     })
 
     it('U29 waits afresh when the app leaves for the background again', async function () {
-      const { handle, says, run, unseen } = await returned()
+      const { handle, says, run, turn, unseen } = await returned()
       says(true)
       run(750)
       handle.appLeft(true)
-      run(5000)
+      says(false)
+      turn(5000)
       expect(unseen).deep.equals([])
       handle.appReturned()
       says(true)
@@ -2038,20 +2118,23 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
         }
         setup(handle)
         handle.appLeft(true)
+        says(false)
         handle.appReturned()
         await handle.play()
         says(true)
         run(5000)
         expect(told).equals(false)
       }
-      const { handle, run } = await playing()
+      const { handle, says, run } = await playing()
       let told = false
       handle.onUnseen = () => {
         told = true
       }
       handle.appLeft(false)
+      says(false)
       run(5000)
       handle.appReturned()
+      says(true)
       run(5000)
       expect(told).equals(false)
     })
