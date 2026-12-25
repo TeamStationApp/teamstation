@@ -1,4 +1,9 @@
-import React, { useCallback, useLayoutEffect, useRef } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef
+} from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -25,6 +30,9 @@ type Node = React.ComponentRef<typeof View>
 /** The height of a box that stands at its children's own. */
 const AUTO = -1
 
+/** How long a hold and what then fades in take, in ms. */
+const TURN = MOVE_OUT.duration + MOVE_IN.duration
+
 export interface HeldBoxProps {
   /**
    * Called in the commit that gives it another height, with Reduce Motion on:
@@ -43,6 +51,9 @@ export interface HeldBoxProps {
  * its height leaves it, and so all below it, at the height it had until what
  * it holds has faded out where it was; it then takes the new one at once, and
  * what moved fades in. Moving, it follows its children, which ease.
+ *
+ * Held, it takes no tap: what comes lies unseen where what goes is still seen,
+ * and would be pressed in its stead.
  */
 export function HeldBox({
   onHold,
@@ -131,6 +142,27 @@ function OnWeb({
       )
     )
   })
+  // A press that began or ended while it was held is no click.
+  useEffect(() => {
+    const node = box.current as unknown as HTMLElement | null
+    if (node == null) return
+    let pressed = false
+    const down = (): void => {
+      pressed = height.value !== AUTO
+    }
+    const click = (event: Event): void => {
+      if (!pressed && height.value === AUTO) return
+      pressed = false
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    node.addEventListener('pointerdown', down, true)
+    node.addEventListener('click', click, true)
+    return () => {
+      node.removeEventListener('pointerdown', down, true)
+      node.removeEventListener('click', click, true)
+    }
+  }, [height])
   const held = useAnimatedStyle(() => ({
     height: height.value === AUTO ? 'auto' : height.value
   }))
@@ -162,6 +194,8 @@ function OnPhone({
   const box = useRef<Node>(null)
   const height = useSharedValue(AUTO)
   const last = useRef<number | undefined>(undefined)
+  /** When the latest hold began. */
+  const since = useRef(-TURN)
   useLayoutEffect(() => {
     if (!reduced) {
       if (last.current != null) height.value = AUTO
@@ -174,14 +208,16 @@ function OnPhone({
     const before = last.current
     if (before != null && Math.abs(now - before) < 1) return
     last.current = now
-    height.value =
-      before == null || onHold?.() === false
-        ? now
-        : withDelay(
-            MOVE_OUT.duration,
-            withTiming(now, JUMP),
-            ReduceMotion.Never
-          )
+    if (before == null || onHold?.() === false) {
+      height.value = now
+      return
+    }
+    since.current = performance.now()
+    height.value = withDelay(
+      MOVE_OUT.duration,
+      withTiming(now, JUMP),
+      ReduceMotion.Never
+    )
   })
   // A height it takes between renders, as the phone is turned: at once. One
   // whose screen is hidden is laid out at none.
@@ -196,7 +232,12 @@ function OnPhone({
     height: height.value === AUTO ? 'auto' : height.value
   }))
   return (
-    <Animated.View style={stands}>
+    <Animated.View
+      style={stands}
+      onStartShouldSetResponderCapture={() =>
+        performance.now() - since.current < TURN
+      }
+    >
       <Animated.View
         ref={box}
         testID={testID}

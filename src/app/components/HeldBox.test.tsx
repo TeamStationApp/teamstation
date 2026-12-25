@@ -3,7 +3,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Platform, Text } from 'react-native'
+import { AccessibilityInfo, Platform, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import { HeldBox, useHeldTurn } from './HeldBox'
@@ -25,12 +25,15 @@ let laid = true
 let told: ((reduced: boolean) => void) | undefined
 /** How often it was held, and whether it is out of sight. */
 let held = 0
+/** The presses that reached what the card holds. */
+let presses = 0
 let unseen = false
 
 beforeEach(() => {
   natural = 100
   laid = true
   held = 0
+  presses = 0
   unseen = false
   Object.defineProperty(proto, 'offsetParent', {
     configurable: true,
@@ -82,7 +85,20 @@ function Page({ told = true }: { told?: boolean }): React.ReactElement {
   return (
     <>
       <HeldBox testID="card" onHold={told ? onHold : undefined}>
-        <Text>{natural}</Text>
+        <View
+          testID="row"
+          onStartShouldSetResponder={() => true}
+          onResponderGrant={() => {
+            if (Platform.OS !== 'web') presses++
+          }}
+          {...{
+            onClick: () => {
+              if (Platform.OS === 'web') presses++
+            }
+          }}
+        >
+          <Text>{natural}</Text>
+        </View>
       </HeldBox>
       <Animated.View testID="below" style={faded} />
     </>
@@ -120,6 +136,17 @@ const find = (testID: string): HTMLElement =>
 const stands = (): string => {
   const card = find('card')
   return (Platform.OS === 'web' ? card : card.parentElement!).style.height
+}
+/** Begins a press on what the card holds, then ends it. */
+const down = (): void => {
+  for (const type of ['pointerdown', 'mousedown'])
+    find('row').dispatchEvent(
+      new window.MouseEvent(type, { bubbles: true, buttons: 1 })
+    )
+}
+const up = (): void => {
+  for (const type of ['mouseup', 'click'])
+    find('row').dispatchEvent(new window.MouseEvent(type, { bubbles: true }))
 }
 const seen = (): number => Number(find('below').style.opacity)
 
@@ -192,6 +219,25 @@ describe('HeldBox', function () {
         expect(held).equals(1)
         await wait(400)
         atRest(60)
+      })
+
+      it('takes no tap while it is held, and every other', async function () {
+        await start(on)
+        down()
+        up()
+        expect(presses).equals(1)
+        await draw(60)
+        down()
+        up()
+        expect(presses).equals(1)
+        // Begun while it was held, and ended after.
+        down()
+        await wait(400)
+        up()
+        expect(presses).equals(1)
+        down()
+        up()
+        expect(presses).equals(2)
       })
 
       it('is let go while its screen is hidden', async function () {
