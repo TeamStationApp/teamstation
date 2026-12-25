@@ -537,6 +537,10 @@ describe('the games feed', function () {
         node => node.textContent === 'Retry'
       )!
     )
+    // Retry fades out in its place.
+    await act(async () => {
+      await delay(300)
+    })
     expect(text()).includes('Past 59').and.not.includes('Could not load more')
   })
 
