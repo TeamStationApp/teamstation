@@ -24,6 +24,7 @@ import {
   SpreadsheetTable,
   useCellCursor
 } from './SpreadsheetTable'
+import { useTextRem } from './useTextRem'
 
 /**
  * A day's column: a check box, a rule, and a time as wide as `12:30 PM`,
@@ -112,12 +113,13 @@ const PreferredCell = React.memo(function PreferredCell({
 }: PreferredCellProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const textRem = useTextRem()
   const day = WEEKDAYS[weekday]
   const label = `${team.name} ${day}`
   const at = { rowId: team.id, columnId: String(weekday) }
   const box = {
-    width: theme.rem(PREF_COLUMN_REM) - 2 * theme.rem(SLOT_REM),
-    height: theme.rem(SPREADSHEET_ROW_REM) - 1 - 2 * theme.rem(ROOM_REM)
+    width: textRem(PREF_COLUMN_REM) - 2 * theme.rem(SLOT_REM),
+    height: textRem(SPREADSHEET_ROW_REM) - 1 - 2 * theme.rem(ROOM_REM)
   }
   // Filled, by a tap or a paste, its time takes the focus the empty cell had.
   const held = useRef(false)

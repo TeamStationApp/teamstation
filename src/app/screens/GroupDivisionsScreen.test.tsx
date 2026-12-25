@@ -22,8 +22,11 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
+import { changeTextSize, rowHeights } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { SpreadsheetCell } from '../components/SpreadsheetTable'
 import { WideTable } from '../components/WideTable'
 import { schedulerRun } from '../scheduling/schedulerRun'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -238,6 +241,33 @@ describe('grouping divisions for scheduling', () => {
     )
   })
 
+  it('keeps its names level with the divisions at a larger text size, all of them taller', async () => {
+    await show(server([group('G', ['W1', 'W2', 'E1'])]).client)
+    const heights = (part: Element): string[] =>
+      rowHeights(part, '*').filter(height =>
+        /^(56|84|112|126|168)px$/.test(height)
+      )
+    const names = (): string[] =>
+      heights(
+        document.querySelector('[data-testid="group-grid"]')!.firstElementChild!
+          .firstElementChild!
+      )
+    const leagues = (): string[][] =>
+      [WEST, EAST].map(id =>
+        heights(document.querySelector(`[data-testid="group-column-${id}"]`)!)
+      )
+    // The group's two rows, then two of divisions in none.
+    expect(names()).deep.equals(['84px', '112px', '56px', '56px'])
+    const rows = ['84px', '56px', '56px', '56px', '56px']
+    expect(leagues()).deep.equals([rows, rows])
+    const back = await changeTextSize(1.5)
+    await settle(300)
+    expect(names()).deep.equals(['126px', '168px', '84px', '84px'])
+    const taller = ['126px', '84px', '84px', '84px', '84px']
+    expect(leagues()).deep.equals([taller, taller])
+    await back()
+  })
+
   it('runs a group’s colour to the table’s edge in its last league, and heads each with its whole name', async () => {
     await show(server([group('G', ['W1', 'E1'])]).client)
     const width = (id: string): string =>
@@ -245,6 +275,9 @@ describe('grouping divisions for scheduling', () => {
         document.querySelector(`[data-testid="group-column-${id}"]`)!
       ).width
     expect([WEST, EAST].map(width)).deep.equals(['160px', '168px'])
+    const back = await changeTextSize(1.5)
+    expect([WEST, EAST].map(width)).deep.equals(['240px', '248px'])
+    await back()
     // The words of both wrap at the same width.
     expect(
       ['W1', 'E1'].map(id => getComputedStyle(cell(id)).paddingRight)
@@ -256,6 +289,35 @@ describe('grouping divisions for scheduling', () => {
         heads.find(({ children }) => children === name)?.numberOfLines,
         name
       ).equals(2)
+  })
+
+  it('widens its names with the text, up to part of the table, and a name’s field with them', async () => {
+    const undo = fakeWindowSize({ width: 375 })
+    const { client } = server([group('G', ['W1', 'E1'], { name: 'Group 1' })])
+    await show(client)
+    const names = document.querySelector<
+      HTMLElement & { __reactLayoutHandler?: (event: unknown) => void }
+    >('[data-testid="group-names"]')!
+    const field = (): number =>
+      propsOf<{ width: number }>(SpreadsheetCell)[0].width
+    try {
+      expect(getComputedStyle(names).width).equals('164px')
+      const back = await changeTextSize(1.5)
+      expect(getComputedStyle(names).width).equals('246px')
+      expect(getComputedStyle(names).maxWidth).equals('60%')
+      await tapLabel('Division group name: Group 1')
+      expect(field()).equals(246 - 15)
+      // It stops at 60% of the table.
+      await act(async () => {
+        names.__reactLayoutHandler?.({
+          nativeEvent: { layout: { x: 0, y: 0, width: 205, height: 400 } }
+        })
+      })
+      expect(field()).equals(205 - 15)
+      await back()
+    } finally {
+      undo()
+    }
   })
 
   it('draws only the division tapped again, of all the grid lists', async () => {

@@ -7,6 +7,7 @@ import type { TeamPreferences } from '../../common/practiceSettings'
 import { firstStanding } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
 import { mount, press, settle, unmount } from '../../test/gameFormDom'
+import { changeTextSize } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { getTheme } from '../theme/ThemeContext'
 import { CrossFade } from './CrossFade'
@@ -394,7 +395,12 @@ describe('the preferred practice times', () => {
     let frame: HTMLElement = entry()
     while (frame.style.width === '' || frame.style.width === '100%')
       frame = frame.parentElement!
-    expect(parseFloat(frame.style.width) - 2).at.least(60)
+    const room = (): number => parseFloat(frame.style.width) - 2
+    expect(room()).at.least(60)
     expect(getComputedStyle(entry()).fontSize).equals('14px')
+    // The words grow with the phone's text size, and their room with them.
+    const back = await changeTextSize(1.5)
+    expect(room()).at.least(90)
+    await back()
   })
 })

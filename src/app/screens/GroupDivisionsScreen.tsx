@@ -49,11 +49,14 @@ import {
 } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import {
+  PHONE_NAMES_REM,
   SpreadsheetCell,
   SpreadsheetCells,
-  useOpening
+  useOpening,
+  WIDE_NAMES_REM
 } from '../components/SpreadsheetTable'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { useTextRem } from '../components/useTextRem'
 import { wideTableStrip } from '../components/WideTable'
 import {
   changeRunGroup,
@@ -66,7 +69,10 @@ import {
 } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
-/** A row's height, its line included, in the names and in every league. */
+/**
+ * A row's height, its line included, in the names and in every league, at the
+ * normal text size.
+ */
 export const GROUP_ROW_REM = 3.5
 /** Room for a league's emblem over two lines of its name. */
 const HEAD_REM = 5.25
@@ -418,8 +424,8 @@ function GroupGrid({
   scrollToKeyboard,
   ...given
 }: GroupGridProps): React.ReactElement {
-  const theme = useTheme()
-  const styles = getStyles(theme)
+  const styles = getStyles(useTheme())
+  const textRem = useTextRem()
   const phone = useBreakpoint() === 'phone'
   const [naming, setNaming] = useState<string>()
   const [refused, setRefused] = useState('')
@@ -439,7 +445,10 @@ function GroupGrid({
   )
   const spans = groupSpans(columns, groups)
   const rows = gridRows(columns, groups, spans)
-  const nameWidth = theme.rem(phone ? 10 : 12)
+  const nameWidth = textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM)
+  // What the names were given, which stop at part of the table: a name's
+  // field is as wide.
+  const [namesLaid, setNamesLaid] = useState<number>()
   const above = [...spans.values()].reduce((sum, span) => sum + span, 0)
   // Kept while nothing changes: a new list is news to `useLeaving`.
   const named = useSteady<{ key: string; name: string; span: number }>([
@@ -458,8 +467,14 @@ function GroupGrid({
     >
       <Animated.View style={[styles.card, fade]} testID="group-grid">
         <View style={styles.table}>
-          <View style={[styles.names, { width: nameWidth }]}>
-            <View style={styles.head}>
+          <View
+            testID="group-names"
+            style={[styles.names, { width: nameWidth }]}
+            onLayout={event => {
+              setNamesLaid(event.nativeEvent.layout.width)
+            }}
+          >
+            <View style={[styles.head, { height: textRem(HEAD_REM) }]}>
               <View style={styles.emblem} />
               <Text numberOfLines={2} style={styles.headText}>
                 Division Group Name
@@ -481,8 +496,8 @@ function GroupGrid({
                   <GroupName
                     id={key}
                     name={item.name}
-                    height={theme.rem(GROUP_ROW_REM * item.span)}
-                    width={nameWidth - 1}
+                    height={textRem(GROUP_ROW_REM * item.span)}
+                    width={(namesLaid ?? nameWidth) - 1}
                     open={naming === key}
                     onOpen={() => {
                       setNaming(key)
@@ -495,7 +510,9 @@ function GroupGrid({
                     }}
                   />
                 ) : (
-                  <View style={styles.cell} />
+                  <View
+                    style={[styles.cell, { height: textRem(GROUP_ROW_REM) }]}
+                  />
                 )}
               </Reveal>
             ))}
@@ -599,6 +616,7 @@ function GroupName({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const textRem = useTextRem()
   const reduced = useMotionPreference(true)
   const room = theme.rem(0.375)
   const tall = useSharedValue(height)
@@ -643,7 +661,7 @@ function GroupName({
               boxed
               fontRem={1}
               width={width - 2 * room - 2}
-              height={theme.rem(NAME_REM)}
+              height={textRem(NAME_REM)}
               onOpen={onOpen}
               onCommit={(text, move) => {
                 const next = text.trim()
@@ -660,7 +678,7 @@ function GroupName({
               }}
             />
           ) : (
-            <View style={styles.nameLine}>
+            <View style={[styles.nameLine, { height: textRem(NAME_REM) }]}>
               <Text numberOfLines={2} style={styles.groupName}>
                 {name}
               </Text>
@@ -687,7 +705,9 @@ function LeagueColumn({
   selected: readonly string[]
   onToggle: (divisionId: string) => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const textRem = useTextRem()
   const list = useSteady(cells)
   const { entries, gone } = useLeaving(list, keyOf)
   // Nothing here is dragged.
@@ -696,11 +716,17 @@ function LeagueColumn({
   const reduced = useMotionPreference(true)
   return (
     <View
-      style={last ? styles.lastColumn : styles.column}
+      style={{
+        width: textRem(COLUMN_REM) + (last ? wideTableStrip(theme) : 0)
+      }}
       testID={`group-column-${column.id}`}
     >
       <View
-        style={[styles.head, last && styles.lastCell]}
+        style={[
+          styles.head,
+          last && styles.lastCell,
+          { height: textRem(HEAD_REM) }
+        ]}
         accessible
         accessibilityLabel={column.name}
       >
@@ -729,7 +755,7 @@ function LeagueColumn({
           }}
         >
           {item.division == null ? (
-            <View style={styles.cell} />
+            <View style={[styles.cell, { height: textRem(GROUP_ROW_REM) }]} />
           ) : (
             <DivisionCell
               division={item.division}
@@ -761,6 +787,7 @@ const DivisionCell = React.memo(function DivisionCell({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const textRem = useTextRem()
   // The colour it had is what fades out of it.
   const tint = useRef(group?.tint)
   if (group != null) tint.current = group.tint
@@ -785,6 +812,7 @@ const DivisionCell = React.memo(function DivisionCell({
       style={({ pressed }) => [
         styles.cell,
         last && styles.lastCell,
+        { height: textRem(GROUP_ROW_REM) },
         pressed && styles.pressed
       ]}
       onPress={() => {
@@ -880,19 +908,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // A rule down the names' side, where the leagues slide under.
   names: {
     flexShrink: 0,
+    maxWidth: '60%' as const,
     borderRightWidth: 1,
     borderRightColor: theme.defaultBorderColor
   },
   cells: { flexShrink: 1 },
   columns: { flexDirection: 'row' as const },
-  column: { width: theme.rem(COLUMN_REM) },
-  lastColumn: {
-    width: theme.rem(COLUMN_REM) + wideTableStrip(theme)
-  },
   // Its words stand as far from the strip as another column's from the next.
   lastCell: { paddingRight: theme.rem(0.75) + wideTableStrip(theme) },
   head: {
-    height: theme.rem(HEAD_REM),
     paddingHorizontal: theme.rem(0.75),
     paddingBottom: theme.rem(0.5),
     justifyContent: 'flex-end' as const,
@@ -909,7 +933,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   // Every row is one height on both sides, its line included.
   cell: {
-    height: theme.rem(GROUP_ROW_REM),
     paddingHorizontal: theme.rem(0.75),
     justifyContent: 'center' as const,
     borderBottomWidth: 1,
@@ -931,7 +954,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     overflow: 'hidden' as const
   },
   nameLine: {
-    height: theme.rem(NAME_REM),
     paddingHorizontal: theme.rem(0.375),
     justifyContent: 'center' as const
   },
