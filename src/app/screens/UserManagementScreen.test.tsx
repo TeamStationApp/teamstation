@@ -17,6 +17,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { PaneFrameProvider } from '../components/useBreakpoint'
@@ -332,6 +333,25 @@ describe('user management', function () {
     await press('Clear')
     await settle(600)
     expect(text()).includes('Type a name or an email address')
+  })
+
+  it('shows the slug of the person opened, and none in the results', async function () {
+    const f = fixture({
+      person: async () => ({ ...details, slug: 'babr-0a1b2c3d' })
+    })
+    await open(f, { tab: 'users' })
+    await fill('Find a person', 'ruth')
+    await settle(600)
+    expect(heroSlugLines()).deep.equals([])
+    await press('Babe Ruth')
+    await settle(0)
+    expect(heroSlugLines()).deep.equals([
+      {
+        slug: 'babr-0a1b2c3d',
+        copy: 'Copy the slug of Babe Ruth',
+        first: 'copy'
+      }
+    ])
   })
 
   it('says when nobody matches, and when a search or a person fails', async function () {

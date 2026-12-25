@@ -75,11 +75,13 @@ export async function movesWell(
   ctx: HarnessContext,
   web: Web,
   label: string,
-  act: () => Promise<unknown>
+  act: () => Promise<unknown>,
+  options: { maxMs?: number; ignore?: string[] } = {}
 ): Promise<void> {
   const report = await checkMotion(motionPageOf(web.m), label, act, {
     dir: ctx.artifact('motion'),
-    strip: false
+    strip: false,
+    ...options
   })
   expect(report.changed, `${label}: something changed`).equals(true)
   expect(report.settled, `${label}: the page rests before and after`).deep.eq({

@@ -31,6 +31,7 @@ export function TeamPage({
 }: Omit<
   TeamScreenProps,
   | 'team'
+  | 'slug'
   | 'onManage'
   | 'publicDetail'
   | 'orgsDetail'
@@ -150,6 +151,7 @@ export function TeamPage({
       key={`${group.id}:${detail.canViewPrivate}:${detail.nonMemberView}`}
       client={client}
       team={team}
+      slug={detail.slug}
       {...presentation}
       refreshRevision={refreshRevision}
       publicDetail={full ? undefined : detail}
