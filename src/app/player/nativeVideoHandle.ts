@@ -437,7 +437,7 @@ export class NativeVideoHandle implements VideoHandle {
    */
   appLeft(background: boolean): void {
     this.leftAt ??= this.clock()
-    this.unseen = null
+    this.expectPicture(null)
     if (background) this.outOfSight = true
     if (!this.onOtherScreen) this.markIfPlaying()
   }
@@ -446,12 +446,14 @@ export class NativeVideoHandle implements VideoHandle {
   appReturned(): void {
     if (this.leftAt == null) return
     this.leftAt = null
-    // Only AVPlayer comes back black, and a grid owns its tiles.
+    // Only AVPlayer comes back black, and a grid owns its tiles. A paused
+    // picture is not waited for, now or when it is played.
     if (
       this.outOfSight &&
       this.engine === 'avplayer' &&
       this.playsOnReturn &&
-      !this.onOtherScreen
+      !this.onOtherScreen &&
+      (this.interrupted || !this.paused)
     ) {
       this.expectPicture(this.leftOffSec ?? this.currentTime)
     }
@@ -586,6 +588,7 @@ export class NativeVideoHandle implements VideoHandle {
 
   /** The picture is paused, ended or gone: nothing is left to play on. */
   private forgetAbsence(): void {
+    this.expectPicture(null)
     this.absence = null
     this.stoppedItselfAt = null
     this.playerStop = null
