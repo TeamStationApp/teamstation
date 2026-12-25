@@ -21,6 +21,7 @@ import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { ContentEase } from './contentEase'
 import { useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import { SharedMotionPreference } from './useMotionPreference'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -857,6 +858,43 @@ describe('Reveal, on the phones', () => {
     for (let count = 0; count < 24; count++)
       expect(await frame()).greaterThanOrEqual(stood)
     expect(opacityOf()).equals(1)
+  })
+
+  it('having come growing, comes wholly seen once Reduce Motion is on, for whatever is drawn after its fade', async () => {
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (reduced: boolean, shown: boolean): React.ReactElement => (
+      <SharedMotionPreference.Provider value={reduced}>
+        <Reveal testID="r" shown={shown}>
+          <Text>Refused</Text>
+        </Reveal>
+      </SharedMotionPreference.Provider>
+    )
+    await render(view(false, false))
+    await render(view(false, true))
+    await wait(400)
+    expect(opacityOf()).equals(1)
+    await render(view(false, false))
+    await wait(400)
+    expect(outer()).equals(null)
+    await render(view(true, false))
+    await wait(60)
+    for (let time = 0; time < 2; time++) {
+      await render(view(true, true))
+      // The style the box is drawn with, under any fade that plays over it.
+      expect(opacityOf()).equals(1)
+      await wait(300)
+      await render(view(true, true))
+      expect(opacityOf()).equals(1)
+      await render(view(true, false))
+      await wait(300)
+      expect(outer()).equals(null)
+    }
   })
 
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {

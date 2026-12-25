@@ -41,8 +41,9 @@ const AUTO = -1
 const ROOM = 8
 
 /** That room lies over what is beside the box, and takes none of its touches. */
-const { through } = StyleSheet.create({
-  through: { pointerEvents: 'box-none' }
+const { through, wholly } = StyleSheet.create({
+  through: { pointerEvents: 'box-none' },
+  wholly: { opacity: 1 }
 })
 
 // The motion picks itself from the viewer's setting (`useMotionPreference`),
@@ -327,6 +328,8 @@ function MovingReveal({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  // Whether the first style it ever had here names an opacity.
+  const [firstMoved] = useState(moving)
   // At a height in pixels it clips as `Expanding` does, never quite at none, so
   // that on the phones what grows from nothing has its own height from the
   // first, a text's too.
@@ -625,7 +628,13 @@ function MovingReveal({
         room > 0 && through,
         !shown && { pointerEvents: 'none' },
         leaving,
-        (moving || Platform.OS !== 'web') && animated
+        (moving || Platform.OS !== 'web') && animated,
+        // Reanimated draws a new view from the first style it ever had here:
+        // for one that first came growing, unseen. Where it only fades, its
+        // style names no opacity to take that one's place, and once its fade
+        // was over the next commit would hide it. Only then: a debug build
+        // warns of an opacity beside `FADE_OUT`.
+        firstMoved && !moving && Platform.OS !== 'web' && wholly
       ]}
     >
       <View
