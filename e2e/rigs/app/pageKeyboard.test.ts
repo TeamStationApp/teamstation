@@ -277,6 +277,18 @@ describe('what a page did in a recording', function () {
     expect(
       read(faint, other, out, picture(20, 0.5), picture(30)).astray
     ).deep.equals([3])
+    // Nothing at first: the way in is held against the page when it is out.
+    const gone: Picture = {
+      at: 0,
+      columns: other.columns.map(column => column.map(v => v - 60))
+    }
+    const back: Picture = {
+      at: 0,
+      columns: picture(30).columns.map((column, i) =>
+        column.map((v, y) => Math.round((v + gone.columns[i][y]) / 2))
+      )
+    }
+    expect(read(out, out, gone, back, picture(30)).astray).deep.equals([])
   })
 
   it('finds a page that comes back where it was, and then snaps', () => {
