@@ -207,7 +207,8 @@ function Fresh({
 }: React.ComponentProps<typeof FadesIn> & {
   turning?: Turning
 }): React.ReactElement {
-  return <FadesIn {...rest} turns={useTurning(turning).turns} />
+  const { turns, vanishes } = useTurning(turning)
+  return <FadesIn {...rest} turns={turns} lands={vanishes} />
 }
 
 /** Fades out under the new children, out of the layout. */

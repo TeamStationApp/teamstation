@@ -16,7 +16,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT, MOVE_IN, MOVE_OUT } from './presenceMotion'
+import { EASE_OUT, landing, MOVE_IN, MOVE_OUT } from './presenceMotion'
 
 const ARRIVE = {
   duration: 160,
@@ -51,20 +51,27 @@ export function FadesIn({
   ref,
   onLayout,
   turns = false,
+  lands = false,
   children
 }: {
   ref?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void
   /** Comes only once what it takes the place of has faded out (`TURN_IN`). */
   turns?: boolean
+  /** Comes with all that its render moves on the phones (`landing`). */
+  lands?: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const opacity = useSharedValue(0)
-  const last = useRef(turns)
-  last.current = turns
+  const last = useRef({ turns, lands })
+  last.current = { turns, lands }
   useFadeStart(() => {
+    if (last.current.lands) {
+      opacity.value = landing()
+      return
+    }
     opacity.value = fromFirstFrame(
-      last.current
+      last.current.turns
         ? withDelay(
             MOVE_OUT.duration,
             withTiming(1, MOVE_IN),

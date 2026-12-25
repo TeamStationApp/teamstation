@@ -45,7 +45,7 @@ import { Emblem } from '../components/Emblem'
 import { fromFirstFrame } from '../components/fromFirstFrame'
 import { MovedReveal } from '../components/MovedReveal'
 import { PersonEmblem } from '../components/PersonEmblem'
-import { EASE_OUT } from '../components/presenceMotion'
+import { EASE_OUT, landing } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, plural, sprintf } from '../locales/strings'
@@ -937,12 +937,7 @@ function Disclosure(props: {
           const first = height.to.value === 0
           if (first && !grows) {
             setHeight(height, measured)
-            if (opens && !there)
-              fade.value = withTiming(1, {
-                duration: 120,
-                easing: Easing.out(Easing.quad),
-                reduceMotion: ReduceMotion.Never
-              })
+            if (opens && !there) fade.value = landing()
             const now = unit(progress.value)
             if (there) ease?.(measured, SIZE.duration)
             else if (!reduced && now < 1) ease?.(measured * (1 - now), OPEN_MS)
