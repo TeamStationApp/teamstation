@@ -17,6 +17,7 @@ import type { QrScannerProps } from './qrScannerProps'
 import {
   ROSTER_MODE_LABELS,
   ROSTER_SAVE_FIT,
+  rosterBandGap,
   RosterEditor,
   rosterFooterDrop,
   rosterFooterGap,
@@ -470,10 +471,10 @@ describe('roster screen bottom bar and slider', function () {
         gap: px(style.paddingBottom)
       }
     }
-    // The band is the bar's bottom edge, the inset under its strip: the bar
-    // keeps the gap it keeps over a bare edge, so the strip never touches
-    // Cancel, Save Rosters or the microphone, whatever the inset (an
-    // iPhone's 34, an Android phone's 48 with its button bar).
+    // The inset lies under the strip: the bar stands a rem clear of the
+    // band, as a page's last card stands over the floating bar, so the strip
+    // never touches Cancel, Save Rosters or the microphone, whatever the
+    // inset (an iPhone's 34, an Android phone's 48 with its button bar).
     for (const inset of [34, 48]) {
       await render(
         <ScoringNoticeBand.Provider value={NOTICE_TEXT_AREA}>
@@ -486,9 +487,9 @@ describe('roster screen bottom bar and slider', function () {
       )
       expect(bar(), `inset ${inset}`).deep.equals({
         margin: 0,
-        gap: rosterFooterGap({ bottom: 0 }, 'scorekeeper')
+        gap: rosterBandGap(getTheme())
       })
-      expect(bar().gap).equals(8)
+      expect(bar().gap).equals(16)
       await act(async () => {
         root!.unmount()
       })

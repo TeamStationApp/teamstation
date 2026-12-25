@@ -69,10 +69,11 @@ import {
   useStateMotion
 } from '../components/stateMotion'
 import { forgetFound } from '../hooks/useRosterCandidates'
+import { edgeMarginRem } from '../layout/margins'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import type { Insets } from '../platform/insets'
 import { useInsets } from '../platform/safeArea'
-import { useTheme } from '../theme/ThemeContext'
+import { type Theme, useTheme } from '../theme/ThemeContext'
 import { BatIcon } from './BatIcon'
 import { shortPlayerNames, withRosterDetails } from './currentSetup'
 import { DEFENSE_CONTROL_ROW, DefensiveField } from './DefensiveField'
@@ -192,15 +193,21 @@ export const rosterFooterDrop = (insets: Pick<Insets, 'bottom'>): number =>
   Math.min(10, insets.bottom)
 /**
  * The gap under the scorekeeper's bar where the screen has no bottom inset,
- * as on the web, or where a sheet's notice band is its bottom edge: his
- * sheet has no padding of its own there, so without it the microphone and
- * the buttons would touch the edge or the strip. The coach's screen pads
- * itself.
+ * as on the web: his sheet has no padding of its own there, so without it
+ * the microphone would touch the bottom edge. The coach's screen pads itself.
  */
 export const rosterFooterGap = (
   insets: Pick<Insets, 'bottom'>,
   audience: RosterAudience
 ): number => (audience === 'scorekeeper' && insets.bottom === 0 ? 8 : 0)
+/**
+ * The gap between the bar and a sheet's notice band under it: the margin a
+ * page's last card keeps above the floating bar on a phone (one rem,
+ * `screenBottomFor`), since the strip floats over the sheet's bottom as the
+ * bar floats over a page's.
+ */
+export const rosterBandGap = (theme: Theme): number =>
+  theme.rem(edgeMarginRem(theme, 'phone'))
 export interface RosterEditorDraft {
   draft: ScoringSessionState
   side: Side
@@ -497,15 +504,18 @@ export function RosterEditor({
   const coach = audience === 'coach'
   const theme = useTheme()
   const insets = useInsets()
-  // Under a sheet's notice band the band is the bar's bottom edge, the
-  // inset lying under its strip: the bar lowers into nothing and keeps the
-  // gap it keeps over a bare edge, so no notice ever touches its buttons.
+  // Under a sheet's notice band the inset lies under its strip: the bar
+  // lowers into nothing and stands a rem clear of the band, whether or not
+  // a notice shows, so no notice ever touches its buttons.
   const noticeBand = useContext(ScoringNoticeBand)
-  const edgeInset = {
-    bottom: noticeBand > 0 ? 0 : (bottomInset ?? insets.bottom)
-  }
-  const footerDrop = rosterFooterDrop(edgeInset)
-  const footerGap = rosterFooterGap(edgeInset, audience)
+  const footerDrop =
+    noticeBand > 0
+      ? 0
+      : rosterFooterDrop({ bottom: bottomInset ?? insets.bottom })
+  const footerGap =
+    noticeBand > 0
+      ? rosterBandGap(theme)
+      : rosterFooterGap({ bottom: bottomInset ?? insets.bottom }, audience)
   const { height, width } = useWindowDimensions()
   const measuredHeight = useContext(ScoringSheetHeight)
   const availableHeight =
