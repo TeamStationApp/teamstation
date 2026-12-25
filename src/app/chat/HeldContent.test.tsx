@@ -4,6 +4,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Text } from 'react-native'
 
+import { HttpError } from '../../common/errors'
 import { useRevealAtRest } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { chatHold, type HoldDoubt, holdShows } from './chatHold'
@@ -21,6 +22,7 @@ import {
   press,
   put,
   render,
+  sizes,
   step,
   VIEWPORT,
   watch,
@@ -44,6 +46,11 @@ import { HeldContent, useHeldShown } from './HeldContent'
 const CHAT = 'cnv_1'
 /** Everything of Casey's that a screen could show. */
 const CASEYS = ['Casey', 'casey-photo']
+
+interface Fiber {
+  memoizedProps: object | null
+  return: Fiber | null
+}
 
 const opacityOf = (node: Element): number => {
   let shown = 1
@@ -322,7 +329,7 @@ describe('what a hold keeps out of sight', () => {
     })
 
     it('marks nothing read until the rows are back, and then once', async () => {
-      const { f, slow, end } = await stage()
+      const { f, page, slow, end } = await stage()
       await watch(() => undefined, 200)
       f.log.length = 0
       const read = (): number =>
@@ -354,10 +361,16 @@ describe('what a hold keeps out of sight', () => {
       await watch(() => undefined, 100)
       expect(read()).equals(0)
       expect(calls).deep.equals([])
+      // The chat is chosen again in its list.
+      await page.show({ readingSession: 2 })
+      await watch(() => undefined, 100)
+      expect(calls).deep.equals([])
       await end(list)
       expect(calls).deep.equals([false])
       expect(read()).equals(1)
       expect(field.value).equals('A')
+      await page.show({ readingSession: 3 })
+      expect(calls, 'on show, it marks it').has.length(2)
     })
 
     it('keeps the banner of locked history and the typing line in their places', async () => {
@@ -369,6 +382,14 @@ describe('what a hold keeps out of sight', () => {
         historyLocked: true,
         historyRecovery: 'waitingForHolder',
         typing: [{ userId: BLAIR, name: 'Blair B' }],
+        safetyChanges: [
+          {
+            userId: CASEY,
+            name: 'Casey C',
+            seq: 9,
+            at: Date.parse('2030-01-01')
+          }
+        ],
         doubt: 1
       })
       let doubt: number | undefined = 1
@@ -377,6 +398,12 @@ describe('what a hold keeps out of sight', () => {
       const header = get('chat-history-header')
       const words = header.textContent
       expect(words).not.equals('')
+      const takes = (): string =>
+        getComputedStyle(header).getPropertyValue('pointer-events')
+      expect(takes()).not.equals('none')
+      // The notice under the last message, which names somebody.
+      const notice = sprintf(lstrings.chat_safety_changed, 'Casey C')
+      expect(says(notice)).equals(true)
       const line = [...document.querySelectorAll<HTMLElement>('*')].find(
         node =>
           node.childElementCount === 0 && node.textContent!.includes('typing')
@@ -389,6 +416,8 @@ describe('what a hold keeps out of sight', () => {
         historyLocked: false,
         historyRecovery: 'none'
       })
+      expect(says(notice)).equals(false)
+      expect(takes()).equals('none')
       await watch(() => undefined, 200)
       expect(get('chat-history-header')).equals(header)
       expect(header.textContent).equals(words)
@@ -396,6 +425,21 @@ describe('what a hold keeps out of sight', () => {
       expect(line.isConnected).equals(true)
       expect(opacityOf(line)).equals(0)
       expect(row('msg_2')).not.equals(undefined)
+    })
+
+    it('shows no row of a half view, though its number is the engine’s by now', async () => {
+      const page = conversation({
+        messages: [message({ id: 'msg_1', seq: 1, body: 'Half of it' })],
+        rereading: true,
+        doubt: 5
+      })
+      page.engine.doubtOf = () => 5
+      await open(page)
+      expect(row('msg_1')).not.equals(undefined)
+      expect(says('Half of it')).equals(false)
+      await page.update({ rereading: undefined })
+      await watch(() => undefined, 200)
+      expect(says('Half of it')).equals(true)
     })
 
     it('begins attention once a chat opened after a change is whole, with no line of waiting', async () => {
@@ -447,19 +491,19 @@ describe('what a hold keeps out of sight', () => {
       const older = new Promise<void>(resolve => {
         release = resolve
       })
-      let asked = false
+      let asked = 0
       f.client.chatMessages = async (id, query = {}) => {
         const answer = await messages(id, query)
-        if (!asked && query.before != null && query.before < 40) {
-          asked = true
-          await older
+        if (query.before != null && query.before < 40) {
+          asked += 1
+          if (asked === 1) await older
         }
         return answer
       }
       await open(page)
       await watchUntil(
         () => undefined,
-        () => asked
+        () => asked > 0
       )
       const list = f.hold('blocks')
       await act(async () => {
@@ -471,6 +515,8 @@ describe('what a hold keeps out of sight', () => {
         retried ||= find('chat-attention-retry') != null
       }
       await watch(look, 150)
+      // The search the hold cut off asks for nothing more in it.
+      expect(asked).equals(1)
       await act(async () => {
         list.release()
       })
@@ -506,15 +552,48 @@ describe('what a hold keeps out of sight', () => {
 
   describe('with the blocked person as the author', () => {
     it('their row, its photo, and the reply that quotes them', async () => {
-      const { ids, guard, slow, end, blockCasey } = await stage()
+      const { f, ids, guard, slow, end, blockCasey } = await stage()
+      /** What the history gives its list to draw. */
+      const drawnList = (): {
+        data: MessageView[]
+        renderItem: (
+          message: MessageView,
+          index: number
+        ) => React.ReactElement<{
+          children: React.ReactElement<{ from: number | undefined }>
+        }>
+      } => {
+        const node = get('chat-message-history')
+        const key = Object.keys(node).find(name =>
+          name.startsWith('__reactFiber')
+        )!
+        let fiber = Reflect.get(node, key) as Fiber | null
+        while (fiber != null && !('renderItem' in (fiber.memoizedProps ?? {})))
+          fiber = fiber.return
+        // The outermost: the screen's own.
+        for (let at = fiber; at != null; at = at.return)
+          if ('extraData' in (at.memoizedProps ?? {})) fiber = at
+        return fiber!.memoizedProps as never
+      }
+      const numberOfRow = (message: MessageView): number | undefined =>
+        drawnList().renderItem(message, 0).props.children.props.from
+      const isTheirs = (message: MessageView): boolean =>
+        message.id === ids.casey
       expect(shownOf(CASEYS).length).greaterThan(2)
       const list = slow()
       await blockCasey()
       const seen = guard()
       const quoting = row(ids.quote)!
       await watch(() => undefined, 120)
+      const theirs = drawnList().data.find(isTheirs)!
+      const old = numberOfRow(theirs)
       await end(list)
       expect(seen()).deep.equals([])
+      // A list may ask for a row of the last view once more after this one has
+      // been drawn: it keeps the number it came with.
+      expect(f.engine.doubtOf(CHAT)).not.equals(old)
+      expect(numberOfRow(theirs)).equals(old)
+      expect(numberOfRow(drawnList().data[0])).equals(f.engine.doubtOf(CHAT))
       expect(row(ids.casey)).equals(undefined)
       expect(row(ids.quote)).equals(quoting)
       expect(says('An answer')).equals(true)
@@ -635,6 +714,8 @@ describe('what a hold keeps out of sight', () => {
 
     it('the message under an open menu, which goes with it and does not come back', async () => {
       touch()
+      // A window with room for the lifted message.
+      sizes['chat-message-spotlight'] = VIEWPORT
       const { f, ids, guard, slow, end, blockCasey } = await stage()
       await press(
         row(ids.casey)!.querySelector<HTMLElement>(
@@ -645,10 +726,16 @@ describe('what a hold keeps out of sight', () => {
       expect(
         get('chat-message-spotlight-controls').getAttribute('aria-label')
       ).contains('Casey')
+      const lifted = get('chat-message-spotlight-preview')
+      const words = [...lifted.querySelectorAll('*')].find(
+        node => node.textContent === 'Casey says bring water'
+      )!
+      expect(opacityOf(words)).equals(1)
       const list = slow()
       await blockCasey()
       const seen = guard()
       await watch(() => undefined, 100)
+      expect(opacityOf(words)).equals(0)
       expect(
         get('chat-message-spotlight-controls').getAttribute('aria-label')
       ).equals(lstrings.common_loading)
@@ -793,6 +880,73 @@ describe('what a hold keeps out of sight', () => {
       expect(saved).deep.equals(['plan.pdf'])
     })
 
+    it('says nothing of a file that failed out of sight', async () => {
+      const { f, slow, end } = await stage({
+        before: (f, ids) => {
+          ids.file = f.say(CHAT, BLAIR, '', {
+            attachments: [
+              f.file(new Uint8Array([4]), 'application/pdf', {
+                fileName: 'plan.pdf'
+              })
+            ]
+          }).id
+        }
+      })
+      const label = sprintf(lstrings.chat_save_file, 'plan.pdf')
+      const bytes = f.hold('bytes')
+      await press(labelled(label))
+      const list = slow()
+      await act(async () => {
+        f.resync()
+      })
+      await act(async () => {
+        bytes.fail()
+      })
+      await step(50)
+      await end(list)
+      expect(says('plan.pdf')).equals(true)
+      expect(says(lstrings.chat_attachment_failed)).equals(false)
+      // In sight, it says so.
+      f.failNext('bytes')
+      await press(labelled(label))
+      await watch(() => undefined, 200)
+      expect(says(lstrings.chat_attachment_failed)).equals(true)
+    })
+
+    for (const saved of [true, false])
+      it(`says that a block is not known yet, and then what came of it: ${saved ? 'saved' : 'not saved'}`, async () => {
+        const { f, ids, slow, end } = await stage()
+        await press(
+          row(ids.casey)!.querySelector<HTMLElement>(
+            `[aria-label="${lstrings.chat_more_message_actions}"]`
+          )!
+        )
+        await watch(() => undefined, 350)
+        await press(labelled(lstrings.chat_block))
+        await watch(() => undefined, 500)
+        const write = saved ? slow('setBlock') : undefined
+        if (!saved) f.failNext('setBlock')
+        const list = slow()
+        await press(get('chat-safety-confirm'))
+        await act(async () => {
+          await write?.asked
+          write?.fail(new HttpError('offline', 'No answer in time'))
+          await list.asked
+        })
+        await watch(() => undefined, 250)
+        const title = sprintf(lstrings.chat_block_title, 'Casey C')
+        expect(says(lstrings.chat_block_unknown)).equals(true)
+        expect(says(lstrings.chat_block_failed)).equals(false)
+        expect(says(title)).equals(true)
+        expect(rowsHidden()).equals(true)
+        await end(list)
+        await watch(() => undefined, 300)
+        expect(says(title), 'it closes once it is saved').equals(!saved)
+        expect(says(lstrings.chat_block_failed)).equals(!saved)
+        expect(says(lstrings.chat_block_unknown)).equals(false)
+        expect(row(ids.casey) == null).equals(saved)
+      })
+
     it('leaves a confirmation as it was', async () => {
       const { f, ids, slow, end } = await stage()
       await press(
@@ -935,6 +1089,27 @@ describe('what a hold keeps out of sight', () => {
         const { messages } = f.engine.view(CHAT)!
         expect(messages).has.length(4)
       })
+
+    it('comes back at the end of a hold, before the chat has answered its opening', async () => {
+      const { f, page, slow, end } = await stage()
+      await page.show({ active: false })
+      const list = slow()
+      await act(async () => {
+        f.resync()
+      })
+      const members = f.hold('members', CHAT)
+      await page.show({ active: true })
+      await step(50)
+      expect(rowsHidden()).equals(true)
+      await act(async () => {
+        list.release()
+        await members.asked
+      })
+      await step(20)
+      expect(says('Mine to keep')).equals(true)
+      await end(members)
+      expect(says('Mine to keep')).equals(true)
+    })
 
     it('hides what is of an older view with nothing sent at all', async () => {
       let doubt: HoldDoubt = 4
@@ -1176,11 +1351,24 @@ describe('what a hold keeps out of sight', () => {
       const waits = slow()
       await blockCasey()
       const seen = guard()
-      const counted: string[] = []
+      // Every number the badge shows, from the first commit that ends the hold.
+      const counted = new Set<string>()
+      const observer = new window.MutationObserver(() => {
+        for (const badge of all('chat-attention-count'))
+          for (const node of badge.querySelectorAll('*'))
+            if (node.childElementCount === 0 && opacityOf(node) > 0)
+              counted.add(node.textContent ?? '')
+      })
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true
+      })
       await end(waits)
-      for (const node of all('chat-attention-count'))
-        counted.push(node.textContent ?? '')
-      expect(counted).deep.equals(['1'])
+      observer.disconnect()
+      expect([...counted]).deep.equals(['1'])
+      expect(all('chat-attention-count')).has.length(1)
       expect(seen()).deep.equals([])
       const again = slow()
       await act(async () => {
@@ -1189,6 +1377,39 @@ describe('what a hold keeps out of sight', () => {
       })
       await end(again)
       expect(find('chat-attention-count')).equals(undefined)
+    })
+
+    it('takes no mention for seen that was scrolled past out of sight', async () => {
+      const { f, page, slow, end } = await stage({
+        before: (f, ids) => {
+          for (let i = 0; i < 30; i += 1)
+            ids[`p${i}`] = f.say(CHAT, DREW, `Post ${i}`).id
+        }
+      })
+      await page.scrollTo(0)
+      await act(async () => {
+        const { seq } = f.say(CHAT, BLAIR, 'For you', { mentions: [ME] })
+        f.hint({
+          type: 'chat',
+          conversationId: CHAT,
+          kind: 'message',
+          seq,
+          at: ''
+        })
+      })
+      await end()
+      expect(get('chat-attention-count').textContent).equals('1')
+      const waits = slow()
+      await act(async () => {
+        f.resync()
+      })
+      await page.scrollTo(5000)
+      await watch(() => undefined, 200)
+      await page.scrollTo(0)
+      await watch(() => undefined, 200)
+      await end(waits)
+      await watch(() => undefined, 200)
+      expect(find('chat-attention-count')?.textContent).equals('1')
     })
 
     it('sends a plain message at once from a chat opened during the hold', async () => {
@@ -1443,6 +1664,445 @@ describe('what a hold keeps out of sight', () => {
     })
   })
 
+  describe('hidden from more than the eye', () => {
+    /** What the keyboard can still reach in a hidden part of the page. */
+    const reachable = (node: Element): string[] =>
+      node.closest('[inert]') != null ||
+      getComputedStyle(node).visibility === 'hidden'
+        ? []
+        : [
+            ...node.querySelectorAll<HTMLElement>(
+              'a[href],button,[tabindex="0"]'
+            )
+          ]
+            .filter(
+              each =>
+                each.closest('[inert]') == null &&
+                each.getAttribute('aria-disabled') !== 'true'
+            )
+            .map(each => each.getAttribute('aria-label') ?? each.textContent!)
+
+    // jsdom gives `inert` no behaviour: what it can say is that it is there. In
+    // a browser it takes the focus, readers, Copy and Find past what has it.
+    it('leaves nothing hidden within reach of the keyboard', async () => {
+      const { ids, slow, blockCasey, end } = await stage({
+        pins: ['link', 'casey'],
+        before: (f, ids) => {
+          ids.link = f.say(
+            CHAT,
+            CASEY,
+            'Casey link https://casey.example/secret now'
+          ).id
+        }
+      })
+      const list = slow()
+      await blockCasey()
+      await watch(() => undefined, 150)
+      const found = {
+        link: reachable(row(ids.link)!),
+        words: reachable(row(ids.casey)!),
+        band: reachable(get('chat-pinned-content'))
+      }
+      await end(list)
+      expect(found).deep.equals({ link: [], words: [], band: [] })
+    })
+
+    it('opens no link of theirs from the keyboard during a hold', async () => {
+      const opened: string[] = []
+      const { ids, slow, blockCasey, end } = await stage({
+        props: {
+          onOpenLink: async address => {
+            opened.push(address)
+          }
+        },
+        before: (f, ids) => {
+          ids.link = f.say(
+            CHAT,
+            CASEY,
+            'Casey link https://casey.example/secret now'
+          ).id
+        }
+      })
+      const link = row(ids.link)!.querySelector<HTMLElement>('a[href]')!
+      await act(async () => {
+        link.focus()
+      })
+      const list = slow()
+      await blockCasey()
+      await watch(() => undefined, 150)
+      const focused = document.activeElement === link
+      // Enter on a focused link is a click, whatever `pointer-events` says. A
+      // browser moves the focus out of what turns inert, so this asks for that.
+      if (focused && link.closest('[inert]') == null)
+        await act(async () => {
+          link.dispatchEvent(
+            new window.MouseEvent('click', { bubbles: true, cancelable: true })
+          )
+        })
+      await end(list)
+      expect(opened).deep.equals([])
+    })
+
+    it('rests the focus on the conversation, and gives it back', async () => {
+      const { f, ids, slow, end, blockCasey } = await stage()
+      const more = (id: string): HTMLElement =>
+        row(id)!.querySelector<HTMLElement>(
+          `[aria-label="${lstrings.chat_more_message_actions}"]`
+        )!
+      const mine = more(ids.mine)
+      const take = async (node: HTMLElement): Promise<void> => {
+        await act(async () => {
+          node.focus()
+        })
+        expect(document.activeElement).equals(node)
+      }
+      await take(mine)
+      const list = slow()
+      await act(async () => {
+        f.resync()
+      })
+      expect(document.activeElement).equals(get('chat-viewport'))
+      await end(list)
+      expect(document.activeElement).equals(mine)
+      // Moved on meanwhile, it stays where the person took it.
+      const again = slow()
+      await act(async () => {
+        f.resync()
+      })
+      const field = document.querySelector('textarea')!
+      await take(field)
+      await end(again)
+      expect(document.activeElement).equals(field)
+      // What had it is gone.
+      await take(more(ids.casey))
+      const last = slow()
+      await blockCasey()
+      await end(last)
+      expect(document.activeElement).equals(get('chat-viewport'))
+    })
+
+    it('leaves the person’s own field its focus and its selection', async () => {
+      const { slow, end, blockCasey } = await stage({
+        props: { draft: { text: 'Half a line', picked: [], scrollOffset: 0 } }
+      })
+      const field = document.querySelector('textarea')!
+      await act(async () => {
+        field.focus()
+        field.setSelectionRange(2, 7)
+      })
+      const kept = (): void => {
+        expect(document.activeElement).equals(field)
+        expect([field.selectionStart, field.selectionEnd]).deep.equals([2, 7])
+        expect(field.closest('[inert]')).equals(null)
+      }
+      const list = slow()
+      await blockCasey()
+      kept()
+      await watch(() => undefined, 150)
+      kept()
+      await end(list)
+      kept()
+    })
+
+    it('keeps the focus in an open list of pins, whose hidden rows a key passes by', async () => {
+      const { ids, slow, end, blockCasey } = await stage({
+        pins: ['casey', 'mine']
+      })
+      await press(get('chat-pinned-summary'))
+      await watch(() => undefined, 300)
+      const theirs = get(`chat-pin-${ids.casey}`)
+      const panel = document.querySelector<HTMLElement>(
+        `[aria-label="${lstrings.chat_pinned_messages}"]`
+      )!
+      await act(async () => {
+        theirs.focus()
+      })
+      expect(panel.contains(document.activeElement)).equals(true)
+      const list = slow()
+      await blockCasey()
+      expect(document.activeElement).equals(panel)
+      const tab = async (): Promise<void> => {
+        await act(async () => {
+          document.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true })
+          )
+        })
+      }
+      await tab()
+      expect(document.activeElement!.closest('[inert]')).equals(null)
+      await end(list)
+      await tab()
+      expect(document.activeElement).equals(get(`chat-pin-${ids.mine}`))
+    })
+
+    it('leaves no selected words of theirs to copy', async () => {
+      const { ids, slow, blockCasey, end } = await stage()
+      const words = [...row(ids.casey)!.querySelectorAll('*')].find(
+        node =>
+          node.childElementCount === 0 &&
+          node.textContent === 'Casey says bring water'
+      )!
+      const range = document.createRange()
+      range.selectNodeContents(words)
+      window.getSelection()!.removeAllRanges()
+      window.getSelection()!.addRange(range)
+      const list = slow()
+      await blockCasey()
+      await watch(() => undefined, 150)
+      const copied =
+        words.closest('[inert]') == null
+          ? window.getSelection()!.toString()
+          : ''
+      await end(list)
+      expect(copied).equals('')
+      // Not put back with the rows.
+      expect(window.getSelection()!.toString()).equals('')
+    })
+
+    it('hands over nothing a key asks for out of sight, as one can on Android', async () => {
+      const opened: string[] = []
+      const { f, ids, slow, end, saved } = await stage({
+        props: {
+          onOpenLink: async address => {
+            opened.push(address)
+          }
+        },
+        before: (f, ids) => {
+          ids.link = f.say(CHAT, BLAIR, 'See https://blair.example/a now').id
+          ids.file = f.say(CHAT, BLAIR, '', {
+            attachments: [
+              f.file(new Uint8Array([4]), 'application/pdf', {
+                fileName: 'plan.pdf'
+              })
+            ]
+          }).id
+        }
+      })
+      const link = row(ids.link)!.querySelector<HTMLElement>('a[href]')!
+      const file = labelled(sprintf(lstrings.chat_save_file, 'plan.pdf'))
+      const tap = async (): Promise<void> => {
+        await act(async () => {
+          link.dispatchEvent(
+            new window.MouseEvent('click', { bubbles: true, cancelable: true })
+          )
+        })
+        await press(file)
+        await step(50)
+      }
+      const list = slow()
+      await act(async () => {
+        f.resync()
+      })
+      f.log.length = 0
+      await tap()
+      expect(f.log).not.includes('bytes')
+      await end(list)
+      expect({ opened, saved }).deep.equals({ opened: [], saved: [] })
+      await tap()
+      expect(opened).has.length(1)
+      expect(saved).deep.equals(['plan.pdf'])
+    })
+
+    it('hands no file over from a chat that has been left', async () => {
+      const { f, saved } = await stage({
+        before: (f, ids) => {
+          ids.file = f.say(CHAT, CASEY, '', {
+            attachments: [
+              f.file(new Uint8Array([4]), 'application/pdf', {
+                fileName: 'casey-photo.pdf'
+              })
+            ]
+          }).id
+        }
+      })
+      const bytes = f.hold('bytes')
+      await press(labelled(sprintf(lstrings.chat_save_file, 'casey-photo.pdf')))
+      await render(<></>)
+      await act(async () => {
+        bytes.release()
+        await f.engine.idle()
+      })
+      await step(50)
+      expect(saved).deep.equals([])
+    })
+
+    // The stand-in does as the phones' own: it writes the file, asks, and then
+    // presents it.
+    it('presents no file whose writing a doubt overtook', async () => {
+      const presented: string[] = []
+      const { slow, end, blockCasey } = await stage({
+        before: (f, ids) => {
+          ids.file = f.say(CHAT, CASEY, '', {
+            attachments: [
+              f.file(new Uint8Array([4]), 'application/pdf', {
+                fileName: 'casey-photo.pdf'
+              })
+            ]
+          }).id
+        },
+        props: {
+          files: {
+            PICK_SOURCES: ['files'],
+            pickFiles: async () => [],
+            bytesUri: async (_bytes, _type, name) => `blob:${name}`,
+            releaseUri: async () => {},
+            saveFile: async (
+              _bytes: Uint8Array,
+              _type: string,
+              name: string,
+              may: () => boolean = () => true
+            ) => {
+              await new Promise(resolve => setTimeout(resolve, 120))
+              if (!may()) return
+              presented.push(`${name}, rows hidden: ${rowsHidden()}`)
+            }
+          }
+        }
+      })
+      await press(labelled(sprintf(lstrings.chat_save_file, 'casey-photo.pdf')))
+      await step(20)
+      const list = slow()
+      await blockCasey()
+      await watch(() => undefined, 200)
+      await end(list)
+      expect(presented).deep.equals([])
+    })
+
+    it('shows a chat again that was gone and is back, and after a block too', async () => {
+      const { f, end, blockCasey } = await stage()
+      const pins = f.client.chatPins.bind(f.client)
+      let gone = true
+      f.client.chatPins = async id => {
+        if (!gone || id !== CHAT) return await pins(id)
+        gone = false
+        throw new HttpError('notFound', 'No such chat')
+      }
+      await act(async () => {
+        f.resync()
+      })
+      await end()
+      expect(says(lstrings.chat_cannot_load)).equals(true)
+      await act(async () => {
+        f.resync()
+      })
+      await end()
+      const back = says('Mine to keep')
+      const none = says(lstrings.chat_no_messages)
+      await blockCasey()
+      await end()
+      await watch(() => undefined, 1500)
+      const after = says('Mine to keep')
+      const reading = find('chat-history-reading') != null
+      expect({ back, none, after, reading }).deep.equals({
+        back: true,
+        none: false,
+        after: true,
+        reading: false
+      })
+    })
+
+    it('clears a draft whose message arrives after its send gave up', async () => {
+      const { f, slow, end } = await stage()
+      const field = document.querySelector('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype,
+          'value'
+        )!.set!.call(field, 'On my way')
+        field.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      const post = slow('post')
+      await press(labelled(lstrings.chat_send))
+      await act(async () => {
+        await post.asked
+        // The server has stored it; its answer never came.
+        post.fail(new HttpError('offline', 'No answer in time'))
+      })
+      await watch(() => undefined, 100)
+      expect(says(lstrings.chat_send_failed)).equals(true)
+      await act(async () => {
+        f.resync()
+      })
+      await end()
+      const posted = f.engine
+        .view(CHAT)!
+        .messages.filter(each => each.body === 'On my way')
+      expect(posted).has.length(1)
+      expect({
+        draft: document.querySelector('textarea')!.value,
+        failed: says(lstrings.chat_send_failed)
+      }).deep.equals({ draft: '', failed: false })
+    })
+  })
+
+  describe('a post that nobody heard the end of', () => {
+    const field = (): HTMLTextAreaElement => document.querySelector('textarea')!
+    const type = async (text: string): Promise<void> => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype,
+          'value'
+        )!.set!.call(field(), text)
+        field().dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      await step()
+    }
+    /** Sends words whose answer is lost, the server having them or not. */
+    async function lost(stored: boolean): Promise<Stage> {
+      touch()
+      const made = await stage()
+      const { f, slow } = made
+      await type('On my way')
+      const post = stored ? slow('post') : undefined
+      if (!stored) f.failNext('post')
+      await press(labelled(lstrings.chat_send))
+      await act(async () => {
+        await post?.asked
+        post?.fail(new HttpError('offline', 'No answer in time'))
+      })
+      await watch(() => undefined, 100)
+      expect(says(lstrings.chat_send_failed)).equals(true)
+      return made
+    }
+    const mine = (f: HeldChat): string[] =>
+      f.engine
+        .view(CHAT)!
+        .messages.filter(each => each.mine)
+        .map(each => each.body)
+        .slice(1)
+
+    for (const stored of [true, false])
+      it(`posts changed words once: ${stored ? 'stored' : 'not stored'}`, async () => {
+        const { f, end } = await lost(stored)
+        await type('On my way now')
+        await press(labelled(lstrings.chat_send))
+        await end()
+        await end()
+        expect(mine(f)).deep.equals(['On my way now'])
+        expect(field().value).equals('')
+        expect(says(lstrings.chat_editing)).equals(false)
+        expect(says(lstrings.chat_send_failed)).equals(false)
+      })
+
+    it('makes words changed before it arrived an edit of it, in the open', async () => {
+      const { f, end } = await lost(true)
+      await type('On my way now')
+      await act(async () => {
+        f.resync()
+      })
+      await end()
+      expect(says(lstrings.chat_editing)).equals(true)
+      expect(says(lstrings.chat_send_failed)).equals(false)
+      expect(field().value).equals('On my way now')
+      expect(mine(f)).deep.equals(['On my way'])
+      await press(labelled(lstrings.chat_send))
+      await end()
+      expect(mine(f)).deep.equals(['On my way now'])
+      expect(field().value).equals('')
+      expect(says(lstrings.chat_editing)).equals(false)
+    })
+  })
+
   describe('on a phone', () => {
     it('fades the rows by one value, and hides at once what is not looked at', async () => {
       platform('ios')
@@ -1526,6 +2186,13 @@ describe('what a hold keeps out of sight', () => {
       await render(piece(3))
       await watch(() => undefined, 150)
       expect(opacityOf(get('piece'))).equals(1)
+      // Its fade out has only begun as the newer view's turn comes.
+      front = true
+      await set(undefined)
+      await step(1)
+      expect(opacityOf(get('piece')), 'on its way').greaterThan(0)
+      await set(4)
+      expect(opacityOf(get('piece'))).equals(0)
     })
   })
 })
