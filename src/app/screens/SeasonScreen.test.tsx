@@ -956,14 +956,15 @@ describe('the Season screen', () => {
   it('wakes for nothing outside a drag', async () => {
     const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
     const set = globalThis.setInterval
-    let timers = 0
+    // Where each was started, so that a failure names what wakes.
+    const timers: Array<string | undefined> = []
     globalThis.setInterval = ((...args: Parameters<typeof set>) => {
-      timers++
+      timers.push(new Error('a timer').stack)
       return set(...args)
     }) as typeof set
     try {
       await mount(f)
-      expect(timers).equals(0)
+      expect(timers.join('\n')).equals('')
     } finally {
       globalThis.setInterval = set
     }
