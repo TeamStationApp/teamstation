@@ -199,9 +199,15 @@ export function footOf(nodes: ViewNode[]): number {
     : bottomOf(screen)
 }
 
+/** What scrolling needs of a run: its phone, and where it notes its checks. */
+export interface ScrollRun {
+  phone: Pick<Phone, 'm'>
+  lines: string[]
+}
+
 /** One stroke of a finger up the page (or down it), from `from` to `to`. */
 export async function stroke(
-  run: SeasonsPhone,
+  run: Pick<ScrollRun, 'phone'>,
   from: number,
   to: number
 ): Promise<void> {
@@ -222,7 +228,7 @@ const MOST_STROKES = 40
  * half, which no keyboard reaches.
  */
 export async function bringClear(
-  run: SeasonsPhone,
+  run: ScrollRun,
   name: string | RegExp,
   foot: (nodes: ViewNode[]) => number = footOf
 ): Promise<Bounds> {

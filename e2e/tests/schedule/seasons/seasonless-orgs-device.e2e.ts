@@ -12,6 +12,8 @@ import {
   STRIP,
   videoSize
 } from '../../../core/video'
+import { pillBehind } from '../../../rigs/app/tabPillPhone'
+import { tapAt } from '../../../rigs/app-shell/longListsPhone'
 import {
   type Bounds,
   flatten,
@@ -19,6 +21,7 @@ import {
   label
 } from '../../../rigs/people/pinnedHeadLogic'
 import { pause } from '../../../rigs/people/pinnedHeadPhone'
+import { bringClear } from '../../../rigs/schedule/seasonsPhone'
 import { apiAs } from '../divisions/divisionWeb'
 
 /**
@@ -29,7 +32,11 @@ import { apiAs } from '../divisions/divisionWeb'
  * strip, and lists Parent League Riverside LL and Parent Season Spring 2027;
  * Majors' lists the league alone; the Labor Day Classic has no Orgs tab; the
  * Tigers' lists the league, then 12U above Minors. Each screen is opened by
- * the develop build's own link, as `leagueAdmin`.
+ * the develop build's own link, as `leagueAdmin`. On iOS, Riverside LL's,
+ * 12U's and the Tigers' strips, and Majors' opened from its league, each draw
+ * the pill behind their first tab, read from a screenshot before any tap on
+ * the strip. A page opened from another shows Loading… first, and iOS never
+ * draws glass made in a page that fades in from nothing.
  *
  * `season-row-joins`: on Spring 2027, Add Division, Add existing division,
  * Majors under "In Riverside LL": back on the season, Majors grows in below
@@ -46,6 +53,10 @@ import { apiAs } from '../divisions/divisionWeb'
 /** The develop build's link scheme (`rigs/app/pointAtStack.ts`'s `PHONE_SCHEME`). */
 const SCHEME = 'teamstation-develop'
 const SPRING = 'Spring 2027'
+/** Each page's strip from its left, the tab it opens on first. */
+const LEAGUE_TABS = ['Seasons', 'Divisions', 'Teams']
+const DIVISION_TABS = ['Standings', 'Schedule', 'Stats']
+const TEAM_TABS = ['Videos', 'Schedule', 'Team']
 
 interface Phone {
   ctx: HarnessContext
@@ -105,6 +116,20 @@ async function tabBox(phone: Phone, name: string): Promise<Bounds | undefined> {
     .filter(node => label(node) === name && node.bounds != null)
     .map(node => node.bounds!)
     .sort((a, b) => a.y - b.y)[0]
+}
+
+/** On iOS, the strip has its pill, behind the first of its tabs, as a page opens. */
+async function pillShows(
+  phone: Phone,
+  page: string,
+  names: string[]
+): Promise<void> {
+  if (phone.ctx.surface !== 'ios-app') return
+  const file = phone.ctx.artifact(
+    `pill-${page.replace(/\W+/g, '-').toLowerCase()}.png`
+  )
+  const pill = await pillBehind(phone.m, names, file)
+  check(phone, pill === names[0], `${page}: the pill is behind ${names[0]}`)
 }
 
 /**
@@ -200,6 +225,8 @@ export default defineHarness({
     'The Division and Team Orgs tabs are reachable on the phone app and list the parent league and season',
   kind: 'e2e',
   covers: [
+    'src/app/components/InPlaceFade.tsx',
+    'src/app/screens/LeaguePage.tsx',
     'src/app/screens/OrgsTab.tsx',
     'src/app/screens/SeasonScreen.tsx',
     'src/app/screens/SeasonPicker.tsx',
@@ -269,6 +296,7 @@ export default defineHarness({
           ),
           '12U shows its season row'
         )
+        await pillShows(phone, '12U', DIVISION_TABS)
         await chooseOrgs(phone)
         check(phone, await seen(phone, title('Parent League')), 'Parent League')
         check(phone, await seen(phone, title('Parent Season')), 'Parent Season')
@@ -291,6 +319,31 @@ export default defineHarness({
           await seen(phone, exactly('Divisions'), 20000),
           'the league row opens Riverside LL'
         )
+        await pause(1500)
+        await pillShows(phone, 'Riverside LL', LEAGUE_TABS)
+        // A division opened from another page shows Loading… first, as one
+        // opened by its link may not.
+        await m.tapOn({ text: exactly('Divisions') })
+        check(
+          phone,
+          await seen(phone, holding(n('Majors'))),
+          'Riverside LL lists Majors'
+        )
+        // The bottom bar may lie over it on a short phone.
+        await tapAt(
+          m,
+          await bringClear(
+            { phone, lines: phone.lines },
+            new RegExp(`^(Open )?${n('Majors')}`)
+          )
+        )
+        check(
+          phone,
+          await seen(phone, exactly('Standings'), 20000),
+          'the row opens Majors'
+        )
+        await pause(1500)
+        await pillShows(phone, 'Majors from its league', DIVISION_TABS)
 
         // Majors: the league alone.
         await open(phone, `/divisions/${ids.majors}`, n('Majors'))
@@ -327,6 +380,7 @@ export default defineHarness({
           await seen(phone, '^Team$'),
           'the Tigers have the Team pill'
         )
+        await pillShows(phone, 'Tigers', TEAM_TABS)
         await chooseOrgs(phone)
         check(
           phone,
