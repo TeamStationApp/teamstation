@@ -12,6 +12,7 @@ import {
   textOf,
   until
 } from '../../../rigs/scoring/scorerSheets'
+import { playerSheetTop } from '../../../rigs/scoring/sheetHeader'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -245,6 +246,11 @@ async function appearance(run: Sheets): Promise<void> {
   await s.shown('Select number of players to create')
   await s.capture('placeholder')
   await s.tap('Cancel')
+  // Reaching Create Placeholder Player scrolled the form, and in Safari First
+  // Name can stop behind the sheet's header: a press there lands on its title
+  // and no field takes the keyboard. Bring it out from under the header first.
+  const formTop = playerSheetTop(await s.nodes())
+  if (formTop != null) await s.reach('First Name', { top: formTop })
   await s.input('First Name', 'Jose')
   await s.input('Last Name', 'Ramirez')
   await s.input('Jersey Number', '11')

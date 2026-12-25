@@ -3,7 +3,7 @@
 ## Unreleased
 
 - fixed: Tests: the player stats filter test scrolls to the year 2025 under By year and taps it, not the year Safari also shows under the season Fall 2025, and checks that the stats then name the filter chosen
-- fixed: Tests: the roster tiebreaker and scoring sheet tests hold a control clear of Safari's own bottom toolbar, or its address field when that sits at the foot, wherever Safari 27 draws them, and the Overrides sheet's Batter row clear of its pinned Apply Override footer
+- fixed: Tests: the roster tiebreaker and scoring sheet tests hold a control clear of Safari's own bottom toolbar, or its address field when that sits at the foot, wherever Safari 27 draws them, and the Overrides sheet's Batter row clear of its pinned Apply Override footer, and the roster tiebreaker test brings First Name out from under the Create Player sheet's header before typing into it
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
