@@ -475,6 +475,7 @@ function PersonDetails(props: {
         name={person.displayName}
         secondary={primary?.email}
         uri={person.avatarUrl}
+        slug={person.slug}
         person={{ userId: person.userId }}
         end={
           <SettingsGear

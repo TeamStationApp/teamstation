@@ -70,12 +70,15 @@ export function isKeyboard(node: Node): boolean {
   return node.type === 'Keyboard'
 }
 
+function isAndroidField(node: Node): boolean {
+  return node.type === 'EditText' || (node.type ?? '').endsWith('.EditText')
+}
+
 export function isTextField(node: Node): boolean {
   return (
     node.type === 'TextField' ||
     node.type === 'SecureTextField' ||
-    node.type === 'EditText' ||
-    (node.type ?? '').endsWith('.EditText')
+    isAndroidField(node)
   )
 }
 
@@ -190,7 +193,9 @@ export function fieldOf(tree: Node, label: string): Node | undefined {
 export type FieldStep =
   /**
    * A tap on the field: by its label where the field bears it (iOS), else
-   * at a point left of its middle, clear of its Clear button.
+   * at a point left of its middle, clear of its Clear button. An empty
+   * Android field reads as its label too, but a tap by text there lands on
+   * the first control whose words hold it ("Copy the slug of Renamed").
    */
   | { kind: 'tap'; byLabel: boolean; point: string }
   | { kind: 'swipe'; start: string; end: string }
@@ -219,7 +224,7 @@ export function fieldStep(tree: Node, label: string): FieldStep {
   )
     return {
       kind: 'tap',
-      byLabel: named(field, label),
+      byLabel: named(field, label) && !isAndroidField(field),
       point: `${Math.round(x + width * 0.4)},${Math.round(y + height / 2)}`
     }
   const start = y < HEADER_BOTTOM ? 150 : bottom - 24
