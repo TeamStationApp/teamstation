@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import type { PlannedGame } from '../../../../src/common/autoScheduler/types'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import type { HTTPRequest } from '../../../core/web'
 import {
   filmed,
   motion,
@@ -70,6 +71,8 @@ import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
  */
 
 const SIZE = { width: 1280, height: 900 }
+/** Tall enough for steps 1 to 6 at once, and for step 6 to the last button. */
+const FILM = { width: 1280, height: 2000 }
 
 /** Watches the build's log from the page's first load. */
 async function open(
@@ -646,13 +649,8 @@ async function warned(s: Session, words: string, there = true): Promise<void> {
 const totalCss = (division: string): string =>
   `[data-testid="grid-cell-${division}-regularGames"]`
 
-/** Types a number cell of a division grid, and waits for it to be saved. */
-async function total(
-  s: Session,
-  division: string,
-  text: string
-): Promise<void> {
-  const css = totalCss(division)
+/** Types a table's number cell, and waits for it to be saved. */
+async function typed(s: Session, css: string, text: string): Promise<void> {
   await tapUncovered(s.web.m, css)
   await s.web.page.waitForFunction(
     () =>
@@ -672,6 +670,40 @@ async function total(
     css,
     text
   )
+}
+
+const total = async (
+  s: Session,
+  division: string,
+  text: string
+): Promise<void> => {
+  await typed(s, totalCss(division), text)
+}
+
+/**
+ * Holds back a league's setup, which its grid is drawn from, and answers
+ * what lets it through.
+ */
+async function setupHeld(
+  { web: { page } }: Session,
+  path: string
+): Promise<() => Promise<void>> {
+  const held: HTTPRequest[] = []
+  const intercept = (request: HTTPRequest): void => {
+    if (
+      request.method() === 'GET' &&
+      new URL(request.url()).pathname.endsWith(path)
+    )
+      held.push(request)
+    else request.continue().catch(() => undefined)
+  }
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
+  return async () => {
+    page.off('request', intercept)
+    for (const request of held) await request.continue()
+    await page.setRequestInterception(false)
+  }
 }
 
 const checkedSwitch = async (s: Session, label: string): Promise<string> =>
@@ -694,10 +726,31 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
   const eastMinors = divisionOf(world, 'eastside', 'Minors')
   const sessions: Session[] = []
 
-  // The steps as a league joins and leaves, and the warnings as they change.
-  for (const reduced of [false, true]) {
+  // The steps as a league joins and leaves, and the warnings as they change:
+  // checked in both motion modes, then filmed.
+  for (const [reduced, filming] of [[false], [true], [false, true]]) {
     const steps = async (s: Session): Promise<void> => {
       const { web } = s
+      if (s.filming === true) {
+        // Fifteen teams of 3 is odd: the yellow card, over the grids.
+        await saveRun(
+          s,
+          world,
+          ['eastside', 'northside'],
+          [majorsGroup(world, keys, 2)]
+        )
+        await visit(s, schedulerPath(world))
+        await waitForBuild(s)
+        const interleague =
+          '[data-testid="group-cell-grp_majors-interleagueGames"]'
+        await motion(s, 'yellow card', async () => {
+          await typed(s, interleague, '3')
+          await pageHolds(web, 'Majors can’t pair up: 15 teams')
+        })
+        await motion(s, 'no yellow card', async () => {
+          await typed(s, interleague, '2')
+        })
+      }
       await saveRun(
         s,
         world,
@@ -729,6 +782,11 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       } else await web.m.inputText({ text: name })
       const add = labelCss(`Add Northside ${world.nonce}`)
       await labelled(web, `Add Northside ${world.nonce}`)
+      // The film sees the league's grid come in, back on the steps.
+      const letIn =
+        s.filming === true
+          ? await setupHeld(s, setupPath(leagueOf(world, 'northside')))
+          : undefined
       if (reduced) {
         expect(
           await tapUnderHeld(web, add),
@@ -739,6 +797,13 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       if (reduced) await letGo(web)
       await web.page.goBack()
       await at(web.page, /\/scheduler$/)
+      if (letIn !== undefined) {
+        await web.m.waitForAnimationToEnd()
+        await motion(s, 'grid added', async () => {
+          await letIn()
+          await labelled(web, `Northside ${world.nonce} divisions`)
+        })
+      }
       await labelled(web, `Northside ${world.nonce} divisions`)
       await motion(s, 'league and its grid gone', async () => {
         await tapUncovered(web.m, labelCss(`Remove Northside ${world.nonce}`))
@@ -760,32 +825,41 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
           ...(reduced ? ['early-warnings'] : [])
         ])
       }
-      await scrolledTo(s, totalCss(minors))
+      // The film's window holds the grids and all below them at once.
+      const seen = async (css: string): Promise<void> => {
+        if (s.filming !== true) await scrolledTo(s, css)
+      }
+      if (s.filming === true) await scrollTo(web.m, { text: 'Build schedule' })
+      await seen(totalCss(minors))
       await early('first warning', async () => {
         await total(s, minors, '0')
         await warned(s, 'has no games to schedule.')
       })
-      await scrolledTo(s, totalCss(eastMinors))
+      await seen(totalCss(eastMinors))
       await early('second warning', async () => {
         await total(s, eastMinors, '0')
         await warned(s, `Minors · Eastside ${world.nonce} has no games`)
       })
       await total(s, eastMinors, '8')
-      await scrolledTo(s, totalCss(minors))
+      await seen(totalCss(minors))
       await early('no warning left', async () => {
         await total(s, minors, '8')
         await warned(s, 'has no games', false)
         await pageHolds(web, 'No early warnings.')
       })
     }
-    if (!reduced) {
-      const film = await session(ctx, 'admin', SIZE)
+    if (filming) {
+      const film = await session(ctx, 'admin', FILM, false, false, true)
+      // A preview made before, whose button the warnings move.
+      await visit(film, schedulerPath(world))
+      await built(film)
       await filmed(film, 'auto-scheduler-steps.mp4', async () => {
         await steps(film)
       })
       await filmed(film, 'early-warnings.mp4', async () => {
         await checks(film)
       })
+      continue
     }
     const s = await session(ctx, 'admin', TALL, reduced)
     await steps(s)
