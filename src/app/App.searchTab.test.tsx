@@ -186,13 +186,24 @@ async function backspace(): Promise<void> {
   })
   await settle(20)
 }
+/** Whether assistive tech reaches it: what is still leaving is drawn, not reached. */
+const reached = (node: Element): boolean =>
+  node.closest('[aria-hidden="true"]') == null
 /** The rows' labels, in order. */
 const rows = (): string[] =>
   [
     ...document.querySelectorAll<HTMLElement>(
       '[data-testid="search-result-row"] [aria-label^="Open "]'
     )
-  ].map(node => node.getAttribute('aria-label')!)
+  ]
+    .filter(reached)
+    .map(node => node.getAttribute('aria-label')!)
+/** Whether the page says `line`, and is not on its way to taking it back. */
+const says = (line: string): boolean =>
+  [...document.querySelectorAll('div')].some(
+    node =>
+      node.children.length === 0 && node.textContent === line && reached(node)
+  )
 const text = (): string => document.body.textContent ?? ''
 
 async function openSearch(server: FakeSearchServer): Promise<void> {
@@ -317,13 +328,13 @@ describe('the Search tab', () => {
     await act(async () => {
       server.reply({ results: [] })
     })
-    expect(text()).includes('Nothing matches.')
+    expect(says('Nothing matches.')).equals(true)
 
     // Emptied, the field shows nothing and supersedes what was asked.
     await type('')
     expect(server.last!.text).equals('')
     expect(rows()).deep.equals([])
-    expect(text()).not.includes('Nothing matches.')
+    expect(says('Nothing matches.')).equals(false)
   })
 
   it('counts each search once as search_submitted, with how many it found and not what was typed', async () => {
@@ -581,7 +592,7 @@ describe('the Search tab', () => {
           />
         )
       })
-      expect(text()).includes('Search needs a connection.')
+      expect(says('Search needs a connection.')).equals(true)
       await act(async () => {
         settling.fire()
       })
@@ -639,10 +650,11 @@ describe('the Search tab', () => {
     expect(server.last).deep.include({ text: '', location: sanDiego })
     const dock = document.querySelector('[data-testid="Search field"]')!
     expect(dock.textContent).includes('San Diego, CA')
-    // With a place chosen, no more are suggested.
-    expect(
-      document.querySelector('[data-testid="location-suggestions"]')
-    ).equals(null)
+    // With a place chosen, no more are suggested: they close.
+    const suggested = document.querySelector(
+      '[data-testid="location-suggestions"]'
+    )
+    expect(suggested == null || !reached(suggested)).equals(true)
     // The organizations in the place are listed with no text typed.
     expect(rows()).deep.equals(['Open Demo Hawks'])
 
@@ -997,13 +1009,13 @@ describe('the Search tab', () => {
       server.disconnect()
     })
     await settle(20)
-    expect(text()).includes('Search needs a connection.')
+    expect(says('Search needs a connection.')).equals(true)
     expect(rows()).deep.equals([])
     const asked = server.frames.length
     server.online = true
     // The socket's first retry is a second later; it asks the same again.
     await settle(1200)
-    expect(text()).not.includes('Search needs a connection.')
+    expect(says('Search needs a connection.')).equals(false)
     expect(server.frames.length).greaterThan(asked)
     expect(server.last!.text).equals('hawks')
     expect(rows()).deep.equals(['Open Demo Hawks'])
@@ -1019,13 +1031,46 @@ describe('the Search tab', () => {
       server.signOut()
     })
     await settle(20)
-    expect(text()).includes(SEARCH_SIGNED_OUT_MESSAGE)
-    expect(text()).not.includes('Search needs a connection.')
+    expect(says(SEARCH_SIGNED_OUT_MESSAGE)).equals(true)
+    expect(says('Search needs a connection.')).equals(false)
     expect(rows()).deep.equals([])
     // Past the first reconnect's second, no socket opens with the session.
     await type('hawks b')
     await settle(1200)
     expect(server.sockets.length).equals(sockets)
+  })
+
+  it('shows the one person a slug finds on a row that opens nothing, and keeps a shared row mounted as others go', async () => {
+    const server = new FakeSearchServer(frame => ({
+      results:
+        frame.text === 'demo'
+          ? [league, person, hawks]
+          : [{ ...person, name: 'Mike T', associations: '', opens: false }]
+    }))
+    await openSearch(server)
+    await type('demo')
+    expect(rows()).length(3)
+    const row = (): Element | undefined =>
+      [...document.querySelectorAll('[data-testid="search-result-row"]')].find(
+        node => reached(node) && node.textContent!.includes('Mike T')
+      )
+    const before = row()
+    await type('miet-7k2q9xwd')
+    expect(rows()).deep.equals([])
+    expect(row()).equals(before)
+    expect(row()!.querySelector('[role="button"]')).equals(null)
+    // The two others are still closing.
+    const drawnRows = (): number =>
+      document.querySelectorAll('[data-testid="search-result-row"]').length
+    expect(drawnRows()).equals(3)
+    await settle(900)
+    expect(drawnRows()).equals(1)
+    const path = window.location.pathname
+    await act(async () => {
+      ;(row() as HTMLElement).click()
+    })
+    await settle()
+    expect(window.location.pathname).equals(path)
   })
 
   it('shows a refused search, and signed out searches with no token', async () => {
@@ -1045,11 +1090,11 @@ describe('the Search tab', () => {
     await act(async () => {
       server.refuse('internal', 'Search failed. Try again.')
     })
-    expect(text()).includes('Search failed. Try again.')
+    expect(says('Search failed. Try again.')).equals(true)
     await act(async () => {
       server.reply({ results: [{ ...hawks, follow: null }] })
     })
-    expect(text()).not.includes('Search failed. Try again.')
+    expect(says('Search failed. Try again.')).equals(false)
     expect(control('Follow Demo Hawks')).equals(undefined)
   })
 

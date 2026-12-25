@@ -258,6 +258,26 @@ describe('team settings Add Player', function () {
     ])
   })
 
+  it('asks for a slug as typed and adds the person it finds, who shares nothing with the reader', async () => {
+    const { fake, sent } = await open()
+    await act(async () => {
+      fake.last().resolve([burnes])
+    })
+    await input('Search players', 'shoo-7k2q9xwd')
+    await act(async () => {
+      timers!.fire()
+    })
+    expect(fake.last().q).equals('shoo-7k2q9xwd')
+    const stranger = candidate('Shohei Ohtani', { userId: 'usr_ohtani' })
+    await act(async () => {
+      fake.last().resolve([stranger])
+    })
+    expect(node('Choose Corbin B')).equals(null)
+    await click('Choose Shohei O')
+    await click('Add to Roster')
+    expect(sent.map(add => add.body.userId)).deep.equals(['usr_ohtani'])
+  })
+
   for (const [answer, line] of [
     [
       { entry, noticeId: 'req_1', told: 'player' },

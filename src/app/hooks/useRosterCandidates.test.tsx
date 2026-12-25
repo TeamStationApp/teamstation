@@ -756,6 +756,30 @@ describe('useRosterCandidates', function () {
       expect(state.rows[0]).not.has.property('matched')
     })
 
+    it('finds offline, by the slug that found him, a person the phone kept', async () => {
+      const fake = new FakeCandidateClient()
+      const shohei: KeptCandidate = {
+        ...candidate('Shohei Ohtani'),
+        matched: ['shoo-7k2q9xwd']
+      }
+      fake.kept.tem_falcons = [shohei, ...kept]
+      fake.offline = true
+      timers = heldTimers(500)
+      root = createRoot(document.createElement('div'))
+      for (const typed of ['shoo-7k2q9xwd', ' SHOO-7K2Q9XWD ']) {
+        await show(fake, typed, undefined, true)
+        await act(async () => {
+          await Promise.resolve()
+        })
+        await settle()
+        expect(state.rows.map(row => row.shortName)).deep.equals(['Shohei O'])
+      }
+      await show(fake, 'shoo-7k2q9xwe', undefined, true)
+      await settle()
+      expect(state.rows).deep.equals([])
+      expect(fake.asks).has.length(0)
+    })
+
     it('keeps with each person the route found only the typed words that found him', async () => {
       const fake = new FakeCandidateClient()
       timers = heldTimers(500)

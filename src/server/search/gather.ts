@@ -15,13 +15,20 @@ import {
 } from '../../common/search/match'
 import type { SearchAsk, SearchGroupKind } from '../../common/search/types'
 import { type FullNameGrants, guardedRows } from '../access'
-import { eligibleAssessor, eligiblePoolPlayer } from '../assessments/access'
+import {
+  eligibleAssessor,
+  eligibleAssessorOne,
+  eligiblePoolPlayer,
+  eligiblePoolPlayerOne
+} from '../assessments/access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { type ReaderNaming, readerNaming } from '../groups/playerNamePrivacy'
 import { canAdminister } from '../groups/rights'
+import { findSlug, type SlugMatch } from '../slugs/slugs'
 import { readerOf } from '../users/readerNames'
 import {
+  addablePlayer,
   type CandidateTarget,
   candidateTarget,
   heldSql,
@@ -56,6 +63,12 @@ import type { ReaderReads } from './readerCache'
  * league's players (`eligiblePoolPlayer`) or assessors (`eligibleAssessor`)
  * instead of the reach, and nobody for a reader who may not administer the
  * league.
+ *
+ * Text that is a whole slug (`findSlug`) finds the one team or person it
+ * names, whatever the pill, and is then the whole answer: any full team, and
+ * for a signed-in reader any person, in reach or not. Add Existing Player
+ * finds only whom its add accepts (`addablePlayer`), and a league search only
+ * whom it finds by name. A slug nobody may be offered by searches as words.
  */
 export const PER_KIND = 20
 /** The most people mode `people` gathers: as many as mode `all`'s four kinds. */
@@ -142,6 +155,8 @@ export interface Gathered {
   naming: ReaderNaming | null
   /** Mode `people` with `forTeam`: where the person would be added. */
   target: CandidateTarget | null
+  /** The text was a slug, and the one candidate is what it names. */
+  bySlug: boolean
 }
 
 const NO_MATCH: MatchScore = { matched: 0, points: 0, coverage: 0, words: [] }
@@ -279,6 +294,39 @@ interface GroupRow {
   last_activity: Date | null
 }
 
+function groupCandidate(kind: SearchGroupKind, row: GroupRow): GroupCandidate {
+  return {
+    kind,
+    id: row.id,
+    name: row.name,
+    place: [row.city, row.region, row.country],
+    logoPath: row.logo_path,
+    leagueLogoPath: row.league_logo_path,
+    leagueId: row.league_id,
+    startsOn: row.starts_on,
+    endsOn: row.ends_on,
+    inside: row.inside,
+    miles: row.miles == null ? null : Number(row.miles),
+    lastActivityAt: row.last_activity
+  }
+}
+
+/** The full team a slug named; none for a placeholder. */
+async function teamBySlug(
+  db: Kysely<Database>,
+  teamId: string
+): Promise<GroupCandidate | undefined> {
+  const { rows } = await sql<GroupRow>`
+    select src.id, src.name, src.locality->>'city' as city,
+        src.locality->>'region' as region, src.locality->>'country' as country,
+        src.logo_path, src.league_logo_path, src.league_id, src.starts_on,
+        src.ends_on, true as inside, null::float8 as miles,
+        null::timestamptz as last_activity
+      from (${sourceOf('team')}) src
+      where src.id = ${teamId}`.execute(db)
+  return rows[0] == null ? undefined : groupCandidate('team', rows[0])
+}
+
 /** One kind's organizations for this search: at most `PER_KIND`. */
 async function gatherKind(
   db: Kysely<Database>,
@@ -396,20 +444,7 @@ async function gatherKind(
     limit ${PER_KIND}
   `.execute(db)
   const scored = rows.map(row => {
-    const candidate: GroupCandidate = {
-      kind,
-      id: row.id,
-      name: row.name,
-      place: [row.city, row.region, row.country],
-      logoPath: row.logo_path,
-      leagueLogoPath: row.league_logo_path,
-      leagueId: row.league_id,
-      startsOn: row.starts_on,
-      endsOn: row.ends_on,
-      inside: row.inside,
-      miles: row.miles == null ? null : Number(row.miles),
-      lastActivityAt: row.last_activity
-    }
+    const candidate = groupCandidate(kind, row)
     const score = text
       ? matchScore(typed, {
           name: wordsOf(candidate.name),
@@ -436,6 +471,8 @@ interface PersonRow {
   throws: PersonCandidate['throws']
   gumbo_id: number | null
   tier: number | null
+  /** False only for somebody a slug found whom no name would have. */
+  reached: boolean
 }
 
 /** The folded stored names of `u`, the users row a people query reads. */
@@ -495,6 +532,10 @@ export function storedHits(
  * person found under an account merged since is found as the account it was
  * merged into. With `league` (`leaguePeople`), whom it holds of `u` are
  * found in place of the reach and `guarded`.
+ *
+ * With `slug`, at most the one person it names, whatever they are called: of
+ * `league`'s people, or for a target whom its add accepts (`addablePlayer`),
+ * or else anybody. Past the guessing limit, only inside the reach.
  */
 async function peopleRows(
   db: Kysely<Database>,
@@ -504,17 +545,33 @@ async function peopleRows(
   typed: string[],
   target: CandidateTarget | null,
   league: RawBuilder<boolean> | null,
-  offset: number
+  offset: number,
+  slug?: SlugMatch
 ): Promise<PersonRow[]> {
   const teams = [...reach.teamIds]
   const seasons = [...reach.seasonIds]
   const leagues = [...reach.leagueIds]
   if (
+    slug == null &&
     league == null &&
     teams.length + seasons.length + leagues.length + guarded.length === 0
   )
     return []
-  const hits = storedHits(typed, target != null)
+  const words = slug == null ? typed : []
+  const hits = storedHits(words, target != null)
+  const inside = sql<boolean>`u.id in (select id from resolved)`
+  const mayFind =
+    league ??
+    (slug == null || slug.pastLimit
+      ? inside
+      : target == null
+        ? sql<boolean>`true`
+        : addablePlayer('u'))
+  // Somebody only their slug reached is shown with no picture.
+  const known =
+    slug == null || league != null
+      ? sql<boolean>`true`
+      : sql<boolean>`(${inside} or u.id = ${actor.userId})`
   const tiers =
     target == null
       ? sql``
@@ -613,20 +670,21 @@ async function peopleRows(
     ${league == null ? reached : sql``}
     shown as (
       select u.id, u.first_name, u.last_name, u.display_name, u.avatar_path,
-        u.bats, u.throws, g.gumbo_id, ${tier} as tier, ${hits} as hits
+        u.bats, u.throws, g.gumbo_id, ${tier} as tier, ${hits} as hits,
+        ${known} as reached
       from users u
       left join gumbo_ids g on g.user_id = u.id
-      where ${league ?? sql`u.id in (select id from resolved)`}
+      where ${mayFind} ${slug == null ? sql`` : sql`and u.id = ${slug.id}`}
         and u.merged_into is null and u.disabled_at is null
         and u.deleted_at is null
-        and ${storedNamesFound(typed, target != null)}
+        and ${storedNamesFound(words, target != null)}
         ${target == null ? sql`` : sql`and u.id not in (select id from held where id is not null)`}
     )
     select id, first_name, last_name, display_name, avatar_path, bats, throws,
-      gumbo_id, tier
+      gumbo_id, tier, reached
     from shown
     order by ${
-      typed.length === 0
+      words.length === 0
         ? sql`tier nulls last, ts_name_fold(display_name)`
         : sql`hits desc, length(display_name)`
     }, id
@@ -736,6 +794,9 @@ function addNaming(into: ReaderNaming, page: ReaderNaming): void {
  * have been read: a row a hidden surname alone found is not found, and
  * reading on finds whom it pushed out. `onPeople` hears of the first
  * page's first `max` rows only, as they start to be named.
+ *
+ * With `slug`, the one person it names, found by every typed word, and with
+ * no picture when only the slug reached them.
  */
 async function gatherPeople(
   db: Kysely<Database>,
@@ -747,7 +808,8 @@ async function gatherPeople(
   league: RawBuilder<boolean> | null,
   max: number,
   grants: Promise<FullNameGrants> | undefined,
-  onPeople?: GatherOptions['onPeople']
+  onPeople?: GatherOptions['onPeople'],
+  slug?: SlugMatch
 ): Promise<{
   people: Array<ScoredMatch<PersonCandidate>>
   naming: ReaderNaming | null
@@ -769,7 +831,8 @@ async function gatherPeople(
       typed,
       target,
       league,
-      offset
+      offset,
+      slug
     )
     if (rows.length === 0) break
     const naming$ = (async () => {
@@ -812,7 +875,7 @@ async function gatherPeople(
         !full && found.length < typed.length
           ? shownMatchWords(typed, shown, row)
           : null
-      const matched = byShown != null ? typed : found
+      const matched = byShown != null || slug != null ? typed : found
       const score = personScore(
         typed,
         shownWords,
@@ -830,7 +893,7 @@ async function gatherPeople(
           firstName: row.first_name,
           lastName: row.last_name,
           displayName: row.display_name,
-          avatarPath: row.avatar_path,
+          avatarPath: row.reached ? row.avatar_path : null,
           bats: row.bats,
           throws: row.throws,
           gumboId: row.gumbo_id,
@@ -908,7 +971,9 @@ async function leaguePeople(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  role: SearchAsk['leagueRole']
+  role: SearchAsk['leagueRole'],
+  /** The query asks about one person: found from their own rows. */
+  one: boolean
 ): Promise<RawBuilder<boolean> | null> {
   try {
     if (!(await canAdminister(db, actor, { kind: 'league', id: leagueId })))
@@ -918,9 +983,9 @@ async function leaguePeople(
     if (error instanceof HttpError) return null
     throw error
   }
-  return role === 'assessor'
-    ? eligibleAssessor(leagueId, 'u')
-    : eligiblePoolPlayer(leagueId, 'u')
+  if (role === 'assessor')
+    return (one ? eligibleAssessorOne : eligibleAssessor)(leagueId, 'u')
+  return (one ? eligiblePoolPlayerOne : eligiblePoolPlayer)(leagueId, 'u')
 }
 
 /**
@@ -932,7 +997,10 @@ async function leaguePeople(
  * players, leaving out who is on the team or in the game already. In mode
  * `people` with `forLeague`, people only among the league's players or
  * assessors (`leaguePeople`), and none for a reader who may not administer
- * it.
+ * it. A whole slug this search may answer is its one candidate (`bySlug`).
+ *
+ * A slug that names nothing is a write (`findSlug`): `db` is the pool, never
+ * a read transaction.
  */
 export async function gather(
   db: Kysely<Database>,
@@ -957,8 +1025,10 @@ export async function gather(
     options.onGroups?.(found.map(entry => entry.candidate))
     return found
   }
-  const reader = async (): Promise<
-    Omit<Gathered, 'typed' | 'candidates'> & {
+  const reader = async (
+    slug?: SlugMatch
+  ): Promise<
+    Omit<Gathered, 'typed' | 'candidates' | 'bySlug'> & {
       people: Array<ScoredMatch<PersonCandidate>>
     }
   > => {
@@ -968,8 +1038,9 @@ export async function gather(
         : null
     const findsPeople =
       actor != null &&
-      ask.location == null &&
-      (typed.length > 0 || (target != null && listsEveryone(ask)))
+      (slug != null ||
+        (ask.location == null &&
+          (typed.length > 0 || (target != null && listsEveryone(ask)))))
     const leagueId = leagueOf(ask)
     const kept = options.reader
     // The reader's grants are read beside the reach, for the naming after.
@@ -983,7 +1054,7 @@ export async function gather(
         ? (kept?.guarded() ?? guardedRows(db, actor.userId))
         : [],
       findsPeople && leagueId != null
-        ? leaguePeople(db, actor, leagueId, ask.leagueRole)
+        ? leaguePeople(db, actor, leagueId, ask.leagueRole, slug != null)
         : null
     ])
     const { people, naming } =
@@ -1000,10 +1071,38 @@ export async function gather(
               ? (options.peopleMax ?? PEOPLE_ONLY_MAX)
               : PER_KIND,
             grants,
-            options.onPeople
+            options.onPeople,
+            slug
           )
         : { people: [], naming: null }
     return { reach, people, naming, target }
+  }
+  const slug = await findSlug(
+    db,
+    actor,
+    ask.text,
+    ask.mode === 'all' ? ['team', 'user'] : ['user']
+  )
+  if (slug?.kind === 'team') {
+    const [team, reach] = await Promise.all([
+      teamBySlug(db, slug.id),
+      options.reader?.reach() ?? searchReach(db, actor)
+    ])
+    if (team != null) {
+      options.onGroups?.([team])
+      return {
+        typed,
+        reach,
+        candidates: [{ candidate: team, score: NO_MATCH }],
+        naming: null,
+        target: null,
+        bySlug: true
+      }
+    }
+  } else if (slug != null) {
+    const { people, ...found } = await reader(slug)
+    if (people.length > 0)
+      return { typed, ...found, candidates: people, bySlug: true }
   }
   const [organizations, found] = await Promise.all([groups(), reader()])
   return {
@@ -1011,6 +1110,7 @@ export async function gather(
     reach: found.reach,
     candidates: [...organizations, ...found.people],
     naming: found.naming,
-    target: found.target
+    target: found.target,
+    bySlug: false
   }
 }
