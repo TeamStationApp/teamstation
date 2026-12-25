@@ -8,12 +8,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import {
-  Platform,
-  type StyleProp,
-  View,
-  type ViewStyle
-} from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   type AnimatedStyle,
   ReduceMotion,
@@ -241,11 +236,7 @@ function Carried({
   }, [count, hidden, opacity, unseen])
   const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
-    <View
-      testID={testID}
-      collapsable={false}
-      style={hidden && HIDDEN}
-    >
+    <View testID={testID} collapsable={false} style={hidden && HIDDEN}>
       <Animated.View style={[style, faded]}>{children}</Animated.View>
     </View>
   )

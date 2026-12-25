@@ -125,9 +125,7 @@ const seen = (): number => Number(find('below').style.opacity)
 
 /** At rest: as tall as its rows, with all below it on show. */
 function atRest(height: number): void {
-  expect(stands()).oneOf(
-    Platform.OS === 'web' ? ['', 'auto'] : [`${height}px`]
-  )
+  expect(stands()).oneOf(Platform.OS === 'web' ? ['', 'auto'] : [`${height}px`])
   expect(seen()).equals(1)
 }
 

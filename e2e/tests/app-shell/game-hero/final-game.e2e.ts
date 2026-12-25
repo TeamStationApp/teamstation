@@ -33,7 +33,10 @@ import {
   type Watched,
   watchNames
 } from '../../../rigs/app-shell/heroMotion'
-import { movedUnseen, tableLineLeft } from '../../../rigs/app-shell/heroMotionLogic'
+import {
+  movedUnseen,
+  tableLineLeft
+} from '../../../rigs/app-shell/heroMotionLogic'
 import { latestShown, pagePosition } from '../../../rigs/plays/playsApp'
 import { apiAs } from '../../../rigs/scoring/phoneScorer'
 import { scoreWith } from '../../scoring/runners/scoringWorld'
@@ -1009,7 +1012,7 @@ async function followsUnpitched(
           // Motion on, both only while they are faded out.
           (game.reducedMotion &&
             kind === 'backwards' &&
-            elements.every(label => /^glass-tab-/.test(label)) &&
+            elements.every(label => label.startsWith('glass-tab-')) &&
             movedUnseen(flag, samples))
         )
       },

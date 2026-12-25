@@ -489,6 +489,10 @@ describe('MovedView, beside a CrossFade', () => {
         (inner === '' ? 1 : Number(inner))
       )
     }
+    // `act` holds back a render asked for meanwhile until it ends.
+    const settle = async (): Promise<void> => {
+      for (let turn = 0; turn < 12; turn++) await wait(25)
+    }
     const seen: number[] = []
     function Row({ of }: { of: string }): React.ReactElement {
       React.useLayoutEffect(() => {
@@ -508,7 +512,7 @@ describe('MovedView, beside a CrossFade', () => {
     await render(moved(''))
     expect(seen).deep.equals([1, 0])
     expect(at('own').style.opacity).equals('')
-    await wait(300)
+    await settle()
     expect(drawn()).equals(1)
     // Moved again before it is back, once and again.
     for (const arrangement of ['a', 'b', 'c']) {
@@ -516,7 +520,7 @@ describe('MovedView, beside a CrossFade', () => {
       await wait(40)
     }
     expect(seen.slice(2)).deep.equals([0, 0, 0])
-    await wait(300)
+    await settle()
     expect(drawn()).equals(1)
   })
 

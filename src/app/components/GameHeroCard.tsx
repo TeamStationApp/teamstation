@@ -257,11 +257,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     // A light card, not the dark panel: the panel was drawn for a screen with
     // nothing else on it, and against a pale background it reads as a hole.
     return (
-      <HeldBox
-        testID={props.testID}
-        onHold={props.onHold}
-        style={styles.card}
-      >
+      <HeldBox testID={props.testID} onHold={props.onHold} style={styles.card}>
         {hasMeta && (
           <View style={styles.meta}>
             {/*
@@ -377,10 +373,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   }
 
   return (
-    <HeldBox
-      testID={props.testID}
-      style={[styles.card, styles.cardWithPoster]}
-    >
+    <HeldBox testID={props.testID} style={[styles.card, styles.cardWithPoster]}>
       <VideoPoster
         uri={posterUrl}
         videoUrl={videoUrl}
