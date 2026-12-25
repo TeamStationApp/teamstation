@@ -22,6 +22,7 @@ import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
 import {
   Button,
   Card,
+  CardDivider,
   GroupEmblem,
   HandoffView,
   ListCard,
@@ -38,7 +39,6 @@ import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { KindOverFollow, KindPill } from '../components/KindPill'
-import { MotionListCard } from '../components/MotionListCard'
 import { PillButton } from '../components/PillTabs'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -112,6 +112,8 @@ type TabId = 'seasons' | 'divisions' | 'teams' | 'chats' | 'people'
 const entryKey = (entry: DivisionTabEntry): string =>
   entry.kind === 'season' ? `season:${entry.season.id}` : entry.division.id
 const teamKey = (row: LeagueTeam): string => row.team.id
+const seasonKey = (season: SeasonSummary): string => season.id
+const NO_SEASONS: SeasonSummary[] = []
 
 /**
  * A league: its seasons, its divisions (in their seasons, and those reporting
@@ -306,26 +308,27 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       .map(entry => entry.key)
       .join(' ')
   )
-  // The last More goes once its rows have grown: with the page at its end, a
-  // button shrinking a frame before they grow would move what is on show.
-  // With Reduce Motion nothing grows, and it fades out as they fade in.
-  const reduced = useMotionPreference(true)
-  const teamsLeft = shownTeams < allTeams.length
-  const [moreTeams, setMoreTeams] = useState(teamsLeft)
-  if (teamsLeft && !moreTeams) setMoreTeams(true)
-  useEffect(() => {
-    if (teamsLeft) return
-    const timer = setTimeout(() => {
-      setMoreTeams(false)
-    }, GROWN_MS)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [teamsLeft])
+  const moreTeams = useMoreUntilGrown(shownTeams < allTeams.length)
   const teamsListed = tab === 'teams' && teams.entries.length > 0
   const teamsListedBefore = useRef(teamsListed)
   useEffect(() => {
     teamsListedBefore.current = teamsListed
+  })
+  // The seasons on show: See more grows the next page in, and one that leaves
+  // collapses. Those that come with the first answer stand.
+  const seasonRows = useLeaving(seasons.page ?? NO_SEASONS, seasonKey)
+  const seasonsMoved = useMovedTransition(
+    seasonRows.entries
+      .filter(entry => entry.shown)
+      .map(entry => entry.key)
+      .join(' ')
+  )
+  const moreSeasons = useMoreUntilGrown(seasons.pageMore)
+  const seasonsListed =
+    tab === 'seasons' && !unread && seasonRows.entries.length > 0
+  const seasonsListedBefore = useRef(seasonsListed)
+  useEffect(() => {
+    seasonsListedBefore.current = seasonsListed
   })
   const sectionGap = theme.rem(theme.spaceMdRem)
   const createDivision = (seasonId?: string): void => {
@@ -443,29 +446,43 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     </Text>
                   </Card>
                 ) : (
-                  // See more's rows grow in at the end of the card.
-                  <MotionListCard testID="league-seasons-card">
-                    {seasons.page?.map(season => (
-                      <ListRow
-                        key={season.id}
-                        title={season.name}
-                        subtitle={seasonPeriodLabel(
-                          season.startsOn,
-                          season.endsOn
-                        )}
-                        group={leagueEmblem}
-                        onPress={() => {
-                          props.onOpenSeason?.(season.id)
-                        }}
-                      />
-                    ))}
-                  </MotionListCard>
+                  // See more's rows grow in at the end of the card, each with
+                  // the divider above it.
+                  <Card testID="league-seasons-card" flush>
+                    {seasonRows.entries.map(
+                      ({ key, item: season, shown, fresh }, index) => (
+                        <Reveal
+                          key={key}
+                          shown={shown}
+                          appear={fresh && seasonsListedBefore.current}
+                          layout={seasonsMoved}
+                          onGone={() => {
+                            seasonRows.gone(key)
+                          }}
+                        >
+                          {index > 0 && <CardDivider />}
+                          <ListRow
+                            title={season.name}
+                            subtitle={seasonPeriodLabel(
+                              season.startsOn,
+                              season.endsOn
+                            )}
+                            group={leagueEmblem}
+                            onPress={() => {
+                              props.onOpenSeason?.(season.id)
+                            }}
+                          />
+                        </Reveal>
+                      )
+                    )}
+                  </Card>
                 )}
               </InPlaceFade>
-              {/* See more collapses out once the last season is on show. */}
+              {/* See more collapses out once the last seasons have grown in. */}
               <Reveal
-                shown={!unread && seasons.pageMore}
+                shown={!unread && moreSeasons}
                 gapBefore={sectionGap}
+                layout={seasonsMoved}
               >
                 <Button
                   label="See more"
@@ -688,7 +705,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                 </ActionList>
               </Reveal>
               <Reveal
-                shown={reduced ? teamsLeft : moreTeams}
+                shown={moreTeams}
                 gapBefore={sectionGap}
                 layout={teamsMoved}
               >
@@ -977,6 +994,28 @@ function useLeagueSeasons(
       read(wanted.current).catch(() => undefined)
     }
   }
+}
+
+/**
+ * Whether a list's More shows. The last one goes once its rows have grown:
+ * with the page at its end, a button shrinking a frame before they grow would
+ * move what is on show. With Reduce Motion nothing grows, and it fades out as
+ * they fade in.
+ */
+function useMoreUntilGrown(left: boolean): boolean {
+  const reduced = useMotionPreference(true)
+  const [kept, setKept] = useState(left)
+  if (left && !kept) setKept(true)
+  useEffect(() => {
+    if (left) return
+    const timer = setTimeout(() => {
+      setKept(false)
+    }, GROWN_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [left])
+  return reduced ? left : left || kept
 }
 
 /** The league's name, place and gear, in colours that read on its card. */
