@@ -5,6 +5,8 @@
  * name it literally; everything it pulls in is TypeScript. The work is in
  * `src/app/native/index.tsx`, the native twin of `src/app/web/index.tsx`.
  */
+import './src/app/native/closeProbe'
+
 import { AppRegistry } from 'react-native'
 
 import { name as appName } from './app.json'

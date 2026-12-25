@@ -27,6 +27,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { closing, played } from '../native/closeProbe'
 import { FADE_IN_MS } from './CrossFade'
 import { useLeavingCopy } from './leavingCopy'
 import {
@@ -144,6 +145,7 @@ function withPace(
         animation.played = 0
         animation.rests = rests
         animation.current = value
+        if (rests > 0) (globalThis as any).probeLog = []
       },
       onFrame: (animation: PacedAnimation, now: number) => {
         'worklet'
@@ -154,6 +156,8 @@ function withPace(
         animation.current = ended
           ? to
           : from + (to - from) * easing(animation.played / duration)
+        if (rests > 0)
+          (globalThis as any).probeLog?.push(Date.now(), animation.current)
         if (!ended) return false
         animation.rests -= 1
         return animation.rests < 0
@@ -714,8 +718,11 @@ export function Reveal({
     const web = Platform.OS === 'web'
     const end = (done?: boolean): void => {
       'worklet'
+      if ((globalThis as any).probeLog != null)
+        scheduleOnRN(played, (globalThis as any).probeLog)
       if (done === true) scheduleOnRN(gone)
     }
+    if (Platform.OS !== 'web') closing()
     height.value = web
       ? timing(0, SIZE, end)
       : withPace(0, PHONE_SIZE, end, REST_FRAMES)

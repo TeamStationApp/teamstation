@@ -19,6 +19,7 @@ import {
   MAX_WINDOW_PERIODS,
   type WindowPeriod
 } from '../../common/windowPeriods'
+import { onTold } from '../native/closeProbe'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionRow, CardThemeScope } from './ActionRow'
 import { dateLabel } from './BlackoutDatesEditor'
@@ -730,6 +731,10 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
         : known
     change([...latest.current, { id, window: make(range) }].sort(byStart))
   }
+  const [probe, setProbe] = useState('')
+  useLayoutEffect(() => {
+    onTold(setProbe)
+  }, [])
   const cards = useLeaving(held, heldKey)
   const places = new Map(held.map(({ id }, index) => [id, index]))
   const notes = new Map(
@@ -763,6 +768,16 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
   const locked = disabled || full
   return (
     <View style={styles.editor}>
+      {probe !== '' && (
+        <Text
+          testID="close-probe"
+          accessibilityLabel={probe}
+          numberOfLines={1}
+          style={{ position: 'absolute', top: 0, left: 0, fontSize: 8 }}
+        >
+          {probe}
+        </Text>
+      )}
       <Reveal shown={none} gapAfter={gap} layout={none ? moved : undefined}>
         <Text style={styles.empty}>{empty}</Text>
       </Reveal>
