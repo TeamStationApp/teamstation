@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 
+import { NETWORK_LOG_GAP, pageFor } from '../../../core/masonGap'
 import type { WebSession } from '../../../core/spec'
+import { expression } from '../../../core/webReads'
 import {
   answered,
   apiClient,
@@ -22,7 +24,7 @@ const CHOICES = `[...document.querySelectorAll('[aria-label^="Choose "]')].map(n
 
 /** The names the candidate list offers. */
 async function choices(web: WebSession): Promise<string[]> {
-  return (await web.page.evaluate(CHOICES)) as string[]
+  return await expression<string[]>(web, CHOICES)
 }
 
 /** The Roster tab's cards, by their accessible names. */
@@ -132,7 +134,7 @@ export default searchSpec({
       }
       // The page's sockets, read (never acted on) to know when the search
       // socket is gone.
-      const cdp = await web.page.createCDPSession()
+      const cdp = await pageFor(web, NETWORK_LOG_GAP).createCDPSession()
       await cdp.send('Network.enable')
       const sockets = new Set<string>()
       cdp.on('Network.webSocketCreated', event => {
@@ -165,7 +167,7 @@ export default searchSpec({
       await ctx.checkpoint('added-online', {
         readBack: async () => {
           await within(15000, async () => {
-            const cards = (await web.page.evaluate(ROSTER_CARDS)) as string[]
+            const cards = await expression<string[]>(web, ROSTER_CARDS)
             expect(
               cards.some(card => card?.startsWith('LaTroy')),
               'LaTroy Hawkins is on the home roster'

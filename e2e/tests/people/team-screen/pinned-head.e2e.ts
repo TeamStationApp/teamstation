@@ -9,6 +9,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { expression } from '../../../core/webReads'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   anchoredUnder,
@@ -195,9 +196,10 @@ async function signedIn(
 
 /** Every rectangle the checks read, in one pass over the page. */
 async function read(screen: Screen): Promise<Layout> {
-  return (await screen.session.page.evaluate(
+  return await expression<Layout>(
+    screen.session,
     `${READ_IN_PAGE}(${scriptLiteral(TEAM_NAME)}, ${scriptLiteral(PLAYER_NAME)})`
-  )) as Layout
+  )
 }
 
 /** Waits until the layout stops changing, so smooth scrolling has ended. */
@@ -214,10 +216,11 @@ async function settle(screen: Screen): Promise<Layout> {
 
 /** Opens `path` in the window, and waits for the pills and the data under them. */
 async function open(screen: Screen, path: string): Promise<Layout> {
-  const { page, m } = screen.session
-  await m.openLink({ link: `${screen.ctx.stack.origin}${path}` })
+  const { session } = screen
+  await session.m.openLink({ link: `${screen.ctx.stack.origin}${path}` })
   await eventually(async () => {
-    const ready = await page.evaluate(
+    const ready = await expression<boolean>(
+      session,
       `document.querySelector('[role="tab"]') != null &&
         !document.body.innerText.includes('Loading…')`
     )
@@ -258,12 +261,15 @@ async function pointOf(
   finder: string,
   label: string
 ): Promise<string | null> {
-  const target = (await screen.session.page.evaluate(`(function (label) {
+  const target = await expression<{ x: number; y: number } | null>(
+    screen.session,
+    `(function (label) {
     var found = ${finder}
     if (found == null) return null
     var rect = found.getBoundingClientRect()
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-  })(${scriptLiteral(label)})`)) as { x: number; y: number } | null
+  })(${scriptLiteral(label)})`
+  )
   return target == null
     ? null
     : `${Math.round(target.x)},${Math.round(target.y)}`
@@ -283,7 +289,8 @@ async function tab(screen: Screen, name: string): Promise<Layout> {
   await screen.session.m.tapOnPoint({ point })
   // A page slides in before it is drawn: the layout holds still meanwhile.
   await eventually(async () => {
-    const sliding = await screen.session.page.evaluate(
+    const sliding = await expression<boolean>(
+      screen.session,
       `document.querySelector('[data-page-role="incoming"], [data-page-role="outgoing"]') !== null`
     )
     expect(sliding, 'a page is sliding in').equals(false)
@@ -593,7 +600,7 @@ export default defineHarness({
             near(now.card?.top, rest.card?.top),
             'E8: the card is showing'
           )
-          const search = new URL(s.session.page.url()).search
+          const search = new URL(await s.session.web.url()).search
           check(
             s,
             search === '?tab=schedule',
@@ -608,19 +615,20 @@ export default defineHarness({
       await atSizes(ctx, 'manage-gear', BOTH, 'coach', async (s, world) => {
         await open(s, teamPath(world))
         await tab(s, 'Schedule')
-        const { page, m } = s.session
-        const gear = (await page.evaluate(
+        const { m, web } = s.session
+        const gear = await expression<boolean>(
+          s.session,
           `document.querySelector('[aria-label="Manage"]') != null`
-        )) as boolean
+        )
         check(s, gear, 'E9: the gear is on the card')
         await m.tapOn({ css: '[aria-label="Manage"]' })
         const settings = `/groups/team/${world.ids.normalTeam}/settings`
         await eventually(async () => {
-          expect(new URL(page.url()).pathname).equals(settings)
+          expect(new URL(await web.url()).pathname).equals(settings)
         }, 5000).catch(() => undefined)
         check(
           s,
-          new URL(page.url()).pathname === settings,
+          new URL(await web.url()).pathname === settings,
           "E9: the gear opens the team's Settings"
         )
       })
@@ -630,19 +638,22 @@ export default defineHarness({
     'navbar-rows': async ctx => {
       await atSizes(ctx, 'navbar-rows', [PHONE], 'member', async (s, world) => {
         await open(s, teamPath(world))
-        const { page, m } = s.session
-        await m.openLink({ link: `${ctx.stack.origin}/schedule` })
+        await s.session.m.openLink({ link: `${ctx.stack.origin}/schedule` })
         await eventually(async () => {
-          const shown = await page.evaluate(
+          const shown = await expression<boolean>(
+            s.session,
             `document.body.innerText.includes('@ ')`
           )
           expect(shown, 'the schedule lists games').equals(true)
         }, 30000)
-        const lines = (await page.evaluate(`Array.prototype.map.call(
+        const lines = await expression<string[]>(
+          s.session,
+          `Array.prototype.map.call(
           document.querySelectorAll('[role="button"]'),
           // The date column's weekday, month and day, then the two teams.
           function (node) { return node.innerText.split('\\n').slice(0, 5).join(' | ') }
-        )`)) as string[]
+        )`
+        )
         s.lines.push(`${s.at} feed rows: ${lines.slice(0, 4).join(' / ')}`)
         check(
           s,
@@ -677,7 +688,7 @@ export default defineHarness({
           // The legacy module's six turns of 250 pixels.
           for (let i = 0; i < 5; i++) await scroll(s, 'DOWN')
           const pinned = await read(s)
-          const { page, m } = s.session
+          const { m } = s.session
           // The table's Player heading, in the names column beside the
           // scroller; the scroller is set where the legacy module set it.
           const playerCell = `Array.prototype.find.call(
@@ -706,7 +717,13 @@ export default defineHarness({
                 }`
             })
             await settle(s)
-            return (await page.evaluate(`(function () {
+            return await expression<{
+              name: number
+              first: number
+              scrolled: number
+            } | null>(
+              s.session,
+              `(function () {
               var name = ${playerCell}
               if (name == null) return null
               var column = name.closest('[data-testid="frozen-names"]')
@@ -720,7 +737,8 @@ export default defineHarness({
                 first: first == null ? 0 : first.getBoundingClientRect().left,
                 scrolled: scroller.scrollLeft
               }
-            })()`)) as { name: number; first: number; scrolled: number } | null
+            })()`
+            )
           }
           const part = await sideways(100)
           const more = await sideways(200)
@@ -771,9 +789,10 @@ export default defineHarness({
               `E12 ${season}: ${row ?? 'the heading'} starts right under the pills, or as near as the schedule after it allows`
             )
             if (season === 'empty') {
-              const empty = (await s.session.page.evaluate(
+              const empty = await expression<boolean>(
+                s.session,
                 `document.body.innerText.includes('No games scheduled.')`
-              )) as boolean
+              )
               check(s, empty, 'E12 empty: the schedule says it has no games')
             }
             check(
@@ -887,10 +906,13 @@ export default defineHarness({
     'player-pills': async ctx => {
       await atSizes(ctx, 'player-pills', BOTH, 'coach', async (s, world) => {
         const rest = await open(s, playerPath(world))
-        const labels = (await s.session.page.evaluate(`Array.prototype.map.call(
+        const labels = await expression<string[]>(
+          s.session,
+          `Array.prototype.map.call(
           document.querySelectorAll('[role="tab"]'),
           function (node) { return node.textContent || '' }
-        )`)) as string[]
+        )`
+        )
         s.lines.push(`${s.at} player pills: ${labels.join(', ')}`)
         check(
           s,
@@ -996,7 +1018,8 @@ export default defineHarness({
         // Back is not a tap: the address takes the page back to Stats.
         await s.session.m.back()
         await eventually(async () => {
-          expect(new URL(s.session.page.url()).search).includes('tab=stats')
+          const { search } = new URL(await s.session.web.url())
+          expect(search).includes('tab=stats')
         }, 5000)
         const back = await settle(s)
         s.lines.push(`${s.at} P4 back: ${JSON.stringify(back)}`)
@@ -1032,7 +1055,8 @@ export default defineHarness({
         await press(s, 'Spring')
         await press(s, 'Show these')
         await eventually(async () => {
-          const pitching = await s.session.page.evaluate(
+          const pitching = await expression<boolean>(
+            s.session,
             `document.body.innerText.includes('Pitching')`
           )
           expect(pitching, 'the pitching card has gone').equals(false)
