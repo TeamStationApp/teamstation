@@ -92,6 +92,8 @@ describe('a page’s side of Android’s keyboard', function () {
   let heights: number[]
   let fades: number[]
   let offsets: number[]
+  /** The room's unseen colour, whose changes send the page's places out. */
+  let sent: string[]
   /** How often the phone had to put the page back at its end. */
   let clamps: number
   /** Where each move of the page's own took it, and when it was last moved. */
@@ -141,6 +143,7 @@ describe('a page’s side of Android’s keyboard', function () {
     heights = []
     fades = []
     offsets = []
+    sent = []
     clamps = 0
     asked = []
     moved = 0
@@ -323,6 +326,8 @@ describe('a page’s side of Android’s keyboard', function () {
           clamps++
           scrollTo(pageEnd())
         }
+        const colour = room()!.style.borderTopColor
+        if (sent.at(-1) !== colour) sent.push(colour)
         const at = scroller().scrollTop
         if (offsets.at(-1) !== at) offsets.push(at)
         const known = laid ?? { height: 0, y: content }
@@ -397,6 +402,7 @@ describe('a page’s side of Android’s keyboard', function () {
     heights = heights.slice(-1)
     fades = fades.slice(-1)
     offsets = offsets.slice(-1)
+    sent = sent.slice(-1)
     clamps = 0
     asked = []
   }
@@ -950,6 +956,8 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(offsets.at(-1)).equals(496)
       expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
       expect(strictlyBetween(offsets, 200, 496)).length.greaterThan(2)
+      // On a page with no head to send them.
+      expect(sent).length.greaterThan(3)
       // Put back by hand and asked for the very same place, it goes again.
       await hide()
       await act(async () => {

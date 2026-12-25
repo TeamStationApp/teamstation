@@ -856,13 +856,27 @@ async function keyboardHeight(ctx: HarnessContext): Promise<void> {
   }
 }
 
+/**
+ * Words of unlike lengths and shapes, so that a recording tells each line
+ * from the ones by it, however far the page goes from one frame to the next.
+ */
+const UNLIKE = [
+  'demo.stripes.of.navy',
+  'gate',
+  'umpire.plate',
+  'fly',
+  'early.bring.field.demo',
+  'jumbo.hill',
+  'at.bat'
+]
+
 interface Emails {
   /** The foot of the page's header. */
   under: number
   /** The field, the tallest on screen. */
   field: () => Promise<Box>
-  /** Types so many more numbered lines at the field's end. */
-  lines: (count: number, end?: string) => Promise<void>
+  /** Types so many more numbered lines at the field's end, each `word` or its own. */
+  lines: (count: number, word?: string) => Promise<void>
   /** The last line's number. */
   last: () => number
 }
@@ -893,10 +907,13 @@ async function openEmails(stage: Stage): Promise<Emails> {
       fieldsOf(await settled(m)).reduce((a, b) =>
         b.height > a.height ? b : a
       ),
-    lines: async (count, end = '@example.com') => {
+    lines: async (count, word) => {
       for (let n = 0; n < count; n++) {
         line++
-        await m.inputText({ text: `demo${line}${end}` })
+        const own = UNLIKE[line % UNLIKE.length]
+        await m.inputText({
+          text: word == null ? `${own}${line}` : `${word}${line}`
+        })
         await m.pressKey({ key: 'enter' })
       }
       await pause(600)
@@ -921,7 +938,7 @@ async function tallField(ctx: HarnessContext): Promise<void> {
     const empty = await field()
     await m.tapOn({ point: at(empty.x + 60 * dp, empty.y + 24 * dp) })
     await keyboardFrame(m)
-    await lines(TALL_LINES, '')
+    await lines(TALL_LINES, 'demo')
     await m.back()
     await keyboardGone(m)
     let rest = await field()
@@ -1003,6 +1020,8 @@ async function growingField(ctx: HarnessContext): Promise<void> {
   const { under, field, lines, last } = await openEmails(stage)
   const { dp } = stage
   let keyboard: Box | undefined
+  /** The field's top at first, and after each line added. */
+  const tops: number[] = []
   try {
     const recording = await record(stage, 'growing-field', async mark => {
       const empty = await field()
@@ -1014,9 +1033,13 @@ async function growingField(ctx: HarnessContext): Promise<void> {
       mark('typing')
       // Until the field's foot has reached the space kept, then line by line.
       let now = await field()
+      tops.push(now.y)
+      mark('line0')
       for (let turn = 0; turn < 30 && now.height < space; turn++) {
         await lines(1)
         now = await field()
+        tops.push(now.y)
+        mark(`line${tops.length - 1}`)
         stage.log.push(`line ${last()}: ${JSON.stringify(now)}`)
         expect(clearOf(now, kb), `line ${last()}: the foot is clear`).equals(
           true
@@ -1100,18 +1123,31 @@ async function growingField(ctx: HarnessContext): Promise<void> {
       await type(m, 'demo')
     })
     const rows = pageRows(stage, recording, keyboard!.y)
-    // The numbered lines look alike a line (24 dp) apart, so no frame is
-    // looked for further than half of one.
-    const growing = pathOf(
-      framesOf(recording, 'typing', 'tall'),
-      rows,
-      Math.round(11 * dp * recording.scale)
-    )
-    stage.log.push(`growing: ${growing.join(' ')}`)
-    expect(
-      wentBack(growing, 1),
-      'the page only moves up as lines are added'
-    ).lessThanOrEqual(Math.ceil(2 * dp))
+    // The page's own way up, a line at a time, by what stands above the field
+    // for as long as any of it shows. The field's text is no guide: Android
+    // scrolls it inside the field for a frame before the field grows.
+    let read = 0
+    for (const [n, top] of tops.entries()) {
+      if (n === 0) continue
+      const above = {
+        top: rows.top,
+        bottom: Math.round((top - 2 * dp) * recording.scale)
+      }
+      if (above.bottom - above.top < 40 * dp * recording.scale) break
+      const path = pathOf(
+        framesOf(recording, `line${n - 1}`, `line${n}`),
+        above,
+        Math.round((above.bottom - above.top) * 0.6)
+      )
+      const went = path[path.length - 1]
+      stage.log.push(`growing, line ${n}: ${path.join(' ')}`)
+      expect(
+        wentBack(path, 1),
+        `line ${n}: the page only moves up`
+      ).lessThanOrEqual(Math.ceil(2 * dp))
+      if (went > 8) read++
+    }
+    expect(read, 'lines that moved the page').greaterThan(4)
     // What is under the field goes up as its lines go; then the page itself
     // comes down, which is read from the highest place on.
     const shorter = framesOf(recording, 'deleting', 'deleted')

@@ -352,7 +352,7 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
       if (going.value != null) return
       flip.value = !flip.value
       setNativeProps(animated, {
-        borderTopColor: flip.value ? 'rgba(0, 0, 0, 0)' : 'rgba(1, 1, 1, 0)'
+        borderTopColor: flip.value ? UNSEEN : UNSEEN_TOO
       })
     },
     [lead]
@@ -392,7 +392,13 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   useLayoutEffect(() => {
     if (open) keys.opened()
   }, [keys, open])
-  const style = useAnimatedStyle(() => ({ height: height.value }))
+  // Reanimated only queues `setNativeProps`, and sends it to Android with the
+  // next change of a style. So the room has one that changes with each: a
+  // colour for a border it does not have.
+  const style = useAnimatedStyle(() => ({
+    height: height.value,
+    borderTopColor: flip.value ? UNSEEN : UNSEEN_TOO
+  }))
   return (
     <Animated.View
       testID="page-keyboard-room"
@@ -421,6 +427,9 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
 })
 
 const ROOM = { alignSelf: 'stretch' } as const
+/** Two colours that differ and show nothing. */
+const UNSEEN = 'rgba(0, 0, 0, 0)'
+const UNSEEN_TOO = 'rgba(1, 1, 1, 0)'
 const SAMPLE = {
   position: 'absolute',
   opacity: 0,
@@ -872,7 +881,7 @@ function pageKeys(parts: Parts): {
             y: (pixel + 0.25) / density
           },
           // As the reaction to the page's scrolls: drawn in this frame.
-          borderTopColor: flip.value ? 'rgba(0, 0, 0, 0)' : 'rgba(1, 1, 1, 0)'
+          borderTopColor: flip.value ? UNSEEN : UNSEEN_TOO
         })
         if (lead != null) lead.value = next
       }
@@ -1060,6 +1069,7 @@ function pageKeys(parts: Parts): {
     following = now
     scheduleOnUI(() => {
       'worklet'
+      flip.value = !flip.value
       setNativeProps(animated, { scrollsChildToFocus: now })
     })
   }
