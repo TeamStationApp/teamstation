@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Pressable } from 'react-native'
+import { Pressable, Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type {
@@ -23,6 +23,7 @@ import {
 import { layOutEach } from '../../test/revealDom'
 import { tapLabel } from '../../test/venueDom'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { WideTable } from '../components/WideTable'
 import { schedulerRun } from '../scheduling/schedulerRun'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -234,6 +235,26 @@ describe('grouping divisions for scheduling', () => {
     expect(text()).includes(
       'Tap one division of each league to group them for scheduling.'
     )
+  })
+
+  it('runs a group’s colour to the table’s edge in its last league, and heads each with its whole name', async () => {
+    await show(server([group('G', ['W1', 'E1'])]).client)
+    const width = (id: string): string =>
+      getComputedStyle(
+        document.querySelector(`[data-testid="group-column-${id}"]`)!
+      ).width
+    expect([WEST, EAST].map(width)).deep.equals(['160px', '168px'])
+    // The words of both wrap at the same width.
+    expect(
+      ['W1', 'E1'].map(id => getComputedStyle(cell(id)).paddingRight)
+    ).deep.equals(['12px', '20px'])
+    expect(propsOf<{ flush?: boolean }>(WideTable)[0].flush).equals(true)
+    const heads = propsOf<{ children?: unknown; numberOfLines?: number }>(Text)
+    for (const name of Object.values(NAMES))
+      expect(
+        heads.find(({ children }) => children === name)?.numberOfLines,
+        name
+      ).equals(2)
   })
 
   it('draws only the division tapped again, of all the grid lists', async () => {
@@ -448,6 +469,44 @@ describe('grouping divisions for scheduling', () => {
     await type(' Majors ', 'Enter')
     expect(field()).equals(null)
     expect(groupsNow(client)[0].name).equals('Majors')
+  })
+
+  it('gives the spinner’s room up as the grid grows, never at once', async () => {
+    const back = preferMotion(false)
+    const undo = layOutEach(() => 56)
+    try {
+      const { client } = server()
+      const read = client.scheduleSetup.bind(client)
+      let give: () => void = () => undefined
+      client.scheduleSetup = async (...asked) => {
+        await new Promise<void>(resolve => {
+          give = resolve
+        })
+        return await read(...asked)
+      }
+      await show(client)
+      const spinner = document.querySelector<HTMLElement>(
+        '[aria-label="Loading the divisions"]'
+      )!
+      // The view that clips it: the one whose height eases.
+      const room = (): HTMLElement => {
+        let at = spinner.parentElement!
+        while (at.style.height === '') at = at.parentElement!
+        return at
+      }
+      expect(room().style.height).equals('auto')
+      give()
+      await settle(60)
+      expect(spinner.isConnected).equals(true)
+      expect(getComputedStyle(room()).position).not.equals('absolute')
+      expect(parseFloat(room().style.height)).greaterThan(0)
+      expect(parseFloat(room().style.height)).lessThan(56)
+      await settle(400)
+      expect(spinner.isConnected).equals(false)
+    } finally {
+      undo()
+      back()
+    }
   })
 
   it('says when the divisions cannot be read, and reads them on Retry', async () => {

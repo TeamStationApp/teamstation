@@ -247,7 +247,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(0.9375),
     color: theme.secondaryTextColor
   },
-  // The box's own touch target is wider than its square: the square starts
-  // where the other cells' values do.
-  check: { paddingLeft: 0 }
+  // The box's touch target, 48 points, is wider than its square of 24: moved
+  // left, the square starts under the heading, where the other cells' values
+  // do.
+  check: { left: theme.rem(0.375) - (48 - 24) / 2 }
 }))
