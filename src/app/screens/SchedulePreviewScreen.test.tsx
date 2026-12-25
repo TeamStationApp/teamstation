@@ -209,6 +209,8 @@ function fakeClient(
     failEdit?: boolean
     /** The device's recalculation, given the modal's session. */
     engine?: (session: BuildSession) => Promise<void>
+    /** Where each game stands once published; else the second one waits. */
+    published?: SchedulePreview['published']
   } = {}
 ): {
   client: TeamStationClient
@@ -251,6 +253,17 @@ function fakeClient(
         throw new Error(
           'Another game on Field 1 at Example Park is too close to this one.'
         )
+      // A published game stays listed, rejected, as the server has it.
+      if (current.status === 'published') {
+        const rejected = new Set(edits.rejectedGameKeys)
+        current = {
+          ...current,
+          published: current.published.map(item =>
+            rejected.has(item.gameKey) ? { ...item, state: 'rejected' } : item
+          )
+        }
+        return current
+      }
       current = {
         ...current,
         edits: {
@@ -286,7 +299,7 @@ function fakeClient(
         status: 'published',
         publishedOption: chosen,
         publishedAt: '2026-10-22T13:00:00.000Z',
-        published: [
+        published: options.published ?? [
           { gameKey: 'g1', gameId: 'gam_1', state: 'scheduled' },
           { gameKey: 'g2', gameId: null, state: 'awaiting' }
         ]
@@ -880,6 +893,105 @@ describe('a schedule preview', () => {
     expect(hasLabel('Publish this option')).equals(false)
     // A published preview is not recalculated.
     expect(recalculateDisabled()).equals(true)
+  })
+
+  describe('as it is published', () => {
+    const scheduled: SchedulePreview['published'] = [
+      { gameKey: 'g1', gameId: 'gam_1', state: 'scheduled' },
+      { gameKey: 'g2', gameId: 'gam_2', state: 'scheduled' }
+    ]
+    const boxes = (): string[] =>
+      standing('[data-testid="preview-game"]').map(node => node.textContent!)
+    const weeks = (): HTMLElement[] => standing('[data-testid="preview-week"]')
+    let undo: () => void
+    beforeEach(() => {
+      undo = preferMotion(false)
+    })
+    afterEach(() => {
+      undo()
+    })
+
+    it('leaves the calendar as it stands when every game is scheduled, no box saying so', async () => {
+      await show(fakeClient(previewOf(), { published: scheduled }).client)
+      const before = { boxes: boxes(), weeks: weeks() }
+      expect(before.boxes.length).equals(2)
+      await tapText('Publish this option')
+      await settle(20)
+      expect(text()).includes('Published schedule')
+      expect(boxes()).deep.equals(before.boxes)
+      // The same views, with no copy of them fading out.
+      const now = document.querySelectorAll('[data-testid="preview-week"]')
+      expect(now.length).equals(before.weeks.length)
+      for (const [index, week] of before.weeks.entries())
+        expect(now[index] === week).equals(true)
+      expect(standing('[aria-label^="Reject "]').length).equals(2)
+    })
+
+    it('says in its box that a game waits for approval, and in no other', async () => {
+      const line = (): HTMLElement =>
+        [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+          node => node.textContent === 'Waiting for approval'
+        )!
+      const clock = installFrameClock()
+      const undoLayout = layOutEach(node =>
+        node.textContent === 'Waiting for approval' ? 18 : 40
+      )
+      try {
+        await show(fakeClient(previewOf()).client)
+        await runFrames(clock, 400)
+        const games = standing('[data-testid="preview-game"]')
+        const before = {
+          boxes: boxes(),
+          weeks: weeks(),
+          drawn: games.map(drawnWith)
+        }
+        expect(before.boxes[1]).not.includes('Waiting for approval')
+        await tapText('Publish this option')
+        await settle(20)
+        const [one, two] = boxes()
+        expect(one).equals(before.boxes[0])
+        expect(two).includes('Waiting for approval')
+        // Every box stands where it stood, and the other is not drawn again.
+        const now = standing('[data-testid="preview-game"]')
+        expect([same(now, games), same(weeks(), before.weeks)]).deep.equals([
+          true,
+          true
+        ])
+        expect(drawnWith(games[0]) === before.drawn[0]).equals(true)
+        expect(drawnWith(games[1]) === before.drawn[1]).equals(false)
+        // Its line grows in, moving what is under it.
+        const grows = line().parentElement!.parentElement!.style
+        expect(Number(grows.opacity)).lessThan(0.5)
+        expect(parseFloat(grows.height)).lessThan(9)
+        await runFrames(clock, 400)
+        expect([grows.opacity, grows.height]).deep.equals(['1', 'auto'])
+      } finally {
+        undoLayout()
+        clock.restore()
+      }
+    })
+
+    it('says in its box that a game was rejected after', async () => {
+      await show(fakeClient(previewOf(), { published: scheduled }).client)
+      const before = boxes()
+      await tapText('Publish this option')
+      await settle(400)
+      const rows = standing('[data-testid="preview-week-row"]')
+      const stood = weeks()
+      await tapLabel(
+        standing('[aria-label^="Reject "]')[0].getAttribute('aria-label')!
+      )
+      await tapText('Reject')
+      await settle(20)
+      const [one, two] = boxes()
+      expect(one).includes('Rejected')
+      expect(two).equals(before[1])
+      // Its week fades to it where it stands; the other is left alone.
+      expect(same(weeks(), stood)).equals(true)
+      expect(rows.map(row => leaves(row))).deep.equals([true, false])
+      // Only the other can still be rejected.
+      expect(standing('[aria-label^="Reject "]').length).equals(1)
+    })
   })
 
   it('cross-fades the line under its title as it is published', async () => {
