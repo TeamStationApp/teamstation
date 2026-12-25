@@ -519,6 +519,19 @@ describe('a phone watching a live game whose camera is away', function () {
       expect(handle.paused).equals(false)
     })
 
+    it('U39 plays nothing out of sight when it fails there, and plays from its place on the return', async function () {
+      const { handle, player } = await playingAt15()
+      leave(handle)
+      handle.handleError(lost)
+      second()
+      expect(player.loads()).equals(1)
+      opened(handle)
+      expect(handle.paused, 'still held').equals(true)
+      handle.appReturned()
+      expect(handle.paused).equals(false)
+      expect(sought(player)).deep.equals([15])
+    })
+
     it('keeps the place through a reload that fails too, and takes the viewer’s own seek for it', async function () {
       const { handle, player } = await playingAt15()
       leave(handle)

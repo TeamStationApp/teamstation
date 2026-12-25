@@ -1013,7 +1013,8 @@ export class NativeVideoHandle implements VideoHandle {
   /**
    * Takes back a stop that was a stall or a failure, not a pause: the handle
    * says playing again, and the mark that stop cleared is as it was, its
-   * place too, before anybody hears of it.
+   * place too, before anybody hears of it. Out of sight only the mark is
+   * given back: nothing starts there, and the return plays it.
    */
   private giveBack(stop: PlayerStop | null): void {
     if (
@@ -1025,6 +1026,7 @@ export class NativeVideoHandle implements VideoHandle {
     }
     this.absence ??= stop.mark
     this.restartRunOn()
+    if (this.heldOutOfSight()) return
     this.stoppedItselfAt = null
     this.props = { ...this.props, paused: false }
     this.onPropsChange()
