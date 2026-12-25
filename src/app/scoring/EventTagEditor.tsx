@@ -1,13 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import {
-  Animated,
-  Easing,
-  Platform,
-  Pressable,
-  Text,
-  useWindowDimensions,
-  View
-} from 'react-native'
+import { Pressable, Text, useWindowDimensions, View } from 'react-native'
 
 import { HttpError } from '../../common/errors'
 import {
@@ -15,7 +7,8 @@ import {
   type TagChoices,
   type TagTarget
 } from '../../common/eventTags'
-import { useMotionPreference } from '../components/useMotionPreference'
+import { Expanding } from '../components/Expanding'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
@@ -72,8 +65,8 @@ const MESSAGE_LINES = 2
 const MESSAGE_LINE_HEIGHT = 18
 /** The largest standard text size; above it are the accessibility sizes. */
 const STANDARD_MAX_SCALE = 1.35
-/** How long the message takes to fade in. */
-const MESSAGE_FADE_MS = 180
+/** Between the sheet's fields, its buttons and its sections. */
+const GAP = 16
 
 /**
  * What a failed tag load tells the scorer. The app's own offline message
@@ -127,12 +120,15 @@ export function messageSlotHeight(fontScale: number): number {
  * the game), and a save that fails says so through `onFailed`.
  */
 export function EventTagEditor({
+  visible = true,
   target,
   loadChoices,
   saveTag,
   onClose,
   onFailed
 }: {
+  /** False while it slides out: tags that load then change nothing. */
+  visible?: boolean
   target: TagTarget
   loadChoices: () => Promise<TagChoices>
   saveTag: (tag: string | null) => Promise<void>
@@ -151,32 +147,11 @@ export function EventTagEditor({
     popular: []
   })
   const [error, setError] = useState<string | null>(null)
-  // The message's line is kept whether or not it shows, so Save tag never
-  // moves under a finger reaching for it: the message fades in, in place. A
-  // save is all that clears it, and the editor closes as it does.
-  const reducedMotion = useMotionPreference()
   const { fontScale } = useWindowDimensions()
-  const fade = useRef(new Animated.Value(0)).current
-  useEffect(() => {
-    if (error == null) return
-    if (reducedMotion) {
-      fade.setValue(1)
-      return
-    }
-    const step = Animated.timing(fade, {
-      toValue: 1,
-      duration: MESSAGE_FADE_MS,
-      easing: Easing.out(value => Easing.quad(value)),
-      useNativeDriver: Platform.OS !== 'web'
-    })
-    step.start()
-    return () => {
-      step.stop()
-    }
-  }, [error, fade, reducedMotion])
   const active = useRef(true)
   const saved = useRef(false)
   useEffect(() => {
+    if (!visible) return
     active.current = true
     loadChoices()
       .then(value => {
@@ -188,7 +163,7 @@ export function EventTagEditor({
     return () => {
       active.current = false
     }
-  }, [loadChoices])
+  }, [loadChoices, visible])
   const save = async (value: string | null): Promise<void> => {
     if (saved.current) return
     let tag: string | null = null
@@ -226,8 +201,13 @@ export function EventTagEditor({
     </View>
   )
   return (
-    <ScoringSheet title={target.title} onClose={onClose} swipeToDismiss>
-      <View style={{ gap: 16, padding: 16 }}>
+    <ScoringSheet
+      visible={visible}
+      title={target.title}
+      onClose={onClose}
+      swipeToDismiss
+    >
+      <View style={{ gap: GAP, padding: 16 }}>
         {target.description !== '' && (
           <Text
             style={{
@@ -263,21 +243,26 @@ export function EventTagEditor({
             save(input).catch(() => undefined)
           }}
         />
+        {/* The message's lines are kept whether or not it shows, so Save tag
+            never moves under a finger reaching for it: the message fades in,
+            in place. A save is all that clears it, and the editor closes as
+            it does. */}
         <View style={{ height: messageSlotHeight(fontScale) }}>
-          {error != null && (
-            <Animated.Text
-              accessibilityRole="alert"
-              numberOfLines={messageLines(fontScale)}
-              style={{
-                color: theme.dangerColor,
-                fontSize: 14,
-                lineHeight: MESSAGE_LINE_HEIGHT,
-                opacity: fade
-              }}
-            >
-              {error}
-            </Animated.Text>
-          )}
+          <StateCrossFade id={error ?? ''}>
+            {error != null && (
+              <Text
+                accessibilityRole="alert"
+                numberOfLines={messageLines(fontScale)}
+                style={{
+                  color: theme.dangerColor,
+                  fontSize: 14,
+                  lineHeight: MESSAGE_LINE_HEIGHT
+                }}
+              >
+                {error}
+              </Text>
+            )}
+          </StateCrossFade>
         </View>
         <ScoringButton
           label="Save tag"
@@ -293,7 +278,7 @@ export function EventTagEditor({
             }}
           />
         )}
-        {choices.recent.length > 0 && (
+        <Expanding open={choices.recent.length > 0} gap={GAP} inert>
           <View style={{ gap: 8 }}>
             <Text
               style={{
@@ -306,8 +291,8 @@ export function EventTagEditor({
             </Text>
             {pills(choices.recent)}
           </View>
-        )}
-        {choices.popular.length > 0 && (
+        </Expanding>
+        <Expanding open={choices.popular.length > 0} gap={GAP} inert>
           <View style={{ gap: 8 }}>
             <Text
               style={{
@@ -320,7 +305,7 @@ export function EventTagEditor({
             </Text>
             {pills(choices.popular.map(item => item.tag))}
           </View>
-        )}
+        </Expanding>
       </View>
     </ScoringSheet>
   )

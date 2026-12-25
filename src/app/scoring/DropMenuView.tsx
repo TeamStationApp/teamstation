@@ -8,9 +8,12 @@ import {
 } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 
+import { useKept } from '../components/Expanding'
 import { Modal } from '../components/Modal'
+import { EXIT_MS, usePresence } from '../components/stateMotion'
 import { useInsets } from '../platform/safeArea'
 import { DRAG_OPEN_PX, type DropMenu, type DropRect } from './dropMenu'
+import { FieldMotion, FROM_NOTHING } from './FieldMotion'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import { SCORING_MENU, ScoringMenuButton } from './ScoringMenuAppearance'
 
@@ -35,11 +38,12 @@ type ViewRef = React.ComponentRef<typeof View>
 
 const GAP = 8
 const HEADER_HEIGHT = 26
+const BORDER = 1
 const panel: ViewStyle = {
-  position: 'absolute',
+  flexShrink: 1,
   backgroundColor: SCORING_MENU.background,
   borderColor: SCORING_MENU.border,
-  borderWidth: 1,
+  borderWidth: BORDER,
   borderRadius: 12,
   overflow: 'hidden',
   shadowColor: '#000000',
@@ -64,7 +68,10 @@ async function measure(view: ViewRef | null | undefined): Promise<DropRect> {
  * it, one submenu open at a time. A tap on the trigger opens it for tapping. A press dragged up opens it
  * under the finger: the gesture is Gesture Handler's, on the trigger, so it
  * keeps the finger while the panel appears, and `useDropMenu` tests each
- * move against where the rows measured themselves on the screen.
+ * move against where the rows will rest. The frame that places a panel is
+ * measured on the screen and never scales; the panel grows inside it, out of
+ * the trigger or the submenu's row, and a row's place is its layout in that
+ * frame, less the scroll. The modal stays up while the panels go back.
  *
  * `side` is where the panel hangs from the trigger: More's opens to the
  * right from its left edge with the submenu to its right; Ball in Play's to
@@ -102,7 +109,13 @@ export function DropMenuView({
   const trigger = useRef<ViewRef>(null)
   const [anchor, setAnchor] = useState<DropRect>()
   const dragged = useRef(false)
-  const views = useRef(new Map<string, ViewRef>())
+  /** Where each panel's frame is on the screen, and each row laid out in it. */
+  const frames = useRef<Partial<Record<PanelName, DropRect>>>({})
+  const rowsAt = useRef(
+    new Map<string, { panel: PanelName; y: number; height: number }>()
+  )
+  const scrolled = useRef(0)
+  const drawn = usePresence(menu.open, EXIT_MS)
   const locate = (): void => {
     measure(trigger.current)
       .then(setAnchor)
@@ -111,13 +124,26 @@ export function DropMenuView({
   const handleClose = (): void => {
     menu.close()
   }
-  const measureRows = (): void => {
-    for (const [key, view] of views.current)
-      measure(view)
-        .then(rect => {
-          menu.setRow(key, rect)
-        })
-        .catch(() => undefined)
+  const placeRows = (): void => {
+    for (const [key, row] of rowsAt.current) {
+      const frame = frames.current[row.panel]
+      if (frame == null) {
+        menu.setRow(key, undefined)
+        continue
+      }
+      const top = frame.y + BORDER + row.y
+      menu.setRow(key, {
+        x: frame.x,
+        y: row.panel === 'parent' ? top - scrolled.current : top,
+        width: frame.width,
+        height: row.height
+      })
+    }
+  }
+  const handlePanel = (name: PanelName, rect: DropRect | undefined): void => {
+    frames.current[name] = rect
+    menu.setPanel(name, rect)
+    placeRows()
   }
   const pan = usePanGesture({
     activeOffsetY: -DRAG_OPEN_PX,
@@ -172,15 +198,15 @@ export function DropMenuView({
       window.height - bottom - childHeight
     )
   )
-  const row = (item: DropRow): React.ReactElement => (
-    <MeasuredRow
+  const row = (item: DropRow, name: PanelName): React.ReactElement => (
+    <PlacedRow
       key={item.key}
-      id={item.key}
-      views={views.current}
-      onMeasured={rect => {
-        menu.setRow(item.key, rect)
+      onPlaced={(y, height) => {
+        rowsAt.current.set(item.key, { panel: name, y, height })
+        placeRows()
       }}
       onGone={() => {
+        rowsAt.current.delete(item.key)
         menu.setRow(item.key, undefined)
       }}
     >
@@ -196,7 +222,11 @@ export function DropMenuView({
           menu.select(item.key)
         }}
       />
-    </MeasuredRow>
+    </PlacedRow>
+  )
+  const submenusDrawn = useKept(
+    menu.open && open != null && menu.child != null ? [menu.child] : [],
+    key => key
   )
   return (
     <>
@@ -220,7 +250,7 @@ export function DropMenuView({
           {children}
         </Pressable>
       </GestureDetector>
-      {menu.open && (
+      {drawn && (
         <Modal
           visible
           transparent
@@ -232,17 +262,18 @@ export function DropMenuView({
         >
           <Pressable
             accessibilityLabel={dismissLabel}
+            disabled={!menu.open}
             style={{ position: 'absolute', inset: 0 }}
             onPress={handleClose}
           />
           <MeasuredPanel
+            open={menu.open}
             label={panelLabel}
+            origin={side === 'left' ? '0% 100%' : '100% 100%'}
             onMeasured={rect => {
-              menu.setPanel('parent', rect)
-              measureRows()
+              handlePanel('parent', rect)
             }}
             style={[
-              panel,
               side === 'left' ? { left: edge } : { right: edge },
               {
                 bottom,
@@ -251,25 +282,30 @@ export function DropMenuView({
               }
             ]}
           >
-            <ScrollView bounces={false} onScrollEndDrag={measureRows}>
+            <ScrollView
+              bounces={false}
+              scrollEventThrottle={16}
+              onScroll={event => {
+                scrolled.current = event.nativeEvent.contentOffset.y
+                placeRows()
+              }}
+            >
               {(menu.mode === 'drag' && side === 'right'
                 ? [...rows].reverse()
                 : rows
-              ).map(row)}
+              ).map(item => row(item, 'parent'))}
             </ScrollView>
           </MeasuredPanel>
-          {open != null && (
+          {submenusDrawn.map(({ key, open: up }) => (
             <MeasuredPanel
-              key={menu.child}
-              label={open.label}
+              key={key}
+              open={up}
+              label={submenus[key]?.label ?? ''}
+              origin={side === 'left' ? '0% 0%' : '100% 0%'}
               onMeasured={rect => {
-                menu.setPanel('child', rect)
-              }}
-              onGone={() => {
-                menu.setPanel('child', undefined)
+                handlePanel('child', rect)
               }}
               style={[
-                panel,
                 side === 'left'
                   ? {
                       left: Math.min(
@@ -286,86 +322,112 @@ export function DropMenuView({
                 { top: childTop, width: panelWidth }
               ]}
             >
-              {open.header}
-              {open.rows.map(row)}
+              {submenus[key]?.header}
+              {submenus[key]?.rows.map(item => row(item, 'child'))}
             </MeasuredPanel>
-          )}
+          ))}
         </Modal>
       )}
     </>
   )
 }
 
+type PanelName = 'parent' | 'child'
+
+/**
+ * A panel's frame, at rest from its first frame, and the panel that grows
+ * inside it. Leaving, it takes no press and none of its rows is found.
+ */
 function MeasuredPanel({
+  open,
   label,
+  origin,
   style,
   onMeasured,
-  onGone,
   children
 }: {
+  open: boolean
   label: string
+  origin: string
   style: React.ComponentProps<typeof View>['style']
-  onMeasured: (rect: DropRect) => void
-  onGone?: () => void
+  onMeasured: (rect: DropRect | undefined) => void
   children: React.ReactNode
-}): React.ReactElement {
+}): React.ReactElement | null {
+  const present = usePresence(open, EXIT_MS)
   const view = useRef<ViewRef>(null)
-  const gone = useRef(onGone)
-  gone.current = onGone
-  useEffect(
-    () => () => {
-      gone.current?.()
-    },
-    []
-  )
+  const placed = useRef(style)
+  if (open) placed.current = style
+  const measured = useRef(onMeasured)
+  measured.current = onMeasured
+  const latest = useRef(open)
+  latest.current = open
+  const locate = (): void => {
+    measure(view.current)
+      .then(rect => {
+        if (latest.current) measured.current(rect)
+      })
+      .catch(() => undefined)
+  }
+  const locateNow = useRef(locate)
+  locateNow.current = locate
+  useEffect(() => {
+    if (!open) return
+    // Opened again while it left, it has no new layout to tell of.
+    locateNow.current()
+    return () => {
+      measured.current(undefined)
+    }
+  }, [open])
+  if (!present) return null
   return (
     <View
       ref={view}
       accessibilityLabel={label}
       accessibilityRole="menu"
-      style={style}
-      onLayout={() => {
-        measure(view.current)
-          .then(onMeasured)
-          .catch(() => undefined)
-      }}
+      aria-hidden={open ? undefined : true}
+      accessibilityElementsHidden={!open}
+      importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
+      pointerEvents={open ? 'auto' : 'none'}
+      style={[{ position: 'absolute' }, placed.current]}
+      onLayout={locate}
     >
-      {children}
+      <FieldMotion
+        open={open}
+        from={FROM_NOTHING}
+        origin={origin}
+        pointerEvents="auto"
+        style={panel}
+      >
+        {children}
+      </FieldMotion>
     </View>
   )
 }
 
-function MeasuredRow({
-  id,
-  views,
-  onMeasured,
+/** A row, which reports its place in its panel's layout. */
+function PlacedRow({
+  onPlaced,
   onGone,
   children
 }: {
-  id: string
-  views: Map<string, ViewRef>
-  onMeasured: (rect: DropRect) => void
+  onPlaced: (y: number, height: number) => void
   onGone: () => void
   children: React.ReactNode
 }): React.ReactElement {
-  const view = useRef<ViewRef>(null)
   const gone = useRef(onGone)
   gone.current = onGone
-  useEffect(() => {
-    if (view.current != null) views.set(id, view.current)
-    return () => {
-      views.delete(id)
+  useEffect(
+    () => () => {
       gone.current()
-    }
-  }, [id, views])
+    },
+    []
+  )
   return (
     <View
-      ref={view}
       collapsable={false}
-      onLayout={() => {
-        measure(view.current)
-          .then(onMeasured)
-          .catch(() => undefined)
+      onLayout={event => {
+        const { y, height } = event.nativeEvent.layout
+        onPlaced(y, height)
       }}
     >
       {children}

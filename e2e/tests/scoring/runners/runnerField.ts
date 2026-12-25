@@ -128,7 +128,9 @@ export async function openScoringField(
       ].some(n => {
         if (
           n.getClientRects().length === 0 ||
-          getComputedStyle(n).visibility === 'hidden'
+          getComputedStyle(n).visibility === 'hidden' ||
+          // On its way out.
+          n.closest('[aria-hidden="true"]') != null
         )
           return false
         const label = n.getAttribute('aria-label')

@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   addPlaceholders,
   centre,
@@ -62,6 +63,7 @@ export default defineHarness({
       await r.shown('[role="dialog"]')
       // Placeholders are made on Roster; the rows to scroll are on Lineup.
       await r.tap('Lineup')
+      await rosterPane(r.page, 'Lineup')
       const before = await order(r)
       const player2 = r.player('away', 2)
       for (const [list, row] of [

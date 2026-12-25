@@ -4,6 +4,7 @@ import { readJson } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { rosterPane } from '../../../rigs/rosterPane'
 import { pause } from '../../../rigs/scoring/scorerSheets'
 import {
   beginRoster,
@@ -229,6 +230,7 @@ export default defineHarness({
       // B1: the share row leads the Roster tab; the footer is one row of
       // Cancel, the microphone's place and Save Rosters, and saves as before.
       await click(run, 'Roster')
+      await rosterPane(page, 'Roster')
       await box(page, SHARE)
       const heights = await page.$$eval(
         '[data-testid="Edit roster players"] [role="button"]',
@@ -348,6 +350,7 @@ export default defineHarness({
 
       // B4: the chooser follows the slider to the home team.
       await click(run, 'Home Team')
+      await rosterPane(page, 'Home Team')
       await openShare()
       await waitText(page, 'Share/Import Lineup')
       const home = await page.$$eval('[role="heading"]', nodes =>
