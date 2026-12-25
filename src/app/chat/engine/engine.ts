@@ -8,7 +8,8 @@ import type {
   ChatMember,
   ChatMessage,
   ChatPin,
-  ChatPreferences
+  ChatPreferences,
+  SlugPerson
 } from '../../../common/api'
 import type { AttachmentRef, ChatContent } from '../../../common/chatContent'
 import { originalReportContent } from '../../../common/chatContent'
@@ -534,6 +535,13 @@ export class ChatEngine {
       this.applyBlocks(await write.call(this.options.client, userId, blocked))
     })
     await this.refresh()
+  }
+
+  /** The person a whole slug names, a member of a chat or not. */
+  async personBySlug(slug: string): Promise<SlugPerson | undefined> {
+    const read = this.options.client.personBySlug
+    if (read == null) throw new Error('Finding a person is unavailable')
+    return await read.call(this.options.client, slug)
   }
 
   /**
