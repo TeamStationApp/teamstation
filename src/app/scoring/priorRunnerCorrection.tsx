@@ -11,7 +11,8 @@ import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
 import { useInsets } from '../platform/safeArea'
 import { useTheme } from '../theme/ThemeContext'
-import { ScoringSheet } from './ScoringSheet'
+import { FieldMotion } from './FieldMotion'
+import { KeptWhileLeaving, ScoringSheet } from './ScoringSheet'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
 
 export function usePriorRunnerCorrection(
@@ -144,72 +145,77 @@ export function PriorRunnerOverlay({
   const insets = useInsets()
   return (
     <>
-      {notice != null && (
-        <View
-          pointerEvents="box-none"
+      <FieldMotion
+        open={notice != null}
+        style={{
+          position: 'absolute',
+          top: insets.top + 8,
+          left: 12,
+          right: 12,
+          zIndex: 20
+        }}
+      >
+        <Pressable
+          accessibilityRole="alert"
+          accessibilityLabel={notice ?? undefined}
+          onPress={dismiss}
           style={{
-            position: 'absolute',
-            top: insets.top + 8,
-            left: 12,
-            right: 12,
-            zIndex: 20
+            backgroundColor: '#FFD54F',
+            borderRadius: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 9
           }}
         >
-          <Pressable
-            accessibilityRole="alert"
-            accessibilityLabel={notice}
-            onPress={dismiss}
+          <Text
             style={{
-              backgroundColor: '#FFD54F',
-              borderRadius: 10,
-              paddingHorizontal: 12,
-              paddingVertical: 9
+              color: '#212121',
+              fontFamily: theme.regularTextFont,
+              fontSize: 14
             }}
           >
-            <Text
-              style={{
-                color: '#212121',
-                fontFamily: theme.regularTextFont,
-                fontSize: 14
-              }}
-            >
-              {notice}
-            </Text>
-          </Pressable>
-        </View>
-      )}
-      {confirm != null && (
-        <ScoringSheet title="Correct prior play" headerless onClose={cancel}>
-          <View
-            style={{
-              gap: theme.rem(1),
-              paddingHorizontal: theme.rem(1),
-              paddingBottom: theme.rem(1)
-            }}
+            {notice}
+          </Text>
+        </Pressable>
+      </FieldMotion>
+      <KeptWhileLeaving of={confirm}>
+        {(sendBack, visible) => (
+          <ScoringSheet
+            visible={visible}
+            title="Correct prior play"
+            headerless
+            onClose={cancel}
           >
-            <Text
-              accessibilityRole="header"
+            <View
               style={{
-                textAlign: 'left',
-                fontFamily: theme.semiBoldTextFont,
-                fontSize: theme.rem(1.125),
-                lineHeight: theme.rem(1.5),
-                color: theme.scoringSurface.text
+                gap: theme.rem(1),
+                paddingHorizontal: theme.rem(1),
+                paddingBottom: theme.rem(1)
               }}
             >
-              Pitch events have occurred since the runner advanced. Are you sure
-              you want to send back the runner from the prior play?
-            </Text>
-            <Button
-              label="Yes, send back runner"
-              accessibilityLabel="Yes, send back runner"
-              style={{ alignSelf: 'center', maxWidth: '100%' }}
-              onPress={confirm}
-            />
-            <CancelAction accessibilityLabel="Cancel" onPress={cancel} />
-          </View>
-        </ScoringSheet>
-      )}
+              <Text
+                accessibilityRole="header"
+                style={{
+                  textAlign: 'left',
+                  fontFamily: theme.semiBoldTextFont,
+                  fontSize: theme.rem(1.125),
+                  lineHeight: theme.rem(1.5),
+                  color: theme.scoringSurface.text
+                }}
+              >
+                Pitch events have occurred since the runner advanced. Are you
+                sure you want to send back the runner from the prior play?
+              </Text>
+              <Button
+                label="Yes, send back runner"
+                accessibilityLabel="Yes, send back runner"
+                style={{ alignSelf: 'center', maxWidth: '100%' }}
+                onPress={sendBack}
+              />
+              <CancelAction accessibilityLabel="Cancel" onPress={cancel} />
+            </View>
+          </ScoringSheet>
+        )}
+      </KeptWhileLeaving>
     </>
   )
 }

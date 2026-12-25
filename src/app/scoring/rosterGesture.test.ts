@@ -43,6 +43,32 @@ describe('shared roster dragging', function () {
     expect(drops).deep.equals([2])
     expect(engine.active).equals(null)
   })
+  it('measures a card lifted while its list still moves where the list comes to rest, and not at all once the lift is over', async function () {
+    const engine = new RosterGesture(() => undefined)
+    let y = 300
+    let measures = 0
+    engine.sources.set('row-1', {
+      measure: async () => {
+        measures++
+        return { ...box, y }
+      },
+      content: null
+    })
+    engine.listMoves(40)
+    engine.begin(1, 'One', { x: 120, y: 120 }, 'row-1')
+    y = 100
+    await engine.move({ x: 130, y: 140 })
+    expect(engine.preview?.cardRect).deep.equals(box)
+    expect(engine.preview?.grab).deep.equals({ x: 20, y: 20 })
+    engine.cancel()
+    expect(measures).equals(1)
+    engine.listMoves(40)
+    engine.begin(2, 'Two', { x: 120, y: 120 }, 'row-1')
+    engine.cancel()
+    await new Promise(resolve => setTimeout(resolve, 80))
+    expect(measures).equals(1)
+    expect(engine.preview).equals(null)
+  })
   it('chooses the smallest nested target and uses fresh bounds on release', async function () {
     const drops: string[] = []
     const engine = new RosterGesture(() => undefined)

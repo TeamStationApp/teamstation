@@ -1,10 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { fittedTextScale } from '../components/fittedText'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
@@ -440,6 +441,7 @@ describe('roster screen bottom bar and slider', function () {
     expect(disabled()).equals('true')
     // Taking the last batter out changes the lineup; putting him back at the
     // end restores it, by hand, and Save dims again.
+    await click('Lineup')
     await click(`Remove ${last}`)
     expect(disabled()).equals(null)
     await click(`Add ${last} to Lineup`)
@@ -472,6 +474,7 @@ describe('roster screen bottom bar and slider', function () {
     const disabled = (): string | null =>
       node('Save Rosters')!.getAttribute('aria-disabled')
     expect(disabled()).equals(null)
+    await click('Lineup')
     // A change made and undone by hand leaves it lit.
     await click(`Remove ${last}`)
     await click(`Add ${last} to Lineup`)
@@ -768,7 +771,9 @@ describe('roster screen Share Lineup', function () {
       // The problem, just above the bar.
       const problem = testId('Roster footer problem')!
       expect(problem.getAttribute('role')).equals('alert')
-      expect(problem.nextElementSibling).equals(bar)
+      let line: Element = problem
+      while (line.nextElementSibling == null) line = line.parentElement!
+      expect(line.nextElementSibling).equals(bar)
       expect(problem.textContent).includes('invalid or duplicate defender')
       // One line, its whole text its name.
       expect(problem.getAttribute('aria-label')).equals(problem.textContent)

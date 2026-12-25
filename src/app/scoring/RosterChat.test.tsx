@@ -1,10 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { dictatingHealth, fakeDictation } from '../../test/dictationFakes'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { AskCard } from './DictationButton'

@@ -1,11 +1,12 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
 import { guestCreator } from '../../test/guestPlayers'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'

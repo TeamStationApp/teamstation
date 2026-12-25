@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { BackHandler, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
@@ -41,6 +41,7 @@ import {
 import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
+import { act } from '../../test/settledAct'
 import { App } from '../App'
 import { edgeMarginRem } from '../layout/margins'
 import {
@@ -480,15 +481,17 @@ describe('Coach Game (U25)', function () {
     await settle()
     expect(toggle().checked).equals(true)
     expect(document.body.textContent).includes('Finish the current play first')
+    await click('Lineup', 'tab')
     expect(node('Remove Hawk 1')).not.equals(null)
+    await click('Roster', 'tab')
     refuse = false
     await act(async () => {
       toggle().click()
     })
     await settle()
     expect(toggle().checked).equals(false)
-    expect(node('Remove Hawk 1')).equals(null)
     await click('Lineup', 'tab')
+    expect(node('Remove Hawk 1')).equals(null)
     expect(node('Add Hawk 1 to Lineup')).equals(null)
     await click('Defense', 'tab')
     expect(
@@ -592,8 +595,9 @@ describe('Coach Game (U25)', function () {
     expect(document.body.textContent).includes('Finish the current play first')
     // The refused one is back, in his slot; the other stays off.
     expect(toggle(201).checked).equals(true)
-    expect(node('Remove Hawk 1')).not.equals(null)
     expect(toggle(202).checked).equals(false)
+    await click('Lineup', 'tab')
+    expect(node('Remove Hawk 1')).not.equals(null)
     expect(node('Remove Hawk 2')).equals(null)
   })
 
@@ -982,8 +986,10 @@ describe('Coach Game (U25)', function () {
       )
     await click('Save Rosters')
     const drawn = lineup()
+    await click('Roster', 'tab')
     await click('Create Player')
     expect(node('First Name')).not.equals(null)
+    await click('Lineup', 'tab')
     answer()
     await settle()
     await settle()
@@ -1062,6 +1068,7 @@ describe('Coach Game (U25)', function () {
     await settle()
     // The first save's draft is not staged again over the later one: the
     // server's lineups are read in, with the player it removed.
+    await click('Lineup', 'tab')
     await waitFor(() => node(removed) != null, 'the server’s lineups')
   })
 
@@ -1256,6 +1263,7 @@ describe('Coach Game (U25)', function () {
       }
     }
     await coach(held)
+    await click('Roster', 'tab')
     await click('Create Player')
     await click('Create Placeholder Player')
     await click('Create')
@@ -1283,6 +1291,7 @@ describe('Coach Game (U25)', function () {
       }
     }
     await coach(held)
+    await click('Roster', 'tab')
     await click('Create Player')
     for (const [label, value] of [
       ['First Name', 'Mookie'],
@@ -1430,6 +1439,7 @@ describe('Coach Game (U25)', function () {
   it('keeps the game writable for a coach: Create Player opens its sheet', async function () {
     const held = server()
     await coach(held)
+    await click('Roster', 'tab')
     await click('Create Player')
     expect(node('First Name')).not.equals(null)
     // The sheet's own Cancel, over the roster screen's.
@@ -2915,6 +2925,7 @@ describe('a game swapped under the coach screen', function () {
           shortName: 'Hawks G'
         }
       }
+      await click('Roster', 'tab')
       await click('Create Player')
       await click('Create Placeholder Player')
       await click('Create')

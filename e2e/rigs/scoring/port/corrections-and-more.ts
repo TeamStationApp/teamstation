@@ -8,6 +8,7 @@ import {
   setTrajectory
 } from '../../fieldPointer'
 import { scriptLiteral } from '../../pageScript'
+import { staying } from '../../staying'
 import { tapPoint } from '../../tapPoint'
 import { type WebScorer, webScorer } from '../webScorer'
 
@@ -214,7 +215,7 @@ export async function gone(
 
 /** Whether anything matches `css` now. */
 export async function present(desk: Desk, css: string): Promise<boolean> {
-  return (await desk.page.$(css)) != null
+  return (await desk.page.$(staying(css))) != null
 }
 
 /** Waits until the page script `test` is true, or fails after `timeout`. */
@@ -249,6 +250,23 @@ export async function boxOf(desk: Desk, css: string): Promise<Box> {
   )) as Box | null
   if (box == null) throw new Error(`Nothing on the page matches ${css}`)
   return box
+}
+
+/** The box of the first match of `css`, once two reads 100 ms apart agree. */
+export async function stillBox(
+  desk: Desk,
+  css: string,
+  timeout = 10000
+): Promise<Box> {
+  const end = Date.now() + timeout
+  let last = await boxOf(desk, css)
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const next = await boxOf(desk, css)
+    if (Math.hypot(next.x - last.x, next.y - last.y) < 0.5) return next
+    if (Date.now() > end) throw new Error(`${css} never held still`)
+    last = next
+  }
 }
 
 /** The centre of the first match of `css`. */

@@ -1,5 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { useKept } from '../components/Expanding'
+import { EXIT_MS, usePresence } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import {
   MORE_GROUPS,
@@ -16,7 +18,8 @@ import {
 } from './ScoringControlAppearance'
 import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
-import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
+import { restingRect, rowAt, ScoringMenuPanel } from './ScoringMenuPanel'
+import { scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
 
 const BASE = 'Put Batter on Base'
@@ -55,7 +58,8 @@ export function MoreMenu({
   const [childTop, setChildTop] = useState(8)
   // Over the deck, as the native menu is: left-aligned with this button, its
   // child to its right, both inside the deck's width and so the field column.
-  const anchor = useMenuAnchor(open, trigger)
+  const drawn = usePresence(open, EXIT_MS)
+  const anchor = useMenuAnchor(drawn, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
   const center =
     anchor == null ? undefined : (anchor.deckLeft + anchor.deckRight) / 2
@@ -73,13 +77,18 @@ export function MoreMenu({
   useLayoutEffect(() => {
     if (child == null) return
     const measure = (): void => {
-      const parent = primaryPanel.current
-        ?.querySelector(`[data-more="${child}"]`)
-        ?.getBoundingClientRect()
+      const panel = primaryPanel.current
+      const parent = panel?.querySelector<HTMLElement>(`[data-more="${child}"]`)
       const height = childPanel.current?.getBoundingClientRect().height ?? 132
-      if (parent != null)
+      if (panel != null && parent != null)
         setChildTop(
-          Math.max(8, Math.min(parent.top, window.innerHeight - height - 8))
+          Math.max(
+            8,
+            Math.min(
+              restingRect(parent, panel).top,
+              window.innerHeight - height - 8
+            )
+          )
         )
     }
     measure()
@@ -128,10 +137,8 @@ export function MoreMenu({
     onChoose(input)
   }
   const hit = (x: number, y: number): string | undefined =>
-    document
-      .elementsFromPoint(x, y)
-      .map(node => node.closest<HTMLElement>('[data-more]')?.dataset.more)
-      .find(value => value != null)
+    rowAt([childPanel.current, primaryPanel.current], '[data-more]', x, y)
+      ?.dataset.more
   const row = (
     label: string,
     key = label,
@@ -176,6 +183,7 @@ export function MoreMenu({
       </button>
     )
   }
+  const submenus = useKept(open && child != null ? [child] : [], key => key)
   return (
     <div
       style={{
@@ -315,76 +323,62 @@ export function MoreMenu({
         <ControlFace kind="more" />
       </button>
       {open && (
-        <>
-          <button
-            aria-label="Dismiss More"
-            onClick={close}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              border: 0,
-              background: 'transparent',
-              zIndex: 19
-            }}
-          />
-          <div
-            role="menu"
-            aria-label="More scoring actions"
-            ref={primaryPanel}
-            style={{
-              ...scoringMenuPanel,
-              position: 'fixed',
-              left:
-                anchor?.triggerLeft ?? 'max(8px, env(safe-area-inset-left))',
-              bottom: menuBottom,
-              width: panelWidth ?? 'calc(50vw - 16px)',
-              maxWidth: 300,
-              zIndex: 20
-            }}
-          >
-            <div
-              style={{
-                maxHeight: `calc(100dvh - ${menuBottom + 12}px)`,
-                overflowY: 'auto'
-              }}
-            >
-              {MORE_GROUPS.map(group => (
-                <React.Fragment key={group.label}>
-                  {group.actions
-                    .filter(
-                      action =>
-                        !['Dropped Third Strike', BASE, 'Balk'].includes(
-                          action
-                        ) || moreEligibility(state, action) == null
-                    )
-                    .map(action => row(action, action))}
-                </React.Fragment>
-              ))}
-            </div>
-          </div>
-          {child != null && (
-            <div
-              key={child}
-              role="menu"
-              aria-label="Batter base"
-              ref={childPanel}
-              style={{
-                ...scoringMenuPanel,
-                position: 'fixed',
-                left: childLeft,
-                maxWidth: 300,
-                top: childTop,
-                zIndex: 20,
-                width: panelWidth ?? 'calc(50vw - 16px)'
-              }}
-            >
-              {['First', 'Second', 'Third'].map((label, index) =>
-                row(label, String(index + 1))
-              )}
-            </div>
-          )}
-        </>
+        <button
+          aria-label="Dismiss More"
+          onClick={close}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            border: 0,
+            background: 'transparent',
+            zIndex: 19
+          }}
+        />
       )}
+      <ScoringMenuPanel
+        open={open}
+        label="More scoring actions"
+        panelRef={primaryPanel}
+        origin="0% 100%"
+        maxHeight={`calc(100dvh - ${menuBottom + 12}px)`}
+        frame={{
+          left: anchor?.triggerLeft ?? 'max(8px, env(safe-area-inset-left))',
+          bottom: menuBottom,
+          width: panelWidth ?? 'calc(50vw - 16px)',
+          maxWidth: 300
+        }}
+      >
+        {MORE_GROUPS.map(group => (
+          <React.Fragment key={group.label}>
+            {group.actions
+              .filter(
+                action =>
+                  !['Dropped Third Strike', BASE, 'Balk'].includes(action) ||
+                  moreEligibility(state, action) == null
+              )
+              .map(action => row(action, action))}
+          </React.Fragment>
+        ))}
+      </ScoringMenuPanel>
+      {submenus.map(submenu => (
+        <ScoringMenuPanel
+          key={submenu.key}
+          open={submenu.open}
+          label="Batter base"
+          panelRef={childPanel}
+          origin="0% 0%"
+          frame={{
+            left: childLeft,
+            maxWidth: 300,
+            top: childTop,
+            width: panelWidth ?? 'calc(50vw - 16px)'
+          }}
+        >
+          {['First', 'Second', 'Third'].map((label, index) =>
+            row(label, String(index + 1))
+          )}
+        </ScoringMenuPanel>
+      ))}
     </div>
   )
 }
