@@ -213,6 +213,21 @@ const screen = (
     {...over}
   />
 )
+/** Whom the picker offers, without a row still drawn as it leaves. */
+function offered(): string[] {
+  return [...host!.querySelectorAll('[data-testid^="chat-mention-member-"]')]
+    .filter(node => node.closest('[aria-hidden="true"]') === null)
+    .map(node => node.getAttribute('data-testid')!.slice(20))
+}
+/** Whether the picker says `text` now, rather than still drawing it as it goes. */
+function says(text: string): boolean {
+  return [...host!.querySelectorAll('*')].some(
+    node =>
+      node.childElementCount === 0 &&
+      node.textContent === text &&
+      node.closest('[aria-hidden="true"]') === null
+  )
+}
 async function choose(id: string): Promise<void> {
   await click(
     host!.querySelector<HTMLElement>(
@@ -1271,14 +1286,7 @@ describe('mention search controlled input commit', function () {
       await wait()
     })
     expect(search.value).equals('Bobby')
-    expect(
-      [...host!.querySelectorAll('[data-testid^="chat-mention-member-"]')].map(
-        node => node.getAttribute('data-testid')
-      )
-    ).deep.equals([
-      `chat-mention-member-${userIdOfGumbo(2)}`,
-      `chat-mention-member-${userIdOfGumbo(3)}`
-    ])
+    expect(offered()).deep.equals([userIdOfGumbo(2), userIdOfGumbo(3)])
     search.setSelectionRange(2, 2)
     insert(search, 'x')
     expect(search.value).equals('Boxbby')
@@ -1287,9 +1295,7 @@ describe('mention search controlled input commit', function () {
     await act(async () => {
       await wait()
     })
-    expect(
-      host!.querySelectorAll('[data-testid^="chat-mention-member-"]')
-    ).length(0)
+    expect(offered()).deep.equals([])
     expect(host!.textContent).contains('No members found.')
     search.setSelectionRange(2, 3)
     insert(search, '')
@@ -1322,5 +1328,208 @@ describe('mention search controlled input commit', function () {
     })
     expect(search.value).equals('Bobby')
     expect(document.activeElement).equals(search)
+  })
+})
+
+describe('a slug in the mention picker', function () {
+  const LOOKING = 'Looking for that member…'
+  const NOBODY = 'No members found.'
+  const FAILED = 'The search did not work. Change the text to try again.'
+  const SLUG = 'aarj-7k2q9xwd'
+  const judge = userIdOfGumbo(2)
+  const turner = userIdOfGumbo(3)
+
+  interface Lookup {
+    slug: string
+    answer: (userId?: string) => Promise<void>
+    fail: () => Promise<void>
+  }
+  /** The picker over an engine that answers each lookup when it is told to. */
+  async function picker(error?: string): Promise<{
+    lookups: Lookup[]
+    picked: string[]
+    field: HTMLInputElement
+    show: (error?: string) => Promise<void>
+  }> {
+    const lookups: Lookup[] = []
+    const picked: string[] = []
+    const engine: Pick<ChatScreenEngine, 'personBySlug'> = {
+      personBySlug: async slug =>
+        await new Promise((resolve, reject) => {
+          const settle = async (run: () => void): Promise<void> => {
+            await act(async () => {
+              run()
+              await wait()
+            })
+          }
+          lookups.push({
+            slug,
+            answer: async userId => {
+              await settle(() => {
+                resolve(
+                  userId == null ? undefined : { userId, shortName: 'Anybody' }
+                )
+              })
+            },
+            fail: async () => {
+              await settle(() => {
+                reject(new Error('Unavailable'))
+              })
+            }
+          })
+        })
+    }
+    const members = [
+      member(judge, 'Aaron Judge', { label: 'Coach' }),
+      member(turner, 'Trea Turner', { label: 'Player' })
+    ]
+    const show = async (error?: string): Promise<void> => {
+      await render(
+        <MentionPicker
+          engine={engine}
+          members={members}
+          error={error}
+          onSelect={id => picked.push(id)}
+          onClose={() => {}}
+        />
+      )
+    }
+    await show(error)
+    return {
+      lookups,
+      picked,
+      field: labelled('Search members') as HTMLInputElement,
+      show
+    }
+  }
+  const enter = async (field: HTMLElement): Promise<void> => {
+    await act(async () => {
+      field.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+      )
+      await wait()
+    })
+  }
+  /** Long enough for whatever was leaving to be gone. */
+  const gone = async (): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    })
+  }
+
+  it('looks the member up, picks nobody meanwhile, and then offers them alone with no line', async function () {
+    const { lookups, picked, field } = await picker()
+    await type(field, 'aar')
+    expect(lookups, 'a name is not looked up').length(0)
+    expect(offered()).deep.equals([judge])
+    await type(field, ` ${SLUG.toUpperCase()} `)
+    expect(lookups.map(lookup => lookup.slug)).deep.equals([SLUG])
+    expect(says(LOOKING)).equals(true)
+    expect(says(NOBODY)).equals(false)
+    await act(async () => {
+      field.focus()
+      await wait()
+    })
+    await enter(field)
+    await gone()
+    expect(picked).deep.equals([])
+    expect(document.activeElement, 'Enter picks once it is here').equals(field)
+    await lookups[0].answer(turner)
+    expect(offered()).deep.equals([turner])
+    expect(says(LOOKING)).equals(false)
+    await gone()
+    expect(host!.textContent).not.includes(LOOKING)
+    await enter(field)
+    expect(picked).deep.equals([turner])
+  })
+
+  it('offers nobody for somebody who is not a member, and for nobody', async function () {
+    const { lookups, picked, field } = await picker()
+    for (const [at, who] of [userIdOfGumbo(9), undefined].entries()) {
+      await type(field, `aarj-7k2q9xw${at + 2}`)
+      expect(says(LOOKING)).equals(true)
+      await lookups[at].answer(who)
+      expect(says(NOBODY)).equals(true)
+      expect(says(LOOKING)).equals(false)
+      expect(offered()).deep.equals([])
+      await enter(field)
+    }
+    expect(picked).deep.equals([])
+  })
+
+  it('says a lookup failed, still finds a member by name, and asks again when the slug is typed again', async function () {
+    const { lookups, field } = await picker()
+    await type(field, SLUG)
+    await lookups[0].fail()
+    expect(says(FAILED)).equals(true)
+    expect(says(NOBODY)).equals(false)
+    await type(field, 'trea')
+    expect(says(FAILED)).equals(false)
+    expect(offered()).deep.equals([turner])
+    await type(field, SLUG)
+    expect(lookups).length(2)
+    expect(says(LOOKING)).equals(true)
+    await lookups[1].answer(judge)
+    expect(offered()).deep.equals([judge])
+  })
+
+  it('takes no answer to a slug typed over', async function () {
+    const { lookups, field } = await picker()
+    await type(field, SLUG)
+    await type(field, 'tret-7k2q9xwd')
+    await lookups[0].answer(judge)
+    expect(says(LOOKING)).equals(true)
+    expect(offered()).deep.equals([])
+    await lookups[1].answer(turner)
+    expect(offered()).deep.equals([turner])
+  })
+
+  it('opens and closes the error of a refused insertion', async function () {
+    const TOO_LONG = 'This mention would make the message too long.'
+    const { show } = await picker()
+    await show(TOO_LONG)
+    expect(says(TOO_LONG)).equals(true)
+    await show()
+    expect(says(TOO_LONG)).equals(false)
+    await gone()
+    expect(host!.textContent).not.includes(TOO_LONG)
+  })
+
+  it('moves the arrow keys past a row that is leaving', async function () {
+    const { field } = await picker()
+    await type(field, 'trea')
+    expect(
+      host!.querySelector(`[data-testid="chat-mention-member-${judge}"]`),
+      'still drawn'
+    ).not.equals(null)
+    document.dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true
+      })
+    )
+    expect(document.activeElement?.getAttribute('data-testid')).equals(
+      `chat-mention-member-${turner}`
+    )
+  })
+
+  it('is looked up through the engine of the conversation', async function () {
+    const state = fixture()
+    const asked: string[] = []
+    state.engine.personBySlug = async slug => {
+      asked.push(slug)
+      return { userId: userIdOfGumbo(3), shortName: 'Aaron J' }
+    }
+    await render(screen(state.engine))
+    await type(
+      host!.querySelector<HTMLTextAreaElement>(
+        '[data-testid="chat-composer"]'
+      )!,
+      '@'
+    )
+    await type(labelled('Search members') as HTMLInputElement, SLUG)
+    expect(asked).deep.equals([SLUG])
+    expect(offered()).deep.equals([userIdOfGumbo(3)])
   })
 })
