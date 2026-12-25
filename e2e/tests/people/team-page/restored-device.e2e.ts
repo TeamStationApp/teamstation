@@ -19,6 +19,7 @@ import {
   viewportOf
 } from '../../../rigs/people/restoredDeviceLogic'
 import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
+import { exactly } from '../../../rigs/search/searchRig'
 
 /**
  * The restored team page in the phone app: Home's team row opening the
@@ -118,9 +119,11 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
    * off-screen rows with their bounds, so `tapStep` swipes towards them;
    * Android's tree holds only what is on screen, so a control above the
    * fold (a game's teams, once the form was scrolled to Save) is found by
-   * scrolling back up.
+   * scrolling back up. The text is matched whole, as `tapStep` names a
+   * control: a notification in the status bar may hold the word too.
    */
-  const scrollTo = async (text: string): Promise<void> => {
+  const scrollTo = async (name: string): Promise<void> => {
+    const text = `^${exactly(name)}(, .*)?$`
     const below: boolean = await m
       .scrollUntilVisible({
         element: { text },
@@ -379,8 +382,6 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await p.back()
   await p.show(hawks)
   await p.scrollDownTo('Pending approval')
-  // From its top again: the gear is there.
-  await p.visit(`teams/${ids.teamA}?tab=schedule`)
   await p.tap('Manage')
   await p.input('Name', 'Demo Renamed Hawks')
   await keyboardAway(m)
@@ -402,7 +403,6 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     },
     m
   )
-  await p.visit(`teams/${ids.teamA}?tab=schedule`)
   await p.tap('Manage')
   await p.input('Name', hawks)
   await keyboardAway(m)
