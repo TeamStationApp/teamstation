@@ -99,12 +99,12 @@ describe('a phone watching a live game whose camera is away', function () {
    * The game page's player: the viewer pressed play, and the page counts any
    * pause it is told about as theirs, as `GameScreen` does.
    */
-  async function watching(): Promise<{
+  async function watching(clock?: () => number): Promise<{
     handle: NativeVideoHandle
     player: ReturnType<typeof androidPlayer>
     gaveUp: () => boolean
   }> {
-    const handle = new NativeVideoHandle(() => undefined)
+    const handle = new NativeVideoHandle(() => undefined, clock)
     handle.clearBeforeReload = true
     const player = androidPlayer()
     handle.attach(player.ref)
@@ -466,8 +466,10 @@ describe('a phone watching a live game whose camera is away', function () {
       player.seeks.map(sec => Math.round(sec))
 
     /** Joined at the cushion, then sought to 15 s and playing there. */
-    async function playingAt15(): ReturnType<typeof watching> {
-      const watched = await watching()
+    async function playingAt15(
+      clock?: () => number
+    ): ReturnType<typeof watching> {
+      const watched = await watching(clock)
       const { handle, player } = watched
       load(handle, 488)
       handle.handleProgress({
@@ -595,6 +597,128 @@ describe('a phone watching a live game whose camera is away', function () {
       opened(handle)
       expect(player.seeks).has.length(1)
       expect(player.seeks[0]).closeTo(85, 1)
+    })
+
+    describe('and it plays on with no picture', function () {
+      /** The return's black run: playing from 15 s, or from `sec`, unseen. */
+      function black(handle: NativeVideoHandle, sec = 15): void {
+        leave(handle)
+        handle.appReturned()
+        handle.handlePlaybackState({ isPlaying: true, isSeeking: false })
+        at(handle, sec)
+      }
+
+      it('U31 loads the stream again once, plays it, and puts it where it was left', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        // Its own time can have jumped ahead of the place.
+        black(handle, 40)
+        second()
+        at(handle, 41)
+        expect(player.loads()).equals(1)
+        // The player it replaces says last that it has stopped: no pause.
+        handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+        opened(handle)
+        expect(sought(player)).deep.equals([15])
+        expect(handle.paused).equals(false)
+        handle.handleSeek({ currentTime: 15, seekTime: 15 })
+        for (let sec = 16; sec <= 60; sec++) {
+          at(handle, sec)
+          second()
+        }
+        expect(player.loads()).equals(1)
+      })
+
+      it('U32 is not loaded again by an error or the live watch while its load opens, unless an error stands for a second', async function () {
+        for (const inTime of [true, false]) {
+          const { handle, player } = await playingAt15(() => now)
+          black(handle)
+          second()
+          at(handle, 16)
+          expect(player.loads()).equals(1)
+          handle.handleError(lost)
+          if (inTime) opened(handle)
+          second()
+          expect(player.loads()).equals(inTime ? 1 : 2)
+          if (!inTime) opened(handle)
+          expect(sought(player)).deep.equals([15])
+        }
+      })
+
+      it('U36 is loaded again by the live watch when the load says nothing for 20 s, at the same place', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        black(handle, 40)
+        second()
+        at(handle, 41)
+        for (let looks = 0; looks < 19; looks++) second()
+        expect(player.loads(), 'given its time').equals(1)
+        second()
+        second()
+        expect(player.loads(), 'and tried again').equals(2)
+        opened(handle)
+        expect(sought(player)).deep.equals([15])
+        expect(handle.paused).equals(false)
+      })
+
+      it('U35 stays paused when the viewer pauses while it loads, and tells nobody of its own hold', async function () {
+        for (const pauses of [true, false]) {
+          const { handle, player } = await playingAt15(() => now)
+          black(handle)
+          const heard: string[] = []
+          for (const name of ['play', 'pause'] as const)
+            handle.addEventListener(name, () => heard.push(name))
+          second()
+          at(handle, 16)
+          expect(player.loads()).equals(1)
+          handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+          expect(heard).deep.equals([])
+          if (pauses) handle.pause()
+          load(handle, 40)
+          handle.handleReadyForDisplay()
+          expect(handle.paused).equals(pauses)
+          expect(heard).deep.equals([pauses ? 'pause' : 'play'])
+        }
+      })
+
+      it('U32 adds no load to one an error on the return has asked for', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        leave(handle)
+        returnAndFail(handle)
+        second()
+        handle.handlePlaybackState({ isPlaying: true, isSeeking: false })
+        at(handle, 28)
+        second()
+        at(handle, 29)
+        expect(player.loads()).equals(1)
+      })
+
+      it('U33 keeps its place when the app leaves again while it loads', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        black(handle)
+        second()
+        at(handle, 16)
+        handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+        leave(handle)
+        handle.appReturned()
+        opened(handle)
+        expect(sought(player)).deep.equals([15])
+        expect(player.loads()).equals(1)
+        expect(handle.paused).equals(false)
+      })
+
+      it('U34 leaves a recorded game, and a player let go, alone', function () {
+        for (const live of [false, true]) {
+          const handle = new NativeVideoHandle(() => undefined)
+          handle.attach(androidPlayer().ref)
+          handle.source = URL
+          const detach = attachHls(handle, URL, undefined, {
+            wantsToPlay: () => true,
+            isLive: live ? () => true : undefined
+          })
+          expect(handle.onUnseen != null).equals(live)
+          detach()
+          expect(handle.onUnseen).equals(null)
+        }
+      })
     })
   })
 })
