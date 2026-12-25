@@ -1,4 +1,11 @@
-import React, { useContext, useEffect, useId, useRef, useState } from 'react'
+import React, {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   type GestureResponderEvent,
   Text,
@@ -13,10 +20,15 @@ import {
   RosterClipContext,
   RosterGripContext,
   type RosterHover,
+  RosterOutContext,
   useRosterGesture,
   useRosterHover
 } from './RosterDragContext'
-import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
+import {
+  rosterCardOut,
+  type RosterDragProps,
+  type RosterGripProps
+} from './rosterDragProps'
 import type { RosterGesture, RosterTarget } from './rosterGesture'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
@@ -57,7 +69,12 @@ export function rosterResponder(
     hold.cancel()
     owned = false
     contact = false
-    if (engine.active?.id === current().playerId) engine.cancel()
+    if (
+      engine.active != null &&
+      (engine.active.source === source ||
+        engine.active.id === current().playerId)
+    )
+      engine.cancel()
   }
   const move = (e: GestureResponderEvent): void => {
     hold.move(point(e))
@@ -184,9 +201,28 @@ export function RosterGrip({
 }
 
 export function RosterDrag(props: RosterDragProps): React.ReactElement {
+  const out = useContext(RosterOutContext)
+  return (
+    <DragCard
+      {...(out ? rosterCardOut(props) : props)}
+      shownId={props.playerId}
+    />
+  )
+}
+
+function DragCard(
+  props: RosterDragProps & {
+    /** The player drawn, whom a card on its way out still shows. */
+    shownId?: number
+  }
+): React.ReactElement {
   const engine = useRosterGesture()
   const source = useId()
   const lifted = useRosterLifted(source)
+  const { onLifted } = props
+  useLayoutEffect(() => {
+    onLifted?.(lifted)
+  }, [lifted, onLifted])
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const ref = useRef<React.ComponentRef<typeof View>>(null)
@@ -267,7 +303,10 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       onAccessibilityAction={event => {
         rosterAccessibilityAction(props, event.nativeEvent.actionName)
       }}
-      style={rosterItemLayout(lifted, props.disabled === true)}
+      style={rosterItemLayout(
+        lifted && onLifted == null,
+        props.disabled === true
+      )}
     >
       <RosterGripContext.Provider value={grip}>
         {props.targetId === 'roster' ? (
@@ -276,7 +315,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
           <RosterCardSlot
             source={source}
             target={props.targetId}
-            player={props.playerId}
+            player={props.shownId}
           >
             {props.children}
           </RosterCardSlot>

@@ -16,8 +16,11 @@ import {
   type RosterCandidate,
   type TeamStationClient
 } from '../../common/api'
+import { Expanding } from '../components/Expanding'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useRosterCandidates } from '../hooks/useRosterCandidates'
 import { lstrings, sprintf } from '../locales/strings'
+import { FieldMotion } from './FieldMotion'
 import { ScoringCandidateCard } from './ScoringCandidateCard'
 import { ScoringPlayerSearchField } from './ScoringPlayerSearchField'
 import { ScoringSheet } from './ScoringSheet'
@@ -33,9 +36,12 @@ const FIELD_GAP = 12
  * Add Existing Player: a full-screen sheet over the game listing the players
  * a roster manager may add to this side's team, nearest first, searched by
  * the field floating at the bottom. Choosing one closes nothing by itself;
- * the caller opens Add to Roster for them.
+ * the caller opens Add to Roster for them. It searches for as long as it is
+ * mounted, so its caller keeps the side it was opened for while it slides out.
  */
 export function ExistingPlayerSheet({
+  visible = true,
+  covered = false,
   client,
   teamId,
   gameId,
@@ -44,6 +50,10 @@ export function ExistingPlayerSheet({
   onClose,
   children
 }: {
+  /** False while it slides out. */
+  visible?: boolean
+  /** Whether a sheet over this one covers it: its search field is away. */
+  covered?: boolean
   client: TeamStationClient
   teamId: string
   gameId?: string
@@ -72,7 +82,6 @@ export function ExistingPlayerSheet({
     cacheFirst: true,
     excluded
   })
-  const covered = React.Children.toArray(children).length > 0
   const window = useWindowDimensions()
   const line = {
     color: surface.secondaryText,
@@ -112,9 +121,13 @@ export function ExistingPlayerSheet({
   )
 
   let empty: React.ReactElement | null = null
-  if (list.offline)
+  // What the list area shows, as one key: a change of it cross-fades.
+  let shown = `rows ${list.rows.map(row => row.userId).join(' ')}`
+  if (list.offline) {
+    shown = 'offline'
     empty = <Text style={line}>Searching needs a connection.</Text>
-  else if (list.loading)
+  } else if (list.loading) {
+    if (list.rows.length === 0) shown = 'loading'
     empty = (
       <ActivityIndicator
         testID="Candidates loading"
@@ -122,17 +135,25 @@ export function ExistingPlayerSheet({
         style={{ paddingVertical: 24 }}
       />
     )
-  else if (list.error != null && list.rows.length === 0)
+  } else if (list.error != null && list.rows.length === 0) {
+    shown = `failed ${list.error}`
     empty = problem(list.error)
-  else if (list.query === '')
+  } else if (list.query === '') {
+    if (list.rows.length === 0) shown = 'nobody'
     empty = (
       <Text style={line}>
         No players on your teams, season or league yet. Type three letters to
         search all players.
       </Text>
     )
-  else empty = <Text style={line}>No players match “{list.query}”.</Text>
+  } else {
+    if (list.rows.length === 0) shown = `none ${list.query}`
+    empty = <Text style={line}>No players match “{list.query}”.</Text>
+  }
 
+  const footerId = list.updating
+    ? 'updating'
+    : (list.error ?? (list.capped ? 'capped' : ''))
   const footer =
     list.rows.length === 0 ? null : list.updating ? (
       <ActivityIndicator
@@ -150,6 +171,8 @@ export function ExistingPlayerSheet({
 
   return (
     <ScoringSheet
+      visible={visible}
+      over={children}
       title="Add Existing Player"
       fullScreen
       // Wider than the app's content column, a sheet of that column's width.
@@ -190,7 +213,7 @@ export function ExistingPlayerSheet({
           keyboardVerticalOffset={windowTop}
           style={{ flex: 1 }}
         >
-          <View testID="Candidate list" style={{ flex: 1 }}>
+          <StateCrossFade testID="Candidate list" id={shown} fill sequential>
             <LegendList
               data={list.offline ? [] : list.rows}
               keyExtractor={candidate => candidate.userId}
@@ -211,19 +234,26 @@ export function ExistingPlayerSheet({
               // Rows draw before the list has measured itself.
               estimatedListSize={{ height: window.height, width: window.width }}
               ListEmptyComponent={empty}
-              ListFooterComponent={footer}
+              ListFooterComponent={
+                <Expanding open={footer != null} resize inert>
+                  <StateCrossFade id={footerId}>{footer}</StateCrossFade>
+                </Expanding>
+              }
               contentContainerStyle={{ paddingBottom: fieldHeight + FIELD_GAP }}
               style={{ flex: 1 }}
             />
-          </View>
+          </StateCrossFade>
           {/* The sheet over this one is translucent: the field would show
             through it. */}
-          {!covered && (
+          <FieldMotion
+            open={!covered}
+            appear={false}
+            style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
+          >
             <View
               onLayout={event => {
                 setFieldHeight(event.nativeEvent.layout.height)
               }}
-              style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
             >
               <ScoringPlayerSearchField
                 value={query}
@@ -231,10 +261,9 @@ export function ExistingPlayerSheet({
                 disabled={list.offline}
               />
             </View>
-          )}
+          </FieldMotion>
         </KeyboardAvoidingView>
       </View>
-      {children}
     </ScoringSheet>
   )
 }

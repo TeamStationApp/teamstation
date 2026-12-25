@@ -10,6 +10,7 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { staying } from '../../staying'
 import { enabled, openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -168,7 +169,7 @@ export async function count(
   css: string
 ): Promise<number> {
   return (await s.page.evaluate(
-    `document.querySelectorAll(${scriptLiteral(css)}).length`
+    `document.querySelectorAll(${scriptLiteral(staying(css))}).length`
   )) as number
 }
 

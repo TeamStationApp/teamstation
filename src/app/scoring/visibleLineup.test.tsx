@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
@@ -12,6 +12,7 @@ import {
 import { ScoringSession } from '../../common/scoring/session'
 import { POSITIONS, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { startingSetup, teamsOf } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
@@ -162,6 +163,7 @@ describe('a scorekeeper shown a default left unseen', function () {
     expect(session().actions).length(1)
     await click('Open scoring menu')
     await click('Set Team Rosters')
+    await click('Lineup')
     const names = order()
     expect(names[0]).includes('Owl 109')
     expect(names[names.length - 1]).includes('Owl 101')

@@ -7,6 +7,11 @@ import { ButtonIcon } from './ButtonIcon'
 import { Sheet } from './Sheet'
 
 export interface WarningSheetProps {
+  /**
+   * Whether it is up, for a caller that keeps it drawn while it slides out
+   * (`Sheet`). Left out, it is up while drawn.
+   */
+  visible?: boolean
   message: string
   detail?: string
   actionLabel: string
@@ -18,6 +23,7 @@ export interface WarningSheetProps {
 
 /** A recoverable access warning, with one centered action at the bottom. */
 export function WarningSheet({
+  visible,
   message,
   detail,
   actionLabel,
@@ -30,6 +36,7 @@ export function WarningSheet({
   const styles = getStyles(theme)
   return (
     <Sheet
+      visible={visible}
       onClose={onClose}
       closeLabel="Close warning"
       closeRole="button"

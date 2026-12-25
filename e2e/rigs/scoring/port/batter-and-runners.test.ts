@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { staying } from '../../staying'
 import {
   acrossPlate,
   choiceCopy,
@@ -136,7 +137,7 @@ describe('batter-and-runners rig', function () {
   })
 
   it('waits for what is shown, and names what never was', async function () {
-    const page = fakePage(['#gone'])
+    const page = fakePage(['#gone', staying('#gone')])
     await shown(page, '#here')
     expect(page.waited).deep.equals(['#here'])
     let failure: unknown

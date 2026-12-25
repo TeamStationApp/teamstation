@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -196,16 +197,16 @@ describe('tiebreaker selection lifecycle', () => {
     const first = document.querySelector<HTMLElement>(
       '[aria-label="Place runner on 1B"]'
     )!
-    expect(first.style.left).equals('0px')
-    expect(first.style.top).equals('0px')
-    expect(first.style.width).equals('56px')
-    expect(first.style.height).equals('48px')
+    expect(first.parentElement!.style.left).equals('0px')
+    expect(first.parentElement!.style.top).equals('0px')
+    expect(first.parentElement!.style.width).equals('56px')
+    expect(first.parentElement!.style.height).equals('48px')
     expect(window.getComputedStyle(first).borderTopStyle).equals('dashed')
     const second = document.querySelector<HTMLElement>(
       '[aria-label="Place runner on 2B"]'
     )!
-    expect(second.style.left).equals('334px')
-    expect(second.style.top).equals('796px')
+    expect(second.parentElement!.style.left).equals('334px')
+    expect(second.parentElement!.style.top).equals('796px')
     await step(() => {
       second.click()
     })
@@ -242,9 +243,9 @@ describe('tiebreaker selection lifecycle', () => {
     const cancel = document.querySelector<HTMLElement>(
       '[aria-label="Cancel runner placement"]'
     )!
-    // The overlay is the cancel button's parent: above the controls, and
+    // The overlay holds the cancel button's own view: above the controls, and
     // passing every other touch through to them and the field.
-    const overlay = cancel.parentElement!
+    const overlay = cancel.parentElement!.parentElement!
     expect(window.getComputedStyle(overlay).zIndex).equals('1')
     // box-none, as React Native for Web draws it: the overlay takes no
     // touch, its buttons do.

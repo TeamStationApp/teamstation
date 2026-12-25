@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
+import { staying } from '../../staying'
 import {
   attribute,
   boxOf,
@@ -313,7 +314,7 @@ describe('corrections-and-more rig', function () {
         if (script === 'document.hidden') return true
         return null
       },
-      { missing: new Set(['#gone']) }
+      { missing: new Set([staying('#gone')]) }
     )
     const { m } = fakeDevice()
     const { desk } = fakeDesk(page, m)
