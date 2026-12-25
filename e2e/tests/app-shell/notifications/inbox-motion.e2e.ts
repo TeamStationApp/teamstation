@@ -23,6 +23,7 @@ import { recordScreen } from '../../../core/video'
 import { exists } from '../../../core/webReads'
 import { motionPage } from '../../../rigs/app/motionPage'
 import { type AnswerRule, setAnswers } from '../../../rigs/app/pageAnswers'
+import { openReduced } from '../../../rigs/app/reducedPage'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
 
 /**
@@ -93,6 +94,12 @@ const LANDS_PLAIN: Accepted[] = [
   }
 ]
 
+/**
+ * What holds the list draws nothing, and its height is the list's: a flag is
+ * judged by the others it names, and every card, line and button is one.
+ */
+const HOLDERS = ['notifications-held', 'notifications-shown']
+
 interface Inbox {
   ctx: HarnessContext
   session: WebSession
@@ -159,17 +166,22 @@ function inboxOf(ctx: HarnessContext, session: WebSession): Inbox {
       const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
         samples: MotionSamples
       }
-      const why = (flag: MotionFlag): string | undefined =>
-        accepted.find(
-          one =>
-            one.kinds.includes(flag.kind) &&
-            flag.elements.every(name =>
-              one.elements.some(start => name.startsWith(start))
-            )
-        )?.why ??
-        (flag.kind === 'snap' && reused(samples, flag)
-          ? 'a new card drawn with the elements of one out of sight'
-          : undefined)
+      const why = (flag: MotionFlag): string | undefined => {
+        const drawn = flag.elements.filter(name => !HOLDERS.includes(name))
+        if (drawn.length === 0) return 'what holds the list draws nothing'
+        return (
+          accepted.find(
+            one =>
+              one.kinds.includes(flag.kind) &&
+              drawn.every(name =>
+                one.elements.some(start => name.startsWith(start))
+              )
+          )?.why ??
+          (flag.kind === 'snap' && reused(samples, flag)
+            ? 'a new card drawn with the elements of one out of sight'
+            : undefined)
+        )
+      }
       const flags = report.flags.filter(flag => why(flag) === undefined)
       log.push(
         `${label}: ${report.frames} frames, median ${report.frameMs.median} ms, longest ${report.frameMs.max} ms, ${flags.length} flags`,
@@ -818,6 +830,293 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
   await session.close()
 }
 
+/** What one frame showed of the page while its list was changed. */
+interface PlaceFrame {
+  /** When it was drawn, in milliseconds. */
+  time: number
+  /** How far the page was scrolled. */
+  at: number
+  /** How far its own title reached below the header, in points. */
+  below: number
+  /** How opaque the header's copy of it was. */
+  copy: number
+  /** The least height the list was held at; 0 while it was not. */
+  held: number
+  /** The presses since the frame before. */
+  presses: number
+}
+
+/** Every frame's place and titles from `act` until `ms` after it. */
+async function placesDuring(
+  { web }: WebSession,
+  act: () => Promise<void>,
+  ms: number
+): Promise<PlaceFrame[]> {
+  await web.evaluate(() => {
+    const title = document.querySelector<HTMLElement>('[role="heading"]')!
+    const header = document.querySelector('[data-testid="app-header"]')!
+    let scroller: HTMLElement | null = title
+    while (
+      scroller !== null &&
+      !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+    )
+      scroller = scroller.parentElement
+    const seen: unknown[] = []
+    let presses = 0
+    const pressed = (): void => {
+      presses++
+    }
+    document.addEventListener('click', pressed, true)
+    Object.assign(window, { placesSeen: seen })
+    const look = (): void => {
+      if ((window as any).placesSeen !== seen) {
+        document.removeEventListener('click', pressed, true)
+        return
+      }
+      const list = document.querySelector('[data-testid="notifications-held"]')!
+      // `auto` while nothing is held.
+      const least = Number.parseFloat(getComputedStyle(list).minHeight)
+      seen.push({
+        time: performance.now(),
+        at: scroller!.scrollTop,
+        below:
+          title.getBoundingClientRect().bottom -
+          header.getBoundingClientRect().bottom,
+        copy: Number(
+          getComputedStyle(document.querySelector('#headerHandoff')!).opacity
+        ),
+        held: Number.isNaN(least) ? 0 : least,
+        presses
+      })
+      presses = 0
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  await act()
+  await sleep(ms)
+  return await web.evaluate(() => {
+    const seen = (window as any).placesSeen as PlaceFrame[]
+    Object.assign(window, { placesSeen: undefined })
+    return seen
+  })
+}
+
+/** At rest: the page let go of, and its title in one place only. */
+function atRest(frames: PlaceFrame[], at: number, what: string): void {
+  const last = frames.at(-1)!
+  expect(frames.length, `${what}: frames`).above(30)
+  expect(last.at, `${what}: its place at rest`).closeTo(at, 1)
+  expect(last.held, `${what}: held at rest`).equals(0)
+  if (at === 0) {
+    expect(last.below, `${what}: the page’s own title`).above(0)
+    expect(last.copy, `${what}: the header’s copy`).equals(0)
+  } else {
+    expect(last.below, `${what}: the page’s own title`).most(0)
+    expect(last.copy, `${what}: the header’s copy`).above(0)
+  }
+}
+
+/** The page stood still in every frame. */
+function stayed(frames: PlaceFrame[], at: number, what: string): void {
+  atRest(frames, at, what)
+  for (const frame of frames)
+    expect(frame.at, `${what}: its place`).closeTo(at, 1)
+}
+
+/** The page eased from `from` to its top, and never said its title twice. */
+function easedToTop(
+  frames: PlaceFrame[],
+  from: number,
+  reduced: boolean,
+  what: string
+): void {
+  atRest(frames, 0, what)
+  expect(frames[0].at, `${what}: its place before`).closeTo(from, 1)
+  const moves = frames.slice(1).map(({ at }, index) => frames[index].at - at)
+  expect(Math.min(...moves), `${what}: it never goes back down`).least(-0.5)
+  // Under Reduce Motion it takes 120 ms rather than 220: fewer, longer steps.
+  expect(Math.max(...moves), `${what}: its longest step`).most(
+    from * (reduced ? 0.75 : 0.5)
+  )
+  expect(
+    moves.filter(move => move > 0).length,
+    `${what}: the frames it moved in`
+  ).least(reduced ? 3 : 4)
+  // The copy is drawn a frame after the scroll it follows, and no later.
+  const twice = frames.map(({ below, copy }) => below > 20 && copy > 0.5)
+  expect(
+    twice.some((both, index) => both && twice[index + 1]),
+    `${what}: both titles in two frames running`
+  ).equals(false)
+}
+
+/**
+ * A list changed on a page that is scrolled a little: one title, and no jump,
+ * with the lists long, empty, refused, and pressed one straight after another.
+ */
+async function changesWhileScrolled(
+  ctx: HarnessContext,
+  reduced: boolean
+): Promise<void> {
+  const name = reduced ? 'reduced-motion' : 'motion'
+  const session = await ctx.browser(PHONE_WINDOW)
+  const { m, web } = session
+  const { says, until, answers } = inboxOf(ctx, session)
+  const rows = '[data-testid^="notification-row-"]'
+  const error = '[data-testid="notifications-error"]'
+  const nothingSent = 'No sent invitations are waiting for approval.'
+  const seen: Record<string, PlaceFrame[]> = {}
+  const during = async (
+    what: string,
+    act: () => Promise<void>
+  ): Promise<PlaceFrame[]> => {
+    seen[what] = await placesDuring(session, act, 1500)
+    writeFileSync(
+      ctx.artifact(`notifications-places-${name}.json`),
+      JSON.stringify(seen)
+    )
+    return seen[what]
+  }
+  /** Notifications opened anew, with no list read before but Pending. */
+  const open = async (): Promise<void> => {
+    if (reduced) await openReduced(m, web, ctx.stack.origin, '/notifications')
+    else await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+    await until(rows)
+    await hideScrollbar(session)
+    await m.waitForAnimationToEnd()
+  }
+  /** The title goes under the header; the pills stay clear of it. */
+  const scrollDown = async (): Promise<number> => {
+    const down = await web.evaluate(() => {
+      const pill = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].find(node => node.textContent === 'History')!
+      const header = document.querySelector('[data-testid="app-header"]')!
+      let at: HTMLElement | null = pill
+      while (at !== null && !/auto|scroll/.test(getComputedStyle(at).overflowY))
+        at = at.parentElement
+      at!.scrollTop +=
+        pill.getBoundingClientRect().top -
+        header.getBoundingClientRect().bottom -
+        8
+      return at!.scrollTop
+    })
+    expect(down, 'the page scrolled').above(20)
+    await sleep(500)
+    return down
+  }
+  /** Presses the pills one straight after another, not waiting for a list. */
+  const pressFast = async (...labels: string[]): Promise<void> => {
+    const points = await web.evaluate(
+      (wanted: string[]) =>
+        wanted.map(label => {
+          const box = [
+            ...document.querySelectorAll<HTMLElement>('[role="button"]')
+          ]
+            .find(node => node.textContent === label)!
+            .getBoundingClientRect()
+          return `${Math.round(box.left + box.width / 2)},${Math.round(box.top + box.height / 2)}`
+        }),
+      labels
+    )
+    for (const point of points)
+      await m.tapOn({ point, retryTapIfNoChange: false })
+  }
+
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('small', m)
+  await m.assertVisible({ text: 'Account, .*', timeout: 60000 })
+  const steps = async (): Promise<void> => {
+    // History is longer than the window: the page stays where it is.
+    await open()
+    let down = await scrollDown()
+    stayed(
+      await during('history', async () => {
+        await m.tapOn({ text: '^History$' })
+        await until(rows)
+      }),
+      down,
+      'History'
+    )
+
+    // Sent has nothing in it: the page eases to its top.
+    easedToTop(
+      await during('sent', async () => {
+        await m.tapOn({ text: '^Sent$' })
+        await says(nothingSent)
+      }),
+      down,
+      reduced,
+      'Sent'
+    )
+    await ctx.checkpoint(
+      `sent-at-its-top-${name}`,
+      { expect: [{ text: 'Sent' }] },
+      m
+    )
+
+    // Sent cannot be read: the page is let go of, and eases to its top.
+    await open()
+    down = await scrollDown()
+    await answers([{ url: 'sent=1', how: 'refuse' }])
+    easedToTop(
+      await during('sent-refused', async () => {
+        await m.tapOn({ text: '^Sent$' })
+        await until(error)
+      }),
+      down,
+      reduced,
+      'Sent, refused'
+    )
+    await answers([])
+    await m.tapOn({ text: '^Retry notifications$' })
+    await until(error, true)
+    await says(nothingSent)
+
+    // All three, one after another, while Sent is still being read: the page
+    // is held through them, and stays where it is.
+    await open()
+    down = await scrollDown()
+    await answers([{ url: 'sent=1', how: 'hold' }])
+    const three = await during('three-fast', async () => {
+      await pressFast('History', 'Sent', 'Pending')
+      await until(rows)
+    })
+    await answers([])
+    expect(
+      three.reduce((sum, { presses }) => sum + presses, 0),
+      'the presses that landed'
+    ).equals(3)
+    stayed(three, down, 'three lists, fast')
+
+    // And ending on the empty one: it eases once, to its top.
+    easedToTop(
+      await during('three-fast-to-sent', async () => {
+        await pressFast('History', 'Pending', 'Sent')
+        await says(nothingSent)
+      }),
+      down,
+      reduced,
+      'three lists, fast, to Sent'
+    )
+  }
+  await recordScreen(
+    m,
+    ctx.runDir,
+    `notifications-change-while-scrolled-${name}`,
+    steps
+  )
+  await session.close()
+}
+
+async function changeWhileScrolled(ctx: HarnessContext): Promise<void> {
+  await ctx.fixture('pending-history')
+  await clearSignInLimits(ctx)
+  await changesWhileScrolled(ctx, false)
+  await changesWhileScrolled(ctx, true)
+}
+
 export default defineHarness({
   id: 'app-shell/notifications/inbox-motion',
   title: 'Everything on Notifications that changes on screen eases',
@@ -825,6 +1124,7 @@ export default defineHarness({
   covers: [
     'src/app/screens/NotificationsScreen.tsx',
     'src/app/components/HeldWidth.tsx',
+    'src/app/components/useHeldPage.ts',
     'src/app/components/EasingRow.tsx',
     'src/app/components/PagedListEnd.tsx'
   ],
@@ -842,6 +1142,7 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
+    'change-while-scrolled': changeWhileScrolled,
     'error-words': errorWords,
     'inbox-changes': inboxChanges,
     'single-notice': singleNotice
