@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   type StyleProp,
@@ -11,31 +11,80 @@ import type { PagedRows } from '../hooks/usePagedList'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { InPlaceFade } from './InPlaceFade'
+import { Reveal } from './Reveal'
 
 type Ends = Pick<
   PagedRows<unknown>,
   'loadingMore' | 'failed' | 'failedWay' | 'retry'
 >
 
+/** How long the end keeps its place once the page it read has come. */
+const LANDED_MS = 250
+
 /**
  * What a list shows after its last row: the spinner while the next page is on
  * its way, and when it could not be read, a Retry. The rows stay where they
  * are either way, and nothing reads again until Retry or the next time the
  * reader reaches the end. An older page that failed has its Retry at the top,
- * with `PagedListStart`, not here.
+ * with `PagedListStart`, not here. The spinner and Retry fade into each other
+ * in one place: the spinner that Retry brings back keeps Retry's height, and
+ * their place stands empty until the rows that came are drawn above it, so a
+ * page at its end moves nothing under the reader.
  */
-export function PagedListEnd(props: { list: Ends }): React.ReactElement | null {
+export function PagedListEnd(props: { list: Ends }): React.ReactElement {
   const { loadingMore, failed, failedWay, retry } = props.list
   const styles = getStyles(useTheme())
-  if (failed && failedWay !== 'previous')
-    return <Failed testID="paged-list-end-failed" retry={retry} />
-  if (loadingMore)
-    return (
-      <View style={styles.end}>
-        <ActivityIndicator accessibilityLabel="Loading" />
-      </View>
-    )
-  return null
+  /** The end's height as last drawn, for the next thing in it to keep. */
+  const room = useRef<number | undefined>(undefined)
+  const state =
+    failed && failedWay !== 'previous'
+      ? 'failed'
+      : loadingMore
+        ? 'loading'
+        : 'read'
+  const busy = state !== 'read'
+  const [stands, setStands] = useState(busy)
+  if (busy && !stands) setStands(true)
+  useEffect(() => {
+    if (busy) return
+    const timer = setTimeout(() => {
+      setStands(false)
+    }, LANDED_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [busy])
+  return (
+    <Reveal
+      shown={stands}
+      onGone={() => {
+        room.current = undefined
+      }}
+    >
+      <InPlaceFade
+        id={state}
+        style={state === 'failed' ? undefined : { minHeight: room.current }}
+      >
+        {busy && (
+          <View
+            onLayout={event => {
+              const { height } = event.nativeEvent.layout
+              room.current = Math.max(room.current ?? 0, height)
+            }}
+          >
+            {state === 'failed' ? (
+              <Failed testID="paged-list-end-failed" retry={retry} />
+            ) : (
+              <View style={styles.end}>
+                <ActivityIndicator accessibilityLabel="Loading" />
+              </View>
+            )}
+          </View>
+        )}
+      </InPlaceFade>
+    </Reveal>
+  )
 }
 
 /**
