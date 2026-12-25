@@ -659,7 +659,15 @@ function SheetContent({
                     >
                       {!headerless &&
                         pullable(
-                          <View style={{ gap: compact ? 8 : 12 }}>
+                          <View
+                            style={{
+                              gap: compact ? 8 : 12,
+                              // The handle sits in the panel's padding. The
+                              // whole header moves up, not the handle alone:
+                              // a pull is taken only within the header.
+                              marginTop: swipeToDismiss ? -6 : undefined
+                            }}
+                          >
                             {swipeToDismiss && (
                               <View
                                 accessibilityLabel="Pull down to close"
@@ -668,7 +676,6 @@ function SheetContent({
                                   width: 40,
                                   height: 5,
                                   borderRadius: 3,
-                                  marginTop: -6,
                                   backgroundColor: theme.secondaryTextColor
                                 }}
                               />

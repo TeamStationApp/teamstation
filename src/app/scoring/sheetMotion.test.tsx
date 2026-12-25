@@ -189,6 +189,14 @@ describe('how a sheet of the scoring screen closes', function () {
     expect(document.querySelectorAll('[aria-modal="true"]').length).at.most(1)
   })
 
+  it('keeps the handle inside the header that takes the pull', async function () {
+    await draw(<HelpSheet text="How it works" onClose={() => undefined} />)
+    const handle = node('Pull down to close')
+    // Drawn above its header's edge, a press on it would pull nothing.
+    expect(handle.style.marginTop).equals('')
+    expect(handle.parentElement!.style.marginTop).equals('-6px')
+  })
+
   it('closes on a long pull or a quick one, and not on a short slow one', function () {
     expect(swipeCloses(121, 0)).equals(true)
     expect(swipeCloses(60, 1)).equals(true)
