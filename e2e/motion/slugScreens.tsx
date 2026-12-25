@@ -2,12 +2,20 @@ import React, { useState } from 'react'
 import { AppRegistry } from 'react-native'
 
 import { ChatOverlayHost } from '../../src/app/chat/ChatOverlayHost'
-import { member } from '../../src/app/chat/chatViews.test.helpers'
+import { chat, member } from '../../src/app/chat/chatViews.test.helpers'
 import { MentionPicker } from '../../src/app/chat/MentionPicker'
 import { lstrings } from '../../src/app/locales/strings'
+import { PlayerScreen } from '../../src/app/screens/PlayerScreen'
 import { SearchScreen } from '../../src/app/screens/SearchScreen'
+import { TeamScreen } from '../../src/app/screens/TeamScreen'
 import { ThemeProvider } from '../../src/app/theme/ThemeContext'
-import type { SlugPerson, TeamStationClient } from '../../src/common/api'
+import type {
+  MessageReach,
+  SlugPerson,
+  TeamStationClient,
+  TeamSummary
+} from '../../src/common/api'
+import { asChatConversation, asPlayerDetail } from '../../src/common/api'
 import type {
   Location,
   SearchGroupResult,
@@ -19,6 +27,7 @@ import {
   type FakeSearchAnswer,
   FakeSearchServer
 } from '../../src/test/fakeSearchSocket'
+import { pageOfGames } from '../../src/test/pageOf'
 
 /**
  * The pages the slug motion jobs check, chosen by the page's query
@@ -39,6 +48,14 @@ declare global {
     person: (name: 'member' | 'stranger' | 'failed') => void
     /** Puts back a message with room for a member. */
     room: () => void
+    /** Answers the Player page's read, and then the reach it asks for. */
+    playerAnswers: () => Promise<void>
+    /** Whether a conversation started from the pill is refused. */
+    refuseStart: (on: boolean) => void
+    /** Whether the page may copy: neither the clipboard nor a selection if not. */
+    mayCopy: (on: boolean) => void
+    /** The team's detail is read again, with its slug or, as an older server's, without. */
+    teamHasSlug: (on: boolean) => void
   }
 }
 
@@ -185,7 +202,130 @@ function Mentions(): React.ReactElement {
   )
 }
 
+let copying = true
+window.mayCopy = on => {
+  copying = on
+}
+Object.defineProperty(navigator, 'clipboard', {
+  configurable: true,
+  value: {
+    writeText: async () => {
+      if (!copying) throw new Error('Denied')
+    }
+  }
+})
+Object.defineProperty(document, 'execCommand', { value: () => copying })
+
+const mookie = userIdOfGumbo(2)
+let givePlayer: () => void = ignore
+let reachAsked: (answer: () => void) => void = ignore
+/** The reach is asked for once the player is known. */
+const reach = new Promise<() => void>(resolve => {
+  reachAsked = resolve
+})
+window.playerAnswers = async () => {
+  givePlayer()
+  const giveReach = await reach
+  giveReach()
+}
+let refusing = false
+window.refuseStart = on => {
+  refusing = on
+}
+/**
+ * A player with figures and highlights read, no photo and nothing said of how
+ * they bat, so that what the player's own read brings is the slug and the
+ * Message pill alone.
+ */
+const playerClient: Partial<TeamStationClient> = {
+  guardians: async () => [],
+  player: async () =>
+    await new Promise(resolve => {
+      givePlayer = () => {
+        resolve(
+          asPlayerDetail({
+            userId: mookie,
+            slug: 'moob-7k2q9xwd',
+            name: 'Mookie B',
+            teams: []
+          })
+        )
+      }
+    }),
+  playerHighlights: async () => ({
+    highlights: [],
+    nextBefore: null,
+    withoutVideo: 0
+  }),
+  playerStats: async () => ({
+    userId: mookie,
+    filter: { divisionId: null, teamId: null, year: null },
+    games: 0,
+    batting: null,
+    pitching: null,
+    options: { divisions: [], teams: [], years: [] }
+  }),
+  dmReach: async () =>
+    await new Promise<MessageReach | null>(resolve => {
+      reachAsked(() => {
+        resolve('direct')
+      })
+    }),
+  createDm: async () => {
+    if (refusing) throw new Error('Refused')
+    return asChatConversation(chat({ id: 'cnv_motion', title: 'Mookie B' }))
+  }
+}
+
+const teamClient: Partial<TeamStationClient> = {
+  teamSchedule: async () => [],
+  follows: async () => [],
+  teamStaff: async () => [],
+  roster: async () => [],
+  teamGamesPage: async (_id, query) => pageOfGames([], query),
+  teamStats: async () => [],
+  teamPitchingStats: async () => [],
+  standings: async () => []
+}
+
+const TEAM: TeamSummary = {
+  id: 'tem_motion1',
+  name: 'Demo Hawks',
+  shortName: null,
+  logoPath: null,
+  logoUrl: null,
+  record: null,
+  kind: 'full',
+  canViewPrivate: false,
+  divisionCategory: 'unscheduled'
+}
+/** A team's page over a detail stored before slugs, until it is read again. */
+function Team(): React.ReactElement {
+  const [slug, setSlug] = useState<string>()
+  window.teamHasSlug = on => {
+    setSlug(on ? 'demohawks-7k2q9xwdz' : undefined)
+  }
+  return (
+    <TeamScreen
+      client={teamClient as TeamStationClient}
+      nonMemberView
+      team={TEAM}
+      slug={slug}
+      onOpenGame={ignore}
+    />
+  )
+}
+
 const SCREENS: Record<string, () => React.ReactElement> = {
+  player: () => (
+    <PlayerScreen
+      client={playerClient as TeamStationClient}
+      userId={mookie}
+      title="Mookie B"
+      onOpenChat={ignore}
+    />
+  ),
+  team: () => <Team />,
   search: () => (
     <SearchScreen
       client={client as TeamStationClient}

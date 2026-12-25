@@ -457,6 +457,9 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
         name={user.displayName}
         secondary={user.email}
         uri={user.avatarUrl}
+        slug={account?.slug}
+        // The card is drawn before the read that brings it.
+        slugRoom={account == null}
         disabled={account == null || busy !== ''}
         onEdit={() => {
           setPhotoOpen(true)

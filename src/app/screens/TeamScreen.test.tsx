@@ -26,6 +26,7 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { pageOfGames } from '../../test/pageOf'
 import type { TabCorrection } from '../chat/AgeGate'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -316,6 +317,28 @@ describe('TeamScreen for a fan', function () {
       'standings',
       'teamGamesPage',
       'teamGamesPage'
+    ])
+  })
+
+  it('shows the team’s slug on its card when it is given one, and no line without', async function () {
+    const { client } = fakeClient()
+    const page = (slug?: string): React.ReactElement => (
+      <TeamScreen
+        client={client}
+        nonMemberView
+        team={{ ...hawks, access: 'fan', following: true, onTeam: false }}
+        slug={slug}
+        onOpenGame={() => undefined}
+      />
+    )
+    await render(page())
+    expect(heroSlugLines()).deep.equals([])
+    await act(async () => {
+      root!.render(<ThemeProvider>{page('hawks-0a1b2c3d4')}</ThemeProvider>)
+      await delay(20)
+    })
+    expect(heroSlugLines()).deep.equals([
+      { slug: 'hawks-0a1b2c3d4', copy: 'Copy the slug of Hawks', first: 'slug' }
     ])
   })
 
