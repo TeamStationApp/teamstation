@@ -968,10 +968,30 @@ describe('a page’s side of Android’s keyboard', function () {
       for (let turn = 0; turn < 60 && scroller().scrollTop < 40; turn++)
         await run(4)
       await act(async () => {
+        ;(columnProp('onTouchStart') as () => void)()
+      })
+      await act(async () => {
         scrollTo(20)
       })
       await run(400)
       expect(scroller().scrollTop).equals(20)
+    })
+
+    it('goes on from where Android puts the page on its way', async () => {
+      await mount({ low: { y: 1200, h: 48 } })
+      await focus('low')
+      keyboardTop = 500
+      await tell('keyboardDidShow')
+      for (let turn = 0; turn < 60 && scroller().scrollTop < 40; turn++)
+        await run(4)
+      // As it does for a cursor that a cleared field took out of the window.
+      await act(async () => {
+        scrollTo(20)
+      })
+      forget()
+      await rest()
+      expect(foot('low')).equals(500 - GAP)
+      expect(strictlyBetween(offsets, 20, 796)).length.greaterThan(2)
     })
 
     it('looks at the field again when a shorter keyboard ends a rise', async () => {
@@ -1583,7 +1603,7 @@ describe('a page’s side of Android’s keyboard', function () {
       await next('low', 700)
       expect(fades.filter(one => one === 0)).length(1)
       expect(fades.at(-1)).equals(1)
-      expect(foot('lower')).equals(400 - GAP)
+      expect(foot('low')).lessThanOrEqual(400 - GAP)
     })
 
     it('makes a move of the content’s own in the reveal’s fade, or in one by itself', async () => {

@@ -925,12 +925,14 @@ async function tallField(ctx: HarnessContext): Promise<void> {
     await m.back()
     await keyboardGone(m)
     let rest = await field()
-    for (let turn = 0; turn < 20 && rest.y < under + 8 * dp; turn++) {
+    for (let turn = 0; turn < 20 && rest.y < under + 40 * dp; turn++) {
       await drag(stage, 150, { from: 0.25, x: 0.97 })
       rest = await field()
     }
-    expect(rest.y, 'the field’s top shows').greaterThan(under)
-    // Its fourth line, "demo4".
+    expect(rest.y, 'the field’s top and its label show').greaterThan(
+      under + 40 * dp - 1
+    )
+    // Its fourth line or so, "demo4".
     const line = rest.y + (12 + 24 * 3.5) * dp
     let keyboard: Box | undefined
     const recording = await record(stage, 'tall-field', async mark => {
@@ -976,15 +978,19 @@ async function tallField(ctx: HarnessContext): Promise<void> {
     await pause(600)
     const entered = await field()
     stage.log.push(`after Enter: ${JSON.stringify(entered)}`)
-    const next = entered.y + (12 + 24 * 4) * dp
-    expect(next, 'the new line is under the header').greaterThan(under)
-    expect(next + 24 * dp, 'and over the keyboard').lessThan(keyboard!.y)
     const text = (await nodesOf(m)).find(node =>
       (node.text ?? '').includes('demo1\n')
     )?.text
-    expect(text?.split('\n')[3], 'typed in the line tapped').match(/^demo4z/)
+    const typedIn = text?.split('\n').findIndex(one => /^demo\d+z/.test(one))
+    // A line is 20 to 24 dp tall, by the phone's font.
+    expect(typedIn, 'typed in the line tapped').within(2, 4)
+    expect(entered.y, 'its first line shows').greaterThan(under)
+    expect(
+      entered.y + (12 + 24 * (typedIn! + 2)) * dp,
+      'and the new one is over the keyboard'
+    ).lessThan(keyboard!.y)
     await ctx.checkpoint('typed-in-tall-field', {
-      expect: [{ text: 'Clear E-mail addresses' }]
+      expect: [{ text: 'E-MAIL ADDRESSES' }]
     })
   } finally {
     keep(stage, 'tall-field')

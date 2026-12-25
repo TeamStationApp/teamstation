@@ -82,6 +82,8 @@ const OPEN = timing(220)
 const CLOSE_MS = 180
 /** Frames a pinned head is given to hear the last scroll of a move. */
 const HEAR_FRAMES = 10
+/** How often one move starts again from where Android has put the page. */
+const PULLS = 3
 const LEAVE = timing(FADE_OUT_MS)
 const RETURN = timing(FADE_IN_MS)
 
@@ -336,14 +338,18 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   const turn = useSharedValue(0)
   const offset = useScrollOffset(animated)
   const flip = useSharedValue(false)
+  /** Where a move is taking the page; undefined once it is there. */
+  const going = useSharedValue<number | undefined>(undefined)
   // Android puts off a scrolled view's redraw to its next animation frame, and
   // a pinned head's transform is drawn in this one: the head would show a frame
   // ahead of the page. A property of the page changed with the head has both
-  // drawn together. The border has no width, so nothing of it shows.
+  // drawn together. The border has no width, so nothing of it shows. A move
+  // changes it itself (`ride`): twice in one frame would be no change.
   useAnimatedReaction(
     () => offset.value,
     (now, before) => {
       if (lead == null || height.value === 0 || now === before) return
+      if (going.value != null) return
       flip.value = !flip.value
       setNativeProps(animated, {
         borderTopColor: flip.value ? 'rgba(0, 0, 0, 0)' : 'rgba(1, 1, 1, 0)'
@@ -369,6 +375,7 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
       page,
       animated,
       flip,
+      going,
       opacity,
       height,
       top,
@@ -443,6 +450,8 @@ interface Parts {
   animated: AnimatedRef<Animated.ScrollView>
   /** Which of two unseen colours the page's border has. */
   flip: SharedValue<boolean>
+  /** Where a move is taking the page; undefined once it is there. */
+  going: SharedValue<number | undefined>
   opacity: SharedValue<number>
   height: SharedValue<number>
   /** The room's top in the scroll content, as last laid out. */
@@ -498,6 +507,7 @@ function pageKeys(parts: Parts): {
     page,
     animated,
     flip,
+    going,
     opacity,
     height,
     top,
@@ -508,10 +518,10 @@ function pageKeys(parts: Parts): {
     setOpen
   } = parts
   const density = PixelRatio.get()
-  /** Where a move is taking the page; undefined once it is there. */
-  const going = makeMutable<number | undefined>(undefined)
   /** Counts the moves: a new one, or a room's resize, ends the last. */
   const trip = makeMutable(0)
+  /** Counts the touches on the page, one of which can take it from a move. */
+  const touches = makeMutable(0)
   let attached = false
 
   /** The page's field last focused, and its height as last measured. */
@@ -824,15 +834,27 @@ function pageKeys(parts: Parts): {
     trip.value += 1
     const mine = trip.value
     going.value = to
-    const from = offset.value
-    // Every place the page may be heard at. Anywhere else, a finger has it.
-    const places = [from]
+    const before = touches.value
+    let from = offset.value
+    // Every place this has put the page. Heard anywhere else, a finger has
+    // it, or Android has put it where a cursor is (`follow`), or at the end of
+    // a page that got shorter: the move goes on from there.
+    let places = [from]
+    let pulls = 0
     let start: number | undefined
     let heard = 0
     const step = (now: number): void => {
       if (trip.value !== mine) return
       const at = offset.value
-      const taken = !places.some(place => Math.abs(place - at) * density < 2)
+      const astray = !places.some(place => Math.abs(place - at) * density < 2)
+      // The touch may be told of only after what it did to the page.
+      const taken = touches.value !== before && (astray || pulls > 0)
+      if (astray && !taken && pulls < PULLS) {
+        pulls++
+        from = at
+        places = [from]
+        start = now
+      }
       start ??= now
       const done = atOnce ? 1 : Math.min(1, (now - start) / OPEN.duration)
       const eased = done < 1 ? from + (to - from) * EASE_OUT(done) : to
@@ -1089,6 +1111,10 @@ function pageKeys(parts: Parts): {
 
   const press = (): void => {
     follow(false)
+    scheduleOnUI(() => {
+      'worklet'
+      touches.value += 1
+    })
   }
 
   /** Where a field was tapped. A touch that became a scroll never ends. */
