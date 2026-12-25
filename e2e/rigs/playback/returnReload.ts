@@ -24,6 +24,8 @@ export interface ReturnLimit {
   why: string
   /** What fails the step whatever its time. */
   reasons: string[]
+  /** When the stream was loaded again, by this machine's clock; null when it was not. */
+  reloadedAtMs: number | null
 }
 
 const timeOf = (row: CollectorRow): number => Date.parse(row.D)
@@ -56,7 +58,8 @@ export function returnLimit(seen: {
   const short = (why: string): ReturnLimit => ({
     budgetMs: STEP_RULES.startBudgetMs,
     why: `${STEP_RULES.startBudgetMs} ms: ${why}`,
-    reasons
+    reasons,
+    reloadedAtMs: null
   })
   const apart = (row: CollectorRow): number => Math.abs(timeOf(row) - shownAtMs)
   const front = rows
@@ -79,7 +82,10 @@ export function returnLimit(seen: {
   return {
     budgetMs: RELOADED_BUDGET_MS,
     why: `${RELOADED_BUDGET_MS} ms: playback_recovery (reload) ${timeOf(reload) - frontMs} ms after the return; ${clocks}`,
-    reasons
+    reasons,
+    // The app comes to the front about as it is shown: the clocks' difference
+    // goes with the phone's own event.
+    reloadedAtMs: shownAtMs + timeOf(reload) - frontMs
   }
 }
 
@@ -114,7 +120,8 @@ export async function askReturnLimit(
       limit = {
         budgetMs: STEP_RULES.startBudgetMs,
         why: `${STEP_RULES.startBudgetMs} ms: the stack’s events could not be searched: ${String(error).slice(0, 200)}`,
-        reasons: []
+        reasons: [],
+        reloadedAtMs: null
       }
     }
     if (

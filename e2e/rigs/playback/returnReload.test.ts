@@ -69,6 +69,14 @@ describe('returnLimit', () => {
     )
   })
 
+  it('says when it was loaded again, by this machine’s clock', () => {
+    assert.equal(
+      limitOf([front, recovery(AHEAD + 1000)]).reloadedAtMs,
+      SHOWN + 1000
+    )
+    assert.equal(limitOf([front]).reloadedAtMs, null)
+  })
+
   it('fails a start at 5 s when nothing was loaded again', () => {
     const limit = limitOf([front], 5000)
     assert.deepEqual(judged(5000, limit), [

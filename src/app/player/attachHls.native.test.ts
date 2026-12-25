@@ -541,6 +541,39 @@ describe('a phone watching a live game whose camera is away', function () {
       expect(sought(player)).deep.equals([15, 200, 200])
     })
 
+    it('U38 puts a picture paused before the absence back where it was paused, and leaves it paused', async function () {
+      const { handle, player } = await playingAt15()
+      handle.pause()
+      handle.appLeft(true)
+      returnAndFail(handle)
+      second()
+      expect(player.loads()).equals(1)
+      load(handle, 40)
+      handle.handleReadyForDisplay()
+      expect(sought(player)).deep.equals([15])
+      expect(handle.paused).equals(true)
+      // And again, when the load that put it there fails as well.
+      handle.handleSeek({ currentTime: 15, seekTime: 15 })
+      at(handle, 40)
+      handle.handleError(lost)
+      second()
+      load(handle, 41)
+      expect(sought(player)).deep.equals([15, 15])
+      expect(handle.paused).equals(true)
+    })
+
+    it('U38 loads a failed paused picture again from its place when it is played', async function () {
+      const { handle, player } = await playingAt15()
+      handle.pause()
+      handle.appLeft(true)
+      returnAndFail(handle)
+      await handle.play()
+      expect(player.loads()).equals(1)
+      opened(handle)
+      expect(sought(player)).deep.equals([15])
+      expect(handle.paused).equals(false)
+    })
+
     it('loads a stream that failed during the absence once on the return, and again only after 20 s with no picture', async function () {
       const { handle, player } = await playingAt15()
       second()
