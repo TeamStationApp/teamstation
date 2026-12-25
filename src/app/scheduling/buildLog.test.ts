@@ -144,6 +144,44 @@ describe('the schedule build log', () => {
     )
   })
 
+  it('counts one game as one game', () => {
+    const limit = {
+      kind: 'limit' as const,
+      stage: 'targets' as const,
+      bestGames: 1,
+      boundGames: 1,
+      solvedMs: 3000
+    }
+    expect(
+      eventText({
+        kind: 'progress',
+        incumbentGames: 1,
+        boundGames: 2,
+        gap: 0.5
+      })
+    ).equals('Found a schedule with 1 game — at most 2 possible (50.0%)')
+    expect(eventText(limit)).equals(
+      'Time limit reached: best 1 game; at most 1 possible'
+    )
+    expect(eventText({ ...limit, bestGames: null })).equals(
+      'Time limit reached: no schedule yet; at most 1 game possible'
+    )
+    expect(limitText(reachedAt(limit))).equals(
+      'After 0:03 the solver hasn’t proven this is the best schedule. Best found: 1 game; at most 1 possible.'
+    )
+    expect(limitText(reachedAt({ ...limit, bestGames: null }))).equals(
+      'After 0:03 the solver hasn’t found a schedule yet; at most 1 game possible.'
+    )
+    expect(
+      eventText({
+        kind: 'phase',
+        phase: 'model',
+        ms: 1234,
+        detail: { columns: 1, rows: 1 }
+      })
+    ).equals('Model: 1 possible game, 1 rule (1.2 s)')
+  })
+
   it('says every game is placed at a limit in a pass that only betters them', () => {
     const limit = {
       kind: 'limit' as const,

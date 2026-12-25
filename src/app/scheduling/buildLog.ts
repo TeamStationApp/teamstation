@@ -154,15 +154,15 @@ export function limitText(limit: GamesReached | PracticeReached): string {
   }
   const after = `${time} the solver`
   return limit.bestGames == null
-    ? `${after} hasn’t found a schedule yet; at most ${count(limit.boundGames)} games possible.`
-    : `${after} hasn’t proven this is the best schedule. Best found: ${count(limit.bestGames)} games; at most ${count(limit.boundGames)} possible.`
+    ? `${after} hasn’t found a schedule yet; at most ${some(limit.boundGames, 'game')} possible.`
+    : `${after} hasn’t proven this is the best schedule. Best found: ${some(limit.bestGames, 'game')}; at most ${count(limit.boundGames)} possible.`
 }
 
 /** What an event says, without its time; a step's start, its running wording. */
 export function eventText(event: BuildEvent): string {
   if (event.kind === 'phase-start') return runningText(event)
   if (event.kind === 'progress')
-    return `Found a schedule with ${count(event.incumbentGames)} games — at most ${count(event.boundGames)} possible (${(event.gap * 100).toFixed(1)}%)`
+    return `Found a schedule with ${some(event.incumbentGames, 'game')} — at most ${count(event.boundGames)} possible (${(event.gap * 100).toFixed(1)}%)`
   if (event.kind === 'limit' && event.stage === 'practices')
     return `Time limit reached: placed ${practicesText(event)}`
   if (event.kind === 'limit' && event.stage === 'bookedOver')
@@ -171,8 +171,8 @@ export function eventText(event: BuildEvent): string {
     return `Time limit reached: ${some(event.bestGames ?? 0, 'game')} placed; still giving fields to the higher numbers`
   if (event.kind === 'limit')
     return event.bestGames == null
-      ? `Time limit reached: no schedule yet; at most ${count(event.boundGames)} games possible`
-      : `Time limit reached: best ${count(event.bestGames)} games; at most ${count(event.boundGames)} possible`
+      ? `Time limit reached: no schedule yet; at most ${some(event.boundGames, 'game')} possible`
+      : `Time limit reached: best ${some(event.bestGames, 'game')}; at most ${count(event.boundGames)} possible`
   const label =
     (event.phase === 'bookedOver' || event.phase === 'fieldPriority') &&
     event.detail?.unfinished === true
@@ -180,7 +180,7 @@ export function eventText(event: BuildEvent): string {
       : PHASES[event.phase]
   const took = `${(event.ms / 1000).toFixed(1)} s`
   if (event.phase === 'model' && event.detail?.columns != null)
-    return `${label}: ${count(event.detail.columns)} possible games, ${count(event.detail.rows ?? 0)} rules (${took})`
+    return `${label}: ${some(event.detail.columns, 'possible game')}, ${some(event.detail.rows ?? 0, 'rule')} (${took})`
   if (event.phase === 'cause' && event.detail?.divisionName != null)
     return `${label}: ${event.detail.divisionName} (${took})`
   return `${label} (${took})`
