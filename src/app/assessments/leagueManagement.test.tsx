@@ -12,6 +12,7 @@ import type {
   RegistrationRow
 } from '../../common/assessmentEnrollment'
 import { conflict, forbidden, notFound } from '../../common/errors'
+import type { ReadResults } from '../../common/leagueAssessmentClient'
 import type {
   AssessmentDetail,
   AssessmentList
@@ -31,13 +32,13 @@ import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { fill } from '../../test/gameFormDom'
 import { fakeWindowSize } from '../../test/windowSize'
 import type { ListGap } from '../components/listGap'
+import { rowsNear, rowTops } from '../components/rowWindow'
 import { SceneShownProvider } from '../components/sceneShown'
 import { SEARCH_FIELD_HEIGHT } from '../components/SearchField'
 import { EXIT_MS } from '../components/stateMotion'
 import { SearchSocketFactoryContext } from '../hooks/searchSocketFactory'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { getTheme } from '../theme/ThemeContext'
-import { rowsNear } from './AssessmentPeople'
 import {
   type AssessmentPage,
   LeagueAssessmentsScreen,
@@ -120,7 +121,19 @@ function setup() {
       calls.push(['myResults', []])
       return example
     },
-    results: async (_league?: string, _id?: string, players?: string[]) => {
+    resultsSince: async (
+      _league: string,
+      _id: string,
+      token: string
+    ): Promise<ReadResults | null> => {
+      calls.push(['since', [token]])
+      return null
+    },
+    results: async (
+      _league?: string,
+      _id?: string,
+      players?: string[]
+    ): Promise<ReadResults> => {
       if (players == null) return example
       calls.push(['results', players])
       return {
@@ -546,6 +559,79 @@ describe('league assessment management', () => {
     expect(text()).includes('Updated field note')
     expect(text()).includes('Combined ratings')
   })
+
+  it('polls with the token of the results it draws, keeps them while nothing changed, and reads whole after its own write and on coming back', async () => {
+    const f = setup()
+    let read = 0
+    f.api.results = async () => {
+      f.calls.push(['whole', []])
+      return { ...structuredClone(f.example), token: `t${++read}` }
+    }
+    const reads = (): unknown[] =>
+      f.calls
+        .filter(([op]) => op === 'whole' || op === 'since')
+        .map(([op, args]) => args[0] ?? op)
+    await f.mount('results')
+    expect(reads()).deep.eq(['whole'])
+    const table = document.querySelector(
+      '[data-testid="assessment-table-scroller"]'
+    )!
+    const drawn = (): unknown =>
+      fiberPath(table).find(fiber => fiber.memoizedProps?.data != null)!
+        .memoizedProps!.data
+    const first = drawn()
+    await pause(4100)
+    expect(reads()).deep.eq(['whole', 't1'])
+    // The same data: nothing was filtered, sorted or drawn again.
+    expect(drawn()).eq(first)
+    // A change comes with a token of its own, which the next poll sends.
+    f.api.resultsSince = async (_league, _id, token) => {
+      f.calls.push(['since', [token]])
+      if (token !== 't1') return null
+      const next = structuredClone(f.example)
+      next.players[0].observations[0].note = 'Updated field note'
+      return { ...next, token: 'poll' }
+    }
+    await pause(4000)
+    expect(text()).includes('Updated field note')
+    await pause(4000)
+    expect(reads()).deep.eq(['whole', 't1', 't1', 'poll'])
+    await click('Assessor ratings for Ted Williams')
+    await act(async () => {
+      nativeProp<(v: boolean) => void>(
+        document.querySelector(
+          '[aria-label="Included rating for Cal Ripken"]'
+        )!,
+        'onValueChange'
+      )(false)
+    })
+    expect(reads().slice(4)).deep.eq(['whole'])
+    await act(async () => {
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    })
+    expect(reads().slice(4)).deep.eq(['whole', 'whole'])
+  }).timeout(30000)
+
+  it('goes on reading whole from a server that sends no token, and drops what it drew when a poll is refused', async () => {
+    const f = setup()
+    const sent: { token?: string } = {}
+    let whole = 0
+    f.api.results = async () => {
+      whole++
+      return { ...f.example, ...sent }
+    }
+    await f.mount('results')
+    sent.token = 'held'
+    await pause(4100)
+    expect([whole, f.writes('since').length]).deep.eq([2, 0])
+    f.api.resultsSince = async () => {
+      throw notFound()
+    }
+    await pause(4000)
+    await pause(600)
+    expect(whole).eq(2)
+    expect(text()).not.contains('Ted Williams')
+  }).timeout(20000)
 
   it('creates and duplicates setup through the administrator forms, a gap between the field and its button', async () => {
     const f = setup()
@@ -3020,19 +3106,19 @@ describe('league assessment actions and recovery', () => {
     expect(text()).contains('Line of Babe Ruth')
     expect(f.writes('people')).length(2)
   })
-  it('says which rows are near: those on the screen and one more each way, by tens', () => {
-    const heights = Array.from({ length: 100 }, () => 50)
-    expect(rowsNear(heights, 0, 500)).deep.eq({ from: 0, to: 20 })
-    expect(rowsNear(heights, 2000, 500)).deep.eq({ from: 30, to: 60 })
+  it('says which rows are near: those on the screen and two more each way, by tens', () => {
+    const heights = rowTops(Array.from({ length: 100 }, () => 50))
+    expect(rowsNear(heights, 0, 500)).deep.eq({ from: 0, to: 30 })
+    expect(rowsNear(heights, 2000, 500)).deep.eq({ from: 20, to: 70 })
     // Past the end: the last of them.
-    expect(rowsNear(heights, 4900, 500)).deep.eq({ from: 80, to: 100 })
+    expect(rowsNear(heights, 4900, 500)).deep.eq({ from: 70, to: 100 })
     // Scrolled past an end that has come up, as when people go.
-    expect(rowsNear(heights, 20000, 500)).deep.eq({ from: 80, to: 100 })
-    expect(rowsNear(heights.slice(0, 5), 4900, 500)).deep.eq({
+    expect(rowsNear(heights, 20000, 500)).deep.eq({ from: 70, to: 100 })
+    expect(rowsNear(heights.slice(0, 6), 4900, 500)).deep.eq({
       from: 0,
       to: 10
     })
-    expect(rowsNear([], 0, 500)).deep.eq({ from: 0, to: 0 })
+    expect(rowsNear(rowTops([]), 0, 500)).deep.eq({ from: 0, to: 0 })
   })
   it('collapses the page’s error on Refresh', async () => {
     const f = setup()

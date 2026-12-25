@@ -10,3 +10,12 @@ export function compareNames(a: string, b: string): number {
   if (order !== 0) return order
   return a === b ? 0 : a < b ? -1 : 1
 }
+
+const text = new Intl.Collator()
+
+/** The order of `localeCompare`, which makes a collator for every call. */
+export const compareText = (a: string, b: string): number => text.compare(a, b)
+
+/** Any one order, for what must only always come out the same, as ids do. */
+export const compareIds = (a: string, b: string): number =>
+  a === b ? 0 : a < b ? -1 : 1

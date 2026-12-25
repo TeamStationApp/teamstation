@@ -1,4 +1,5 @@
 import type { RatingDefinition } from './assessmentRubric'
+import { compareIds, compareText } from './nameOrder'
 import type { SeasonRef } from './seasons'
 
 export type AssessmentState = 'setup' | 'open' | 'closed'
@@ -154,7 +155,7 @@ export function assessmentResultsView(
   const numeric = rubric.filter(
     row => row.type === 'integer' || row.type === 'decimal'
   )
-  const find = query.search?.trim().toLocaleLowerCase() ?? ''
+  const find = query.search?.trim().toLowerCase() ?? ''
   const sort = resultColumnKey(query.sort ?? 'number')
   const ratingId = sort.startsWith('rating/') ? sort.slice(7) : undefined
   const metric = rubric.some(row => row.id === ratingId && row.type !== 'text')
@@ -193,7 +194,7 @@ export function assessmentResultsView(
             player.lastName,
             player.name,
             player.number?.toString()
-          ].some(v => v?.toLocaleLowerCase().includes(find) === true))
+          ].some(v => v?.toLowerCase().includes(find) === true))
       )
     })
   const value = (row: AssessmentResult): number | string | null => {
@@ -217,10 +218,10 @@ export function assessmentResultsView(
       const cmp =
         typeof left === 'number' && typeof right === 'number'
           ? left - right
-          : String(left).localeCompare(String(right))
+          : compareText(String(left), String(right))
       if (cmp !== 0) return query.descending === true ? -cmp : cmp
     }
-    return a.userId.localeCompare(b.userId)
+    return compareIds(a.userId, b.userId)
   })
   let previous: number | string | null = null
   let rank: number | null = null
