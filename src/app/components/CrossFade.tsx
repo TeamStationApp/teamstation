@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState
 } from 'react'
@@ -27,7 +28,15 @@ interface Copy {
   enters: boolean
   /** Until when, with `hold`, it keeps its children as first drawn. */
   heldUntil: number
+  /** With `stays`, how far below its box's top it leaves. */
+  leavesAt?: number
 }
+
+/** Where a box stands in the window, as last laid out. */
+const topOf = (
+  box: React.ComponentRef<typeof View> | null
+): number | undefined =>
+  (box as unknown as HTMLElement | null)?.getBoundingClientRect().top
 
 /** What the copy around it draws. */
 const CopyNode = createContext<React.ReactNode>(null)
@@ -113,6 +122,7 @@ const FadingCopy = React.memo(function FadingCopy({
         fill && FILLS,
         leaving && OVER[anchor],
         leaving && fill && TO_FOOT,
+        leaving && copy.leavesAt != null && { top: copy.leavesAt },
         leaving &&
           anchor !== 'stretch' &&
           width.current != null && {
@@ -141,6 +151,7 @@ export function CrossFade({
   anchor = 'stretch',
   hold = false,
   fill = false,
+  stays = false,
   style,
   children
 }: {
@@ -162,6 +173,11 @@ export function CrossFade({
   hold?: boolean
   /** Each copy is as tall as the box, whose height its `style` gives it. */
   fill?: boolean
+  /**
+   * The old copy fades out where it stood in the window, though what is above
+   * the box moves it in the same render. Not for one that `fill`s it.
+   */
+  stays?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
@@ -174,14 +190,32 @@ export function CrossFade({
   })
   // The copy shown, then those leaving over it, the last to go first.
   const [copies, setCopies] = useState<Copy[]>(() => [drawn(appear)])
+  const box = useRef<React.ComponentRef<typeof View>>(null)
+  // Where the box stood before the swap this render draws.
+  const stood = useRef<number | undefined>(undefined)
   let shown = copies
   if (copies[0].id !== id) {
+    if (stays) stood.current = topOf(box.current)
     // One still leaving comes back as it was.
     const back = copies.find(copy => copy.id === id)
+    if (back != null) back.leavesAt = undefined
     shown = [back ?? drawn(true), ...copies.filter(copy => copy !== back)]
     setCopies(shown)
   }
   const current = shown[0]
+  // Laid out by now, and not painted yet.
+  useLayoutEffect(() => {
+    const was = stood.current
+    stood.current = undefined
+    if (was == null) return
+    const moved = (topOf(box.current) ?? was) - was
+    if (Math.abs(moved) < 0.5) return
+    setCopies(list =>
+      list.map((copy, index) =>
+        index === 0 ? copy : { ...copy, leavesAt: (copy.leavesAt ?? 0) - moved }
+      )
+    )
+  })
   const gone = useCallback((left: string) => {
     setCopies(list =>
       list.filter((copy, index) => index === 0 || copy.id !== left)
@@ -202,7 +236,7 @@ export function CrossFade({
     }
   }, [current])
   return (
-    <View style={style}>
+    <View ref={box} style={style}>
       {shown.map((copy, index) => (
         <CopyNode.Provider key={copy.id} value={copy.node}>
           <FadingCopy
