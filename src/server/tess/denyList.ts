@@ -156,7 +156,10 @@ export const ALLOWED_PERSON_ROUTES: readonly string[] = [
   // protocol floor.
   'GET /games/{gameId}/events',
   'POST /games/{gameId}/events',
-  'GET /games/{gameId}/box-score'
+  'GET /games/{gameId}/box-score',
+  // The Player page's read: a machine is not given the player's slug, whose
+  // letters are their name.
+  'GET /players/{userId}'
 ]
 
 /**

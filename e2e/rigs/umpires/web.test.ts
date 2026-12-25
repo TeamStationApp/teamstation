@@ -467,11 +467,14 @@ describe('the umpire web rig', function () {
     ])
   })
 
-  it("masks every drawn emblem after the golden's own masks", function () {
+  it("masks every drawn emblem and hero card's slug after the golden's own masks", function () {
     const ticker = { css: '[data-testid="ticker-text"]' }
     const emblems = { css: '[data-testid="emblem"]', every: true }
-    expect(umpireGolden()).deep.equals({ mask: [emblems] })
-    expect(umpireGolden(ticker)).deep.equals({ mask: [ticker, emblems] })
+    const slugs = { css: '[data-testid="hero-slug"]', every: true }
+    expect(umpireGolden()).deep.equals({ mask: [emblems, slugs] })
+    expect(umpireGolden(ticker)).deep.equals({
+      mask: [ticker, emblems, slugs]
+    })
   })
 })
 
