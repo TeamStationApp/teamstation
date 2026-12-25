@@ -1919,6 +1919,89 @@ describe('motion on the Notifications list', function () {
     expect(text()).equals('Notifications')
   })
 
+  /** The page's scroller, which jsdom gives no size and no place. */
+  const scroller = (): HTMLElement => {
+    let at = document.querySelector<HTMLElement>('[role="heading"]')
+    while (at != null && !/auto|scroll/.test(getComputedStyle(at).overflowY))
+      at = at.parentElement
+    return at!
+  }
+  /** The last part of the page, which holds the list. */
+  const listPart = (): HTMLElement => {
+    let at = document.querySelector<HTMLElement>('[role="heading"]')!
+    while (!at.contains(button('History'))) at = at.parentElement!
+    return at.lastElementChild as HTMLElement
+  }
+
+  /** Tells what listens for the size of the part around `node`, if anything does. */
+  const sized = (node: Element, height: number): void => {
+    let at: Element | null = node
+    while (at != null && (at as any).__reactLayoutHandler == null)
+      at = at.parentElement
+    if (at != null) layOut(at, 361, height)
+  }
+
+  it('hands its title back when the page moves with no scroll to say so', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 3)
+    const Shell = (): React.ReactElement => {
+      const [header, setHeader] = React.useState<React.ReactNode>(null)
+      return (
+        <>
+          {header}
+          <HeaderSlotProvider headerHeight={100} onHandoff={setHeader}>
+            {screen(inbox)}
+          </HeaderSlotProvider>
+        </>
+      )
+    }
+    await mount(<Shell />)
+    const copy = (): number => Number(getComputedStyle(drawnCopy()).opacity)
+    const drawnCopy = (): Element => document.querySelector('#headerHandoff')!
+    const title = document.querySelector('[role="heading"]')!
+    let top = 120
+    Object.assign(title.parentElement!, {
+      getBoundingClientRect: () => ({ top, height: 30, bottom: top + 30 })
+    })
+    expect(copy()).equals(0)
+    top = 20
+    act(() => {
+      scroller().dispatchEvent(new window.Event('scroll'))
+    })
+    await pageStill()
+    expect(copy()).equals(1)
+    // The page got shorter and stands at its top: a phone sends no scroll.
+    top = 120
+    sized(title, 400)
+    await pageStill()
+    expect(copy()).equals(0)
+  })
+
+  it('stays as high as it was while a list is swapped for another', async function () {
+    const inbox = new Inbox()
+    inbox.rows = { pending: rows('p', 3), sent: [], history: rows('h', 3) }
+    await mount(screen(inbox))
+    const least = (): string => getComputedStyle(listPart()).minHeight
+    const was = listPart()
+    sized(listPart(), 900)
+    inbox.hold()
+    await tap('History')
+    expect(least(), 'as the old list leaves').equals('900px')
+    await pageStill()
+    expect(text()).includes('Loading…')
+    sized(drawn('notifications-shown')!, 20)
+    await wait(300)
+    expect(least(), 'while the new one loads').equals('900px')
+    await inbox.release()
+    await pageStill()
+    expect(cards()).deep.equals(['h_0', 'h_1', 'h_2'])
+    expect(listPart()).equals(was)
+    expect(least(), 'until the new one has laid out').equals('900px')
+    sized(drawn('notifications-shown')!, 1200)
+    await wait(300)
+    expect(['0px', 'auto', ''], 'then no longer').includes(least())
+  })
+
   it('fades the pressed pill and the one left out and in, and keeps the focus on it', async function () {
     const inbox = new Inbox()
     await mount(screen(inbox))

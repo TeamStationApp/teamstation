@@ -676,6 +676,142 @@ async function singleNotice(ctx: HarnessContext): Promise<void> {
   await session.close()
 }
 
+/** What one frame showed of the page while its list was changed. */
+interface PlaceFrame {
+  /** How far the page was scrolled. */
+  at: number
+  /** Whether its own title showed below the header. */
+  page: boolean
+  /** How opaque the header's copy of it was. */
+  copy: number
+}
+
+/** Every frame's place and titles from `act` until `ms` after it. */
+async function placesDuring(
+  { web }: WebSession,
+  act: () => Promise<void>,
+  ms: number
+): Promise<PlaceFrame[]> {
+  await web.evaluate(() => {
+    const title = document.querySelector<HTMLElement>('[role="heading"]')!
+    const header = document.querySelector('[data-testid="app-header"]')!
+    let scroller: HTMLElement | null = title
+    while (
+      scroller !== null &&
+      !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+    )
+      scroller = scroller.parentElement
+    const seen: unknown[] = []
+    Object.assign(window, { placesSeen: seen })
+    const look = (): void => {
+      if ((window as any).placesSeen !== seen) return
+      seen.push({
+        at: scroller!.scrollTop,
+        page:
+          title.getBoundingClientRect().bottom >
+          header.getBoundingClientRect().bottom,
+        copy: Number(
+          getComputedStyle(document.querySelector('#headerHandoff')!).opacity
+        )
+      })
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  await act()
+  await sleep(ms)
+  return await web.evaluate(() => {
+    const seen = (window as any).placesSeen as PlaceFrame[]
+    Object.assign(window, { placesSeen: undefined })
+    return seen
+  })
+}
+
+/** A list changed on a page that is scrolled a little: one title, and no jump. */
+async function changeWhileScrolled(ctx: HarnessContext): Promise<void> {
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const { m, web } = session
+  const { says, until } = inboxOf(ctx, session)
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('small', m)
+  await m.assertVisible({ text: 'Account, .*', timeout: 60000 })
+  await hideScrollbar(session)
+  await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+  await until('[data-testid^="notification-row-"]')
+  await m.waitForAnimationToEnd()
+  const steps = async (): Promise<void> => {
+    // The title goes under the header; the pills stay clear of it.
+    const down = await web.evaluate(() => {
+      const pill = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].find(node => node.textContent === 'History')!
+      const header = document.querySelector('[data-testid="app-header"]')!
+      const by =
+        pill.getBoundingClientRect().top -
+        header.getBoundingClientRect().bottom -
+        8
+      let at: HTMLElement | null = pill
+      while (at !== null && !/auto|scroll/.test(getComputedStyle(at).overflowY))
+        at = at.parentElement
+      at!.scrollTop = by
+      return at!.scrollTop
+    })
+    expect(down, 'the page scrolled').above(20)
+    await sleep(500)
+
+    // History is longer than the window: the page stays where it is.
+    const history = await placesDuring(
+      session,
+      async () => {
+        await m.tapOn({ text: '^History$' })
+        await until('[data-testid^="notification-row-"]')
+      },
+      1500
+    )
+    expect(history.length, 'frames of History').above(30)
+    for (const { at, page, copy } of history) {
+      expect(at, 'the page’s place as History opens').closeTo(down, 1)
+      expect(page, 'the page’s own title').equals(false)
+      expect(copy, 'the header’s copy').above(0)
+    }
+
+    // Sent has nothing in it: the page eases to its top.
+    const sent = await placesDuring(
+      session,
+      async () => {
+        await m.tapOn({ text: '^Sent$' })
+        await says('No sent invitations are waiting for approval.')
+      },
+      1500
+    )
+    writeFileSync(
+      ctx.artifact('notifications-places.json'),
+      JSON.stringify({ history, sent })
+    )
+    const moves = sent.slice(1).map(({ at }, index) => sent[index].at - at)
+    expect(sent.at(-1), 'Sent, at rest').deep.equals({
+      at: 0,
+      page: true,
+      copy: 0
+    })
+    expect(Math.min(...moves), 'it never goes back down').least(-0.5)
+    expect(Math.max(...moves), 'its longest step in one frame').most(down / 2)
+    expect(
+      moves.filter(move => move > 0).length,
+      'the frames it moved in'
+    ).above(3)
+    await ctx.checkpoint('sent-at-its-top', { expect: [{ text: 'Sent' }] }, m)
+  }
+  await recordScreen(
+    m,
+    ctx.runDir,
+    'notifications-change-while-scrolled',
+    steps
+  )
+  await session.close()
+}
+
 export default defineHarness({
   id: 'app-shell/notifications/inbox-motion',
   title: 'Everything on Notifications that changes on screen eases',
@@ -683,6 +819,7 @@ export default defineHarness({
   covers: [
     'src/app/screens/NotificationsScreen.tsx',
     'src/app/components/HeldWidth.tsx',
+    'src/app/components/useHeldPage.ts',
     'src/app/components/EasingRow.tsx',
     'src/app/components/PagedListEnd.tsx'
   ],
@@ -700,6 +837,7 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
+    'change-while-scrolled': changeWhileScrolled,
     'inbox-changes': inboxChanges,
     'single-notice': singleNotice
   }
