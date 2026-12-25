@@ -168,7 +168,8 @@ async function preview(
       actor,
       draft.league_id,
       id,
-      selected.map(p => p.user_id)
+      selected.map(p => p.user_id),
+      true
     )
     results.push(result)
   }
