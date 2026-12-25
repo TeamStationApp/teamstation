@@ -29,6 +29,7 @@ import { build } from 'esbuild'
 import ts from 'typescript'
 
 import { ASSET_LOADER } from '../src/esbuildLoaders.mjs'
+import { chatCoreResolvePlugin } from './chatCoreResolvePlugin.mjs'
 import { pagedListStandInPlugin } from './pagedListStandInPlugin.mjs'
 import { webSettings } from './web-build-settings.mjs'
 
@@ -73,7 +74,14 @@ const appSuites = [
   'src/app/screens/homeAddCreate.test.tsx',
   'src/app/screens/groupCreation.test.tsx',
   'src/app/screens/FollowTeamScreen.test.tsx',
-  'src/app/chat/chat2MentionsView.test.tsx'
+  'src/app/chat/chat2MentionsView.test.tsx',
+  'src/app/chat/PersonMessageButton.test.tsx',
+  'src/app/components/HeroSlug.test.tsx',
+  'src/app/components/HeroCard.test.tsx',
+  'src/app/screens/AccountScreen.test.tsx',
+  'src/app/screens/UserManagementScreen.test.tsx',
+  'src/app/screens/PersonProfileScreen.test.tsx',
+  'src/app/screens/TeamScreen.test.tsx'
 ]
 
 /**
@@ -164,7 +172,11 @@ if (paths.length === 0) throw new Error('No changed runtime files to measure')
 for (const [index, suite] of appSuites.entries()) {
   await build({
     ...webSettings,
-    plugins: [...webSettings.plugins, pagedListStandInPlugin()],
+    plugins: [
+      ...webSettings.plugins,
+      chatCoreResolvePlugin(),
+      pagedListStandInPlugin()
+    ],
     alias: {
       ...webSettings.alias,
       '@react-native/assets-registry/registry':
@@ -193,6 +205,9 @@ for (const [index, suite] of appSuites.entries()) {
     ],
     define: {
       __DEV__: 'true',
+      TS_CHAT_NODE_ADDON: JSON.stringify(
+        resolve('src/common/chatCrypto/node/chat_crypto.node')
+      ),
       TS_API_BASE_URL: JSON.stringify('/api/v1'),
       'process.env.TS_SENTRY_DSN': JSON.stringify(''),
       'process.env.TS_SENTRY_CRASH_DSN': JSON.stringify(''),
