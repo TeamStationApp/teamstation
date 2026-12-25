@@ -3759,6 +3759,27 @@ export class Chat2UI {
           await tap(menu)
           raw = await appRaw()
         }
+        if (menu == null && current != null && Array.from(current).length > 1) {
+          // Without Select All, Delete removes only what lies before the
+          // caret, which a long press or a paste can leave inside the draft
+          // ("A disposable clip|board sentinel" kept "board sentinel"). The
+          // caret goes after the text first, so one Delete per character
+          // clears all of it.
+          const field = need(
+            iosPublicRead(raw, { id: 'chat-composer' }, 'TextView').element
+              ?.bounds,
+            'Actual editor bounds required for its end caret'
+          )
+          await api.tapOnPoint(
+            {
+              point: `${Math.round(field.x + field.width - 12)},${Math.round(field.y + field.height - 10)}`
+            },
+            options
+          )
+          await new Promise(resolve => setTimeout(resolve, 700))
+          raw = await appRaw()
+          proof.endCaretBeforeDelete = true
+        }
         // An absent Select All is no claim about selection; the fresh value proves deletion.
         const key = need(
           iosPublicRead(raw, { text: '^delete$' }, 'Key').element,
@@ -3793,7 +3814,21 @@ export class Chat2UI {
         await api.tapOn({ id: 'chat-composer' }, options)
         const before = await read()
         proof.before = before
-        if (!rawEmpty(before)) await remove(exact(before))
+        if (!rawEmpty(before)) {
+          await remove(exact(before))
+          // A caret the end tap did not move leaves the text after it: what
+          // remains is read and cleared again, twice at most; the caller's
+          // fresh read and sentinel proof still decide.
+          for (let pass = 0; pass < 2; pass++) {
+            const left = await read()
+            // Only real text left counts: an empty editor can read as its
+            // label or placeholder, which `exact` drops.
+            const remaining = exact(left)
+            if (rawEmpty(left) || remaining == null || remaining === '') break
+            proof.clearRetried = pass + 1
+            await remove(remaining)
+          }
+        }
         if (text !== '') {
           await api.inputText({ id: 'chat-composer', text }, options)
           const after = await read()
