@@ -331,6 +331,21 @@ describe('api client', function () {
       '/api/v1/users?view=administration&query=&nodeAdmin=true'
     ])
   })
+  it('reads the one person a slug names, or nobody', async function () {
+    const person = { userId: userIdOfGumbo(42), shortName: 'Mookie B' }
+    const stub = stubFetch(200, [person])
+    const found = new TeamStationClient({
+      baseUrl: '/api/v1',
+      fetch: stub.fetch
+    })
+    expect(await found.personBySlug('moob-7k2q9xwd')).deep.equals(person)
+    expect(stub.calls[0].url).equals('/api/v1/users?slug=moob-7k2q9xwd')
+    const nobody = new TeamStationClient({
+      baseUrl: '/api/v1',
+      fetch: stubFetch(200, []).fetch
+    })
+    expect(await nobody.personBySlug('moob-7k2q9xwd')).equals(undefined)
+  })
   it('tells the app a chat call refused for want of an age', async function () {
     let told = 0
     const client = new TeamStationClient({

@@ -81,6 +81,12 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     path: /^\/api\/v1\/seasons\/([^/]+)$/
   },
   {
+    name: 'person-by-slug',
+    method: 'GET',
+    path: /^\/api\/v1\/users$/,
+    query: 'slug'
+  },
+  {
     name: 'socket',
     method: 'GET',
     path: /^\/socket$/,
