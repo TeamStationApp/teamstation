@@ -14,10 +14,17 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
 import { adminReadsInFull } from '../seasons/players'
+import { findSlug } from '../slugs/slugs'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { shownMatches } from '../users/rosterCandidates'
-import { eligibleAssessor, eligiblePoolPlayer, leagueTeams } from './access'
+import {
+  eligibleAssessor,
+  eligibleAssessorOne,
+  eligiblePoolPlayer,
+  eligiblePoolPlayerOne,
+  leagueTeams
+} from './access'
 import { readPlayerRegistrations } from './playerRegistrations'
 
 type Query = Record<string, unknown>
@@ -126,6 +133,11 @@ function page(items: PoolCandidate[], limit: number): PoolCandidatePage {
   }
 }
 
+/**
+ * A page of the season's eligible teams whose name holds `q`, or the one of
+ * them a whole slug names. `db` is the pool: a slug that names nothing is a
+ * write (`findSlug`).
+ */
 export async function draftTeamCandidates(
   db: Kysely<Database>,
   actor: Actor,
@@ -140,10 +152,17 @@ export async function draftTeamCandidates(
     .where('league_id', '=', leagueId)
     .executeTakeFirst()
   if (record == null) throw notFound()
-  const rows = await db
+  const eligible = db
     .selectFrom('teams')
     .select(['id', 'name'])
     .where(draftTeamEligible(leagueId, season!))
+  const slug =
+    after == null ? await findSlug(db, actor, q, ['team']) : undefined
+  if (slug != null) {
+    const team = await eligible.where('id', '=', slug.id).executeTakeFirst()
+    if (team != null) return page([{ ...team, sources: [] }], limit)
+  }
+  const rows = await eligible
     .$if(after != null, b => b.where('id', '>', after!))
     .where(sql<boolean>`strpos(lower(teams.name), ${q}) > 0`)
     .orderBy('id')
@@ -209,6 +228,11 @@ export async function matchHistories(
   return new Map(people.map(person => [person.id, person.sources]))
 }
 
+/**
+ * A page of the league's players or assessors found by name, or the one of
+ * them a whole slug names. `db` is the pool: a slug that names nothing is a
+ * write (`findSlug`).
+ */
 export async function assessmentCandidates(
   db: Kysely<Database>,
   actor: Actor,
@@ -216,10 +240,6 @@ export async function assessmentCandidates(
 ): Promise<PoolCandidatePage> {
   const f = selectionQuery(query, false)
   await requireGroupAdmin(db, actor, { kind: 'league', id: f.leagueId })
-  const people =
-    f.role === 'assessor'
-      ? eligibleAssessor(f.leagueId)
-      : eligiblePoolPlayer(f.leagueId)
   const sources = history(f)
   const filtering = f.sourceTeam != null || f.sourceDivision != null
   const base = db
@@ -231,12 +251,35 @@ export async function assessmentCandidates(
         : historyLabels(sources)
       ).as('sources')
     )
-    .where(people)
     .$if(filtering, b => b.where(sql<boolean>`exists(select 1 ${sources})`))
+  // The league's people are found by name too, so the guessing limit hides
+  // none of them.
+  const slug =
+    f.after == null ? await findSlug(db, actor, f.q, ['user']) : undefined
+  if (slug != null) {
+    const eligible =
+      f.role === 'assessor' ? eligibleAssessorOne : eligiblePoolPlayerOne
+    const row = await base
+      .where('users.id', '=', slug.id)
+      .where(eligible(f.leagueId))
+      .executeTakeFirst()
+    if (row != null) {
+      const names = await shortNamesOf(db, [row.id], {
+        reader: readerOf(actor)
+      })
+      const name = names.get(row.id) ?? ''
+      return page([{ id: row.id, name, sources: row.sources }], f.limit)
+    }
+  }
   // A sparse search may return an empty page. Continue from the last inspected
   // identity so naming and history work stay bounded on every request.
   const scan = f.q === '' ? f.limit : 100
   const rows = await base
+    .where(
+      f.role === 'assessor'
+        ? eligibleAssessor(f.leagueId)
+        : eligiblePoolPlayer(f.leagueId)
+    )
     .$if(f.after != null, b => b.where('users.id', '>', f.after!))
     .orderBy('users.id')
     .limit(scan + 1)
