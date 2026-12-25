@@ -60,6 +60,7 @@ import { deleteSpacePrefix } from '../media/spacesVideo'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { slugFor } from '../slugs/slugs'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import {
   asPictureBody,
@@ -112,6 +113,7 @@ export async function readAccount(
       email: emails[0]?.email,
       avatarUrl: imageUrl(options.space, user.avatar_path, PROFILE_SIZE)
     },
+    slug: await slugFor(db, { kind: 'user', id: user.id }),
     hasPassword: user.password_hash != null && user.password_hash !== '',
     passwordNeedsUpgrade:
       user.password_hash != null &&
@@ -149,19 +151,24 @@ async function lockAccount(
 /**
  * The caller's own account, as they are answered it. Tess can never change a
  * password, so she is told whether there is one and nothing of how it is
- * kept.
+ * kept; nor is she told the slug, as no model is given a person's.
  */
 async function readOwnAccount(
   db: Kysely<Database>,
   req: Request,
   options: PictureStore
 ): Promise<
-  Omit<AccountSettings, 'newPasswordSalt' | 'passwordParameters'> &
+  Omit<AccountSettings, 'newPasswordSalt' | 'passwordParameters' | 'slug'> &
     Partial<AccountSettings>
 > {
   const account = await readAccount(db, accountId(req), options)
   if (req.actor?.viaTess !== true) return account
-  const { passwordParameters: _kept, newPasswordSalt: _new, ...told } = account
+  const {
+    passwordParameters: _kept,
+    newPasswordSalt: _new,
+    slug: _letters,
+    ...told
+  } = account
   return told
 }
 
@@ -258,6 +265,7 @@ async function readAdministeredAccount(
   const account = await readAccount(db, userId, options, notFound)
   return {
     user: account.user,
+    slug: account.slug,
     hasPassword: false,
     passwordNeedsUpgrade: false,
     passwordParameters: null,
