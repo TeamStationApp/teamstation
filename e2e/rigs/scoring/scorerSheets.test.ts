@@ -5,6 +5,7 @@ import { PNG } from 'pngjs'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, Surface } from '../../core/spec'
 import {
+  abovePinned,
   appKindOf,
   begin,
   bookReader,
@@ -867,6 +868,124 @@ describe('scorerSheets', function () {
     expect(
       clearFoot(page, window, placeholder.text!, true, undefined, chrome)
     ).equals(852)
+  })
+
+  it("keeps a phone browser's control clear of Safari's address field when it sits above the bottom toolbar", function () {
+    // Safari 27's Bottom layout: the address field about 50 above the toolbar.
+    const window = box(0, 0, 393, 852)!
+    const page: Node[] = [
+      { text: 'Batter', type: 'Button', bounds: box(17, 700) }
+    ]
+    const toolbar: Node = { text: 'Back', type: 'Button', bounds: box(36, 790) }
+    const address: Node = { id: 'TabBarItemTitle', bounds: box(17, 740) }
+    expect(safariChromeTop([...page, toolbar, address], page, window)).equals(
+      740
+    )
+    // The address field at the top is not at the foot.
+    const top: Node = { id: 'URL', bounds: box(17, 60) }
+    expect(safariChromeTop([...page, toolbar, top], page, window)).equals(790)
+    // The pill Safari leaves when its bars collapse, with no toolbar row, is
+    // not the toolbar: reach measures the collapsed bar there instead.
+    expect(safariChromeTop([...page, address], page, window)).equals(undefined)
+  })
+
+  it("keeps a phone browser's control clear of the panel Safari draws its bottom toolbar in", function () {
+    // Safari 27 with Tabs set to Bottom, as an iPhone 15 draws it: the panel
+    // from 694, its glass from 710, the address capsule at 726 (its field at
+    // 740) and the toolbar row at 778. A tap at 690 was lost to the panel.
+    const window = box(0, 0, 393, 852)!
+    const save: Node = {
+      text: 'Save and Create Another Player',
+      type: 'Button',
+      bounds: box(17, 668, 359, 45)
+    }
+    const page: Node[] = [save]
+    const panel: Node = { type: 'Other', bounds: box(0, 694, 393, 158) }
+    const glass: Node = { type: 'Other', bounds: box(14, 710, 365, 128) }
+    const capsule: Node = { type: 'Other', bounds: box(30, 726, 333, 48) }
+    const address: Node = {
+      id: 'TabBarItemTitle',
+      type: 'TextField',
+      bounds: box(104, 740, 186, 21)
+    }
+    const back: Node = {
+      id: 'BackButton',
+      text: 'Back',
+      type: 'Button',
+      bounds: box(30, 778, 48, 48)
+    }
+    const all = [...page, panel, glass, capsule, address, back]
+    const chrome = safariChromeTop(all, page, window)
+    expect(chrome).equals(694)
+    // So the button, ending at 713, is not yet clear: reach scrolls it on.
+    const limit = clearFoot(page, window, save.text!, false, undefined, chrome)
+    expect(limit).equals(688)
+    expect(save.bounds!.y + save.bounds!.height <= limit).equals(false)
+    // With no toolbar button (the collapsed pill) nothing is measured.
+    expect(safariChromeTop([...page, panel, address], page, window)).equals(
+      undefined
+    )
+    // A low node that holds no toolbar button is not the panel.
+    const banner: Node = { type: 'Other', bounds: box(0, 600, 393, 40) }
+    expect(
+      safariChromeTop([...page, banner, address, back], page, window)
+    ).equals(740)
+  })
+
+  it('holds a control above the pinned footer whose button it names', function () {
+    const apply: Node = {
+      text: 'Apply Override',
+      type: 'Button',
+      bounds: { x: 17, y: 702, width: 359, height: 45 }
+    }
+    // The footer's padding starts 12 above its button; 6 clear of that.
+    expect(abovePinned([apply], 784, 'Apply Override')).equals(684)
+    // A lower limit already holds it, and with no such button nothing changes.
+    expect(abovePinned([apply], 600, 'Apply Override')).equals(600)
+    expect(abovePinned([], 784, 'Apply Override')).equals(784)
+    expect(abovePinned([apply], 784)).equals(784)
+  })
+
+  it("reaches a control above Safari's bottom panel, and at a sheet's end presses its middle once that clears", async function () {
+    // Safari's panel from 640 in a window 800 high, holding its toolbar.
+    const chrome: Node[] = [
+      { type: 'Other', bounds: box(0, 640, 400, 160) },
+      { id: 'TabBarItemTitle', type: 'TextField', bounds: box(100, 686, 186, 21) },
+      { text: 'Back', type: 'Button', bounds: box(30, 724, 48, 48) }
+    ]
+    const at = (y: number): Node =>
+      screen([
+        {
+          type: 'WebView',
+          bounds: box(0, 0, 400, 800),
+          children: [
+            { text: 'Save', type: 'Button', bounds: box(17, y, 359, 45) }
+          ]
+        },
+        ...chrome
+      ])
+    const on = (screens: Node[]): { s: any; steps: unknown[][] } => {
+      const d = device(screens)
+      return {
+        s: scorerOn(d.m, 'web-safari-ios', 'https://stack.example.test', artifact),
+        steps: d.steps
+      }
+    }
+    const swipes = (steps: unknown[][]): number =>
+      steps.filter(row => row[0] === 'swipe').length
+    // Ending at 665, over the limit (634): scrolled until it is clear.
+    const moves = on([at(620), at(400)])
+    await moves.s.reach('Save')
+    expect(swipes(moves.steps)).equals(1)
+    // At the sheet's end, its middle (632.5) clear of the limit: pressed.
+    const end = on([at(610)])
+    await end.s.reach('Save')
+    expect(swipes(end.steps)).equals(1)
+    // At the sheet's end, its middle (642.5) on the panel: never pressed.
+    const under = on([at(620)])
+    let refused: unknown
+    await under.s.reach('Save').catch((error: unknown) => (refused = error))
+    expect(String(refused)).contains('Save never came clear on screen')
   })
 
   it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {
