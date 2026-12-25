@@ -36,11 +36,14 @@ import {
   movementOf,
   movesAgain,
   onceInPlace,
+  playedFrom,
   playedOn,
   readingLine,
   type ReturnPicture,
   SAME_SCREEN,
-  stoodStill,
+  SETTLED_BY_MS,
+  STANDS_MS,
+  stoodAfterReload,
   tilePlayedOn,
   TOGETHER_FRAMES,
   untilGone
@@ -100,6 +103,8 @@ const PLAY_MS = 8000
 const HOME_BUDGET_MS = { ios: STEP_RULES.startBudgetMs, android: 8000 }
 /** How old a broadcast is when a card opened on it joins on its cushion. */
 const CUSHION_AGE_MS = 100_000
+/** How long a live game joined early is watched before it is paused. */
+const EARLY_WATCH_MS = 50_000
 /** How long the return is filmed at least, and once the launch has answered. */
 const FILM_MS = 8000
 const FILM_AFTER_LAUNCH_MS = 3000
@@ -338,17 +343,26 @@ class PhoneApp {
     return out
   }
 
-  /** The readings of a return: its film's from where the app is in place, then the rest. */
+  /**
+   * The readings of a return: its film's from where the app is in place, then
+   * the rest. From `wholeFromMs`, when the app is long in place, every one is
+   * kept, so that a frame shown for one picture is not lost.
+   */
   async readReturn(
     gone: Pick<Absence, 'shots' | 'filmed'>,
-    tiles: readonly Tile[]
+    tiles: readonly Tile[],
+    wholeFromMs = Infinity
   ): Promise<Readings> {
     const film = await this.read(gone.shots.slice(0, gone.filmed), tiles)
     const rest = await this.read(gone.shots.slice(gone.filmed), tiles)
     return Object.fromEntries(
       tiles.map(({ name }) => [
         name,
-        [...onceInPlace(film[name]), ...rest[name]]
+        [
+          ...onceInPlace(film[name].filter(one => one.atMs < wholeFromMs)),
+          ...film[name].filter(one => one.atMs >= wholeFromMs),
+          ...rest[name]
+        ]
       ])
     )
   }
@@ -720,8 +734,12 @@ class PhoneApp {
     if (stopped) await this.tapPlays(`${step}, then a tap`, tiles)
   }
 
-  /** Whether a tap plays a standing picture on, and from where. */
-  async tapPlays(step: string, tiles: readonly Tile[]): Promise<void> {
+  /** Whether a tap plays a standing picture on, and, given `paused`, from there. */
+  async tapPlays(
+    step: string,
+    tiles: readonly Tile[],
+    paused?: Readings
+  ): Promise<void> {
     await this.toggle(tiles)
     const tappedMs = Date.now()
     const slug = step.replace(/[^A-Za-z0-9]+/g, '-')
@@ -734,12 +752,27 @@ class PhoneApp {
       if (moved.first == null)
         reasons.push(`${name} was black or unreadable after the tap`)
       else if (!moved.moving) reasons.push(`${name} did not play after the tap`)
+      if (paused != null)
+        reasons.push(
+          ...playedFrom(paused[name], seen[name], tappedMs).map(
+            one => `${name} ${one}`
+          )
+        )
     }
     this.judge(step, reasons)
   }
 
-  /** The step that leaves a picture the viewer paused: it stays, and a tap plays it. */
-  async leavePaused(step: string, tiles: readonly Tile[]): Promise<void> {
+  /**
+   * The step that leaves a picture the viewer paused: it stays, and a tap
+   * plays it. Given `reloadedVideo`, a picture whose player tells the stack it
+   * loaded that video again after the return is judged once that is over.
+   */
+  async leavePaused(
+    step: string,
+    tiles: readonly Tile[],
+    awayMs = 4000,
+    reloadedVideo?: string
+  ): Promise<void> {
     await this.playing(step, tiles)
     await this.toggle(tiles)
     // The controls the tap shows hide again before the counter is read.
@@ -748,14 +781,33 @@ class PhoneApp {
       await this.sample(`${step}-paused`, 2000),
       tiles
     )
-    const gone = await this.away(step, tiles, 4000)
-    const after = await this.readReturn(gone, tiles)
+    const gone = await this.away(
+      step,
+      tiles,
+      awayMs,
+      reloadedVideo == null
+        ? undefined
+        : SETTLED_BY_MS + STANDS_MS + 1000 - PLAY_MS
+    )
+    const shownAtMs = gone.shownAtMs ?? gone.returnedAtMs
+    const reload =
+      reloadedVideo == null
+        ? null
+        : await askReturnLimit(stackControl(this.ctx), {
+            videoId: reloadedVideo,
+            shownAtMs,
+            startMs: null
+          })
+    const reloadedAtMs = reload?.reloadedAtMs ?? null
+    if (reload != null) this.say(`${step}: reload ${reload.why}`)
+    const after = await this.readReturn(gone, tiles, reloadedAtMs ?? undefined)
     this.keep(step, {
       paused,
+      reload,
       after,
       gone: { ...gone, shots: undefined, leaving: undefined }
     })
-    const reasons: string[] = []
+    const reasons: string[] = [...(reload?.reasons ?? [])]
     for (const { name } of tiles) {
       this.say(
         `${step} ${name}: paused ${readingLine(paused[name], gone.awayAtMs)}`
@@ -765,17 +817,26 @@ class PhoneApp {
       )
       if (movementOf(paused[name], 0).movedFromMs != null)
         throw new Error(`${step}: the tap did not pause ${name}`)
-      reasons.push(
-        ...stoodStill(
-          paused[name],
-          after[name],
-          this.platform,
-          gone.shownAtMs ?? gone.returnedAtMs
-        ).reasons
+      const stood = stoodAfterReload(
+        paused[name],
+        after[name],
+        this.platform,
+        shownAtMs,
+        reloadedAtMs
       )
+      if (reloadedAtMs != null)
+        this.say(
+          `${step} ${name}: loaded again ${reloadedAtMs - shownAtMs} ms after the app was on screen, back at the paused frame at ${stood.settledMs ?? '-'} ms; other frames before it: ${stood.wrong.count}, for ${stood.wrong.ms} ms`
+        )
+      reasons.push(...stood.reasons)
     }
     this.judge(step, this.reasonsOf(gone, reasons))
-    await this.tapPlays(`${step}, then a tap`, tiles)
+    // A grid's tiles are put together again as they start.
+    await this.tapPlays(
+      `${step}, then a tap`,
+      tiles,
+      tiles.length > 1 ? undefined : paused
+    )
   }
 
   /** Control Center, or the notification shade, over the playing picture for 3 s. */
@@ -912,6 +973,25 @@ async function liveCard(ctx: HarnessContext): Promise<void> {
     await app.leavePlaying('live-away-90s-late', tiles, 90_000)
     await app.shade('live-shade', tiles)
     await app.leavePaused('live-paused', tiles)
+  })
+  // Joined early like the one above, and paused: its player may fail on the
+  // return too, and the load that follows has to keep the paused place.
+  await whileLive(ctx, world, async camera => {
+    await app.m.stopApp({ appId: app.appId })
+    await app.open(
+      `games/${world.ids.liveGame}?tab=watch&video=${camera.videoId}`
+    )
+    const openedAtMs = Date.now()
+    const tiles = await app.card()
+    await app.playing('live-paused-90s-early', tiles)
+    // Far enough in that the end of its last playlist is well past the place.
+    await pause(openedAtMs + EARLY_WATCH_MS - Date.now())
+    await app.leavePaused(
+      'live-paused-90s-early',
+      tiles,
+      90_000,
+      camera.videoId
+    )
   })
   app.finish()
 }
@@ -1060,7 +1140,7 @@ export default defineHarness({
   },
   secrets: [],
   costUsd: 0,
-  minutes: 12,
+  minutes: 17,
   guards: [],
   faults: [],
   manual: false,

@@ -336,6 +336,17 @@ export class NativeVideoHandle implements VideoHandle {
   /** The picture an absence took, until it plays on or is paused. */
   private absence: AbsenceMark | null = null
 
+  /**
+   * The app was left with this picture paused, or it was paused while the app
+   * was away: until it plays, only a seek or a load moves it. A live AVPlayer
+   * that fails on the return first reports the end of its last playlist, and
+   * the reload would put the paused picture there.
+   */
+  private keepsPausedPlace = false
+
+  /** The player last said it is somewhere else than that place. */
+  private strayed = false
+
   /** The picture is on another screen (AirPlay), which plays on without us. */
   private onOtherScreen = false
 
@@ -455,7 +466,36 @@ export class NativeVideoHandle implements VideoHandle {
     this.leftAt ??= this.clock()
     this.expectPicture(null)
     if (background) this.outOfSight = true
-    if (!this.onOtherScreen) this.markIfPlaying()
+    if (this.onOtherScreen) return
+    this.markIfPlaying()
+    if (this.props.paused && !this.interrupted) this.keepPausedPlace()
+  }
+
+  /** Paused here: where it stands is its place, once it has loaded. */
+  private keepPausedPlace(): void {
+    this.keepsPausedPlace = this.hasLoaded
+  }
+
+  /** The place is kept no longer: the player's word is taken again. */
+  private letPlaceGo(): void {
+    this.keepsPausedPlace = false
+    this.strayed = false
+  }
+
+  /** The playhead is further from `sec` than a report corrects it by. */
+  private jumpsFrom(sec: number): boolean {
+    return Math.abs(sec - this.time) > RUN_SLACK_SEC
+  }
+
+  /** A report from somewhere else than the place a paused picture keeps. */
+  private jumpsWhilePaused(sec: number): boolean {
+    return (
+      this.keepsPausedPlace &&
+      this.props.paused &&
+      !this.onOtherScreen &&
+      this.pendingSeekTo == null &&
+      this.jumpsFrom(sec)
+    )
   }
 
   /** The app is back in front: a picture its absence stopped plays on. */
@@ -645,6 +685,7 @@ export class NativeVideoHandle implements VideoHandle {
     this.endHeld = false
     this.time = next
     this.timeAt = this.clock()
+    this.strayed = false
     if (this.pictureDueSec != null) this.expectPicture(next)
     // Where it is put is the place now. Before the first load there is none.
     if (this.hasLoaded) {
@@ -779,6 +820,8 @@ export class NativeVideoHandle implements VideoHandle {
     }
     this.playerStop = null
     this.stoppedItselfAt = null
+    const { strayed } = this
+    this.letPlaceGo()
     if (!this.props.paused) {
       // A failed player was never told to pause, and a press of Play — or a
       // highlight's, or a tap on its picture — is what has it loaded again:
@@ -787,6 +830,9 @@ export class NativeVideoHandle implements VideoHandle {
       return
     }
     this.rebase()
+    // The player stands elsewhere without having failed: nothing loads it
+    // again, so it is sent back to the place it plays on from.
+    if (strayed && !this.failed) this.currentTime = this.time
     this.props = { ...this.props, paused: false }
     this.heldForPicture = false
     this.onPropsChange()
@@ -802,7 +848,17 @@ export class NativeVideoHandle implements VideoHandle {
     this.reportedPlaying = false
     // Before the early return: a pause asked for while the player has already
     // stopped is one all the same, and the return leaves it paused.
+    const place = this.leftOffSec
     this.forgetAbsence()
+    if (this.leftAt != null && !this.onOtherScreen) {
+      this.rebase()
+      this.keepPausedPlace()
+      // Where the absence took it, if the player has since said elsewhere.
+      if (place != null && this.jumpsFrom(place)) {
+        this.time = place
+        this.strayed = true
+      }
+    }
     if (this.props.paused) {
       // Nobody was told of that hold, so this pause has yet to be heard.
       if (this.heldForPicture) this.emit('pause')
@@ -875,6 +931,7 @@ export class NativeVideoHandle implements VideoHandle {
     // *previous* one will never be answered now. One opened at a moment and
     // reported at 0 has not gone back to the start: the report is early.
     this.pendingSeekTo = null
+    this.strayed = false
     const opening = this.unclaimedOpening()
     this.loadedAtOpening =
       opening != null && Math.abs(data.currentTime - opening) <= SEEK_TOLERANCE
@@ -957,7 +1014,10 @@ export class NativeVideoHandle implements VideoHandle {
       sentAt: this.pendingSeekAt,
       now: Date.now()
     })
-    if (adopt) {
+    if (adopt && this.jumpsWhilePaused(data.currentTime)) {
+      this.strayed = true
+    } else if (adopt) {
+      this.strayed = false
       this.pendingSeekTo = null
       this.time = data.currentTime
       this.timeAt = this.clock()
@@ -1059,6 +1119,9 @@ export class NativeVideoHandle implements VideoHandle {
     this.props = { ...this.props, paused }
     this.onPropsChange()
     this.stoppedItselfAt = paused ? this.clock() : null
+    const { strayed } = this
+    this.letPlaceGo()
+    if (strayed) this.currentTime = this.time
     this.playerStop = null
     if (paused) {
       // In front, or on another screen, it is a pause like any other, and the
@@ -1200,6 +1263,7 @@ export class NativeVideoHandle implements VideoHandle {
   /** Played to its end: ended and paused, as a browser's element is. */
   private finish(): void {
     this.forgetAbsence()
+    this.letPlaceGo()
     this.emit('ended')
     this.rebase()
     this.over = true
@@ -1326,6 +1390,7 @@ export class NativeVideoHandle implements VideoHandle {
     this.over = false
     this.buffering = false
     this.forgetAbsence()
+    this.letPlaceGo()
     this.hasLoaded = false
     this.failed = false
     this.seekableTo = null

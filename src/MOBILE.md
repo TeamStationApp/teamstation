@@ -395,6 +395,10 @@ one the viewer or the app had paused as it was; a full-screen tile waits for the
 grid to start it with the others. An iPhone's live game can come back playing with
 no picture and no error: when AVPlayer has not said within a second of playing
 that it has a picture to show, the stream is loaded again, once, at that place.
+A picture paused before or during the absence keeps its place until it plays: a
+position the player reports from somewhere else, as a live AVPlayer does when it
+fails on the return, is not believed, a reload puts the picture back at the
+place, and a player that moved without failing is sent back when it is played.
 
 Two things about that are worth knowing before changing it:
 
