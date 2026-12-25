@@ -4,6 +4,7 @@ import {
   asEither,
   asNull,
   asObject,
+  asOptional,
   asString,
   asValue,
   type Cleaner
@@ -79,6 +80,8 @@ export interface PersonAdministration {
   userId: string
   displayName: string
   avatarUrl: string | null
+  /** Their slug: absent on an older server, and for a deleted account. */
+  slug?: string
   emails: Array<{ email: string; isPrimary: boolean; isVerified: boolean }>
   lastActiveAt: string | null
   affiliations: Affiliation[]
@@ -111,6 +114,7 @@ export const asPersonAdministration: Cleaner<PersonAdministration> = asObject({
   userId: asString,
   displayName: asString,
   avatarUrl: asNullableString,
+  slug: asOptional(asString),
   emails: asArray(
     asObject({
       email: asString,

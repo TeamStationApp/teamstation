@@ -153,6 +153,19 @@ describe('request classes', function () {
       undefined
     )
     expect(name('POST', '/api/v1/users?slug=moob-7k2q9xwd')).equals(undefined)
+    expect(name('GET', '/api/v1/players/usr_1')).equals('player')
+    expect(name('GET', '/api/v1/players/usr_1?forTeam=tem_1')).equals('player')
+    expect(name('GET', '/api/v1/players/usr_1/highlights')).equals(undefined)
+    expect(name('GET', '/api/v1/players')).equals(undefined)
+    expect(name('PATCH', '/api/v1/players/usr_1')).equals(undefined)
+    expect(name('GET', '/api/v1/chat/dm-reach?userId=usr_1')).equals('dm-reach')
+    expect(name('POST', '/api/v1/chat/dm-reach')).equals(undefined)
+    expect(name('POST', '/api/v1/chat/dms')).equals('dm-start')
+    expect(name('GET', '/api/v1/chat/dms')).equals(undefined)
+    expect(name('POST', '/api/v1/chat/dms/cnv_1/members')).equals(undefined)
+    expect(requestClass('GET', '/api/v1/players/usr_1')?.conversation).equals(
+      null
+    )
     expect(name('GET', '/socket')).equals('socket')
     expect(name('GET', `${C}/messages/x`)).equals(undefined)
     expect(name('DELETE', `${C}/messages`)).equals(undefined)

@@ -10,6 +10,7 @@ import { TeamStationClient } from '../../common/api'
 import { newDeviceKeys } from '../../common/chatCrypto/keys'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import {
   testPasswordCosts,
   testPasswordParameters
@@ -168,6 +169,7 @@ function fixture(
       avatarUrl: null,
       gumboId: null
     },
+    slug: undefined,
     hasPassword: legacy,
     passwordNeedsUpgrade: legacy,
     passwordParameters: null,
@@ -490,6 +492,48 @@ describe('Account settings screen', () => {
     f.session.user = { ...f.session.user, isAdmin: true }
     await render(<AccountScreen {...f} onSignOut={() => {}} />)
     expect(button('Node administration')).equals(undefined)
+  })
+  it('keeps the slug’s room on the card until the account is read, and shows it to an administrator too', async () => {
+    for (const other of [false, true]) {
+      const f = fixture(false, other)
+      const read = f.client.accountSettings.bind(f.client)
+      let give!: () => void
+      const asked = new Promise<void>(resolve => {
+        give = resolve
+      })
+      f.client.accountSettings = async (...args) => {
+        const account = await read(...args)
+        await asked
+        return { ...account, slug: 'babr-0a1b2c3d' }
+      }
+      await render(
+        <AccountScreen
+          {...f}
+          target={
+            other ? { userId: userIdOfGumbo(103), api: f.client } : undefined
+          }
+          onSignOut={() => undefined}
+        />
+      )
+      // Another person's account shows no card until it is theirs.
+      expect(heroSlugLines()).deep.equals(
+        other ? [] : [{ slug: null, copy: null, first: 'copy' }]
+      )
+      await act(async () => {
+        give()
+        await delay()
+      })
+      await settled('the slug', () => heroSlugLines()[0]?.slug != null)
+      expect(heroSlugLines()).deep.equals([
+        {
+          slug: 'babr-0a1b2c3d',
+          copy: 'Copy the slug of Babe Ruth',
+          first: 'copy'
+        }
+      ])
+      await act(async () => root?.unmount())
+      root = undefined
+    }
   })
   it('lists the account’s affiliations below Add email address, and opens each', async () => {
     const f = fixture()
