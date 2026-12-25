@@ -73,7 +73,6 @@ import {
   type LiveEvent,
   type LiveSpec,
   type LiveStatus,
-  movableSegments,
   setLive,
   startIngest,
   statusFor,
@@ -322,7 +321,6 @@ function startOrigin(
   const held = origins.get(videoId)
   if (held != null) return held
   let final: FinalPieces | undefined
-  let movable: ReadonlySet<string> = new Set()
   const publisher = new OriginPublisher({
     space,
     videoId,
@@ -330,7 +328,6 @@ function startOrigin(
     dir: liveVideoDir(current.mediaRoot, videoId),
     ffmpegPath: current.ffmpegPath,
     isFinal: name => final?.has(name) ?? true,
-    mayMove: name => movable.has(name),
     localTailSec: current.live.localTailSec ?? LIVE_LOCAL_TAIL_SEC,
     scanned: () => anchorCursors.get(videoId),
     playlistSink: playlistSinkOf(current),
@@ -370,7 +367,6 @@ function startOrigin(
     removing: false,
     refreshFinal: () => {
       final = finalSegments(liveStreamId)
-      movable = movableSegments(liveStreamId)
     }
   }
   origins.set(videoId, origin)

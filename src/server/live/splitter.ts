@@ -3617,23 +3617,6 @@ export class FinalPieces implements Iterable<string> {
 }
 
 /**
- * Listed fragments of a continuing writer that is not placed yet, which an
- * uploader must keep checking. A writer stamps nothing before it is placed, so
- * there are none.
- */
-export function movableSegments(liveStreamId: string): ReadonlySet<string> {
-  const entry = [...entries.values()].find(
-    entry => entry.liveStreamId === liveStreamId
-  )
-  const placement = entry?.outputs.find(
-    output => output.kind === 'hls'
-  )?.placement
-  return placement == null || !placement.continuing || placement.settled
-    ? new Set()
-    : new Set(placement.stamped)
-}
-
-/**
  * Waits for the RTMP listener's bind: `true` once it is listening, `false` if
  * it failed, if it has not said within `timeoutMs`, or if nothing was started.
  */
