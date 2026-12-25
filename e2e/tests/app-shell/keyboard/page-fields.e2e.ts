@@ -21,6 +21,7 @@ import {
   fieldsOf,
   keyboardFrame,
   keyboardGone,
+  leftToGo,
   named,
   pathOf,
   type Picture,
@@ -1168,7 +1169,16 @@ async function growingField(ctx: HarnessContext): Promise<void> {
       rows,
       'lines deleted'
     )
-    moved(stage, recording, rows, 'clearing', 'cleared', 'cleared')
+    // Then, with the field short again at once, by how far each frame is from
+    // where the page comes to rest.
+    const left = leftToGo(framesOf(recording, 'clearing', 'cleared'), rows)
+    stage.log.push(`cleared, left to go: ${left.join(' ')}`)
+    const onTheWay = new Set(left.filter(rest => Math.abs(rest) > 2 * dp))
+    expect(onTheWay.size, 'cleared: places on the way').greaterThanOrEqual(2)
+    expect(
+      wentBack(left, 1),
+      'cleared: the page only comes down'
+    ).lessThanOrEqual(Math.ceil(2 * dp))
     await ctx.checkpoint('typed-after-clear', {
       expect: [{ text: 'demo' }]
     })

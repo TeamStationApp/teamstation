@@ -11,6 +11,7 @@ import {
   fieldsOf,
   keyboardFrame,
   keyboardGone,
+  leftToGo,
   named,
   pathOf,
   type Picture,
@@ -202,6 +203,19 @@ describe('what a page did in a recording', function () {
     expect(path).deep.equals([0, 0, 10, 25, 31, 31])
     expect(placesBetween(path)).deep.equals([10, 25])
     expect(placesBetween([0, 0, 31])).deep.equals([])
+  })
+
+  it('says how far a page had to go, by the frames that show where it ends', () => {
+    // What the rows showed first is nowhere in the last frame.
+    const other: Picture = {
+      at: 0,
+      columns: [0, 1].map(() => new Uint8Array(240).fill(40))
+    }
+    const moves = [100, 30, 4, 0, 0].map(up => picture(up))
+    expect(leftToGo([other, other, ...moves], ROWS)).deep.equals([
+      -100, -30, -4, 0, 0
+    ])
+    expect(leftToGo([other, other, picture(0)], ROWS)).deep.equals([0])
   })
 
   it('says how far a path went back', () => {

@@ -266,6 +266,30 @@ export function pathOf(
   })
 }
 
+/**
+ * How far each frame's page still had to go to where the last one shows it, in
+ * rows up, for the frames that do show it: a path adds up steps between frames,
+ * and is lost where what the page shows changes with one, or a step is long.
+ */
+export function leftToGo(pictures: Picture[], rows: Rows): number[] {
+  const last = pictures[pictures.length - 1]
+  const reach = Math.round((rows.bottom - rows.top) * 0.6)
+  const left: number[] = []
+  for (const picture of pictures) {
+    let best = 0
+    let least = Infinity
+    for (let by = -reach; by <= reach; by++) {
+      const now = unlike(picture, last, rows, by)
+      if (now >= least) continue
+      least = now
+      best = by
+    }
+    // The same rows read under 2 in recordings, and any others over 12.
+    if (least < 6) left.push(best)
+  }
+  return left
+}
+
 /** The distinct places a path takes strictly between its first and its last. */
 export function placesBetween(path: number[], slack = 2): number[] {
   const first = path[0]
