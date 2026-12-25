@@ -6,12 +6,12 @@ import { Platform, Text, View } from 'react-native'
 
 import { preferMotion } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { MovedView } from './MovedView'
 import { Reveal } from './Reveal'
 import { Screen } from './Screen'
 import {
   OpenedInView,
   type OpensInView,
+  OpensInViewPage,
   useOpensInView
 } from './useOpensInView'
 
@@ -28,8 +28,16 @@ let held: OpensInView
 let laid: Record<string, { top: number; height: number }>
 /** How long the page is so far, which no scroll goes past. */
 let long: number
+/** How tall what the page holds is laid out. */
+let form: number
 
 const page = (): HTMLElement => held.scroll.current as unknown as HTMLElement
+/** What holds the whole page, and on a phone the box that keeps its length. */
+const whole = (): HTMLElement => {
+  const end = host.querySelector<HTMLElement>('[data-testid="end"]')!
+  return end.parentElement!
+}
+const kept = (): string => whole().parentElement!.parentElement!.style.height
 
 async function wait(ms: number): Promise<void> {
   await act(async () => {
@@ -50,12 +58,7 @@ function Page({
       scrollRef={held.scroll}
       onScrollBeginDrag={held.handleScrollBeginDrag}
     >
-      <MovedView
-        arrangement={open ?? ''}
-        whole
-        style={held.style}
-        testID="whole"
-      >
+      <OpensInViewPage page={held} arrangement={open ?? ''} style={{}}>
         {['a', 'b'].map(name => (
           <Reveal key={name} shown={open === name}>
             <View ref={held.view(name)} testID={name}>
@@ -69,7 +72,8 @@ function Page({
           </View>
         )}
         <OpenedInView page={held} open={open} failure={failure} />
-      </MovedView>
+        <View testID="end" />
+      </OpensInViewPage>
     </Screen>
   )
 }
@@ -123,12 +127,14 @@ describe('useOpensInView', () => {
       b: { top: FORM, height: 200 }
     }
     long = 5000
+    form = FORM
     const proto = window.HTMLElement.prototype
     proto.getBoundingClientRect = function (this: HTMLElement) {
       if (this === page()) return new window.DOMRect(0, 0, 300, WINDOW)
       const { top, height } = laid[this.dataset.testid ?? ''] ?? {
         top: 0,
-        height: FORM
+        // The page itself is as long as a phone keeps it.
+        height: (this.contains(whole()) && parseFloat(kept())) || form
       }
       return new window.DOMRect(0, top - page().scrollTop, 300, height)
     }
@@ -303,10 +309,9 @@ describe('useOpensInView', () => {
     const moved = page().scrollTop - (FORM - WINDOW)
     expect(moved).greaterThan(200)
     expect(clear('a')).greaterThan(0)
-    const whole = host.querySelector<HTMLElement>('[data-testid="whole"]')!
-    expect(whole.style.transform).includes(`translateY(${moved}px)`)
+    expect(whole().style.transform).includes(`translateY(${moved}px)`)
     await wait(400)
-    expect(whole.style.transform).not.includes('px')
+    expect(whole().style.transform).not.includes('px')
     expect(page().scrollTop).equals(FORM - WINDOW + moved)
   })
 
@@ -315,7 +320,7 @@ describe('useOpensInView', () => {
     await start(false)
     long = FORM + 100
     await draw('a')
-    await wait(240)
+    await wait(400)
     expect(page().scrollTop).equals(FORM + 100 - WINDOW)
     long = 5000
     await wait(200)
@@ -334,13 +339,15 @@ describe('useOpensInView', () => {
   it('on a phone with Reduce Motion on fades the page out where it was and in where it is moved to', async () => {
     onPhone()
     await start(true)
-    const whole = host.querySelector<HTMLElement>('[data-testid="whole"]')!
     const from = page().scrollTop
     const drawn: Array<{ opacity: number; at: number }> = []
     const watch = new MutationObserver(() => {
-      drawn.push({ opacity: Number(whole.style.opacity), at: page().scrollTop })
+      drawn.push({
+        opacity: Number(whole().style.opacity),
+        at: page().scrollTop
+      })
     })
-    watch.observe(whole, { attributeFilter: ['style'] })
+    watch.observe(whole(), { attributeFilter: ['style'] })
     await draw('a')
     expect(page().scrollTop).equals(from)
     await wait(400)
@@ -351,7 +358,55 @@ describe('useOpensInView', () => {
     ).equals(true)
     expect(drawn[moved].opacity).lessThan(0.5)
     expect(clear('a')).greaterThan(0)
-    expect(Number(whole.style.opacity)).equals(1)
+    expect(Number(whole().style.opacity)).equals(1)
+  })
+
+  it('on a phone with Reduce Motion on keeps the page as long as it was until it has faded out, when it closes at its end', async () => {
+    onPhone()
+    await start(true)
+    await wait(40)
+    expect(kept()).equals(`${FORM}px`)
+    // It is as long as it is drawn from the first, however it grows.
+    form = FORM + 300
+    await draw('a')
+    await wait(400)
+    expect(kept()).equals(`${form}px`)
+    expect(clear('a')).greaterThan(0)
+    page().scrollTop = form - WINDOW
+    await act(async () => {
+      page().dispatchEvent(new window.Event('scroll'))
+    })
+    const drawn: Array<{ opacity: number; height: string }> = []
+    const watch = new MutationObserver(() => {
+      drawn.push({ opacity: Number(whole().style.opacity), height: kept() })
+    })
+    watch.observe(host, { attributeFilter: ['style'], subtree: true })
+    form = FORM
+    await draw()
+    expect(kept()).equals(`${FORM + 300}px`)
+    await wait(400)
+    watch.disconnect()
+    const moved = drawn.findIndex(({ height }) => height === `${FORM}px`)
+    expect(moved).greaterThan(0)
+    expect(drawn[moved].opacity).lessThan(0.5)
+    expect(Number(whole().style.opacity)).equals(1)
+    expect(kept()).equals(`${FORM}px`)
+  })
+
+  it('on a phone with Reduce Motion on leaves the page on show when what closes does not move it', async () => {
+    onPhone()
+    laid.a = { top: 300, height: 100 }
+    form = FORM + 300
+    await start(true, 100)
+    await draw('a')
+    await wait(400)
+    form = FORM
+    await draw()
+    for (let ms = 0; ms < 200; ms += 20) {
+      expect(Number(whole().style.opacity)).equals(1)
+      await wait(20)
+    }
+    expect(kept()).equals(`${FORM}px`)
   })
 
   it('on a phone with Reduce Motion on stays where a finger stopped it, on show', async () => {
@@ -364,7 +419,6 @@ describe('useOpensInView', () => {
     })
     await wait(400)
     expect(page().scrollTop).equals(from)
-    const whole = host.querySelector<HTMLElement>('[data-testid="whole"]')!
-    expect(Number(whole.style.opacity)).equals(1)
+    expect(Number(whole().style.opacity)).equals(1)
   })
 })

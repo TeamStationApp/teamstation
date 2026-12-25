@@ -702,7 +702,7 @@ export default defineHarness({
     'src/app/components/CrossFade.tsx',
     'src/app/components/MovedView.tsx',
     'src/app/components/Reveal.tsx',
-    'src/app/components/useOpensInView.ts',
+    'src/app/components/useOpensInView.tsx',
     'src/common/scoring/reopenEffect.ts',
     'src/server/games/reopenGame.ts',
     'src/server/routes/events.ts',

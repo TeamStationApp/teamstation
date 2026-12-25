@@ -25,6 +25,8 @@ let laid = true
 let told: ((reduced: boolean) => void) | undefined
 /** How often it was held, and whether it is out of sight. */
 let held = 0
+/** How much shorter it last said it gets. */
+let by = 0
 /** The presses that reached what the card holds. */
 let presses = 0
 let unseen = false
@@ -77,7 +79,8 @@ async function wait(ms: number): Promise<void> {
 function Page({ told = true }: { told?: boolean }): React.ReactElement {
   const { fade, hold } = useHeldTurn(() => unseen)
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
-  const onHold = (): boolean => {
+  const onHold = (shorter: number): boolean => {
+    by = shorter
     const holds = hold()
     if (holds) held++
     return holds
@@ -180,6 +183,7 @@ describe('HeldBox', function () {
         await draw(60)
         expect(stands()).equals('100px')
         expect(held).equals(1)
+        expect(by).equals(40)
         await wait(400)
         watch.disconnect()
         const moved = drawn.findIndex(({ height }) => height !== '100px')
@@ -316,6 +320,7 @@ describe('HeldBox', function () {
     await start('ios')
     await draw(140)
     expect(stands()).equals('100px')
+    expect(by).equals(-40)
     await wait(400)
     atRest(140)
     const layOut = async (height: number): Promise<void> => {

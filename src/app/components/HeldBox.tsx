@@ -1,9 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef
-} from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -38,10 +33,11 @@ export interface HeldBoxProps {
   /**
    * Called in the commit that gives it another height, with Reduce Motion on:
    * what stands below it moves `MOVE_OUT.duration` later, and is to be unseen
-   * by then (`useHeldTurn`). Answers whether it is to be held. On the web it
-   * is held only for one who asks to be told.
+   * by then (`useHeldTurn`). Told how much shorter it gets (below 0, taller);
+   * answers whether it is to be held. On the web it is held only for one who
+   * asks to be told.
    */
-  onHold?: () => boolean
+  onHold?: (shorter: number) => boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
@@ -126,7 +122,7 @@ function OnWeb({
       node.style.height = `${before}px`
       return
     }
-    if (before - now < 1 || !onHold()) {
+    if (before - now < 1 || !onHold(before - now)) {
       if (holding) height.value = AUTO
       return
     }
@@ -209,7 +205,7 @@ function OnPhone({
     const before = last.current
     if (before != null && Math.abs(now - before) < 1) return
     last.current = now
-    if (before == null || onHold?.() === false) {
+    if (before == null || onHold?.(before - now) === false) {
       height.value = now
       return
     }

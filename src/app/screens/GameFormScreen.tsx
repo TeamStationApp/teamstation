@@ -21,7 +21,11 @@ import { EventVenueFields } from '../components/EventVenueFields'
 import { ListRow } from '../components/ListRow'
 import { MovedView } from '../components/MovedView'
 import { Reveal } from '../components/Reveal'
-import { OpenedInView, useOpensInView } from '../components/useOpensInView'
+import {
+  OpenedInView,
+  OpensInViewPage,
+  useOpensInView
+} from '../components/useOpensInView'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
@@ -659,10 +663,10 @@ export function GameFormScreen({
       scrollRef={page.scroll}
       onScrollBeginDrag={page.handleScrollBeginDrag}
     >
-      <MovedView
+      <OpensInViewPage
+        page={page}
         arrangement={arrangement}
-        whole
-        style={[styles.page, page.style]}
+        style={styles.page}
       >
         {heading}
         {creating && sourceKind === 'team' && (
@@ -978,7 +982,7 @@ export function GameFormScreen({
             <OpenedInView page={page} open={confirmation} failure={error} />
           </>
         )}
-      </MovedView>
+      </OpensInViewPage>
       {choosingField && (
         <FieldPickerScene
           forGames

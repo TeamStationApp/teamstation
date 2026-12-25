@@ -373,12 +373,17 @@ function Moving({
   // web the style is on only while moving, so it never only fades there.
   const fades = useSharedValue(Platform.OS !== 'web' && !moving)
   const fading = useRef(!moving)
+  // How it cuts off what it is too short for. The phones cut off a view that
+  // scrolls just the same, and lay out its children at their own height
+  // however short it is; what stands in any other view of no height they
+  // measure as its padding alone.
+  const cut = Platform.OS === 'web' ? 'hidden' : 'scroll'
   const animated = useAnimatedStyle(() =>
     fades.value
       ? { height: 'auto', overflow: 'visible' }
       : height.value === AUTO
         ? { opacity: opacity.value, height: 'auto', overflow: 'visible' }
-        : { opacity: opacity.value, height: height.value, overflow: 'hidden' }
+        : { opacity: opacity.value, height: height.value, overflow: cut }
   )
   const gone = useCallback(() => {
     setOut(true)
