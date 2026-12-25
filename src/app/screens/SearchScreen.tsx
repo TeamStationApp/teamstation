@@ -6,13 +6,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import {
-  ScrollView,
-  type StyleProp,
-  Text,
-  type TextStyle,
-  View
-} from 'react-native'
+import { ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
@@ -32,6 +26,7 @@ import { Screen, useDockBottom, useScreenBottom } from '../components'
 import { Expanding } from '../components/Expanding'
 import { KeptRows, outOfReach } from '../components/KeptRows'
 import { LocationPill } from '../components/LocationPill'
+import { PageLine } from '../components/PageLine'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
@@ -504,40 +499,6 @@ export function SearchScreen({
           onHeight={clear}
         />
       )}
-    </View>
-  )
-}
-
-/**
- * A line of the page that opens when it has something to say and closes with
- * what it last said; one text gives way to another in a cross-fade.
- */
-function PageLine({
-  text,
-  alert = false,
-  style,
-  gap
-}: {
-  /** Empty for nothing to say. */
-  text: string
-  /** Read out as it comes. */
-  alert?: boolean
-  style: StyleProp<TextStyle>
-  /** The gap the page leaves between its children. */
-  gap: number
-}): React.ReactElement {
-  return (
-    <View {...outOfReach(text === '')} style={{ marginTop: -gap }}>
-      <Expanding open={text !== ''} resize>
-        <StateCrossFade id={text}>
-          <Text
-            accessibilityRole={alert ? 'alert' : undefined}
-            style={[style, { paddingTop: gap }]}
-          >
-            {text}
-          </Text>
-        </StateCrossFade>
-      </Expanding>
     </View>
   )
 }

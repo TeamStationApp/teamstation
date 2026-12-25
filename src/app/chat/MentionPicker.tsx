@@ -1,24 +1,34 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, Text, type TextInput, View } from 'react-native'
 
 import { compareUserIds } from '../../common/chatCrypto/userId'
+import { slugOf } from '../../common/slug'
 import { TextField } from '../components'
+import { KeptRows } from '../components/KeptRows'
+import { PageLine } from '../components/PageLine'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ChatActionOverlay } from './ChatActionOverlay'
 import { ChatAvatar } from './ChatAvatar'
 import { memberIdentity } from './chatIdentityModel'
 import type { MemberView } from './engine/engine'
+import type { ChatScreenEngine } from './screenEngine'
 
-/** Search current members locally; the ID belongs to the selected row. */
+/**
+ * Search current members locally; the ID belongs to the selected row. A whole
+ * slug is asked of the server, and offers the person it names when they are
+ * one of the members.
+ */
 export function MentionPicker(props: {
+  engine?: Pick<ChatScreenEngine, 'personBySlug'>
   members: readonly MemberView[]
+  /** Why the member last chosen was not put in the message. */
   error?: string
   onSelect: (userId: string) => void
   onClose: () => void
 }): React.ReactElement {
   const theme = useTheme()
-  const { onSelect, onClose } = props
+  const { engine, onSelect, onClose } = props
   const [query, setQuery] = useState('')
   const [closing, setClosing] = useState(false)
   const [searchHeight, setSearchHeight] = useState<number>()
@@ -42,24 +52,33 @@ export function MentionPicker(props: {
     phase.current = 'idle'
     setClosing(false)
   }, [completion])
-  const invoke = (choice: { userId: string } | 'cancel'): void => {
+  const invoke = useCallback((choice: { userId: string } | 'cancel'): void => {
     if (choice === 'cancel') latest.current.onClose()
     else latest.current.onSelect(choice.userId)
-  }
-  const request = (choice: { userId: string } | 'cancel'): void => {
-    if (Platform.OS === 'web') {
-      invoke(choice)
-      return
-    }
-    if (phase.current !== 'idle') {
-      if (phase.current === 'closing' && choice === 'cancel')
-        pending.current = choice
-      return
-    }
-    pending.current = choice
-    phase.current = 'closing'
-    setClosing(true)
-  }
+  }, [])
+  const request = useCallback(
+    (choice: { userId: string } | 'cancel'): void => {
+      if (Platform.OS === 'web') {
+        invoke(choice)
+        return
+      }
+      if (phase.current !== 'idle') {
+        if (phase.current === 'closing' && choice === 'cancel')
+          pending.current = choice
+        return
+      }
+      pending.current = choice
+      phase.current = 'closing'
+      setClosing(true)
+    },
+    [invoke]
+  )
+  const choose = useCallback(
+    (userId: string): void => {
+      request({ userId })
+    },
+    [request]
+  )
   const finish = (): void => {
     const choice = pending.current
     if (!live.current || phase.current !== 'closing' || choice == null) return
@@ -69,7 +88,15 @@ export function MentionPicker(props: {
     invoke(choice)
     if (live.current) setCompletion(value => value + 1)
   }
+  const asked = engine?.personBySlug == null ? undefined : slugOf(query)
+  const answer = useSlugAnswer(engine, asked)
+  const looking = asked != null && answer === undefined
   const candidates = useMemo(() => {
+    const named =
+      answer?.userId == null
+        ? undefined
+        : props.members.find(member => member.userId === answer.userId)
+    if (named != null) return [named]
     const search = query.trim().toLocaleLowerCase()
     return [
       ...new Map(props.members.map(member => [member.userId, member])).values()
@@ -83,7 +110,16 @@ export function MentionPicker(props: {
         const name = a.shortName.localeCompare(b.shortName)
         return name !== 0 ? name : compareUserIds(a.userId, b.userId)
       })
-  }, [props.members, query])
+  }, [props.members, query, answer])
+  const line = looking
+    ? lstrings.chat_mention_looking
+    : answer?.failed === true
+      ? lstrings.chat_mention_failed
+      : candidates.length === 0
+        ? lstrings.chat_mention_none
+        : ''
+  // The gap `ChatActionOverlay` leaves between a scene's children.
+  const gap = theme.rem(0.75)
   return (
     <ChatActionOverlay
       label={lstrings.chat_mention_title}
@@ -116,75 +152,129 @@ export function MentionPicker(props: {
             inputRef={search}
             autoFocus={Platform.OS === 'web'}
             onSubmitEditing={() => {
-              const first = candidates[0]
+              const first = looking ? undefined : candidates[0]
               if (first != null) request({ userId: first.userId })
             }}
           />
         )}
       </View>
-      {props.error != null && (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={{ color: theme.dangerColor }}
-        >
-          {props.error}
-        </Text>
-      )}
-      <View>
+      <PageLine
+        alert={answer?.failed === true}
+        text={line}
+        style={{
+          color:
+            answer?.failed === true
+              ? theme.dangerColor
+              : theme.secondaryTextColor
+        }}
+        gap={gap}
+      />
+      <PageLine
+        alert
+        text={props.error ?? ''}
+        style={{ color: theme.dangerColor }}
+        gap={gap}
+      />
+      <KeptRows>
         {candidates.map((member, index) => (
-          <Pressable
+          <MemberRow
             key={member.userId}
-            testID={`chat-mention-member-${member.userId}`}
-            accessibilityRole="button"
-            accessibilityLabel={`${member.shortName}, ${member.label}`}
-            onPress={() => {
-              request({ userId: member.userId })
-            }}
-            style={{
-              minHeight: 48,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: theme.rem(0.75),
-              paddingVertical: theme.rem(0.625),
-              paddingHorizontal: theme.rem(0.25),
-              borderTopWidth: index === 0 ? 0 : 1,
-              borderTopColor: theme.defaultBorderColor
-            }}
-          >
-            <ChatAvatar identity={memberIdentity(member)} size={2.25} />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                style={{
-                  fontFamily: theme.semiBoldTextFont,
-                  fontSize: theme.rem(1),
-                  color: theme.primaryTextColor
-                }}
-              >
-                {member.shortName}
-              </Text>
-              <Text
-                style={{
-                  fontFamily: theme.regularTextFont,
-                  fontSize: theme.rem(0.8125),
-                  color: theme.secondaryTextColor
-                }}
-              >
-                {member.label}
-              </Text>
-            </View>
-          </Pressable>
+            member={member}
+            divided={index > 0}
+            onChoose={choose}
+          />
         ))}
-        {candidates.length === 0 && (
-          <Text
-            style={{
-              paddingVertical: theme.rem(0.75),
-              color: theme.secondaryTextColor
-            }}
-          >
-            {lstrings.chat_mention_none}
-          </Text>
-        )}
-      </View>
+      </KeptRows>
     </ChatActionOverlay>
   )
 }
+
+/** Whom a slug names, or neither for nobody. */
+interface SlugAnswer {
+  userId?: string
+  failed?: boolean
+}
+
+/** The answer for `slug`, or undefined with none, and until it is here. */
+function useSlugAnswer(
+  engine: Pick<ChatScreenEngine, 'personBySlug'> | undefined,
+  slug: string | undefined
+): SlugAnswer | undefined {
+  const [held, setHeld] = useState<{ slug: string; answer: SlugAnswer }>()
+  useEffect(() => {
+    if (slug == null || engine?.personBySlug == null) return
+    let wanted = true
+    const answered = (answer: SlugAnswer): void => {
+      if (wanted) setHeld({ slug, answer })
+    }
+    engine.personBySlug(slug).then(
+      person => {
+        answered({ userId: person?.userId })
+      },
+      () => {
+        answered({ failed: true })
+      }
+    )
+    return () => {
+      wanted = false
+      // Typed again, it is asked again.
+      setHeld(undefined)
+    }
+  }, [engine, slug])
+  return held != null && held.slug === slug ? held.answer : undefined
+}
+
+const MemberRow = React.memo(function MemberRow({
+  member,
+  divided,
+  onChoose
+}: {
+  member: MemberView
+  /** Whether a line parts it from the row above. */
+  divided: boolean
+  onChoose: (userId: string) => void
+}): React.ReactElement {
+  const theme = useTheme()
+  return (
+    <Pressable
+      testID={`chat-mention-member-${member.userId}`}
+      accessibilityRole="button"
+      accessibilityLabel={`${member.shortName}, ${member.label}`}
+      onPress={() => {
+        onChoose(member.userId)
+      }}
+      style={{
+        minHeight: 48,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: theme.rem(0.75),
+        paddingVertical: theme.rem(0.625),
+        paddingHorizontal: theme.rem(0.25),
+        borderTopWidth: divided ? 1 : 0,
+        borderTopColor: theme.defaultBorderColor
+      }}
+    >
+      <ChatAvatar identity={memberIdentity(member)} size={2.25} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text
+          style={{
+            fontFamily: theme.semiBoldTextFont,
+            fontSize: theme.rem(1),
+            color: theme.primaryTextColor
+          }}
+        >
+          {member.shortName}
+        </Text>
+        <Text
+          style={{
+            fontFamily: theme.regularTextFont,
+            fontSize: theme.rem(0.8125),
+            color: theme.secondaryTextColor
+          }}
+        >
+          {member.label}
+        </Text>
+      </View>
+    </Pressable>
+  )
+})

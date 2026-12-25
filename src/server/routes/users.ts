@@ -1,11 +1,13 @@
 import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
+import type { SlugPerson } from '../../common/api'
 import { badRequest, unauthorized } from '../../common/errors'
 import { asUserId } from '../../common/userId'
 import {
   canSeePerson,
   guardedPlayers,
+  openablePeople,
   type VisibleScopes,
   visibleScopes
 } from '../access'
@@ -14,6 +16,7 @@ import {
   assessmentCandidates,
   reviewRegistrationMatches
 } from '../assessments/candidates'
+import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import {
   accessibleVideoGames,
@@ -26,6 +29,8 @@ import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { findSlug } from '../slugs/slugs'
+import { shortNamesOf } from '../users/nameBook'
 import { peopleCandidates, peopleQueryOf } from '../users/peopleCandidates'
 import { type Reader, readerOf } from '../users/readerNames'
 import { candidateQueryOf, rosterCandidates } from '../users/rosterCandidates'
@@ -57,6 +62,9 @@ export interface UserMatch {
  * `guardedBy=me` asks instead for the players the asker is a guardian of
  * (`guardedPlayers`), by short name: what Home lists as "Your Players". Only
  * `me` is accepted, and never beside `externalId`.
+ *
+ * `slug=<whole slug>`, alone, asks for the one person it names
+ * (`personBySlug`): what the chat's mention picker looks a member up by.
  *
  * `forTeam=<teamId>`, with `forGame`, `q` and `limit`, asks for the players a
  * roster manager may add to that team (`rosterCandidates`), as the search
@@ -112,6 +120,10 @@ export function userRoutes(
         )
         return
       }
+      if (req.query.slug !== undefined) {
+        res.json(await personBySlug(db, actor, req.query))
+        return
+      }
       if (hasVideoFilter(req.query)) {
         const filter = videoCollectionFilter(req.query)
         const games = await accessibleVideoGames(db, actor, filter)
@@ -120,7 +132,9 @@ export function userRoutes(
           games.map(game => game.gameId),
           true
         )
-        const ids = [...details.players.keys()]
+        const slug = await findSlug(db, actor, filter.q, ['user'])
+        const named = slug != null && details.players.has(slug.id)
+        const ids = named ? [slug.id] : [...details.players.keys()]
         const people = await describe(
           db,
           space,
@@ -133,8 +147,10 @@ export function userRoutes(
               ...person,
               recentVideoTeams: details.players.get(person.userId) ?? []
             }))
-            .filter(person =>
-              person.shortName.toLowerCase().includes(filter.q.toLowerCase())
+            .filter(
+              person =>
+                named ||
+                person.shortName.toLowerCase().includes(filter.q.toLowerCase())
             )
             .sort(
               (a, b) =>
@@ -201,6 +217,38 @@ export function userRoutes(
   )
 
   return router
+}
+
+/**
+ * The person a whole slug names, by id and public short name alone, or
+ * nobody. Past the guessing limit (`findSlug`), only somebody whose page the
+ * reader may open.
+ */
+async function personBySlug(
+  db: Kysely<Database>,
+  actor: Actor,
+  query: Record<string, unknown>
+): Promise<SlugPerson[]> {
+  if (Object.keys(query).length > 1)
+    throw badRequest('slug cannot be combined with other parameters')
+  if (typeof query.slug !== 'string' || query.slug.trim() === '')
+    throw badRequest('slug must be one whole slug')
+  const slug = await findSlug(db, actor, query.slug, ['user'])
+  if (slug == null) return []
+  const open = await db
+    .selectFrom('users')
+    .select('id')
+    .where('id', '=', slug.id)
+    .where('disabled_at', 'is', null)
+    .executeTakeFirst()
+  if (open == null) return []
+  if (slug.pastLimit) {
+    const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+    const reached = await openablePeople(db, scopes, actor.userId, [slug.id])
+    if (!reached.has(slug.id)) return []
+  }
+  const names = await shortNamesOf(db, [slug.id])
+  return [{ userId: slug.id, shortName: names.get(slug.id) ?? '' }]
 }
 
 /**
