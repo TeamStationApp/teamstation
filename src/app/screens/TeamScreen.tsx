@@ -63,6 +63,7 @@ import {
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { HeroSlug } from '../components/HeroSlug'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
@@ -136,6 +137,8 @@ export interface TeamScreenProps {
   signedIn?: boolean
   onSignIn?: () => void
   team: TeamSummary
+  /** The team's slug: none from a detail stored before slugs. */
+  slug?: string
   /**
    * The public projection, for somebody not signed in: nobody signed in
    * reads anything else of a team.
@@ -247,6 +250,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   const {
     client,
     team,
+    slug,
     onOpenGame,
     onOpenPlayer,
     onOpenPerson,
@@ -629,6 +633,12 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             )}
           </View>
           {nameBelowControls && identityWords}
+          <HeroSlug
+            of="team"
+            name={team.name}
+            slug={slug}
+            gap={theme.rem(theme.spaceMdRem)}
+          />
         </Card>
       </CardBand>
 

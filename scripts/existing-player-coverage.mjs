@@ -73,7 +73,14 @@ const appSuites = [
   'src/app/screens/homeAddCreate.test.tsx',
   'src/app/screens/groupCreation.test.tsx',
   'src/app/screens/FollowTeamScreen.test.tsx',
-  'src/app/chat/chat2MentionsView.test.tsx'
+  'src/app/chat/chat2MentionsView.test.tsx',
+  'src/app/chat/PersonMessageButton.test.tsx',
+  'src/app/components/HeroSlug.test.tsx',
+  'src/app/components/HeroCard.test.tsx',
+  'src/app/screens/AccountScreen.test.tsx',
+  'src/app/screens/UserManagementScreen.test.tsx',
+  'src/app/screens/PersonProfileScreen.test.tsx',
+  'src/app/screens/TeamScreen.test.tsx'
 ]
 
 /**

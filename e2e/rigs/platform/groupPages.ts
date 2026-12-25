@@ -4,6 +4,7 @@ import { BlockedError } from '../../core/result'
 import type { HarnessContext, StackControl, WebSession } from '../../core/spec'
 import type { GoldenOptions } from '../../core/visual'
 import { scriptLiteral } from '../pageScript'
+import { HERO_SLUG } from './seedMasks'
 
 /**
  * What the group hierarchy's web specs share: an iPhone-sized touch page on
@@ -87,7 +88,8 @@ const INITIALS_TILE = '[data-testid="emblem"]'
 /**
  * A golden for the screen as it is now, with what differs between two seeds
  * of the same world masked: every name and every field's value carrying the
- * world's nonce, and every initials tile, whose tint is drawn from its id.
+ * world's nonce, a hero card's slug, and every initials tile, whose tint is
+ * drawn from its id.
  * Only a tile's letters mark it: a count, a jersey number or a position code
  * elsewhere, as short as initials, is compared, and so is the row it is in.
  * They are marked with an attribute, which draws nothing, so one CSS mask
@@ -128,7 +130,8 @@ export async function stableGolden(
       }
       if (node.children.length !== 0) continue
       const text = String(node.textContent)
-      if (text.includes(${scriptLiteral(nonce)})) mark(node)
+      if (text.includes(${scriptLiteral(nonce)}) ||
+        node.getAttribute('data-testid') === ${scriptLiteral(HERO_SLUG)}) mark(node)
       else if (patterns.some(pattern => pattern.test(text))) mark(node)
       else if (/^[\\p{Lu}\\p{N}]{1,2}$/u.test(text)) {
         const tile = node.closest(tiles)

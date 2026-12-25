@@ -37363,6 +37363,209 @@
       "file": "e2e/tests/people/slugs/find.e2e.ts"
     },
     {
+      "id": "people/slugs/show#layout",
+      "title": "Every hero card of a team or a person shows its slug and copies it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroSlug.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/chat/PersonMessageButton.tsx",
+        "src/app/chat/chatClipboard.ts",
+        "src/app/chat/chatClipboard.native.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/PersonProfileScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/players.ts",
+        "src/server/routes/account.ts",
+        "src/server/teams/personProfile.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/slugs/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/show",
+      "file": "e2e/tests/people/slugs/show.e2e.ts"
+    },
+    {
+      "id": "people/slugs/show#public-team",
+      "title": "Every hero card of a team or a person shows its slug and copies it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroSlug.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/chat/PersonMessageButton.tsx",
+        "src/app/chat/chatClipboard.ts",
+        "src/app/chat/chatClipboard.native.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/PersonProfileScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/players.ts",
+        "src/server/routes/account.ts",
+        "src/server/teams/personProfile.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/slugs/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/show",
+      "file": "e2e/tests/people/slugs/show.e2e.ts"
+    },
+    {
+      "id": "people/slugs/show#see-and-copy",
+      "title": "Every hero card of a team or a person shows its slug and copies it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroSlug.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/chat/PersonMessageButton.tsx",
+        "src/app/chat/chatClipboard.ts",
+        "src/app/chat/chatClipboard.native.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/PersonProfileScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/players.ts",
+        "src/server/routes/account.ts",
+        "src/server/teams/personProfile.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/slugs/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/show",
+      "file": "e2e/tests/people/slugs/show.e2e.ts"
+    },
+    {
       "id": "people/stats/expanded-tables#box-score-order-link",
       "title": "Expanded team and player statistics scroll to every column, list only pitchers, and keep the batting order",
       "kind": "e2e",
