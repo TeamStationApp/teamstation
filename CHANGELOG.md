@@ -14,9 +14,9 @@
 - fixed: Test infrastructure: the picture check of a player's settings on an iPhone rests the page on the same pixel on every run and masks only what is on the screen, instead of failing on a page a few pixels off or on a name scrolled out of sight; where the page cannot be put in its place, the run fails and still says whether saving works
 - fixed: Tests: the phone browser sign-in types the password only once the password form is open, instead of into the e-mail code form when the page missed the tap on "Use a password instead"
 - fixed: Tests: the scoring toolbar test sets, reads and puts back Safari's toolbar layout on iOS 27, and folds and reopens its toolbar there; a phone that fails sideways is turned upright before its own layout is put back
+- changed: At the end of a long list, the spinner and "Could not load more" fade into each other, and Retry moves nothing on the page
 - fixed: Adding or removing a group's parent no longer fails now and then when somebody makes a team at the same moment
 - fixed: In an assessment's results on the web, moving through the headings with the keyboard brings their columns along
-- changed: At the end of a long list, the spinner and "Could not load more" fade into each other, and Retry moves nothing on the page
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
@@ -200,20 +200,20 @@
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
-- changed: Assessments are seen by the fewest people: league administrators see all of them, an assessor only those they are assigned to, and coaches none. A head coach still sees ratings on their draft's board, for that draft's players
-- changed: League administrators read the full names of the players in their assessments and drafts
-- changed: Season Settings: loading, errors and saved notices fade and slide into place, and Delete season says that the players added to the season go with it
-- changed: An assessment's results: a long table scrolls smoothly, drawing only the rows near the screen, and a rating that changes while the table is open cross-fades in its cell
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - added: A player can be in a season without being on a team. League admins, and nobody else, see everybody in a season from the Players row on its page, search them, add people to it from the league and take them back, and through the API (`GET`, `POST` and `DELETE /seasons/{seasonId}/players`, `GET /users?forSeason=`).
 - added: Every assessment and every draft belongs to a season of its league: a draft can take teams of any division of that season, and the draft and its publication name the season. Those made before join the season they were for
 - added: An assessment takes its players from its season: Add players from the season, on its Players page, lists everybody in the season who is not in the assessment yet, each with a switch, and Everybody turns them all on. People added to an assessment by hand or from a file join its season
 - added: A season's drafts share its players: Add players from the season, in draft setup, lists everybody in the season who is on no team of it and picked in none of its drafts, and Everybody turns them all on. Once a player is picked in one draft, every other draft of the season shows them as picked in it and refuses the pick, until it is undone. A picked player cannot be taken out of the season
+- changed: Assessments are seen by the fewest people: league administrators see all of them, an assessor only those they are assigned to, and coaches none. A head coach still sees ratings on their draft's board, for that draft's players
+- changed: League administrators read the full names of the players in their assessments and drafts
+- changed: Season Settings: loading, errors and saved notices fade and slide into place, and Delete season says that the players added to the season go with it
+- changed: An assessment's results, a draft's pool and the players an import adds: long lists scroll smoothly, drawing only the rows near the screen, and a rating that changes while one is open cross-fades in its cell
 - changed: Player Assessments and Draft open from the bottom of a season's page, for whoever may open one, and are gone from the league's page. Each lists that season's own, which its address names, and Create makes one in it; Back from an assessment or a draft opened by its link leads to that list, the season and the league
 - changed: Home's Run Assessment and Run Draft rows name the season after the assessment or draft
 - changed: Home, a league's and a division's page, and the league's Seasons tab cross-fade from loading or an error to what they show, and the seasons See more adds grow in
 - changed: With no signal, a league's divisions, a season's page and a season's lists of assessments and drafts show at once what the phone last read. The phone keeps no season's players, and no assessment or draft itself: with no signal those say so
-- changed: An open draft board asks only whether anything changed, and reads itself again when something did, so a draft that many coaches watch stays quick
+- changed: An open draft board and an assessment's open results ask only whether anything changed, and read themselves again when something did, so a draft that many coaches watch and an assessment of a whole season stay quick
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 
 ## 1.6.2 (2026-12-18)

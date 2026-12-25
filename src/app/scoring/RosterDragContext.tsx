@@ -303,15 +303,20 @@ export function useRosterPageScroll(name: string): RosterPageScroll {
     }),
     [ref, resize]
   )
-  return {
-    name,
-    scrollProps,
-    scroll,
-    setHeld: hold,
-    isHeld: held.get,
-    subscribeHeld: held.subscribe,
-    offset
-  }
+  // One object for as long as its parts stand, so a list it is handed to is
+  // not drawn again for it.
+  return useMemo(
+    () => ({
+      name,
+      scrollProps,
+      scroll,
+      setHeld: hold,
+      isHeld: held.get,
+      subscribeHeld: held.subscribe,
+      offset
+    }),
+    [name, scrollProps, scroll, hold, held, offset]
+  )
 }
 
 /** Where the lifted card is drawn from, and the size it is drawn at. */
