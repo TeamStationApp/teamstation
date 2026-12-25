@@ -300,6 +300,22 @@ describe('restored team page phone steps', () => {
     })
   })
 
+  it('taps an empty Android field, which reads as its label, where it is', () => {
+    const tree = screen(
+      { type: 'Button', text: 'Copy the slug of Demo Renamed Hawks' },
+      {
+        type: 'EditText',
+        text: 'Name',
+        bounds: { x: 10, y: 180, width: 300, height: 40 }
+      }
+    )
+    expect(fieldStep(tree, 'Name')).deep.equals({
+      kind: 'tap',
+      byLabel: false,
+      point: '130,200'
+    })
+  })
+
   it('finds an Android field, which reads as its value, by its caption', () => {
     const tree = screen(
       { type: 'TextView', text: 'TEAM DETAILS' },
