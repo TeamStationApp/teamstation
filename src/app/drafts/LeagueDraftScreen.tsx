@@ -58,6 +58,7 @@ import type { IconName } from '../components/Icon'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
+import { usePagePlace } from '../components/rowWindow'
 import { useSceneShown } from '../components/sceneShown'
 import { anchorShare, holdScrollAnchor } from '../components/scrollAnchor'
 import { SearchField } from '../components/SearchField'
@@ -502,6 +503,8 @@ export function LeagueDraftScreen({
   // a busy page draws a swap's last frames late.
   const poolAnchor = useRef<React.ComponentRef<typeof View>>(null)
   const swapHoldMs = MOVE_MS * 2
+  // Where the page stands over the pool, which draws the rows near the screen.
+  const poolPlace = usePagePlace(page.scrollProps.ref, poolAnchor)
   useSwapAnchor(
     page,
     poolAnchor,
@@ -804,7 +807,8 @@ export function LeagueDraftScreen({
             await load().catch(() => undefined)
             throw e
           }
-          await load()
+          // They are added: a read that fails now is the page's own error.
+          await load().catch(fail)
         }}
         onBack={() => {
           setSection(null)
@@ -957,6 +961,7 @@ export function LeagueDraftScreen({
         <RosterPageScrollView
           page={page}
           testID="draft-page"
+          onScroll={poolPlace.handleScroll}
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ gap: theme.rem(0.7) }}
@@ -1334,10 +1339,11 @@ export function LeagueDraftScreen({
           </Expanding>
           {search.inline}
           {/* The pool stays where it is while the swap above it eases. */}
-          <View ref={poolAnchor}>
+          <View ref={poolAnchor} onLayout={poolPlace.handleLayout}>
             <DraftPool
               key={JSON.stringify([board.id, userId])}
               board={board}
+              place={poolPlace.place}
               query={query}
               onRemove={
                 board.canAdmin && board.state === 'setup'
