@@ -1759,7 +1759,8 @@ describe('setToolbarLayout on Chrome', () => {
 describe('eachToolbarLayout', () => {
   const run = async (
     phone: FakePhone,
-    body: (layout: ToolbarLayout) => Promise<void> = async () => undefined
+    body: (layout: ToolbarLayout) => Promise<void> = async () => undefined,
+    layouts?: ToolbarLayout[]
   ): Promise<{
     saved: Array<[string, string]>
     ran: string[]
@@ -1773,6 +1774,7 @@ describe('eachToolbarLayout', () => {
         platform: 'ios',
         appId: 'browser',
         clock: phone.clock,
+        layouts,
         evidence: (name, data) => {
           saved.push([name, data.toString()])
           phone.calls.push(`save ${name}`)
@@ -1811,6 +1813,22 @@ describe('eachToolbarLayout', () => {
         call.startsWith('tap') && phone.calls[i - 1].startsWith('save')
     )
     expect(phone.calls[firstOption - 1]).equals('save settings-before.png')
+  })
+
+  it('runs in the layouts asked for alone, and puts the phone’s own back', async () => {
+    const phone = new FakePhone('bottom')
+    const { ran, error } = await run(phone, undefined, ['top'])
+    expect(error).equals(undefined)
+    expect(ran).deep.equals(['top'])
+    expect(phone.chosen).equals('bottom')
+
+    const failed = new FakePhone('compact')
+    const after = await run(failed, async () => {
+      throw new Error('drawn too high')
+    }, ['top'])
+    expect(after.error?.message).equals('drawn too high')
+    expect(after.ran).deep.equals(['top'])
+    expect(failed.chosen).equals('compact')
   })
 
   it('puts it back after the body fails, and fails as the body did', async () => {
