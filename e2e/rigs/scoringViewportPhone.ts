@@ -99,30 +99,67 @@ function descendants(root: BrowserNode | BrowserNode[]): BrowserNode[] {
   return [root, ...(root.children ?? []).flatMap(descendants)]
 }
 
+type Box = NonNullable<BrowserNode['bounds']>
+
+const sized = (box: Box | undefined): box is Box =>
+  (box?.height ?? 0) > 0 && (box?.width ?? 0) > 0
+
+/**
+ * The first sized node that matches, with the top and foot of the part of
+ * the screen it can show in. A menu lists the items below its fold too, at
+ * places outside its frame, where a tap closes it: an item of a list shows
+ * only inside all that holds the list.
+ */
+function findControl(
+  root: BrowserNode | BrowserNode[],
+  matches: (node: BrowserNode) => boolean
+): { bounds: Box; top: number; foot: number } | undefined {
+  const find = (
+    node: BrowserNode,
+    held: Box[],
+    frames: Box[]
+  ): { bounds: Box; top: number; foot: number } | undefined => {
+    const { bounds } = node
+    if (sized(bounds) && matches(node))
+      return {
+        bounds,
+        top: Math.max(...frames.map(frame => frame.y)),
+        foot: Math.min(...frames.map(frame => frame.y + frame.height))
+      }
+    const holds = sized(bounds) ? [...held, bounds] : held
+    const shows =
+      node.type === 'CollectionView'
+        ? holds
+        : node.type === 'Application' && sized(bounds)
+          ? [bounds]
+          : frames
+    for (const child of node.children ?? []) {
+      const found = find(child, holds, shows)
+      if (found != null) return found
+    }
+    return undefined
+  }
+  for (const node of [root].flat()) {
+    const found = find(node, [], [])
+    if (found != null) return found
+  }
+  return undefined
+}
+
 async function tapBrowserControl(
   phone: MaestroDevice,
   matches: (node: BrowserNode) => boolean
 ): Promise<boolean> {
-  const nodes = descendants((await phone.hierarchy()) as BrowserNode)
-  const bounds = nodes.find(
-    node =>
-      (node.bounds?.height ?? 0) > 0 &&
-      (node.bounds?.width ?? 0) > 0 &&
-      matches(node)
-  )?.bounds
-  const screen = nodes.find(node => node.type === 'Application')?.bounds
-  if (
-    bounds == null ||
-    (screen != null &&
-      (bounds.y + bounds.height / 2 < screen.y ||
-        bounds.y + bounds.height / 2 >= screen.y + screen.height))
+  const found = findControl(
+    (await phone.hierarchy()) as BrowserNode | BrowserNode[],
+    matches
   )
-    return false
+  if (found == null) return false
+  const { bounds, top, foot } = found
+  const middle = bounds.y + bounds.height / 2
+  if (middle < top || middle >= foot) return false
   await phone.tapOn({
-    point:
-      Math.round(bounds.x + bounds.width / 2) +
-      ',' +
-      Math.round(bounds.y + bounds.height / 2)
+    point: Math.round(bounds.x + bounds.width / 2) + ',' + Math.round(middle)
   })
   return true
 }
@@ -144,6 +181,35 @@ export async function tapViewportBall(
   await phone.tapOn({ text: '^Ball$', timeout: 5000 })
 }
 
+/** Whether Safari shows its folded bar: the site's name with no button beside it. */
+async function safariFolded(phone: MaestroDevice): Promise<boolean> {
+  const ids = descendants(
+    (await phone.hierarchy()) as BrowserNode | BrowserNode[]
+  ).map(node => node.id)
+  return ids.includes('TabBarItemTitle') && !ids.includes('ReloadButton')
+}
+
+/** How long a page may go on reporting its old height after a swipe folds the bar. */
+const FOLD_MS = 3000
+
+/**
+ * Sees Safari's toolbar folded after a swipe up. A page that scrolls folds
+ * it, and hears of its new height only once the scroll has settled. A fixed
+ * scoring page does not scroll: there Safari's own menu hides the bar. The
+ * caller's next reading checks the height.
+ */
+export async function foldSafariToolbar(
+  phone: MaestroDevice,
+  read: () => Promise<{ bottom: number }>,
+  expandedBottom: number
+): Promise<void> {
+  const until = Date.now() + FOLD_MS
+  do {
+    if ((await read()).bottom > expandedBottom + 8) return
+  } while (Date.now() < until)
+  await hideSafariToolbar(phone)
+}
+
 /** iOS 26 puts Hide Toolbar inside the page menu’s More button. On iOS 27
  * it is visible in the first menu. Its ID and location also change by layout. */
 export async function hideSafariToolbar(phone: MaestroDevice): Promise<void> {
@@ -151,7 +217,10 @@ export async function hideSafariToolbar(phone: MaestroDevice): Promise<void> {
     phone,
     node => node.text === 'Page Menu' || node.id === 'PageFormatMenuButton'
   )
-  if (!menu) throw new Error('Safari did not show its Page Menu button')
+  if (!menu) {
+    if (await safariFolded(phone)) return
+    throw new Error('Safari did not show its Page Menu button')
+  }
   await pause(600)
   const hide = (node: BrowserNode): boolean =>
     node.id === 'HideToolbar' || /^Hide Toolbars?$/.test(node.text ?? '')
@@ -263,10 +332,10 @@ export async function nativeFooterRows(
 }
 
 /**
- * The probe pages are copied into the stack's web build by
- * `e2e/fixtures/viewportProbe/stage.mjs`; nothing in `stack up` does it. On a
- * stack nobody staged, `/viewportProbe/*.html` is the app's own index.html
- * (the single-page fallback), and a phone opening it only lands on the app.
+ * The probe pages are in the web build of a stack brought up with the
+ * `viewport-probe` service. On any other stack, `/viewportProbe/*.html` is
+ * the app's own index.html (the single-page fallback), and a phone opening it
+ * only lands on the app.
  * Checked from this machine before a phone is asked to open one.
  */
 export async function requireStagedProbe(origin: string): Promise<void> {
@@ -284,7 +353,42 @@ export async function requireStagedProbe(origin: string): Promise<void> {
   if (missing.length > 0)
     throw new BlockedError(
       `The viewport probe is not staged on ${origin} (${missing.join(', ')} served as the app). ` +
-        'On the stack droplet, as the service user in its checkout: ' +
-        'node e2e/fixtures/viewportProbe/stage.mjs dist'
+        'Bring the stack up with --services viewport-probe'
     )
+}
+
+/** A level run this long is a background, not the edge of a control. */
+const BACKGROUND_ROWS = 20
+
+/**
+ * The background at the foot of a screenshot, in four columns clear of the
+ * home indicator: the lowest level run of its bottom `rows`. The browser's
+ * controls lie above it, and iOS 27 floats them, so a column can cross the
+ * rounded end of a control that is as tall as the background below it.
+ */
+export function footColours(
+  png: { width: number; height: number; data: Uint8Array },
+  rows: number
+): number[][] {
+  if (rows === 0) return []
+  return [0.12, 0.3, 0.7, 0.88].map(fraction => {
+    let longest = 0
+    let result: number[] = []
+    let anchor: number[] = []
+    let length = 0
+    for (let y = png.height - 1; y >= Math.max(0, png.height - rows); y--) {
+      const i = 4 * (png.width * y + Math.floor(fraction * png.width))
+      const rgb = Array.from(png.data.subarray(i, i + 3))
+      if (!rgb.every((v, j) => Math.abs(v - anchor[j]) <= 5)) {
+        anchor = rgb
+        length = 0
+      }
+      if (++length > longest) {
+        longest = length
+        result = anchor
+      }
+      if (length === BACKGROUND_ROWS) return anchor
+    }
+    return result
+  })
 }

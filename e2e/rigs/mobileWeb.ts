@@ -70,6 +70,13 @@ async function tapAddress(m: any): Promise<void> {
   }
 }
 
+/** Puts away the keyboard Safari holds up for a field, by its toolbar's Done. */
+async function closeFormToolbar(m: any, stepMs: number): Promise<void> {
+  if (!(await formToolbarUp(m))) return
+  await m.tapOn({ id: 'Done', timeout: 2000 }).catch(() => undefined)
+  await sleep(stepMs)
+}
+
 /**
  * Types `url` into Safari's own address bar and sends it. iOS opens a
  * universal link only when another app hands the address over (maestro-d's
@@ -82,10 +89,7 @@ async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
   // with the keyboard's toolbar up and neither address id there; every later
   // run's tap on the address then failed (2026-12-01). The toolbar's Done puts
   // it away first, as it does a keyboard a page's field holds.
-  if (await formToolbarUp(m)) {
-    await m.tapOn({ id: 'Done', timeout: 2000 }).catch(() => undefined)
-    await sleep(stepMs)
-  }
+  await closeFormToolbar(m, stepMs)
   try {
     await tapAddress(m)
   } catch (error) {
@@ -220,7 +224,7 @@ export async function openMobileBrowser(
  * sign-in and its notification and search-engine choices. Each is answered
  * the way a person who only wants the page would.
  */
-const FIRST_RUN = [
+export const FIRST_RUN = [
   'Use without an account',
   // Chrome 158's "Make Chrome your own" sheet after a cleared start.
   'Stay signed out',
@@ -318,6 +322,64 @@ async function emptyField(m: any, label: string): Promise<void> {
   await sleep(500)
 }
 
+/** How long the password form may take to show after the tap that opens it. */
+const FORM_MS = 5000
+
+/**
+ * Whether the page lists the password form's fields: in Safari the one named
+ * Password, in Chrome, which names none, two where the code form has one.
+ */
+async function passwordFieldsShown(m: any, ios: boolean): Promise<boolean> {
+  const until = Date.now() + FORM_MS
+  for (;;) {
+    const fields = await pageFields(m)
+    const shown = ios
+      ? fields.some(field => field.id === PASSWORD_FIELD.name)
+      : fields.length >= 2
+    if (shown) return true
+    if (Date.now() >= until) return false
+    await sleep(500)
+  }
+}
+
+/**
+ * Turns the sign-in form from its e-mail code to its password. Both forms
+ * have an e-mail field, so a tap the page did not take is seen here, before
+ * the password is typed into the wrong form. In Safari the password form is
+ * open once its Password field is listed: the button alone can be out of
+ * view. Chrome's fields have no names, so there the button is gone and the
+ * page lists two fields.
+ */
+async function openPasswordForm(m: any, ios: boolean): Promise<void> {
+  const button = 'Use a password instead'
+  let failure: Error | undefined
+  const failed = (error: unknown): Error =>
+    error instanceof Error ? error : new Error(String(error))
+  for (let attempt = 0; attempt < 3; attempt++) {
+    failure = undefined
+    // The form opens with its e-mail field focused. With Safari's toolbar on
+    // Top the page sits lower, and the keyboard's toolbar covers the button.
+    await closeFormToolbar(m, 1000)
+    try {
+      await m.tapOn({ text: button })
+    } catch (error) {
+      // Gone already when the page took the last tap late: checked below.
+      failure = failed(error)
+    }
+    await sleep(1500)
+    try {
+      if (!ios) await m.assertNotVisible({ text: button, timeout: 5000 })
+      if (await passwordFieldsShown(m, ios)) return
+    } catch (error) {
+      failure ??= failed(error)
+    }
+  }
+  throw new Error(
+    `the password form did not open after 3 taps on "${button}"${failure == null ? '' : `: ${failure.message}`}`,
+    { cause: failure }
+  )
+}
+
 /** The password form in a phone's browser. */
 export async function signInOnPhone(
   m: any,
@@ -373,8 +435,7 @@ export async function signInOnPhone(
     direction: 'DOWN',
     timeout: 30000
   })
-  await m.tapOn({ text: 'Use a password instead' })
-  await sleep(1500)
+  await openPasswordForm(m, ios)
   // A password Safari's field would not take is left to the form's own
   // tries below, which empty the field with its Clear button (backspacing
   // leaves characters in it); the last such miss is the failure.

@@ -671,7 +671,7 @@ none of the four.
 
 ## Stacks
 
-`npm run e2e -- stack up [--label l] [--ref r] [--name <pool name>] [--bench-ip a] [--services real-dictation,google-maps,stream-publisher,rtmp-bench] [--dev-space <bucket>/<region>]`,
+`npm run e2e -- stack up [--label l] [--ref r] [--name <pool name>] [--bench-ip a] [--services real-dictation,google-maps,viewport-probe,stream-publisher,rtmp-bench] [--dev-space <bucket>/<region>]`,
 `stack down <id>`, `stack status`, `stack prune`,
 `stack certificates import <dir>`. The dev Space holds the synthetic
 camera fixtures (`e2e-fixtures/synthetic`, which a stack's publisher
@@ -775,7 +775,7 @@ ref's fault server names, and `dictation-model` when the ref's stand-ins
 needs the real model declares `real-model`.
 
 `real-dictation`, `google-maps`, `real-model`, `real-push`, `stack-builds`,
-`log-collector`, `stream-publisher` and `rtmp-bench` are the services a stack is brought up with, rather than ones every stack of the ref has (`BROUGHT_UP` in
+`log-collector`, `viewport-probe`, `stream-publisher` and `rtmp-bench` are the services a stack is brought up with, rather than ones every stack of the ref has (`BROUGHT_UP` in
 `stacks/pool.mjs`, each with the caller's secrets it needs and the
 serverConfig.json sections those keys make). A scenario declares one in
 `services`, with its secret in `secrets` and `stack: 'isolated'`; `stack up
@@ -821,7 +821,7 @@ recorded, and iOS sends also reach Apple); its services line reports
 `real-push` when `push.apns` has a key and `push.logOnly` is false. `topic`
 is the develop bundle id: develop builds are signed for production APNs.
 
-`stack-builds` and `log-collector` need no secret.
+`stack-builds`, `log-collector` and `viewport-probe` need no secret.
 
 - `stack-builds` runs the stack builder (`stacks/builder.mjs`, root's unit
   `teamstation-e2e-builder` on 127.0.0.1:9600, beside the restarter and
@@ -844,10 +844,22 @@ build.logs`, unit `teamstation-e2e-logs` on 127.0.0.1:9700) in front of the
   `https://develop@<site>/102`, the web project (app `TS web`), as a seat's
   is; project 101 (app `TS`) takes the app builds' rows. The collector's
   spool is the file `/srv/e2e/logs/spool/rows.jsonl`.
+- `viewport-probe` puts the viewport probe pages
+  (`e2e/fixtures/viewportProbe`) in the stack's own web build: the deploy
+  runs `stage.mjs` right after `npm run build.web`, and Caddy serves them
+  under `/viewportProbe/`. A phone browser's layout is read through them. It
+  has no unit; the deploy checks that the scoring page is the probe's. The
+  specs that open the pages declare it: `platform/web/scoring-toolbar`,
+  `scoring/layout/device-matrix` and `scoring/layout/side-column`. A
+  stack handed to any of them with `--stack` must be brought up with
+  `--services viewport-probe`, whichever surface it is for: `services` holds
+  for every surface of a spec, so their native rows are blocked without it
+  too.
 
-Each is started after the restarter, with its health waited on, and only
-then named in the services line, which is printed after them; `up` fails
-when the line leaves out a service it was brought up with.
+Each is started after the restarter, with its health waited on (or its
+pages looked for), and only then named in the services line, which is
+printed after them; `up` fails when the line leaves out a service it was
+brought up with.
 
 `stream-publisher` makes the publisher machine beside the stack: its
 init script, its ufw rule (9400 from the stack's public address), the
@@ -887,7 +899,7 @@ stack that has every one it declares, the one with no others first; the
 others take those stacks only when every other stack is full. Without a
 set's secrets, the sweep brings no stack up for it and says so, and those
 scenarios are blocked naming the secret. The other services, which need no
-secret (`stack-builds`, `log-collector`), make no stack of their own: every stack of
+secret (`stack-builds`, `log-collector`, `viewport-probe`), make no stack of their own: every stack of
 a sweep whose scenarios declare one is brought up with it, and they choose
 no stack.
 

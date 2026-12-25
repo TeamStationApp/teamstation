@@ -656,7 +656,7 @@ export async function runSweep(options, deps = {}) {
 
     // One stack more for each set of keyed services (real-dictation, google-maps, real-model, real-push: a secret of the caller's each;
     // stream-publisher and rtmp-bench: a stack of their own) that items declare, when the caller supplied its secrets. Any other service
-    // with no secret (stack-builds, log-collector) makes no stack of its own:
+    // with no secret (stack-builds, log-collector, viewport-probe) makes no stack of its own:
     // every stack of the sweep is brought up with each one an item declares (everyStack), so its scenarios spread over all of them.
     const setOf = item =>
       Object.keys(SERVICE_SECRETS)

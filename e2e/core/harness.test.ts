@@ -418,6 +418,33 @@ describe('the harness entry', function () {
     }
   })
 
+  it('blocks a spec that opens the viewport probe pages on a stack without them, naming the service, on a native surface too', function () {
+    const needs = normalizedNeeds(
+      loadSpec('e2e/tests/scoring/layout/sideIpad.e2e.ts', ROOT)
+    )
+    expect(needs.services).deep.equals(['viewport-probe'])
+    for (const surface of ['web-safari-ios', 'ios-app'] as const) {
+      const given = (services: string[]): Handoff =>
+        handoff({
+          surface,
+          devices: Object.fromEntries(
+            needs.surfaces[surface]!.devices.map(({ role }) => [
+              role,
+              { id: 'IPAD-A@node-a', deviceClass: 'ipad', real: true }
+            ])
+          ),
+          apps: { 'teamstation-ios': 'app.x' },
+          stack: { kind: 'isolated', origin: 'o', services }
+        })
+      expect(handoffProblem(needs, given(['mail-capture']))).equals(
+        'the stack does not supply viewport-probe'
+      )
+      expect(
+        handoffProblem(needs, given(['mail-capture', 'viewport-probe']))
+      ).equals(undefined)
+    }
+  })
+
   it('names a missing browser, a manual spec, a surface it does not run on and a scenario it lacks', function () {
     const web = normalizedNeeds(
       specWith(async () => undefined, {

@@ -46308,11 +46308,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 18,
+      "minutes": 35,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -46372,11 +46374,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 18,
+      "minutes": 35,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -69053,7 +69057,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
@@ -69147,7 +69153,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "viewport-probe"
+      ],
       "apps": [
         "teamstation-ios"
       ],
