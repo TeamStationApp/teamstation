@@ -40,7 +40,10 @@ export function DraftImports({
   onCancel: () => void
 }): React.ReactElement {
   const s = useUmpireStyles()
-  /** The season's assessments to import from; `null` until they load. */
+  /**
+   * The assessments to import from: the season's, and any other the draft has
+   * players of already. `null` until they load.
+   */
   const [sources, setSources] = useState<AssessmentSummary[] | null>(null)
   const [days, setDays] = useState<string[]>([])
   const [review, setReview] = useState<ImportPreview | null>(null)
@@ -51,12 +54,32 @@ export function DraftImports({
     setError(e instanceof Error ? e.message : 'Could not complete this import.')
   }
   const { id: seasonId } = board.season
+  /** Those it has players of, as one text, which a poll leaves the same. */
+  const linked = JSON.stringify(
+    [
+      ...new Set(board.players.flatMap(p => p.sources.map(a => a.assessmentId)))
+    ].sort()
+  )
   useEffect(() => {
     let live = true
-    client.assessments
-      .list(board.leagueId, { season: seasonId })
-      .then(r => {
-        if (live) setSources(r.assessments.filter(a => a.state !== 'setup'))
+    const read = async (): Promise<AssessmentSummary[]> => {
+      const ours = await client.assessments.list(board.leagueId, {
+        season: seasonId
+      })
+      const held = new Set(ours.assessments.map(a => a.id))
+      const others = new Set(
+        (JSON.parse(linked) as string[]).filter(id => !held.has(id))
+      )
+      if (others.size === 0) return ours.assessments
+      const all = await client.assessments.list(board.leagueId)
+      return [
+        ...ours.assessments,
+        ...all.assessments.filter(a => others.has(a.id))
+      ]
+    }
+    read()
+      .then(found => {
+        if (live) setSources(found.filter(a => a.state !== 'setup'))
       })
       .catch((e: unknown) => {
         if (live) fail(e)
@@ -64,7 +87,7 @@ export function DraftImports({
     return () => {
       live = false
     }
-  }, [client, board.leagueId, seasonId])
+  }, [client, board.leagueId, seasonId, linked])
   const run = (fn: () => Promise<void>): void => {
     if (busy) return
     setBusy(true)
