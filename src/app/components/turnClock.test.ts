@@ -5,6 +5,7 @@ import {
   makeMutable,
   ReduceMotion,
   type SharedValue,
+  withDelay,
   withSequence,
   withTiming
 } from 'react-native-reanimated'
@@ -79,6 +80,53 @@ describe('a turn', () => {
     await wait(20)
     // By the first one's clock it is over.
     expect(joins.value).equals(0)
+  })
+
+  it('begun by the next render takes along the views that one moves, though a layout of the last was only just seen', async () => {
+    const never = { reduceMotion: ReduceMotion.Never }
+    // The hero moves, its render holding up the report of its layout, and the
+    // plays come as its page is on its way back.
+    beginTurn()
+    await wait(80)
+    beginTurn(true)
+    await wait(50)
+    const opacity = makeMutable(1)
+    const place = makeMutable(0)
+    opacity.value = inTurn(
+      withSequence(
+        ReduceMotion.Never,
+        withTiming(0, { duration: 70, ...never }),
+        withTiming(1, { duration: 90, ...never })
+      )
+    )
+    place.value = inTurn(
+      withDelay(
+        70,
+        withTiming(1, { duration: 0, ...never }),
+        never.reduceMotion
+      )
+    )
+    await wait(5)
+    // None of its way out is spent before it is drawn.
+    expect(opacity.value).greaterThan(0.5)
+    await wait(30)
+    const began = performance.now()
+    beginTurn()
+    const seen: Array<{ after: number; opacity: number; place: number }> = []
+    while (performance.now() - began < 220) {
+      seen.push({
+        after: performance.now() - began,
+        opacity: opacity.value,
+        place: place.value
+      })
+      await wait(4)
+    }
+    // Out with all else that turn moves, and in its new place only then.
+    const moved = seen.find(each => each.place === 1)!
+    expect(moved.after).within(55, 125)
+    for (const each of seen) if (each.after < 45) expect(each.place).equals(0)
+    expect(Math.min(...seen.map(each => each.opacity))).lessThan(0.3)
+    expect(opacity.value).equals(1)
   })
 
   it('takes along a view drawn just after it began, from its beginning', async () => {

@@ -9,6 +9,7 @@ import {
   View,
   type ViewStyle
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   BattingRow,
@@ -20,6 +21,7 @@ import type {
 import type { Side } from '../../common/scoring/state'
 import { FrozenNameTable } from '../components/FrozenNameTable'
 import { MovedView } from '../components/MovedView'
+import { useHeldLayout } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
@@ -117,6 +119,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
   const gap = theme.rem(theme.spaceMdRem)
+  const held = useHeldLayout()
 
   const notStarted =
     first != null && game.linescore == null && !game.nonMemberView
@@ -223,15 +226,18 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
           </View>
         ) : (
           <View style={styles.boxSide}>
-            {shown.map((side, index) => (
-              <MovedView
-                key={side.key}
-                arrangement={index === 0 ? '' : drawn[index - 1]}
-                carried={index > 0}
-              >
-                {tables(index)}
-              </MovedView>
-            ))}
+            {/* On the phones a new line, which is drawn at once, stays
+                covered until what is below has gone from under it. */}
+            <Animated.View
+              key={shown[0].key}
+              layout={held}
+              style={held != null && { overflow: 'hidden' }}
+            >
+              {tables(0)}
+            </Animated.View>
+            <MovedView key={shown[1].key} arrangement={drawn[0]}>
+              {tables(1)}
+            </MovedView>
           </View>
         )}
       </MovedView>
@@ -252,8 +258,8 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
 }
 
 /**
- * Names a table for what stands below it: on the phones by its rows, since a
- * new one is drawn at once, over what has yet to go.
+ * Names a table for what stands below it: on the phones by its rows, for a new
+ * one moves that there too.
  */
 const rowsOf = ({ length }: readonly unknown[]): string =>
   String(Platform.OS === 'web' ? length > 0 : length)

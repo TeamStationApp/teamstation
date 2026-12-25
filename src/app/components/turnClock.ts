@@ -12,6 +12,9 @@ interface Clocked {
 /** When the latest turn began, by the clock of the phone's frames. */
 const began = makeMutable(-Infinity)
 
+/** When a layout was last seen to have moved a view. */
+const noticed = makeMutable(-Infinity)
+
 /** How long a turn may have begun before a view's own part in it, in ms. */
 const NEAR = 70
 
@@ -28,8 +31,8 @@ function partsOf(animation: unknown): Clocked {
  * On the phones, says that a turn begins: views change places, all of them
  * fading out first. Called in a layout effect of the render that moves them,
  * where the shared values that take part are set too, so that both begin
- * together. `seen` is for one read off a layout that has already moved them,
- * which may be part of a turn that has begun.
+ * together. `seen` is for a move read off a layout, which can come late: it
+ * is only for views no turn has told.
  */
 export function beginTurn(seen = false): void {
   if (Platform.OS === 'web') return
@@ -38,11 +41,11 @@ export function beginTurn(seen = false): void {
     // An animation is told its frame's time, which nothing else here is.
     const stamp = partsOf(withTiming(0))
     stamp.current = undefined
-    stamp.onStart = (self, from, now) => {
-      self.current = seen && now - Number(from) < NEAR ? from : now
+    stamp.onStart = (self, _from, now) => {
+      self.current = now
     }
     stamp.onFrame = () => true
-    began.value = stamp as unknown as number
+    ;(seen ? noticed : began).value = stamp as unknown as number
   })
 }
 
@@ -58,22 +61,31 @@ export function inTurn<T>(animation: T): T {
   const clocked = partsOf(animation)
   const { onStart, onFrame } = clocked
   let set = 0
-  let started = false
-  clocked.onStart = (self, from, now, before) => {
+  /** When it started. */
+  let from: number | undefined
+  clocked.onStart = (self, value, now, before) => {
     set = now
-    started = false
-    onStart(self, from, now, before)
+    from = undefined
+    onStart(self, value, now, before)
     // A sequence would be at its first target by now.
-    self.current = from
+    self.current = value
   }
   clocked.onFrame = (self, now) => {
-    if (!started) {
-      const at = began.value
-      const told = at > set - NEAR
+    const turn = began.value > set - NEAR ? began.value : undefined
+    let at: number | undefined
+    if (from == null) {
       // Where it stands, until it is told, or nothing tells it.
-      if (!told && now - set < WAIT) return false
-      started = true
-      onStart(self, self.current, told ? at : now, undefined)
+      if (turn != null) at = turn
+      else if (noticed.value > set - NEAR) at = Math.max(set, noticed.value)
+      else if (now - set >= WAIT) at = now
+      else return false
+    } else if (turn != null && from <= set && turn > from && now - from < NEAR)
+      // What it started by was there before it, and so another render's: its
+      // own, which can come after it, takes it along from where it now is.
+      at = turn
+    if (at != null) {
+      from = at
+      onStart(self, self.current, at, undefined)
     }
     return onFrame(self, now)
   }

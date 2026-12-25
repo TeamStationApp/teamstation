@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import type { LayoutAnimationFunction } from 'react-native-reanimated'
 
 import {
   asBattingRow,
@@ -49,6 +50,47 @@ function frozen(container: HTMLElement, text: string): HTMLElement[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>('[data-testid="frozen-names"] *')
   ).filter(node => node.children.length === 0 && node.textContent === text)
+}
+
+/**
+ * What each view around a node that has a `layout` of its own does, from the
+ * inmost, as it moves 20 px down and grows from 100 px to 120.
+ */
+function layoutsAround(
+  node: HTMLElement
+): Array<ReturnType<LayoutAnimationFunction> & { view: HTMLElement | null }> {
+  interface Drawn {
+    return: Drawn | null
+    child: Drawn | null
+    stateNode: unknown
+    memoizedProps: { layout?: unknown } | null
+  }
+  const keyed = node as unknown as Record<string, Drawn>
+  const own = Object.keys(keyed).find(key => key.startsWith('__reactFiber'))!
+  const found = []
+  for (let at: Drawn | null = keyed[own]; at != null; at = at.return) {
+    const layout = at.memoizedProps?.layout
+    // Views hand it down: the outmost with it is the one it was given.
+    if (typeof layout !== 'function') continue
+    if (at.return?.memoizedProps?.layout === layout) continue
+    let view: Drawn | null = at
+    while (view != null && !(view.stateNode instanceof window.HTMLElement))
+      view = view.child
+    found.push({
+      ...(layout as LayoutAnimationFunction)({
+        currentOriginX: 0,
+        currentOriginY: 0,
+        currentWidth: 300,
+        currentHeight: 100,
+        targetOriginX: 0,
+        targetOriginY: 20,
+        targetWidth: 300,
+        targetHeight: 120
+      } as unknown as Parameters<LayoutAnimationFunction>[0]),
+      view: (view?.stateNode as HTMLElement | undefined) ?? null
+    })
+  }
+  return found
 }
 
 /** The table a frozen cell belongs to: its names and its figures. */
@@ -1208,7 +1250,7 @@ describe('the box score of a game that is reopened and ended', function () {
   })
 
   for (const os of ['web', 'ios'])
-    it(`with Reduce Motion on ${os === 'web' ? 'leaves what stands below a new batter as it is, in a browser' : 'has all below a new batter unseen on a phone, and then back'}`, async function () {
+    it(`with Reduce Motion on ${os === 'web' ? 'leaves what stands below a new batter as it is, in a browser' : 'has all below a new batter gone on a phone before he is seen over it, and then back'}`, async function () {
       const kept = Object.getOwnPropertyDescriptor(Platform, 'OS')!
       Object.defineProperty(Platform, 'OS', { ...kept, value: os })
       try {
@@ -1235,8 +1277,19 @@ describe('the box score of a game that is reopened and ended', function () {
           ]
         })
         expect(names.map(seen)).deep.equals(
-          os === 'web' ? [1, 1, 1, 1] : [1, 0, 0, 0]
+          os === 'web' ? [1, 1, 1, 1] : [1, 0, 1, 1]
         )
+        if (os === 'ios') {
+          // Away's tables fade out where they are drawn, and home's box, which
+          // cuts what is past its end, stands as tall as it was until then.
+          const moves = layoutsAround(frozen(container, 'Alex L')[0])
+          expect(moves[0].animations).includes.keys('opacity', 'originY')
+          const [box] = layoutsAround(frozen(container, 'Casey M')[0])
+          expect(box.animations).includes.keys('height')
+          expect(box.animations).not.includes.keys('opacity')
+          expect(box.initialValues.height).equals(100)
+          expect(getComputedStyle(box.view!).overflowY).equals('hidden')
+        }
         for (let turn = 0; turn < 12; turn++) await wait(25)
         expect(names.map(seen)).deep.equals([1, 1, 1, 1])
       } finally {
