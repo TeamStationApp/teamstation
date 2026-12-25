@@ -118,6 +118,26 @@ export function highest(nodes: ViewNode[], text: string): ViewNode | undefined {
     .sort((one, other) => one.bounds!.y - other.bounds!.y)[0]
 }
 
+/** The room left between the header and what is to be pressed below it, in points. */
+const PRESS_ROOM = 12
+
+/**
+ * How much farther a page has to scroll, in the tree's units, for the highest
+ * node reading `text` to stand just below the header, still clear of it.
+ */
+export function belowHeader(nodes: ViewNode[], text: string): number {
+  const header = byId(nodes, 'app-header')?.bounds
+  const target = highest(nodes, text)?.bounds
+  if (header == null || target == null)
+    expect.fail(`No header, or no ${text}, on the screen`)
+  return target.y - header.y - header.height - PRESS_ROOM * scaleOf(nodes)
+}
+
+/** Whether a list was replaced: it shows rows, none of which it showed `before`. */
+export function replaced(before: string[], now: string[]): boolean {
+  return now.length > 0 && now.every(row => !before.includes(row))
+}
+
 /** How far down a phone's screen the glass header reaches, at most, in points. */
 const HEADER_BOTTOM = 112
 
