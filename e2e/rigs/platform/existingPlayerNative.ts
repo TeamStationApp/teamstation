@@ -123,7 +123,7 @@ export async function tap(m: any, text: string): Promise<void> {
 async function tapSection(m: any, name: string): Promise<void> {
   const tab = flat((await m.hierarchy()) as Node).find(
     node =>
-      (node.id ?? '').endsWith('tab-slot') &&
+      (node.id ?? '').endsWith('pill-slot') &&
       labelsOf(node).some(({ label }) => label === name)
   )?.bounds
   if (tab == null) {
