@@ -17,6 +17,7 @@ import { currentActor } from '../groups/rights'
 import { revokeStreams } from '../live/revokeStreams'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
+import { findSlug } from '../slugs/slugs'
 
 export async function requireNodeAdmin(
   db: Kysely<Database>,
@@ -54,6 +55,11 @@ export async function activeNodeIds(db: Kysely<Database>): Promise<string[]> {
       .execute()
   ).map(user => user.id)
 }
+/**
+ * The accounts that can sign in, with `nodeAdmin` only the administrators,
+ * whose name or an address holds `query`, or the one of them a whole slug
+ * names. `db` is the pool: a slug that names nothing is a write (`findSlug`).
+ */
 export async function nodeAccounts(
   db: Kysely<Database>,
   actor: Actor,
@@ -61,7 +67,7 @@ export async function nodeAccounts(
   nodeAdmin = false,
   space?: SpaceSettings
 ): Promise<NodeAccount[]> {
-  await requireNodeAdmin(db, actor)
+  const fresh = await requireNodeAdmin(db, actor)
   if (query.length > 120)
     throw badRequest('Search must be at most 120 characters')
   const nodes = await activeNodeIds(db)
@@ -89,7 +95,10 @@ export async function nodeAccounts(
     .where('merged_into', 'is', null)
     .where('login_enabled', '=', true)
   if (nodeAdmin) rows = rows.where('is_admin', '=', true)
-  if (query.trim() !== '')
+  const slug = await findSlug(db, fresh, query, ['user'])
+  const named =
+    slug == null ? [] : await rows.where('id', '=', slug.id).execute()
+  if (named.length === 0 && query.trim() !== '')
     rows = rows.where(eb =>
       eb.or([
         eb('display_name', 'ilike', '%' + likeLiteral(query) + '%'),
@@ -102,7 +111,10 @@ export async function nodeAccounts(
         )
       ])
     )
-  const people = await rows.orderBy('display_name').orderBy('id').execute()
+  const people =
+    named.length > 0
+      ? named
+      : await rows.orderBy('display_name').orderBy('id').execute()
   const result: NodeAccount[] = []
   for (const user of people) {
     result.push({

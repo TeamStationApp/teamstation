@@ -605,13 +605,17 @@ export function bindPopupKeys(
   if (!(view instanceof HTMLElement)) return () => {}
   const previous =
     returnFocus instanceof HTMLElement ? returnFocus : document.activeElement
+  /** Without a row still drawn as it leaves. */
+  const reachable = (selector: string): HTMLElement[] =>
+    Array.from(view.querySelectorAll<HTMLElement>(selector)).filter(node => {
+      const hidden = node.closest('[aria-hidden="true"]')
+      return hidden == null || hidden === view || !view.contains(hidden)
+    })
   const buttons = (): HTMLElement[] =>
-    Array.from(
-      view.querySelectorAll<HTMLElement>(
-        initialField
-          ? '[role="button"],button,[tabindex="0"],input,textarea'
-          : '[role="button"],button,[tabindex="0"]'
-      )
+    reachable(
+      initialField
+        ? '[role="button"],button,[tabindex="0"],input,textarea'
+        : '[role="button"],button,[tabindex="0"]'
     )
   const key = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') {
@@ -635,7 +639,7 @@ export function bindPopupKeys(
         event.key === 'ArrowUp' ||
         event.key === 'Home' ||
         event.key === 'End')
-        ? Array.from(view.querySelectorAll<HTMLElement>(rowSelector))
+        ? reachable(rowSelector)
         : buttons()
     const index = nodes.indexOf(document.activeElement as HTMLElement)
     let next: number | undefined
