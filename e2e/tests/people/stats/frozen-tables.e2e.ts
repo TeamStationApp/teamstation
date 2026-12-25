@@ -2,10 +2,67 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { type StatsPhone, statsReader } from '../../../rigs/people/statsPhone'
-import { topToBottom, totalsShown } from '../../../rigs/people/statsPhoneLogic'
+import {
+  type Node,
+  topToBottom,
+  totalsShown
+} from '../../../rigs/people/statsPhoneLogic'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * Swipes the filter sheet's list until the row `pick` finds ends above Show
+ * these, where a tap on its middle presses the row and not the buttons or the
+ * sheet's foot. The phone's drivers count a row clipped by the list as on
+ * screen, so its bounds are checked against the buttons, not the screen. The
+ * sheet fades in after the tap that opens it, so a read before it shows is
+ * read again.
+ */
+async function intoFilterList(
+  phone: StatsPhone,
+  what: string,
+  pick: (nodes: Node[]) => Node | undefined
+): Promise<void> {
+  let swipes = 0
+  for (let reads = 0; reads < 20; reads++) {
+    const nodes = await phone.nodes()
+    const row = pick(nodes)?.bounds
+    const show = nodes.find(n => n.text === 'Show these')?.bounds
+    if (show == null) {
+      await sleep(500)
+      continue
+    }
+    if (row != null && row.height > 0 && row.y + row.height <= show.y - 4)
+      return
+    // The read after the last swipe still counts.
+    if (swipes === 6) break
+    const x = Math.round(phone.screen.width / 2)
+    await phone.m.swipe({
+      startX: x,
+      startY: Math.round(show.y - 40),
+      endX: x,
+      endY: Math.round(Math.max(show.y - 260, phone.screen.height * 0.2)),
+      duration: phone.native ? 900 : 400
+    })
+    swipes++
+    await sleep(500)
+  }
+  throw new Error(
+    swipes === 0
+      ? 'the filter sheet never showed Show these'
+      : `${what} never came clear of Show these in the filter list`
+  )
+}
+
+/**
+ * Whether `node` is the filter row named `name`: that text, or, in the app,
+ * the one label an iPhone reads the row as, its name first ("Fall 2025,
+ * 2025").
+ */
+function filterRow(node: Node, name: string): boolean {
+  return node.text === name || node.text?.startsWith(`${name}, `) === true
 }
 
 /** A tap on a player's name opens their page, with its filter. */
@@ -215,20 +272,59 @@ export default defineHarness({
         ),
         'game rows with vs and @'
       ).equals(true)
-      for (const choice of ['Fall 2025', '2025']) {
+      // The season Fall 2025 shows its year, 2025, under its name, and on the
+      // web that is a text of its own: the year's own choice is the 2025
+      // under By year. The years are the sheet's last rows, so the list is
+      // swiped until each choice ends above Show these before it is tapped,
+      // and the screen then names the filter chosen after its game count
+      // ("12 games · 2025").
+      const byYear = (nodes: Node[]): Node | undefined => {
+        // The sheet draws its headings in capitals, and the phone reports
+        // them as drawn ("BY YEAR").
+        const heading = nodes.find(
+          n => n.text?.toLowerCase() === 'by year'
+        )?.bounds
+        return heading == null
+          ? undefined
+          : nodes.find(
+              n =>
+                filterRow(n, '2025') &&
+                n.bounds != null &&
+                n.bounds.y > heading.y
+            )
+      }
+      const choices = [
+        {
+          name: 'Fall 2025',
+          tap: { text: 'Fall 2025' },
+          pick: (nodes: Node[]) => nodes.find(n => filterRow(n, 'Fall 2025'))
+        },
+        {
+          name: '2025',
+          tap: { text: '2025', below: { text: 'By year' } },
+          pick: byYear
+        }
+      ]
+      for (const { name: choice, tap, pick } of choices) {
         await phone.m.tapOn({ text: 'Filter stats' })
-        await phone.m.tapOn({ text: choice })
+        await intoFilterList(phone, choice, pick)
+        await phone.m.tapOn(tap)
         await phone.m.tapOn({ text: 'Show these' })
         await sleep(1500)
-        const named = (await phone.nodes()).some(n =>
-          / · (Hawks|Ravens)$/.test(n.text ?? '')
-        )
+        const nodes = await phone.nodes()
+        const named = nodes.some(n => / · (Hawks|Ravens)$/.test(n.text ?? ''))
+        const scope = new RegExp(`^\\d+ games? · ${choice}$`)
+        const chosen = nodes.some(n => scope.test(n.text ?? ''))
         await ctx.checkpoint(
           `player-filter-${choice.replace(' ', '-').toLowerCase()}`,
           {
-            expect: [{ text: '.* · (Hawks|Ravens)' }],
+            expect: [
+              { text: '.* · (Hawks|Ravens)' },
+              { text: `\\d+ games? · ${choice}` }
+            ],
             readBack: async () => {
               expect(named, `${choice}: game rows name their team`).equals(true)
+              expect(chosen, `the stats are filtered to ${choice}`).equals(true)
             }
           }
         )

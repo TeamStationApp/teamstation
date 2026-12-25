@@ -5,6 +5,7 @@ import { PNG } from 'pngjs'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, Surface } from '../../core/spec'
 import {
+  abovePinned,
   appKindOf,
   begin,
   bookReader,
@@ -809,6 +810,39 @@ describe('scorerSheets', function () {
     expect(
       clearFoot(page, window, placeholder.text!, true, undefined, chrome)
     ).equals(852)
+  })
+
+  it("keeps a phone browser's control clear of Safari's address field when it sits above the bottom toolbar", function () {
+    // Safari 27's Bottom layout: the address field about 50 above the toolbar.
+    const window = box(0, 0, 393, 852)!
+    const page: Node[] = [
+      { text: 'Batter', type: 'Button', bounds: box(17, 700) }
+    ]
+    const toolbar: Node = { text: 'Back', type: 'Button', bounds: box(36, 790) }
+    const address: Node = { id: 'TabBarItemTitle', bounds: box(17, 740) }
+    expect(safariChromeTop([...page, toolbar, address], page, window)).equals(
+      740
+    )
+    // The address field at the top is not at the foot.
+    const top: Node = { id: 'URL', bounds: box(17, 60) }
+    expect(safariChromeTop([...page, toolbar, top], page, window)).equals(790)
+    // The pill Safari leaves when its bars collapse, with no toolbar row, is
+    // not the toolbar: reach measures the collapsed bar there instead.
+    expect(safariChromeTop([...page, address], page, window)).equals(undefined)
+  })
+
+  it('holds a control above the pinned footer whose button it names', function () {
+    const apply: Node = {
+      text: 'Apply Override',
+      type: 'Button',
+      bounds: { x: 17, y: 702, width: 359, height: 45 }
+    }
+    // The footer's padding starts 12 above its button; 6 clear of that.
+    expect(abovePinned([apply], 784, 'Apply Override')).equals(684)
+    // A lower limit already holds it, and with no such button nothing changes.
+    expect(abovePinned([apply], 600, 'Apply Override')).equals(600)
+    expect(abovePinned([], 784, 'Apply Override')).equals(784)
+    expect(abovePinned([apply], 784)).equals(784)
   })
 
   it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {
