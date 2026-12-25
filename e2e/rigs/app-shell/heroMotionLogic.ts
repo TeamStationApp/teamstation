@@ -129,3 +129,58 @@ function drawnBefore(
   }
   return last
 }
+
+/** A figure of a stats table, by its spoken label: `Freddie F, AB, 3`. */
+const FIGURE = /, [A-Z0-9/+-]+, \S+$/
+
+/**
+ * Whether a flag says that a figure of a stats table left at full opacity, or
+ * a name of one of its lines beside figures that did: a tall table closes fast
+ * enough that its edge passes over a whole line in one frame.
+ */
+export function tableLineLeft(
+  flag: MotionFlag,
+  all: readonly MotionFlag[]
+): boolean {
+  const figures = all.filter(
+    ({ kind, elements }) => kind === 'pop-out' && elements.every(isFigure)
+  )
+  return (
+    flag.kind === 'pop-out' &&
+    flag.elements.every(
+      label =>
+        isFigure(label) ||
+        figures.some(({ elements: [figure], times }) =>
+          // What scrolls a long name along has no name of its own.
+          /^ticker-text(-content)?$/.test(label)
+            ? times.at(-1) === flag.times.at(-1)
+            : figure.startsWith(`${label}, `)
+        )
+    )
+  )
+}
+
+const isFigure = (label: string): boolean => FIGURE.test(label)
+
+/** Whether all that a flag names was faded out as it was drawn elsewhere. */
+export function movedUnseen(
+  { elements, frames }: MotionFlag,
+  samples: MotionSamples
+): boolean {
+  const at = frames.at(-1)
+  if (at == null || at < 1) return false
+  const drawn = [...seriesOf(samples)].filter(
+    ([id, series]) =>
+      elements.includes(samples.tracks[id].label) && series[at] != null
+  )
+  return (
+    drawn.length > 0 &&
+    drawn.every(
+      ([, series]) =>
+        series[at]![4] === 0 && (series[at - 1]?.[4] ?? 0) <= ALL_BUT_GONE
+    )
+  )
+}
+
+/** A fade's last drawn step can leave this much of it. */
+const ALL_BUT_GONE = 0.1

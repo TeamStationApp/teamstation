@@ -270,8 +270,24 @@ const makesWay = (reducedMotion: boolean): RegExp =>
  */
 const closesOver =
   (reducedMotion: boolean): Accepts =>
-  (_name, { kind }) =>
-    kind === 'pop-out' && !reducedMotion
+  (_name, flag, all) => {
+    const buttonLeft = ({ kind, elements }: typeof flag): boolean =>
+      kind === 'pop-out' && elements.every(label => CARD_BUTTON.test(label))
+    return (
+      !reducedMotion &&
+      (buttonLeft(flag) ||
+        // The same button, by its test id.
+        (flag.kind === 'pop-out' &&
+          flag.elements.every(label => label === 'settings-pill-button') &&
+          all.some(
+            other =>
+              buttonLeft(other) && other.times.at(-1) === flag.times.at(-1)
+          )))
+    )
+  }
+
+/** The buttons of the form's confirmation cards. */
+const CARD_BUTTON = /^(Confirm (reopen|withdrawal)|Keep (final|game))$/
 
 /** Runs `check` at each width, with motion and with Reduce Motion, and fails on all that jumped. */
 async function atEachWidth(

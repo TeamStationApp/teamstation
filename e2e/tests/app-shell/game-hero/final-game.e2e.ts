@@ -33,6 +33,7 @@ import {
   type Watched,
   watchNames
 } from '../../../rigs/app-shell/heroMotion'
+import { movedUnseen, tableLineLeft } from '../../../rigs/app-shell/heroMotionLogic'
 import { latestShown, pagePosition } from '../../../rigs/plays/playsApp'
 import { apiAs } from '../../../rigs/scoring/phoneScorer'
 import { scoreWith } from '../../scoring/runners/scoringWorld'
@@ -899,12 +900,16 @@ async function followsImported(
       // The plays have faded out where they stood when the page comes back to
       // its start: none of them moves with it. The hero above does, by itself
       // when it takes its new height in the same frame.
-      accepts: (name, { kind, elements }) =>
+      accepts: (name, flag, all) =>
         name === 'all'
-          ? kind === 'pop-out' && !game.reducedMotion
-          : kind === 'snap' &&
-            elements.some(label => /^(plays-stream|event-hero)$/.test(label)) &&
-            !elements.some(label => /^plays-(half|line|summary)-/.test(label)),
+          ? !game.reducedMotion && tableLineLeft(flag, all)
+          : flag.kind === 'snap' &&
+            flag.elements.some(label =>
+              /^(plays-stream|event-hero)$/.test(label)
+            ) &&
+            !flag.elements.some(label =>
+              /^plays-(half|line|summary)-/.test(label)
+            ),
       also: {
         all: async () => {
           await comesTo('the innings alone', async () => await tables(box), 1)
@@ -984,8 +989,9 @@ async function followsUnpitched(
     {
       leaving: 'FINAL',
       ignore: [SCORE],
-      accepts: (name, { kind, elements, times }, all) => {
+      accepts: (name, flag, all, samples) => {
         if (name !== 'coach') return false
+        const { kind, elements, times } = flag
         // Info, just come to, is drawn once it has been read, and makes room
         // for its map once that has been. Read while its page still slides in,
         // it is too little in view to be seen to come: its loading line goes.
@@ -1001,7 +1007,10 @@ async function followsUnpitched(
           ) ||
           // Its tab changes place before the pill leaves it: with Reduce
           // Motion on, both only while they are faded out.
-          (game.reducedMotion && kind === 'backwards')
+          (game.reducedMotion &&
+            kind === 'backwards' &&
+            elements.every(label => /^glass-tab-/.test(label)) &&
+            movedUnseen(flag, samples))
         )
       },
       also: { all: comesFirst('Info'), coach: lands('Info') },
