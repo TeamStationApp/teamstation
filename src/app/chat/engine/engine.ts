@@ -41,6 +41,7 @@ import {
   isGone,
   KeyHolder,
   uncertainDelivery,
+  UnconfirmedChatBlock,
   UnconfirmedChatPost
 } from './context'
 import { fieldsOf, IdentityCache } from './decrypt'
@@ -601,14 +602,34 @@ export class ChatEngine {
       const write = this.options.client.setChatBlock
       if (write == null) throw new Error('Blocking is unavailable')
       const asked = doubts
-      this.applyBlocks(
-        await write.call(this.options.client, userId, blocked),
-        asked
-      )
+      const blocks = await write
+        .call(this.options.client, userId, blocked)
+        .catch((error: unknown) => {
+          throw this.unconfirmed(error, userId, blocked)
+        })
+      this.applyBlocks(blocks, asked)
     })
     // The block is saved, whether or not an open conversation can be read.
     const failed = await this.readAgain(true)
     if (failed != null) this.memory.emit({ type: 'error', error: failed.error })
+  }
+
+  /**
+   * A block that got no answer may be saved all the same, and no hint may say
+   * so: the list is in doubt from here, and is read again.
+   */
+  private unconfirmed(
+    error: unknown,
+    userId: string,
+    blocked: boolean
+  ): unknown {
+    if (!uncertainDelivery(error) || this.stopped) return error
+    this.awaitBlockPolicy()
+    this.rereadLater()
+    return new UnconfirmedChatBlock(error, async () => {
+      await this.listKnown()
+      return this.isBlocked(userId) === blocked
+    })
   }
 
   // --- Holding a conversation back ---------------------------------------
@@ -1671,12 +1692,19 @@ export class ChatEngine {
       })
     )
     return await this.serial('blocks', async () => {
-      const result = await ctx.client.reportChatMessage({
-        messageId,
-        plaintext: originalReportContent(plaintext),
-        messageKey: b64(key),
-        blockSender
-      })
+      const result = await ctx.client
+        .reportChatMessage({
+          messageId,
+          plaintext: originalReportContent(plaintext),
+          messageKey: b64(key),
+          blockSender
+        })
+        .catch((error: unknown) => {
+          // The report and its block are saved together, or not at all.
+          throw blockSender
+            ? this.unconfirmed(error, envelope.senderUserId, true)
+            : error
+        })
       if (blockSender) {
         if (result.blockedUserIds == null) {
           this.awaitBlockPolicy()

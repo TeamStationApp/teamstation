@@ -51,6 +51,17 @@ export class UnconfirmedChatPost extends HttpError {
   }
 }
 
+/** A block or unblock that got no answer. The server may have saved it. */
+export class UnconfirmedChatBlock extends HttpError {
+  constructor(
+    error: HttpError,
+    /** Whether it was, once the block list has been read again. */
+    readonly saved: () => Promise<boolean>
+  ) {
+    super(error.code, error.message, error.details)
+  }
+}
+
 export function uncertainDelivery(error: unknown): error is HttpError {
   return (
     error instanceof HttpError &&
