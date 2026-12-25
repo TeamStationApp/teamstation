@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- changed: Test infrastructure: a test that asks for touch runs on the shared mesh browsers through Mason's own emulation, and is blocked naming that Mason gap where the mesh's Mason cannot set it
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
