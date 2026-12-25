@@ -220,8 +220,11 @@ function OnPhone({
   // A height it takes between renders, as the phone is turned: at once. One
   // whose screen is hidden is laid out at none.
   const onLayout = (event: LayoutChangeEvent): void => {
-    const now = event.nativeEvent.layout.height
-    if (!reduced || now === 0) return
+    if (!reduced || event.nativeEvent.layout.height === 0) return
+    // Its height now: the event can be late, and tell of an earlier render's.
+    const node = box.current as unknown as HTMLElement | null
+    const now = node?.getBoundingClientRect().height ?? 0
+    if (now === 0) return
     if (Math.abs(now - (last.current ?? AUTO)) < 1) return
     last.current = now
     height.value = now

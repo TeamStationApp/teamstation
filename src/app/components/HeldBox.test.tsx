@@ -169,6 +169,19 @@ function atRest(height: number): void {
   expect(takesTap()).equals(true)
 }
 
+/** Tells the card, on a phone, of a height it was laid out at. */
+async function layOut(height: number): Promise<void> {
+  const card = find('card') as HTMLElement & {
+    __reactLayoutHandler?: (event: unknown) => void
+  }
+  await act(async () => {
+    card.__reactLayoutHandler?.({
+      nativeEvent: { layout: { x: 0, y: 0, width: 9, height } }
+    })
+  })
+  await wait(10)
+}
+
 describe('HeldBox', function () {
   for (const on of ['web', 'ios'] as const)
     describe(on === 'web' ? 'on the web' : 'on a phone', function () {
@@ -323,22 +336,27 @@ describe('HeldBox', function () {
     expect(by).equals(-40)
     await wait(400)
     atRest(140)
-    const layOut = async (height: number): Promise<void> => {
-      const card = find('card') as HTMLElement & {
-        __reactLayoutHandler?: (event: unknown) => void
-      }
-      await act(async () => {
-        card.__reactLayoutHandler?.({
-          nativeEvent: { layout: { x: 0, y: 0, width: 9, height } }
-        })
-      })
-      await wait(20)
-    }
+    find('row').textContent = '180'
     await layOut(180)
     atRest(180)
     // Its screen is hidden.
     await layOut(0)
     atRest(180)
     expect(held).equals(1)
+  })
+
+  it('on a phone stays held when the layout of the render before is reported late', async function () {
+    await start('ios')
+    await draw(140)
+    await wait(20)
+    await draw(180)
+    // The phone tells of each in turn, both after the second was drawn.
+    for (const height of [140, 180]) {
+      await layOut(height)
+      expect(stands(), `told of ${height}`).equals('100px')
+    }
+    await wait(400)
+    atRest(180)
+    expect(held).equals(2)
   })
 })
