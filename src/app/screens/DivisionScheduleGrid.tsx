@@ -27,7 +27,9 @@ import { InPlaceFade } from '../components/InPlaceFade'
 import { EASE_OUT } from '../components/presenceMotion'
 import { ControlsBusy } from '../components/RemoveText'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { PHONE_NAMES_REM, WIDE_NAMES_REM } from '../components/SpreadsheetTable'
 import type { GroupTileSource } from '../components/teamTile'
+import { useTextRem } from '../components/useTextRem'
 import { ValueText } from '../components/ValueText'
 import {
   VerticalToggle,
@@ -263,10 +265,13 @@ export function DivisionScheduleGrid({
   })
   useImperativeHandle(ref, () => ({ flush: numbers.flush }))
   // Every row is one height in both halves, which keeps a division's name
-  // level with its cells.
-  const head = [styles.row, styles.head]
-  const row = [styles.row, styles.body]
-  const constraintsWidth = { width: theme.rem(CONSTRAINTS_WIDTH_REM) }
+  // level with its cells: room for a two-line title, and for two lines of a
+  // value or the preferred days' toggle. A column's width follows the text
+  // too, so its title's words stay whole.
+  const textRem = useTextRem()
+  const head = [styles.row, { height: textRem(3.25) }]
+  const row = [styles.row, { height: textRem(4) }]
+  const constraintsWidth = { width: textRem(CONSTRAINTS_WIDTH_REM) }
   const rows = useLeaving(divisions, idOf)
   /** One half of each row, which comes and goes with its other half. */
   const half = (
@@ -291,7 +296,10 @@ export function DivisionScheduleGrid({
         {/* The names stay put while the cells scroll beside them. */}
         <View
           testID="division-schedule-names"
-          style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}
+          style={[
+            styles.names,
+            { width: textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM) }
+          ]}
         >
           <View style={head}>
             {leagueEmblem == null ? (
@@ -362,7 +370,7 @@ export function DivisionScheduleGrid({
                   style={[
                     styles.cell,
                     styles.headText,
-                    { width: theme.rem(column.widthRem) }
+                    { width: textRem(column.widthRem) }
                   ]}
                 >
                   {column.title}
@@ -388,7 +396,7 @@ export function DivisionScheduleGrid({
                   {GRID_COLUMNS.map(column => {
                     const group = groupOf(division.id)
                     const value = column.value(division, group)
-                    const width = { width: theme.rem(column.widthRem) }
+                    const width = { width: textRem(column.widthRem) }
                     const id = column.id
                     // The count is the division's teams, which its own page changes.
                     if (id === 'teams')
@@ -563,9 +571,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     overflow: 'hidden' as const
   },
   table: { flexDirection: 'row' as const },
-  // A rule down the names' side, where the cells slide under.
+  // A rule down the names' side, where the cells slide under. However large
+  // the text, the cells keep room to be read in beside the names.
   names: {
     flexShrink: 0,
+    maxWidth: '60%' as const,
     borderRightWidth: 1,
     borderRightColor: theme.defaultBorderColor
   },
@@ -577,10 +587,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.defaultBorderColor
   },
-  // Room for a two-line title.
-  head: { height: theme.rem(3.25) },
-  // Room for two lines of a value, or the preferred days' toggle.
-  body: { height: theme.rem(4) },
   headText: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.75),
