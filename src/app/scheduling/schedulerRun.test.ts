@@ -268,6 +268,127 @@ describe('the run of a league’s next schedule', () => {
     ).deep.equals([['szn_now'], ['szn_now', 'szn_past']])
   })
 
+  describe('a change made around a save', () => {
+    /**
+     * A run with a first change's save on its way. Each save waits to land,
+     * and `sent` says whether each counted its games in both leagues.
+     */
+    async function saving(): Promise<{
+      set: (value: boolean) => void
+      sent: boolean[]
+      land: (fails?: boolean) => void
+      read: () => Promise<unknown>
+      error: () => string
+    }> {
+      const { client } = server()
+      const sent: boolean[] = []
+      const held: Array<(fails: boolean) => void> = []
+      client.saveCrossSchedule = async (_id, run) => {
+        sent.push(run.countInBoth)
+        await new Promise<void>((resolve, reject) => {
+          held.push(fails => {
+            if (fails) reject(new Error('down'))
+            else resolve()
+          })
+        })
+        return run
+      }
+      const read = async (): Promise<unknown> =>
+        await readSchedulerRun(client, WEST, 'szn_now')
+      await read()
+      const set = (value: boolean): void => {
+        setRunCountInBoth(client, WEST, value)
+      }
+      set(false)
+      await rest()
+      expect(sent).deep.equals([false])
+      return {
+        set,
+        sent,
+        land: (fails = false) => {
+          held.shift()?.(fails)
+        },
+        read,
+        error: () => schedulerRun(client, WEST).error
+      }
+    }
+    const rest = async (): Promise<void> => {
+      await pause(RUN_SAVE_MS + 30)
+    }
+
+    it('is saved after one that the save on its way took along, with nothing left to save when it rests', async () => {
+      const { set, sent, land } = await saving()
+      set(true)
+      land()
+      await pause()
+      expect(sent).deep.equals([false, true])
+      land()
+      await rest()
+      set(false)
+      await rest()
+      expect(sent).deep.equals([false, true, false])
+    })
+
+    it('is saved whenever it is made as the last save ends, and so is the next', async () => {
+      const orders = Array.from({ length: 12 }, async (_, turns) => {
+        const { set, sent, land } = await saving()
+        land()
+        for (let turn = 0; turn < turns; turn++) await Promise.resolve()
+        set(true)
+        // The save on its way takes it along, or it waits for its own.
+        await pause()
+        land()
+        await rest()
+        land()
+        await pause()
+        set(false)
+        await rest()
+        return sent
+      })
+      for (const sent of await Promise.all(orders))
+        expect(sent).deep.equals([false, true, false])
+    })
+
+    it('is sent before the run is read by the next screen, whatever was saved before', async () => {
+      const { set, sent, land, read } = await saving()
+      set(true)
+      land()
+      await pause()
+      land()
+      await rest()
+      // Its screen is left before the change has rested.
+      set(false)
+      let answered = false
+      const reading = read().then(() => {
+        answered = true
+      })
+      await pause(20)
+      expect([sent, answered]).deep.equals([[false, true, false], false])
+      land()
+      await reading
+      expect(answered).equals(true)
+    })
+
+    it('is tried itself when the save it was made during fails', async () => {
+      const { set, sent, land, error } = await saving()
+      set(true)
+      await rest()
+      land(true)
+      await pause()
+      expect([sent, error()]).deep.equals([[false, true], ''])
+      // Failing too, it waits for the next change, which clears the error.
+      land(true)
+      await rest()
+      expect(sent).length(2)
+      expect(error()).includes('could not be saved')
+      set(false)
+      await rest()
+      land()
+      await pause()
+      expect([sent, error()]).deep.equals([[false, true, false], ''])
+    })
+  })
+
   it('reads the saved run back, named, and an added league again only once it is marked changed', async () => {
     const { client, reads } = server({
       leagues: [{ leagueId: EAST, seasonId: 'szn_past' }],

@@ -171,7 +171,32 @@ function savedRun({ leagues, groups, countInBoth }: RunState): CrossSchedule {
   }
 }
 
-/** Saves the run as it is, and again while it changes: one save at a time. */
+/** Saves the run as it is, and again while it changes. */
+async function saveChanges(
+  client: TeamStationClient,
+  leagueId: string,
+  entry: Entry
+): Promise<void> {
+  let error = ''
+  while (entry.dirty && error === '') {
+    const { edits } = entry
+    entry.dirty = false
+    try {
+      await client.saveCrossSchedule(leagueId, savedRun(entry.state))
+    } catch {
+      // Sent again with the next change, one made meanwhile included, or when
+      // the run is next read.
+      entry.dirty = true
+      if (entry.edits === edits)
+        error = 'The leagues in this schedule could not be saved. Try again.'
+    }
+  }
+  // Before anyone is told, so that a change made then starts its own save.
+  entry.writing = undefined
+  if (entry.state.error !== error) show(entry, { error })
+}
+
+/** Saves what has changed, one save at a time. */
 async function write(
   client: TeamStationClient,
   leagueId: string,
@@ -179,23 +204,10 @@ async function write(
 ): Promise<void> {
   clearTimeout(entry.timer)
   entry.timer = undefined
-  entry.writing ??= (async () => {
-    try {
-      while (entry.dirty) {
-        entry.dirty = false
-        await client.saveCrossSchedule(leagueId, savedRun(entry.state))
-      }
-      if (entry.state.error !== '') show(entry, { error: '' })
-    } catch {
-      // Sent again with the next change, or when the run is next read.
-      entry.dirty = true
-      show(entry, {
-        error: 'The leagues in this schedule could not be saved. Try again.'
-      })
-    } finally {
-      entry.writing = undefined
-    }
-  })()
+  // It starts once `writing` is set, so its end always clears it.
+  entry.writing ??= Promise.resolve().then(
+    async () => await saveChanges(client, leagueId, entry)
+  )
   await entry.writing
 }
 
