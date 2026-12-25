@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform } from 'react-native'
 
@@ -13,6 +13,7 @@ import {
 } from '../../test/fakeCandidateClient'
 import { heldTimers } from '../../test/fakeScreenScope'
 import { measureBoxes } from '../../test/measureBoxes'
+import { act } from '../../test/settledAct'
 import { eventually } from '../../test/testTime'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ExistingPlayerSheet } from './ExistingPlayerSheet'

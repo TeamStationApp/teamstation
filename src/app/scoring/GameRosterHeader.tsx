@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { lstrings } from '../locales/strings'
-import { ScoringSheet } from './ScoringSheet'
+import { KeptWhileLeaving, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 
 export function GameRosterHeader({
@@ -66,23 +66,26 @@ export function GameRosterHeader({
           </Pressable>
         )}
       </View>
-      {helpOpen && (
-        <ScoringSheet
-          title="Game roster"
-          placement="center"
-          done
-          onClose={() => {
-            setHelpOpen(false)
-          }}
-        >
-          <Text style={{ ...text, lineHeight: 23 }}>
-            Toggle a player off to remove them from this current game's roster.
-            This will prevent them from showing up as options in the batting
-            lineup and defensive positions. This will not affect future games,
-            where all players are rostered by default.
-          </Text>
-        </ScoringSheet>
-      )}
+      <KeptWhileLeaving of={helpOpen ? true : undefined}>
+        {(_open, visible) => (
+          <ScoringSheet
+            visible={visible}
+            title="Game roster"
+            placement="center"
+            done
+            onClose={() => {
+              setHelpOpen(false)
+            }}
+          >
+            <Text style={{ ...text, lineHeight: 23 }}>
+              Toggle a player off to remove them from this current game's
+              roster. This will prevent them from showing up as options in the
+              batting lineup and defensive positions. This will not affect
+              future games, where all players are rostered by default.
+            </Text>
+          </ScoringSheet>
+        )}
+      </KeptWhileLeaving>
     </>
   )
 }

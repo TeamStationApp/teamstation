@@ -1106,7 +1106,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           {team}
         </Text>
       </View>
-      {problem != null && <ScoringError message={problem} />}
+      <ScoringError message={problem} />
       {replaced != null && (
         <View style={{ padding: 12, gap: 8 }}>
           <Text accessibilityRole="alert" style={text}>

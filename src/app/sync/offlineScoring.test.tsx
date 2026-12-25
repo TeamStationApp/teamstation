@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { afterEach, before, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act as reactAct } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
@@ -20,6 +20,7 @@ import {
 } from '../../test/offlineFieldServer'
 import { prepareOffline } from '../../test/offlineSetTesting'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import {
   sql,
   testSqliteExecutor,
@@ -353,6 +354,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     await input('Last Name', 'Betts')
     await click('Create Player')
     await settle()
+    await click('Lineup')
     await click('Add Mookie B to Lineup')
     await click('Save Rosters')
     await settle()
@@ -783,6 +785,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await click('Create Player')
       await settle()
       // A lineup change: he bats at the end, saved and shown at once.
+      await click('Lineup')
       await click('Add Mookie B to Lineup')
       await click('Save Rosters')
       await settle()
@@ -790,6 +793,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await click('Open scoring menu')
       await click('Set Team Rosters')
       expect(hasLabel('Refreshing game')).equals(false)
+      await click('Lineup')
       expect(hasLabel('Add Mookie B to Lineup')).equals(false)
       expect(document.body.textContent).includes('Mookie B')
       // A defense change: the whole defense cleared, and the field waits
@@ -1179,6 +1183,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await input('Last Name', 'Betts')
       await click('Create Player')
       await settle()
+      await click('Lineup')
       await click('Add Mookie B to Lineup')
       await click('Save Rosters')
       await settle()
@@ -2017,11 +2022,18 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
           ? 'Confirm Swap'
           : 'Reset and Swap'
         const tapped = Date.now()
-        await click(label)
-        expect(hasLabel(label)).equals(false)
-        await settle(100)
+        // React's own `act`: the sides are timed, not the sheet's way out.
+        await reactAct(async () => {
+          document
+            .querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+            .click()
+          await new Promise(resolve => setTimeout(resolve, 100))
+        })
         expect(homeOf()).equals('Hawks 0 · Owls 0')
-        return Date.now() - tapped
+        const took = Date.now() - tapped
+        await settle(100)
+        expect(hasLabel(label)).equals(false)
+        return took
       }
 
       describe("when another device's swap or reset is accepted first (#260)", function () {

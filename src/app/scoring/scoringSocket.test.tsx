@@ -2,7 +2,7 @@ import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
@@ -39,6 +39,7 @@ import {
 import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
 import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringRoster } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { testCachingClient } from '../../test/testCachingClient'
 import type { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'
@@ -845,6 +846,7 @@ describe('the scoring screen on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
     ].at(-1)!
@@ -1787,6 +1789,7 @@ describe('the scoring screen on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     // A pitch is in: the last two batters change places.
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
@@ -1886,6 +1889,7 @@ describe('the scoring screen on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
     ].at(-1)!
@@ -2343,6 +2347,7 @@ describe('the scoring screen on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const last = [
       ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
     ].at(-1)!
@@ -3152,6 +3157,7 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const before = order()
     expect(before).length(9)
     const theirs = await swapLeadoff(await other())
@@ -3173,6 +3179,7 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const before = order()
     const theirs = await swapLeadoff(await other())
     expect(theirs).not.deep.equals(before)
@@ -3201,12 +3208,15 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const before = order()
     // A scorer without roster rights makes placeholders from Create Player.
     const sheet = 'Number of placeholder players'
+    await click('Roster')
     await click('Create Player')
     await settle()
     expect(shown(sheet)).equals(true)
+    await click('Lineup')
     const theirs = await swapLeadoff(await other())
     digest.value = 'd2'
     await changes.lineups('d2')
@@ -3232,6 +3242,7 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const removed = order()[8]
     await click(`Remove ${removed}`)
     const mine = order()
@@ -3262,6 +3273,7 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     expect(order()).deep.equals(theirs)
     expect(document.querySelector('[data-testid="scoringNotice"]')).equals(null)
     await click('Cancel')
@@ -3272,6 +3284,7 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     await click('Open scoring menu')
     await click('Set Team Rosters')
     await settle()
+    await click('Lineup')
     const removed = order()[8]
     await click(`Remove ${removed}`)
     const mine = order()

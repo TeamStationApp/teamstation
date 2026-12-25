@@ -8,6 +8,7 @@ import {
   setTrajectory
 } from '../../fieldPointer'
 import { scriptLiteral } from '../../pageScript'
+import { staying } from '../../staying'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -141,7 +142,7 @@ export function fieldPlays(ctx: HarnessContext, scorer: WebScorer): FieldPlays {
     await page.waitForSelector(css, { hidden: true, timeout })
   }
   const has = async (css: string): Promise<boolean> =>
-    (await page.$(css)) != null
+    (await page.$(staying(css))) != null
   /** Taps `label` until `css` shows, for a tap a redraw swallows. */
   const tapUntil = async (
     label: string,

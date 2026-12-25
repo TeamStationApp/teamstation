@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { rosterPane } from '../../../rigs/rosterPane'
 
 /**
  * Coach Game end to end on the web: a head coach's own team in a game, in
@@ -256,6 +257,7 @@ class Web {
         : `[aria-label="${label}"][role="${role}"]`
     await this.page.waitForSelector(css)
     await this.m.tapOn({ css, timeout: 15000 })
+    if (role === 'tab') await rosterPane(this.page, label)
   }
 
   async tapEnabled(label: string): Promise<void> {

@@ -39,13 +39,24 @@ const middle = (b: Bounds): Point => ({
 const at = ({ x, y }: Point): string => `${Math.round(x)},${Math.round(y)}`
 
 /** The bounds of the control or row the screen labels `label`, now. */
+/** Where `label` is drawn, once two reads agree: a menu grows as it opens. */
 async function boundsOf(field: ScoringField, label: string): Promise<Bounds> {
-  let found: Node | undefined
+  let last: Bounds | undefined
   await eventually(async () => {
-    found = await field.app.find(label)
-    expect(found?.bounds, `${label} on screen`).not.equals(undefined)
+    const found: Node | undefined = await field.app.find(label)
+    const before = last
+    last = found?.bounds
+    expect(last, `${label} on screen`).not.equals(undefined)
+    expect(last, `${label} at rest`).deep.equals(before)
   }, 15000)
-  return found!.bounds!
+  return last!
+}
+
+/** Waits until the menu or row `label` has gone back into its button. */
+async function closed(field: ScoringField, label: string): Promise<void> {
+  await eventually(async () => {
+    expect(await field.showing(label), `${label} closed`).equals(false)
+  }, 5000)
 }
 
 /**
@@ -122,6 +133,7 @@ async function moreToBase(ctx: HarnessContext): Promise<void> {
   await field.tap('More')
   const parent = await boundsOf(field, 'Put Batter on Base')
   await field.tap('Put Batter on Base')
+  await boundsOf(field, 'First')
   const bases = await rowsOf(field, ['First', 'Second', 'Third'])
   const furthest = [...bases.rows.entries()].sort(
     ([, a], [, b]) => Math.abs(b.y - parent.y) - Math.abs(a.y - parent.y)
@@ -129,7 +141,7 @@ async function moreToBase(ctx: HarnessContext): Promise<void> {
   const [base, target] = furthest
   await field.m.takeScreenshot({ path: ctx.artifact('more-tapped-open.png') })
   await dismiss(field, Math.min(parent.y, bases.top), 'Dismiss More')
-  expect(await field.showing('Put Batter on Base'), 'More closed').equals(false)
+  await closed(field, 'Put Batter on Base')
 
   const row = middle(parent)
   const leaf = middle(target)
@@ -154,7 +166,7 @@ async function moreToBase(ctx: HarnessContext): Promise<void> {
         await field.labels(/^Undo /),
         `the release on ${base} chose it`
       ).deep.equals(['Undo Put Batter on Base'])
-      expect(await field.showing('Batter base'), 'submenu closed').equals(false)
+      await closed(field, 'Batter base')
     }
   })
   await field.tap('Undo Put Batter on Base')
@@ -222,14 +234,8 @@ async function swingToOut(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('ground-out', {
     expect: [{ text: prompt.source }],
     readBack: async () => {
-      expect(
-        await field.showing('Batter Out options'),
-        'submenu closed'
-      ).equals(false)
-      expect(
-        await field.showing('Swing in Play outcomes'),
-        'menu closed'
-      ).equals(false)
+      await closed(field, 'Batter Out options')
+      await closed(field, 'Swing in Play outcomes')
     }
   })
 }
@@ -294,11 +300,8 @@ async function swingToDoublePlay(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('double-play-643', {
     expect: [{ text: trajectory }, { text: 'Undo Double Play 6-4-3' }],
     readBack: async () => {
-      expect(await field.showing('Double play'), 'submenu closed').equals(false)
-      expect(
-        await field.showing('Swing in Play outcomes'),
-        'menu closed'
-      ).equals(false)
+      await closed(field, 'Double play')
+      await closed(field, 'Swing in Play outcomes')
     }
   })
   await field.tap('Undo Double Play 6-4-3')
