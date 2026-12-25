@@ -15,7 +15,7 @@ import type { Database } from '../db/database'
 import { likeLiteral } from '../db/likeText'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
-import { findSlug } from '../slugs/slugs'
+import { findSlug, slugFor } from '../slugs/slugs'
 import { personAffiliations } from '../users/personAffiliations'
 import { readerOf } from '../users/readerNames'
 import { requireSignedInNodeAdmin } from './nodeAdministration'
@@ -377,6 +377,7 @@ export async function personAdministration(
     userId: user.id,
     displayName: user.display_name,
     avatarUrl: space == null ? null : imageUrl(space, user.avatar_path),
+    slug: await slugFor(db, { kind: 'user', id: user.id }),
     emails,
     lastActiveAt: lastActive?.toISOString() ?? null,
     affiliations
