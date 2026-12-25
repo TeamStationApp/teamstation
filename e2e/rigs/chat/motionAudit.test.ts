@@ -9,6 +9,7 @@ import {
 } from '../../core/motion'
 import {
   type ChangeOptions,
+  clearOfTheBand,
   type EasedBy,
   historyFlags,
   isOfflineBar,
@@ -591,7 +592,7 @@ describe('the motion audit of a phone’s recording', () => {
   })
 
   it('calls neither what the recording skipped frames by', () => {
-    const steps = between([10, 1])
+    const steps = between([10, 0.2])
     const times = dense(steps.length).map((time, i) =>
       i >= 20 ? time + 0.1 : time
     )
@@ -614,6 +615,11 @@ describe('the motion audit of a phone’s recording', () => {
     // Something else is drawn there.
     const other = strip().map((light, i) => (light * (i % 7)) % 255)
     expect(shiftOf(strip(), other)).to.equal(undefined)
+    // A long message comes: further than half the strip, which is the lower
+    // 60 lines here, and back.
+    expect(shiftOf(strip(), strip(-110), 100)).to.equal(-110)
+    expect(shiftOf(strip(), strip(110), 100)).to.equal(110)
+    expect(shiftOf(strip(), strip(-110))).to.equal(undefined)
   })
 
   it('finds rows that jump, and passes rows that ease', () => {
@@ -669,14 +675,48 @@ describe('the motion audit of a phone’s recording', () => {
   })
 
   it('gives something small that fades the shorter time it takes', () => {
-    const tiles = between([20, 7])
+    const tiles = between([20, 5])
     const judged = (means: number[]): string =>
       judgeChange(recording({ tiles, means }), change).verdict
     expect(judged(tiles.map(by => by / 100))).to.equal('moves')
     expect(judged(tiles)).to.equal('snaps')
+    // A dark button, all of it in two tiles; the same step over a dozen of them.
+    const button = between([132, 33])
+    const over = (count: number): string =>
+      judgeChange(
+        recording({
+          tiles: button,
+          means: button.map(by => (by * count) / 288)
+        }),
+        change
+      ).verdict
+    expect(over(2)).to.equal('moves')
+    expect(over(12)).to.equal('snaps')
+    // An overlay that goes takes that time too, but does not go in one frame.
+    const closes = (steps: number[]): string =>
+      judgeChange(recording({ tiles: between(steps), means: between(steps) }), {
+        ...change,
+        fadesOut: true
+      }).verdict
+    expect(closes([20, 5])).to.equal('moves')
+    expect(closes([20, 2])).to.equal('snaps')
     expect(
       judgeChange(recording({ tiles: between([20, 1]) }), change).verdict
     ).to.equal('snaps')
+  })
+
+  it('judges what slides over the rows as a whole', () => {
+    const means = between([25, 25, 20, 15, 9, 4])
+    const tiles = between([4, 176, 0.4])
+    const all = recording({ means, tiles })
+    expect(judgeChange(all, change).verdict).to.equal('snaps')
+    expect(judgeChange(all, { ...change, covers: true }).verdict).to.equal(
+      'moves'
+    )
+    const pops = recording({ means: between([80]), tiles: between([176]) })
+    expect(judgeChange(pops, { ...change, covers: true }).verdict).to.equal(
+      'snaps'
+    )
   })
 
   it('finds rows that jump beside something that eases', () => {
@@ -686,6 +726,16 @@ describe('the motion audit of a phone’s recording', () => {
     const strips = { ...change, strip: { top: 0, bottom: 1 } }
     expect(judgeChange(recording(all), strips).verdict).to.equal('snaps')
     expect(judgeChange(recording(all), change).verdict).to.equal('moves')
+  })
+
+  it('judges the rows where the composer’s band stands neither before nor after', () => {
+    const [low, high] = [
+      { top: 0.6, bottom: 0.85 },
+      { top: 0.4, bottom: 0.65 }
+    ]
+    expect(clearOfTheBand(low, high)).to.equal(high)
+    expect(clearOfTheBand(high, low)).to.equal(high)
+    expect(clearOfTheBand(low, undefined), 'left the chat').to.equal(low)
   })
 
   it('judges what a photo picker was over from when it has gone', () => {

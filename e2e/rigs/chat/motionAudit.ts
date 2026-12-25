@@ -78,6 +78,17 @@ export interface ChangeOptions {
    * photo picker), so there it is judged from when that has gone.
    */
   pickerOnPhone?: boolean
+  /**
+   * A screen or a panel comes over the rows. Its edge goes over any one place
+   * in a frame, so a phone's recording is judged as a whole alone: something
+   * small that pops at the same time is not seen there.
+   */
+  covers?: boolean
+  /**
+   * All it does is take an overlay away, which fades out in 120 ms: on a phone
+   * up to five sixths of that in one frame passes for a late start.
+   */
+  fadesOut?: boolean
   /** Nothing need show of it: that the rows stay where they are is its proof. */
   unseen?: boolean
   /**
@@ -1094,6 +1105,8 @@ const REST_MS = 1000
 const NOISE = 0.1
 /** What changes the whole screen by no more than this is an icon or a word. */
 const SMALL = 0.3
+/** Or by no more than this many of its tiles would, a hundredth of it. */
+const SMALL_TILES = 3
 /** And of the one tile of the screen that changed most. */
 const TILE_NOISE = 1
 /**
@@ -1102,34 +1115,46 @@ const TILE_NOISE = 1
  * Android phone's screen is recorded only as it can be.
  */
 const SKIPPED_S = 0.05
+/** What a move takes, and what fades in and out (`FADE_IN`, `FADE_OUT`). */
+const MOVE_MS = 220
+const FADE_IN_MS = 160
+const FADE_OUT_MS = 120
 /** The app's motions here take 220 ms at most. */
 const MOTION_S = 0.25
 /** More of a change in one frame than the app's curve makes there, by this, is a snap. */
 const PHONE_SLACK = 0.1
 /** A phone can lose one frame as a motion begins: what begins it is drawn then. */
-const FIRST_S = 2 / 60
+const LOST_S = 1 / 60
 
 /**
  * The most of its way an eased move makes in the step `at` of a recording,
  * whose steps are the frames that `moved`. A recording repeats a frame while
  * the app draws none, so the time is that since the last one that moved, up to
- * a skipped pause; and for the first, one lost frame. So a jump of up to two
- * thirds of the way, the rest eased, passes for a late start.
+ * a skipped pause; and for the first, one lost frame: on top of a pause for
+ * the rows. So a jump of up to two thirds of the way, the rest eased, passes
+ * for a late start, and of up to nine tenths where the recording paused just
+ * before it.
  */
 function mostIn(
   at: number,
   times: number[],
   moved: (i: number) => boolean,
-  fades = false
+  takes = MOVE_MS
 ): number {
   let since = at - 1
   while (since > 0 && times[at] - times[since] < SKIPPED_S && !moved(since))
     since--
-  const seconds =
-    since > 0 && moved(since)
-      ? times[at] - times[since]
-      : Math.max(FIRST_S, times[at] - times[at - 1])
-  return appEase(Math.min(SKIPPED_S, seconds) * 1000, fades) + PHONE_SLACK
+  const goesOn = since > 0 && moved(since)
+  const seconds = Math.min(
+    SKIPPED_S,
+    times[at] - times[goesOn ? since : at - 1]
+  )
+  // A fade has done nearly all it does in a pause and a frame: with both, one
+  // that popped in would pass.
+  const late =
+    takes === MOVE_MS ? seconds + LOST_S : Math.max(2 * LOST_S, seconds)
+  const ms = (goesOn ? seconds : late) * 1000
+  return appEase((ms * MOVE_MS) / takes) + PHONE_SLACK
 }
 
 /** The offline bar's own brightness (`OFFLINE_BANNER_BACKGROUND`), and how near counts. */
@@ -1167,7 +1192,7 @@ export function verdictOf(
   steps: number[],
   times: number[],
   noise = NOISE,
-  fades = false
+  takes = FADE_IN_MS
 ): {
   verdict: AuditRow['verdict']
   detail: string
@@ -1198,7 +1223,7 @@ export function verdictOf(
   // What is a tenth of it or less, a caret's blink say, does not begin it.
   const eased =
     share <=
-    mostIn(at, times, i => steps[i] >= Math.max(floor, largest / 10), fades)
+    mostIn(at, times, i => steps[i] >= Math.max(floor, largest / 10), takes)
   if (!eased && skipped > SKIPPED_S)
     return {
       verdict: 'unseen',
@@ -1213,21 +1238,33 @@ export function verdictOf(
 /** Rows of a strip of the screen, one brightness for each, in a few columns. */
 export type Profile = Float32Array
 
+/** How far down the screen the header reaches, under which the rows go. */
+const HEADER = 0.2
+
 /** How many columns a strip is read in: a line of words fills only some. */
 const COLUMNS = 4
 
 /**
- * How far down a strip of the screen went between two frames, in its own
- * lines: 0 where it stands, and none where no one distance explains the new
- * frame, as where something else is drawn there.
+ * How far down a strip of the screen went between two frames, in lines of
+ * it: 0 where it stands, and none where no one distance explains the new
+ * frame, as where something else is drawn there. The strip is what lies
+ * below the first `above` lines, into which its rows are followed and out of
+ * which they come.
  */
-export function shiftOf(before: Profile, after: Profile): number | undefined {
+export function shiftOf(
+  before: Profile,
+  after: Profile,
+  above = 0
+): number | undefined {
   const lines = before.length / COLUMNS
-  const reach = Math.floor(lines / 2)
+  const strip = lines - above
+  const reach = Math.floor(strip / 2) + above
   const off = (by: number): number => {
     let sum = 0
-    const from = Math.max(0, by)
-    const to = Math.min(lines, lines + by)
+    // The rows of the strip that went up are looked for above it, and those
+    // in it that came down are looked for there.
+    const from = by < 0 ? Math.max(0, above + by) : Math.max(above, by)
+    const to = by < 0 ? lines + by : lines
     for (let y = from; y < to; y++)
       for (let c = 0; c < COLUMNS; c++)
         sum += Math.abs(after[y * COLUMNS + c] - before[(y - by) * COLUMNS + c])
@@ -1387,15 +1424,24 @@ export async function readRecording(file: string): Promise<Recording> {
 }
 
 /** One change of a step, as `judgeChange` is told of it, in the recording's seconds. */
+interface Strip {
+  top: number
+  bottom: number
+}
+
 export interface RecordedChange {
   start: number
   end: number
   /** Where the strip of rows above the composer is, as shares of the screen's height. */
-  strip?: { top: number; bottom: number }
+  strip?: Strip
   /** Another app's screen, the photo picker, comes and goes in it. */
   picker?: boolean
   /** Nothing need show of it (`ChangeOptions.unseen`). */
   unseen?: boolean
+  /** All it does is fade something out (`ChangeOptions.fadesOut`). */
+  fadesOut?: boolean
+  /** Something slides over the rows (`ChangeOptions.covers`). */
+  covers?: boolean
 }
 
 /**
@@ -1407,6 +1453,15 @@ export interface RecordedChange {
  * one's, and can both fail it and, moving, stand for one that never showed.
  */
 const EARLY_S = 0.2
+
+/**
+ * The strip of rows to judge, given where the composer's band stood before a
+ * change and after it: above the higher of the two, for what the band grows by,
+ * a row of chips say, comes there and is no row that moved.
+ */
+export function clearOfTheBand(before: Strip, after: Strip | undefined): Strip {
+  return after != null && after.bottom < before.bottom ? after : before
+}
 
 /** How much of the screen another app's comes or goes over at once. */
 const WHOLE_SCREEN = 0.5
@@ -1437,11 +1492,23 @@ export function judgeChange(
     )
   const at = within(times)
 
+  // How bright it is changes as something fades, which takes less time than a
+  // move; the rows' own way is judged by a move's (`rowJumps`).
   // Something small, an icon or a word, only ever fades, in 120 ms: up to five
   // sixths of that in one frame passes for a late start.
-  const small = Math.max(...calm(recording.means)) < SMALL
-  const whole = verdictOf(calm(recording.means), at, NOISE, small)
-  const place = verdictOf(calm(recording.tiles), at, TILE_NOISE, small)
+  const means = calm(recording.means)
+  const most = means.indexOf(Math.max(...means))
+  // So does a button, however dark: its change is all in a few tiles.
+  const small =
+    means[most] < SMALL ||
+    means[most] * TILES.across * TILES.down <=
+      SMALL_TILES * within(recording.tiles)[most]
+  const takes = small || change.fadesOut === true ? FADE_OUT_MS : FADE_IN_MS
+  const whole = verdictOf(calm(recording.means), at, NOISE, takes)
+  const place =
+    change.covers === true
+      ? whole
+      : verdictOf(calm(recording.tiles), at, TILE_NOISE, takes)
   const { strip } = change
   const rows =
     strip == null
@@ -1449,12 +1516,14 @@ export function judgeChange(
       : rowJumps(
           within(recording.profiles).map((profile, i, all) => {
             if (i === 0 || recording.lifted[first + i]) return undefined
+            const top = Math.round(strip.top * recording.lines)
+            const over = Math.min(top, Math.round(HEADER * recording.lines))
             const cut = (from: Profile): Profile =>
               from.subarray(
-                Math.round(strip.top * recording.lines) * COLUMNS,
+                over * COLUMNS,
                 Math.round(strip.bottom * recording.lines) * COLUMNS
               )
-            const by = shiftOf(cut(all[i - 1]), cut(profile))
+            const by = shiftOf(cut(all[i - 1]), cut(profile), top - over)
             return by == null ? undefined : by * PER_LINE
           }),
           at,
@@ -1623,21 +1692,27 @@ export class MotionAudit {
       // A page that scrolls takes its rows further than any motion does, and a
       // menu's closing sheet and its copy of the message move over them.
       const strip =
-        made == null && asked.menu !== true
+        made == null && asked.menu !== true && asked.covers !== true
           ? await this.aboveTheComposer()
           : undefined
       await delay(250)
       const from = Date.now()
       await act()
       await delay(REST_MS)
+      const to = Date.now()
       this.pending.push({
         change,
         easedBy,
         picker: asked.pickerOnPhone,
+        fadesOut: asked.fadesOut,
+        covers: asked.covers,
         unseen: asked.unseen,
-        strip,
+        strip:
+          strip == null
+            ? undefined
+            : clearOfTheBand(strip, await this.aboveTheComposer()),
         from,
-        to: Date.now()
+        to
       })
       return
     }

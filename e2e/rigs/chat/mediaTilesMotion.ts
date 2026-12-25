@@ -1015,10 +1015,15 @@ async function motionSteps(
         })
       })
     }
-    await audit.change('pin-list-opens', 1, async () => {
-      await chat.tapId('chat-pinned-summary')
-      await chat.shown({ id: 'chat-pin-' + words.id })
-    })
+    await audit.change(
+      'pin-list-opens',
+      1,
+      async () => {
+        await chat.tapId('chat-pinned-summary')
+        await chat.shown({ id: 'chat-pin-' + words.id })
+      },
+      { covers: true }
+    )
     await audit.change('pin-added-in-the-list', 1, async () => {
       await a.pinChatMessage(s.main, extra.id, true)
       await chat.shown({ id: 'chat-pin-' + extra.id })
@@ -1040,10 +1045,15 @@ async function motionSteps(
       },
       { about: /^(chat-pin-|Pinned messages)/ }
     )
-    await audit.change('pin-list-closes', 1, async () => {
-      await chat.closeMenu()
-      await chat.gone({ id: 'chat-pin-' + words.id })
-    })
+    await audit.change(
+      'pin-list-closes',
+      1,
+      async () => {
+        await chat.closeMenu()
+        await chat.gone({ id: 'chat-pin-' + words.id })
+      },
+      { fadesOut: true }
+    )
     for (const id of [other.id, words.id])
       await a.pinChatMessage(s.main, id, false)
     const theirNote = await postAs(world, 'B', s.main, 'One more note')
@@ -1058,10 +1068,15 @@ async function motionSteps(
       },
       { menu: true }
     )
-    await audit.change('confirmation-closes', 1, async () => {
-      await chat.tapId('chat-safety-cancel')
-      await chat.gone({ id: 'chat-safety-cancel' })
-    })
+    await audit.change(
+      'confirmation-closes',
+      1,
+      async () => {
+        await chat.tapId('chat-safety-cancel')
+        await chat.gone({ id: 'chat-safety-cancel' })
+      },
+      { fadesOut: true }
+    )
   })
   await audit.step('20-history-header', async () => {
     await chat.open(s.empty)
@@ -1353,7 +1368,7 @@ async function motionSteps(
           await chat.tapId('chat-conversation-identity')
           await chat.shown({ id: 'chat-info-hero' })
         },
-        { rides: KEPT_IN_PLACE }
+        { covers: true, rides: KEPT_IN_PLACE }
       )
       await b.sendText(s.main, 'Sent while information covers the chat')
       await audit.change(
@@ -1364,7 +1379,7 @@ async function motionSteps(
           else await chat.back()
           await chat.gone({ id: 'chat-info-hero' })
         },
-        { maxMs: 8000, rides: KEPT_IN_PLACE }
+        { covers: true, maxMs: 8000, rides: KEPT_IN_PLACE }
       )
       audit.hold(
         `everything-in-place-after-information${by}`,
@@ -1391,7 +1406,7 @@ async function motionSteps(
         await chat.back()
         await delay(800)
       },
-      { rides: KEPT_IN_PLACE }
+      { covers: true, rides: KEPT_IN_PLACE }
     )
     if (platform === 'ios') {
       await m.tapOn({ id: 'chat-conversation-' + s.main })
@@ -1403,9 +1418,14 @@ async function motionSteps(
         await m.tapOn({ text: 'Not Now' })
         await delay(1000)
       }
-      await audit.change('left-for-the-list-by-a-drag', 1, async () => {
-        await chat.dragBack()
-      })
+      await audit.change(
+        'left-for-the-list-by-a-drag',
+        1,
+        async () => {
+          await chat.dragBack()
+        },
+        { covers: true }
+      )
     }
     for (const one of pinned) await a.pinChatMessage(s.main, one.id, false)
     // Blocked from the safety words, in a chat whose newest is their photo.
