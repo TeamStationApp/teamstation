@@ -3,6 +3,7 @@
 ## Unreleased
 
 - fixed: Notifications says its title once: on the page, and in the header only after the page has scrolled past it
+- fixed: Notifications stays where it is scrolled to when Pending, Sent or History is pressed, and eases to its place when the new list is too short for it, instead of jumping to the top
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
 - changed: A single notice eases as it changes: from loading to its words, an answer's buttons going, an error opening and closing, its status word and a device approval's code and buttons; a button on its way out takes no press
 - changed: Notifications eases every change to its lists: a card that arrives or leaves, the first page, a change of list, an error, the end of the list and a device approval's actions; a card's pressed button keeps its width while it works, so the one beside it stays where it was
