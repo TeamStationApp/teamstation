@@ -254,9 +254,13 @@ const FOOTER_PARTS = ['bar', 'cancel', 'save', 'mic']
  */
 async function boundsUnder(
   phone: OfflinePhone,
-  tab: string
+  tab: string,
+  /** Told whether the offline line was on screen in the same hierarchy. */
+  seen?: { line: boolean }
 ): Promise<Record<string, Rect>> {
   const all = await phone.nodes()
+  if (seen != null)
+    seen.line = all.some(n => label(n) === OFFLINE_LINE && phone.onScreen(n))
   const read: Record<string, Rect> = {}
   for (const [key, name] of Object.entries({
     ...UNDER_NOTICE,
@@ -319,9 +323,33 @@ function moved(
     .map(([key]) => key)
 }
 
-/** One tab's reads: before the notice, with it, and once it has gone. */
+/**
+ * Opens Set Team Rosters from the scoring menu and goes to `tab`. A narrow
+ * phone opens the sheet as tabs; a wide one on Roster too.
+ */
+async function openRostersOn(
+  phone: OfflinePhone,
+  tab: string,
+  /** Run with the menu open, just before the sheet is asked for. */
+  beforeOpen?: () => Promise<void>
+): Promise<void> {
+  await phone.tap(/^Open scoring menu$/)
+  await beforeOpen?.()
+  await phone.tap(/^Set Team Rosters$/)
+  await phone.waitFor(/^Save Rosters$/, 30000)
+  if ((await phone.find(new RegExp(`^${tab}$`), phone.upper(0.45))) != null)
+    await rosterTab(phone, tab)
+}
+
+/**
+ * One tab's reads: the sheet online, then, opened over a dropped link,
+ * before the notice, with it, and once it has gone.
+ */
 interface NoticeReads {
   tab: string
+  online?: Record<string, Rect>
+  /** Whether the offline line already showed when `before` was read. */
+  early?: boolean
   before: Record<string, Rect>
   showing?: Record<string, Rect>
   strip?: { top: number; from: string }
@@ -896,28 +924,41 @@ export default offlineSpec({
       const reads: NoticeReads[] = []
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
-        await phone.tap(/^Open scoring menu$/)
-        await phone.tap(/^Set Team Rosters$/)
-        await phone.waitFor(/^Save Rosters$/, 30000)
         await recordScreen(
           phone.m,
           ctx.runDir,
           `roster-notice-overlay-${phone.platform}`,
           async () => {
             for (const tab of ['Roster', 'Lineup', 'Defense']) {
-              // A narrow phone opens the sheet as tabs; a wide one on
-              // Roster too.
-              const named = new RegExp(`^${tab}$`)
-              if ((await phone.find(named, phone.upper(0.45))) != null)
-                await rosterTab(phone, tab)
+              // Online: the sheet as it rests with the server answering,
+              // the microphone drawn once dictation's health check answers.
+              await openRostersOn(phone, tab)
               await pauseMs(1500)
               await heldStill(phone, /^Save Rosters$/)
+              const online = await boundsUnder(phone, tab)
+              await phone.tap(/^Cancel$/)
+              await phone.gone(/^Save Rosters$/, 15000)
+              // An open sheet asks the server nothing by itself, so a link
+              // dropped under it goes unnoticed. Opening it is what asks:
+              // the roles, rosters and game read behind it and dictation's
+              // health check, each given up at the request deadline (10 s),
+              // which brings the offline notice in over the open sheet. A
+              // read behind the sheet that the network kept from answering
+              // keeps what it had, so nothing on the sheet changes with it.
+              // `before` is read in that window, with the microphone still
+              // waiting for its health check, as it waits under the notice.
+              await openRostersOn(phone, tab, async () => {
+                await drop(phone.m)
+              })
+              await pauseMs(1500)
+              const seen = { line: false }
               const read: NoticeReads = {
                 tab,
-                before: await boundsUnder(phone, tab)
+                online,
+                before: await boundsUnder(phone, tab, seen)
               }
+              read.early = seen.line
               reads.push(read)
-              await drop(phone.m)
               const line = new RegExp(`^${literal(OFFLINE_LINE)}$`)
               if ((await phone.waitFor(line, 60000)) != null) {
                 await heldStill(phone, line)
@@ -925,10 +966,19 @@ export default offlineSpec({
                 read.strip = await stripTop(phone)
               }
               await clear(phone.m)
+              // Nothing on the sheet asks again by itself either: in front
+              // again, the app asks the failed health check again, whose
+              // answer ends the offline state and draws the microphone.
+              await phone.m.pressKey({ key: 'home' })
+              await pauseMs(2000)
+              await phone.m.launchApp({ appId: phone.appId, stopApp: false })
               await phone.gone(line, 60000)
               // The strip slides away after its line leaves the hierarchy.
               await pauseMs(1500)
+              await heldStill(phone, /^Save Rosters$/)
               read.after = await boundsUnder(phone, tab)
+              await phone.tap(/^Cancel$/)
+              await phone.gone(/^Save Rosters$/, 15000)
             }
           }
         )
@@ -952,6 +1002,10 @@ export default offlineSpec({
                     undefined
                   )
                 expect(
+                  read.early,
+                  `${tab}: the sheet is read before the offline notice comes`
+                ).equals(false)
+                expect(
                   read.showing,
                   `${tab}: the offline notice shows over the sheet`
                 ).not.equals(undefined)
@@ -959,9 +1013,12 @@ export default offlineSpec({
                   moved(before, read.showing!),
                   `${tab}: nothing under the notice moves or resizes as it comes`
                 ).deep.equals([])
+                // The microphone comes back with the server's answer that
+                // ends the offline state: once the notice has gone, the
+                // sheet is the one drawn online.
                 expect(
-                  moved(before, read.after ?? {}),
-                  `${tab}: nothing moves or resizes as it goes`
+                  moved(read.online ?? {}, read.after ?? {}),
+                  `${tab}: once it has gone the sheet is as it was online`
                 ).deep.equals([])
                 const footer = FOOTER_PARTS.flatMap(key => {
                   const b = read.showing![key]
@@ -974,6 +1031,14 @@ export default offlineSpec({
                   Math.max(...footer),
                   `${tab}: the footer ends at or above the strip's top (${read.strip!.from})`
                 ).at.most(read.strip!.top + 1)
+                // Its buttons keep their gap over the strip, never touching it.
+                for (const key of ['cancel', 'save']) {
+                  const b = read.showing![key]
+                  expect(
+                    b.y + b.height,
+                    `${tab}: ${key} ends clear above the strip's top`
+                  ).lessThan(read.strip!.top - 1)
+                }
               }
             }
           },
