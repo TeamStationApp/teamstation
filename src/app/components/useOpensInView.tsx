@@ -120,7 +120,7 @@ export interface OpensInView {
    * For the `onHold` of the `HeldBox` around a phone's page (`OpensInViewPage`): told
    * how much shorter the page gets, fades it if that moves it.
    */
-  shorten: (by: number) => boolean
+  handleHold: (shorter: number) => boolean
 }
 
 /**
@@ -269,12 +269,12 @@ export function useOpensInView(): OpensInView {
     if (Math.abs(to - now.from) >= 1) move(now.page, to)
   }, [letGo, move, read, top])
 
-  const shorten = useCallback(
-    (by: number): boolean => {
+  const handleHold = useCallback(
+    (shorter: number): boolean => {
       const now = read()
       if (now == null) return false
       const content = now.page.getInnerViewRef?.()
-      const end = rectOf(content).height - by - rectOf(now.page).height
+      const end = rectOf(content).height - shorter - rectOf(now.page).height
       return now.from - Math.max(end, 0) >= 1 && hold()
     },
     [hold, read]
@@ -289,11 +289,11 @@ export function useOpensInView(): OpensInView {
       style: web ? undefined : (style as ViewStyle),
       view,
       failure,
-      shorten,
+      handleHold,
       show,
       showFailure
     }),
-    [letGo, scroll, shorten, show, showFailure, style, view, web]
+    [letGo, scroll, handleHold, show, showFailure, style, view, web]
   )
 }
 
@@ -350,5 +350,5 @@ export function OpensInViewPage({
     </MovedView>
   )
   if (Platform.OS === 'web') return whole
-  return <HeldBox onHold={page.shorten}>{whole}</HeldBox>
+  return <HeldBox onHold={page.handleHold}>{whole}</HeldBox>
 }

@@ -116,6 +116,19 @@ function onPhone(): void {
   })
 }
 
+/** Has the box that keeps the page's length find the page laid out. */
+function laidOut(): void {
+  const proto = window.HTMLElement.prototype
+  const own = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+  Object.defineProperty(proto, 'offsetParent', {
+    configurable: true,
+    get: () => document.body
+  })
+  restores.push(() => {
+    Object.defineProperty(proto, 'offsetParent', own)
+  })
+}
+
 /** How far the view's end stands above the window's. */
 const clear = (name: string): number =>
   WINDOW - (laid[name].top + laid[name].height - page().scrollTop)
@@ -134,7 +147,10 @@ describe('useOpensInView', () => {
       const { top, height } = laid[this.dataset.testid ?? ''] ?? {
         top: 0,
         // The page itself is as long as a phone keeps it.
-        height: (this.contains(whole()) && parseFloat(kept())) || form
+        height:
+          this.contains(whole()) && kept().endsWith('px')
+            ? parseFloat(kept())
+            : form
       }
       return new window.DOMRect(0, top - page().scrollTop, 300, height)
     }
@@ -363,6 +379,7 @@ describe('useOpensInView', () => {
 
   it('on a phone with Reduce Motion on keeps the page as long as it was until it has faded out, when it closes at its end', async () => {
     onPhone()
+    laidOut()
     await start(true)
     await wait(40)
     expect(kept()).equals(`${FORM}px`)
@@ -395,6 +412,7 @@ describe('useOpensInView', () => {
 
   it('on a phone with Reduce Motion on leaves the page on show when what closes does not move it', async () => {
     onPhone()
+    laidOut()
     laid.a = { top: 300, height: 100 }
     form = FORM + 300
     await start(true, 100)
