@@ -20,7 +20,8 @@ import {
   FADE_OUT,
   MOVE_FADE,
   MOVE_FADE_MS,
-  PHONE_CROSS_FADE
+  PHONE_CROSS_FADE,
+  useMovedTransition
 } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -358,8 +359,25 @@ export function useMovedAround(
   resized: ReadonlySet<string>
 } {
   const reduced = useMotionPreference(true)
-  const arrangement = useArrangement(always || reduced)
-  const moveFade = Platform.OS === 'web' ? MOVE_FADE : PHONE_CROSS_FADE
+  return useMove(
+    useArrangement(always || reduced),
+    sizes,
+    shifted,
+    Platform.OS === 'web' ? MOVE_FADE : PHONE_CROSS_FADE
+  )
+}
+
+/** `useMovedAround`, for whatever `arrangement` names. */
+function useMove(
+  arrangement: string | undefined,
+  sizes: ReadonlyMap<string, string>,
+  shifted: ReadonlySet<string>,
+  moveFade: BaseAnimationBuilder
+): {
+  moved: BaseAnimationBuilder | undefined
+  resized: ReadonlySet<string>
+} {
+  const reduced = useMotionPreference(true)
   // The arrangement and the sizes of the last commit.
   const last = useRef({ arrangement, sizes })
   // On the phones, what the last change gave, until the next frame.
@@ -407,6 +425,16 @@ const NO_SIZES: ReadonlyMap<string, string> = new Map()
  */
 export function useMoved(): BaseAnimationBuilder | undefined {
   return useMovedAround(NO_SIZES).moved
+}
+
+/**
+ * The same for a view outside a `MoveScope`, which `above` alone can move: it
+ * names what is over it.
+ */
+export function useMovedBy(above: string): BaseAnimationBuilder | undefined {
+  const onWeb = useMovedTransition(above)
+  const { moved } = useMove(above, NO_SIZES, NOTHING, PHONE_CROSS_FADE)
+  return Platform.OS === 'web' ? onWeb : moved
 }
 
 /** Siblings that keep their size and move together (`useMoved`). */
