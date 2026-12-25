@@ -921,10 +921,28 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       [majorsGroup(world, keys, 3)]
     )
     const letIn = await unreadOpened(s, world, 'northside')
-    await motion(s, 'last league read', async () => {
-      await letIn()
-      await pageHolds(s.web, 'Majors can’t pair up: 15 teams')
-    })
+    // Its cards are called anew, their words fading in; and with Reduce Motion
+    // on the early warnings take their new height at once.
+    const called = `Northside ${world.nonce}`
+    await motion(
+      s,
+      'last league read',
+      async () => {
+        await letIn()
+        await pageHolds(s.web, 'Majors can’t pair up: 15 teams')
+      },
+      [
+        ...[
+          called,
+          `${called}, Spring`,
+          `${called}, Spring · 2 divisions`,
+          `${called}, 2 fields`,
+          `${called}, 2 divisions · 2 fields`,
+          `${called}, 2 divisions · 0 fields`
+        ].map(name => ({ name })),
+        ...(reduced ? ['early-warnings'] : [])
+      ]
+    )
     await steps(s)
     await eastsideAlone(s, world)
     await checks(s)
