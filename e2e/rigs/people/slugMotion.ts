@@ -1,0 +1,93 @@
+import { expect } from 'chai'
+
+import { checkMotion, type MotionPage } from '../../core/motion'
+import type { HarnessContext } from '../../core/spec'
+import type { Web } from '../../core/webReads'
+import { stackSql } from '../umpires/seed'
+
+/**
+ * What the slug scenarios share: the slug of a team or person as the stack's
+ * database holds it, text put in a field in one go, as a paste does, and a
+ * change watched frame by frame in a Mason browser.
+ */
+
+/** The slug of a team or a person. */
+export async function slugIn(
+  ctx: HarnessContext,
+  kind: 'team' | 'user',
+  id: string
+): Promise<string> {
+  const { rows } = await stackSql(ctx)(
+    `select slug from slugs where ${kind}_id = $1`,
+    [id]
+  )
+  expect(rows.length, `one slug for ${kind} ${id}`).equals(1)
+  return String(rows[0].slug)
+}
+
+/**
+ * Puts `text` in the field `css` names in place of what it holds, as a paste
+ * over a selection does: one change, where typing makes one a letter.
+ */
+export async function paste(
+  web: Web,
+  css: string,
+  text: string
+): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: `const field = document.querySelector(${JSON.stringify(css)})
+      field.focus()
+      field.select()
+      document.execCommand('insertText', false, ${JSON.stringify(text)})
+      return field.value`
+  })
+  await web.web.waitFor(
+    (selector: string, wanted: string) =>
+      document.querySelector<HTMLInputElement>(selector)!.value === wanted,
+    { timeout: 5000 },
+    css,
+    text
+  )
+}
+
+/**
+ * What `checkMotion` needs of a page, of a Mason browser: each script goes
+ * out as source, in one `evalBrowserScript`.
+ */
+export function motionPageOf(m: Web['m']): MotionPage {
+  return {
+    evaluate: async script => {
+      const answer = (await m.evalBrowserScript({
+        script: `const value = ${script}; return JSON.stringify({ value: value === undefined ? null : value })`
+      })) as { data?: unknown }
+      if (typeof answer.data !== 'string')
+        throw new Error(`The page answered ${JSON.stringify(answer.data)}`)
+      return (JSON.parse(answer.data) as { value: unknown }).value
+    }
+  }
+}
+
+/**
+ * Runs `act`, which changes what the page shows, and fails unless something
+ * moved, the page came to rest, and `checkMotion` flags no frame of it.
+ */
+export async function movesWell(
+  ctx: HarnessContext,
+  web: Web,
+  label: string,
+  act: () => Promise<unknown>
+): Promise<void> {
+  const report = await checkMotion(motionPageOf(web.m), label, act, {
+    dir: ctx.artifact('motion'),
+    strip: false
+  })
+  expect(report.changed, `${label}: something changed`).equals(true)
+  expect(report.settled, `${label}: the page rests before and after`).deep.eq({
+    before: true,
+    after: true
+  })
+  expect(
+    report.flags.map(flag => `${flag.kind}: ${flag.detail}`),
+    `${label}: ${report.report}`
+  ).deep.equals([])
+}
