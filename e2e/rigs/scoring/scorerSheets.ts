@@ -16,6 +16,7 @@ import { appLink } from '../app/pointAtStack'
 import { fieldRef } from '../appFieldIds'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
+import { ADDRESS_BAR_MASK } from '../platform/browserToolbarLayout'
 import { safeSwipe } from '../swipeSafety'
 
 /**
@@ -49,6 +50,12 @@ const SAFARI_TOOLBAR = new Set([
   'All Tabs',
   'Bookmarks'
 ])
+/** The ids of a phone browser's address field, the way Mason masks it. */
+const ADDRESS_FIELD = ADDRESS_BAR_MASK.map(
+  mask => new RegExp(`^(?:${String(mask.id)})$`)
+)
+/** A scoring sheet's pinned footer, drawn over the foot of its content. */
+export const SHEET_FOOTER = 'Scoring sheet footer'
 
 export const flat = (node: Node): Node[] => [
   node,
@@ -112,8 +119,11 @@ export const PHONE_SIZE = { width: 430, height: 932 }
 export interface Clearance {
   top?: number
   /**
-   * In a browser, how far above the window's foot (its toolbar) a control
-   * must end; 100 for Done and 110 for anything else when not given. The app
+   * In a browser, how far above the window's foot a control must end. Leave
+   * it unset: a control is then held 6 above Safari's own bottom toolbar (or
+   * its address field, when that sits at the foot) wherever Safari draws it,
+   * and only where neither shows does it fall back to 100 for Done and 110
+   * for anything else. A given `foot` replaces that measurement. The app
    * draws no bar there, so on a phone a control may reach the window's foot.
    */
   foot?: number
@@ -230,12 +240,13 @@ export const SAFARI_COLLAPSED_FOOT = 60
 const PLAYER_FORM = 'First Name'
 
 /**
- * The top of the toolbar Safari draws along the bottom of the screen: its own
- * Back, Share, Tabs… buttons, outside the page, in the window's lower half.
- * Undefined where none shows. Safari 26 and 27 draw it at different heights
- * (27 moves the address bar to the top and leaves a toolbar of its own at the
- * foot), so a fixed allowance either hides a control above it or calls one
- * covered that is clear of it.
+ * The top of what Safari draws along the bottom of the screen: its own Back,
+ * Share, Tabs… buttons, and its address field when that sits there too,
+ * outside the page, in the window's lower half. Undefined where none shows.
+ * Safari 26 and 27 draw it at different heights (27 can move the address bar
+ * to the top and leave a toolbar of its own at the foot, or keep the address
+ * field above that toolbar), so a fixed allowance either hides a control
+ * above it or calls one covered that is clear of it.
  */
 export function safariChromeTop(
   all: Node[],
@@ -250,7 +261,8 @@ export function safariChromeTop(
         !inPage.has(node) &&
         node.bounds != null &&
         node.bounds.y > middle &&
-        SAFARI_TOOLBAR.has(textOf(node) ?? '')
+        (SAFARI_TOOLBAR.has(textOf(node) ?? '') ||
+          ADDRESS_FIELD.some(id => id.test(node.id ?? '')))
     )
     .map(node => node.bounds!.y)
   return tops.length === 0 ? undefined : Math.min(...tops)
@@ -259,7 +271,9 @@ export function safariChromeTop(
 /**
  * The lowest a control `label` may reach on screen and still be pressed.
  * While the roster sheet is open (its footer on screen, no player form over
- * it), 6 above the footer, on every surface. Otherwise, in the app, the
+ * it), 6 above the footer, on every surface. While one other scoring sheet's
+ * pinned footer shows (no player form over it), no lower than 6 above that
+ * footer, unless the control is in it. Otherwise, in the app, the
  * window's foot, where a sheet's own bottom button sits (Settings' Done); in
  * a browser, `foot` above it when given, else 6 above Safari's own bottom
  * toolbar (`chrome`) when it shows, else a fixed allowance for it.
@@ -277,9 +291,30 @@ export function clearFoot(
   const form = nodes.some(node => textOf(node) === PLAYER_FORM)
   if (footer != null && !form) return footer.y - 6
   const bottom = window.y + window.height
-  if (native) return bottom
-  if (foot == null && chrome != null) return chrome - 6
-  return bottom - (foot ?? (label === 'Done' ? 100 : 110))
+  const limit = native
+    ? bottom
+    : foot == null && chrome != null
+      ? chrome - 6
+      : bottom - (foot ?? (label === 'Done' ? 100 : 110))
+  const pinned = form ? [] : sheetFooters(nodes)
+  if (pinned.length !== 1) return limit
+  const over = pinned[0].bounds!
+  const own = named(nodes, label)?.bounds
+  if (
+    own != null &&
+    own.y >= over.y &&
+    own.y + own.height <= over.y + over.height
+  )
+    return limit
+  return Math.min(limit, over.y - 6)
+}
+
+/** The pinned footers of the scoring sheets on screen. */
+function sheetFooters(nodes: Node[]): Node[] {
+  return nodes.filter(
+    node =>
+      node.id === SHEET_FOOTER && node.bounds != null && node.bounds.height > 0
+  )
 }
 
 /** Whether the middle of `bounds`, where a tap presses, lies outside `window`. */

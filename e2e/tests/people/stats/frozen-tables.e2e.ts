@@ -217,25 +217,37 @@ export default defineHarness({
       ).equals(true)
       // The season Fall 2025 shows its year, 2025, under its name, and on the
       // web that is a text of its own: the year's own choice is the 2025
-      // under By year.
+      // under By year. The years are the sheet's last rows, so the list is
+      // scrolled to each choice before it is tapped, and the screen then names
+      // the filter chosen after its game count ("12 games · 2025").
       const choices = [
         { name: 'Fall 2025', tap: { text: 'Fall 2025' } },
         { name: '2025', tap: { text: '2025', below: { text: 'By year' } } }
       ]
       for (const { name: choice, tap } of choices) {
         await phone.m.tapOn({ text: 'Filter stats' })
+        await phone.m.scrollUntilVisible({
+          element: tap,
+          direction: 'DOWN',
+          centerElement: true
+        })
         await phone.m.tapOn(tap)
         await phone.m.tapOn({ text: 'Show these' })
         await sleep(1500)
-        const named = (await phone.nodes()).some(n =>
-          / · (Hawks|Ravens)$/.test(n.text ?? '')
-        )
+        const nodes = await phone.nodes()
+        const named = nodes.some(n => / · (Hawks|Ravens)$/.test(n.text ?? ''))
+        const scope = new RegExp(`^\\d+ games? · ${choice}$`)
+        const chosen = nodes.some(n => scope.test(n.text ?? ''))
         await ctx.checkpoint(
           `player-filter-${choice.replace(' ', '-').toLowerCase()}`,
           {
-            expect: [{ text: '.* · (Hawks|Ravens)' }],
+            expect: [
+              { text: '.* · (Hawks|Ravens)' },
+              { text: `\\d+ games? · ${choice}` }
+            ],
             readBack: async () => {
               expect(named, `${choice}: game rows name their team`).equals(true)
+              expect(chosen, `the stats are filtered to ${choice}`).equals(true)
             }
           }
         )

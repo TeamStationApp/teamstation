@@ -21,6 +21,7 @@ import {
   PAGE_TEXT,
   safariChromeTop,
   scorerOn,
+  SHEET_FOOTER,
   signedOut,
   textOf,
   timing,
@@ -809,6 +810,54 @@ describe('scorerSheets', function () {
     expect(
       clearFoot(page, window, placeholder.text!, true, undefined, chrome)
     ).equals(852)
+  })
+
+  it("keeps a phone browser's control clear of Safari's address field when it sits above the bottom toolbar", function () {
+    // Safari 27's Bottom layout: the address field about 50 above the toolbar.
+    const window = box(0, 0, 393, 852)!
+    const page: Node[] = [
+      { text: 'Batter', type: 'Button', bounds: box(17, 700) }
+    ]
+    const toolbar: Node = { text: 'Back', type: 'Button', bounds: box(36, 790) }
+    const address: Node = { id: 'TabBarItemTitle', bounds: box(17, 740) }
+    expect(safariChromeTop([...page, toolbar, address], page, window)).equals(
+      740
+    )
+    // The address field at the top is not at the foot.
+    const top: Node = { id: 'URL', bounds: box(17, 60) }
+    expect(safariChromeTop([...page, toolbar, top], page, window)).equals(790)
+  })
+
+  it("holds a control above a scoring sheet's pinned footer, unless it is in it", function () {
+    const window = box(0, 0, 393, 852)!
+    const footer: Node = {
+      id: SHEET_FOOTER,
+      bounds: { x: 0, y: 690, width: 393, height: 90 }
+    }
+    const apply: Node = {
+      text: 'Apply Override',
+      type: 'Button',
+      bounds: { x: 17, y: 702, width: 359, height: 45 }
+    }
+    const batter: Node = {
+      text: 'Batter',
+      type: 'Button',
+      bounds: box(17, 660)
+    }
+    const nodes = [footer, apply, batter]
+    for (const native of [true, false]) {
+      expect(clearFoot(nodes, window, 'Batter', native, undefined, 790)).equals(
+        684
+      )
+      // The footer's own button is held only by the window or Safari.
+      expect(
+        clearFoot(nodes, window, 'Apply Override', native, undefined, 790)
+      ).equals(native ? 852 : 784)
+    }
+    // Two sheets' footers: which is on top is unknown, so neither holds it.
+    expect(clearFoot([...nodes, { ...footer }], window, 'Batter', true)).equals(
+      852
+    )
   })
 
   it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {
