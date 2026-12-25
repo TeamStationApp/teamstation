@@ -1089,6 +1089,7 @@ export default defineHarness({
     'src/app/components/FrozenNameTable.tsx',
     'src/app/components/GameHeroCard.tsx',
     'src/app/components/GlassTabs.tsx',
+    'src/app/components/HeldBox.tsx',
     'src/app/components/MovedView.tsx',
     'src/app/components/PillTabs.tsx',
     'src/app/components/Reveal.tsx',

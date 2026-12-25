@@ -146,14 +146,24 @@ const down = (): void => {
 }
 const up = (): void => {
   for (const type of ['mouseup', 'click'])
-    find('row').dispatchEvent(new window.MouseEvent(type, { bubbles: true }))
+    find('row').dispatchEvent(
+      new window.MouseEvent(type, { bubbles: true, detail: 1 })
+    )
+}
+/** Whether what the card holds takes a press. */
+function takesTap(): boolean {
+  const before = presses
+  down()
+  up()
+  return presses === before + 1
 }
 const seen = (): number => Number(find('below').style.opacity)
 
-/** At rest: as tall as its rows, with all below it on show. */
+/** At rest: as tall as its rows, taking taps, with all below it on show. */
 function atRest(height: number): void {
   expect(stands()).oneOf(Platform.OS === 'web' ? ['', 'auto'] : [`${height}px`])
   expect(seen()).equals(1)
+  expect(takesTap()).equals(true)
 }
 
 describe('HeldBox', function () {
@@ -223,21 +233,20 @@ describe('HeldBox', function () {
 
       it('takes no tap while it is held, and every other', async function () {
         await start(on)
-        down()
-        up()
-        expect(presses).equals(1)
+        expect(takesTap()).equals(true)
         await draw(60)
-        down()
-        up()
-        expect(presses).equals(1)
+        expect(takesTap()).equals(false)
         // Begun while it was held, and ended after.
         down()
         await wait(400)
         up()
         expect(presses).equals(1)
-        down()
-        up()
-        expect(presses).equals(2)
+        // From a keyboard, after a press that came to nothing.
+        if (on === 'web') {
+          find('row').click()
+          expect(presses).equals(2)
+        }
+        atRest(60)
       })
 
       it('is let go while its screen is hidden', async function () {
@@ -261,6 +270,7 @@ describe('HeldBox', function () {
         await wait(400)
         expect(stands()).oneOf(['', 'auto'])
         expect(seen()).equals(1)
+        expect(takesTap()).equals(true)
         await draw(100)
         expect(stands()).oneOf(['', 'auto'])
         expect(held).equals(1)
@@ -271,8 +281,8 @@ describe('HeldBox', function () {
         unseen = true
         await draw(60)
         await wait(20)
-        atRest(60)
         expect(held).equals(0)
+        atRest(60)
       })
 
       it('moving, follows its rows', async function () {

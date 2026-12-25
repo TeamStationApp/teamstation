@@ -21,6 +21,7 @@ import { EventVenueFields } from '../components/EventVenueFields'
 import { ListRow } from '../components/ListRow'
 import { MovedView } from '../components/MovedView'
 import { Reveal } from '../components/Reveal'
+import { OpenedInView, useOpensInView } from '../components/useOpensInView'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
@@ -488,6 +489,7 @@ export function GameFormScreen({
   const eventMode = eventType !== 'game'
   const title = creating ? titles[eventType] : 'Game Settings'
   const handoff = useTitleHandoff(title)
+  const page = useOpensInView()
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
       <Text style={styles.title} accessibilityRole="header">
@@ -497,7 +499,12 @@ export function GameFormScreen({
   )
   if (loading || draft == null)
     return (
-      <Screen onScroll={handoff.handleScroll}>
+      // The form's own scroller, drawn first with this in it.
+      <Screen
+        onScroll={handoff.handleScroll}
+        scrollRef={page.scroll}
+        onScrollBeginDrag={page.handleScrollBeginDrag}
+      >
         <View style={styles.page}>
           {heading}
           {loading ? (
@@ -612,7 +619,7 @@ export function GameFormScreen({
       gapBefore={theme.rem(FORM_GAP_REM)}
     >
       <MovedView arrangement={arrangement}>
-        <Card style={styles.card}>
+        <Card ref={page.view(name)} style={styles.card}>
           <Text style={styles.hint}>{card.question}</Text>
           <Button
             label={card.confirm}
@@ -647,8 +654,16 @@ export function GameFormScreen({
       ? undefined
       : fieldSizeLabel(draft.field.size as FieldSize)
   return (
-    <Screen onScroll={handoff.handleScroll}>
-      <MovedView arrangement={arrangement} whole style={styles.page}>
+    <Screen
+      onScroll={handoff.handleScroll}
+      scrollRef={page.scroll}
+      onScrollBeginDrag={page.handleScrollBeginDrag}
+    >
+      <MovedView
+        arrangement={arrangement}
+        whole
+        style={[styles.page, page.style]}
+      >
         {heading}
         {creating && sourceKind === 'team' && (
           <EventTypeRow
@@ -875,28 +890,26 @@ export function GameFormScreen({
                 {creating ? ' this game.' : ' changes.'}
               </Text>
             )}
-            <Reveal
-              shown={error !== ''}
-              gapBefore={theme.rem(FORM_GAP_REM)}
-              style={styles.page}
-            >
-              <CrossFade resizes id={error}>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {error}
-                </Text>
-              </CrossFade>
-              {!creating && (
-                <MovedView arrangement={error}>
-                  <Button
-                    label="Reload game settings"
-                    kind="secondary"
-                    disabled={busy}
-                    onPress={() => {
-                      setRetry(value => value + 1)
-                    }}
-                  />
-                </MovedView>
-              )}
+            <Reveal shown={error !== ''} gapBefore={theme.rem(FORM_GAP_REM)}>
+              <View ref={page.failure} collapsable={false} style={styles.page}>
+                <CrossFade resizes id={error}>
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {error}
+                  </Text>
+                </CrossFade>
+                {!creating && (
+                  <MovedView arrangement={error}>
+                    <Button
+                      label="Reload game settings"
+                      kind="secondary"
+                      disabled={busy}
+                      onPress={() => {
+                        setRetry(value => value + 1)
+                      }}
+                    />
+                  </MovedView>
+                )}
+              </View>
             </Reveal>
             <MovedView arrangement={arrangement} style={styles.page}>
               {creating && sourceKind === 'team' && (
@@ -962,6 +975,7 @@ export function GameFormScreen({
                 onConfirm: withdraw
               })
             )}
+            <OpenedInView page={page} open={confirmation} failure={error} />
           </>
         )}
       </MovedView>

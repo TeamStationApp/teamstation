@@ -1228,6 +1228,45 @@ describe('reopening from the game settings in the shared game scene', () => {
     expect(find('Confirm reopen')).equals(undefined)
   })
 
+  it('scrolls a page read to its end so that a confirmation stands whole above the tab bar', async () => {
+    restores.push(preferMotion(false))
+    // A form 1000 px long in a window of 600, and 200 px of confirmation.
+    const FORM = 1000
+    const CARD = 200
+    const WINDOW = 600
+    const proto = window.HTMLElement.prototype
+    const isPage = (node: HTMLElement): boolean => 'getInnerViewRef' in node
+    const page = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('div')].find(
+        node => isPage(node) && node.contains(button('Reopen game'))
+      )!
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      const words = this.textContent ?? ''
+      const [top, height] = isPage(this)
+        ? [0, WINDOW]
+        : words.startsWith(QUESTION)
+          ? [FORM - page().scrollTop, CARD]
+          : [-page().scrollTop, FORM]
+      return new window.DOMRect(0, top, 300, height)
+    }
+    restores.push(() => {
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+    })
+    await open(finished('undo', { canPropose: true }))
+    page().scrollTop = FORM - WINDOW
+    await press('Reopen game')
+    await settle(500)
+    const cardEnd = FORM + CARD - page().scrollTop
+    expect(cardEnd).lessThan(WINDOW)
+    // No further than the margin a page's last card keeps.
+    expect(cardEnd).greaterThan(WINDOW - 150)
+    // Nor back again as it closes.
+    const at = page().scrollTop
+    await press('Keep final')
+    await settle(500)
+    expect(page().scrollTop).equals(at)
+  })
+
   it('grows the failure in above Save, changes its words in place and shrinks it away at the next attempt', async () => {
     restores.push(laidOut(), preferMotion(false))
     const answers: Array<() => void> = []

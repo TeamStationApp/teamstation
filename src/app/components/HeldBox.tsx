@@ -150,9 +150,9 @@ function OnWeb({
     const down = (): void => {
       pressed = height.value !== AUTO
     }
-    const click = (event: Event): void => {
-      if (!pressed && height.value === AUTO) return
-      pressed = false
+    const click = (event: MouseEvent): void => {
+      // One from a keyboard or a screen reader counts no presses.
+      if (!(pressed && event.detail > 0) && height.value === AUTO) return
       event.preventDefault()
       event.stopPropagation()
     }
