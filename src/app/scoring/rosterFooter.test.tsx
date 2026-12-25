@@ -409,7 +409,7 @@ describe('roster screen bottom bar and slider', function () {
     expect(margin === '' ? 0 : Number.parseFloat(margin)).equals(0)
   })
 
-  it('keeps the scorekeeper’s bar above a sheet’s notice band, lowering it into nothing, and the coach’s drop where there is none', async function () {
+  it('keeps the scorekeeper’s bar and its buttons clear above a sheet’s notice band, lowering it into nothing, and the coach’s drop where there is none', async function () {
     const bar = (): { margin: number; gap: number } => {
       const style = testId('Roster footer bar')!.style
       const px = (value: string): number =>
@@ -420,23 +420,30 @@ describe('roster screen bottom bar and slider', function () {
         gap: px(style.paddingBottom)
       }
     }
-    await render(
-      <ScoringNoticeBand.Provider value={NOTICE_TEXT_AREA}>
-        <RosterEditor
-          state={fresh()}
-          bottomInset={34}
-          onSave={() => undefined}
-        />
-      </ScoringNoticeBand.Provider>
-    )
-    expect(bar()).deep.equals({
-      margin: 0,
-      gap: rosterFooterGap({ bottom: 34 }, 'scorekeeper')
-    })
-    await act(async () => {
-      root!.unmount()
-    })
-    host.remove()
+    // The band is the bar's bottom edge, the inset under its strip: the bar
+    // keeps the gap it keeps over a bare edge, so the strip never touches
+    // Cancel, Save Rosters or the microphone, whatever the inset (an
+    // iPhone's 34, an Android phone's 48 with its button bar).
+    for (const inset of [34, 48]) {
+      await render(
+        <ScoringNoticeBand.Provider value={NOTICE_TEXT_AREA}>
+          <RosterEditor
+            state={fresh()}
+            bottomInset={inset}
+            onSave={() => undefined}
+          />
+        </ScoringNoticeBand.Provider>
+      )
+      expect(bar(), `inset ${inset}`).deep.equals({
+        margin: 0,
+        gap: rosterFooterGap({ bottom: 0 }, 'scorekeeper')
+      })
+      expect(bar().gap).equals(8)
+      await act(async () => {
+        root!.unmount()
+      })
+      host.remove()
+    }
     // No band (the coach's screen, or any sheet without a notice): the
     // drop is today's.
     await render(
