@@ -978,7 +978,7 @@ function TableFrame<R extends SpreadsheetRow>({
   let edge = 0
   for (const column of columns) {
     edges.set(column.id, edge)
-    edge += theme.rem(column.widthRem)
+    edge += textRem(column.widthRem)
   }
   /** A column's cell, in a box of its own where the column can go. */
   const inColumn = (
@@ -992,7 +992,7 @@ function TableFrame<R extends SpreadsheetRow>({
         key={column.id}
         share={share}
         shown={shown}
-        width={theme.rem(column.widthRem)}
+        width={textRem(column.widthRem)}
         layout={columnsReordered}
       >
         {child}
@@ -1003,7 +1003,7 @@ function TableFrame<R extends SpreadsheetRow>({
     if (field.current?.commit() !== false) then()
   }
   const headTitle = (column: SpreadsheetColumn): React.ReactElement => {
-    const width = { width: theme.rem(column.widthRem) }
+    const width = { width: textRem(column.widthRem) }
     return column.onPress == null ? (
       <Text
         accessibilityLabel={column.spoken}
@@ -1032,7 +1032,7 @@ function TableFrame<R extends SpreadsheetRow>({
   }
   const table = (
     <View style={styles.table}>
-      <View style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}>
+      <View style={[styles.names, { width: textRem(phone ? 10 : 12) }]}>
         <View style={head}>
           <Text style={[styles.name, styles.headText]}>{nameTitle}</Text>
         </View>
@@ -1087,7 +1087,7 @@ function TableFrame<R extends SpreadsheetRow>({
                       rowId={row.id}
                       columnId={at.column.id}
                       nodes={nodes}
-                      width={theme.rem(at.column.widthRem)}
+                      width={textRem(at.column.widthRem)}
                       x={view == null ? undefined : edges.get(at.column.id)}
                     >
                       {cell(row, at.column)}
@@ -1143,9 +1143,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     overflow: 'hidden' as const
   },
   table: { flexDirection: 'row' as const },
-  // A rule down the names' side, where the cells slide under.
+  // A rule down the names' side, where the cells slide under. However large
+  // the text, the cells keep room to be read in beside the names.
   names: {
     flexShrink: 0,
+    maxWidth: '60%' as const,
     borderRightWidth: 1,
     borderRightColor: theme.defaultBorderColor
   },

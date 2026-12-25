@@ -273,6 +273,9 @@ describe('grouping divisions for scheduling', () => {
         document.querySelector(`[data-testid="group-column-${id}"]`)!
       ).width
     expect([WEST, EAST].map(width)).deep.equals(['160px', '168px'])
+    const back = await changeTextSize(1.5)
+    expect([WEST, EAST].map(width)).deep.equals(['240px', '248px'])
+    await back()
     // The words of both wrap at the same width.
     expect(
       ['W1', 'E1'].map(id => getComputedStyle(cell(id)).paddingRight)

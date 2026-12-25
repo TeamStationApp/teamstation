@@ -7,6 +7,7 @@ import { TEAM_TINTS } from '../../common/teamTints'
 import { propsAbove } from '../../test/fiberProps'
 import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
+import { changeTextSize } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
@@ -108,6 +109,49 @@ describe('the division groups’ table', () => {
   afterEach(async () => {
     await unmount()
     saved = []
+  })
+
+  it('has columns as wide as their words at a larger text size, their cells as wide as their heads', async () => {
+    await mount(<Page first={[scheduled(majors)]} />)
+    const width = (node: Element): string => getComputedStyle(node).width
+    /** How wide a column's head is, and the box of its cell around a control. */
+    const widths = (
+      title: string,
+      inside: string
+    ): Array<string | undefined> => [
+      width(
+        [...document.querySelectorAll('[dir="auto"]')].find(
+          node => node.textContent === title
+        )!
+      ),
+      [...parents(document.querySelector(inside)!)]
+        .map(width)
+        // Not the check box's own target, 48 points at any text size.
+        .find(size => parseFloat(size) > 48)
+    ]
+    const columns = (size: string, exhibition: string): void => {
+      expect([
+        widths('Field size', '[data-testid="group-cell-grp_majors-fieldSize"]'),
+        widths(
+          'Make interleague exhibition',
+          '[aria-label="Majors: Make interleague exhibition"]'
+        )
+      ]).deep.equals([
+        [size, size],
+        [exhibition, exhibition]
+      ])
+    }
+    const names = (): string =>
+      width(
+        document.querySelector('[data-testid="group-schedule-table"]')!
+          .firstElementChild!.firstElementChild!
+      )
+    columns('96px', '136px')
+    expect(names()).equals('160px')
+    const back = await changeTextSize(1.5)
+    columns('144px', '204px')
+    expect(names()).equals('240px')
+    await back()
   })
 
   it('has a row a group under its headers, and saves each cell typed in it', async () => {

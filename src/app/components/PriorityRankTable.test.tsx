@@ -182,7 +182,7 @@ describe('the field priority table', () => {
     expect(3 * 12 * 1.2 + 2 * 8).lessThan(72)
   })
 
-  it('keeps its names level with their numbers at a larger text size, both taller', async () => {
+  it('keeps its names level with their numbers at a larger text size, both taller, its columns wider', async () => {
     await mount(<Table />)
     const heights = (): string[][] => {
       const [names, numbers] = document.querySelector(
@@ -205,8 +205,11 @@ describe('the field priority table', () => {
       document.querySelector('[aria-label$=": not used"]')!
     ])
       expect(
-        [...ancestors(box)].map(node => getComputedStyle(node).height)
-      ).includes('95px')
+        [...ancestors(box)].map(node => {
+          const { width, height } = getComputedStyle(node)
+          return `${width} ${height}`
+        })
+      ).includes('144px 95px')
     await back()
     expect(heights()).deep.equals([normal, normal])
   })

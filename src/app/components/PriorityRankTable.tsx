@@ -168,7 +168,7 @@ export function PriorityRankTable({
   })
   const merged = (priorityLevels(usable.values()).at(-1)?.length ?? 0) > 1
   const box = {
-    width: theme.rem(RANK_COLUMN_REM),
+    width: textRem(RANK_COLUMN_REM),
     height: textRem(SPREADSHEET_ROW_REM) - 1
   }
   return (

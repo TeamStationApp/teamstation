@@ -118,7 +118,7 @@ const PreferredCell = React.memo(function PreferredCell({
   const label = `${team.name} ${day}`
   const at = { rowId: team.id, columnId: String(weekday) }
   const box = {
-    width: theme.rem(PREF_COLUMN_REM) - 2 * theme.rem(SLOT_REM),
+    width: textRem(PREF_COLUMN_REM) - 2 * theme.rem(SLOT_REM),
     height: textRem(SPREADSHEET_ROW_REM) - 1 - 2 * theme.rem(ROOM_REM)
   }
   // Filled, by a tap or a paste, its time takes the focus the empty cell had.

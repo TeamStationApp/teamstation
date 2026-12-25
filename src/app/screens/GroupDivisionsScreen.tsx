@@ -695,7 +695,8 @@ function LeagueColumn({
   selected: readonly string[]
   onToggle: (divisionId: string) => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const textRem = useTextRem()
   const list = useSteady(cells)
   const { entries, gone } = useLeaving(list, keyOf)
@@ -705,7 +706,9 @@ function LeagueColumn({
   const reduced = useMotionPreference(true)
   return (
     <View
-      style={last ? styles.lastColumn : styles.column}
+      style={{
+        width: textRem(COLUMN_REM) + (last ? wideTableStrip(theme) : 0)
+      }}
       testID={`group-column-${column.id}`}
     >
       <View
@@ -900,10 +903,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   cells: { flexShrink: 1 },
   columns: { flexDirection: 'row' as const },
-  column: { width: theme.rem(COLUMN_REM) },
-  lastColumn: {
-    width: theme.rem(COLUMN_REM) + wideTableStrip(theme)
-  },
   // Its words stand as far from the strip as another column's from the next.
   lastCell: { paddingRight: theme.rem(0.75) + wideTableStrip(theme) },
   head: {
