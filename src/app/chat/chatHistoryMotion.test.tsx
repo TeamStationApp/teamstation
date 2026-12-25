@@ -689,6 +689,55 @@ describe('chat history motion', () => {
         }
       })
 
+    it('on a phone takes the width its words turn out to need, and is laid out afresh in a window of another width', async () => {
+      platform('ios')
+      layWidths()
+      await render(bubble({ mine: true }))
+      await layOut(frame(), 60)
+      await settle()
+      expect(wide()).equals(360)
+      await render(bubble({ mine: true, body: 'Bring water, and shade' }))
+      await settle()
+      const eased = wide()
+      expect(eased).below(360)
+      // The words are laid out wider than they were measured in the render.
+      type Told = HTMLElement & {
+        __reactLayoutHandler?: (event: unknown) => void
+      }
+      let lane = saying('Bring water, and shade')[0] as Told
+      const tell = async (width: number): Promise<void> => {
+        for (
+          let node: Told | null = lane;
+          node != null && node !== frame();
+          node = node.parentElement
+        )
+          await act(async () => {
+            node.__reactLayoutHandler?.({
+              nativeEvent: { layout: { x: 0, y: 0, width, height: 20 } }
+            })
+          })
+      }
+      await tell(10)
+      expect(wide(), 'none narrower').closeTo(eased, 0.5)
+      await tell(eased + 20)
+      expect(wide()).greaterThan(eased + 19)
+      await render(
+        bubble(
+          { mine: true, body: 'Bring water, and shade' },
+          { maxWidth: 200 }
+        )
+      )
+      await settle(50)
+      expect(frame().style.width).equals('auto')
+      await layOut(frame(), 60)
+      expect(wide(), 'as it is laid out').equals(360)
+      lane = saying('Bring water, and shade')[0]
+      await prefer(true)
+      await render(bubble({ mine: true, body: 'Ok then' }, { maxWidth: 200 }))
+      await settle(20)
+      expect(saying('Ok then').length).greaterThan(0)
+    })
+
     it('is drawn in a phone’s history by plain views until it changes, which eases as any', async () => {
       platform('ios')
       layWidths()
