@@ -37,6 +37,7 @@ async function placed(
     )
     await scorer.click('Put Batter on Base')
     await scorer.click(base)
+    await page.waitForSelector(labelled('Batter base'), { hidden: true })
     await ctx.checkpoint(
       `on-${base.toLowerCase()}-without-confirming`,
       {

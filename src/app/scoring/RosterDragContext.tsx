@@ -53,10 +53,27 @@ export const RosterClipContext = createContext<
  * the touch reaches the grip's card, which then picks the card up at once.
  */
 export const RosterGripContext = createContext<() => void>(() => undefined)
+/**
+ * Whether the card is on its way out of its list: it is drawn, but it is
+ * neither a player nor a drop target of the list any more.
+ */
+export const RosterOutContext = createContext(false)
 export function useRosterGesture(): RosterGesture {
   const value = useContext(RosterContext)
   if (value == null) throw new Error('RosterDrag requires RosterDragGroup')
   return value
+}
+/** Whether a card of the group is held. */
+export function useRosterHeld(): boolean {
+  const engine = useRosterGesture()
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    engine.heldListeners.add(setHeld)
+    return () => {
+      engine.heldListeners.delete(setHeld)
+    }
+  }, [engine])
+  return held
 }
 /** Where a dragged card would land on a target, if over it. */
 export type RosterHover = false | 'before' | 'after' | 'row'

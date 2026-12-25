@@ -24,6 +24,10 @@ const settle = async (): Promise<void> => {
     await new Promise(resolve => setTimeout(resolve, 80))
   })
 }
+/** Whether the roster sheet's last tab or team is still fading out. */
+const paneLeaving = (): boolean =>
+  document.querySelector('[data-testid="Roster pane"][aria-hidden="true"]') !=
+  null
 const press = async (label: string): Promise<void> => {
   const find = (): HTMLElement | undefined =>
     [
@@ -39,6 +43,8 @@ const press = async (label: string): Promise<void> => {
     element!.click()
   })
   await settle()
+  // A changed tab or team is drawn once the one before it has faded out.
+  if (paneLeaving()) await waitFor(() => !paneLeaving())
 }
 /** The lineup slot a batter's row stands in, as its drop target names it. */
 const slotOf = (name: string): string | null =>
@@ -141,6 +147,12 @@ const withScoringApp = async (
     host.remove()
     await fixture.close()
   }
+}
+/** Waits for the roster sheet to have slid out: until then it takes no press. */
+const sheetGone = async (): Promise<void> => {
+  await waitFor(
+    () => document.querySelector('[aria-label="Save Rosters"]') == null
+  )
 }
 const openEditor = async (): Promise<void> => {
   await press('Open scoring menu')
@@ -472,6 +484,7 @@ describe('actual App scoring player Settings return', function () {
         async () => {
           await press('Open scoring menu')
           await press('Set Team Rosters')
+          await press('Lineup')
           await waitFor(
             () =>
               document.querySelector('[aria-label="Remove Mookie B"]') != null
@@ -627,6 +640,7 @@ describe('actual App scoring player Settings return', function () {
         await openEditor()
         await fixture.roles(['scorekeeper'])
         await press('Cancel')
+        await sheetGone()
         await openEditor()
         await press('Home')
         // The sheet reads the roles again behind the rosters it shows, with
@@ -1545,7 +1559,7 @@ describe('actual App scoring player Settings return', function () {
       await press('Remove Aaron Judge')
       expect(saveDisabled()).equals(null)
       await press('Cancel')
-      expect(document.querySelector('[aria-label="Save Rosters"]')).equals(null)
+      await sheetGone()
       // The draft went with the sheet: Judge bats again.
       await press('Open scoring menu')
       await press('Set Team Rosters')
@@ -1556,7 +1570,7 @@ describe('actual App scoring player Settings return', function () {
       expect(saveDisabled()).equals(null)
       await press('Remove Aaron Judge')
       await press('Save Rosters')
-      expect(document.querySelector('[aria-label="Save Rosters"]')).equals(null)
+      await sheetGone()
       expect(
         document.querySelector('[aria-label^="Undo Set team roster"]')
       ).not.equals(null)

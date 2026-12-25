@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
 
 import { Button } from '../components/Button'
@@ -6,10 +6,14 @@ import { PartialPlaceholderCreation } from './placeholderPlayers'
 import { PlayerCountPicker } from './PlayerCountPicker'
 import { ScoringError, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
+
 export function PlaceholderPlayersSheet({
+  visible = true,
   onClose,
   onAdd
 }: {
+  /** False while it slides out: an answer that comes then does nothing here. */
+  visible?: boolean
   onClose: () => void
   onAdd: (count: number) => void | Promise<void>
 }): React.ReactElement {
@@ -18,6 +22,13 @@ export function PlaceholderPlayersSheet({
   const saving = useRef(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string>()
+  const open = useRef(visible)
+  useEffect(() => {
+    open.current = visible
+    return () => {
+      open.current = false
+    }
+  }, [visible])
   const add = async (): Promise<void> => {
     if (saving.current) return
     saving.current = true
@@ -27,8 +38,9 @@ export function PlaceholderPlayersSheet({
     try {
       await onAdd(count)
       added = true
-      onClose()
+      if (open.current) onClose()
     } catch (error) {
+      if (!open.current) return
       if (error instanceof PartialPlaceholderCreation) {
         setCount(error.remaining)
         setProblem(error.message)
@@ -40,6 +52,7 @@ export function PlaceholderPlayersSheet({
   }
   return (
     <ScoringSheet
+      visible={visible}
       title="Select number of players to create."
       placement="center"
       textCancel

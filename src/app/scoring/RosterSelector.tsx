@@ -5,9 +5,12 @@ import Animated, {
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withSequence,
   withTiming
 } from 'react-native-reanimated'
 
+import { REDUCED_MS } from '../components/stateMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterSelectorDrag } from './RosterSelectorDrag'
@@ -65,7 +68,13 @@ export function RosterSelector({
   const left = useRef(0)
   const thumb = useSharedValue(0)
   const reduced = useMotionPreference()
-  const animated = useAnimatedStyle(() => ({ left: thumb.value }))
+  const shade = useSharedValue(1)
+  const animated = useAnimatedStyle(() => ({
+    left: thumb.value,
+    opacity: shade.value
+  }))
+  /** The segment the thumb was last sent to. */
+  const stood = useRef(value)
   const latest = useRef({ value, width, onChange, count })
   latest.current = { value, width, onChange, count }
   const responder = useRef(
@@ -116,14 +125,30 @@ export function RosterSelector({
     // With no segment chosen the thumb is hidden where it was, and slides
     // from there to the next one chosen.
     if (value < 0) return
-    thumb.value = withTiming((value * width) / count, {
-      duration: reduced ? 0 : 150,
-      reduceMotion: reduced ? ReduceMotion.Always : ReduceMotion.Never
-    })
+    const to = (value * width) / count
+    const reduceMotion = ReduceMotion.Never
+    const moves = stood.current !== value
+    stood.current = value
+    if (!reduced) thumb.value = withTiming(to, { duration: 150, reduceMotion })
+    else if (!moves) thumb.value = to
+    else {
+      // Under Reduce Motion it fades out where it was and in where it goes.
+      const half = { duration: REDUCED_MS / 2, reduceMotion }
+      shade.value = withSequence(
+        ReduceMotion.Never,
+        withTiming(0, half),
+        withTiming(1, half)
+      )
+      thumb.value = withDelay(
+        REDUCED_MS / 2,
+        withTiming(to, { duration: 0, reduceMotion }),
+        reduceMotion
+      )
+    }
     return () => {
       cancelAnimation(thumb)
     }
-  }, [thumb, value, width, count, reduced])
+  }, [thumb, shade, value, width, count, reduced])
 
   const content = (
     <View

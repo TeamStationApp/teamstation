@@ -4,7 +4,12 @@ import { Pressable, Text } from 'react-native'
 import { EDITS_PLACE } from '../sync/editsPlace'
 import type { HeldGameControl } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
-import { ScoringButton, ScoringError, ScoringSheet } from './ScoringSheet'
+import {
+  KeptWhileLeaving,
+  ScoringButton,
+  ScoringError,
+  ScoringSheet
+} from './ScoringSheet'
 
 /** The way out of a held game's queue, confirmed before anything goes. */
 export const USE_SERVER_COPY = "Use Server's Copy"
@@ -34,8 +39,18 @@ export function HeldGameNotice(props: {
   /** The button's id: on iOS it stands for the message inside it. */
   testID?: string
   fill?: boolean
+  /**
+   * The message has been taken away, while its caller keeps this drawn for
+   * its sheet to slide out: the sheet closes, and the button does nothing.
+   */
+  gone?: boolean
 }): React.ReactElement {
-  const { held, onSettled, consequence = HELD_GAME_CONSEQUENCE } = props
+  const {
+    held,
+    onSettled,
+    consequence = HELD_GAME_CONSEQUENCE,
+    gone = false
+  } = props
   const theme = useTheme()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -62,6 +77,7 @@ export function HeldGameNotice(props: {
     <>
       <Pressable
         testID={props.testID}
+        disabled={gone}
         style={props.fill === true ? { flex: 1 } : undefined}
         accessibilityRole="button"
         accessibilityLabel="Unsent changes"
@@ -73,41 +89,44 @@ export function HeldGameNotice(props: {
       >
         {props.children}
       </Pressable>
-      {open && (
-        <ScoringSheet
-          title="Unsent Changes"
-          onClose={() => {
-            if (!busy) setOpen(false)
-          }}
-        >
-          <Text
-            style={{
-              color: theme.scoringSurface.text,
-              fontFamily: theme.regularTextFont
+      <KeptWhileLeaving of={open && !gone ? true : undefined}>
+        {(_open, visible) => (
+          <ScoringSheet
+            visible={visible}
+            title="Unsent Changes"
+            onClose={() => {
+              if (!busy) setOpen(false)
             }}
           >
-            {held.text} {consequence}
-          </Text>
-          <ScoringError message={problem} />
-          {held.retry != null && (
+            <Text
+              style={{
+                color: theme.scoringSurface.text,
+                fontFamily: theme.regularTextFont
+              }}
+            >
+              {held.text} {consequence}
+            </Text>
+            <ScoringError message={problem} />
+            {held.retry != null && (
+              <ScoringButton
+                label={TRY_AGAIN}
+                disabled={busy}
+                onPress={() => {
+                  run(held.retry!, false)
+                }}
+              />
+            )}
             <ScoringButton
-              label={TRY_AGAIN}
+              label={USE_SERVER_COPY}
+              color={theme.scoringSurface.dangerFill}
               disabled={busy}
               onPress={() => {
-                run(held.retry!, false)
+                run(held.discard, true)
               }}
             />
-          )}
-          <ScoringButton
-            label={USE_SERVER_COPY}
-            color={theme.scoringSurface.dangerFill}
-            disabled={busy}
-            onPress={() => {
-              run(held.discard, true)
-            }}
-          />
-        </ScoringSheet>
-      )}
+          </ScoringSheet>
+        )}
+      </KeptWhileLeaving>
     </>
   )
 }

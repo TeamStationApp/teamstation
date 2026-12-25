@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { defineHarness } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { fieldRef } from '../../../rigs/appFieldIds'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   gone,
   openScoringScreen,
@@ -113,6 +114,9 @@ export default defineHarness({
       if (!closed && (await present(s, '[aria-label="First Name"]')))
         await s.m.pressKey({ key: 'escape' })
       await gone(s, '[aria-label="First Name"]')
+      // The bench is beside the lineup.
+      await tap(s, 'Lineup')
+      await rosterPane(s.page, 'Lineup')
       const rows = await roster(s)
       await ctx.checkpoint(
         'roster-by-number',
@@ -137,6 +141,7 @@ export default defineHarness({
         s.m
       )
       await tap(s, 'Defense')
+      await rosterPane(s.page, 'Defense')
       await ctx.checkpoint(
         'defense-same-order',
         {
@@ -147,6 +152,7 @@ export default defineHarness({
         s.m
       )
       await tap(s, 'Lineup')
+      await rosterPane(s.page, 'Lineup')
       // The lineup keeps the order it is built in.
       await tap(s, 'Add Mookie B to Lineup')
       await ctx.checkpoint(

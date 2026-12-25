@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { REDUCED_MS } from '../components/stateMotion'
+import { SharedMotionPreference } from '../components/useMotionPreference'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -104,6 +106,36 @@ describe('roster selector', function () {
       })
       expect(chosen).deep.equals([labels.length - 1])
     }
+  })
+
+  it('fades the thumb out and in again under Reduce Motion, rather than jump', async function () {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <SharedMotionPreference.Provider value>
+          <Harness />
+        </SharedMotionPreference.Provider>
+      )
+    })
+    const thumb = host.querySelector<HTMLElement>(
+      '[data-testid="Roster selector thumb"]'
+    )!
+    expect(Number(thumb.style.opacity)).equals(1)
+    await act(async () => {
+      host.querySelector<HTMLElement>('[aria-label="Home"]')!.click()
+    })
+    let least = 1
+    const end = Date.now() + 4 * REDUCED_MS
+    while (Date.now() < end) {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      })
+      least = Math.min(least, Number(thumb.style.opacity))
+    }
+    expect(least).lessThan(1)
+    expect(Number(thumb.style.opacity)).equals(1)
   })
 
   it('draws no thumb and selects no tab for a value of -1, and a tap or a drag still chooses', async function () {

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, Platform } from 'react-native'
 
@@ -13,6 +13,7 @@ import { HttpError } from '../../common/errors'
 import type { TagTarget } from '../../common/eventTags'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
+import { act } from '../../test/settledAct'
 import { EventTagText } from '../components/EventTagText'
 import {
   BaseballScreen,
@@ -856,7 +857,7 @@ describe('event tag UI', function () {
         expect(getComputedStyle(slot()).height).equals(
           `${messageSlotHeight(fontScale)}px`
         )
-        const message = slot().firstElementChild as HTMLElement
+        const message = slot().querySelector('[role="alert"]')!
         expect(getComputedStyle(message).webkitLineClamp).equals(
           String(messageLines(fontScale))
         )

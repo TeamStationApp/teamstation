@@ -10,8 +10,10 @@ import {
 
 import { AddPersonGlyph } from '../components/AddPersonGlyph'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { Expanding } from '../components/Expanding'
 import { lstrings } from '../locales/strings'
 import { LineupQrGlyph } from './LineupQrGlyph'
+import { RosterKeptCards } from './RosterKeptCards'
 import { ScoringPlayerCard } from './ScoringPlayerCard'
 import type { EditRosterRow, LineupQrOffer } from './scoringRosterEdit'
 import {
@@ -22,6 +24,9 @@ import {
 import { ScoringButton, ScoringError } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import { ShimmerText } from './ShimmerText'
+
+/** The space between two of its lines and cards. */
+const GAP = 8
 
 export function EditRosterList({
   rows,
@@ -125,26 +130,32 @@ export function EditRosterList({
     else if (Platform.OS === 'web') restoreScroll()
   }, [visible, loading, restoreScroll])
   return (
-    <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
-      {loading === true && (
+    <View style={{ flex: 1, minHeight: 0, gap: GAP }}>
+      <Expanding open={loading === true} gap={GAP} inert>
         <ActivityIndicator
           accessibilityLabel="Loading team roster"
           color={theme.scoringSurface.accent}
         />
-      )}
-      {loading !== true &&
-        onEdit == null &&
-        rows.some(row => row.userId != null) && (
-          <Text style={text}>{lstrings.scoring_roster_edit_unavailable}</Text>
-        )}
-      {error != null && (
-        <>
-          <ScoringError message={error} />
+      </Expanding>
+      <Expanding
+        open={
+          loading !== true &&
+          onEdit == null &&
+          rows.some(row => row.userId != null)
+        }
+        gap={GAP}
+        inert
+      >
+        <Text style={text}>{lstrings.scoring_roster_edit_unavailable}</Text>
+      </Expanding>
+      <Expanding open={error != null} gap={GAP} resize inert>
+        <View style={{ gap: GAP }}>
+          <ScoringError message={error} gap={GAP} />
           {onRetry != null && (
             <ScoringButton label="Retry loading roster" onPress={onRetry} />
           )}
-        </>
-      )}
+        </View>
+      </Expanding>
       <ScrollView
         ref={scroll}
         contentOffset={initialOffset.current}
@@ -158,7 +169,7 @@ export function EditRosterList({
         }}
         testID="Edit roster players"
         style={{ flex: 1 }}
-        contentContainerStyle={{ gap: 8, padding: 8 }}
+        contentContainerStyle={{ gap: GAP, padding: 8 }}
         keyboardShouldPersistTaps="handled"
       >
         {onShareLineup != null && (
@@ -192,65 +203,69 @@ export function EditRosterList({
             {chevron}
           </ScoringPlayerCard>
         )}
-        {rows.length === 0 && loading !== true && (
+        <Expanding open={rows.length === 0 && loading !== true} gap={GAP} inert>
           <Text style={text}>{lstrings.scoring_roster_empty}</Text>
-        )}
-        {rows.map(row => (
-          <ScoringPlayerCard
-            key={row.key}
-            label={editRosterLabel(row)}
-            trailing={
-              row.userId == null || onRosteredChange == null ? undefined : (
-                <Switch
-                  accessibilityLabel="Rostered for this game"
-                  testID={`Rostered ${row.userId}`}
-                  value={!unrostered.includes(row.id)}
-                  disabled={rosterBusy}
-                  onValueChange={value => {
-                    onRosteredChange(row.userId!, value)
-                  }}
-                />
-              )
-            }
-            disabled={row.userId == null ? onEditLocal == null : onEdit == null}
-            onPress={() => {
-              if (row.userId != null) onEdit?.(row.userId, row.navigationTitle)
-              else onEditLocal?.(row.id)
-            }}
-          >
-            <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
-              <Text
-                style={{
-                  ...text,
-                  fontSize: 21,
-                  color: badge.text,
-                  fontFamily: theme.semiBoldTextFont
-                }}
-              >
-                {row.jersey === '' ? '—' : `#${row.jersey}`}
-              </Text>
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={title}>{row.name}</Text>
-              <Text
-                style={{ ...text, color: theme.scoringSurface.secondaryText }}
-              >
-                {[
-                  `B:${rosterHand(row.bats)}`,
-                  `T:${rosterHand(row.throws)}`,
-                  ...row.positions
-                ].join(' · ')}
-              </Text>
-              {row.userId == null && (
+        </Expanding>
+        <RosterKeptCards items={rows} keyOf={row => row.key} gap={GAP}>
+          {row => (
+            <ScoringPlayerCard
+              label={editRosterLabel(row)}
+              trailing={
+                row.userId == null || onRosteredChange == null ? undefined : (
+                  <Switch
+                    accessibilityLabel="Rostered for this game"
+                    testID={`Rostered ${row.userId}`}
+                    value={!unrostered.includes(row.id)}
+                    disabled={rosterBusy}
+                    onValueChange={value => {
+                      onRosteredChange(row.userId!, value)
+                    }}
+                  />
+                )
+              }
+              disabled={
+                row.userId == null ? onEditLocal == null : onEdit == null
+              }
+              onPress={() => {
+                if (row.userId != null)
+                  onEdit?.(row.userId, row.navigationTitle)
+                else onEditLocal?.(row.id)
+              }}
+            >
+              <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
                 <Text
-                  style={{ ...text, color: theme.scoringSurface.mutedText }}
+                  style={{
+                    ...text,
+                    fontSize: 21,
+                    color: badge.text,
+                    fontFamily: theme.semiBoldTextFont
+                  }}
                 >
-                  Game-only player
+                  {row.jersey === '' ? '—' : `#${row.jersey}`}
                 </Text>
-              )}
-            </View>
-          </ScoringPlayerCard>
-        ))}
+              </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <Text style={title}>{row.name}</Text>
+                <Text
+                  style={{ ...text, color: theme.scoringSurface.secondaryText }}
+                >
+                  {[
+                    `B:${rosterHand(row.bats)}`,
+                    `T:${rosterHand(row.throws)}`,
+                    ...row.positions
+                  ].join(' · ')}
+                </Text>
+                {row.userId == null && (
+                  <Text
+                    style={{ ...text, color: theme.scoringSurface.mutedText }}
+                  >
+                    Game-only player
+                  </Text>
+                )}
+              </View>
+            </ScoringPlayerCard>
+          )}
+        </RosterKeptCards>
         {onCreatePlayer != null && (
           <>
             <ScoringPlayerCard

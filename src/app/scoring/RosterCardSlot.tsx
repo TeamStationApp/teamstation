@@ -7,6 +7,7 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
+import { REDUCED_MS } from '../components/stateMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
 import type { RosterPreview } from './rosterGesture'
@@ -109,12 +110,19 @@ export const sameRosterSlotDrag = (
   a.extent === b.extent &&
   a.edge === b.edge
 
+/** How long the cards of a list take to move out of a held card's way. */
+export const rosterSlotMs = (reduced: boolean): number =>
+  reduced ? REDUCED_MS : 160
+
 /**
  * Where a card's slot is headed. A lifted card's slot closes; the lineup card
  * under the pointer opens one card and one gap before or after itself. While
- * a drag is live the slots move over 160 ms. With no drag, at rest, after a
- * drop or a cancel, every slot settles at once: the dropped card lands in the
- * space the drag held open for it, so nothing around it moves.
+ * a drag is live the slots move over 160 ms, or as briefly as a cross-fade
+ * under Reduce Motion. With no drag, at rest or after a
+ * drop, every slot settles at once: the dropped card lands in the space the
+ * drag held open for it, so nothing around it moves. Where the list's places
+ * stay as they were (`RosterGesture.restores`), as for a card let go with no
+ * drop, the slots go back as they came.
  */
 export function rosterSlotLayout({
   preview,
@@ -151,7 +159,7 @@ export function rosterSlotLayoutFor(
     marginTop: drag.edge !== 'after' ? drag.extent : 0,
     marginBottom: drag.edge === 'after' ? drag.extent : 0,
     opacity: drag.collapsed ? 0 : 1,
-    duration: !drag.live || reduced ? 0 : 160
+    duration: drag.live ? rosterSlotMs(reduced) : 0
   }
 }
 
@@ -174,7 +182,17 @@ export function RosterCardSlot({
   const shown = useRef(drag)
   const [height, setHeight] = useState(48)
   const reduced = useMotionPreference()
-  const layout = rosterSlotLayoutFor(drag, { target, player, height, reduced })
+  const headed = rosterSlotLayoutFor(drag, { target, player, height, reduced })
+  /**
+   * Whether the slot still animates though its player has gone: one cleared,
+   * not dragged out of it, keeps its view, so what stands there cross-fades
+   * to empty.
+   */
+  const cleared = useRef(false)
+  if (player != null) cleared.current = !drag.collapsed
+  const layout = { ...headed, animated: headed.animated || cleared.current }
+  /** Whether a drag has just ended that left the list's places as they were. */
+  const restoring = useRef(false)
   const slotHeight = useSharedValue(layout.height)
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
@@ -184,6 +202,7 @@ export function RosterCardSlot({
     const listen = (preview: RosterPreview | null): void => {
       const next = rosterSlotDrag(preview, source, target)
       if (sameRosterSlotDrag(next, shown.current)) return
+      restoring.current = !next.live && engine.restores
       shown.current = next
       setDrag(next)
     }
@@ -196,11 +215,13 @@ export function RosterCardSlot({
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {
+    const duration = restoring.current ? rosterSlotMs(reduced) : layout.duration
+    restoring.current = false
     const move = (value: number): number =>
-      layout.duration === 0
+      duration === 0
         ? value
         : withTiming(value, {
-            duration: layout.duration,
+            duration,
             reduceMotion: ReduceMotion.Never
           })
     slotHeight.value = move(layout.height)
@@ -211,6 +232,7 @@ export function RosterCardSlot({
     layout.marginTop,
     layout.marginBottom,
     layout.duration,
+    reduced,
     slotHeight,
     top,
     bottom

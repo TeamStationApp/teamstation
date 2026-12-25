@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { afterEach, before, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act as reactAct } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
@@ -20,6 +20,7 @@ import {
 } from '../../test/offlineFieldServer'
 import { prepareOffline } from '../../test/offlineSetTesting'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import {
   sql,
   testSqliteExecutor,
@@ -353,6 +354,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     await input('Last Name', 'Betts')
     await click('Create Player')
     await settle()
+    await click('Lineup')
     await click('Add Mookie B to Lineup')
     await click('Save Rosters')
     await settle()
@@ -783,6 +785,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await click('Create Player')
       await settle()
       // A lineup change: he bats at the end, saved and shown at once.
+      await click('Lineup')
       await click('Add Mookie B to Lineup')
       await click('Save Rosters')
       await settle()
@@ -790,6 +793,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await click('Open scoring menu')
       await click('Set Team Rosters')
       expect(hasLabel('Refreshing game')).equals(false)
+      await click('Lineup')
       expect(hasLabel('Add Mookie B to Lineup')).equals(false)
       expect(document.body.textContent).includes('Mookie B')
       // A defense change: the whole defense cleared, and the field waits
@@ -1143,6 +1147,28 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       const end = Date.now() + ms
       while (Date.now() < end && !/\d balls/.test(text())) await settle(50)
     }
+    /**
+     * Times from now to when the screen first says `words`, as it draws them:
+     * the tests' `act` also waits for motion to end, which is not the wait
+     * for what it shows.
+     */
+    const timeToDraw = (words: string): (() => number) => {
+      const started = Date.now()
+      let took = Infinity
+      const watch = new window.MutationObserver(() => {
+        if (took === Infinity && text().includes(words))
+          took = Date.now() - started
+      })
+      watch.observe(document.body, {
+        characterData: true,
+        childList: true,
+        subtree: true
+      })
+      return () => {
+        watch.disconnect()
+        return took
+      }
+    }
     const homeOf = (): string | undefined =>
       /Owls \d+ · Hawks \d+|Hawks \d+ · Owls \d+/.exec(text())?.[0]
 
@@ -1179,6 +1205,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await input('Last Name', 'Betts')
       await click('Create Player')
       await settle()
+      await click('Lineup')
       await click('Add Mookie B to Lineup')
       await click('Save Rosters')
       await settle()
@@ -1228,7 +1255,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       })
       document.body.replaceChildren()
       const release = holdAll(net)
-      const started = Date.now()
+      const drawn = timeToDraw('1 balls')
       await open(client)
       // What has nothing stored is waited for a moment at most
       // (DEFAULT_LINEUP_WAIT_MS), never for the deadlines.
@@ -1236,7 +1263,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       expect(text(), 'opened from the phone, not after the deadlines').includes(
         '1 balls'
       )
-      expect(Date.now() - started).lessThan(3000)
+      expect(drawn()).lessThan(3000)
       release()
     })
 
@@ -1275,11 +1302,11 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       )
       expect(await stored(fullRosterKey('away'))).equals(undefined)
       const release = holdAll(net)
-      const started = Date.now()
+      const drawn = timeToDraw('1 balls')
       await reopen()
       await boardWithin(3000)
       expect(text()).includes('1 balls')
-      expect(Date.now() - started).lessThan(3000)
+      expect(drawn()).lessThan(3000)
       expect(awayOrder(), 'the lineup its records hold').deep.equals(order)
       release()
     })
@@ -1391,13 +1418,13 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     it('says "Unable to load scoring." with Retry for a game never stored on this phone, offline (#358)', async function () {
       const { client, net } = await neverStored()
       net.offline = true
-      const started = Date.now()
+      const drawn = timeToDraw('Unable to load scoring.')
       await open(client)
       const end = Date.now() + 3000
       while (Date.now() < end && !text().includes('Unable to load scoring.'))
         await settle(50)
       expect(text()).includes('Unable to load scoring.')
-      expect(Date.now() - started, 'no deadline waited').lessThan(3000)
+      expect(drawn(), 'no deadline waited').lessThan(3000)
       expect(hasLabel('Retry loading scoring')).equals(true)
       net.offline = false
       await click('Retry loading scoring')
@@ -2017,11 +2044,18 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
           ? 'Confirm Swap'
           : 'Reset and Swap'
         const tapped = Date.now()
-        await click(label)
-        expect(hasLabel(label)).equals(false)
-        await settle(100)
+        // React's own `act`: the sides are timed, not the sheet's way out.
+        await reactAct(async () => {
+          document
+            .querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+            .click()
+          await new Promise(resolve => setTimeout(resolve, 100))
+        })
         expect(homeOf()).equals('Hawks 0 · Owls 0')
-        return Date.now() - tapped
+        const took = Date.now() - tapped
+        await settle(100)
+        expect(hasLabel(label)).equals(false)
+        return took
       }
 
       describe("when another device's swap or reset is accepted first (#260)", function () {
@@ -2278,12 +2312,14 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         await settle(50)
         const letGo = await pitchOut(client, net, rows)
         let left: boolean | undefined
+        let took = Infinity
         const tapped = Date.now()
         await act(async () => {
           left = await leave!()
+          took = Date.now() - tapped
         })
         expect(left).equals(true)
-        expect(Date.now() - tapped, 'ms to leave').lessThan(1000)
+        expect(took, 'ms to leave').lessThan(1000)
         letGo()
       })
 
@@ -2308,10 +2344,16 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         await click('Tag event: Ball')
         await input('New tag', 'nice eye')
         const tapped = Date.now()
-        await click('Save tag')
-        expect(hasLabel('New tag')).equals(false)
-        await settle(100)
+        // React's own `act`: the tag is timed, not the editor's way out.
+        await reactAct(async () => {
+          document
+            .querySelector<HTMLElement>('[aria-label="Save tag"]')!
+            .click()
+          await new Promise(resolve => setTimeout(resolve, 100))
+        })
         expect(Date.now() - tapped, 'ms to the queued tag').lessThan(1000)
+        await settle(100)
+        expect(hasLabel('New tag')).equals(false)
         expect(
           (await rows()).map(row => [String(row.method), String(row.state)])
         ).deep.equals([

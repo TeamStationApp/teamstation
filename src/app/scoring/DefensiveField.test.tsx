@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { changeTheme, getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -304,6 +305,9 @@ describe('compact defensive field', function () {
         host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.style
           .minHeight
       ).equals('36px')
+      await act(async () => {
+        host.querySelector<HTMLElement>('[aria-label="Lineup"]')!.click()
+      })
       expect(host.querySelector('[aria-label="Batting lineup"]')).not.equals(
         null
       )
