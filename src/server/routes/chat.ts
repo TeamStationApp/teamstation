@@ -38,6 +38,7 @@ import type { MediaContext } from '../media/mediaContext'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { findSlug } from '../slugs/slugs'
 import { survivors } from '../teams/teamStaff'
 import { readerOf } from '../users/readerNames'
 
@@ -52,9 +53,10 @@ const asUserIdsBody = asObject({ userIds: asArray(asUserId) })
  * - `GET /chat/conversations`: every chat the caller is in.
  * - `GET /chat/conversations/:id/members`, `…/reads`, `…/log?after=`: for
  *   members only (`memberNow`); anybody else gets 404.
- * - `GET /chat/dm-candidates?q=`: the people the caller may name.
+ * - `GET /chat/dm-candidates?q=`: the people the caller may name, by name or
+ *   by a whole slug.
  * - `GET /chat/included-adults?playerIds=&q=`: adults to include beside
- *   players under the MAAPP rule.
+ *   players under the MAAPP rule, searched the same way.
  * - `POST /chat/dms`, `POST /chat/dms/:id/members`, `DELETE
  *   /chat/dms/:id/members/me`: start, add to, and leave a DM.
  *
@@ -229,6 +231,19 @@ export function chatRoutes(
     })
   )
 
+  /**
+   * The one of `ids`, people a search by name finds too, that `query` names
+   * as a whole slug.
+   */
+  const sluggedAmong = async (
+    actor: Actor,
+    ids: readonly string[],
+    query: string
+  ): Promise<string | undefined> => {
+    const slug = await findSlug(db, actor, query, ['user'])
+    return slug != null && ids.includes(slug.id) ? slug.id : undefined
+  }
+
   router.get(
     '/chat/dm-candidates',
     requireActor,
@@ -237,20 +252,23 @@ export function chatRoutes(
       const actor = req.actor
       if (actor == null) throw unauthorized()
       const query = typeof req.query.q === 'string' ? req.query.q : ''
-      const ids = await dmCandidateIds(db, actor.userId, clock())
+      const allowed = await dmCandidateIds(db, actor.userId, clock())
       const target =
         typeof req.query.userId === 'string' ? req.query.userId : undefined
       const canonical =
         target == null ? undefined : (await survivors(db, [target])).get(target)
+      const ids =
+        target == null ? allowed : allowed.filter(id => id === canonical)
+      const slugged = await sluggedAmong(actor, ids, query)
       // Searched and cut down by name first: lines and labels are read for
       // the people sent alone.
       const named = await chatNames(
         db,
-        target == null ? ids : ids.filter(id => id === canonical),
+        slugged == null ? ids : [slugged],
         readerOf(actor)
       )
       const kept = [...named.values()]
-        .filter(person => nameMatches(person.names, query))
+        .filter(person => slugged != null || nameMatches(person.names, query))
         .sort((a, b) => a.shortName.localeCompare(b.shortName))
         .slice(0, MAX_CANDIDATES)
       res.json(await pickerPeople(actor, kept))
@@ -365,12 +383,21 @@ export function chatRoutes(
       ]
       if (playerIds.length === 0) throw notFound()
       const query = typeof req.query.q === 'string' ? req.query.q.trim() : ''
-      const adults = await includedAdultIds(
+      const allowed = await includedAdultIds(
         db,
         actor.userId,
         playerIds,
         clock()
       )
+      const slugged = await sluggedAmong(
+        actor,
+        allowed.map(adult => adult.userId),
+        query
+      )
+      const adults =
+        slugged == null
+          ? allowed
+          : allowed.filter(adult => adult.userId === slugged)
       const people = await chatPeople(
         db,
         media.space,
@@ -380,7 +407,11 @@ export function chatRoutes(
       res.json(
         adults.flatMap(adult => {
           const person = people.get(adult.userId)
-          if (person == null || !nameMatches(person.names, query)) return []
+          if (
+            person == null ||
+            (slugged == null && !nameMatches(person.names, query))
+          )
+            return []
           return [
             {
               userId: adult.userId,

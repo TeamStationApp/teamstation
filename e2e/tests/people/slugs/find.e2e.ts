@@ -10,6 +10,7 @@ import { recordScreen } from '../../../core/video'
 import type { Web } from '../../../core/webReads'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { player } from '../../../rigs/league/assessmentPeople'
+import { limitedFields, opposingTeam } from '../../../rigs/people/slugFields'
 import { movesWell, paste, slugIn } from '../../../rigs/people/slugMotion'
 import {
   apiAs,
@@ -41,7 +42,8 @@ import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 /**
  * A whole slug finds its one team or person in the Search tab, in Add
  * Player and in a league's Add players, by what the reader may be shown: a
- * stranger by their short name, with nothing to open.
+ * stranger by their short name, with nothing to open. The other fields that
+ * look for a team or a person are in `slugFields.ts`.
  */
 
 const FIELD = byLabel(SEARCH_FIELD)
@@ -663,13 +665,23 @@ async function addPlayerOnPhone(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'people/slugs/find',
   title:
-    'A whole slug finds its one team or person in Search, Add Player and a league’s Add players',
+    'A whole slug finds its one team or person in every field that looks for one',
   kind: 'e2e',
   covers: [
     'src/server/slugs/**',
     'src/server/search/**',
     'src/server/users/rosterCandidates.ts',
     'src/server/assessments/candidates.ts',
+    'src/server/routes/groups.ts',
+    'src/server/routes/follows.ts',
+    'src/server/routes/chat.ts',
+    'src/server/routes/umpires.ts',
+    'src/server/routes/users.ts',
+    'src/server/umpires/admin.ts',
+    'src/server/users/peopleCandidates.ts',
+    'src/server/admin/userDirectory.ts',
+    'src/server/admin/nodeAdministration.ts',
+    'src/app/chat/MentionPicker.tsx',
     'src/app/components/KeptRows.tsx',
     'src/app/components/SearchResultRow.tsx',
     'src/app/hooks/useRosterCandidates.ts',
@@ -679,7 +691,13 @@ export default defineHarness({
     'src/app/scoring/ExistingPlayerSheet.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['search', 'existing-player'],
+  fixtures: [
+    'search',
+    'existing-player',
+    'game-form',
+    'umpire-chat',
+    'settings-league'
+  ],
   // It drops the stack's sockets, which are everybody's.
   exclusive: true,
   surfaces: {
@@ -694,12 +712,16 @@ export default defineHarness({
       ]
     }
   },
-  scenarioOn: { 'search-tab': ['web-chromium'] },
+  scenarioOn: {
+    'search-tab': ['web-chromium'],
+    'opposing-team': ['web-chromium'],
+    'limited-fields': ['web-chromium']
+  },
   services: [],
   apps: ['teamstation-ios'],
   secrets: [],
   costUsd: 0,
-  minutes: 12,
+  minutes: 25,
   guards: [],
   faults: [],
   manual: false,
@@ -709,6 +731,8 @@ export default defineHarness({
     'add-player': async ctx => {
       if (ctx.surface === 'ios-app') await addPlayerOnPhone(ctx)
       else await addPlayerInBrowser(ctx)
-    }
+    },
+    'opposing-team': opposingTeam,
+    'limited-fields': limitedFields
   }
 })

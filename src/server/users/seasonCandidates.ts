@@ -14,10 +14,9 @@ import {
   type NameAsk,
   nameAskOf,
   type NameCursors,
-  namePage,
+  namePageOrSlug,
   type NameRow
 } from './namePages'
-import { readerOf } from './readerNames'
 import { type RosterCandidate, rosterRows } from './rosterCandidates'
 
 /**
@@ -94,8 +93,9 @@ interface CandidateRow extends NameRow {
 }
 
 /**
- * A page of them by name, each as the card Add Player draws. The caller has
- * checked that the actor administers the season's league.
+ * A page of them by name, or the one a whole slug names, each as the card Add
+ * Player draws. The caller has checked that the actor administers the season's
+ * league.
  */
 export async function seasonCandidates(
   db: Kysely<Database>,
@@ -104,9 +104,9 @@ export async function seasonCandidates(
   ask: SeasonCandidateQuery,
   space?: SpaceSettings
 ): Promise<SeasonCandidatePage> {
-  const page = await namePage<CandidateRow>(
+  const page = await namePageOrSlug<CandidateRow>(
     db,
-    readerOf(actor),
+    actor,
     leaguePeople(leagueId, ask.seasonId),
     ask,
     adminReadsInFull
