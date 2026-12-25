@@ -248,8 +248,10 @@ function movedOver(
   slack = 2,
   least = 2
 ): number[] {
-  // A page passes a good part of the space in one frame at its fastest.
-  const reach = Math.round((rows.bottom - rows.top) * 0.6)
+  // A page passes a good part of the space in one frame at its fastest: two
+  // thirds of it on a 360 dp phone. A step out of reach is read as one that
+  // is some rows of the table short.
+  const reach = Math.round((rows.bottom - rows.top) * 0.75)
   const path = pathOf(frames, rows, reach)
   const places = placesBetween(path, slack)
   stage.log.push(`${what}: ${path.join(' ')}`)
