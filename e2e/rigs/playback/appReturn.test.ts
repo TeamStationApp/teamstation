@@ -234,6 +234,15 @@ describe('playedOn', () => {
     assert.equal(playedOn({ ...late, budgetMs: 10_000 }).pass, true)
   })
 
+  it('fails a picture black for 5 s that had 4 s to show and 10 s to move', () => {
+    const late = { ...absence, after: playing(RETURN + 5000, 230, 20) }
+    const limits = { budgetMs: 10_000, blackMs: 4000 }
+    assert.deepEqual(playedOn({ ...late, ...limits }).reasons, [
+      'black or unreadable for 5000 ms after the app was shown'
+    ])
+    assert.equal(playedOn({ ...late, budgetMs: 10_000 }).pass, true)
+  })
+
   it('passes a start just inside the budget and fails one just outside', () => {
     const startingAt = (ms: number): string[] =>
       playedOn({

@@ -71,6 +71,10 @@ import {
   samplesOf
 } from '../../../rigs/playback/motion'
 import { CARD_SWIPE, scrollForCard } from '../../../rigs/playback/phoneSteps'
+import {
+  askReturnLimit,
+  RELOADED_BUDGET_MS
+} from '../../../rigs/playback/returnReload'
 import { contentRect, counterBox } from '../../../rigs/playback/testPattern'
 import { STEP_RULES } from '../../../rigs/playback/verdict'
 
@@ -92,8 +96,6 @@ const SAMPLE_MS = 400
 const WATCH_MS = 12_000
 /** How much longer than its start budget a picture is watched. */
 const PLAY_MS = 8000
-/** The budget of a live card whose stream may have to be loaded again. */
-const RELOAD_BUDGET_MS = 10_000
 /** Home may replace its card's player on Android, and open it afresh. */
 const HOME_BUDGET_MS = { ios: STEP_RULES.startBudgetMs, android: 8000 }
 /** How old a broadcast is when a card opened on it joins on its cushion. */
@@ -119,6 +121,11 @@ const SETTINGS = {
   ios: 'com.apple.Preferences',
   android: 'com.android.settings'
 }
+/**
+ * The Android phone's role, its own so that `installs` can name a build for
+ * it alone.
+ */
+const ANDROID_PHONE = 'android-phone'
 
 interface Tile {
   name: string
@@ -165,7 +172,7 @@ class PhoneApp {
   constructor(private readonly ctx: HarnessContext) {
     this.platform = ctx.surface === 'ios-app' ? 'ios' : 'android'
     this.appId = ctx.app(`teamstation-${this.platform}`)
-    this.m = ctx.attached('phone')
+    this.m = ctx.attached(ctx.surface === 'ios-app' ? 'phone' : ANDROID_PHONE)
     this.dir = ctx.artifact('app-return')
     mkdirSync(this.dir, { recursive: true })
   }
@@ -601,15 +608,25 @@ class PhoneApp {
     this.judge(step, this.reasonsOf(gone, verdict.reasons))
   }
 
-  /** The step that leaves a playing picture: each tile plays on. */
+  /**
+   * The step that leaves a playing picture: each tile plays on. Given
+   * `reloadedVideo`, a picture whose player tells the stack it loaded that
+   * video again after the return has the longer limit (`returnLimit`).
+   */
   async leavePlaying(
     step: string,
     tiles: readonly Tile[],
     awayMs: number,
-    budgetMs: number = STEP_RULES.startBudgetMs
+    budgetMs: number = STEP_RULES.startBudgetMs,
+    reloadedVideo?: string
   ): Promise<void> {
     const before = await this.playing(step, tiles)
-    const gone = await this.away(step, tiles, awayMs, budgetMs)
+    const gone = await this.away(
+      step,
+      tiles,
+      awayMs,
+      reloadedVideo == null ? budgetMs : RELOADED_BUDGET_MS
+    )
     const after = await this.readReturn(gone, tiles)
     const leaving = await this.read(gone.leaving, tiles)
     for (const { name } of tiles)
@@ -634,8 +651,24 @@ class PhoneApp {
         shownAtMs: gone.shownAtMs ?? gone.returnedAtMs,
         budgetMs
       }
+      const limit =
+        reloadedVideo == null
+          ? null
+          : await askReturnLimit(stackControl(this.ctx), {
+              videoId: reloadedVideo,
+              shownAtMs: judged.shownAtMs,
+              startMs: playedOn(judged).startMs
+            })
+      this.say(`${step} ${name}: limit ${limit?.why ?? `${budgetMs} ms`}`)
+      reasons.push(...(limit?.reasons ?? []).map(one => `${name} ${one}`))
       const tile = tiles.length > 1 ? tilePlayedOn(judged) : null
-      const verdict = tile ?? playedOn(judged)
+      const verdict =
+        tile ??
+        playedOn({
+          ...judged,
+          budgetMs: limit?.budgetMs ?? budgetMs,
+          blackMs: budgetMs
+        })
       this.say(
         `${step} ${name}: before ${readingLine(before[name], gone.awayAtMs)}`
       )
@@ -852,14 +885,23 @@ async function liveCard(ctx: HarnessContext): Promise<void> {
       `games/${world.ids.liveGame}?tab=watch&video=${camera.videoId}`
     )
     let tiles = await app.card()
-    await app.leavePlaying('live-away-4s', tiles, 4000)
+    // An Android player's connection may have failed while the app was away:
+    // it says so to the stack, which only the build this scenario installs
+    // there reports to.
+    await app.leavePlaying(
+      'live-away-4s',
+      tiles,
+      4000,
+      STEP_RULES.startBudgetMs,
+      ctx.surface === 'android-app' ? camera.videoId : undefined
+    )
     // It joined early, its buffer at the playlist's end: the player may fail
     // after a long absence and be loaded again.
     await app.leavePlaying(
       'live-away-90s-early',
       tiles,
       90_000,
-      RELOAD_BUDGET_MS
+      RELOADED_BUDGET_MS
     )
     await pause(sentAtMs + CUSHION_AGE_MS - Date.now())
     await app.m.stopApp({ appId: app.appId })
@@ -1002,11 +1044,15 @@ export default defineHarness({
       devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'never' }]
     },
     'android-app': {
-      devices: [{ role: 'phone', needs: ['android-phone'], simulator: 'never' }]
+      devices: [
+        { role: ANDROID_PHONE, needs: ['android-phone'], simulator: 'never' }
+      ]
     }
   },
-  services: [],
+  services: ['log-collector'],
   apps: ['teamstation-ios', 'teamstation-android'],
+  // The same app from the same commit, built to report to the run's stack.
+  installs: { 'live-card': { [ANDROID_PHONE]: ['teamstation-stack'] } },
   secrets: [],
   costUsd: 0,
   minutes: 12,

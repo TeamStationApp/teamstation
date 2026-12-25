@@ -46982,7 +46982,7 @@
         "android-app": {
           "devices": [
             {
-              "role": "phone",
+              "role": "android-phone",
               "needs": [
                 "android-phone"
               ],
@@ -46991,11 +46991,20 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "log-collector"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "live-card": {
+          "android-phone": [
+            "teamstation-stack"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 12,
@@ -47037,7 +47046,7 @@
         "android-app": {
           "devices": [
             {
-              "role": "phone",
+              "role": "android-phone",
               "needs": [
                 "android-phone"
               ],
@@ -47046,11 +47055,20 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "log-collector"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "live-card": {
+          "android-phone": [
+            "teamstation-stack"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 12,
@@ -47092,7 +47110,7 @@
         "android-app": {
           "devices": [
             {
-              "role": "phone",
+              "role": "android-phone",
               "needs": [
                 "android-phone"
               ],
@@ -47101,11 +47119,20 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "log-collector"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "live-card": {
+          "android-phone": [
+            "teamstation-stack"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 12,
@@ -47147,7 +47174,7 @@
         "android-app": {
           "devices": [
             {
-              "role": "phone",
+              "role": "android-phone",
               "needs": [
                 "android-phone"
               ],
@@ -47156,11 +47183,20 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "log-collector"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "live-card": {
+          "android-phone": [
+            "teamstation-stack"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 12,
