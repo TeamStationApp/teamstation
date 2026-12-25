@@ -4,26 +4,10 @@ import { View } from 'react-native'
 
 import type { PagedListProps } from './pagedListProps'
 import { usePageScroll } from './pageScroll'
+import { holdScrollAnchoring } from './scrollAnchoring'
 import { usePagedFollow } from './usePagedFollow'
 
 export type { PagedListProps }
-
-/** The lists on a scroller that want the browser's own anchoring off it. */
-const anchorHolds = new WeakMap<HTMLElement, number>()
-
-/**
- * The browser would correct a shift above the reader as well as the position
- * keeper, and move the page twice.
- */
-function holdScrollAnchoring(element: HTMLElement): () => void {
-  anchorHolds.set(element, (anchorHolds.get(element) ?? 0) + 1)
-  element.style.overflowAnchor = 'none'
-  return () => {
-    const left = (anchorHolds.get(element) ?? 1) - 1
-    anchorHolds.set(element, left)
-    if (left === 0) element.style.overflowAnchor = ''
-  }
-}
 
 /**
  * Legend List sorts its rows' containers into reading order, by moving them
@@ -73,6 +57,8 @@ export function PagedList<T>(props: PagedListProps<T>): React.ReactElement {
     element
   )
   const hasStart = onStartReached != null
+  // The browser would correct a shift above the reader as well as the position
+  // keeper, and move the page twice.
   useLayoutEffect(() => {
     if (element == null || !hasStart) return
     return holdScrollAnchoring(element as unknown as HTMLElement)
