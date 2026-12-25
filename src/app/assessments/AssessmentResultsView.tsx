@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -26,6 +26,7 @@ import {
   useLagged,
   useStateMotion
 } from '../components/stateMotion'
+import { useManyChanged } from '../components/useManyChanged'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import {
@@ -81,6 +82,95 @@ function LateLine({
 
 /** A row's height, the same for all, so those off the screen are left blank. */
 const ROW_HEIGHT = 54
+
+/**
+ * One row's half in the number column. Each half is drawn again only when its
+ * own words or the table as a whole change: a scroll draws the rows it brings
+ * in, and a read those it changed.
+ */
+const NumberRow = React.memo(function NumberRow({
+  id,
+  name,
+  number,
+  width,
+  scope,
+  onOpen,
+  onButton
+}: {
+  id: string
+  name: string
+  number: string
+  width: number
+  scope: string
+  /** Opens a player's ratings; the same function on every render, as is the next. */
+  onOpen: (id: string) => void
+  /** Holds the row's button, for the focus to come back to. */
+  onButton: (id: string, el: React.ComponentRef<typeof View> | null) => void
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  return (
+    <Pressable
+      ref={el => {
+        onButton(id, el)
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={'Assessor ratings for ' + name}
+      onPress={() => {
+        onOpen(id)
+      }}
+      style={[s.tableRow, { height: ROW_HEIGHT }]}
+    >
+      <UmpireCell compact divided width={width}>
+        <ChangingText text={number} scope={scope} style={s.tableText} />
+      </UmpireCell>
+    </Pressable>
+  )
+})
+
+/** The same row's half in the columns that pan. */
+const CellsRow = React.memo(function CellsRow({
+  id,
+  name,
+  cells,
+  shape,
+  scope,
+  onOpen
+}: {
+  id: string
+  name: string
+  /** Each column's words, as one JSON text: equal, the row is not drawn again. */
+  cells: string
+  /** Each column's id and width, as `cells`. */
+  shape: string
+  scope: string
+  onOpen: (id: string) => void
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  const words = JSON.parse(cells) as string[]
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={'View ' + name}
+      onPress={() => {
+        onOpen(id)
+      }}
+      style={[s.tableRow, { height: ROW_HEIGHT }]}
+    >
+      {(JSON.parse(shape) as Array<[string, number]>).map(
+        ([column, width], at) => (
+          <UmpireCell compact divided width={width} key={column}>
+            <ChangingText
+              text={words[at]}
+              scope={scope}
+              numberOfLines={2}
+              style={s.tableText}
+            />
+          </UmpireCell>
+        )
+      )}
+    </Pressable>
+  )
+})
 
 interface Column {
   id: string
@@ -273,10 +363,30 @@ export function AssessmentResultsView({
   // Which rows show and in what order: a read that changes it, as a rating
   // changes a sort by it, cross-fades the rows as a sort does.
   const order = useMemo(() => rows.map(row => row.userId).join(' '), [rows])
-  // One string while neither changes: every cell compares it.
-  const bodyKey = useMemo(() => headingsKey + order, [headingsKey, order])
   const near = useTableWindow(rows.length, ROW_HEIGHT)
-  const drawn = rows.slice(near.from, near.to)
+  const drawn = rows.slice(near.from, near.to).map(row => ({
+    id: row.userId,
+    name: row.name,
+    number: String(row.number ?? '—'),
+    cells: JSON.stringify(visible.map(c => c.read(row)))
+  }))
+  // A read that changes many of the drawn rows fades them as one, too.
+  const many = useManyChanged(
+    new Map(drawn.map(row => [row.id, row.number + row.cells]))
+  )
+  // One string while none of them changes: every cell compares it.
+  const bodyKey = useMemo(
+    () => headingsKey + order + ' ' + String(many),
+    [headingsKey, order, many]
+  )
+  const shape = JSON.stringify(visible.map(c => [c.id, c.width]))
+  const holdButton = useCallback(
+    (id: string, el: React.ComponentRef<typeof View> | null): void => {
+      if (el == null) buttons.current.delete(id)
+      else buttons.current.set(id, el)
+    },
+    []
+  )
   /** The room of the rows above or below those drawn. */
   const room = (height: number): React.ReactNode =>
     height > 0 && <View style={{ height }} />
@@ -382,27 +492,16 @@ export function AssessmentResultsView({
           <>
             {room(near.above)}
             {drawn.map(row => (
-              <Pressable
-                key={row.userId}
-                ref={el => {
-                  if (el == null) buttons.current.delete(row.userId)
-                  else buttons.current.set(row.userId, el)
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={'Assessor ratings for ' + row.name}
-                onPress={() => {
-                  setSelected(row.userId)
-                }}
-                style={[s.tableRow, { height: ROW_HEIGHT }]}
-              >
-                <UmpireCell compact divided width={numberWidth}>
-                  <ChangingText
-                    text={String(row.number ?? '—')}
-                    scope={bodyKey}
-                    style={s.tableText}
-                  />
-                </UmpireCell>
-              </Pressable>
+              <NumberRow
+                key={row.id}
+                id={row.id}
+                name={row.name}
+                number={row.number}
+                width={numberWidth}
+                scope={bodyKey}
+                onOpen={setSelected}
+                onButton={holdButton}
+              />
             ))}
             {room(near.below)}
           </>
@@ -416,26 +515,15 @@ export function AssessmentResultsView({
           <>
             {room(near.above)}
             {drawn.map(row => (
-              <Pressable
-                key={row.userId}
-                accessibilityRole="button"
-                accessibilityLabel={'View ' + row.name}
-                onPress={() => {
-                  setSelected(row.userId)
-                }}
-                style={[s.tableRow, { height: ROW_HEIGHT }]}
-              >
-                {visible.map(c => (
-                  <UmpireCell compact divided width={c.width} key={c.id}>
-                    <ChangingText
-                      text={c.read(row)}
-                      scope={bodyKey}
-                      numberOfLines={2}
-                      style={s.tableText}
-                    />
-                  </UmpireCell>
-                ))}
-              </Pressable>
+              <CellsRow
+                key={row.id}
+                id={row.id}
+                name={row.name}
+                cells={row.cells}
+                shape={shape}
+                scope={bodyKey}
+                onOpen={setSelected}
+              />
             ))}
             {room(near.below)}
           </>

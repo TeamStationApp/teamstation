@@ -223,6 +223,8 @@ export function LeagueAssessmentsScreen({
   )
   const alive = useRef(true)
   const seq = useRef(0)
+  // The token of the results drawn, and whose they are.
+  const held = useRef<{ id: string; token: string } | null>(null)
   // The Players and Assessors lists draw each person's picture and
   // affiliation line beside their name.
   const [listPeople, setListPeople] = useState<ReadonlyMap<
@@ -238,105 +240,121 @@ export function LeagueAssessmentsScreen({
   const peopleAsked = useRef<ReadonlySet<string> | null>(null)
   const listRole =
     page === 'players' ? 'player' : page === 'assessors' ? 'assessor' : null
-  const load = useCallback(async () => {
-    const generation = ++seq.current
-    const current = (): boolean => alive.current && seq.current === generation
-    /** Their pictures and lines, or null when they cannot be read. */
-    const readList = async (): Promise<ReadonlyMap<
-      string,
-      PoolDetail
-    > | null> =>
-      listRole == null || recordId == null
-        ? null
-        : await api.people(leagueId, recordId, listRole).then(
-            ({ people }) => poolDetails(people),
-            () => null
-          )
-    try {
-      if (recordId == null) {
-        // What the phone stored of the list paints while the read is out.
-        const stored = new StoredFirst()
-        stored
-          .paint(
-            client,
-            assessmentsPath(leagueId, { season: seasonId }),
-            asAssessmentList,
-            value => {
-              setList(shown => shown ?? value)
-            },
-            () => alive.current && seq.current === generation
-          )
-          .catch(() => undefined)
-        const collection = await api
-          .list(leagueId, { season: seasonId })
-          .finally(() => {
-            stored.answered()
-          })
-        if (alive.current && seq.current === generation) setList(collection)
-      } else if (page === 'results' || page === 'entry') {
-        // Entry draws the reader's own readings alone.
-        const results =
-          page === 'entry'
-            ? await api.myResults(leagueId, recordId)
-            : await api.results(leagueId, recordId)
-        if (alive.current && seq.current === generation) setData(results)
-      } else {
-        const first =
-          listRole != null && peopleAsked.current == null
-            ? readList()
-            : undefined
-        const next = await api.detail(leagueId, recordId)
-        if (!current()) return
-        const listed = new Set(
-          (listRole === 'assessor' ? next.assessors : next.players).map(
-            p => p.userId
-          )
-        )
-        const show = (read: ReadonlyMap<string, PoolDetail> | null): void => {
-          if (read != null) peopleAsked.current = listed
-          // Unread, the rows draw names alone, and the next load asks again.
-          setListPeople(was => read ?? was ?? new Map())
-        }
-        const asked = peopleAsked.current
-        if (asked != null && [...listed].some(id => !asked.has(id))) {
-          // Whoever joined comes with their picture and line, or, when those
-          // are slow, with their name alone: a save never looks lost.
-          const read = readList()
-          const soon = await within(read, NAMES_ALONE_MS)
+  // Only the page's own poll may be told that nothing changed: after a change
+  // made here, and on coming back to the page, the results are read whole.
+  const load = useCallback(
+    async (poll = false) => {
+      const generation = ++seq.current
+      const current = (): boolean => alive.current && seq.current === generation
+      /** Their pictures and lines, or null when they cannot be read. */
+      const readList = async (): Promise<ReadonlyMap<
+        string,
+        PoolDetail
+      > | null> =>
+        listRole == null || recordId == null
+          ? null
+          : await api.people(leagueId, recordId, listRole).then(
+              ({ people }) => poolDetails(people),
+              () => null
+            )
+      try {
+        if (recordId == null) {
+          // What the phone stored of the list paints while the read is out.
+          const stored = new StoredFirst()
+          stored
+            .paint(
+              client,
+              assessmentsPath(leagueId, { season: seasonId }),
+              asAssessmentList,
+              value => {
+                setList(shown => shown ?? value)
+              },
+              () => alive.current && seq.current === generation
+            )
+            .catch(() => undefined)
+          const collection = await api
+            .list(leagueId, { season: seasonId })
+            .finally(() => {
+              stored.answered()
+            })
+          if (alive.current && seq.current === generation) setList(collection)
+        } else if (page === 'results' || page === 'entry') {
+          const since =
+            poll && held.current?.id === recordId ? held.current.token : null
+          // Entry draws the reader's own readings alone.
+          const results =
+            page === 'entry'
+              ? await api.myResults(leagueId, recordId)
+              : since == null
+                ? await api.results(leagueId, recordId)
+                : await api.resultsSince(leagueId, recordId, since)
+          // Unchanged, what is drawn stays as it is, and nothing draws again.
+          if (!current() || results == null) return
+          held.current =
+            page === 'entry' || results.token == null
+              ? null
+              : { id: recordId, token: results.token }
+          setData(results)
+        } else {
+          const first =
+            listRole != null && peopleAsked.current == null
+              ? readList()
+              : undefined
+          const next = await api.detail(leagueId, recordId)
           if (!current()) return
-          if (soon !== undefined) show(soon)
-          else
-            read
-              .then(slow => {
-                if (current()) show(slow)
+          const listed = new Set(
+            (listRole === 'assessor' ? next.assessors : next.players).map(
+              p => p.userId
+            )
+          )
+          const show = (read: ReadonlyMap<string, PoolDetail> | null): void => {
+            if (read != null) peopleAsked.current = listed
+            // Unread, the rows draw names alone, and the next load asks again.
+            setListPeople(was => read ?? was ?? new Map())
+          }
+          const asked = peopleAsked.current
+          if (asked != null && [...listed].some(id => !asked.has(id))) {
+            // Whoever joined comes with their picture and line, or, when those
+            // are slow, with their name alone: a save never looks lost.
+            const read = readList()
+            const soon = await within(read, NAMES_ALONE_MS)
+            if (!current()) return
+            if (soon !== undefined) show(soon)
+            else
+              read
+                .then(slow => {
+                  if (current()) show(slow)
+                })
+                .catch(() => undefined)
+          } else
+            first
+              ?.then(read => {
+                if (current()) show(read)
               })
               .catch(() => undefined)
-        } else
-          first
-            ?.then(read => {
-              if (current()) show(read)
-            })
-            .catch(() => undefined)
-        setDetail(next)
+          setDetail(next)
+        }
+      } catch (e) {
+        if (!alive.current || seq.current !== generation) return
+        if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
+          setList(null)
+          setDetail(null)
+          held.current = null
+          setData(null)
+          setCreate(null)
+          setRemove(null)
+          setRename(null)
+          setClosing(false)
+          setStarting(false)
+          setPlayer(null)
+          setMatchChoice(null)
+          enrollment.current = null
+        }
+        throw e
       }
-    } catch (e) {
-      if (!alive.current || seq.current !== generation) return
-      if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
-        setList(null)
-        setDetail(null)
-        setData(null)
-        setCreate(null)
-        setRemove(null)
-        setRename(null)
-        setClosing(false)
-        setStarting(false)
-        setPlayer(null)
-        setMatchChoice(null)
-        enrollment.current = null
-      }
-      throw e
-    }
-  }, [client, api, leagueId, seasonId, recordId, page, listRole])
+    },
+    [client, api, leagueId, seasonId, recordId, page, listRole]
+  )
   const readSeason = info?.season.id
   useEffect(() => {
     if (readSeason != null) onSeason?.(readSeason)
@@ -413,16 +431,18 @@ export function LeagueAssessmentsScreen({
   useEffect(() => {
     if (!liveResults) return
     let refreshing = false
-    const refresh = (): void => {
+    const refresh = (poll = false): void => {
       if (refreshing || AppState.currentState === 'background') return
       refreshing = true
-      load()
+      load(poll)
         .catch(fail)
         .finally(() => {
           refreshing = false
         })
     }
-    const timer = setInterval(refresh, 4000)
+    const timer = setInterval(() => {
+      refresh(true)
+    }, 4000)
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') refresh()
     })
