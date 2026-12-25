@@ -40,6 +40,55 @@ describe('a page’s end above the tab bar', function () {
     expect(lastCardBottom([], 769, 852)).equals(undefined)
   })
 
+  /** The end of a page whose last row holds its card and a 16 pt gap below. */
+  const gapped = (cardBottom: number): typeof page => [
+    { id: 'root', bounds: box(0, 852, 0, 393) },
+    { id: 'card-a', bounds: box(cardBottom - 316, 150) },
+    { id: 'list-gap', bounds: box(cardBottom - 166, 16) },
+    { id: 'card-b', bounds: box(cardBottom - 150, 150) },
+    { id: 'list-gap', bounds: box(cardBottom, 16) },
+    { id: 'Tab Bar', bounds: box(779, 73, 83, 227) }
+  ]
+
+  it('reads the card, not the empty gap its row brings below it', function () {
+    expect(endFacts(gapped(753), 852, 1)).deep.equals({
+      lastBottom: 753,
+      barTop: 779,
+      scale: 1,
+      gap: 26
+    })
+  })
+
+  it('reads the card in a row whose node holds the card and its gap', function () {
+    // The row ends where its gap does, or within a rounded unit of it.
+    for (const height of [165, 166, 167])
+      expect(
+        lastCardBottom(
+          [...gapped(753), { id: 'row', bounds: box(603, height) }],
+          779,
+          852
+        ),
+        `a row ${height} tall`
+      ).equals(753)
+    // A card that ends there with no gap in it is still a card.
+    expect(
+      lastCardBottom(
+        [...gapped(753), { id: 'card-c', bounds: box(760, 9) }],
+        779,
+        852
+      )
+    ).equals(769)
+  })
+
+  it('still reads too small a gap under a card that stands too low', function () {
+    // Its gap reaches under the bar.
+    expect(endFacts(gapped(769), 852, 1).gap).equals(10)
+    expect(
+      endFacts([...gapped(769), { id: 'row', bounds: box(619, 166) }], 852, 1)
+        .gap
+    ).equals(10)
+  })
+
   it('reads the gap, the scale and the bar in one line of facts', function () {
     expect(endFacts(page, 852, 1)).deep.equals({
       lastBottom: 688,
