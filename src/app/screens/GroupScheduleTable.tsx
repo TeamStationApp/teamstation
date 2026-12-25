@@ -22,6 +22,7 @@ import {
   SpreadsheetTable,
   useCellCursor
 } from '../components/SpreadsheetTable'
+import { useTextRem } from '../components/useTextRem'
 import { WarningLines } from '../components/WarningLines'
 import type { GroupSettings } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -137,8 +138,8 @@ export function GroupScheduleTable({
   ) => void
   handle?: React.Ref<SpreadsheetHandle>
 }): React.ReactElement {
-  const theme = useTheme()
-  const styles = getStyles(theme)
+  const styles = getStyles(useTheme())
+  const textRem = useTextRem()
   // The table goes whole with its last group, drawn as it was.
   const kept = useRef(groups)
   if (groups.length > 0) kept.current = groups
@@ -172,7 +173,7 @@ export function GroupScheduleTable({
             const found = listed.find(({ group }) => group.id === row.id)
             if (found == null) return null
             const { group, settings, ready, uneven } = found
-            const width = theme.rem(column.widthRem)
+            const width = textRem(column.widthRem)
             const at = { rowId: row.id, columnId: column.id }
             const { id } = column
             // What can't be changed yet fades into what can.
