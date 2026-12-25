@@ -5,6 +5,7 @@ import React, {
   useRef,
   useState
 } from 'react'
+import { flushSync } from 'react-dom'
 import { Platform, type StyleProp, type ViewStyle } from 'react-native'
 import Animated, {
   Easing,
@@ -243,7 +244,15 @@ export function Expanding({
                 // Open and settled: ease from the height it shows to the new one.
                 // A content that changes on every frame, as a row in it grows
                 // or collapses, moves the height on with it.
-                setResizing(true)
+                // On the web it clips before the browser draws this frame:
+                // the new content already overflows the height it holds, and
+                // drawn unclipped it would widen a scroller around it by a
+                // frame's scrollbar, narrowing everything in it.
+                if (web)
+                  flushSync(() => {
+                    setResizing(true)
+                  })
+                else setResizing(true)
                 const which = ++sizing.current
                 held.value = steadyTiming(
                   height,
