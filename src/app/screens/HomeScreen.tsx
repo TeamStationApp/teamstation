@@ -54,7 +54,9 @@ import { StateCrossFade } from '../components/StateCrossFade'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
+import { lstrings } from '../locales/strings'
 import { loggedFetch, playbackOutcome } from '../player/playbackFetchLog'
+import { PracticeScoringDrawing } from '../practice/PracticeScoringDrawing'
 import { HOME_GUARDED, HOME_LISTS, HOME_RECENT } from '../sync/documentKeys'
 import { OFFLINE_UNPLAYABLE, usePhoneOffline } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -104,6 +106,8 @@ export interface HomeScreenProps {
   onOpenAssessment?: (leagueId: string, id: string) => void
   /** Opens a started draft the person picks in. */
   onOpenDraft?: (leagueId: string, id: string) => void
+  /** Opens Practice Scoring, which Home then offers as its last row. */
+  onOpenPracticeScoring?: () => void
 }
 
 /** A started assessment or draft the person takes part in. */
@@ -983,7 +987,33 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       key: 'create',
       open: canCreate && !showEmptyHero && missingKinds.length > 0,
       resize: true,
-      content: creationCards(missingKinds, false)
+      content: creationCards(missingKinds, props.onOpenPracticeScoring != null)
+    },
+
+    {
+      key: 'practice',
+      open: props.onOpenPracticeScoring != null,
+      content: (
+        <ListCard testID="home-practice-row">
+          <ListRow
+            title={lstrings.practice_title}
+            subtitle={lstrings.practice_subtitle}
+            // It wraps on a phone, to as many lines as large text needs.
+            subtitleNumberOfLines={0}
+            leading={
+              <View style={styles.practiceTile}>
+                <ButtonIcon>
+                  <PracticeScoringDrawing
+                    size={theme.rem(1.6)}
+                    color={theme.buttonTextColor}
+                  />
+                </ButtonIcon>
+              </View>
+            }
+            onPress={props.onOpenPracticeScoring}
+          />
+        </ListCard>
+      )
     }
   ]
   // Every part is always drawn, shut while it has nothing to show, so one
@@ -1199,6 +1229,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   gameCard: {
     gap: theme.rem(theme.spaceMdRem)
+  },
+  // An `Emblem`'s tile, so the row's text starts where a team's does.
+  practiceTile: {
+    width: theme.rem(2.5),
+    height: theme.rem(2.5),
+    borderRadius: theme.rem(theme.radiusRem),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.scoreActionColor
   },
   livePoster: {
     position: 'relative'

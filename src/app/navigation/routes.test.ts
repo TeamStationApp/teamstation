@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { Pushed } from '../App'
 import {
   parseDevRoute,
   parseRoute,
@@ -9,7 +10,7 @@ import {
   safeNext,
   withoutTab
 } from './routes'
-import { screenIdentity } from './screenIdentity'
+import { presentationOf, screenIdentity } from './screenIdentity'
 
 /** Every route survives being written down and read back. */
 const roundTrip = (route: Route): Route => {
@@ -80,6 +81,27 @@ describe('addresses', function () {
         sort: 'certification'
       })
     ).equals('/umpires/lea_demo?filter=none&sort=certification')
+  })
+  it('writes and reads Practice Scoring’s two addresses, each a screen of its own', () => {
+    expect(routePath({ name: 'practiceSetup' })).equals('/practice-scoring')
+    expect(routePath({ name: 'practiceGame' })).equals('/practice-scoring/game')
+    for (const route of [
+      { name: 'practiceSetup' },
+      { name: 'practiceGame' }
+    ] as const)
+      expect(roundTrip(route)).deep.equals(route)
+    // Anything else under it opens setup.
+    for (const path of ['/practice-scoring/other', '/practice-scoring/game/x'])
+      expect(parseRoute(path)).deep.equals({ name: 'practiceSetup' })
+
+    const game = (start: number): Pushed =>
+      ({ name: 'practiceGame', start }) as unknown as Pushed
+    expect(screenIdentity({ name: 'practiceSetup' })).equals('practiceSetup')
+    // The next Start's game is another screen, not the last one again.
+    expect(screenIdentity(game(1))).equals(screenIdentity(game(1)))
+    expect(screenIdentity(game(1))).not.equals(screenIdentity(game(2)))
+    expect(presentationOf({ name: 'practiceSetup' })).equals('push')
+    expect(presentationOf(game(1))).equals('cover')
   })
   it('opens Umpire Management Notifications from its address, a screen of its league', () => {
     const route = { name: 'umpireNotifications', id: 'lea_demo' } as const

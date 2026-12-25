@@ -188,6 +188,13 @@ import {
   type StoredUser,
   storedUserOf
 } from './platform/storedUser'
+import { PracticeClient } from './practice/practiceClient'
+import { PRACTICE_GAME_ID } from './practice/practiceGame'
+import {
+  type PracticeSetup,
+  PracticeSetupScreen
+} from './practice/PracticeSetupScreen'
+import { PracticeScoringSource } from './practice/practiceSource'
 import {
   NotificationAskContext,
   useNotificationAskState
@@ -374,6 +381,18 @@ export type Pushed =
    */
   | { name: 'djGame'; gameId: string; side?: 'away' | 'home' }
   | { name: 'scoreboardOverride'; gameId: string }
+  /** Practice Scoring's first screen, where the two teams are chosen. */
+  | { name: 'practiceSetup' }
+  /**
+   * A practice game, held by its frame alone: it is gone once the frame is.
+   * `start` tells one Start's game from the next.
+   */
+  | {
+      name: 'practiceGame'
+      start: number
+      client: PracticeClient
+      source: PracticeScoringSource
+    }
   | { name: 'season'; season: SeasonSummary; tab?: string; when?: When }
   | { name: 'team'; team: TeamSummary; tab?: string }
   | {
@@ -485,10 +504,18 @@ export type Pushed =
 function isImmersive(frame: Pushed | undefined): boolean {
   return (
     frame?.name === 'scoreGame' ||
+    frame?.name === 'practiceGame' ||
     frame?.name === 'coachGame' ||
     frame?.name === 'gameReplay'
   )
 }
+
+const isPracticeGame = (frame: Pushed): boolean => frame.name === 'practiceGame'
+/** A stack without its practice game, which is over once it is left. */
+const endPractice = (frames: Pushed[]): Pushed[] =>
+  frames.filter(frame => !isPracticeGame(frame))
+/** The browser's Back out of a practice game lands on its setup. */
+const PRACTICE: { returnTo: Route } = { returnTo: { name: 'practiceSetup' } }
 
 // Reporting starts as this module loads, once the modules it imports have run,
 // so a failure from then on is reported. Both entry points, web and native,
@@ -1508,6 +1535,25 @@ function Shell(props: AppProps): React.ReactElement {
 
   const stack = stacks[tab]
   const top = stack[stack.length - 1]
+  /**
+   * What Practice Scoring's setup has chosen and read, kept while a game is
+   * played over it, and let go when the person leaves it for Home.
+   */
+  const [practiceSetup, setPracticeSetup] = useState<PracticeSetup>({})
+  const practiceStarts = useRef(0)
+  const practising = stacks.home.some(frame => frame.name === 'practiceSetup')
+  useEffect(() => {
+    if (!practising)
+      setPracticeSetup(was => (Object.keys(was).length === 0 ? was : {}))
+  }, [practising])
+  // A practice game left for another tab is over: Home's stack drops it, so
+  // coming back lands on its setup.
+  const practiceLeft =
+    top?.name !== 'practiceGame' && stacks.home.some(isPracticeGame)
+  useEffect(() => {
+    if (practiceLeft)
+      setStacks(current => ({ ...current, home: endPractice(current.home) }))
+  }, [practiceLeft])
   // One scorer per person and game, whether on top or kept beneath a child.
   const scoreKey = (gameId: string): string =>
     `score:${signedInAs ?? 'local'}:${gameId}`
@@ -1944,6 +1990,12 @@ function Shell(props: AppProps): React.ReactElement {
         (returnFrame != null ? previous.tab : (visit?.tab ?? tabOf(route)))
       if (chatReturn != null) inPlace.current = true
       if (returnFrame != null) inPlace.current = true
+      // The address of a practice game that is over opens setup, whose own
+      // address goes over it, or is the step beneath.
+      if (route.name === 'practiceGame') {
+        if (previousRoute()?.name === 'practiceSetup') popRoute()
+        inPlace.current = true
+      }
       setTab(next)
       setStacks(current => {
         if (chatReturn != null) return { ...current, [next]: chatReturn.frames }
@@ -2216,6 +2268,16 @@ function Shell(props: AppProps): React.ReactElement {
   const popFromDrag = (): void => {
     if (deliveringRoute()) return
     pop()
+  }
+
+  /**
+   * A practice game closed by its own Exit, which has asked what it had to:
+   * back to setup, on the step the game was started from.
+   */
+  const exitPractice = (): void => {
+    intend('back')
+    setStacks(current => ({ ...current, home: endPractice(current.home) }))
+    stepBackTo({ name: 'practiceSetup' })
   }
 
   const openGame = (
@@ -2957,6 +3019,9 @@ function Shell(props: AppProps): React.ReactElement {
           }}
           onOpenDraft={(leagueId, recordId) => {
             push({ name: 'leagueDrafts', leagueId, recordId })
+          }}
+          onOpenPracticeScoring={() => {
+            push({ name: 'practiceSetup' })
           }}
         />
       ) : tab === 'search' ? (
@@ -4276,6 +4341,35 @@ function Shell(props: AppProps): React.ReactElement {
           else replace(gameUnder(top.gameId))
         }}
       />
+    ) : top.name === 'practiceSetup' ? (
+      <PracticeSetupScreen
+        client={client}
+        setup={practiceSetup}
+        onChange={setPracticeSetup}
+        onStart={() => {
+          const { home, away } = practiceSetup
+          if (home == null || away == null) return
+          push({
+            name: 'practiceGame',
+            start: ++practiceStarts.current,
+            client: new PracticeClient(client, away, home),
+            source: new PracticeScoringSource()
+          })
+        }}
+      />
+    ) : top.name === 'practiceGame' ? (
+      // No search socket: its player search goes through its own client.
+      <SearchSocketFactoryContext.Provider value={undefined}>
+        <ScoringScreen
+          userId={signedInAs}
+          client={top.client}
+          source={top.source}
+          gameId={PRACTICE_GAME_ID}
+          practice={PRACTICE}
+          onBeforeLeave={registerUmpireLeave}
+          onExit={onTop(exitPractice)}
+        />
+      </SearchSocketFactoryContext.Provider>
     ) : top.name === 'scoreGame' ? (
       scoringBody
     ) : top.name === 'game' ? (
@@ -5020,6 +5114,9 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   }
   if (isCreationRoute(route)) return { [tab]: [route] }
   if (route.name === 'scoreGame') return { [tab]: [route] }
+  // An address holds no practice game, so the game's opens setup.
+  if (route.name === 'practiceSetup' || route.name === 'practiceGame')
+    return { [tab]: [{ name: 'practiceSetup' }] }
   if (
     route.name === 'scoreOptions' ||
     (route.name === 'game' && route.tab === 'score')
@@ -5182,6 +5279,8 @@ function routeOf(
     ) {
       return top
     }
+    if (top.name === 'practiceSetup' || top.name === 'practiceGame')
+      return { name: top.name }
     if (top.name === 'team') {
       return { name: 'team', teamId: top.team.id, tab: top.tab }
     }

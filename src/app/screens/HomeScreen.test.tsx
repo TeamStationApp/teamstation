@@ -309,6 +309,8 @@ interface Setup {
   drafts?: (leagueId: string) => Promise<unknown[]>
   /** Given, Home can open a started assessment and draft. */
   runs?: boolean
+  /** Given, Home offers Practice Scoring. */
+  handlePracticeScoring?: () => void
 }
 
 interface Calls {
@@ -495,6 +497,7 @@ async function mount(setup: Setup = {}): Promise<Calls> {
                   }
                 : undefined
             }
+            onOpenPracticeScoring={setup.handlePracticeScoring}
           />
         </ThemeProvider>
       </NoticesProvider>
@@ -705,6 +708,71 @@ describe('the home screen', function () {
       teams: async () => [team('tem_rookies', 'Demo Rookies')]
     })
     expect(getComputedStyle(cardsRow()!).marginBottom).equals('0px')
+  })
+
+  it('ends with the Practice Scoring row, below leagues, creation cards or nothing at all, and opens it', async function () {
+    let opened = 0
+    const handlePracticeScoring = (): void => {
+      opened++
+    }
+    const last = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].at(-1)!
+    const remount = async (setup: Setup): Promise<void> => {
+      await act(async () => {
+        root?.unmount()
+      })
+      document.body.innerHTML = ''
+      await mount({ ...setup, handlePracticeScoring })
+    }
+    /** The creation cards' own margin, which the column's gap adds to. */
+    const cardsMargin = (): string =>
+      getComputedStyle(
+        [...document.querySelectorAll<HTMLElement>('div')].find(
+          node =>
+            getComputedStyle(node).flexWrap === 'wrap' &&
+            (node.textContent ?? '').includes('Create ')
+        )!
+      ).marginBottom
+
+    // With a league, a season and a team there is no card to create one.
+    await remount({
+      groups: async () => [league('lea_demo', 'Demo League')],
+      seasons: async () => [season('sea_demo', 'Demo Season')],
+      teams: async () => [team('tem_rookies', 'Demo Rookies')]
+    })
+    expect(text()).includes('Demo League')
+    expect(last().textContent).includes('Practice Scoring')
+    expect(last().textContent).includes('Practice using the scoring interface')
+    // On a phone the line under the name wraps, where a team's is cut short.
+    const wraps = (words: string): boolean =>
+      getComputedStyle(
+        [...last().querySelectorAll<HTMLElement>('*')].find(
+          node => node.childElementCount === 0 && node.textContent === words
+        )!
+      ).whiteSpace !== 'nowrap'
+    expect(wraps('Practice Scoring')).equals(false)
+    expect(wraps('Practice using the scoring interface')).equals(true)
+    // It has no section header of its own, and its drawing no name.
+    expect(text()).not.includes('PRACTICE')
+    expect(last().querySelector('svg')?.getAttribute('aria-hidden')).equals(
+      'true'
+    )
+    await press(last())
+    expect(opened).equals(1)
+
+    // Under the cards for the two kinds still missing.
+    await remount({ teams: async () => [team('tem_rookies', 'Demo Rookies')] })
+    expect(text()).includes('Create League')
+    expect(last().textContent).includes('Practice Scoring')
+    expect(cardsMargin()).equals('20px')
+
+    // Under the hero, for somebody with no teams.
+    await remount({})
+    expect(text()).includes('Create Team')
+    expect(last().textContent).includes('Practice Scoring')
+    expect(cardsMargin()).equals('20px')
+    await press(last())
+    expect(opened).equals(2)
   })
 
   it('keeps Home Add and Create available through recent-game refresh failure and recovery', async function () {
