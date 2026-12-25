@@ -73,6 +73,22 @@ describe('seed masks', function () {
     ])
   })
 
+  it('masks every hero card’s slug without being asked, and nothing where none is drawn', function () {
+    const card = {
+      children: [
+        { text: 'Demo Hawks' },
+        { id: 'hero-slug', text: 'demohawks-0a1b2c3d4' },
+        { id: 'hero-slug-copy' }
+      ]
+    }
+    expect(phoneMasks(card, { nonce: 'zz' })).deep.equals([
+      { id: 'hero-slug', index: '0' }
+    ])
+    expect(phoneMasks(card, { nonce: 'zz', ids: ['emblem'] })).deep.equals([
+      { id: 'hero-slug', index: '0' }
+    ])
+  })
+
   it('reads a phone from its hierarchy, and marks a browser page for one CSS mask', async function () {
     const phone = { hierarchy: async () => screen }
     expect(
@@ -94,6 +110,7 @@ describe('seed masks', function () {
       )
     ).deep.equals({ mask: [{ css: `[${SEED_VARYING}]`, every: true }] })
     expect(scripts[0]).includes('"3c153cb6"').and.includes('["S3"]')
+    expect(scripts[0]).includes('["hero-slug"]')
     await seedGolden(
       undefined,
       { nonce: '3c153cb6', patterns: [/Mar \d{1,2}, \d{4}/] },

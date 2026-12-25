@@ -15,6 +15,13 @@ import { scriptLiteral } from '../pageScript'
 /** The attribute a browser page's varying elements are marked with. */
 export const SEED_VARYING = 'data-e2e-seed-varying'
 
+/**
+ * The slug on a hero card (`HeroSlug`), whose last characters are drawn at
+ * random as the team or person is made. Every golden helper masks it wherever
+ * it is drawn; the line's height and its button are still compared.
+ */
+export const HERO_SLUG = 'hero-slug'
+
 /** What varies from seed to seed, as maestro-d selectors' terms. */
 export interface Varying {
   /** The world's nonce. */
@@ -51,7 +58,7 @@ const escaped = (text: string): string =>
 /**
  * A phone's masks, from its hierarchy: one selector for each node that
  * names the nonce, reads one of `texts`, matches one of `patterns` or has
- * one of `ids`, by index, so every place it shows is covered and none is
+ * one of `ids`, or is a hero card's slug, by index, so every place it shows is covered and none is
  * asked for that is not drawn.
  */
 export function phoneMasks(
@@ -73,7 +80,7 @@ export function phoneMasks(
   byText(`.*${escaped(varying.nonce)}.*`)
   for (const text of varying.texts ?? []) byText(escaped(text))
   for (const pattern of varying.patterns ?? []) byText(pattern.source)
-  for (const id of varying.ids ?? []) {
+  for (const id of [...(varying.ids ?? []), HERO_SLUG]) {
     const count = nodes.filter(node => node.id === id).length
     for (let index = 0; index < count; index++)
       masks.push({ id, index: String(index) })
@@ -96,7 +103,7 @@ async function browserMasks(
     // A block, so a second run on the same page declares its names afresh.
     script: `{ const nonce = ${scriptLiteral(varying.nonce)}
     const texts = ${scriptLiteral(varying.texts ?? [])}
-    const ids = ${scriptLiteral(varying.ids ?? [])}
+    const ids = ${scriptLiteral([...(varying.ids ?? []), HERO_SLUG])}
     const patterns = ${scriptLiteral(
       (varying.patterns ?? []).map(pattern => pattern.source)
     )}.map(source => new RegExp('^(?:' + source + ')$', 's'))

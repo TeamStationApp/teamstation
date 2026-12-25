@@ -1,4 +1,5 @@
 import type { WebSession } from '../../core/spec'
+import { HERO_SLUG } from '../platform/seedMasks'
 import { EMBLEMS } from '../tessWeb'
 
 /**
@@ -38,12 +39,19 @@ export async function evaluate<A extends unknown[], R>(
  * A golden of an umpire screen. The app tints every team, season and league
  * tile and every person's face by its id (`teamTile.ts`), and the fixture's
  * ids are new each run, so each drawn one is masked, as the Tess goldens
- * mask them (`EMBLEMS`). A screen with none drawn masks nothing.
+ * mask them (`EMBLEMS`), and so is a hero card's slug. A screen with none
+ * drawn masks nothing.
  */
 export function umpireGolden(...mask: Array<Record<string, unknown>>): {
   mask: Array<Record<string, unknown>>
 } {
-  return { mask: [...mask, ...EMBLEMS] }
+  return {
+    mask: [
+      ...mask,
+      ...EMBLEMS,
+      { css: `[data-testid="${HERO_SLUG}"]`, every: true }
+    ]
+  }
 }
 
 /** `value` as a literal in a script maestro-d runs on the page. */
