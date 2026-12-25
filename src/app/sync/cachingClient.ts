@@ -1247,6 +1247,7 @@ export class CachingClient extends TeamStationClient {
           this.refreshStored(opened, key, path, shown.body, rest).catch(
             () => undefined
           )
+          options?.onStored?.()
           return value.cleaned
         }
       }
@@ -1357,6 +1358,7 @@ export class CachingClient extends TeamStationClient {
         this.refreshStored(opened, key, path, shown.body, rest).catch(
           () => undefined
         )
+        options?.onStored?.()
         return value.cleaned
       }
       // Nothing stored for a placeholder opponent, whose roster and default
@@ -1435,6 +1437,7 @@ export class CachingClient extends TeamStationClient {
           refused: 0
         })
       }
+      options?.onStored?.()
       return answer
     }
     this.outbox.wake(true)

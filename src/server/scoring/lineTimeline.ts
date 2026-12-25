@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, sql, type Transaction } from 'kysely'
 
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import {
@@ -10,9 +10,11 @@ import {
 } from '../../common/scoring/boardLine'
 import { replayPlays, storedRecordOf } from '../../common/scoring/gumbo'
 import { forPlayback } from '../../common/scoring/playbackTimes'
+import type { SessionContext, StoredGame } from '../../common/scoring/session'
 import type { Database } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
 import { atBatInProgress } from '../events/atBatInProgress'
+import { scopeStampOf } from '../users/nameBook'
 import { resolveScoringGame } from './openRow'
 import { contextOf } from './replayContext'
 
@@ -69,45 +71,94 @@ export async function computeLineTimeline(
   gameId: string,
   log: (message: string) => void = () => undefined
 ): Promise<LineTimeline | undefined> {
-  const read = await readSnapshot(db, async trx => {
-    const version = await lineTimelineVersion(trx, gameId)
-    if (version == null) return undefined
-    const game = await trx
-      .selectFrom('games')
-      .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-      .innerJoin('teams as away', 'away.id', 'games.away_team_id')
-      .select([
-        'games.home_team_id',
-        'games.away_team_id',
-        atBatInProgress('games').as('currentPlay'),
-        'games.start_at',
-        'home.name as homeTeam',
-        'away.name as awayTeam'
-      ])
-      .where('games.id', '=', gameId)
-      .executeTakeFirst()
-    if (game == null) return undefined
-    const plays = await trx
-      .selectFrom('events')
-      .select(['atBatIndex', 'gumbo', 'startTime', 'endTime'])
-      .where('gameId', '=', gameId)
-      .orderBy('atBatIndex')
-      .execute()
-    const stored = await resolveScoringGame(
-      trx,
-      {
-        plays: plays.map(row => row.gumbo as GumboPlay),
-        currentPlay: game.currentPlay as CurrentPlay | null
-      },
-      { gameId }
-    )
-    const context =
-      stored.plays.length === 0 && stored.currentPlay == null
-        ? null
-        : await contextOf(trx, gameId, game, stored)
-    return { version, game, plays, stored, context }
-  })
+  const read = await readSnapshot(
+    db,
+    async trx => await readLineTimeline(trx, gameId)
+  )
   if (read == null) return undefined
+  const timeline = replayLineTimeline(gameId, read, log)
+  stamps.set(timeline, read.stamp)
+  return timeline
+}
+
+/**
+ * The stamp of the rows each timeline was built from (`scopeStampOf`), kept
+ * beside it so that no answer gains a field.
+ */
+const stamps = new WeakMap<LineTimeline, string>()
+
+/** What a line timeline is replayed from, as one snapshot holds it. */
+export interface LineTimelineRead {
+  version: string
+  /** The rows it was read from (`scopeStampOf`). */
+  stamp: string
+  game: { start_at: unknown; homeTeam: string; awayTeam: string }
+  /** The stored plays, as they are stored. */
+  plays: Array<{
+    atBatIndex: number
+    gumbo: unknown
+    startTime: unknown
+    endTime: unknown
+  }>
+  /** The same plays and the at-bat in progress, named. */
+  stored: StoredGame
+  /** Null when TeamStation scored nothing of the game. */
+  context: SessionContext | null
+}
+
+/**
+ * Everything a line timeline reads, on the snapshot given; undefined when
+ * there is no such game. The replay it is for asks the database nothing.
+ */
+export async function readLineTimeline(
+  trx: Transaction<Database>,
+  gameId: string
+): Promise<LineTimelineRead | undefined> {
+  const version = await lineTimelineVersion(trx, gameId)
+  if (version == null) return undefined
+  const game = await trx
+    .selectFrom('games')
+    .innerJoin('teams as home', 'home.id', 'games.home_team_id')
+    .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+    .select([
+      'games.home_team_id',
+      'games.away_team_id',
+      atBatInProgress('games').as('currentPlay'),
+      'games.start_at',
+      'home.name as homeTeam',
+      'away.name as awayTeam',
+      scopeStampOf('games').as('stamp')
+    ])
+    .where('games.id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null) return undefined
+  const plays = await trx
+    .selectFrom('events')
+    .select(['atBatIndex', 'gumbo', 'startTime', 'endTime'])
+    .where('gameId', '=', gameId)
+    .orderBy('atBatIndex')
+    .execute()
+  const stored = await resolveScoringGame(
+    trx,
+    {
+      plays: plays.map(row => row.gumbo as GumboPlay),
+      currentPlay: game.currentPlay as CurrentPlay | null
+    },
+    { gameId }
+  )
+  const context =
+    stored.plays.length === 0 && stored.currentPlay == null
+      ? null
+      : await contextOf(trx, gameId, game, stored)
+  return { version, stamp: game.stamp, game, plays, stored, context }
+}
+
+/** Every step of a game's line score, from what `readLineTimeline` read. */
+export function replayLineTimeline(
+  gameId: string,
+  read: LineTimelineRead,
+  log: (message: string) => void = () => undefined
+): LineTimeline {
   const { version, game, plays, stored, context } = read
 
   const lines: Array<{ at: number | undefined; line: BoardLine }> = []
@@ -210,6 +261,8 @@ export function makeLineTimelineCache(
     gameId: string,
     log?: (message: string) => void
   ) => Promise<LineTimeline | undefined>
+  /** The timeline kept for a game, whatever has been written since. */
+  kept: (gameId: string) => LineTimeline | undefined
 } {
   const held = new Map<string, LineTimeline>()
   const building = new Map<string, Promise<LineTimeline | undefined>>()
@@ -240,7 +293,8 @@ export function makeLineTimelineCache(
       held.set(gameId, timeline)
       while (held.size > size) held.delete(held.keys().next().value!)
       return timeline
-    }
+    },
+    kept: gameId => held.get(gameId)
   }
 }
 
@@ -253,6 +307,24 @@ export async function lineTimeline(
   log?: (message: string) => void
 ): Promise<LineTimeline | undefined> {
   return await workerCache.get(db, gameId, log)
+}
+
+/**
+ * The line timeline this worker holds for a game, when it is the one the
+ * snapshot `trx` gives: built from the rows of `stamp`, the snapshot's own
+ * (`scopeStampOf`), and at its version. Neither moves with rules that are
+ * not locked, so ask only for a game whose rules are.
+ */
+export async function heldLineTimeline(
+  trx: Transaction<Database>,
+  gameId: string,
+  stamp: string
+): Promise<LineTimeline | undefined> {
+  const timeline = workerCache.kept(gameId)
+  if (timeline == null || stamps.get(timeline) !== stamp) return undefined
+  return timeline.version === (await lineTimelineVersion(trx, gameId))
+    ? timeline
+    : undefined
 }
 
 function msOf(value: unknown): number | undefined {

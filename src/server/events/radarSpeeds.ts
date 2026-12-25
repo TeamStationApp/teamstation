@@ -113,7 +113,7 @@ export async function refreshRadarSpeeds(
         .set({ currentPlay, updated_at: new Date() })
         .where('id', '=', gameId)
         .execute()
-      await notifyPlaysChanged(trx, gameId)
+      await notifyPlaysChanged(trx, gameId, { speedsOnly: true })
     }
     // A stored ball's exit velocity decides whether it was hard hit, and its
     // game may already be built. No stat reads a pitch's speed, and the open

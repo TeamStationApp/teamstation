@@ -370,6 +370,11 @@ export class GameFanout {
       for (const subscriber of held.recipients) subscriber.send(named)
       return
     }
+    if (change.kind === 'boxScore') {
+      const built: GameChange = { ...head, kind: 'boxScore', data: {} }
+      for (const subscriber of held.recipients) subscriber.send(built)
+      return
+    }
     const message: GameChange =
       change.kind === 'walkUpSong'
         ? { ...head, kind: 'walkUpSong', data: song! }
@@ -459,7 +464,10 @@ export class GameFanout {
   ): Promise<PlayEditsData> {
     const { fromDigest, digest, namesDigest } = change
     if (fromDigest == null || digest == null)
-      return readAgain(game.play_generation, digest, namesDigest)
+      return {
+        ...readAgain(game.play_generation, digest, namesDigest),
+        ...(change.speedsOnly === true ? { speedsOnly: true } : {})
+      }
     const rows = await readPlays(this.db, game.id)
     const whole = {
       plays: rows.map(row => row.gumbo as GumboPlay),

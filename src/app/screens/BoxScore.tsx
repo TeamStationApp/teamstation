@@ -34,7 +34,7 @@ import { cacheStyles } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
 import { battingTotals, pitchingTotals } from './boxScoreTotals'
 import type { StatColumn } from './statColumns'
-import { StatsKey } from './StatsKey'
+import { StatsKey, statsKeyId } from './StatsKey'
 
 /** A player's name, below the line score's: all nine figures fit a phone. */
 const PLAYER_NAME_REM = 5.75
@@ -115,7 +115,8 @@ export type BattingLine = Omit<BattingRow, 'userId'> & {
  * before the game an empty line score over "The game has not started", so
  * his first look is never a blank page.
  *
- * It stays on show while it is read again, and what changes in it eases. The
+ * It stays on show while it is read again, and what changes in it eases. A
+ * change of columns cross-fades the tables and the key where they stand. The
  * spinner of a first read fades out as the box fades in where it stood. A
  * line score, the words before a game and the key grow in and shrink out,
  * and with Reduce Motion on, when they would move the tables, the whole box
@@ -225,7 +226,20 @@ function BoxTables(
   const styles = getStyles(theme)
   const ease = useContext(ContentEase)
 
+  // The game's rules choose the columns, and a game not yet locked answers
+  // Baseball's: its first pitch, or rules applied again, changes them. Each
+  // table and the key then cross-fade, a table by its columns alone, so that
+  // a row that joins stays the business of its rows.
   const flags = box.statFlags ?? BASEBALL_STAT_FLAGS
+  const battingColumns = boxBattingColumns(flags).map(column => column.label)
+  const pitchingColumns = boxPitchingColumns(flags).map(column => column.label)
+  const keyLabels = [...battingColumns, ...pitchingColumns, 'E']
+  // How far across each table is scrolled, kept outside its cross-fade: the
+  // table with the new columns stands where the old one stood.
+  const sideways = {
+    away: { batting: useRef(0), pitching: useRef(0) },
+    home: { batting: useRef(0), pitching: useRef(0) }
+  }
   const sides = [
     { key: 'away', teamId: game.awayTeamId, name: game.awayTeamName },
     { key: 'home', teamId: game.homeTeamId, name: game.homeTeamName }
@@ -303,20 +317,23 @@ function BoxTables(
           shown={batting.length > 0}
           testID={`box-batting-${side.key}`}
         >
-          <TableRows order={batting.map(row => row.userId).join(',')}>
-            {motion => (
-              <View style={pitched && styles.aboveTable}>
-                <BattingTable
-                  name={side.name}
-                  rows={batting}
-                  flags={flags}
-                  theme={theme}
-                  motion={motion}
-                  onOpenPlayer={open}
-                />
-              </View>
-            )}
-          </TableRows>
+          <CrossFade id={battingColumns.join()}>
+            <TableRows order={batting.map(row => row.userId).join(',')}>
+              {motion => (
+                <View style={pitched && styles.aboveTable}>
+                  <BattingTable
+                    name={side.name}
+                    rows={batting}
+                    flags={flags}
+                    theme={theme}
+                    motion={motion}
+                    sideways={sideways[side.key].batting}
+                    onOpenPlayer={open}
+                  />
+                </View>
+              )}
+            </TableRows>
+          </CrossFade>
         </Reveal>
         <Reveal
           resizes
@@ -324,24 +341,27 @@ function BoxTables(
           shown={pitched}
           testID={`box-pitching-${side.key}`}
         >
-          <TableRows
-            order={[
-              ...pitching.map(row => row.userId),
-              teamLine == null ? '' : 'team'
-            ].join(',')}
-          >
-            {motion => (
-              <PitchingTable
-                name={side.name}
-                rows={pitching}
-                teamLine={teamLine}
-                flags={flags}
-                theme={theme}
-                motion={motion}
-                onOpenPlayer={open}
-              />
-            )}
-          </TableRows>
+          <CrossFade id={pitchingColumns.join()}>
+            <TableRows
+              order={[
+                ...pitching.map(row => row.userId),
+                teamLine == null ? '' : 'team'
+              ].join(',')}
+            >
+              {motion => (
+                <PitchingTable
+                  name={side.name}
+                  rows={pitching}
+                  teamLine={teamLine}
+                  flags={flags}
+                  theme={theme}
+                  motion={motion}
+                  sideways={sideways[side.key].pitching}
+                  onOpenPlayer={open}
+                />
+              )}
+            </TableRows>
+          </CrossFade>
         </Reveal>
       </View>
     )
@@ -387,15 +407,11 @@ function BoxTables(
         gapBefore={theme.rem(theme.spaceMdRem)}
         testID="box-key-reveal"
       >
-        <StatsKey
-          kind="box"
-          flags={flags}
-          columns={[
-            ...boxBattingColumns(flags).map(column => column.label),
-            ...boxPitchingColumns(flags).map(column => column.label),
-            'E'
-          ]}
-        />
+        <Reveal resizes onEase={ease}>
+          <CrossFade id={statsKeyId('box', keyLabels, flags)}>
+            <StatsKey kind="box" flags={flags} columns={keyLabels} />
+          </CrossFade>
+        </Reveal>
       </Reveal>
     </ReducedCrossFade>
   )
@@ -662,9 +678,11 @@ function BattingTable(props: {
   flags: StatFlags
   theme: Theme
   motion: RowMotion
+  /** How far across it is scrolled (`FrozenNameTable`). */
+  sideways: React.RefObject<number>
   onOpenPlayer?: (userId: string, name: string) => void
 }): React.ReactElement | null {
-  const { name, rows, flags, theme, motion, onOpenPlayer } = props
+  const { name, rows, flags, theme, motion, sideways, onOpenPlayer } = props
   if (rows.length === 0) return null
   const styles = getStyles(theme)
   // The server preserves each side’s first plate-appearance order.
@@ -684,6 +702,7 @@ function BattingTable(props: {
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         motion={motion}
+        sideways={sideways}
         total={{
           row: battingTotals(rows),
           label: lstrings.box_score_totals,
@@ -765,6 +784,8 @@ function PitchingTable(props: {
   flags: StatFlags
   theme: Theme
   motion: RowMotion
+  /** How far across it is scrolled (`FrozenNameTable`). */
+  sideways: React.RefObject<number>
   onOpenPlayer?: (userId: string, name: string) => void
 }): React.ReactElement | null {
   const {
@@ -774,6 +795,7 @@ function PitchingTable(props: {
     flags,
     theme,
     motion,
+    sideways,
     onOpenPlayer
   } = props
   if (pitchers.length === 0 && teamLine == null) return null
@@ -800,6 +822,7 @@ function PitchingTable(props: {
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         motion={motion}
+        sideways={sideways}
         total={{
           row: pitchingTotals(pitchers, teamLine),
           label: lstrings.box_score_totals,

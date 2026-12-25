@@ -92,7 +92,20 @@ const tsSuites = [
   'src/common/hardHit.test.ts',
   'src/server/groups/hardHitSpeed.integration.test.ts',
   'src/server/groups/publicSummary.integration.test.ts',
-  'src/server/routes/seasons.integration.test.ts'
+  'src/server/routes/seasons.integration.test.ts',
+  // A finished build tells the game's viewers, and the page reads its box.
+  'src/app/screens/boxNews.test.ts',
+  'src/app/sync/cachingClient.test.ts',
+  'src/common/gameSocket.test.ts',
+  'src/server/socket/fanout.integration.test.ts',
+  // Viewers of a game share one build of its playback answer.
+  'src/server/scoring/readerBoxes.test.ts',
+  'src/server/scoring/sharedStatistics.test.ts',
+  'src/server/scoring/sharedStatistics.integration.test.ts',
+  'src/server/scoring/gameStatistics.integration.test.ts',
+  'src/server/routes/gameStatistics.integration.test.ts',
+  'src/server/scoreboard/boardTimeline.integration.test.ts',
+  'src/server/scoring/lineTimeline.integration.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */
@@ -150,7 +163,9 @@ const appSuites = [
   'src/app/screens/settingsPeople.test.tsx',
   'src/app/screens/relationshipAccess.test.tsx',
   'src/app/screens/DivisionPracticesScreen.test.tsx',
-  'src/app/screens/PlayingTimeRulesScreen.test.tsx'
+  'src/app/screens/PlayingTimeRulesScreen.test.tsx',
+  // The coach's page reads its game and its box, each at a pace of its own.
+  'src/app/hooks/useSpacedRead.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE

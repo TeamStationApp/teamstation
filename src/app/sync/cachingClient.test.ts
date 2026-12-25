@@ -985,6 +985,45 @@ describe('CachingClient', function () {
     )
   })
 
+  it('says when an answer is the phone’s stored copy, whichever way it was asked for, and never of the server’s', async function () {
+    const net = server({
+      '/games/g1/box-score': { body: { batting: [], pitching: [] } }
+    })
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    let stored = 0
+    const onStored = (): void => {
+      stored++
+    }
+    await client.boxScore('g1', { onStored })
+    expect(stored, 'the server’s').equals(0)
+    await client.boxScore('g1', { onStored, storedFirst: true })
+    expect(stored, 'stored first').equals(1)
+    await client.boxScore('g1', { onStored, storedOrNothing: { gameId: 'g1' } })
+    expect(stored, 'stored or nothing').equals(2)
+    net.offline = true
+    await client.boxScore('g1', { onStored })
+    expect(stored, 'no answer came').equals(3)
+    expect(client.offline).equals(true)
+    await client.boxScore('g1', { onStored, offlineFirst: true })
+    expect(stored, 'no signal known').equals(4)
+    // Nothing stored: the failure is the answer.
+    await client.boxScore('g2', { onStored }).then(
+      () => {
+        throw new Error('answered')
+      },
+      (error: unknown) => {
+        expect((error as { code?: string }).code).equals('offline')
+      }
+    )
+    // The reads behind the stored answers say nothing of theirs.
+    net.offline = false
+    client.offline = false
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await client.boxScore('g1', { onStored })
+    expect(stored).equals(4)
+  })
+
   it('never sends a stored copy’s read again twice at once, however the signal flaps (3.harness-review.3, 4.harness-review.1)', async function () {
     const net = server({ '/games/g1': { body: { ...gameFixture, id: 'g1' } } })
     const client = clientOf(net.fetch)
