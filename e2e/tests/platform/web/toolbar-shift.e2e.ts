@@ -8,21 +8,24 @@ import {
   setToolbarLayout,
   type ToolbarLayout
 } from '../../../rigs/platform/browserToolbarLayout'
+import { signInTestAccount } from '../../../../src/test/passwordFixtures'
+import { readJson } from '../../../core/readback'
 import {
   hideSafariToolbar,
-  requireStagedProbe
+  reopenSafariToolbar,
+  requireStagedProbe,
+  tapViewportBall
 } from '../../../rigs/scoringViewportPhone'
 
-const HOLD_MS = 10000
 const VARIANTS = [
-  'htmlDvh',
-  'htmlLvh',
-  'bodyLvh',
-  'bodyScrolls',
-  'overscrollAuto',
-  'htmlClip',
-  'rootFixed',
-  'scrollBack'
+  'none',
+  'shell',
+  'shellTop',
+  'scrollBack',
+  'scrollLate',
+  'scrollNudge',
+  'bodyFixed',
+  'tall'
 ]
 const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -76,44 +79,74 @@ async function shift(ctx: any): Promise<void> {
     bottom: r.bottom,
     ...r.diag
   })
-  const look = async (
-    variant: string,
-    channel: 'scoring' | 'reference',
-    holdMs: number
-  ): Promise<void> => {
+  /** Where the phone itself says the page's controls are, in points of the screen. */
+  const native = async (): Promise<any> => {
+    const out: any = {}
+    const visit = (node: any): void => {
+      const name = node.text ?? node.id
+      const b = node.bounds
+      if (b != null && b.height > 0)
+        for (const want of ['Open scoring menu', 'Ball'])
+          if ((node.text === want || node.id === want) && out[want] == null)
+            out[want] = { y: b.y, height: b.height, type: node.type, name }
+      for (const child of node.children ?? []) visit(child)
+    }
+    for (const node of [await m.hierarchy()].flat()) visit(node)
+    return out
+  }
+  const token = await signInTestAccount(
+    origin + '/api/v1',
+    world.accounts.coach
+  )
+  const balls = async (): Promise<number> => {
+    const events = await readJson(
+      origin,
+      `/api/v1/games/${world.ids.game}/events`,
+      { headers: { authorization: 'Bearer ' + token } }
+    )
+    return [...JSON.stringify(events).matchAll(/"call":\{"code":"B"/g)].length
+  }
+  const look = async (variant: string): Promise<void> => {
     const run = randomUUID()
+    const row: any = { key: variant }
+    summary.push(row)
+    const save = (): void => {
+      evidence('summary.json', JSON.stringify(summary, null, 1))
+    }
     await m.launchApp({ appId: SAFARI, stopApp: true })
     await m.openLink({
-      link: `${origin}/viewportProbe/${channel}.html?run=${run}&game=${world.ids.game}&variant=${variant}`,
+      link: `${origin}/viewportProbe/scoring.html?run=${run}&game=${world.ids.game}&variant=${variant}`,
       browser: true
     })
-    const shown = await until(run, channel, r => r.small > r.width)
-    const hideAt = Date.now()
+    const shown = await until(run, 'scoring', r => r.small > r.width)
+    row.shown = short(shown)
+    row.nativeShown = await native()
+    const taller = (r: any): boolean =>
+      r.bottom - r.top > shown.bottom - shown.top + 8
     await hideSafariToolbar(m)
-    const hidden = await until(
-      run,
-      channel,
-      r => r.bottom - r.top > shown.bottom - shown.top + 8
+    await until(run, 'scoring', taller)
+    await shoot(variant + '-start')
+    await pause(3000)
+    row.hidden = short((await rowsOf(run, 'scoring')).at(-1))
+    row.nativeHidden = await native()
+    await shoot(variant + '-hidden')
+    save()
+    const before = await balls()
+    await tapViewportBall(m, true)
+    for (
+      const end = Date.now() + 8000;
+      (await balls()) === before && Date.now() < end;
     )
-    const key = channel + '-' + variant
-    await shoot(key + '-start')
-    const heldFrom = Date.now()
-    await pause(holdMs)
-    await shoot(key + '-end')
-    const heldTo = Date.now()
-    const all = (await rowsOf(run, channel)).map(short)
-    evidence(
-      key + '.json',
-      JSON.stringify({ key, hideAt, heldFrom, heldTo, all }, null, 1)
-    )
-    summary.push({
-      key,
-      shown: short(shown),
-      hidden: short(hidden),
-      end: all.at(-1),
-      held: all.filter(r => r.at >= heldFrom && r.at <= heldTo).length
-    })
-    evidence('summary.json', JSON.stringify(summary, null, 1))
+      await pause(500)
+    row.ballTapScored = (await balls()) - before
+    save()
+    await reopenSafariToolbar(m, true, 'top')
+    row.again = short(await until(run, 'scoring', r => !taller(r)))
+    await pause(1500)
+    row.again = short((await rowsOf(run, 'scoring')).at(-1))
+    row.nativeAgain = await native()
+    await shoot(variant + '-again')
+    save()
   }
   let own: ToolbarLayout | undefined
   try {
@@ -129,15 +162,14 @@ async function shift(ctx: any): Promise<void> {
     await m.launchApp({ appId: SAFARI, stopApp: false })
     await clearSignInLimits(ctx)
     await signInOnPhone(m, world.accounts.scorekeeper, origin, true)
-    await look('none', 'scoring', HOLD_MS)
     for (const variant of VARIANTS)
       try {
-        await look(variant, 'scoring', 1500)
+        await look(variant)
       } catch (error) {
-        summary.push({ key: variant, error: String(error) })
+        summary.at(-1).error = String(error)
         evidence('summary.json', JSON.stringify(summary, null, 1))
+        await shoot(variant + '-failed')
       }
-    await look('none', 'reference', 1500)
   } finally {
     if (own != null) {
       const back = own

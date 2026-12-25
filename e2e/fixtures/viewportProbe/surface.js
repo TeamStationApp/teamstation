@@ -19,24 +19,63 @@
   const variant = query.get('variant') ?? 'none'
   const VARIANTS = {
     none: '',
-    htmlDvh: 'html.scoring-viewport{height:100dvh!important}',
-    htmlLvh: 'html.scoring-viewport{min-height:100lvh!important}',
-    bodyLvh: 'html.scoring-viewport,html.scoring-viewport body{height:auto!important;min-height:100lvh!important}',
-    bodyScrolls: 'html.scoring-viewport body{overflow:visible!important}',
-    overscrollAuto: 'html.scoring-viewport{overscroll-behavior:auto!important}',
-    htmlClip: 'html.scoring-viewport{overflow:hidden!important}',
-    rootFixed: 'html.scoring-viewport #root{position:fixed!important;top:0;left:0;right:0}',
-    scrollBack: ''
+    shell:
+      'html.scoring-viewport #root{transform:translateY(var(--shift,0px));transition:transform 200ms cubic-bezier(0.33,1,0.68,1)}',
+    shellTop:
+      'html.scoring-viewport #root{position:relative;top:var(--shift,0px)}',
+    scrollBack: '',
+    scrollLate: '',
+    scrollNudge: '',
+    bodyFixed:
+      'html.scoring-viewport body{position:fixed!important;top:0;left:0;right:0}',
+    tall: 'html.scoring-viewport body{height:300vh!important;overflow:visible!important}'
   }
   const extra = document.createElement('style')
   extra.textContent = VARIANTS[variant] ?? ''
   document.head.append(extra)
-  if (variant === 'scrollBack') {
-    const back = () => window.scrollTo(0, 0)
-    window.visualViewport.addEventListener('resize', back)
-    window.visualViewport.addEventListener('scroll', back)
-    window.addEventListener('resize', back)
+  const moved = []
+  const started = performance.now()
+  let was = ''
+  const trace = () => {
+    const root = document.querySelector('[data-testid="scoring-viewport"]')
+    const now = [
+      Math.round(window.scrollY),
+      Math.round(window.visualViewport.offsetTop),
+      Math.round(window.visualViewport.height),
+      root == null ? null : Math.round(root.getBoundingClientRect().top)
+    ]
+    if (String(now) !== was) {
+      was = String(now)
+      moved.push([Math.round(performance.now() - started), ...now])
+      if (moved.length > 24) moved.shift()
+    }
+    window.requestAnimationFrame(trace)
   }
+  window.requestAnimationFrame(trace)
+  const onMove = action => {
+    window.visualViewport.addEventListener('resize', action)
+    window.visualViewport.addEventListener('scroll', action)
+    window.addEventListener('resize', action)
+    window.addEventListener('scroll', action)
+  }
+  if (variant === 'shell' || variant === 'shellTop')
+    onMove(() =>
+      document.documentElement.style.setProperty(
+        '--shift',
+        Math.max(0, window.scrollY) + 'px'
+      )
+    )
+  if (variant === 'scrollBack') onMove(() => window.scrollTo(0, 0))
+  let later
+  if (variant === 'scrollLate' || variant === 'scrollNudge')
+    onMove(() => {
+      clearTimeout(later)
+      later = setTimeout(() => {
+        if (window.scrollY === 0) return
+        if (variant === 'scrollNudge') window.scrollTo(0, 40)
+        window.requestAnimationFrame(() => window.scrollTo(0, 0))
+      }, 500)
+    })
   const probe = document.createElement('div')
   probe.style.cssText =
     'position:fixed;top:0;left:0;height:100svh;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);box-sizing:border-box'
@@ -132,6 +171,8 @@
       variant,
       diag: {
         at: Date.now(),
+        since: Math.round(performance.now() - started),
+        moved,
         scrollY: window.scrollY,
         innerHeight: window.innerHeight,
         vvTop: viewport?.offsetTop,
