@@ -623,7 +623,7 @@ A pick claims its player for the season until it is undone, also once its draft
 is published. In the season's other drafts that player is among the board's
 `unavailablePlayerIds`, and `pickedElsewhere` names the draft; picking them is
 answered 409, and so is taking them out of the season. A draft imports only from
-assessments of its own season.
+assessments of its own season, and from any other it already has players of.
 
 A board carries a `token`. Sent back as `?since=` on the next read, it is
 answered `{ "unchanged": true }` while no draft of the season, none of the
