@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Platform, Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { Button } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ChatAnchoredMenu } from './ChatAnchoredMenu'
@@ -145,7 +148,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       </Pressable>
     </View>
   )
-  const children = confirming ? (
+  const confirmation = (
     <DeleteConfirmation
       onClose={() => {
         dismiss()
@@ -158,7 +161,13 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
         })
       }}
     />
-  ) : (
+  )
+  const failure = (
+    <Text style={styles.error} accessibilityLiveRegion="polite">
+      {lstrings.chat_copy_failed}
+    </Text>
+  )
+  const rows = (
     <>
       {props.desktop !== true && has('reply') && props.onReply != null && (
         <Button
@@ -265,24 +274,59 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
           />
         ) : null
       )}
-      {error && (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {lstrings.chat_copy_failed}
-        </Text>
-      )}
     </>
   )
-  return props.desktop === true ? (
-    <ChatAnchoredMenu
-      anchor={props.anchor}
-      label={label}
-      onClose={() => {
-        dismiss()
-      }}
+  if (props.desktop === true)
+    return (
+      <ChatAnchoredMenu
+        anchor={props.anchor}
+        label={label}
+        onClose={() => {
+          dismiss()
+        }}
+      >
+        {confirming ? (
+          confirmation
+        ) : (
+          <>
+            {rows}
+            {error && failure}
+          </>
+        )}
+      </ChatAnchoredMenu>
+    )
+  // On the spotlight the actions fade out where they stand and the
+  // confirmation fades in in their place, while the panel eases to its new
+  // height; each keeps the gap of the column that measures it. Leaving with
+  // the whole spotlight, they leave with its fade, not one of their own.
+  const children = confirming ? (
+    <Animated.View
+      key="confirmation"
+      entering={FADE_IN}
+      style={{ gap: theme.rem(0.25) }}
     >
-      {children}
-    </ChatAnchoredMenu>
+      {confirmation}
+    </Animated.View>
   ) : (
+    <Animated.View
+      key="actions"
+      exiting={closing ? undefined : FADE_OUT}
+      style={{ gap: theme.rem(0.25) }}
+    >
+      {rows}
+      <Reveal
+        testID="chat-message-copy-failed"
+        shown={error}
+        // The panel's own height eases for it: grown here too, the measured
+        // column would report a new height on every frame.
+        still
+        gapBefore={theme.rem(0.25)}
+      >
+        {failure}
+      </Reveal>
+    </Animated.View>
+  )
+  return (
     <MessageActionOverlay
       label={label}
       source={props.source}
