@@ -391,7 +391,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
   const lakeside = `Lakeside ${nonce}`
   const sessions: Session[] = []
   for (const reduced of [false, true]) {
-    const s = await session(ctx, 'admin', SIZE, reduced)
+    const s = await session(ctx, 'admin', SIZE, reduced, false, !reduced)
     const { web } = s
     if (!reduced) await seasonless(s, lakeside)
     const names = {
