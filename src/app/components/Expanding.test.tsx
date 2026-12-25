@@ -192,6 +192,44 @@ describe('a view with its own clock, or that eases its own height', function () 
     expect(height('sized')).eq('20px')
   })
 
+  it('with `resizeOn`, eases only a height that comes with another key', async function () {
+    const view = (key: string): React.ReactElement => (
+      <Expanding testID="keyed" open resize resizeOn={key}>
+        <Text>Rows</Text>
+      </Expanding>
+    )
+    await draw(view('all'))
+    layOut('keyed', 400)
+    await settle()
+    // Rows that measured otherwise than guessed: taken at once.
+    layOut('keyed', 460)
+    await wait(20)
+    expect(height('keyed')).eq('460px')
+    expect(clip('keyed')).not.eq('hidden')
+    // Another key: eased, and a height that comes meanwhile is followed.
+    await draw(view('found'))
+    layOut('keyed', 200)
+    expect(clip('keyed')).eq('hidden')
+    await wait(20)
+    expect(parseFloat(height('keyed'))).within(200.01, 459.99)
+    layOut('keyed', 180)
+    await wait(20)
+    expect(parseFloat(height('keyed'))).within(180.01, 459.99)
+    await settle()
+    expect(height('keyed')).eq('180px')
+    // The same key again: at once.
+    layOut('keyed', 240)
+    await wait(20)
+    expect(height('keyed')).eq('240px')
+    // Another key at the same height: what comes well after it is at once.
+    await draw(view('sorted'))
+    layOut('keyed', 240)
+    await wait(600)
+    layOut('keyed', 300)
+    await wait(20)
+    expect(height('keyed')).eq('300px')
+  })
+
   it('with a `gentle` resize, eases to the new height in and out', async function () {
     await draw(
       <>

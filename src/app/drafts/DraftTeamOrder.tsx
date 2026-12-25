@@ -11,6 +11,7 @@ import {
 import type { DraftTeam } from '../../common/leagueDrafts'
 import { MotionListCard } from '../components/MotionListCard'
 import { RemoveBadge } from '../components/RemoveBadge'
+import { useStableCallback } from '../hooks/useStableCallback'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
 import type { RosterPageScroll } from '../scoring/RosterDragContext'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -27,6 +28,21 @@ function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
   )
 }
 
+interface DraftTeamOrderProps {
+  teams: DraftTeam[]
+  /** The league administrator, during setup. */
+  editable: boolean
+  busy: boolean
+  /** Saves the teams in this order, with these proxies. */
+  onChange: (teams: DraftTeam[]) => void
+  /** Asks to take this team out of the draft. */
+  onRemove: (team: DraftTeam) => void
+  /** Opens this team's own page. */
+  onOpenTeam?: (teamId: string, name: string) => void
+  /** The setup page the order scrolls with. */
+  pageScroll?: RosterPageScroll
+}
+
 /**
  * Draft setup's Team order. For the league administrator it is the umpire
  * division-priority list's drag: a long press on a row, or a touch on the grip
@@ -41,7 +57,25 @@ function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
  * alone. A team's name opens its page. A team taken out fades and collapses, and the
  * rows below move up into its place.
  */
-export function DraftTeamOrder({
+export function DraftTeamOrder(props: DraftTeamOrderProps): React.ReactElement {
+  // Its page makes these anew for each letter of a search, which changes no
+  // team: the rows are drawn again only when a team or a state of theirs does.
+  const change = useStableCallback(props.onChange)
+  const remove = useStableCallback(props.onRemove)
+  const open = useStableCallback((teamId: string, name: string): void => {
+    props.onOpenTeam?.(teamId, name)
+  })
+  return (
+    <TeamOrder
+      {...props}
+      onChange={change}
+      onRemove={remove}
+      onOpenTeam={props.onOpenTeam == null ? undefined : open}
+    />
+  )
+}
+
+const TeamOrder = React.memo(function TeamOrder({
   teams,
   editable,
   busy,
@@ -49,20 +83,7 @@ export function DraftTeamOrder({
   onRemove,
   onOpenTeam,
   pageScroll
-}: {
-  teams: DraftTeam[]
-  /** The league administrator, during setup. */
-  editable: boolean
-  busy: boolean
-  /** Saves the teams in this order, with these proxies. */
-  onChange: (teams: DraftTeam[]) => void
-  /** Asks to take this team out of the draft. */
-  onRemove: (team: DraftTeam) => void
-  /** Opens this team's own page. */
-  onOpenTeam?: (teamId: string, name: string) => void
-  /** The setup page the order scrolls with. */
-  pageScroll?: RosterPageScroll
-}): React.ReactElement {
+}: DraftTeamOrderProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const change = (next: DraftTeam[]): void => {
@@ -217,7 +238,7 @@ export function DraftTeamOrder({
       {list}
     </View>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   row: {
