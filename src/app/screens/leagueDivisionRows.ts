@@ -29,21 +29,24 @@ export type DivisionTabEntry =
  * `stale`: the seasons are of an earlier read than the children, which then
  * say where each division is. A season keeps only those still in it, and a
  * division no season here holds is listed by itself, so none is listed twice
- * or left out.
+ * or left out. One the children do not name at all has left the league, unless
+ * the seasons are `stored`: the children may then be the phone's older copy,
+ * and it stays in its season.
  */
 export function divisionTabEntries(
   seasons: SeasonSummary[] | undefined,
   children: PublicGroup[],
   divisionTeams: Array<{ divisionId: string; teams: number }> = [],
-  stale = false
+  stale: boolean | 'stored' = false
 ): DivisionTabEntry[] {
   if (seasons == null) return []
   const held = new Set<string>()
-  if (stale) {
+  if (stale !== false) {
     const placed = new Map(children.map(child => [child.id, child.season?.id]))
     seasons = seasons.map(season => ({
       ...season,
       divisions: season.divisions.filter(({ id }) => {
+        if (!placed.has(id)) return stale === 'stored'
         if (placed.get(id) !== season.id) return false
         held.add(id)
         return true
@@ -61,7 +64,7 @@ export function divisionTabEntries(
       .filter(
         child =>
           child.kind === 'division' &&
-          (child.season == null || (stale && !held.has(child.id)))
+          (child.season == null || (stale !== false && !held.has(child.id)))
       )
       .map(child => ({
         kind: 'division' as const,

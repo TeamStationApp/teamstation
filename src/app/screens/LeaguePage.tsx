@@ -254,7 +254,8 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   // are and those the phone stored, hold each division where the page says.
   const everySeason = seasons.more ? undefined : seasons.list
   const unread = seasons.error !== ''
-  const outdated = everySeason != null && (unread || seasons.stored)
+  const outdated =
+    everySeason != null && (unread || (seasons.stored && 'stored'))
   /** What the Seasons tab shows; one gives way to another in place. */
   const seasonsState = unread
     ? 'failed'
