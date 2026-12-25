@@ -200,10 +200,13 @@ describe('OAuth provider and native approval over HTTPS', function () {
     )
     const app = express()
     const ui = express()
-    ui.use(express.static(path.resolve('dist')))
-    ui.get('/{*path}', (_req, res) => {
-      res.sendFile(path.resolve('dist/index.html'))
-    })
+    const dist = express.static(path.resolve('dist'))
+    ui.use(dist)
+    // Any other address is one of the app's own, which index.html answers.
+    ui.use((req, _res, next) => {
+      req.url = '/'
+      next()
+    }, dist)
     server = createServer(
       {
         key: await readFile(path.join(dir, 'tls.key')),
