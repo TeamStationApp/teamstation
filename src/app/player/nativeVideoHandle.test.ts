@@ -1865,7 +1865,7 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
       expect(unseen).deep.equals([15])
     })
 
-    it('U26 says nothing once the player has a picture, fails, or loads again', async function () {
+    it('U26 says nothing once the player has a picture, fails, loads again or is paused, or Control Center covers the app', async function () {
       const ends: Array<(handle: NativeVideoHandle) => void> = [
         handle => {
           handle.handleReadyForDisplay()
@@ -1881,6 +1881,13 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
         },
         handle => {
           handle.external = true
+        },
+        handle => {
+          handle.pause()
+        },
+        handle => {
+          handle.appLeft(false)
+          handle.appReturned()
         }
       ]
       for (const end of ends) {
@@ -1907,7 +1914,7 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
       expect(unseen).deep.equals([])
     })
 
-    it('U27 leaves a picture the viewer pauses paused, and says so when it is played on still black', async function () {
+    it('U27 leaves a picture the viewer pauses paused, and waits for none when it is played on', async function () {
       const { handle, says, run, unseen } = await returned()
       says(true)
       run(500)
@@ -1918,8 +1925,8 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
       expect(handle.paused).equals(true)
       await handle.play()
       says(true)
-      run(UNSEEN_MS + 250)
-      expect(unseen).deep.equals([15])
+      run(5000)
+      expect(unseen).deep.equals([])
     })
 
     it('U28 takes a seek made meanwhile for the place, and waits afresh', async function () {
@@ -1935,21 +1942,19 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
       expect(unseen).deep.equals([5])
     })
 
-    it('U29 waits afresh when the app leaves again, for Control Center or the background', async function () {
-      for (const background of [false, true]) {
-        const { handle, says, run, unseen } = await returned()
-        says(true)
-        run(750)
-        handle.appLeft(background)
-        run(5000)
-        expect(unseen).deep.equals([])
-        handle.appReturned()
-        says(true)
-        run(UNSEEN_MS)
-        expect(unseen).deep.equals([])
-        run(250)
-        expect(unseen).has.length(1)
-      }
+    it('U29 waits afresh when the app leaves for the background again', async function () {
+      const { handle, says, run, unseen } = await returned()
+      says(true)
+      run(750)
+      handle.appLeft(true)
+      run(5000)
+      expect(unseen).deep.equals([])
+      handle.appReturned()
+      says(true)
+      run(UNSEEN_MS)
+      expect(unseen).deep.equals([])
+      run(250)
+      expect(unseen).has.length(1)
     })
 
     it('U35 says a pause made while its load has yet to bring a picture, once', async function () {
@@ -1970,7 +1975,7 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
       expect(handle.paused).equals(true)
     })
 
-    it('U30 expects no picture of Android, a grid’s tile, another screen, or an app that was only inactive', async function () {
+    it('U30 expects no picture of Android, a grid’s tile, another screen, a picture paused before or during the absence, or an app that was only inactive', async function () {
       const setups: Array<(handle: NativeVideoHandle) => void> = [
         handle => {
           handle.engine = 'exoplayer'
@@ -1980,6 +1985,13 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
         },
         handle => {
           handle.external = true
+        },
+        handle => {
+          handle.pause()
+        },
+        handle => {
+          handle.appLeft(true)
+          handle.pause()
         }
       ]
       for (const setup of setups) {
