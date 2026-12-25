@@ -71,6 +71,27 @@ async function titlesOf(session: WebSession): Promise<Titles> {
   })
 }
 
+/** The words in view drawn in a font that is not the app's, icons aside. */
+async function otherFonts(session: WebSession): Promise<string[]> {
+  return await session.web.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter(
+        node =>
+          [...node.childNodes].some(
+            child => child.nodeType === 3 && child.textContent!.trim() !== ''
+          ) &&
+          node.getBoundingClientRect().width > 0 &&
+          getComputedStyle(node).visibility !== 'hidden'
+      )
+      .map(node => ({
+        font: getComputedStyle(node).fontFamily.replace(/["']/g, ''),
+        words: node.textContent
+      }))
+      .filter(({ font }) => !/^(Space Grotesk|Material Symbols)/.test(font))
+      .map(({ font, words }) => `${words}: ${font}`)
+  )
+}
+
 /** Moves the page's scroller by `px` over a few frames, as a finger does. */
 async function scrollPage(session: WebSession, px: number): Promise<void> {
   await session.web.evaluate((far: number) => {
@@ -89,7 +110,8 @@ async function scrollPage(session: WebSession, px: number): Promise<void> {
 /**
  * Notifications' title: once on the page at its top, handed to the header as
  * the page scrolls up, and handed back when a mode with less in it clamps the
- * page to its top. A single notice's header says Notifications.
+ * page to its top. A single notice's header says Notifications. The list and
+ * the notice draw every word in the app's font.
  */
 async function titleHandoff(ctx: E2eContext): Promise<void> {
   await ctx.fixture('pending-history')
@@ -122,6 +144,7 @@ async function titleHandoff(ctx: E2eContext): Promise<void> {
         expect: [{ text: '^Notifications$' }],
         readBack: async () => {
           await says(1, 0)
+          expect(await otherFonts(session)).deep.equals([])
         }
       },
       m
@@ -170,6 +193,7 @@ async function titleHandoff(ctx: E2eContext): Promise<void> {
         expect: [{ text: '^Notifications$' }],
         readBack: async () => {
           expect((await titlesOf(session)).own).equals(true)
+          expect(await otherFonts(session)).deep.equals([])
         }
       },
       m
