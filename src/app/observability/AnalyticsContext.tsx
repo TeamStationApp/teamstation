@@ -116,7 +116,13 @@ export function analyticsPage(name: string): string {
   )
     return 'login'
   if (name === 'createGame' || name === 'createGroup') return 'create'
-  if (name === 'scoreGame' || name === 'scoreOptions') return 'scoring'
+  if (
+    name === 'scoreGame' ||
+    name === 'scoreOptions' ||
+    name === 'practiceSetup' ||
+    name === 'practiceGame'
+  )
+    return 'scoring'
   if (name === 'streaming') return 'stream'
   return name
 }
