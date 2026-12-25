@@ -64,7 +64,7 @@ interface Accepted {
 }
 
 const PRESSED: Accepted = {
-  elements: ['Dismiss', SPINNER],
+  elements: ['Dismiss', 'Accept invitation', SPINNER],
   why: 'a busy Button swaps its label and its spinner (issue 686)'
 }
 
@@ -202,8 +202,11 @@ const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/** The world's `small`: what the server lists for them, and what they may do there. */
-async function reader(ctx: HarnessContext): Promise<{
+/** The world's `role`: what the server lists for them, and what they may do there. */
+async function reader(
+  ctx: HarnessContext,
+  role: 'small' | 'paged'
+): Promise<{
   pending: () => Promise<Notification[]>
   dismiss: (id: string) => Promise<void>
 }> {
@@ -213,7 +216,7 @@ async function reader(ctx: HarnessContext): Promise<{
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   const token = await signInTestAccount(
     `${origin}/api/v1`,
-    world.accounts.small
+    world.accounts[role]
   )
   const headers = { authorization: `Bearer ${token}` }
   return {
@@ -315,7 +318,7 @@ async function dismissFirst(
 }
 
 async function inboxChanges(ctx: HarnessContext): Promise<void> {
-  const person = await reader(ctx)
+  const person = await reader(ctx, 'small')
   const listed = await person.pending()
   expect(listed).has.length(3)
   const upload = listed.find(item => item.type === RECORDING_UPLOAD)!
@@ -450,6 +453,60 @@ const json = (status: number, body: unknown): object => ({
   body: JSON.stringify(body)
 })
 
+/** A device approval that waits to be decided, made of another notice. */
+const approvalLike = (notice: Notification): Notification => ({
+  ...notice,
+  id: 'evt_approval',
+  requestId: 'clk_approval',
+  type: CHAT_DEVICE_APPROVAL,
+  title: 'A new device wants to use your chats',
+  description: 'Demo phone asks to be linked.',
+  status: 'pending',
+  canAct: true
+})
+
+const APPROVAL_WORDS: Accepted = {
+  elements: [
+    'Loading…',
+    'The server answered 503',
+    'Try again',
+    'settings-pill-button',
+    'Open this request on a device already approved for chat.'
+  ],
+  why: 'the words inside the approval’s actions'
+}
+
+/**
+ * Mason's mocks answer the approvals' read with `links`, the reader's age as
+ * an adult's, and `url` with `body`. The first pattern that fits answers, so
+ * the links' come before the rest.
+ */
+async function mockApprovals(
+  m: WebSession['m'],
+  links: object,
+  url: string,
+  body: unknown
+): Promise<void> {
+  await m.mockNetwork({
+    url: '*/api/v1/chat/links',
+    method: 'GET',
+    response: links
+  })
+  await m.mockNetwork({
+    url: '*/api/v1/me/account/age',
+    method: 'GET',
+    response: json(200, {
+      band: 'adult',
+      birthYear: null,
+      birthMonth: null,
+      isAdult: true,
+      ageSource: 'self',
+      ageSetAt: '2026-10-06T12:00:00Z'
+    })
+  })
+  await m.mockNetwork({ url, method: 'GET', response: json(200, body) })
+}
+
 /**
  * 7. A device approval's card above another, in the app opened afresh: this
  * browser waits 2 s before it first reads the approvals, holds no chat keys,
@@ -458,54 +515,13 @@ const json = (status: number, body: unknown): object => ({
 async function approvalCard(inbox: Inbox, below: Notification): Promise<void> {
   const { ctx, session, answers, check, until } = inbox
   const { m } = session
-  const approval: Notification = {
-    ...below,
-    id: 'evt_approval',
-    requestId: 'clk_approval',
-    type: CHAT_DEVICE_APPROVAL,
-    title: 'A new device wants to use your chats',
-    description: 'Demo phone asks to be linked.',
-    status: 'pending',
-    canAct: true
-  }
-  // The first pattern that fits answers, so the links' come before the rest.
+  const approval = approvalLike(below)
   const mocks = async (links: object): Promise<void> => {
-    await m.mockNetwork({
-      url: '*/api/v1/chat/links',
-      method: 'GET',
-      response: links
+    await mockApprovals(m, links, '*/api/v1/me/notifications', {
+      items: [approval, below],
+      hasPending: true,
+      nextCursor: null
     })
-    await m.mockNetwork({
-      url: '*/api/v1/me/account/age',
-      method: 'GET',
-      response: json(200, {
-        band: 'adult',
-        birthYear: null,
-        birthMonth: null,
-        isAdult: true,
-        ageSource: 'self',
-        ageSetAt: '2026-10-06T12:00:00Z'
-      })
-    })
-    await m.mockNetwork({
-      url: '*/api/v1/me/notifications',
-      method: 'GET',
-      response: json(200, {
-        items: [approval, below],
-        hasPending: true,
-        nextCursor: null
-      })
-    })
-  }
-  const words: Accepted = {
-    elements: [
-      'Loading…',
-      'The server answered 503',
-      'Try again',
-      'settings-pill-button',
-      'Open this request on a device already approved for chat.'
-    ],
-    why: 'the words inside the approval’s actions'
   }
   const height = async (): Promise<number> =>
     await session.web.evaluate(
@@ -528,7 +544,7 @@ async function approvalCard(inbox: Inbox, below: Notification): Promise<void> {
       await answers([])
       await until(`${ACTIONS} [role="button"]`)
     },
-    words
+    APPROVAL_WORDS
   )
   const refused = await height()
   expect(refused, 'grown to the error and its Retry').above(loading + 40)
@@ -540,10 +556,124 @@ async function approvalCard(inbox: Inbox, below: Notification): Promise<void> {
       await m.tapOn({ css: `${ACTIONS} [role="button"]` })
       await until(`${ACTIONS} [role="button"]`, true)
     },
-    words
+    APPROVAL_WORDS
   )
   expect(await height(), 'shrunk to one line').below(refused - 20)
   await m.clearNetworkMocks()
+}
+
+const part = (name: string): string => `[data-testid="notice-${name}"]`
+
+/**
+ * One notice, opened by its address: its loading line gives way to it, an
+ * answer is refused and then taken, and a device approval's block grows,
+ * collapses with a failed read and grows open again.
+ */
+async function singleNotice(ctx: HarnessContext): Promise<void> {
+  const person = await reader(ctx, 'paged')
+  const [invitation] = await person.pending()
+  expect(invitation.canAct).equals(true)
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const inbox = inboxOf(ctx, session)
+  const { answers, check, says, until } = inbox
+  const { m } = session
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('paged', m)
+  await m.assertVisible({ text: 'Account, .*', timeout: 60000 })
+  await hideScrollbar(session)
+
+  const steps = async (): Promise<void> => {
+    // 1. A slow read, let go. The address changes under the app, as a Back
+    // does, so the page goes on holding what it reads.
+    await answers([
+      { url: `/me/notifications/${invitation.requestId}$`, how: 'hold' }
+    ])
+    await session.web.evaluate((id: string) => {
+      window.history.pushState({}, '', `/notifications/${id}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }, invitation.requestId)
+    await says('Loading invitation…')
+    await m.waitForAnimationToEnd()
+    await check('notice-loads', async () => {
+      await answers([])
+      await until(part('answers'))
+    })
+
+    // 2. An answer the server refuses, then one it takes.
+    await m.mockNetwork({
+      url: '*/api/v1/relationship-requests/*/accept',
+      method: 'POST',
+      response: json(409, {
+        error: { code: 'conflict', message: 'Somebody is answering this now.' }
+      })
+    })
+    await check(
+      'answer-refused',
+      async () => {
+        await m.tapOn({ text: '^Accept invitation$' })
+        await until(part('error'))
+      },
+      PRESSED
+    )
+    await m.clearNetworkMocks()
+    await check(
+      'answered',
+      async () => {
+        await m.tapOn({ text: '^Accept invitation$' })
+        await until(part('answers'), true)
+        await until(part('until'), true)
+        await until(part('error'), true)
+        await says('Accepted')
+      },
+      PRESSED
+    )
+
+    // 3. A device approval, in the app opened afresh: see `approvalCard`.
+    const approval = approvalLike(invitation)
+    const read = `/me/notifications/${approval.requestId}`
+    const mocks = async (links: object): Promise<void> => {
+      await mockApprovals(m, links, `*/api/v1${read}`, approval)
+    }
+    await mocks(json(503, {}))
+    await m.openLink({
+      link: `${ctx.stack.origin}/notifications/${approval.requestId}`
+    })
+    await answers([{ url: LINKS, how: 'hold' }])
+    await hideScrollbar(session)
+    await until(part('approval'))
+    await sleep(2500)
+    await check(
+      'approval-refused',
+      async () => {
+        await answers([])
+        await until(`${part('approval')} [role="button"]`)
+      },
+      APPROVAL_WORDS
+    )
+    // Its Retry reads the approvals, and then the notice, which fails.
+    await m.clearNetworkMocks()
+    await mocks(json(200, []))
+    await answers([{ url: `${read}$`, how: 'refuse' }])
+    await check(
+      'notice-read-refused',
+      async () => {
+        await m.tapOn({ css: `${part('approval')} [role="button"]` })
+        await until(part('approval'), true)
+        await until(part('error'))
+      },
+      APPROVAL_WORDS
+    )
+    await answers([])
+    await check('notice-read-again', async () => {
+      await m.tapOn({ text: '^Retry invitation$' })
+      await until(part('approval'))
+      await until(part('error'), true)
+    })
+    await m.clearNetworkMocks()
+  }
+  await recordScreen(m, ctx.runDir, 'single-notice-motion', steps)
+  await session.close()
 }
 
 export default defineHarness({
@@ -569,5 +699,8 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  scenarios: { 'inbox-changes': inboxChanges }
+  scenarios: {
+    'inbox-changes': inboxChanges,
+    'single-notice': singleNotice
+  }
 })
