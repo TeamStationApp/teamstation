@@ -38,7 +38,8 @@ describe('chat engine fold', function () {
 
   function fold(
     rows: Array<[ChatMessage, Opened | ChatContent | undefined]>,
-    reads: Array<{ userId: string; seq: number }> = []
+    reads: Array<{ userId: string; seq: number }> = [],
+    removing?: ReadonlySet<string>
   ): ReturnType<typeof foldMessages> {
     const opened = new Map<string, Opened>()
     for (const [row, content] of rows) {
@@ -58,7 +59,8 @@ describe('chat engine fold', function () {
         [userIdOfGumbo(1), 'Me'],
         [userIdOfGumbo(2), 'Bo']
       ]),
-      reads
+      reads,
+      ...(removing == null ? {} : { removing })
     })
   }
 
@@ -272,5 +274,142 @@ describe('chat engine fold', function () {
     expect(views[4].senderName).equals(undefined)
     expect(views[6].sentBeforeSafetyNumberChange).equals(true)
     expect(views[0].sentBeforeSafetyNumberChange).equals(false)
+  })
+
+  /** An own post with an edit, a reaction, a link preview and a reply. */
+  function ownPostRows(): Array<
+    [ChatMessage, Opened | ChatContent | undefined]
+  > {
+    return [
+      [
+        envelope(1, userIdOfGumbo(1), 'post'),
+        {
+          status: 'ok',
+          content: {
+            type: 'text',
+            body: 'see https://example.test @Bo',
+            mentions: [userIdOfGumbo(2)],
+            quote: { id: id(9), authorId: userIdOfGumbo(2), snippet: 'old' },
+            attachments: [
+              {
+                id: 'cat_1',
+                key: 'k',
+                digest: 'd',
+                size: 3,
+                contentType: 'image/jpeg',
+                fileName: 'a.jpg'
+              }
+            ]
+          },
+          preview: {
+            url: 'https://example.test',
+            title: 'Example',
+            description: 'An example',
+            siteName: 'example.test'
+          },
+          replacedIdentity: false
+        }
+      ],
+      [
+        envelope(2, userIdOfGumbo(1), 'edit'),
+        {
+          status: 'ok',
+          content: {
+            type: 'edit',
+            targetId: id(1),
+            body: 'see https://example.test again @Bo',
+            mentions: [userIdOfGumbo(2)]
+          },
+          preview: {
+            url: 'https://example.test',
+            title: 'Example again',
+            description: 'An example',
+            siteName: 'example.test'
+          },
+          replacedIdentity: false
+        }
+      ],
+      [
+        envelope(3, userIdOfGumbo(2), 'reaction'),
+        { type: 'reaction', targetId: id(1), emoji: '👍', remove: false }
+      ],
+      [
+        envelope(4, userIdOfGumbo(2), 'post'),
+        {
+          type: 'text',
+          body: 'replying',
+          mentions: [],
+          quote: { id: id(1), authorId: userIdOfGumbo(1), snippet: 'see' },
+          attachments: []
+        }
+      ],
+      [envelope(5, userIdOfGumbo(2), 'post'), text('theirs')],
+      [envelope(6, userIdOfGumbo(2), 'post'), text('gone')],
+      [envelope(7, userIdOfGumbo(2), 'delete', [id(6)]), undefined]
+    ]
+  }
+
+  it('D1: shows an own post being deleted exactly as its author’s delete will', function () {
+    const rows = ownPostRows()
+    const reads = [{ userId: userIdOfGumbo(2), seq: 4 }]
+    const before = fold(rows, reads)
+    expect(before[0]).include({ status: 'ok', edited: true })
+    expect(before[0].reactions).has.length(1)
+    expect(before[0].readBy).deep.equals([userIdOfGumbo(2)])
+    expect(before[0].preview).not.equals(undefined)
+    expect(before[1].quote).include({ status: 'ok' })
+
+    const removing = fold(rows, reads, new Set([id(1)]))
+    const deleted = fold(
+      [
+        ...rows,
+        [
+          envelope(8, userIdOfGumbo(1), 'delete', [id(1), id(2)]),
+          { type: 'delete', targetId: id(1) }
+        ]
+      ],
+      reads
+    )
+    expect(removing).has.length(deleted.length)
+    removing.forEach((view, index) => {
+      for (const key of Object.keys({ ...view, ...deleted[index] })) {
+        expect(view[key as keyof typeof view], `${view.id} ${key}`).deep.equals(
+          deleted[index][key as keyof typeof view]
+        )
+      }
+    })
+    expect(removing[0]).include({
+      status: 'removed',
+      removedBy: 'author',
+      body: '',
+      quote: undefined
+    })
+    expect(removing[0]).not.has.property('preview')
+    expect(removing[0].mentions).deep.equals([])
+    expect(removing[0].attachments).deep.equals([])
+    expect(removing[0].reactions).deep.equals([])
+    expect(removing[0].readBy).deep.equals([])
+    expect(removing[0].editIds).deep.equals([id(2)])
+    expect(removing[1].quote).include({
+      id: id(1),
+      status: 'removed',
+      snippet: deleted[1].quote!.snippet
+    })
+  })
+
+  it('D2: changes nothing for another member’s post, an unknown id, a removed post or no ids', function () {
+    const rows = ownPostRows()
+    const plain = fold(rows)
+    expect(plain[3]).include({ status: 'removed', removedBy: 'author' })
+    for (const removing of [
+      new Set([id(4)]),
+      new Set([id(5)]),
+      new Set([id(6)]),
+      new Set([id(99)]),
+      new Set<string>(),
+      undefined
+    ]) {
+      expect(fold(rows, [], removing)).deep.equals(plain)
+    }
   })
 })

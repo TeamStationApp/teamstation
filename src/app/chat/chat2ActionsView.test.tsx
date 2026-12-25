@@ -1,18 +1,27 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
-  Animated,
+  Animated as NativeAnimated,
   BackHandler,
   Keyboard,
   type KeyboardEvent as NativeKeyboardEvent,
-  Platform
+  Platform,
+  ScrollView
 } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import {
+  getTheme,
+  ScopedThemeProvider,
+  ThemeProvider
+} from '../theme/ThemeContext'
+import { tsDark } from '../theme/tsDark'
 import { ChatActionOverlay } from './ChatActionOverlay'
 import type { ChatBounds } from './chatInteractionModel'
 import type { MessageSource } from './chatMessageSource'
@@ -31,7 +40,6 @@ let root: Root | undefined
 let host: HTMLElement | undefined
 const stops: Array<() => void> = []
 const replaced = [
-  [Animated, 'timing'],
   [AccessibilityInfo, 'isReduceMotionEnabled'],
   [AccessibilityInfo, 'isReduceTransparencyEnabled'],
   [AccessibilityInfo, 'addEventListener'],
@@ -40,6 +48,7 @@ const replaced = [
   [Keyboard, 'metrics'],
   [Keyboard, 'dismiss'],
   [Platform, 'OS'],
+  [window, 'visualViewport'],
   [window, 'matchMedia'],
   [window, 'Image'],
   [globalThis, 'matchMedia'],
@@ -60,8 +69,20 @@ const hostViewProps = (node: HTMLElement): Record<string, unknown> => {
   return fiber.memoizedProps
 }
 interface FiberNode {
+  elementType?: unknown
+  key?: string | null
   memoizedProps: Record<string, unknown>
   return?: FiberNode
+  child?: FiberNode | null
+  sibling?: FiberNode | null
+  stateNode?: unknown
+}
+/** The props a React Native ScrollView above a DOM node was rendered with. */
+const scrollViewProps = (node: HTMLElement): Record<string, unknown> => {
+  const key = Object.keys(node).find(name => name.startsWith('__reactFiber'))!
+  let fiber = (node as unknown as Record<string, FiberNode>)[key]
+  while (fiber.elementType !== ScrollView) fiber = fiber.return!
+  return fiber.memoizedProps
 }
 /** A spotlight part's animated layer: its fade and motion live there. */
 const layerOf = (part: HTMLElement): HTMLElement =>
@@ -69,18 +90,219 @@ const layerOf = (part: HTMLElement): HTMLElement =>
 /** Whether a part's layer is offset toward its source, not at rest. */
 const moved = (part: HTMLElement): boolean =>
   /translate[XY]\((?!0px\))/.test(layerOf(part).style.transform)
+/** The fiber that rendered a DOM node, and those above it. */
+const fiberOf = (node: HTMLElement): FiberNode | undefined => {
+  // A DOM node keeps the fiber it was created with, which after an update
+  // may be the stale one of React's two: find the committed one from the root.
+  const container = host as unknown as Record<string, FiberNode> | undefined
+  const key = Object.keys(container ?? {}).find(name =>
+    name.startsWith('__reactContainer')
+  )
+  const root = key == null ? undefined : container![key]
+  const pending: Array<FiberNode | null | undefined> = [
+    (root?.stateNode as { current?: FiberNode } | undefined)?.current
+  ]
+  while (pending.length > 0) {
+    const fiber = pending.pop()
+    if (fiber == null) continue
+    if (fiber.stateNode === node) return fiber
+    pending.push(fiber.sibling, fiber.child)
+  }
+  return undefined
+}
+/** The props of the nearest component above a DOM node that has a prop. */
+const propsWith = (
+  node: HTMLElement,
+  name: string
+): Record<string, unknown> | undefined => {
+  for (let fiber: FiberNode | undefined = fiberOf(node); fiber != null;) {
+    if (name in (fiber.memoizedProps ?? {})) return fiber.memoizedProps
+    fiber = fiber.return
+  }
+  return undefined
+}
+/** A box's own laid-out number, as Reanimated or React last drew it. */
+const px = (node: Element, key: 'height' | 'top' | 'maxHeight'): number =>
+  parseFloat((node as HTMLElement).style[key])
+/** A layer's opacity as drawn now. */
+const opacityOf = (node: Element): number =>
+  Number(getComputedStyle(node).opacity)
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+/**
+ * Reads a value every 16 ms for a while, with the time since `from` (by
+ * default, the call).
+ */
+async function sample<T>(
+  read: () => T,
+  ms: number,
+  from = performance.now()
+): Promise<Array<{ at: number; value: T }>> {
+  const samples: Array<{ at: number; value: T }> = []
+  while (performance.now() - from < ms) {
+    await wait(16)
+    samples.push({ at: performance.now() - from, value: read() })
+  }
+  return samples
+}
+/**
+ * A frame clock the test advances: Reanimated reads its start times from
+ * `performance.now` and its frames' times from `requestAnimationFrame`, so
+ * both stand still until the test steps them, 16 ms a frame. An animation's
+ * length is then counted in frames, whatever else the runner is doing.
+ */
+function frameClock(): {
+  now: () => number
+  sample: <T>(
+    read: () => T,
+    ms: number,
+    from: number
+  ) => Promise<Array<{ at: number; value: T }>>
+  stop: () => void
+} {
+  let time = performance.now()
+  let frames = new Map<number, FrameRequestCallback>()
+  let next = 1
+  const nowWas = Object.getOwnPropertyDescriptor(performance, 'now')
+  const requestWas = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'requestAnimationFrame'
+  )
+  const cancelWas = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'cancelAnimationFrame'
+  )
+  Object.defineProperty(performance, 'now', {
+    configurable: true,
+    writable: true,
+    value: () => time
+  })
+  Object.defineProperty(globalThis, 'requestAnimationFrame', {
+    configurable: true,
+    writable: true,
+    value: (callback: FrameRequestCallback) => {
+      frames.set(next, callback)
+      return next++
+    }
+  })
+  Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+    configurable: true,
+    writable: true,
+    value: (id: number) => {
+      frames.delete(id)
+    }
+  })
+  return {
+    now: () => time,
+    sample: async (read, ms, from) => {
+      const samples: Array<{ at: number; value: ReturnType<typeof read> }> = []
+      while (time - from < ms) {
+        time += 16
+        const due = [...frames.values()]
+        frames = new Map()
+        await act(async () => {
+          for (const callback of due) callback(time)
+          // React, Reanimated's mappers and its callbacks to React run on
+          // the runner's own timers.
+          await new Promise(resolve => setTimeout(resolve, 4))
+        })
+        samples.push({ at: time - from, value: read() })
+      }
+      return samples
+    },
+    stop: () => {
+      if (nowWas == null) Reflect.deleteProperty(performance, 'now')
+      else Object.defineProperty(performance, 'now', nowWas)
+      for (const [key, was] of [
+        ['requestAnimationFrame', requestWas],
+        ['cancelAnimationFrame', cancelWas]
+      ] as const)
+        if (was == null) Reflect.deleteProperty(globalThis, key)
+        else Object.defineProperty(globalThis, key, was)
+    }
+  }
+}
+/** Every sample moves from `from` toward `to`, never past it, and ends there. */
+function monotonic(
+  values: number[],
+  from: number,
+  to: number,
+  label: string
+): void {
+  const low = Math.min(from, to) - 0.5
+  const high = Math.max(from, to) + 0.5
+  for (const [index, value] of values.entries()) {
+    expect(value, `${label} ${index}`).within(low, high)
+    if (index > 0)
+      expect(
+        (value - values[index - 1]) * Math.sign(to - from),
+        `${label} ${index} turned back`
+      ).at.least(-0.5)
+  }
+  expect(values.at(-1)!, `${label} ends`).closeTo(to, 0.5)
+}
+/** The props of the nearest element above a DOM node rendered with a key. */
+const keyed = (
+  node: HTMLElement,
+  key: string
+): Record<string, unknown> | undefined => {
+  for (let fiber: FiberNode | undefined = fiberOf(node); fiber != null;) {
+    if (fiber.key === key) return fiber.memoizedProps
+    fiber = fiber.return
+  }
+  return undefined
+}
+/** The props of the `Reveal` a DOM node is drawn in, if any. */
+const revealProps = (
+  node: HTMLElement
+): Record<string, unknown> | undefined => {
+  for (let fiber: FiberNode | undefined = fiberOf(node); fiber != null;) {
+    if (fiber.elementType === Reveal) return fiber.memoizedProps
+    fiber = fiber.return
+  }
+  return undefined
+}
+/** A layer's vertical offset as drawn now. */
+const translateYOf = (layer: HTMLElement): number =>
+  Number(/translateY\((-?[\d.e+-]+)px\)/.exec(layer.style.transform)?.[1] ?? 0)
+/**
+ * Has the page lay out the children of each `Reveal` named (by its test id)
+ * at the height given, as a browser does; jsdom lays out nothing. The
+ * function returned puts jsdom's own back.
+ */
+function laidOutAsDrawn(heights: Record<string, number>): () => void {
+  const proto = window.HTMLElement.prototype
+  const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+  const height = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
+  const sizeOf = (node: HTMLElement): number | undefined =>
+    heights[node.parentElement?.dataset.testid ?? '']
+  Object.defineProperty(proto, 'offsetParent', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return sizeOf(this) == null && heights[this.dataset.testid ?? ''] == null
+        ? null
+        : document.body
+    }
+  })
+  Object.defineProperty(proto, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return sizeOf(this) ?? 0
+    }
+  })
+  return () => {
+    Object.defineProperty(proto, 'offsetParent', parent)
+    Object.defineProperty(proto, 'offsetHeight', height)
+  }
+}
 let reduced = false
-let animations: Array<{
-  config: Animated.TimingAnimationConfig
-  value: Animated.Value
-  end?: (result: { finished: boolean }) => void
-  stopped: boolean
-}>
 
 describe('chat message presentation', function () {
   beforeEach(function () {
     reduced = false
-    animations = []
     Object.defineProperty(globalThis, 'matchMedia', {
       configurable: true,
       value: () => ({ matches: false })
@@ -97,28 +319,6 @@ describe('chat message presentation', function () {
     AccessibilityInfo.isReduceMotionEnabled = async () => reduced
     AccessibilityInfo.isReduceTransparencyEnabled = async () => false
     AccessibilityInfo.addEventListener = () => ({ remove: () => {} })
-    const timing: typeof Animated.timing = (value, config) => {
-      const animation: (typeof animations)[number] = {
-        config,
-        value: value as Animated.Value,
-        stopped: false
-      }
-      animations.push(animation)
-      return {
-        start: end => {
-          animation.end = end
-        },
-        stop: () => {
-          animation.stopped = true
-        },
-        reset: () => {}
-      }
-    }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      writable: true,
-      value: timing
-    })
   })
   afterEach(async function () {
     for (const stop of stops.splice(0)) stop()
@@ -241,13 +441,16 @@ describe('chat message presentation', function () {
       await new Promise(resolve => setTimeout(resolve, 10))
     })
   }
+  /** Waits out the spotlight's entrance or exit. */
   async function finish(): Promise<void> {
+    await wait(240)
     await act(async () => {
-      const animation = animations.at(-1)!
-      animation.value.setValue(animation.config.toValue as number)
-      animation.end?.({ finished: true })
       await Promise.resolve()
     })
+  }
+  /** Waits out the boxes' 200 ms ease to their new lengths. */
+  async function settle(): Promise<void> {
+    await wait(240)
   }
   const overlay = (
     over: Partial<MessageActionOverlayProps> = {}
@@ -559,7 +762,7 @@ describe('chat message presentation', function () {
         '[data-testid="chat-message-spotlight-controls"]'
       )!
       expect(moved(preview)).equals(false)
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('0')
+      expect(opacityOf(layerOf(preview))).lessThan(1)
       expect(
         parseFloat(getComputedStyle(controls).top) +
           parseFloat(getComputedStyle(controls).height)
@@ -633,7 +836,8 @@ describe('chat message presentation', function () {
       await finish()
       await render(<MessageActionOverlay {...props} closing />)
       expect(moved(preview)).equals(false)
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('1')
+      // Still fading out where it stands.
+      expect(opacityOf(layerOf(preview))).greaterThan(0)
       await finish()
       expect(getComputedStyle(layerOf(preview)).opacity).equals('0')
       expect(closed).equals(1)
@@ -762,36 +966,1296 @@ describe('chat message presentation', function () {
         null
       )
     })
-    it('sends the end value to its views again once the native entrance ends, not after an interrupted one', async function () {
-      for (const finished of [true, false]) {
-        await render(
-          <ChatOverlayHost>
-            <MessageActionOverlay {...overlay()} />
-          </ChatOverlayHost>
-        )
-        const animation = animations.at(-1)!
-        expect(animation.config.toValue).equals(1)
-        const sent: number[] = []
-        const setValue = animation.value.setValue.bind(animation.value)
-        animation.value.setValue = (value: number) => {
-          sent.push(value)
-          setValue(value)
+    describe('actions panel above a keyboard', function () {
+      const rem = (value: number): number => getTheme().rem(value)
+      // Five 48 dp action rows and the gaps between them.
+      const fiveRows = 5 * 48 + 4 * rem(0.25)
+      const rows = (
+        <>
+          {['Reply', 'Edit', 'Copy', 'Pin', 'Delete'].map(label => (
+            <button key={label} aria-label={label}>
+              {label}
+            </button>
+          ))}
+        </>
+      )
+      /** Leaves a 417 dp band above the keyboard, as the Galaxy S23's does. */
+      function tallKeyboard(): void {
+        keyboardListeners()
+        Keyboard.metrics = () => ({
+          screenX: 0,
+          screenY: 417,
+          width: 390,
+          height: 844 - 417
+        })
+      }
+      function panelBox(node: HTMLElement): HTMLElement {
+        return node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-spotlight-panel"]'
+        )!
+      }
+      /** The panel's scroll node, with its flashes counted. */
+      function countFlashes(node: HTMLElement): {
+        scroll: HTMLElement
+        flashes: () => number
+      } {
+        const scroll = [
+          ...panelBox(node).querySelectorAll<HTMLElement>('*')
+        ].find(element => 'flashScrollIndicators' in element)!
+        let count = 0
+        Object.defineProperty(scroll, 'flashScrollIndicators', {
+          configurable: true,
+          value: () => {
+            count += 1
+          }
+        })
+        return { scroll, flashes: () => count }
+      }
+      /** The panel's measured actions and its scroll content report heights. */
+      async function measurePanel(
+        node: HTMLElement,
+        actions: number,
+        content = actions + rem(1)
+      ): Promise<void> {
+        const measured = node.querySelector<HTMLElement>(
+          '[aria-label="Reply"]'
+        )!.parentElement!
+        const layout = (element: HTMLElement, height: number): void => {
+          ;(
+            element as HTMLElement & {
+              __reactLayoutHandler?: (event: unknown) => void
+            }
+          ).__reactLayoutHandler?.({
+            nativeEvent: { layout: { x: 0, y: 0, width: 200, height } }
+          })
         }
         await act(async () => {
-          animation.end?.({ finished })
+          layout(measured, actions)
+          layout(measured.parentElement!, content)
           await Promise.resolve()
         })
-        expect(sent, String(finished)).deep.equals(finished ? [1] : [])
+      }
+
+      it('V1 shows all five actions in a panel as tall as its content with borders, without flashing or dismissing', async function () {
+        tallKeyboard()
+        let dismissed = 0
+        Keyboard.dismiss = () => {
+          dismissed += 1
+        }
+        const node = await render(
+          <MessageActionOverlay {...overlay({ mine: true, children: rows })} />
+        )
+        const { flashes } = countFlashes(node)
+        await finish()
+        await measurePanel(node, fiveRows)
+        await settle()
+        const panel = panelBox(node)
+        expect(panel.style.height).equals(`${fiveRows + rem(1) + 2}px`)
+        for (const label of ['Reply', 'Edit', 'Copy', 'Pin', 'Delete'])
+          expect(
+            panel.querySelector(`[aria-label="${label}"]`),
+            label
+          ).not.equals(null)
+        expect(flashes()).equals(0)
+        expect(dismissed).equals(0)
+      })
+
+      it('V2 draws its own scroll bar on Android in the card detail colour, and themes the iOS indicator', async function () {
+        for (const dark of [false, true]) {
+          const element = (
+            <MessageActionOverlay {...overlay({ children: rows })} />
+          )
+          const node = await render(
+            dark ? (
+              <ScopedThemeProvider theme={tsDark}>
+                {element}
+              </ScopedThemeProvider>
+            ) : (
+              element
+            )
+          )
+          const { scroll } = countFlashes(node)
+          expect(scrollViewProps(scroll), String(dark)).includes({
+            showsVerticalScrollIndicator: true,
+            indicatorStyle: dark ? 'white' : 'black'
+          })
+          expect(
+            node.querySelector('[data-testid="scroll-thumb"]'),
+            'no bar of its own off Android'
+          ).equals(null)
+          await act(async () => {
+            root?.unmount()
+          })
+          root = undefined
+        }
+        // Android's own bar takes the phone's theme, not the app's: a dark
+        // phone draws a light bar, which a light card hides.
+        Object.defineProperty(Platform, 'OS', {
+          configurable: true,
+          value: 'android'
+        })
+        for (const dark of [false, true]) {
+          tallKeyboard()
+          const element = (
+            <MessageActionOverlay {...overlay({ children: rows })} />
+          )
+          const node = await render(
+            dark ? (
+              <ScopedThemeProvider theme={tsDark}>
+                {element}
+              </ScopedThemeProvider>
+            ) : (
+              element
+            )
+          )
+          const { scroll } = countFlashes(node)
+          expect(scrollViewProps(scroll), String(dark)).includes({
+            showsVerticalScrollIndicator: false
+          })
+          expect(scrollViewProps(scroll).persistentScrollbar).equals(undefined)
+          const thumb = panelBox(node).querySelector<HTMLElement>(
+            '[data-testid="scroll-thumb"]'
+          )!
+          expect(thumb, 'the panel draws its own bar').not.equals(null)
+          expect(propsWith(thumb, 'pointerEvents')?.pointerEvents).equals(
+            'none'
+          )
+          // #5C6B55 and #575D54, each at least 5:1 on its theme's card.
+          expect(getComputedStyle(thumb).backgroundColor).equals(
+            dark ? 'rgb(87, 93, 84)' : 'rgb(92, 107, 85)'
+          )
+          await finish()
+          // Actions that fit show no bar.
+          await measurePanel(node, fiveRows)
+          await settle()
+          expect(opacityOf(thumb), `${dark} fits`).equals(0)
+          // Taller than the band: the bar fades in, shorter than the panel.
+          await measurePanel(node, 584)
+          await settle()
+          const panel = px(panelBox(node), 'height')
+          expect(opacityOf(thumb), `${dark} overflows`).equals(1)
+          const length = px(thumb, 'height')
+          expect(length).greaterThan(rem(2) - 0.01)
+          expect(length).lessThan(panel - 2 * rem(0.75))
+          expect(translateYOf(thumb)).closeTo(rem(0.75), 0.01)
+          // Scrolled to the end, it reaches the bottom of its track.
+          await act(async () => {
+            Object.defineProperty(scroll, 'scrollTop', {
+              configurable: true,
+              value: 584 + rem(1) + 2 - panel
+            })
+            scroll.dispatchEvent(new window.Event('scroll'))
+            await new Promise(resolve => setTimeout(resolve, 50))
+          })
+          expect(translateYOf(thumb), `${dark} scrolled`).closeTo(
+            panel - rem(0.75) - length,
+            0.5
+          )
+          // Fitting again, it fades out.
+          await measurePanel(node, fiveRows)
+          await settle()
+          expect(opacityOf(thumb), `${dark} fits again`).equals(0)
+          await act(async () => {
+            root?.unmount()
+          })
+          root = undefined
+        }
+      })
+
+      it('V3 flashes the indicator once when the entrance ends on actions that overflow, and again only after they fit', async function () {
+        tallKeyboard()
+        const element = (
+          <MessageActionOverlay {...overlay({ children: rows })} />
+        )
+        const node = await render(element)
+        const { flashes } = countFlashes(node)
+        // The measured actions arrive during the fade, taller than the band.
+        await measurePanel(node, 584)
+        expect(flashes()).equals(0)
+        await finish()
+        expect(flashes()).equals(1)
+        await render(element)
+        expect(flashes()).equals(1)
+        await measurePanel(node, fiveRows)
+        expect(flashes()).equals(1)
+        await measurePanel(node, 584)
+        expect(flashes()).equals(2)
+        // Content that fits to the border, or to half a point past it, does not.
+        await measurePanel(node, fiveRows, fiveRows + rem(1) + 0.5)
+        expect(flashes()).equals(2)
+      })
+
+      it('V4 flashes neither before the entrance ends nor while closing', async function () {
+        tallKeyboard()
+        let node = await render(
+          <MessageActionOverlay {...overlay({ children: rows })} />
+        )
+        let counted = countFlashes(node)
+        await measurePanel(node, 584)
+        await render(
+          <MessageActionOverlay
+            {...overlay({ children: rows, closing: true })}
+          />
+        )
+        await finish()
+        expect(counted.flashes()).equals(0)
         await act(async () => {
           root?.unmount()
         })
         root = undefined
+        node = await render(
+          <MessageActionOverlay {...overlay({ children: rows })} />
+        )
+        counted = countFlashes(node)
+        await finish()
+        await measurePanel(node, fiveRows)
+        await render(
+          <MessageActionOverlay
+            {...overlay({ children: rows, closing: true })}
+          />
+        )
+        await measurePanel(node, 584)
+        expect(counted.flashes()).equals(0)
+      })
+
+      /** A spotlight box by its test id's last part. */
+      function box(node: HTMLElement, id: string): HTMLElement | null {
+        return node.querySelector<HTMLElement>(
+          `[data-testid="chat-message-spotlight-${id}"]`
+        )
       }
+      /** A box's top and height as drawn, or none while it is not. */
+      function lengths(
+        node: HTMLElement
+      ): Record<string, { top: number; height: number } | undefined> {
+        const out: Record<string, { top: number; height: number } | undefined> =
+          {}
+        for (const id of ['controls', 'reactions', 'preview', 'panel']) {
+          const part = box(node, id)
+          out[id] =
+            part == null
+              ? undefined
+              : {
+                  top: Number.isNaN(px(part, 'top')) ? 0 : px(part, 'top'),
+                  height: px(part, 'height')
+                }
+        }
+        return out
+      }
+      /** A button with this label inside an element. */
+      function within(parent: HTMLElement, label: string): HTMLElement {
+        const found = [
+          ...parent.querySelectorAll<HTMLElement>('[role="button"],button')
+        ].find(
+          value =>
+            value.getAttribute('aria-label') === label ||
+            value.textContent?.endsWith(label) === true
+        )
+        expect(found, label).not.equals(undefined)
+        return found!
+      }
+
+      it('V5 eases the panel, its scroll view and the preview to a new measured height after the entrance, and sets them at once before it', async function () {
+        tallKeyboard()
+        const node = await render(
+          <MessageActionOverlay {...overlay({ mine: true, children: rows })} />
+        )
+        // Before the entrance has finished, a measure is drawn in its render.
+        await measurePanel(node, fiveRows)
+        expect(px(panelBox(node), 'height')).equals(fiveRows + rem(1) + 2)
+        await finish()
+        const { scroll } = countFlashes(node)
+        const preview = box(node, 'preview')!
+        const from = {
+          panel: px(panelBox(node), 'height'),
+          preview: px(preview, 'height')
+        }
+        // Four rows: the panel shrinks, and the preview takes its own height.
+        const fourRows = 4 * 48 + 3 * rem(0.25)
+        const to = { panel: fourRows + rem(1) + 2, preview: bounds.height }
+        expect(to.preview).greaterThan(from.preview)
+        const start = performance.now()
+        await measurePanel(node, fourRows)
+        // Drawn where it was in the render that changed it: it eases from there.
+        expect(px(panelBox(node), 'height')).equals(from.panel)
+        const frames = await sample(
+          () => ({
+            panel: px(panelBox(node), 'height'),
+            scroll: px(scroll, 'height'),
+            preview: px(preview, 'height')
+          }),
+          320,
+          start
+        )
+        monotonic(
+          frames.map(({ value }) => value.panel),
+          from.panel,
+          to.panel,
+          'panel'
+        )
+        monotonic(
+          frames.map(({ value }) => value.preview),
+          from.preview,
+          to.preview,
+          'preview'
+        )
+        for (const { at, value } of frames)
+          expect(value.scroll, `scroll at ${at}`).closeTo(value.panel, 0.01)
+        expect(
+          frames.some(
+            ({ value }) =>
+              value.panel < from.panel - 0.5 && value.panel > to.panel + 0.5
+          ),
+          'the panel passes through its way'
+        ).equals(true)
+        const arrived = frames.find(
+          ({ value }) => Math.abs(value.panel - to.panel) < 0.5
+        )!.at
+        expect(arrived).within(100, 320)
+      })
+
+      /**
+       * Each box's place on screen (its frame's top and its own), height and
+       * fade as drawn now, or none while it is not.
+       */
+      function drawnBoxes(
+        node: HTMLElement
+      ): Record<
+        string,
+        { top: number; height: number; opacity: number } | undefined
+      > {
+        const controls = box(node, 'controls')!
+        const out: Record<
+          string,
+          { top: number; height: number; opacity: number } | undefined
+        > = {}
+        for (const id of ['reactions', 'preview', 'panel']) {
+          const part = box(node, id)
+          const own = part == null ? NaN : px(part, 'top')
+          out[id] =
+            part == null
+              ? undefined
+              : {
+                  top: px(controls, 'top') + (Number.isNaN(own) ? 0 : own),
+                  height: px(part, 'height'),
+                  opacity: opacityOf(layerOf(part))
+                }
+        }
+        return out
+      }
+      /**
+       * Makes a change and samples the boxes while they settle: each fades
+       * out where it stands before it is drawn anywhere else, is drawn in its
+       * new place faint and fades in there, and a box that does not change
+       * stays at full opacity.
+       */
+      async function crossFades(
+        node: HTMLElement,
+        change: () => void,
+        label: string
+      ): Promise<Record<string, boolean>> {
+        const before = drawnBoxes(node)
+        const start = performance.now()
+        flushSync(change)
+        const frames = [
+          drawnBoxes(node),
+          ...(await sample(() => drawnBoxes(node), 480, start)).map(
+            ({ value }) => value
+          )
+        ]
+        const changed: Record<string, boolean> = {}
+        const same = (
+          x: { top: number; height: number } | undefined,
+          y: { top: number; height: number } | undefined
+        ): boolean =>
+          x != null &&
+          y != null &&
+          Math.abs(x.top - y.top) < 0.5 &&
+          Math.abs(x.height - y.height) < 0.5
+        for (const id of ['reactions', 'preview', 'panel']) {
+          const from = before[id]
+          const seen = frames.map(frame => frame[id])
+          const at = seen.findIndex(now => !same(now, from))
+          changed[id] = at >= 0
+          if (at < 0) {
+            for (const [index, now] of seen.entries())
+              expect(now!.opacity, `${label} ${id} still ${index}`).at.least(
+                0.99
+              )
+            continue
+          }
+          if (from != null && at > 0)
+            expect(
+              seen[at - 1]!.opacity,
+              `${label} ${id} faded out where it stood`
+            ).at.most(0.3)
+          else if (from != null)
+            expect.fail(`${label} ${id} left its place in the change's render`)
+          const arrived = seen[at]
+          if (arrived != null)
+            expect(
+              arrived.opacity,
+              `${label} ${id} drawn in its new place ${JSON.stringify({ from, arrived })}`
+            ).at.most(0.6)
+          for (const now of seen.slice(at))
+            expect(
+              now == null ? undefined : { top: now.top, height: now.height },
+              `${label} ${id} drawn in one new place`
+            ).deep.equals(
+              arrived == null
+                ? undefined
+                : { top: arrived.top, height: arrived.height }
+            )
+          if (arrived != null)
+            expect(seen.at(-1)!.opacity, `${label} ${id} faded in`).equals(1)
+        }
+        return changed
+      }
+
+      it('V6 under Reduce Motion fades a box out where it stands and in where it goes, and no box has a layout transition', async function () {
+        reduced = true
+        const callbacks = keyboardListeners()
+        Keyboard.metrics = () => ({
+          screenX: 0,
+          screenY: 417,
+          width: 390,
+          height: 844 - 417
+        })
+        const fourRows = 4 * 48 + 3 * rem(0.25)
+        const noLayout = (node: HTMLElement, when: string): void => {
+          for (const id of ['controls', 'reactions', 'preview', 'panel'])
+            expect(
+              propsWith(box(node, id)!, 'layout')?.layout,
+              `${when} ${id}`
+            ).equals(undefined)
+        }
+        // On a phone no box has a layout transition, whose cross-fade would
+        // fade it out and back: a measure that arrives after the 80 ms fade,
+        // while a full entrance would still be measuring, is drawn in place.
+        for (const os of ['ios', 'android']) {
+          Object.defineProperty(Platform, 'OS', {
+            configurable: true,
+            value: os
+          })
+          const phone = await render(
+            <MessageActionOverlay {...overlay({ children: rows })} />
+          )
+          noLayout(phone, `${os} open`)
+          await measurePanel(phone, fiveRows)
+          await wait(110)
+          const late = performance.now()
+          await measurePanel(phone, fourRows)
+          expect(px(panelBox(phone), 'height'), `${os} late measure`).equals(
+            fourRows + rem(1) + 2
+          )
+          noLayout(phone, `${os} late measure`)
+          for (const { value } of await sample(
+            () => drawnBoxes(phone),
+            60,
+            late
+          ))
+            for (const id of ['reactions', 'preview', 'panel'])
+              expect(value[id]!.opacity, `${os} late ${id}`).at.least(0.99)
+          await finish()
+          noLayout(phone, `${os} after`)
+          await act(async () => {
+            root?.unmount()
+          })
+          root = undefined
+        }
+        Object.defineProperty(Platform, 'OS', {
+          configurable: true,
+          value: 'web'
+        })
+        const node = await render(
+          <MessageActionOverlay {...overlay({ children: rows })} />
+        )
+        // Before the entrance has finished, a measure is drawn in its render.
+        await measurePanel(node, fiveRows)
+        expect(px(panelBox(node), 'height')).equals(fiveRows + rem(1) + 2)
+        // The 80 ms fade has ended, but a full entrance's measuring has not:
+        // a late measure is drawn in place, and no box fades out and back.
+        await wait(110)
+        const late = performance.now()
+        await measurePanel(node, fourRows)
+        expect(px(panelBox(node), 'height'), 'late measure').equals(
+          fourRows + rem(1) + 2
+        )
+        for (const { value } of await sample(() => drawnBoxes(node), 60, late))
+          for (const id of ['reactions', 'preview', 'panel'])
+            expect(value[id]!.opacity, `late measure ${id}`).at.least(0.99)
+        await finish()
+        for (const id of ['reactions', 'preview'])
+          expect(propsWith(box(node, id)!, 'exiting')?.exiting, id).equals(
+            undefined
+          )
+        // The Delete swap: the strip leaves, and the preview and the actions
+        // move up to where it was.
+        const swap = await crossFades(
+          node,
+          () => {
+            root!.render(
+              <ThemeProvider>
+                <MessageActionOverlay
+                  {...overlay({ children: rows, reactions: undefined })}
+                />
+              </ThemeProvider>
+            )
+          },
+          'strip'
+        )
+        expect(swap.reactions, 'the strip left').equals(true)
+        expect(box(node, 'reactions')).equals(null)
+        // The confirmation's shorter rows: the panel shrinks.
+        const confirmation = await crossFades(
+          node,
+          () => {
+            const measured = node.querySelector<HTMLElement>(
+              '[aria-label="Reply"]'
+            )!.parentElement as HTMLElement & {
+              __reactLayoutHandler?: (event: unknown) => void
+            }
+            measured.__reactLayoutHandler?.({
+              nativeEvent: {
+                layout: {
+                  x: 0,
+                  y: 0,
+                  width: 200,
+                  height: 3 * 48 + 2 * rem(0.25)
+                }
+              }
+            })
+          },
+          'confirmation'
+        )
+        expect(confirmation.panel, 'the panel shrank').equals(true)
+        // The keyboard closes: the band grows, and the boxes go down.
+        const closed = await crossFades(
+          node,
+          () => {
+            callbacks.get('keyboardDidHide')!(keyboardEvent(844))
+          },
+          'keyboard'
+        )
+        expect(
+          closed.preview || closed.panel,
+          'the keyboard moved a box'
+        ).equals(true)
+      })
+
+      it('V7 opens in 200 ms and leaves in 160 ms on Reanimated, with no React Native Animated view', async function () {
+        let closed = 0
+        const props = overlay({
+          children: rows,
+          onClosed: () => {
+            closed += 1
+          }
+        })
+        const clock = frameClock()
+        stops.push(clock.stop)
+        const opened = clock.now()
+        const node = await render(<MessageActionOverlay {...props} />)
+        const nativeAnimated = new Set<unknown>([
+          NativeAnimated.View,
+          NativeAnimated.ScrollView,
+          NativeAnimated.Text,
+          NativeAnimated.Image
+        ])
+        for (const element of node.querySelectorAll<HTMLElement>('*'))
+          for (
+            let fiber: FiberNode | undefined = fiberOf(element);
+            fiber != null;
+            fiber = fiber.return
+          )
+            expect(nativeAnimated.has(fiber.elementType)).equals(false)
+        const panel = (): number => opacityOf(layerOf(panelBox(node)))
+        const entrance = await clock.sample(panel, 320, opened)
+        const closing = clock.now()
+        await render(<MessageActionOverlay {...props} closing />)
+        const exit = await clock.sample(panel, 280, closing)
+        // On the test's own frame clock: each animation's length in frames,
+        // to the frame (16 ms), whatever else the runner did meanwhile.
+        const opensAt = entrance.find(({ value }) => value === 1)!.at
+        const closesAt = exit.find(({ value }) => value === 0)!.at
+        expect(
+          entrance.some(({ value }) => value > 0.01 && value < 0.99),
+          'the entrance fades'
+        ).equals(true)
+        expect(
+          exit.some(({ value }) => value > 0.01 && value < 0.99),
+          'the exit fades'
+        ).equals(true)
+        expect(opensAt).within(200, 232)
+        expect(closesAt).within(160, 192)
+        expect(closesAt).lessThan(opensAt)
+        expect(closed).equals(1)
+      })
+
+      it('V8 keeps what a compact band drops drawn while it shrinks and fades, grows it back after, and holds every length while closing', async function () {
+        const restore = laidOutAsDrawn({
+          'chat-message-spotlight-panel-reactions': 48
+        })
+        stops.push(restore)
+        const callbacks = keyboardListeners()
+        let node = await render(
+          <MessageActionOverlay {...overlay({ children: rows })} />
+        )
+        await finish()
+        await measurePanel(node, fiveRows)
+        await settle()
+        const full = {
+          reactions: px(box(node, 'reactions')!, 'height'),
+          preview: px(box(node, 'preview')!, 'height')
+        }
+        const read = (): Record<string, number> => {
+          const out: Record<string, number> = {}
+          for (const id of ['reactions', 'preview'] as const) {
+            const part = box(node, id)
+            out[id] = part == null ? Number.NaN : px(part, 'height')
+            out[`${id}Fade`] =
+              part == null ? Number.NaN : opacityOf(layerOf(part))
+          }
+          return out
+        }
+        const between = (value: number, low: number, high: number): boolean =>
+          value > low + 0.01 && value < high - 0.01
+        // The band turns compact.
+        let start = performance.now()
+        await act(async () => {
+          ;[...callbacks.values()][0](keyboardEvent(96))
+        })
+        expect(
+          box(node, 'reactions')!.querySelector('[aria-label="Reaction"]'),
+          'the strip keeps its reactions'
+        ).not.equals(null)
+        let frames = await sample(read, 320, start)
+        for (const id of ['reactions', 'preview'] as const) {
+          expect(
+            frames.some(({ value }) => between(value[id], 0, full[id])),
+            `${id} shrinks`
+          ).equals(true)
+          expect(
+            frames.some(({ value }) => between(value[`${id}Fade`], 0, 1)),
+            `${id} fades`
+          ).equals(true)
+          expect(box(node, id), `${id} gone`).equals(null)
+        }
+        const inner = node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-spotlight-panel-reactions"]'
+        )!
+        expect(revealProps(inner)?.shown).equals(true)
+        // And stops being compact: they grow back from nothing.
+        start = performance.now()
+        await act(async () => {
+          ;[...callbacks.values()][1](keyboardEvent(844))
+        })
+        expect(revealProps(inner)?.shown).equals(false)
+        expect(inner.querySelector('[aria-label="Reaction"]')).not.equals(null)
+        frames = await sample(read, 320, start)
+        for (const id of ['reactions', 'preview'] as const) {
+          monotonic(
+            frames.map(({ value }) => value[id]),
+            0,
+            full[id],
+            id
+          )
+          expect(
+            frames.some(({ value }) => between(value[id], 0, full[id])),
+            `${id} grows`
+          ).equals(true)
+          expect(
+            frames.some(({ value }) => between(value[`${id}Fade`], 0, 1)),
+            `${id} fades in`
+          ).equals(true)
+        }
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+
+        // Closing: the bubble is now lower (the keyboard closed under it),
+        // while the band the exit started in is held.
+        Keyboard.metrics = () => ({
+          screenX: 0,
+          screenY: 600,
+          width: 390,
+          height: 244
+        })
+        const lower = { ...bounds, y: bounds.y + 120 }
+        const returning: MessageSource = {
+          bounds,
+          measure: accept => {
+            accept(lower)
+            return () => {}
+          }
+        }
+        const closingProps = overlay({ source: returning })
+        node = await render(<MessageActionOverlay {...closingProps} />)
+        await finish()
+        const preview = box(node, 'preview')!
+        expect(translateYOf(layerOf(preview))).equals(0)
+        start = performance.now()
+        await render(<MessageActionOverlay {...closingProps} closing />)
+        const held = lengths(node)
+        await act(async () => {
+          ;[...callbacks.values()][1](keyboardEvent(844))
+        })
+        const exit = await sample(
+          () => ({ lengths: lengths(node), y: translateYOf(layerOf(preview)) }),
+          150,
+          start
+        )
+        for (const { at, value } of exit) {
+          expect(value.lengths, `lengths at ${at}`).deep.equals(held)
+          // Toward where the bubble is now, never where it was.
+          expect(value.y, `offset at ${at}`).at.least(0)
+        }
+        monotonic(
+          exit.map(({ value }) => value.y),
+          0,
+          exit.at(-1)!.value.y,
+          'offset'
+        )
+        expect(exit.at(-1)!.value.y).greaterThan(0)
+        await finish()
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+
+        // Closing from an open layout nothing clamped, the bubble lower now:
+        // the boxes stay where they stood, and the preview ends on the bubble.
+        Keyboard.metrics = () => undefined
+        const below = { ...bounds, y: bounds.y + 120 }
+        const sliding = overlay({
+          source: {
+            bounds,
+            measure: accept => {
+              accept(below)
+              return () => {}
+            }
+          }
+        })
+        node = await render(<MessageActionOverlay {...sliding} />)
+        await finish()
+        /** The preview's top in the frame, as drawn, its offset left out. */
+        const previewAt = (): number => {
+          const at = lengths(node)
+          return at.controls!.top + at.preview!.top
+        }
+        expect(previewAt(), 'the open layout is unclamped').closeTo(
+          bounds.y,
+          0.5
+        )
+        await render(<MessageActionOverlay {...sliding} closing />)
+        await finish()
+        expect(previewAt(), 'the boxes stay where they stood').closeTo(
+          bounds.y,
+          0.5
+        )
+        expect(
+          previewAt() + translateYOf(layerOf(box(node, 'preview')!)),
+          'the preview ends on the moved bubble'
+        ).closeTo(below.y, 0.5)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+
+        // A return source now clipped fades where it stands.
+        const clipped: MessageSource = {
+          bounds,
+          measure: accept => {
+            accept({ ...bounds, x: -40 })
+            return () => {}
+          }
+        }
+        const fading = overlay({ source: clipped })
+        node = await render(<MessageActionOverlay {...fading} />)
+        await finish()
+        start = performance.now()
+        await render(<MessageActionOverlay {...fading} closing />)
+        const still = await sample(
+          () => moved(box(node, 'preview')!),
+          180,
+          start
+        )
+        for (const { at, value } of still)
+          expect(value, `moved at ${at}`).equals(false)
+      })
+
+      it('V9 fades the actions into the Delete confirmation while the strip leaves, keeps the desktop rows plain, and reveals a failed Copy', async function () {
+        let closes = 0
+        let node = await render(
+          <MessageMenu
+            {...menu({
+              onClose: () => {
+                closes += 1
+              }
+            })}
+          />
+        )
+        await finish()
+        const actions = keyed(button('Reply'), 'actions')!
+        expect(actions.exiting).equals(FADE_OUT)
+        expect(actions.entering).equals(undefined)
+        /** Whether an element holds a quick reaction. */
+        const reacts = (element: Element): boolean =>
+          [...element.querySelectorAll('[aria-label]')].some(
+            value =>
+              value.getAttribute('aria-label')?.startsWith('React with') ===
+              true
+          )
+        const strip = box(node, 'reactions')!
+        expect(reacts(strip), 'the strip holds the reactions').equals(true)
+        expect(getComputedStyle(strip).pointerEvents).not.equals('none')
+        const stripFrom = px(strip, 'height')
+        let start = performance.now()
+        await press('Delete')
+        expect(box(node, 'reactions'), 'the strip stays drawn').equals(strip)
+        const confirm = [...panelBox(node).querySelectorAll<HTMLElement>('*')]
+          .filter(element => element.children.length === 0)
+          .find(
+            element =>
+              element.textContent ===
+              'This message will be removed for everyone.'
+          )!
+        const confirmation = keyed(confirm, 'confirmation')!
+        expect(confirmation.entering).equals(FADE_IN)
+        expect(confirmation.exiting).equals(undefined)
+        expect(reacts(strip), 'the strip keeps its last reactions').equals(true)
+        // Leaving, it takes no touch and is hidden from assistive technology:
+        // a tap where it stood posts no reaction in place of the confirmation.
+        expect(getComputedStyle(strip).pointerEvents, 'the strip').equals(
+          'none'
+        )
+        expect(strip.getAttribute('aria-hidden')).equals('true')
+        expect(getComputedStyle(panelBox(node)).pointerEvents).not.equals(
+          'none'
+        )
+        const stripFrames = await sample(
+          () => (box(node, 'reactions') == null ? 0 : px(strip, 'height')),
+          320,
+          start
+        )
+        expect(
+          stripFrames.some(
+            ({ value }) => value > 0.01 && value < stripFrom - 0.01
+          ),
+          'the strip eases to nothing'
+        ).equals(true)
+        expect(box(node, 'reactions')).equals(null)
+        // Cancel leaves along the entrance's path, in the shorter exit.
+        start = performance.now()
+        await act(async () => {
+          within(panelBox(node), 'Cancel').click()
+        })
+        const backdrop = (): number =>
+          opacityOf(
+            node.querySelector('[data-testid="chat-message-spotlight"]')
+              ?.firstElementChild ?? document.body
+          )
+        const exit = await sample(
+          () => (closes > 0 ? 0 : backdrop()),
+          300,
+          start
+        )
+        expect(exit.find(({ value }) => value === 0)!.at).within(100, 260)
+        expect(closes).equals(1)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+
+        // In a compact band the reactions inside the panel go the same way.
+        const restore = laidOutAsDrawn({
+          'chat-message-spotlight-panel-reactions': 48,
+          'chat-message-copy-failed': 20
+        })
+        stops.push(restore)
+        keyboardListeners()
+        Keyboard.metrics = () => ({
+          screenX: 0,
+          screenY: 96,
+          width: 390,
+          height: 748
+        })
+        node = await render(<MessageMenu {...menu()} />)
+        await finish()
+        const inner = node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-spotlight-panel-reactions"]'
+        )!
+        expect(revealProps(inner)?.shown).equals(true)
+        start = performance.now()
+        await press('Delete')
+        expect(revealProps(inner)?.shown).equals(false)
+        expect(reacts(inner), 'the inner reactions keep their last').equals(
+          true
+        )
+        const innerFrames = await sample(
+          () => ({
+            height: parseFloat(inner.style.height),
+            fade: inner.style.opacity === '' ? 1 : Number(inner.style.opacity)
+          }),
+          200,
+          start
+        )
+        expect(
+          innerFrames.some(
+            ({ value }) => value.height > 0.01 && value.height < 47.99
+          ),
+          'the inner reactions shrink'
+        ).equals(true)
+        expect(
+          innerFrames.some(
+            ({ value }) => value.fade > 0.01 && value.fade < 0.99
+          ),
+          'the inner reactions fade'
+        ).equals(true)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        Keyboard.metrics = () => undefined
+
+        type Laid = HTMLElement & {
+          __reactLayoutHandler?: (event: unknown) => void
+        }
+        // Under Reduce Motion the panel fades out to move into the
+        // confirmation: it takes no touches meanwhile, but stays exposed to
+        // assistive technology around Cancel, which has the focus.
+        reduced = true
+        node = await render(<MessageMenu {...menu()} />)
+        await finish()
+        await press('Delete')
+        const cancel = within(panelBox(node), 'Cancel')
+        expect(document.activeElement, 'Cancel has the focus').equals(cancel)
+        // The confirmation's shorter column is measured: the panel shrinks.
+        let confirmColumn: Laid | null = cancel.parentElement
+        while (
+          confirmColumn != null &&
+          confirmColumn.__reactLayoutHandler == null
+        )
+          confirmColumn = confirmColumn.parentElement
+        expect(confirmColumn, 'the measured column').not.equals(null)
+        await act(async () => {
+          confirmColumn!.__reactLayoutHandler?.({
+            nativeEvent: {
+              layout: { x: 0, y: 0, width: 200, height: 3 * 48 + 2 * rem(0.25) }
+            }
+          })
+          await Promise.resolve()
+        })
+        expect(
+          getComputedStyle(panelBox(node)).pointerEvents,
+          'the panel fades to move'
+        ).equals('none')
+        expect(
+          cancel.closest('[aria-hidden="true"]'),
+          'nothing hides the focused Cancel'
+        ).equals(null)
+        // The strip, gone or still fading, is hidden.
+        const goingStrip = box(node, 'reactions')
+        expect(
+          goingStrip == null ? 'true' : goingStrip.getAttribute('aria-hidden'),
+          'the leaving strip is hidden'
+        ).equals('true')
+        await settle()
+        expect(document.activeElement, 'Cancel keeps the focus').equals(cancel)
+        expect(cancel.closest('[aria-hidden="true"]')).equals(null)
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+        reduced = false
+
+        // Cancel while the panel shrinks into the confirmation: the exit
+        // fades it from the height it is drawn at, never its end height.
+        /** The column the panel measures, above a control in it. */
+        const columnOf = (control: HTMLElement): Laid => {
+          let found: Laid | null = control.parentElement
+          while (found != null && found.__reactLayoutHandler == null)
+            found = found.parentElement
+          expect(found, 'the measured column').not.equals(null)
+          return found!
+        }
+        const layColumn = async (
+          column: Laid,
+          height: number
+        ): Promise<void> => {
+          await act(async () => {
+            column.__reactLayoutHandler?.({
+              nativeEvent: { layout: { x: 0, y: 0, width: 200, height } }
+            })
+            await Promise.resolve()
+          })
+        }
+        node = await render(<MessageMenu {...menu()} />)
+        await finish()
+        const actionRows = 4 * 48 + 3 * rem(0.25)
+        await layColumn(columnOf(button('Reply')), actionRows)
+        await settle()
+        const tall = px(panelBox(node), 'height')
+        await press('Delete')
+        const confirmRows = 3 * 48 + 2 * rem(0.25)
+        await layColumn(columnOf(within(panelBox(node), 'Cancel')), confirmRows)
+        const goal = tall - actionRows + confirmRows
+        await wait(60)
+        const mid = px(panelBox(node), 'height')
+        expect(mid, 'the panel shrinks').lessThan(tall - 0.5)
+        expect(mid).greaterThan(goal + 0.5)
+        await act(async () => {
+          within(panelBox(node), 'Cancel').click()
+        })
+        expect(
+          px(panelBox(node), 'height'),
+          'closing keeps the panel as drawn'
+        ).greaterThan(goal + 0.5)
+        await finish()
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+
+        // A failed Copy's line fades in and out where it stands in a still
+        // Reveal, the spotlight open, while the panel's height eases for it:
+        // the measured column reports each new height once, not per frame.
+        let attempt = 0
+        node = await render(
+          <MessageMenu
+            {...menu({
+              onCopy: async () => {
+                attempt += 1
+                if (attempt === 1) throw new Error('denied')
+                await new Promise<void>(() => {})
+              }
+            })}
+          />
+        )
+        await finish()
+        await press('Copy')
+        const failed = node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-copy-failed"]'
+        )!
+        expect(revealProps(failed)?.shown).equals(true)
+        expect(revealProps(failed)?.still).equals(true)
+        expect(failed.textContent).equals('Could not copy this message.')
+        // The column the panel measures, around the keyed actions.
+        let column: Laid | null = failed.parentElement
+        while (column != null && column.__reactLayoutHandler == null)
+          column = column.parentElement
+        expect(column, 'the measured column').not.equals(null)
+        const lay = async (height: number): Promise<void> => {
+          await act(async () => {
+            column!.__reactLayoutHandler?.({
+              nativeEvent: { layout: { x: 0, y: 0, width: 200, height } }
+            })
+            await Promise.resolve()
+          })
+        }
+        const rowsTall = 4 * 48 + 3 * rem(0.25)
+        await lay(rowsTall)
+        await settle()
+        const short = px(panelBox(node), 'height')
+        await lay(rowsTall + rem(0.25) + 20)
+        const grown = await sample(() => px(panelBox(node), 'height'), 240)
+        expect(
+          grown.some(
+            ({ value }) =>
+              value > short + 0.01 && value < short + rem(0.25) + 19.99
+          ),
+          'the panel grows for the failure line'
+        ).equals(true)
+        expect(grown.at(-1)!.value).closeTo(short + rem(0.25) + 20, 0.01)
+        await press('Copy')
+        // Still, it leaves at once on the web, its copy faded out over the
+        // panel; drawn on, it is no longer shown.
+        const leftLine = node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-copy-failed"]'
+        )
+        expect(
+          leftLine == null ? false : revealProps(leftLine)?.shown,
+          'the failure line goes'
+        ).equals(false)
+        await lay(rowsTall)
+        const shrunk = await sample(() => px(panelBox(node), 'height'), 240)
+        expect(
+          shrunk.some(
+            ({ value }) =>
+              value > short + 0.01 && value < short + rem(0.25) + 19.99
+          ),
+          'the panel shrinks back'
+        ).equals(true)
+        expect(shrunk.at(-1)!.value).closeTo(short, 0.01)
+        expect(
+          getComputedStyle(
+            node.querySelector('[data-testid="chat-message-spotlight"]')!
+          ).pointerEvents,
+          'the spotlight stays open'
+        ).not.equals('none')
+        await act(async () => {
+          root?.unmount()
+        })
+        root = undefined
+
+        // The desktop menu keeps its plain rows and line.
+        const anchor = document.createElement('button')
+        document.body.append(anchor)
+        stops.push(() => {
+          anchor.remove()
+        })
+        await render(
+          <MessageMenu
+            {...menu({
+              desktop: true,
+              anchor,
+              onCopy: async () => {
+                throw new Error('denied')
+              }
+            })}
+          />
+        )
+        const copy = button('Copy text')
+        expect(keyed(copy, 'actions')).equals(undefined)
+        await press('Copy text')
+        const line = [...host!.querySelectorAll<HTMLElement>('*')]
+          .filter(element => element.children.length === 0)
+          .find(
+            element => element.textContent === 'Could not copy this message.'
+          )!
+        expect(revealProps(line)).equals(undefined)
+      })
+
+      it('V9 under Reduce Motion, a close during the fade into the Delete confirmation keeps the panel as drawn and never brings it back', async function () {
+        type Laid = HTMLElement & {
+          __reactLayoutHandler?: (event: unknown) => void
+        }
+        reduced = true
+        const node = await render(<MessageMenu {...menu()} />)
+        await finish()
+        await press('Delete')
+        const cancel = within(panelBox(node), 'Cancel')
+        let column: Laid | null = cancel.parentElement
+        while (column != null && column.__reactLayoutHandler == null)
+          column = column.parentElement
+        expect(column, 'the measured column').not.equals(null)
+        // The confirmation's shorter column: the panel fades out to move.
+        await act(async () => {
+          column!.__reactLayoutHandler?.({
+            nativeEvent: {
+              layout: { x: 0, y: 0, width: 200, height: 3 * 48 + 2 * rem(0.25) }
+            }
+          })
+          await Promise.resolve()
+        })
+        await wait(40)
+        const read = (): { height: number; fade: number } => ({
+          height: px(panelBox(node), 'height'),
+          fade: opacityOf(layerOf(panelBox(node)))
+        })
+        const before = read()
+        expect(before.fade, 'the panel is part-way through its fade').lessThan(
+          0.99
+        )
+        // Tap the backdrop.
+        const start = performance.now()
+        await act(async () => {
+          ;(
+            node.querySelector('[data-testid="chat-message-spotlight"]')!
+              .children[1] as HTMLElement
+          ).click()
+        })
+        const frames = await sample(read, 120, start)
+        let last = before.fade
+        for (const { at, value } of frames) {
+          expect(value.height, `height at ${at}`).closeTo(before.height, 0.5)
+          expect(value.fade, `opacity at ${at}`).at.most(last + 0.01)
+          last = value.fade
+        }
+      })
+
+      it('V9 removed without its own exit, the spotlight leaves no action fading over the chat', async function () {
+        const node = await render(<MessageMenu {...menu()} />)
+        await finish()
+        const spotlight = node.querySelector<HTMLElement>(
+          '[data-testid="chat-message-spotlight"]'
+        )!
+        expect(keyed(button('Reply'), 'actions')!.exiting).equals(FADE_OUT)
+        // The actions' own exit is skipped when the whole spotlight goes.
+        expect(propsWith(spotlight, 'skipExiting')?.skipExiting).equals(true)
+        // A permission change or an inactive pane drops the menu, not closing.
+        await render(<div />)
+        expect(
+          document.querySelector('[data-testid="chat-message-spotlight"]')
+        ).equals(null)
+        expect(
+          [...document.querySelectorAll('[role="button"],button')].some(
+            value => value.textContent?.endsWith('Reply') === true
+          ),
+          'no action row is left drawn'
+        ).equals(false)
+      })
+    })
+
+    it('sets the entrance as finished only when it finishes, not after an interrupted one', async function () {
+      // Reduce Motion is answered late: the 80 ms entrance it began with is
+      // interrupted by the 200 ms one, whose end alone counts.
+      // Every view that asks hears the one late answer.
+      const asked: Array<(enabled: boolean) => void> = []
+      AccessibilityInfo.isReduceMotionEnabled = async (): Promise<boolean> =>
+        await new Promise<boolean>(resolve => {
+          asked.push(resolve)
+        })
+      const resolveMotion = (enabled: boolean): void => {
+        for (const answer of asked) answer(enabled)
+      }
+      const node = await render(
+        <ChatOverlayHost>
+          <MessageActionOverlay {...overlay()} />
+        </ChatOverlayHost>
+      )
+      await act(async () => {
+        resolveMotion(false)
+        await Promise.resolve()
+      })
+      const panel = node.querySelector<HTMLElement>(
+        '[data-testid="chat-message-spotlight-panel"]'
+      )!
+      const measured = node.querySelector<HTMLElement>(
+        '[aria-label="Allowed action"]'
+      )!.parentElement as HTMLElement & {
+        __reactLayoutHandler?: (event: unknown) => void
+      }
+      const layOut = async (height: number): Promise<void> => {
+        await act(async () => {
+          measured.__reactLayoutHandler?.({
+            nativeEvent: { layout: { x: 0, y: 0, width: 200, height } }
+          })
+          await Promise.resolve()
+        })
+      }
+      // Past the end of the interrupted entrance: not finished, so a new
+      // height is drawn in the render that sets it.
+      await wait(80)
+      const before = px(panel, 'height')
+      await layOut(100)
+      expect(px(panel, 'height')).not.equals(before)
+      await finish()
+      // Finished: the next one eases from where it was.
+      const fitted = px(panel, 'height')
+      await layOut(160)
+      expect(px(panel, 'height')).equals(fitted)
+      await settle()
+      expect(px(panel, 'height')).greaterThan(fitted)
     })
     it('keeps every faded layer on one frame however its part is measured', async function () {
       // iOS re-applies a view's own opacity when its frame changes and then
       // ignores the native driver's value; a part re-measured after the fade
       // stayed invisible. Only constant-frame layers may carry the fade.
+      // On the test's own frame clock, so "partway" holds however slow the
+      // runner is.
+      const clock = frameClock()
+      stops.push(clock.stop)
       for (const variant of ['short', 'tall', 'compact'] as const) {
         const windowHeight = variant === 'compact' ? 120 : 844
         Object.defineProperty(document.documentElement, 'clientHeight', {
@@ -815,9 +2279,8 @@ describe('chat message presentation', function () {
             />
           </ChatOverlayHost>
         )
-        await act(async () => {
-          animations.at(-1)!.value.setValue(0.5)
-        })
+        // Partway into the entrance: three frames of it.
+        await clock.sample(() => undefined, 48, clock.now())
         const parts = (): HTMLElement[] =>
           [
             'chat-message-spotlight-reactions',
@@ -826,11 +2289,14 @@ describe('chat message presentation', function () {
           ].flatMap(id => [
             ...node.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)
           ])
-        const frames = (): string[] =>
-          parts().map(part => {
+        const frames = (): string[] => {
+          // One shared fade: every layer is partway, and all at one value.
+          const fades = parts().map(part => opacityOf(layerOf(part)))
+          for (const fade of fades) expect(fade, variant).within(0.01, 0.99)
+          expect(new Set(fades).size, variant).equals(1)
+          return parts().map(part => {
             const layer = layerOf(part)
             expect(getComputedStyle(part).opacity, variant).equals('1')
-            expect(getComputedStyle(layer).opacity, variant).equals('0.5')
             expect(layer.style.position, variant).equals('absolute')
             return [
               layer.style.top,
@@ -839,6 +2305,7 @@ describe('chat message presentation', function () {
               layer.style.height
             ].join(' ')
           })
+        }
         const before = frames()
         expect(before.length, variant).equals(variant === 'compact' ? 1 : 3)
         for (const frame of before)
@@ -881,11 +2348,15 @@ describe('chat message presentation', function () {
       }
     })
     it('keeps the selected preview on the coordinated fade when motion resolves after the entrance begins', async function () {
-      let resolveMotion: ((enabled: boolean) => void) | undefined
+      // Every view that asks hears the one late answer.
+      const asked: Array<(enabled: boolean) => void> = []
       AccessibilityInfo.isReduceMotionEnabled = async (): Promise<boolean> =>
         await new Promise<boolean>(resolve => {
-          resolveMotion = resolve
+          asked.push(resolve)
         })
+      const resolveMotion = (enabled: boolean): void => {
+        for (const answer of asked) answer(enabled)
+      }
       let closed = 0
       const props = overlay({
         onClosed: () => {
@@ -911,61 +2382,49 @@ describe('chat message presentation', function () {
       const panel = node.querySelector<HTMLElement>(
         '[data-testid="chat-message-spotlight-panel"]'
       )!
-      expect(animations.at(-1)!.config).includes({
-        duration: 80,
-        toValue: 1,
-        useNativeDriver: true
-      })
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('0')
+      // Reduce Motion is assumed until it is answered: a fade, no move.
+      expect(opacityOf(layerOf(preview))).lessThan(1)
       expect(moved(preview)).equals(false)
       await act(async () => {
-        resolveMotion!(false)
+        resolveMotion(false)
         await Promise.resolve()
       })
-      expect(animations.at(-1)!.config).includes({
-        duration: 200,
-        toValue: 1,
-        useNativeDriver: true
-      })
+      // Answered: the same entrance goes on as the full one, from where the
+      // fade had got to, with the preview coming from its source.
+      await wait(20)
       expect(moved(preview)).equals(true)
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('0')
-      await act(async () => {
-        animations.at(-1)!.value.setValue(0.5)
-      })
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('0.5')
-      expect(getComputedStyle(layerOf(panel)).opacity).equals('0.5')
+      const fades = [preview, panel].map(part => opacityOf(layerOf(part)))
+      expect(fades[0]).within(0.01, 0.99)
+      expect(fades[1]).equals(fades[0])
       await finish()
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('1')
-      expect(getComputedStyle(layerOf(panel)).opacity).equals('1')
+      expect(opacityOf(layerOf(preview))).equals(1)
+      expect(opacityOf(layerOf(panel))).equals(1)
+      const start = performance.now()
       await render(scene(true))
-      expect(animations.at(-1)!.config).includes({
-        duration: 200,
-        toValue: 0,
-        useNativeDriver: true
-      })
-      await act(async () => {
-        animations.at(-1)!.value.setValue(0.5)
-      })
-      // Halfway back, the preview is on its way to the source.
+      await wait(30)
+      // Partway back, the preview is on its way to the source.
       expect(moved(preview)).equals(true)
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('0.5')
-      expect(getComputedStyle(layerOf(panel)).opacity).equals('0.5')
+      const back = [preview, panel].map(part => opacityOf(layerOf(part)))
+      expect(back[0]).within(0.01, 0.99)
+      expect(back[1]).equals(back[0])
       expect(closed).equals(0)
-      await finish()
-      expect(getComputedStyle(layerOf(preview)).opacity).equals('0')
-      expect(getComputedStyle(layerOf(panel)).opacity).equals('0')
+      const rest = await sample(() => opacityOf(layerOf(preview)), 260, start)
+      expect(rest.at(-1)!.value).equals(0)
+      expect(opacityOf(layerOf(panel))).equals(0)
       expect(closed).equals(1)
       expect(history.scrollTop).equals(137)
     })
-    it('coordinates native-driver entrance and reverse exit without changing the background position', async function () {
+    it('coordinates the entrance and the shorter reverse exit without changing the background position', async function () {
       let closed = 0
-      const node = await render(
+      const scene = (closing: boolean): React.ReactElement => (
         <ChatOverlayHost>
           <div data-testid="history" style={{ overflow: 'scroll' }}>
             History
           </div>
           <MessageActionOverlay
             {...overlay({
+              closing,
+              focusHandoff: closing,
               onClosed: () => {
                 closed += 1
               }
@@ -973,49 +2432,93 @@ describe('chat message presentation', function () {
           />
         </ChatOverlayHost>
       )
+      const opened = performance.now()
+      const node = await render(scene(false))
       const history = node.querySelector('[data-testid="history"]')!
       history.scrollTop = 137
       expect(history.closest('[aria-hidden="true"]')).not.equals(null)
-      expect(animations.at(-1)!.config).includes({
-        toValue: 1,
-        duration: 200,
-        useNativeDriver: true
-      })
-      await finish()
-      await render(
-        <ChatOverlayHost>
-          <div data-testid="history" style={{ overflow: 'scroll' }}>
-            History
-          </div>
-          <MessageActionOverlay
-            {...overlay({
-              closing: true,
-              focusHandoff: true,
-              onClosed: () => {
-                closed += 1
-              }
-            })}
-          />
-        </ChatOverlayHost>
-      )
+      const backdrop = (): number =>
+        opacityOf(
+          node.querySelector('[data-testid="chat-message-spotlight"]')!
+            .firstElementChild!
+        )
+      const entrance = await sample(backdrop, 450, opened)
+      const closing = performance.now()
+      await render(scene(true))
       expect(history.closest('[aria-hidden="true"]')).equals(null)
-      expect(animations.at(-1)!.config.toValue).equals(0)
-      expect(closed).equals(0)
-      await finish()
+      const exit = await sample(backdrop, 420, closing)
+      // Each eases to a stop: it never passes its end and comes back.
+      monotonic(
+        entrance.map(({ value }) => value),
+        0,
+        1,
+        'entrance'
+      )
+      monotonic(
+        exit.map(({ value }) => value),
+        1,
+        0,
+        'exit'
+      )
+      const opensAt = entrance.find(({ value }) => value === 1)!.at
+      const closesAt = exit.find(({ value }) => value === 0)!.at
+      // About 200 ms in, about 160 ms out.
+      for (const { at, value } of entrance)
+        if (at < 170) expect(value, `entrance at ${at}`).lessThan(1)
+      expect(opensAt).within(170, 420)
+      expect(closesAt).within(130, 380)
+      expect(closesAt).lessThan(opensAt)
       expect(closed).equals(1)
       expect(history.scrollTop).equals(137)
     })
 
     it('uses a short fade for reduced motion and fades safely when the original is gone', async function () {
       reduced = true
-      let node = await render(<MessageActionOverlay {...overlay()} />)
-      expect(animations.at(-1)!.config.duration).equals(80)
+      let closed = 0
+      const props = overlay({
+        onClosed: () => {
+          closed += 1
+        }
+      })
+      const opened = performance.now()
+      let node = await render(<MessageActionOverlay {...props} />)
+      const layer = (): number =>
+        opacityOf(
+          layerOf(
+            node.querySelector<HTMLElement>(
+              '[data-testid="chat-message-spotlight-preview"]'
+            )!
+          )
+        )
+      const entrance = await sample(layer, 240, opened)
+      // An 80 ms fade, with no move and no lift: done well before a 200 ms
+      // one could be, however late a busy machine draws its frames.
+      expect(entrance.find(({ value }) => value === 1)!.at).at.most(195)
+      for (const id of ['preview', 'panel'])
+        expect(
+          moved(
+            node.querySelector<HTMLElement>(
+              `[data-testid="chat-message-spotlight-${id}"]`
+            )!
+          ),
+          id
+        ).equals(false)
       expect(
         node.querySelector<HTMLElement>(
           '[data-testid="chat-message-spotlight-preview"]'
         )!.style.transform
       ).equals('')
+      const closing = performance.now()
+      await render(<MessageActionOverlay {...props} closing />)
+      const exit = await sample(layer, 200, closing)
+      // A 60 ms fade back, done before a 160 ms one could be.
+      expect(exit.find(({ value }) => value === 0)!.at).at.most(155)
+      expect(closed).equals(1)
       reduced = false
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
       const missing: MessageSource = {
         bounds,
         measure: accept => {
@@ -1264,6 +2767,97 @@ describe('chat message presentation', function () {
       expect(
         node.querySelector('[data-testid="chat-message-spotlight"]')
       ).equals(null)
+    })
+
+    for (const [label, change] of [
+      ['Report', 'permission'],
+      ['Block', 'status'],
+      ['More emoji', 'status']
+    ] as const)
+      it(`drops a deferred ${label} when the message's ${change} changes during the exit, and closes once`, async function () {
+        const safety: string[] = []
+        let moreEmoji = 0
+        let closed = 0
+        function Scene({
+          changed = false
+        }: {
+          changed?: boolean
+        }): React.ReactElement {
+          const [open, setOpen] = useState(true)
+          return (
+            <ChatOverlayHost>
+              {open && (
+                <MessageMenu
+                  {...menu({
+                    message: message({
+                      senderName: 'Trea Turner',
+                      status: changed && change === 'status' ? 'removed' : 'ok'
+                    }),
+                    actions:
+                      changed && change === 'permission'
+                        ? ['react', 'copy']
+                        : ['react', 'copy', 'report', 'block'],
+                    onMoreEmoji: () => {
+                      moreEmoji += 1
+                    },
+                    onSafetyAction: action => {
+                      safety.push(action)
+                    },
+                    onClose: () => {
+                      closed += 1
+                      setOpen(false)
+                    }
+                  })}
+                />
+              )}
+            </ChatOverlayHost>
+          )
+        }
+        // On the test's own frame clock, so "during the exit" holds however
+        // slow the runner is: the exit moves only when the test steps it.
+        const clock = frameClock()
+        stops.push(clock.stop)
+        const opened = clock.now()
+        await render(<Scene />)
+        await clock.sample(() => undefined, 320, opened)
+        const closing = clock.now()
+        await press(label)
+        // Three frames into the 160 ms exit.
+        await clock.sample(() => undefined, 48, closing)
+        expect(closed, 'the exit is still playing').equals(0)
+        await render(<Scene changed />)
+        expect(closed, 'the exit is not cut short').equals(0)
+        await clock.sample(() => undefined, 280, closing)
+        await act(async () => {
+          await Promise.resolve()
+        })
+        expect(safety).deep.equals([])
+        expect(moreEmoji).equals(0)
+        expect(closed).equals(1)
+        expect(
+          host!.querySelector('[data-testid="chat-message-spotlight"]')
+        ).equals(null)
+      })
+
+    it('still runs a deferred Report when the message is unchanged at the exit', async function () {
+      const safety: string[] = []
+      await render(
+        <ChatOverlayHost>
+          <MessageMenu
+            {...menu({
+              actions: ['react', 'copy', 'report'],
+              onSafetyAction: action => {
+                safety.push(action)
+              }
+            })}
+          />
+        </ChatOverlayHost>
+      )
+      await finish()
+      await press('Report')
+      expect(safety).deep.equals([])
+      await finish()
+      expect(safety).deep.equals(['report'])
     })
 
     for (const platform of ['ios', 'android'] as const) {

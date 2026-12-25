@@ -83,6 +83,11 @@ export interface FoldInput {
   names: Map<string, string>
   reads: ChatRead[]
   blockedUserIds?: ReadonlySet<string>
+  /**
+   * The viewer's own posts whose delete is on its way: each shows removed,
+   * as the author's delete will show it, until the delete is settled.
+   */
+  removing?: ReadonlySet<string>
 }
 
 function statusOf(opened: Opened | undefined): MessageStatus {
@@ -219,6 +224,13 @@ export function foldMessages(input: FoldInput): MessageView[] {
       if (content.remove) group.who.delete(envelope.senderUserId)
       else group.who.add(envelope.senderUserId)
     }
+  }
+
+  for (const id of input.removing ?? []) {
+    const post = posts.get(id)
+    if (post?.senderUserId !== input.me) continue
+    if (post.status === 'removed') continue
+    remove(post, 'author')
   }
 
   const views = [...posts.values()]

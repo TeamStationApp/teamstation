@@ -2012,18 +2012,25 @@ export function ConversationScreen(
               theme.rem(0.5)
             )
           }
-    if (adjusted != null && adjusted.relativeY !== held.anchor?.relativeY) {
+    // Dismissal resumes following only if the reader still occupies the end.
+    // Arrivals while the actions were open must remain below that reader.
+    const atEnd =
+      scrolled.current.offset + scrolled.current.height >=
+      scrolled.current.content - 48
+    if (
+      !atEnd &&
+      adjusted != null &&
+      adjusted.relativeY !== held.anchor?.relativeY
+    ) {
       // Chrome that arrived during the lift only uncovers the row after exit.
+      // A reader at the end stays there: their own pin's band lands while
+      // the actions are still leaving.
       restoreAnchor.current = adjusted
       atBottom.current = false
       restoreForGeometry.current()
       return
     }
-    // Dismissal resumes following only if the reader still occupies the end.
-    // Arrivals while the actions were open must remain below that reader.
-    scrolled.current.followNewest =
-      scrolled.current.offset + scrolled.current.height >=
-      scrolled.current.content - 48
+    scrolled.current.followNewest = atEnd
     atBottom.current = scrolled.current.followNewest
     syncLiveEdge()
   }, [menu, view?.messages, props.active, theme, syncLiveEdge])

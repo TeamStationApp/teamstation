@@ -653,6 +653,11 @@ describe('chat review popup lifetime and accessible failures', function () {
         )
         await wait()
       })
+      // The spotlight closes once its exit has played.
+      for (let tick = 0; tick < 50 && closes.length === 0; tick++)
+        await act(async () => {
+          await wait()
+        })
       expect(closes).deep.equals([2])
     })
 
@@ -2638,6 +2643,12 @@ describe('chat review2 arrival host, confirmation focus and list terminals', fun
           (document.activeElement as HTMLElement).click()
         await wait()
       })
+      // The spotlight closes once its exit has played.
+      const closedBy = (): number => closed
+      for (let tick = 0; tick < 50 && closedBy() === 0; tick++)
+        await act(async () => {
+          await wait()
+        })
       expect(closed, 'Enter invokes latest Cancel handler').equals(2)
       expect(deleted).equals(0)
       await unmount()
@@ -2780,6 +2791,11 @@ describe('review3 native modal escape current-close path', function () {
           retainedEscape?.()
           await wait()
         })
+        // The spotlight closes once its exit has played.
+        for (let tick = 0; tick < 50 && closed.length === 0; tick++)
+          await act(async () => {
+            await wait()
+          })
         expect(closed, 'only the current close callback').deep.equals([2])
         expect(mutations, 'dismissal does not run an action').equals(0)
         await unmount()
