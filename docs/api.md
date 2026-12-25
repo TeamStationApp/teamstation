@@ -44,6 +44,15 @@ below). A search keeps only somebody every typed word finds, so each row found
 by typing lists, as `matched`, every typed word, folded: what the phone keeps to
 find them again offline.
 
+A **slug**, such as `sandiego-4f8m` or `moob-7k2q9xwd`, names one team or
+person. Every search of teams or people takes a whole one in the parameter
+that takes a name, and answers that team or person alone when the search may
+offer them, or else searches as for a name; part of a slug finds nobody by it.
+`GET /users?slug=…` takes nothing else and answers `[{userId, shortName}]`, or
+`[]`: the person a slug names, by public short name, whether or not the asker
+could open their page. An account may ask for 60 slugs that name nothing in ten
+minutes; past that a slug finds it only people it could find anyway.
+
 - **Repeat a parameter for several values:** `?season=a&season=b`.
 - **Leaving a parameter out keeps the collection's existing answer.** Adding
   a parameter never changes what a caller that does not send it gets. A new

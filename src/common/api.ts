@@ -2540,6 +2540,10 @@ export type UserMatch = Omit<
   'recentVideoTeams'
 > & { recentVideoTeams?: Array<{ id: string; name: string }> }
 
+const asSlugPerson = asObject({ userId: asUserId, shortName: asString })
+/** Whom a whole slug names (`GET /users?slug=`), by public short name. */
+export type SlugPerson = ReturnType<typeof asSlugPerson>
+
 /** How the ingest's `lastError` begins when it refused a camera's codec. */
 export const CODEC_REFUSAL = 'TeamStation takes HEVC.'
 
@@ -7243,6 +7247,16 @@ export class TeamStationClient {
       '/users?guardedBy=me',
       asArray(asUserMatch)
     )
+  }
+
+  /** The person a whole slug names, by public short name, or undefined. */
+  async personBySlug(slug: string): Promise<SlugPerson | undefined> {
+    const people = await this.request(
+      'GET',
+      `/users?slug=${encodeURIComponent(slug)}`,
+      asArray(asSlugPerson)
+    )
+    return people[0]
   }
 
   async seasonGames(seasonId: string): Promise<SeasonGame[]> {

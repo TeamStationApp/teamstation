@@ -26,6 +26,8 @@ export interface TextFieldProps {
   action?: { label: string; onPress: () => void }
   error?: string
   onSubmitEditing?: () => void
+  /** Submitting leaves the field focused, as while there is nothing to submit yet. */
+  keepsFocus?: boolean
   onFocus?: () => void
   disabled?: boolean
   /**
@@ -239,6 +241,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           // will add a line to a single-line field.
           returnKeyType={onSubmitEditing == null ? 'done' : 'go'}
           onSubmitEditing={onSubmitEditing}
+          blurOnSubmit={props.keepsFocus === true ? false : undefined}
           disableFullscreenUI={disableFullscreenUI}
           onFocus={() => {
             setFocused(true)

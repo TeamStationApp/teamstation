@@ -452,6 +452,15 @@ describe('TV browser journeys', () => {
     )
     await button('Back')
   })
+  it('draws the team and the player a slug finds', async () => {
+    await render()
+    await search('babr-7k2q9xwd')
+    const results = document.querySelector('[data-testid="tv-search-results"]')
+    expect(results?.textContent)
+      .contains('Babe R')
+      .and.contains('Demo Hawks')
+    await button('Close search')
+  })
   it('recovers loading errors and shows an honest empty state', async () => {
     fail = true
     await render()

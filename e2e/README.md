@@ -175,16 +175,17 @@ await ctx.stack.control.call('DELETE', `rules/${rule.id}`)
 
 A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdMs?, status?, code? }`. `class` names the request (`REQUEST_CLASSES`):
 
-| Class          | Request                                                                                  |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| `send`         | `POST /api/v1/chat/conversations/:c/messages`                                            |
-| `history`      | `GET /api/v1/chat/conversations/:c/messages`, any query                                  |
-| `history-page` | the same with a `before` query, an older page; `beforeAtMost` narrows it to `before ≤ n` |
-| `preferences`  | `PATCH /api/v1/chat/conversations/:c/preferences`                                        |
-| `epochs`       | `GET /api/v1/chat/conversations/:c/epochs` with `boxesAfter`                             |
-| `epoch-post`   | `POST /api/v1/chat/conversations/:c/epochs`                                              |
-| `attachment`   | `GET /api/v1/chat/attachments/:id`                                                       |
-| `socket`       | the upgrade of `/socket`; it takes only `fail`                                           |
+| Class            | Request                                                                                  |
+| ---------------- | ---------------------------------------------------------------------------------------- |
+| `send`           | `POST /api/v1/chat/conversations/:c/messages`                                            |
+| `history`        | `GET /api/v1/chat/conversations/:c/messages`, any query                                  |
+| `history-page`   | the same with a `before` query, an older page; `beforeAtMost` narrows it to `before ≤ n` |
+| `preferences`    | `PATCH /api/v1/chat/conversations/:c/preferences`                                        |
+| `epochs`         | `GET /api/v1/chat/conversations/:c/epochs` with `boxesAfter`                             |
+| `epoch-post`     | `POST /api/v1/chat/conversations/:c/epochs`                                              |
+| `attachment`     | `GET /api/v1/chat/attachments/:id`                                                       |
+| `person-by-slug` | `GET /api/v1/users` with `slug`: the mention picker's lookup of a whole slug             |
+| `socket`         | the upgrade of `/socket`; it takes only `fail`                                           |
 
 - `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute; requests with the same credential that arrive while it asks share that one question. A request it could not name (the API refused, failed or timed out) has no person and meets no person's rule. `conversation` matches only that conversation's path.
 - `action`: `fail` answers `status` (400–599, 503 by default) with `{ code, message }`, `code` an API error code (`internal` by default, as a real server failure reads); `empty` answers 200 `[]` (`history` and `history-page` only); `defer` holds the request until the rule is released or cleared, then forwards it; `hold-then-release` holds it for `holdMs`, or until released or cleared, then forwards it; `hold-then-fail` holds it the same way, then fails it.
