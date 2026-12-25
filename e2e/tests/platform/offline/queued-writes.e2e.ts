@@ -75,15 +75,15 @@ async function serverView(
   const account = world.accounts.scorekeeper
   const get = async (path: string): Promise<unknown> =>
     await apiAs(ctx, account, path)
-  const rosters = await Promise.all(
-    [world.ids.awayTeam, world.ids.homeTeam].map(
-      async team =>
-        (await get(`/teams/${team}/roster?includeFullNames=true`)) as unknown[]
-    )
+  // The scorekeeper keeps Home's roster alone (coach-game joins them to no
+  // other team), so Home's is the roster a player of theirs is created on
+  // and the only one whose full names they may read: Away's answers 404.
+  const roster = (await get(
+    `/teams/${world.ids.homeTeam}/roster?includeFullNames=true`
+  )) as unknown[]
+  const named = roster.filter(entry =>
+    JSON.stringify(entry).includes(PLAYER.last)
   )
-  const named = rosters
-    .flat()
-    .filter(entry => JSON.stringify(entry).includes(PLAYER.last))
   const events = (await get(`/games/${world.ids.game}/events`)) as {
     plays?: Array<{ playEvents?: unknown[] }>
     currentPlay?: { playEvents?: unknown[] } | null
