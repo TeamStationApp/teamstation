@@ -59,6 +59,7 @@ import { Button } from '../components'
 import { dateLabel } from '../components/BlackoutDatesEditor'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { StepHeader } from '../components/StepHeader'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
@@ -783,6 +784,12 @@ describe('division practice settings', () => {
       'Step 3: Blackout dates',
       'Step 4: Preferred practice times'
     ])
+    // The one beside a pill wraps at a large text size.
+    expect(
+      propsOf<{ title: string; titleLines?: number }>(StepHeader).find(
+        ({ title }) => title === 'Select practice fields'
+      )?.titleLines
+    ).equals(2)
     // The card's own dark text, not the screen's light text on a light card.
     for (const line of [
       'Example Park/Practice area',

@@ -377,34 +377,47 @@ export function ScheduleDivisionScreen({
       ) ?? [],
     [setup, chosenFieldIds]
   )
-  if (division == null)
-    return (
-      // The loaded screen's own Screen, which keeps the scroll ref it
-      // mounted with.
-      <Screen scrollRef={page}>
-        <View style={styles.page}>
-          {division === null ? (
-            <Text style={styles.meta}>
-              This division is no longer part of the league.
-            </Text>
-          ) : error === '' ? (
-            <ActivityIndicator accessibilityLabel="Loading the division" />
-          ) : (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error}
-              </Text>
-              <Button
-                label="Retry"
-                onPress={() => {
-                  setRevision(value => value + 1)
-                }}
-              />
-            </>
-          )}
-        </View>
-      </Screen>
+  /**
+   * The screen in one of its states, which fade into each other: in one
+   * Screen, which keeps the scroll ref it mounted with.
+   */
+  const screen = (
+    state: string,
+    body: React.ReactNode,
+    sheets?: React.ReactNode
+  ): React.ReactElement => (
+    <Screen scrollRef={page} onScroll={handoff.handleScroll}>
+      <CrossFade id={state}>{body}</CrossFade>
+      {sheets}
+    </Screen>
+  )
+  if (division === null)
+    return screen(
+      'gone',
+      <Text style={styles.meta}>
+        This division is no longer part of the league.
+      </Text>
     )
+  if (division === undefined)
+    return error === ''
+      ? screen(
+          'loading',
+          <ActivityIndicator accessibilityLabel="Loading the division" />
+        )
+      : screen(
+          'error',
+          <View style={styles.page}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+            <Button
+              label="Retry"
+              onPress={() => {
+                setRevision(value => value + 1)
+              }}
+            />
+          </View>
+        )
   const settings = division.settings
   // The windows as their latest save shows them, before it answers.
   const windows = windowsSave.latest?.windows ?? settings.windows
@@ -501,232 +514,233 @@ export function ScheduleDivisionScreen({
               }
             ]
           }
-  return (
-    <Screen scrollRef={page} onScroll={handoff.handleScroll}>
-      <MoveScope
-        style={styles.page}
-        arrangement={[
-          dateArrangement({
-            error: errorLine,
-            windows,
-            blackouts: settings.blackouts,
-            timedBlackouts: settings.timedBlackouts
-          }),
-          listedFields
-            .map(field => `${field.id}/${String(unavailable(field))}`)
-            .join(' ')
-        ].join('\n')}
-      >
-        <View ref={handoff.ref}>
-          <Text accessibilityRole="header" style={styles.title}>
-            Division Scheduling Constraints
+  return screen(
+    'loaded',
+    <MoveScope
+      style={styles.page}
+      arrangement={[
+        dateArrangement({
+          error: errorLine,
+          windows,
+          blackouts: settings.blackouts,
+          timedBlackouts: settings.timedBlackouts
+        }),
+        listedFields
+          .map(field => `${field.id}/${String(unavailable(field))}`)
+          .join(' ')
+      ].join('\n')}
+    >
+      <View ref={handoff.ref}>
+        <Text accessibilityRole="header" style={styles.title}>
+          Division Scheduling Constraints
+        </Text>
+        <Text style={styles.meta}>{division.name}</Text>
+      </View>
+      <Text style={styles.meta}>Times are local to each field.</Text>
+      <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
+        <CrossFade id={errorLine} hold>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {errorLine}
           </Text>
-          <Text style={styles.meta}>{division.name}</Text>
-        </View>
-        <Text style={styles.meta}>Times are local to each field.</Text>
-        <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
-          <CrossFade id={errorLine} hold>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {errorLine}
-            </Text>
-          </CrossFade>
-        </Reveal>
-        <Moved style={styles.group}>
-          <StepHeader
-            step={steps.windows}
-            title="Date windows"
-            note={String(windows.length)}
-          />
-          <Text style={styles.meta}>
-            When games may be played each week. A period is in force from its
-            start through its end date or, with none, until the next period
-            begins. Days no period covers have no games.
-          </Text>
-        </Moved>
-        <DateWindowsEditor
-          replaced={copied}
-          label="Windows"
-          value={windows}
-          empty="No date windows. No games can be scheduled."
-          today={settings.startsOn}
-          // The division's own last day: its settings' dates are its windows'.
-          endDate={division.divisionDates?.endsOn ?? settings.endsOn}
-          requireEnd
-          busy={busy}
-          saving={windowsSave.pending != null}
-          scrollToKeyboard={scrollToKeyboard}
-          onChange={periods => {
-            if (copies.current !== copied) return
-            setWindows(periods, 'Time windows saved.')
-          }}
+        </CrossFade>
+      </Reveal>
+      <Moved style={styles.group}>
+        <StepHeader
+          step={steps.windows}
+          title="Date windows"
+          note={String(windows.length)}
         />
-        <Moved style={styles.group}>
-          {sources.length > 0 && (
-            <View style={styles.copy}>
-              <Button
-                label="Copy from another division"
-                kind="secondary"
-                disabled={busy}
-                // Only a write that is out holds it, so it looks as it did.
-                style={styles.lit}
-                onPress={copying.handleOpen}
-              />
-            </View>
+        <Text style={styles.meta}>
+          When games may be played each week. A period is in force from its
+          start through its end date or, with none, until the next period
+          begins. Days no period covers have no games.
+        </Text>
+      </Moved>
+      <DateWindowsEditor
+        replaced={copied}
+        label="Windows"
+        value={windows}
+        empty="No date windows. No games can be scheduled."
+        today={settings.startsOn}
+        // The division's own last day: its settings' dates are its windows'.
+        endDate={division.divisionDates?.endsOn ?? settings.endsOn}
+        requireEnd
+        busy={busy}
+        saving={windowsSave.pending != null}
+        scrollToKeyboard={scrollToKeyboard}
+        onChange={periods => {
+          if (copies.current !== copied) return
+          setWindows(periods, 'Time windows saved.')
+        }}
+      />
+      <Moved style={styles.group}>
+        {sources.length > 0 && (
+          <View style={styles.copy}>
+            <Button
+              label="Copy from another division"
+              kind="secondary"
+              disabled={busy}
+              // Only a write that is out holds it, so it looks as it did.
+              style={styles.lit}
+              onPress={copying.handleOpen}
+            />
+          </View>
+        )}
+        <StepHeader
+          step={steps.blackouts}
+          title="Blackout dates"
+          note={String(
+            settings.blackouts.length + (settings.timedBlackouts?.length ?? 0)
           )}
-          <StepHeader
-            step={steps.blackouts}
-            title="Blackout dates"
-            note={String(
-              settings.blackouts.length + (settings.timedBlackouts?.length ?? 0)
-            )}
-          />
-        </Moved>
-        <BlackoutDatesEditor
-          value={settings.blackouts}
-          timedValue={settings.timedBlackouts}
-          onTimedChange={timedBlackouts => {
-            save({ timedBlackouts }, 'Blackout days saved.')
-          }}
-          busy={busy}
-          today={settings.startsOn}
-          empty="No blackout days. Games may be played any day of the division."
-          onChange={blackouts => {
-            save({ blackouts }, 'Blackout days saved.')
-          }}
         />
-        <Moved>
-          <StepHeader
-            step={steps.fields}
-            title="Select fields to use"
-            actions={
-              listedFields.length > 0
-                ? [
-                    {
-                      label: 'Add field',
-                      accessibilityLabel: 'Add a field from the registry',
-                      onPress: addField
-                    }
-                  ]
-                : undefined
-            }
-          />
-        </Moved>
-        <Reveal shown={listedFields.length > 0} gapBefore={theme.rem(1)}>
-          {setup != null && (
-            <FieldRowsCard
-              fields={listedFields}
-              sizeOf={field => String(unavailable(field))}
-              row={field => {
-                const usable = compatible(field)
-                return (
-                  <View style={!usable && styles.unavailable}>
-                    <CheckRow
-                      label={placeLabel(field)}
-                      detail={setupFieldDetail(field)}
-                      checked={settings.fieldIds?.includes(field.id) ?? false}
-                      disabled={busy || !usable}
-                      onToggle={() => {
-                        const selecting =
-                          settings.fieldIds?.includes(field.id) !== true
+      </Moved>
+      <BlackoutDatesEditor
+        value={settings.blackouts}
+        timedValue={settings.timedBlackouts}
+        onTimedChange={timedBlackouts => {
+          save({ timedBlackouts }, 'Blackout days saved.')
+        }}
+        busy={busy}
+        today={settings.startsOn}
+        empty="No blackout days. Games may be played any day of the division."
+        onChange={blackouts => {
+          save({ blackouts }, 'Blackout days saved.')
+        }}
+      />
+      <Moved>
+        <StepHeader
+          step={steps.fields}
+          title="Select fields to use"
+          actions={
+            listedFields.length > 0
+              ? [
+                  {
+                    label: 'Add field',
+                    accessibilityLabel: 'Add a field from the registry',
+                    onPress: addField
+                  }
+                ]
+              : undefined
+          }
+        />
+      </Moved>
+      <Reveal shown={listedFields.length > 0} gapBefore={theme.rem(1)}>
+        {setup != null && (
+          <FieldRowsCard
+            fields={listedFields}
+            sizeOf={field => String(unavailable(field))}
+            row={field => {
+              const usable = compatible(field)
+              return (
+                <View style={!usable && styles.unavailable}>
+                  <CheckRow
+                    label={placeLabel(field)}
+                    detail={setupFieldDetail(field)}
+                    checked={settings.fieldIds?.includes(field.id) ?? false}
+                    disabled={busy || !usable}
+                    onToggle={() => {
+                      const selecting =
+                        settings.fieldIds?.includes(field.id) !== true
+                      save(
+                        current => ({
+                          fieldIds: selecting
+                            ? [
+                                ...new Set([
+                                  ...(current.fieldIds ?? []),
+                                  field.id
+                                ])
+                              ]
+                            : (current.fieldIds ?? []).filter(
+                                id => id !== field.id
+                              )
+                        }),
+                        'Fields saved.'
+                      )
+                    }}
+                  />
+                  <Reveal shown={unavailable(field)}>
+                    <DangerText
+                      label="Remove selection"
+                      accessibilityLabel={`Remove unavailable selection ${placeLabel(field)}`}
+                      disabled={busy}
+                      onPress={() => {
                         save(
                           current => ({
-                            fieldIds: selecting
-                              ? [
-                                  ...new Set([
-                                    ...(current.fieldIds ?? []),
-                                    field.id
-                                  ])
-                                ]
-                              : (current.fieldIds ?? []).filter(
-                                  id => id !== field.id
-                                )
+                            fieldIds: (current.fieldIds ?? []).filter(id =>
+                              divisionFields(
+                                setup.fields.filter(
+                                  available => !available.deleted
+                                ),
+                                current
+                              ).some(available => available.id === id)
+                            )
                           }),
                           'Fields saved.'
                         )
                       }}
                     />
-                    <Reveal shown={unavailable(field)}>
-                      <DangerText
-                        label="Remove selection"
-                        accessibilityLabel={`Remove unavailable selection ${placeLabel(field)}`}
-                        disabled={busy}
-                        onPress={() => {
-                          save(
-                            current => ({
-                              fieldIds: (current.fieldIds ?? []).filter(id =>
-                                divisionFields(
-                                  setup.fields.filter(
-                                    available => !available.deleted
-                                  ),
-                                  current
-                                ).some(available => available.id === id)
-                              )
-                            }),
-                            'Fields saved.'
-                          )
-                        }}
-                      />
-                    </Reveal>
-                    {!field.ours && setup.addedFieldIds.includes(field.id) && (
-                      <DangerText
-                        label="Remove"
-                        accessibilityLabel={`Remove ${placeLabel(field)} from the list`}
-                        disabled={busy}
-                        onPress={() => {
-                          run(async () => {
-                            await persist(current => ({
-                              fieldIds: (current.fieldIds ?? []).filter(
+                  </Reveal>
+                  {!field.ours && setup.addedFieldIds.includes(field.id) && (
+                    <DangerText
+                      label="Remove"
+                      accessibilityLabel={`Remove ${placeLabel(field)} from the list`}
+                      disabled={busy}
+                      onPress={() => {
+                        run(async () => {
+                          await persist(current => ({
+                            fieldIds: (current.fieldIds ?? []).filter(
+                              id => id !== field.id
+                            )
+                          }))
+                          const next = await client.saveScheduleSetup(
+                            leagueId,
+                            {
+                              divisionIds: setup.divisionIds,
+                              fieldIds: liveFieldIds(setup).filter(
                                 id => id !== field.id
-                              )
-                            }))
-                            const next = await client.saveScheduleSetup(
-                              leagueId,
-                              {
-                                divisionIds: setup.divisionIds,
-                                fieldIds: liveFieldIds(setup).filter(
-                                  id => id !== field.id
-                                ),
-                                // Named, so another admin's added field stays.
-                                removedFieldIds: [field.id]
-                              }
-                            )
-                            changed()
-                            if (
-                              active.current &&
-                              currentKey.current === screenKey
-                            )
-                              setSetup(next)
-                          }, 'Field removed.').catch(() => undefined)
-                        }}
-                      />
-                    )}
-                  </View>
-                )
-              }}
-            />
-          )}
-        </Reveal>
-        {/* An empty list has no empty card, and its add is a pill of its own. */}
-        <Reveal shown={listedFields.length === 0} gapBefore={theme.rem(1)}>
-          <Moved>
-            <BluePillButton
-              label="Add Field"
-              accessibilityLabel="Add a field from the registry"
-              onPress={addField}
-            />
-          </Moved>
-        </Reveal>
-        {onOpenPractices != null && (
-          <Moved style={styles.group}>
-            <PracticesStep
-              client={client}
-              divisionId={divisionId}
-              step={steps.practices}
-              onOpen={onOpenPractices}
-            />
-          </Moved>
+                              ),
+                              // Named, so another admin's added field stays.
+                              removedFieldIds: [field.id]
+                            }
+                          )
+                          changed()
+                          if (
+                            active.current &&
+                            currentKey.current === screenKey
+                          )
+                            setSetup(next)
+                        }, 'Field removed.').catch(() => undefined)
+                      }}
+                    />
+                  )}
+                </View>
+              )
+            }}
+          />
         )}
-      </MoveScope>
+      </Reveal>
+      {/* An empty list has no empty card, and its add is a pill of its own. */}
+      <Reveal shown={listedFields.length === 0} gapBefore={theme.rem(1)}>
+        <Moved>
+          <BluePillButton
+            label="Add Field"
+            accessibilityLabel="Add a field from the registry"
+            onPress={addField}
+          />
+        </Moved>
+      </Reveal>
+      {onOpenPractices != null && (
+        <Moved style={styles.group}>
+          <PracticesStep
+            client={client}
+            divisionId={divisionId}
+            step={steps.practices}
+            onOpen={onOpenPractices}
+          />
+        </Moved>
+      )}
+    </MoveScope>,
+    <>
       {picking && setup != null && (
         <FieldPickerScene
           forGames
@@ -785,7 +799,7 @@ export function ScheduleDivisionScreen({
           }}
         />
       )}
-    </Screen>
+    </>
   )
 }
 
