@@ -1052,7 +1052,12 @@ export default defineHarness({
   services: ['log-collector'],
   apps: ['teamstation-ios', 'teamstation-android'],
   // The same app from the same commit, built to report to the run's stack.
-  installs: { 'live-card': { [ANDROID_PHONE]: ['teamstation-stack'] } },
+  installs: {
+    'live-card': {
+      phone: ['teamstation-stack'],
+      [ANDROID_PHONE]: ['teamstation-stack']
+    }
+  },
   secrets: [],
   costUsd: 0,
   minutes: 12,
