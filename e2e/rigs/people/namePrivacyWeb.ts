@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import type { ExpectItem } from '../../core/checkpoint'
 import type { FixtureManifest } from '../../core/fixtures'
+import { isWaitTimeout } from '../../core/masonPage'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { type PrivacyApi, privacyApi } from './namePrivacyApi'
 import { wheelLabels } from './namePrivacyLogic'
@@ -70,6 +71,15 @@ export interface PrivacyWeb {
 }
 
 /**
+ * Rethrows `error` unless it is a wait that ran out on a page that answers:
+ * only that is a check that failed. A read that broke is the test breaking,
+ * as it came.
+ */
+function onlyRanOut(error: unknown): void {
+  if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
+}
+
+/**
  * Seeds the `name-privacy` world for this scenario, runs it, and closes
  * every page it opened.
  */
@@ -85,27 +95,27 @@ export async function withPrivacyWeb(
   const sessions: WebSession[] = []
 
   const pageOf = (session: WebSession): RolePage => {
-    const { m, page } = session
+    const { m } = session
     const contains = async (text: string): Promise<void> => {
-      await page
-        .waitForFunction(
+      await session.web
+        .waitFor(
           (wanted: string) => document.body.innerText.includes(wanted),
           { timeout: 30000 },
           text
         )
         .catch(async (error: unknown) => {
+          onlyRanOut(error)
           console.error(
             'Missing text',
             text,
-            await page.evaluate(() => document.body.innerText)
+            await session.web.evaluate(() => document.body.innerText)
           )
           expect.fail(`The page never showed "${text}": ${String(error)}`)
         })
     }
     const absent = async (text: string): Promise<void> => {
-      expect(await page.evaluate(() => document.body.textContent)).not.includes(
-        text
-      )
+      const shown = await session.web.evaluate(() => document.body.textContent)
+      expect(shown).not.includes(text)
     }
     const open = async (path: string, text: string): Promise<void> => {
       await m.openLink({ link: origin + path })
@@ -123,7 +133,7 @@ export async function withPrivacyWeb(
       // scroll's end 100 ms later even when the wheel has gone by then; the
       // wheel's handler then sets the row's value again, and the sheet
       // opens again over the saved value (an app race, in the report).
-      await page.waitForFunction(
+      await session.web.waitFor(
         (wanted: string) =>
           document.querySelector(`[aria-label="${wanted}"]`) != null,
         { timeout: 15000 },
@@ -134,21 +144,21 @@ export async function withPrivacyWeb(
       await m.waitForAnimationToEnd()
       // The wheel's sheet leaves once its value is saved, which can outlast
       // the animation: wait for it to go, then say it is gone.
-      await page
-        .waitForFunction(
+      await session.web
+        .waitFor(
           (wanted: string) =>
             !String(document.body.textContent).includes(wanted),
           { timeout: 15000 },
           'Show players as'
         )
-        .catch(() => undefined)
+        .catch(onlyRanOut)
       await absent('Show players as')
     }
     return {
       session,
       open,
       reload: async () => {
-        await m.openLink({ link: page.url() })
+        await m.openLink({ link: await session.web.url() })
       },
       contains,
       absent,
@@ -164,18 +174,19 @@ export async function withPrivacyWeb(
         await contains(text)
       },
       batsFirst: async name => {
-        await page
-          .waitForFunction(
+        await session.web
+          .waitFor(
             (wanted: string) =>
               document.body.innerText.replace(/\s+/g, ' ').includes(wanted),
             { timeout: 30000 },
             `1. ${name}`
           )
           .catch(async (error: unknown) => {
+            onlyRanOut(error)
             console.error(
               'Missing text',
               `1. ${name}`,
-              await page.evaluate(() => document.body.innerText)
+              await session.web.evaluate(() => document.body.innerText)
             )
             expect.fail(`The page never showed "1. ${name}": ${String(error)}`)
           })
