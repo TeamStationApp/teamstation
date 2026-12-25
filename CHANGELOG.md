@@ -57,7 +57,7 @@
 - fixed: In a browser, what a chat hides while it checks the block list is out of reach of the keyboard, Copy and Find too, and the focus rests on the chat and goes back to where it was
 - fixed: A chat whose block list, messages or pins could not be read tries again by itself, instead of staying without them until something else happens in it
 - fixed: Blocking or unblocking somebody with no answer from the server says that it may or may not have saved, and closes by itself once it has
-- fixed: A chat message, read mark, pin or block that gets no answer gives up after 10 seconds, so the rest of the chat no longer waits behind it; the draft is kept
+- fixed: A chat message, read mark, pin or block that gets no answer gives up after 10 seconds, so the rest of the chat no longer waits behind it; the draft is kept, clears by itself if the message arrives after all, and changed words sent in its place edit that message instead of posting a second one
 - fixed: On an Android phone, a chat video paused with the player's own controls stays paused when the app comes back from the background
 - fixed: A chat covered by its information or another screen keeps its pinned band, open attachment panel, notice and loading files as they were, so nothing drops or closes as it slides away or comes back
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web

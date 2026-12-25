@@ -37,6 +37,7 @@ import { foldMessages, type MessageView } from './apply'
 import {
   type ChatEngineClient,
   ChatEngineError,
+  ChatPostStands,
   type EngineContext,
   isGone,
   KeyHolder,
@@ -1471,12 +1472,26 @@ export class ChatEngine {
         })
         this.memory.emit({ type: 'conversation', conversationId })
         this.memory.emit({ type: 'conversations' })
+        // One deleted since leaves its words to a post of their own.
+        if (attempt.stands === true && stored.clearedAt == null)
+          throw new ChatPostStands()
+        if (attempt.stands === true)
+          return await this.post(conversationId, kind, content, {
+            ...options,
+            replaces: undefined
+          })
         return this.view(conversationId)?.messages.find(
           message => message.id === stored.id
         )
       } catch (error) {
+        // One in place of a deleted post has its own retry.
+        if (error instanceof UnconfirmedChatPost) throw error
         if (attempt.candidate != null && uncertainDelivery(error))
-          throw new UnconfirmedChatPost(error, deliver)
+          throw new UnconfirmedChatPost(
+            error,
+            deliver,
+            attempt.candidate.envelope.id
+          )
         throw error
       }
     }
@@ -1505,6 +1520,8 @@ export class ChatEngine {
   /**
    * Sends text, optionally replying to `quoteId` and carrying attachments
    * already uploaded (`attach` does both steps). Answers the posted message.
+   * One that `replaces` a post nobody heard the end of never makes a second:
+   * it throws `ChatPostStands` when that one had been stored.
    */
   async sendText(
     conversationId: string,
@@ -1514,6 +1531,7 @@ export class ChatEngine {
       mentions?: string[]
       attachments?: AttachmentRef[]
       preview?: ChatLinkPreview
+      replaces?: string
     } = {}
   ): Promise<MessageView | undefined> {
     const quoted =
@@ -1543,7 +1561,8 @@ export class ChatEngine {
         ...(attachments.length === 0
           ? {}
           : { attachmentIds: attachments.map(attachment => attachment.id) }),
-        preview: options.preview
+        preview: options.preview,
+        replaces: options.replaces
       }
     )
   }
@@ -1557,6 +1576,7 @@ export class ChatEngine {
       quoteId?: string
       mentions?: string[]
       preview?: ChatLinkPreview
+      replaces?: string
     } = {}
   ): Promise<MessageView | undefined> {
     const ctx = this.ctx

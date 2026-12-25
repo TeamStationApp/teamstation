@@ -122,6 +122,7 @@ import {
 import { Composer, type ComposerPicker } from './Composer'
 import { EmojiPicker } from './EmojiPicker'
 import { type MessageView, reactionKey } from './engine/apply'
+import { ChatPostStands } from './engine/context'
 import type { ConversationView, GrantApproval } from './engine/engine'
 import { findOriginal, replyExcerpt } from './engine/reply'
 import { HeldContent, HeldRowsProvider, useHeldRows } from './HeldContent'
@@ -895,6 +896,9 @@ export function ConversationScreen(
         : chatLinkOrigins(props.apiBaseUrl),
     [props.apiBaseUrl]
   )
+  const [error, setError] = useState<string | undefined>(() =>
+    draftOwner.failure(conversationId)
+  )
   const draftPreview = useChatLinkPreview(
     engine,
     conversationId,
@@ -919,9 +923,6 @@ export function ConversationScreen(
       preparationGeneration.current += 1
     }
   }, [conversationId])
-  const [error, setError] = useState<string | undefined>(() =>
-    draftOwner.failure(conversationId)
-  )
   const [reported, setReported] = useState(false)
   const [safetyAction, setSafetyAction] = useState<{
     message: MessageView
@@ -3408,6 +3409,7 @@ export function ConversationScreen(
     []
   )
 
+  const sendNow = useRef(() => {})
   const shortcutRevision = useRef(0)
   const shortcutsActive =
     props.active !== false &&
@@ -3460,6 +3462,19 @@ export function ConversationScreen(
     cancelEditing,
     savingEdit
   ])
+  // A post that nobody heard the end of has arrived: its draft is done.
+  const arrived = useRef(() => draftOwner.arrived(conversationId, []))
+  arrived.current = () => {
+    const how = draftOwner.arrived(conversationId, heldView()?.messages ?? [])
+    if (how === 'sent') draftPreview.sent()
+    if (how != null && props.draftOwner == null)
+      props.onDraftChange?.(draftOwner.draft(conversationId))
+    return how
+  }
+  useEffect(() => {
+    // With its row, not before it.
+    if (view != null && !held && !isHeld()) arrived.current()
+  }, [view, held, error, submissionPhase])
   const banner =
     view?.composer === 'closed'
       ? lstrings.chat_closed_notice
@@ -3661,6 +3676,7 @@ export function ConversationScreen(
         return
       }
       const quote = {
+        ...(submission.postId == null ? {} : { replaces: submission.postId }),
         ...(preview == null ? {} : { preview }),
         ...(submitted.replyTo == null ? {} : { quoteId: submitted.replyTo.id }),
         ...(mentions.length === 0 ? {} : { mentions })
@@ -3695,9 +3711,19 @@ export function ConversationScreen(
       },
       (error: unknown) => {
         finish(false, error)
+        // The post it was to take the place of is in the chat: the new words
+        // are an edit of it, and are saved as one, as they were sent.
+        if (
+          error instanceof ChatPostStands &&
+          mounted.current &&
+          arrived.current() === 'edits' &&
+          textNow.current === submitted.text
+        )
+          sendNow.current()
       }
     )
   }
+  sendNow.current = send
 
   const onText = (next: string, change?: ComposerChange): void => {
     const before = textNow.current
