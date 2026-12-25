@@ -160,8 +160,9 @@ export function useMoved(
 interface MovedViewProps {
   arrangement: string
   /**
-   * It keeps its own place in a parent that moves, as in a pinned band. The
-   * phones then see no move of it, and it fades in by itself (`Carried`).
+   * It keeps its own place in a parent that moves, as in a pinned band, or
+   * in all that a page holds. The phones then see no move of it, and it fades
+   * in by itself (`Carried`).
    */
   carried?: boolean
   held?: () => boolean
@@ -226,7 +227,11 @@ function Carried({
           scheduleOnRN(unseen, count)
         })
       })
-      return
+      // Should that frame not come, it is never left out of sight.
+      const timer = setTimeout(unseen, LONGEST, count)
+      return () => {
+        clearTimeout(timer)
+      }
     }
     opacity.value = landing(performance.now() - since.current)
   }, [count, hidden, opacity, unseen])
@@ -238,7 +243,10 @@ function Carried({
   )
 }
 
-const HIDDEN = { opacity: 0 }
+const HIDDEN = { opacity: 0, pointerEvents: 'none' } as const
+
+/** The longest it waits for the frame that lets it be seen again, in ms. */
+const LONGEST = 100
 
 function Moved({
   arrangement,

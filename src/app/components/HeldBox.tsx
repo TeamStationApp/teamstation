@@ -3,7 +3,7 @@ import {
   type LayoutChangeEvent,
   Platform,
   type StyleProp,
-  type View,
+  View,
   type ViewStyle
 } from 'react-native'
 import Animated, {
@@ -36,7 +36,10 @@ const AUTO = -1
 const TURN = MOVE_OUT.duration + MOVE_IN.duration
 
 export interface HeldBoxProps {
-  /** What stands below it, which moves as it takes another height. */
+  /**
+   * What stands below it, which moves as it takes another height. On the
+   * phones, none where that hides itself (`MovedView`, `carried`).
+   */
   below?: HeldTurn
   style?: StyleProp<ViewStyle>
   testID?: string
@@ -76,7 +79,7 @@ export function HeldBox({
   testID,
   children
 }: HeldBoxProps): React.ReactElement {
-  const Box = Platform.OS === 'web' ? OnWeb : OnPhone
+  const Box = Platform.OS === 'web' ? OnWeb : below == null ? Untold : OnPhone
   return (
     <Box below={below} style={style} testID={testID}>
       {children}
@@ -201,6 +204,31 @@ function OnWeb({
 function heightOf(view: Node | null): number | undefined {
   const node = view as unknown as HTMLElement | null
   return node?.offsetParent == null ? undefined : node.offsetHeight
+}
+
+/** On the phones, one that only takes no tap as it takes another height. */
+function Untold({ style, testID, children }: HeldBoxProps): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  const last = useRef<number | undefined>(undefined)
+  const since = useRef(-TURN)
+  return (
+    <View
+      testID={testID}
+      style={style}
+      onLayout={event => {
+        const { height } = event.nativeEvent.layout
+        const was = last.current
+        last.current = height
+        if (reduced && was != null && Math.abs(height - was) >= 1)
+          since.current = performance.now()
+      }}
+      onStartShouldSetResponderCapture={() =>
+        performance.now() - since.current < TURN
+      }
+    >
+      {children}
+    </View>
+  )
 }
 
 /**

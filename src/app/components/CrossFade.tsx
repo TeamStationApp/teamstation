@@ -43,9 +43,7 @@ const LEAVE = {
 export interface CrossFadeProps {
   /**
    * Names what it shows. When it changes, what was shown fades out where it
-   * stands while the new children fade in. On the phones with Reduce Motion
-   * on it is gone at once: what changes can move it as well, and it would fade
-   * where it has not stood. Null shows nothing.
+   * stands while the new children fade in. Null shows nothing.
    */
   id: string | null
   /**
@@ -58,6 +56,11 @@ export interface CrossFadeProps {
    * phones the old have faded out before the new come.
    */
   rewraps?: boolean
+  /**
+   * What changes it can move it as well. On the phones with Reduce Motion on,
+   * the old is then gone at once, not seen to fade where it has not stood.
+   */
+  moves?: boolean
   /**
    * For a place whose left edge moves as its width does: the edge it is held
    * to. Its width and height then ease from one's to the other's, and what
@@ -117,11 +120,12 @@ interface Turns {
 function useTurns(
   id: string | null,
   children: React.ReactNode,
-  shown: React.RefObject<Node | null>
+  shown: React.RefObject<Node | null>,
+  turning?: Turning
 ): Turns & { gone: (key: number) => void } {
   const [turns, setTurns] = useState<Turns>({ id, count: 0, leaving: [] })
   const last = useRef(children)
-  const vanishes = useVanishes()
+  const { vanishes } = useTurning(turning)
   if (turns.id !== id) {
     const node = shown.current as unknown as HTMLElement | null
     setTurns({
@@ -153,29 +157,41 @@ function useTurns(
 }
 
 /**
- * On the phones with Reduce Motion on the old is gone at once, as what moves
- * for it is unseen at once (`useMovedTransition`), and the new comes with that.
+ * For the two that could otherwise run over what stands beside or below them,
+ * on the phones: with Reduce Motion on the old is gone at once, as what moves
+ * for it is unseen at once (`useMovedTransition`). `always`, with motion on
+ * too: the old has faded out before the new comes in.
  */
-function useVanishes(): boolean {
-  return useMotionPreference(true) && Platform.OS !== 'web'
+type Turning = 'always' | 'reduced'
+
+function useTurning(turning: Turning | undefined): {
+  vanishes: boolean
+  turns: boolean
+} {
+  const reduced = useMotionPreference(true)
+  const phone = Platform.OS !== 'web'
+  return {
+    vanishes: phone && reduced && turning != null,
+    turns: phone && !reduced && turning === 'always'
+  }
 }
 
 /** What is shown now, fading in unless it was there from the first. */
 function Shown({
   ref,
   fresh,
-  turns,
+  turning,
   onLayout,
   children
 }: {
   ref: React.RefObject<Node | null>
   fresh: boolean
-  turns?: boolean
+  turning?: Turning
   onLayout?: (event: LayoutChangeEvent) => void
   children: React.ReactNode
 }): React.ReactElement {
   return fresh ? (
-    <Fresh ref={ref} turns={turns} onLayout={onLayout}>
+    <Fresh ref={ref} turning={turning} onLayout={onLayout}>
       {children}
     </Fresh>
   ) : (
@@ -185,34 +201,36 @@ function Shown({
   )
 }
 
-function Fresh(
-  props: React.ComponentProps<typeof FadesIn>
-): React.ReactElement {
-  return <FadesIn {...props} lands={useVanishes()} />
+function Fresh({
+  turning,
+  ...rest
+}: React.ComponentProps<typeof FadesIn> & {
+  turning?: Turning
+}): React.ReactElement {
+  const { turns, vanishes } = useTurning(turning)
+  return <FadesIn {...rest} turns={turns} lands={vanishes} />
 }
 
-/**
- * Fades out under the new children, out of the layout. With `turns`, on the
- * phones, it has faded out before the new come: it could otherwise run over
- * what stands beside or below it.
- */
+/** Fades out under the new children, out of the layout. */
 function FadingOut({
   name,
   place,
-  turns = false,
+  turning,
   onGone,
   children
 }: {
   name: number
   place: ViewStyle
-  turns?: boolean
+  turning?: Turning
   onGone: (name: number) => void
   children: React.ReactNode
 }): React.ReactElement {
   const opacity = useSharedValue(1)
+  const turns = useRef(false)
+  turns.current = useTurning(turning).turns
   useFadeStart(() => {
     opacity.value = fromFirstFrame(
-      withTiming(0, turns && Platform.OS !== 'web' ? MOVE_OUT : LEAVE, done => {
+      withTiming(0, turns.current ? MOVE_OUT : LEAVE, done => {
         if (done === true) scheduleOnRN(onGone, name)
       })
     )
@@ -230,6 +248,7 @@ function InPlace({
   id,
   resizes = false,
   rewraps = false,
+  moves = false,
   style,
   testID,
   children
@@ -238,7 +257,8 @@ function InPlace({
   'pinned' | 'room' | 'atOnce' | 'size'
 >): React.ReactElement {
   const shown = useRef<Node>(null)
-  const { count, leaving, gone } = useTurns(id, children, shown)
+  const turning = rewraps ? 'always' : resizes || moves ? 'reduced' : undefined
+  const { count, leaving, gone } = useTurns(id, children, shown, turning)
   const drawn = (
     <>
       {leaving.map(each => (
@@ -248,14 +268,14 @@ function InPlace({
           place={
             each.width == null ? styles.across : { left: 0, width: each.width }
           }
-          turns={rewraps}
+          turning={turning}
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0} turns={rewraps}>
+        <Shown key={count} ref={shown} fresh={count > 0} turning={turning}>
           {children}
         </Shown>
       )}
@@ -297,7 +317,7 @@ function AtOnce({
   pinned: 'start' | 'end'
 }): React.ReactElement {
   const shown = useRef<Node>(null)
-  const { count, leaving, gone } = useTurns(id, children, shown)
+  const { count, leaving, gone } = useTurns(id, children, shown, 'always')
   const width = useRoom(room)
   return (
     <View testID={testID} style={[styles.box, styles.untouched, style]}>
@@ -306,14 +326,14 @@ function AtOnce({
           key={`leaving ${each.key}`}
           name={each.key}
           place={{ ...styles[pinned], width }}
-          turns
+          turning="always"
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0} turns>
+        <Shown key={count} ref={shown} fresh={count > 0} turning="always">
           {children}
         </Shown>
       )}

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Dimensions, Platform, Text } from 'react-native'
@@ -246,21 +246,22 @@ describe('CrossFade, on the phones', () => {
     expect(rights()).deep.equals(['-8px', '8px'])
   })
 
-  it('with Reduce Motion on, drops the old in the render that changes it, and brings the new in from nothing, whichever way it is held', async () => {
+  it('with Reduce Motion on, drops the old at once only where what changes it can move it, and brings the new in from nothing', async () => {
     const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
     restore = () => {
       Object.defineProperty(Platform, 'OS', os)
     }
     await prefer(true)
-    const ways: Array<Partial<CrossFadeProps>> = [
-      {},
-      { resizes: true },
-      { resizes: true, rewraps: true },
-      { pinned: 'end', room: 10 },
-      { pinned: 'end', room: 10, atOnce: true }
+    const ways: Array<[Partial<CrossFadeProps>, number]> = [
+      [{}, 1],
+      [{ pinned: 'end', room: 10 }, 1],
+      [{ moves: true }, 0],
+      [{ resizes: true }, 0],
+      [{ resizes: true, rewraps: true }, 0],
+      [{ pinned: 'end', room: 10, atOnce: true }, 0]
     ]
-    for (const [index, way] of ways.entries()) {
+    for (const [index, [way, overlaps]] of ways.entries()) {
       const change = (text: string): React.ReactElement => (
         <React.Fragment key={index}>{saying(text, way)}</React.Fragment>
       )
@@ -274,10 +275,11 @@ describe('CrossFade, on the phones', () => {
         )
       await render(change('TOP 1'))
       await render(change('FINAL'))
-      expect(leaving(), JSON.stringify(way)).length(0)
+      expect(leaving(), JSON.stringify(way)).length(overlaps)
       expect(words()).equals('FINAL')
       expect(least(), JSON.stringify(way)).equals(0)
       await wait(400)
+      expect(leaving(), JSON.stringify(way)).length(0)
       expect(least(), JSON.stringify(way)).equals(1)
     }
   })
@@ -558,6 +560,101 @@ describe('MovedView, beside a CrossFade', () => {
     expect(seen.slice(2)).deep.equals([0, 0, 0])
     await settle()
     expect(drawn()).equals(1)
+  })
+
+  describe('carried on a phone, always ends on show', () => {
+    const drawn = (): number => {
+      const { style, firstElementChild } = at('carried')
+      const inner = (firstElementChild as HTMLElement).style.opacity
+      return (
+        (style.opacity === '' ? 1 : Number(style.opacity)) *
+        (inner === '' ? 1 : Number(inner))
+      )
+    }
+    const hidden = (): boolean => at('carried').style.opacity === '0'
+    const settle = async (): Promise<void> => {
+      for (let turn = 0; turn < 16; turn++) await wait(25)
+    }
+    const moved = (arrangement: string): React.ReactElement => (
+      <MovedView arrangement={arrangement} carried testID="carried">
+        <Text>row</Text>
+      </MovedView>
+    )
+    const frame = globalThis.requestAnimationFrame
+    let tell: (reduced: boolean) => void = () => undefined
+
+    beforeEach(async () => {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', {
+        configurable: true,
+        value: 'ios'
+      })
+      restore = () => {
+        Object.defineProperty(Platform, 'OS', os)
+        globalThis.requestAnimationFrame = frame
+      }
+      await prefer(true)
+      AccessibilityInfo.addEventListener = ((
+        _name: string,
+        listener: (reduced: boolean) => void
+      ) => {
+        tell = listener
+        return { remove: () => undefined }
+      }) as unknown as typeof subscribe
+      await render(<></>)
+      await render(moved(''))
+      await wait(0)
+    })
+
+    it('where the frame that would show it never comes', async () => {
+      const calls: FrameRequestCallback[] = []
+      globalThis.requestAnimationFrame = call => {
+        calls.push(call)
+        return 0
+      }
+      await render(moved('a'))
+      expect(hidden()).equals(true)
+      await wait(60)
+      expect(hidden()).equals(true)
+      await wait(60)
+      expect(hidden()).equals(false)
+      globalThis.requestAnimationFrame = frame
+      for (const call of calls) call(performance.now())
+      await settle()
+      expect(drawn()).equals(1)
+    })
+
+    it('moved a second time while it is out of sight', async () => {
+      await render(moved('a'))
+      expect(hidden()).equals(true)
+      await render(moved('b'))
+      expect(hidden()).equals(true)
+      await settle()
+      expect(drawn()).equals(1)
+    })
+
+    it('with Reduce Motion turned off while it is out of sight, then moved', async () => {
+      await render(moved('a'))
+      expect(hidden()).equals(true)
+      await act(async () => {
+        tell(false)
+      })
+      await settle()
+      expect(drawn()).equals(1)
+      await render(moved('b'))
+      expect(drawn()).equals(1)
+    })
+
+    it('with Reduce Motion turned off and moved again, both while it is out of sight', async () => {
+      await render(moved('a'))
+      await act(async () => {
+        tell(false)
+      })
+      await render(moved('b'))
+      expect(hidden()).equals(false)
+      await settle()
+      expect(drawn()).equals(1)
+    })
   })
 
   it('moving, goes along with the layout and carries nothing of its own', async () => {

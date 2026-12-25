@@ -240,7 +240,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
         ]}
       >
         {replay != null && (
-          <CrossFade id={replay.kind}>
+          <CrossFade id={replay.kind} moves>
             <View style={styles.replayButton}>
               <HeroReplayButton {...replay} />
             </View>

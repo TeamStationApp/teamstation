@@ -86,12 +86,7 @@ import {
   PinnedSpacer
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
-import {
-  EASE_OUT,
-  FADE_IN,
-  FADE_OUT,
-  landing
-} from '../components/presenceMotion'
+import { EASE_OUT, FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
@@ -460,10 +455,9 @@ function useSectionFade(): {
 } {
   const fade = useSharedValue(1)
   const waiting = useRef<(() => void) | undefined>(undefined)
-  const lands = useMotionPreference(true) && Platform.OS !== 'web'
   const fadeIn = useCallback((): void => {
-    fade.value = lands ? landing() : fromFirstFrame(withTiming(1, SECTION_IN))
-  }, [fade, lands])
+    fade.value = fromFirstFrame(withTiming(1, SECTION_IN))
+  }, [fade])
   const turned = useCallback((): void => {
     const change = waiting.current
     if (change == null) return
@@ -507,7 +501,7 @@ function SectionBody({
 }): React.ReactElement {
   const faded = useAnimatedStyle(() => ({ opacity: fade.value }))
   return (
-    <MovedView arrangement={arrangement} whole held={held}>
+    <MovedView arrangement={arrangement} carried held={held}>
       <Animated.View style={[style, faded]}>{children}</Animated.View>
     </MovedView>
   )
@@ -1134,6 +1128,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const { fade: heroFade, below: belowHero } = useHeldTurn(
     () => pinnedRef.current?.holds?.() === true
   )
+  // On the phones all below it hides itself instead (`carried`).
   const stripFade = useAnimatedStyle(() => ({ opacity: heroFade.value }))
   const bodyFade = useDerivedValue(() => sectionFade.value * heroFade.value)
   const playsTail = usePageTailFollow({
@@ -2624,7 +2619,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
         replay={replayButton ?? undefined}
-        below={belowHero}
+        below={Platform.OS === 'web' ? belowHero : undefined}
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.
@@ -2659,14 +2654,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     teamStats?.away != null || teamStats?.home != null,
     heroActions.length > 0,
     replayButton != null,
-    `${game.isGameLive === true} ${gameStatusLine(game)}`
+    `${game.isGameLive === true} ${gameStatusLine(game)}`,
+    // The phones hide what this moves before they know whether it moves.
+    Platform.OS === 'web' ? '' : `${game.startAt} ${game.endAt}`
   ].join()
 
   const pills = gameTabs({ game, now: clockNow })
   // Which way a section change slides: by the pills' order.
   const tabIndex = pills.findIndex(item => item.id === tab)
   const tabs = (
-    <MovedView arrangement={heroRows} whole held={pinned.holds}>
+    <MovedView arrangement={heroRows} carried held={pinned.holds}>
       <Animated.View style={stripFade}>
         <PillTabs
           tabs={pills}

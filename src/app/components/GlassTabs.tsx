@@ -346,12 +346,9 @@ export function GlassTabs<Id extends string = string>(
       hidden.current = false
       left.value = nextLeft
       right.value = nextRight
-      shown.value =
-        reduced && Platform.OS !== 'web'
-          ? landing()
-          : fromFirstFrame(
-              withTiming(1, { ...CAPSULE_TIMING, duration: FADE_MS / 2 })
-            )
+      shown.value = fromFirstFrame(
+        withTiming(1, { ...CAPSULE_TIMING, duration: FADE_MS / 2 })
+      )
     } else if (placedFor.current !== selected) {
       travel = true
     } else {
