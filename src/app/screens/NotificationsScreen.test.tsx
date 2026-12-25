@@ -1255,6 +1255,10 @@ describe('notifications a page at a time', function () {
     fail = false
     await press('Retry')
     expect(text()).includes('pending row 29.')
+    // Retry fades out in its place.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
     expect(text()).not.includes('Could not load more')
   })
 
