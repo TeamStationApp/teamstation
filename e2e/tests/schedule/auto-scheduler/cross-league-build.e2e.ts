@@ -84,7 +84,10 @@ async function open(
   added: LeagueKey[],
   groups: Parameters<typeof saveRun>[3]
 ): Promise<Session> {
-  const web = await ctx.browser(SIZE, { beforeLoad: WATCH_PAGE })
+  const web = await ctx.browser(SIZE, {
+    beforeLoad: WATCH_PAGE,
+    observeNetwork: true
+  })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin', web.m)
   const s: Session = { ctx, web, reduced: false, reports: [] }
@@ -689,7 +692,7 @@ const total = async (
 
 /**
  * Holds back a league's setup, which its grid is drawn from, and answers
- * what lets it through.
+ * what lets it through. Its session observes the network.
  */
 async function setupHeld(
   { web: { page } }: Session,
@@ -707,6 +710,7 @@ async function setupHeld(
   await page.setRequestInterception(true)
   page.on('request', intercept)
   return async () => {
+    expect(held.length, `reads of ${path} held`).greaterThan(0)
     for (const request of held) await request.continue()
     await page.setRequestInterception(false)
     page.off('request', intercept)
@@ -908,7 +912,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       })
       continue
     }
-    const s = await session(ctx, 'admin', TALL, reduced)
+    const s = await session(ctx, 'admin', TALL, reduced, false, true)
     // Fifteen teams of 3 is odd, which is said once every team is read.
     await saveRun(
       s,
