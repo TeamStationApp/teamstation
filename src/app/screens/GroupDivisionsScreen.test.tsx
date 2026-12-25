@@ -12,6 +12,7 @@ import type {
 import { TEAM_TINTS } from '../../common/teamTints'
 import { firstStanding } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
+import { installFrameClock, runFrames } from '../../test/frameClock'
 import {
   mount,
   preferMotion,
@@ -502,6 +503,8 @@ describe('grouping divisions for scheduling', () => {
   it('gives the spinner’s room up as the grid grows, never at once', async () => {
     const back = preferMotion(false)
     const undo = layOutEach(() => 56)
+    // Frames come only as asked, so a busy machine reads the same heights.
+    const clock = installFrameClock()
     try {
       const { client } = server()
       const read = client.scheduleSetup.bind(client)
@@ -524,14 +527,17 @@ describe('grouping divisions for scheduling', () => {
       }
       expect(room().style.height).equals('auto')
       give()
-      await settle(60)
+      await settle(40)
+      await runFrames(clock, 64)
       expect(spinner.isConnected).equals(true)
       expect(getComputedStyle(room()).position).not.equals('absolute')
       expect(parseFloat(room().style.height)).greaterThan(0)
       expect(parseFloat(room().style.height)).lessThan(56)
-      await settle(400)
+      await runFrames(clock, 400)
+      await settle(40)
       expect(spinner.isConnected).equals(false)
     } finally {
+      clock.restore()
       undo()
       back()
     }
