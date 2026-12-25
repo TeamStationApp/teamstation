@@ -2,6 +2,7 @@ import { type Request, Router } from 'express'
 import type { Kysely, Transaction } from 'kysely'
 
 import { badRequest, unauthorized } from '../../common/errors'
+import { slugOf } from '../../common/slug'
 import type { UmpirePerson } from '../../common/umpires'
 import {
   UMPIRE_LEADERBOARD_MAX_PAGE,
@@ -13,6 +14,7 @@ import {
   umpireSortError
 } from '../../common/umpireSort'
 import { visibleScopes } from '../access'
+import type { Actor } from '../auth/sessions'
 import { now } from '../clock'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -23,6 +25,7 @@ import type { MediaContext } from '../media/mediaContext'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import type { PushEnqueuer } from '../push/queue'
+import { findSlug, type SlugMatch } from '../slugs/slugs'
 import { noteScopeChange } from '../socket/syncRevision'
 import * as admin from '../umpires/admin'
 import { deleteSlot, leaderboard, saveSlot } from '../umpires/assignments'
@@ -220,14 +223,21 @@ export function umpireRoutes(
     })
   )
 
-  const manage = (
+  const manage = <Found = never>(
     method: 'get' | 'post' | 'put' | 'delete',
     path: string,
     action: (
       trx: Transaction<Database>,
       league: string,
+      req: Request,
+      found: Found | undefined
+    ) => Promise<unknown>,
+    /** Done on the pool, and committed, before the transaction opens. */
+    first?: (
+      actor: Actor,
+      league: string,
       req: Request
-    ) => Promise<unknown>
+    ) => Promise<Found | undefined>
   ): void => {
     router[method](
       path,
@@ -236,6 +246,7 @@ export function umpireRoutes(
         const actor = req.actor
         if (actor == null) throw unauthorized()
         const league = String(req.params.leagueId)
+        const found = await first?.(actor, league, req)
         const run = async (trx: Transaction<Database>): Promise<unknown> => {
           if (method !== 'get')
             await lockKeys(trx, [
@@ -244,7 +255,7 @@ export function umpireRoutes(
               'users.closeInto'
             ])
           await requireGroupAdmin(trx, actor, { kind: 'league', id: league })
-          const result = await action(trx, league, req)
+          const result = await action(trx, league, req, found)
           if (method !== 'get') await noteLeagueGames(trx, league)
           return result
         }
@@ -367,10 +378,10 @@ export function umpireRoutes(
       return { seasons: await admin.requirements(trx, league, now(), media) }
     }
   )
-  manage(
+  manage<SlugMatch>(
     'get',
     '/leagues/:leagueId/umpire-candidates',
-    async (trx, league, req) => {
+    async (trx, league, req, slug) => {
       if (req.query.q != null && typeof req.query.q !== 'string')
         throw badRequest('Supply one search query')
       return {
@@ -380,9 +391,17 @@ export function umpireRoutes(
           String(req.query.q ?? ''),
           media,
           readerOf(req.actor),
-          await visibleScopes(trx, req.actor!.userId, req.actor!.isAdmin)
+          await visibleScopes(trx, req.actor!.userId, req.actor!.isAdmin),
+          slug?.id
         )
       }
+    },
+    async (actor, league, req) => {
+      const { q } = req.query
+      if (typeof q !== 'string' || slugOf(q) == null) return undefined
+      // Whoever may not search the league counts no miss.
+      await requireGroupAdmin(db, actor, { kind: 'league', id: league })
+      return await findSlug(db, actor, q, ['user'])
     }
   )
   // The league's umpires, each carrying their saved filter for the league;

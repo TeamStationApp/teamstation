@@ -319,10 +319,21 @@ export async function people(
   media?: MediaContext,
   reader?: Reader,
   /** What the reader may see, for the affiliation lines; none leaves them empty. */
-  scopes?: VisibleScopes
+  scopes?: VisibleScopes,
+  /** The person `query` names as a slug: alone, when the search may find them. */
+  slugged?: string
 ): Promise<UmpirePerson[]> {
-  return (await peopleWithAccounts(db, leagueId, query, media, reader, scopes))
-    .people
+  return (
+    await peopleWithAccounts(
+      db,
+      leagueId,
+      query,
+      media,
+      reader,
+      scopes,
+      slugged
+    )
+  ).people
 }
 
 /**
@@ -336,7 +347,8 @@ export async function peopleWithAccounts(
   query?: string,
   media?: MediaContext,
   reader?: Reader,
-  scopes?: VisibleScopes
+  scopes?: VisibleScopes,
+  slugged?: string
 ): Promise<{ people: UmpirePerson[]; accounts: Map<string, OnePerson> }> {
   if (query?.trim() === '') return { people: [], accounts: new Map() }
   const users = await db
@@ -498,10 +510,13 @@ export async function peopleWithAccounts(
   // public label is read for the whole pool, and who reads in full only for
   // the rows the search can match, so a keystroke asks about a handful.
   const typed = query?.trim().toLowerCase()
-  let matching = pool
+  // Everybody of the pool is found by the name shown too, so a slug tells
+  // nothing the guessing limit would hide.
+  const named = pool.filter(u => u.id === slugged)
+  let matching = named.length > 0 ? named : pool
   /** Found by a stored name alone: kept only if the reader reads it. */
   const byStored = new Set<string>()
-  if (typed != null) {
+  if (typed != null && named.length === 0) {
     const shown = await publicNames(db, pool.map(asPerson))
     matching = pool.filter(u => {
       if (holds(shown.get(u.id), typed)) return true

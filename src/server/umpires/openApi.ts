@@ -263,7 +263,7 @@ export function umpirePaths(errorResponse: unknown): Record<string, unknown> {
         name: 'q',
         in: 'query',
         description:
-          'Case-insensitive name substring; empty returns no people.',
+          'Case-insensitive name substring, or the whole slug of one of these people; empty returns no people.',
         schema: { type: 'string', default: '' }
       })
     paths[path] = Object.fromEntries(

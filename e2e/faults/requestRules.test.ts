@@ -145,6 +145,14 @@ describe('request classes', function () {
     expect(name('GET', `${C}/epochs`)).equals(undefined)
     expect(name('POST', `${C}/epochs`)).equals('epoch-post')
     expect(name('GET', '/api/v1/chat/attachments/a')).equals('attachment')
+    expect(name('GET', '/api/v1/users?slug=moob-7k2q9xwd')).equals(
+      'person-by-slug'
+    )
+    expect(name('GET', '/api/v1/users?q=moob-7k2q9xwd')).equals(undefined)
+    expect(name('GET', '/api/v1/users/usr_1?slug=moob-7k2q9xwd')).equals(
+      undefined
+    )
+    expect(name('POST', '/api/v1/users?slug=moob-7k2q9xwd')).equals(undefined)
     expect(name('GET', '/socket')).equals('socket')
     expect(name('GET', `${C}/messages/x`)).equals(undefined)
     expect(name('DELETE', `${C}/messages`)).equals(undefined)
@@ -156,6 +164,9 @@ describe('request classes', function () {
     expect(
       requestClass('GET', '/api/v1/chat/attachments/a')?.conversation
     ).equals(null)
+    expect(
+      requestClass('GET', '/api/v1/users?slug=moob-7k2q9xwd')
+    ).deep.include({ conversation: null, query: { slug: 'moob-7k2q9xwd' } })
     expect(REQUEST_CLASSES.map(row => row.name)).includes('history-page')
   })
 })

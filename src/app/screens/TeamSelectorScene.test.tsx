@@ -196,6 +196,17 @@ describe('team selector scene', () => {
     expect(labels.at(-1)).match(/^Create Placeholder Team, /)
   })
 
+  it('draws the team a slug finds, a placeholder too, and chooses it', async () => {
+    const { client, asked } = api()
+    const { chosen } = await open(client)
+    await fill('Search all teams', 'demovisitors-7k2q')
+    await settle()
+    expect(asked.searched).deep.equals(['demovisitors-7k2q'])
+    expect(text()).includes('Placeholder')
+    await press('Choose Demo Visitors')
+    expect(chosen.map(choice => choice.group.id)).deep.equals(['tem_visitors'])
+  })
+
   it('offers no suggestions without an anchor', async () => {
     const { client, asked } = api()
     await open(client, { anchor: {} })
