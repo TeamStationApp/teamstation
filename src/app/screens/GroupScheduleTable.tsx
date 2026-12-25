@@ -11,6 +11,7 @@ import {
 } from '../../common/divisionScheduling'
 import { fieldSizeLabel } from '../../common/venues'
 import { Checkbox } from '../components/Checkbox'
+import { MovedReveal } from '../components/MovedReveal'
 import { Reveal } from '../components/Reveal'
 import {
   SpreadsheetCell,
@@ -143,9 +144,10 @@ export function GroupScheduleTable({
   )
   return (
     <>
-      <Reveal shown={groups.length === 0} gapBefore={gap}>
+      <MovedReveal shown={groups.length === 0} gapBefore={gap}>
         <Text style={styles.note}>{emptyNote}</Text>
-      </Reveal>
+      </MovedReveal>
+      {/* The table takes the page's move by itself. */}
       <Reveal shown={groups.length > 0} gapBefore={gap}>
         <SpreadsheetTable
           testID="group-schedule-table"
