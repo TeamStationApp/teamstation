@@ -108,9 +108,9 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
 }
 
 /** Has Reveal run as on a phone; the function returned puts the web back. */
-function onPhone(): () => void {
+function onPhone(phone: 'ios' | 'android' = 'ios'): () => void {
   const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
-  Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+  Object.defineProperty(Platform, 'OS', { ...os, value: phone })
   return () => {
     Object.defineProperty(Platform, 'OS', os)
   }
@@ -406,6 +406,53 @@ describe('Reveal, on the phones', () => {
   let restore: () => void = () => undefined
   afterEach(() => {
     restore()
+  })
+
+  it('goes on Android from the frame after the render that sends it is drawn, unless it is on again by then', async () => {
+    await prefer(false)
+    const page = laidOutAsDrawn({ r: 52 })
+    const back = onPhone('android')
+    restore = () => {
+      back()
+      page()
+    }
+    // The page draws a frame only as the test lets it.
+    const real = globalThis.requestAnimationFrame
+    let frames: FrameRequestCallback[] = []
+    const held = (callback: FrameRequestCallback): number =>
+      frames.push(callback)
+    const draw = async (): Promise<void> => {
+      const due = frames
+      frames = []
+      await act(async () => {
+        for (const one of due) one(performance.now())
+      })
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(true))
+    await wait(50)
+    globalThis.requestAnimationFrame = held
+    try {
+      await render(view(false))
+      await wait(120)
+      expect(['auto', '52px', '']).includes(heightOf())
+      expect(opacityOf()).equals(1)
+      await render(view(true))
+      while (frames.length > 0 && frames.length < 50) await draw()
+    } finally {
+      globalThis.requestAnimationFrame = real
+      for (const one of frames) real(one)
+    }
+    await wait(400)
+    expect(outer(), 'on again').not.equals(null)
+    expect(opacityOf()).equals(1)
+    await render(view(false))
+    await wait(500)
+    expect(outer()).equals(null)
   })
 
   it('asked to resize, stands at its children’s height, so that a render that changes it is drawn at the old one and eases to the new, then moves with them between renders', async () => {

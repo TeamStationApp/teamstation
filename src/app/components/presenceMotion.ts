@@ -8,6 +8,7 @@ import {
   FadingTransition,
   ReduceMotion
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 import { useMotionPreference } from './useMotionPreference'
 
@@ -24,6 +25,25 @@ export const EASE_OUT = (progress: number): number => {
   // the curve would carry that negative progress back past the start value,
   // steeply at its start (as `capsuleMotion` clamps its own).
   return easeOut(Math.min(1, Math.max(0, progress)))
+}
+
+/**
+ * Runs what starts an ease, a worklet, once the render that asks for it is on
+ * the screen. Android draws a render's new views for several frames, in which
+ * an ease already begun is not seen: it would first show most of the way
+ * there. The ease must hold on its own to what overtakes it meanwhile.
+ */
+export function afterDrawn(start: () => void): void {
+  if (Platform.OS !== 'android') {
+    start()
+    return
+  }
+  scheduleOnUI(() => {
+    'worklet'
+    requestAnimationFrame(() => {
+      requestAnimationFrame(start)
+    })
+  })
 }
 
 // Each builder here is the motion the viewer's Reduce Motion setting already

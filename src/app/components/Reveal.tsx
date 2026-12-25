@@ -23,7 +23,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
+import { afterDrawn, EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
@@ -205,6 +205,10 @@ function brighten(view: React.ComponentRef<typeof View> | null): void {
     held.style.opacity = ''
   }
 }
+
+/** What a `Reveal` is on its way to when that is no height: out, or nothing. */
+const LEAVES = -2
+const NOWHERE = -3
 
 export interface RevealProps {
   /**
@@ -426,18 +430,27 @@ function Moving({
   const whole = useCallback(() => {
     if (showing.current) grown.current?.()
   }, [])
+  // The height it was last sent to, where its motions run.
+  const aim = useSharedValue(NOWHERE)
   const ease = useCallback(
-    (to: number, comes = false, further = false) => {
+    (to: number, comes = false, further = false, drawing = false) => {
       target.current = to
       way.value = MOVES
-      height.value = withTiming(to, further ? FURTHER : SIZE, done => {
-        if (done !== true) return
-        if (autoAtRest) height.value = AUTO
-        else way.value = STANDS
-        if (comes) scheduleOnRN(whole)
-      })
+      aim.value = to
+      const go = (): void => {
+        'worklet'
+        if (aim.value !== to) return
+        height.value = withTiming(to, further ? FURTHER : SIZE, done => {
+          if (done !== true) return
+          if (autoAtRest) height.value = AUTO
+          else way.value = STANDS
+          if (comes) scheduleOnRN(whole)
+        })
+      }
+      if (drawing) afterDrawn(go)
+      else go()
     },
-    [height, way, autoAtRest, whole]
+    [height, way, aim, autoAtRest, whole]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -516,6 +529,7 @@ function Moving({
       if (same) return
       growing.current = false
       sizing.current = false
+      aim.value = NOWHERE
       if (now != null) natural.current = now
       opacity.value = 1
       if (autoAtRest) {
@@ -548,6 +562,7 @@ function Moving({
         // was last drawn, perhaps part way.
         if (target.current != null) {
           target.current = undefined
+          aim.value = NOWHERE
           height.value = AUTO
           release(inner.current)
         }
@@ -575,7 +590,7 @@ function Moving({
         // it stood at their height: it eases to their new one.
         if (Math.abs((target.current ?? now) - now) >= 1) {
           if (!autoAtRest) sizing.current = true
-          ease(now)
+          ease(now, false, false, true)
         }
         return
       }
@@ -629,10 +644,15 @@ function Moving({
     // back at once whether it is.)
     if (Platform.OS !== 'web' || height.value === AUTO) height.value = from
     way.value = MOVES
-    height.value = withTiming(none, SIZE, done => {
-      if (done === true) scheduleOnRN(gone)
+    aim.value = LEAVES
+    afterDrawn(() => {
+      'worklet'
+      if (aim.value !== LEAVES) return
+      height.value = withTiming(none, SIZE, done => {
+        if (done === true) scheduleOnRN(gone)
+      })
+      opacity.value = withTiming(0, HIDE)
     })
-    opacity.value = withTiming(0, HIDE)
   })
 
   // On the web, its children's height as each frame lays them out, before
