@@ -191,6 +191,17 @@ describe('FollowTeamScreen', function () {
     expect(calls.searches).deep.equals(['Hawk'])
   })
 
+  it('draws the team a slug finds, whose name does not hold what was typed', async function () {
+    const { client, calls } = fakeClient()
+    await render(
+      <FollowTeamScreen client={client} onOpenTeam={() => undefined} />
+    )
+    await type('hawks-7k2q9xw')
+    await settle()
+    expect(calls.searches).deep.equals(['hawks-7k2q9xw'])
+    expect(button('Follow Hawks')).not.equals(undefined)
+  })
+
   it('toggles Follow and Following', async function () {
     const { client, calls } = fakeClient()
     const opened: string[] = []
