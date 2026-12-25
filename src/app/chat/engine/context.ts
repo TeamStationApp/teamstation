@@ -13,7 +13,9 @@ import type { ChatMemory } from './store'
 
 /** Every API call the engine makes. */
 export type ChatEngineClient = ChatKeysClient &
-  Partial<Pick<TeamStationClient, 'chatBlocks' | 'setChatBlock'>> &
+  Partial<
+    Pick<TeamStationClient, 'chatBlocks' | 'setChatBlock' | 'personBySlug'>
+  > &
   Pick<
     TeamStationClient,
     | 'chatConversations'

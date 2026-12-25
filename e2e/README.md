@@ -187,6 +187,7 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 | `attachment`               | `GET /api/v1/chat/attachments/:id`                                                       |
 | `group-read`               | `GET /api/v1/leagues/:g` or `/divisions/:g`; `conversation` names the group              |
 | `umpire-requirements-read` | `GET /api/v1/leagues/:l/umpire-requirements`; `conversation` names the league            |
+| `person-by-slug`           | `GET /api/v1/users` with `slug`: the mention picker's lookup of a whole slug             |
 | `socket`                   | the upgrade of `/socket`; it takes only `fail`                                           |
 
 - `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute; requests with the same credential that arrive while it asks share that one question. A request it could not name (the API refused, failed or timed out) has no person and meets no person's rule. `conversation` matches only that conversation's path.

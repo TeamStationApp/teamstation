@@ -291,7 +291,9 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
           {
             name: 'q',
             in: 'query',
-            schema: { type: 'string', maxLength: 100, default: '' }
+            schema: { type: 'string', maxLength: 100, default: '' },
+            description:
+              'Part of a name, or the whole slug of one player, which answers them alone'
           },
           {
             name: 'cursor',

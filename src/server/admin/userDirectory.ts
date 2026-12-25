@@ -15,6 +15,7 @@ import type { Database } from '../db/database'
 import { likeLiteral } from '../db/likeText'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
+import { findSlug } from '../slugs/slugs'
 import { personAffiliations } from '../users/personAffiliations'
 import { readerOf } from '../users/readerNames'
 import { requireSignedInNodeAdmin } from './nodeAdministration'
@@ -55,10 +56,19 @@ export function directoryQueryOf(
   return { q: text, limit: size }
 }
 
+interface DirectoryRow {
+  id: string
+  display_name: string
+  avatar_path: string | null
+  email: string | null
+}
+
 /**
  * Open accounts whose name or any address holds `q`: those whose name or an
  * address starts with it first, then by name and id. Each with the address
  * that matched (or their primary) and the affiliation line Add Person shows.
+ * A whole slug is the open account it names, alone. `db` is the pool: a slug
+ * that names nothing is a write (`findSlug`).
  */
 export async function directorySearch(
   db: Kysely<Database>,
@@ -70,12 +80,9 @@ export async function directorySearch(
   if (query.q === '') return []
   const within = '%' + likeLiteral(query.q) + '%'
   const prefix = likeLiteral(query.q) + '%'
-  const { rows } = await sql<{
-    id: string
-    display_name: string
-    avatar_path: string | null
-    email: string | null
-  }>`
+  /** The accounts `q` finds, or `only`, whatever it is called. */
+  const matching = async (only?: string): Promise<DirectoryRow[]> => {
+    const { rows } = await sql<DirectoryRow>`
     with matched as (
       -- Each account's addresses are read once: whether one holds the
       -- search, whether one starts with it, and which to show.
@@ -93,11 +100,17 @@ export async function directorySearch(
         from user_emails a where a.user_id = u.id
       ) e on true
       where u.merged_into is null and u.login_enabled
+        ${only == null ? sql`` : sql`and u.id = ${only}`}
     )
     select id, display_name, avatar_path, email from matched
-    where holds
+    where ${only == null ? sql`holds` : sql`true`}
     order by starts desc, display_name, id collate "C"
     limit ${query.limit}`.execute(db)
+    return rows
+  }
+  const slug = await findSlug(db, fresh, query.q, ['user'])
+  const named = slug == null ? [] : await matching(slug.id)
+  const rows = named.length > 0 ? named : await matching()
   const lines = await personAffiliations(
     db,
     rows.map(row => row.id),

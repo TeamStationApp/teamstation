@@ -8,6 +8,7 @@ import {
   type SeasonPlayersWorld,
   seasonPlayersWorld
 } from '../../test/seasonPlayersWorld'
+import { slugFor } from '../slugs/slugs'
 import { nameAskOf, nameCursors } from '../users/namePages'
 import { runSpoken } from '../users/readerNames'
 import {
@@ -285,6 +286,23 @@ describe('a season’s players', function () {
     expect(await found('%')).deep.equals([])
     // A search says nothing of how many there are.
     expect((await read({ q: 'mookie' })).total).equals(undefined)
+  })
+
+  it('finds a player by their whole slug, alone, and nobody outside the list it is asked of', async function () {
+    const [mookie, juan, stranger] = await w.people([
+      'Mookie Betts',
+      'Juan Soto',
+      'Mike Trout'
+    ])
+    await add([mookie, juan])
+    const slugOf = async (id: string): Promise<string> =>
+      (await slugFor(w.db, { kind: 'user', id }))!
+    const page = await read({ q: await slugOf(juan) })
+    expect(ids(page.items)).deep.equals([juan])
+    expect(page.items[0].name).equals('Juan Soto')
+    expect(page).deep.include({ nextCursor: null })
+    expect(page.total).equals(undefined)
+    expect(ids(await listed({ q: await slugOf(stranger) }))).deep.equals([])
   })
 
   it('pages with no gap or repeat, players of one name split by id', async function () {
