@@ -1358,6 +1358,8 @@ describe('Coach Game (U25)', function () {
       expect(document.body.textContent).includes(
         'Mookie B was added. Their guardians were notified.'
       )
+      // Both sheets slide away before the search opens again.
+      await endModalMotion()
       await click('Add Existing Player')
       // He is on the roster now: the search no longer lists him.
       expect(node('Choose Mookie B')).equals(null)
@@ -1376,14 +1378,17 @@ describe('Coach Game (U25)', function () {
           body: { userId: userIdOfGumbo(302), jersey: null, positions: [] }
         }
       ])
-      // Back out of Add to Roster, then the search.
-      for (let sheet = 0; sheet < 2; sheet++)
+      // Back out of Add to Roster, then the search, each gone once its slide
+      // has ended.
+      for (let sheet = 0; sheet < 2; sheet++) {
         await act(async () => {
           const cancels = document.querySelectorAll<HTMLElement>(
             '[aria-label="Cancel"]'
           )
           cancels[cancels.length - 1].click()
         })
+        await endModalMotion()
+      }
       expect(node('Choose Aaron J')).equals(null)
     } finally {
       restore()

@@ -588,6 +588,8 @@ export function RosterEditor({
   /** Each opening of Create Player, so one opened as the last slides away is new. */
   const [addOpens, setAddOpens] = useState(0)
   const [searching, setSearching] = useState(false)
+  /** Each opening of Add Existing, so one opened as the last slides away is new. */
+  const [searchOpens, setSearchOpens] = useState(0)
   const [chosen, setChosen] = useState<RosterCandidate>()
   const [sharing, setSharing] = useState(false)
   // The line under the lists after an import, held with the draft and side
@@ -616,6 +618,8 @@ export function RosterEditor({
     opened: PlayerDraft
     shownAs?: PlayerDraft
   }>()
+  /** Each opening of Edit Player, so one opened as the last slides away is new. */
+  const [editOpens, setEditOpens] = useState(0)
   // People added here through Add Existing Player, by user id: on the
   // roster or in the game now, though their ids may still be the phone's.
   const [joined, setJoined] = useState<ReadonlySet<string>>(new Set())
@@ -800,6 +804,22 @@ export function RosterEditor({
   // Closed, Create Player slides back down rather than going in one frame.
   const { drawn: createSheetDrawn, onDismiss: handleCreateSheetGone } =
     useModalDrawn(adding && canCreateRosterPlayer)
+  const {
+    drawn: placeholderSheetDrawn,
+    onDismiss: handlePlaceholderSheetGone
+  } = useModalDrawn(adding && !canCreateRosterPlayer)
+  const searchOpen = searching && client != null && onAddExistingGuest != null
+  const { drawn: searchSheetDrawn, onDismiss: handleSearchSheetGone } =
+    useModalDrawn(searchOpen)
+  // Add to Roster over it, and Edit Player: each subject is held while its
+  // sheet slides away.
+  const { drawn: chosenSheetDrawn, onDismiss: handleChosenSheetGone } =
+    useModalDrawn(chosen != null)
+  const chosenShown = useLastDefined(chosen)
+  const editOpen = editingLocal != null && state.readOnly !== true
+  const { drawn: editSheetDrawn, onDismiss: handleEditSheetGone } =
+    useModalDrawn(editOpen)
+  const editingShown = useLastDefined(editingLocal)
   /**
    * Puts an existing player the server took into the draft, with the
    * candidate's short name and hands and the jersey and positions chosen,
@@ -1358,6 +1378,7 @@ export function RosterEditor({
                 : {
                     onAddExisting: () => {
                       setSearching(true)
+                      setSearchOpens(opens => opens + 1)
                     }
                   })}
               {...(coach
@@ -1374,6 +1395,7 @@ export function RosterEditor({
                       const opened = draftOfLocalPlayer(
                         readable.gameData.players[id]
                       )
+                      setEditOpens(opens => opens + 1)
                       setEditingLocal({
                         id,
                         opened,
@@ -1713,8 +1735,11 @@ export function RosterEditor({
           }}
         />
       )}
-      {searching && client != null && onAddExistingGuest != null && (
+      {searchSheetDrawn && client != null && onAddExistingGuest != null && (
         <ExistingPlayerSheet
+          key={searchOpens}
+          visible={searchOpen}
+          onDismiss={handleSearchSheetGone}
           client={client}
           teamId={draft.gameData.teams[side].id}
           gameId={draft.gamePk}
@@ -1724,28 +1749,31 @@ export function RosterEditor({
             setSearching(false)
           }}
         >
-          {chosen != null && (
+          {chosenSheetDrawn && chosenShown != null && (
             <PlayerEntrySheet
-              key={chosen.userId}
+              key={chosenShown.userId}
+              visible={chosen != null}
+              onDismiss={handleChosenSheetGone}
               existing={{
-                candidate: chosen,
+                candidate: chosenShown,
                 ...(canCreateRosterPlayer && onAddExistingRosterPlayer != null
                   ? {
                       onAddToRoster: joinExisting(
-                        chosen,
+                        chosenShown,
                         async body =>
                           await onAddExistingRosterPlayer(
                             draft.gameData.teams[side].id,
                             body,
-                            chosen
+                            chosenShown
                           ),
                         false
                       )
                     }
                   : {}),
                 onAddAsPool: joinExisting(
-                  chosen,
-                  async body => await onAddExistingGuest(side, body, chosen),
+                  chosenShown,
+                  async body =>
+                    await onAddExistingGuest(side, body, chosenShown),
                   true
                 )
               }}
@@ -1761,8 +1789,11 @@ export function RosterEditor({
           )}
         </ExistingPlayerSheet>
       )}
-      {adding && !canCreateRosterPlayer && (
+      {placeholderSheetDrawn && !canCreateRosterPlayer && (
         <PlaceholderPlayersSheet
+          key={addOpens}
+          visible={adding}
+          onDismiss={handlePlaceholderSheetGone}
           onClose={() => {
             setAdding(false)
           }}
@@ -1794,26 +1825,28 @@ export function RosterEditor({
           }}
         />
       )}
-      {editingLocal != null && state.readOnly !== true && (
+      {editSheetDrawn && editingShown != null && state.readOnly !== true && (
         <PlayerEntrySheet
-          key={`edit:${side}:${editingLocal.id}`}
+          key={`edit:${side}:${editingShown.id}:${editOpens}`}
+          visible={editOpen}
+          onDismiss={handleEditSheetGone}
           ownIdentity={
-            pooled.has(editingLocal.id) ||
+            pooled.has(editingShown.id) ||
             guests.some(
-              guest => guest.pool === true && guest.gumboId === editingLocal.id
+              guest => guest.pool === true && guest.gumboId === editingShown.id
             )
           }
           ownBats={
-            pooled.get(editingLocal.id) ??
-            guests.find(guest => guest.gumboId === editingLocal.id)?.bats ??
+            pooled.get(editingShown.id) ??
+            guests.find(guest => guest.gumboId === editingShown.id)?.bats ??
             null
           }
-          initialDraft={editingLocal.opened}
+          initialDraft={editingShown.opened}
           onClose={() => {
             setEditingLocal(undefined)
           }}
           onAdd={player => {
-            const { id, shownAs } = editingLocal
+            const { id, shownAs } = editingShown
             edit(next => {
               editLocalPlayerDraft(next, side, id, player, shownAs)
             })

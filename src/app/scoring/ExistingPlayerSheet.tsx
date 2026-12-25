@@ -42,8 +42,13 @@ export function ExistingPlayerSheet({
   excluded,
   onChoose,
   onClose,
+  visible = true,
+  onDismiss,
   children
 }: {
+  /** False while it slides away after it closed (`useModalDrawn`). */
+  visible?: boolean
+  onDismiss?: () => void
   client: TeamStationClient
   teamId: string
   gameId?: string
@@ -156,6 +161,8 @@ export function ExistingPlayerSheet({
       maxWidth={theme.rem(theme.maxContentWidthRem)}
       scroll={false}
       textCancel
+      visible={visible}
+      onDismiss={onDismiss}
       onClose={onClose}
       // The sheet's own bottom inset and padding are under the keyboard
       // while it is up: the field rides just above it.

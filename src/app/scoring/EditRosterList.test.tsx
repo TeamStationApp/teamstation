@@ -423,6 +423,11 @@ describe('Roster tab cards and selector', function () {
       })
       expect(document.body.textContent).includes('Edit Player')
       await click('Cancel')
+      // Edit Player slides back down, still drawn, until its modal has gone.
+      expect(document.querySelector('[aria-label="Save Player"]')).not.equals(
+        null
+      )
+      await endModalMotion()
       expect(document.querySelector('[aria-label="Save Player"]')).equals(null)
       await act(async () => {
         card().click()
