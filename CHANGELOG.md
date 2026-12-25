@@ -15,6 +15,9 @@
 - fixed: Tests: the phone browser sign-in types the password only once the password form is open, instead of into the e-mail code form when the page missed the tap on "Use a password instead"
 - fixed: Tests: the scoring toolbar test sets, reads and puts back Safari's toolbar layout on iOS 27, and folds and reopens its toolbar there; a phone that fails sideways is turned upright before its own layout is put back
 - changed: Test infrastructure: `e2e dump` works on a server `stack up` made: it takes off the two baseline accounts that stack up seeds, only when every account on the server proves to be one of them, nothing else on it names them by id or address, and no test setting is set, and still refuses any other server (so dump from a server nothing else has run on); a failed database command no longer prints the server's database password
+- fixed: Adding or removing a group's parent no longer fails now and then when somebody makes a team at the same moment
+- fixed: In an assessment's results on the web, moving through the headings with the keyboard brings their columns along
+- changed: At the end of a long list, the spinner and "Could not load more" fade into each other, and Retry moves nothing on the page
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades

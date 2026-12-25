@@ -23,6 +23,52 @@ describe('management parents independent of competition and games', function () 
   after(async () => {
     await f?.h.close()
   })
+  it('previews a link though somebody makes a team while the groups are read', async () => {
+    const reads = new Set<unknown>()
+    let made = false
+    const raced = f.h.db.withPlugin({
+      transformQuery(args) {
+        // The last of the groups' reads.
+        if (
+          args.node.kind === 'SelectQueryNode' &&
+          JSON.stringify(args.node.from).includes('"division_team_parents"')
+        )
+          reads.add(args.queryId)
+        return args.node
+      },
+      async transformResult(args) {
+        if (!made && reads.has(args.queryId)) {
+          made = true
+          await f.h.db
+            .insertInto('teams')
+            .values({ id: 'madeMeanwhile', name: 'Demo Made Meanwhile' })
+            .execute()
+        }
+        return args.result
+      }
+    })
+    try {
+      const preview = await previewParents(
+        raced,
+        asParentActions([
+          {
+            operation: 'detach',
+            child: { kind: 'team', id: f.teamA },
+            parent: { kind: 'division', id: f.divisionA }
+          }
+        ])
+      )
+      expect(made).equals(true)
+      expect(preview.effects.map(effect => effect.child.id)).deep.equals([
+        f.teamA
+      ])
+    } finally {
+      await f.h.db
+        .deleteFrom('teams')
+        .where('id', '=', 'madeMeanwhile')
+        .execute()
+    }
+  })
   it('supports matching regular/playoff parents and rejects conflicting league or two standalone parents', async () => {
     const actions = asParentActions([
       {
