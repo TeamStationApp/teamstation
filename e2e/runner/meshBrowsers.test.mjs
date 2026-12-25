@@ -5,6 +5,7 @@ import { excludedSet } from './mesh.mjs'
 import {
   BROWSER_GAP,
   browserCandidates,
+  browserDown,
   browserGap,
   browserPool,
   buildOf,
@@ -187,6 +188,69 @@ describe('mesh browsers', () => {
         }
       ),
       'runner:needs-mason-browser:generic: no free Mason browser carries generic (the mesh lists browser-generic-1@node-m, browser-gpu-1@node-m [gpu] (held); excluded: browser-generic-1@node-m, browser-gpu-1@node-m)'
+    )
+  })
+
+  it('answers browserDown only when every carrier is listed not ready or not available, naming each state; a free, held or in-use one is no block', () => {
+    const generic = { role: 'browser', needs: [] }
+    const down = [
+      { ...meshBrowser('browser-generic-1'), ready: false },
+      { ...meshBrowser('browser-generic-2'), available: false }
+    ]
+    assert.equal(
+      browserDown(down, generic),
+      'runner:needs-mason-browser:generic: every Mason browser that carries generic is listed not ready or not available (browser-generic-1@node-m (not ready), browser-generic-2@node-m (not available))'
+    )
+    for (const [why, other] of [
+      ['free', meshBrowser('browser-generic-3')],
+      ['held', meshBrowser('browser-generic-3', { lease: { id: 'theirs' } })],
+      ['busy', { ...meshBrowser('browser-generic-3'), busy: true }],
+      ['attached', { ...meshBrowser('browser-generic-3'), attached: true }]
+    ])
+      assert.equal(browserDown([...down, other], generic), undefined, why)
+    // A node down under a lease, busy or attached is down, not held or in use.
+    for (const [why, other] of [
+      ['held', meshBrowser('browser-generic-3', { lease: { id: 'theirs' } })],
+      ['busy', { ...meshBrowser('browser-generic-3'), busy: true }],
+      ['attached', { ...meshBrowser('browser-generic-3'), attached: true }]
+    ])
+      assert.equal(
+        browserDown([...down, { ...other, ready: false }], generic),
+        'runner:needs-mason-browser:generic: every Mason browser that carries generic is listed not ready or not available (browser-generic-1@node-m (not ready), browser-generic-2@node-m (not available), browser-generic-3@node-m (not ready))',
+        why
+      )
+    // A leased browser listed not available (as Mason lists a lease) is held, never down.
+    assert.equal(
+      browserDown(
+        [
+          ...down,
+          {
+            ...meshBrowser('browser-generic-3', { lease: { id: 'theirs' } }),
+            available: false
+          }
+        ],
+        generic
+      ),
+      undefined
+    )
+    // No carrier at all is browserGap's to say, and a GPU browser down never blocks a generic need.
+    assert.equal(browserDown([], generic), undefined)
+    assert.equal(
+      browserDown(
+        [
+          {
+            ...meshBrowser('browser-gpu-1', { features: ['gpu'] }),
+            ready: false
+          }
+        ],
+        generic
+      ),
+      undefined
+    )
+    // The gap's reason names each non-free browser's state, not "held" for all.
+    assert.equal(
+      browserGap(down, { role: 'browser', needs: ['gpu'] }),
+      'runner:needs-mason-browser:gpu: no free Mason browser carries gpu (the mesh lists browser-generic-1@node-m (not ready), browser-generic-2@node-m (not available))'
     )
   })
 
