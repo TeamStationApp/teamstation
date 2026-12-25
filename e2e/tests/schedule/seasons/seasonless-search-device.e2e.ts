@@ -183,9 +183,11 @@ async function dockedSearch(
   const found = new RegExp(`^${card} ${many} `)
   const up = await raised(run, rest)
   if (!low) {
+    // Most of the first card: on a short phone its foot is under the field,
+    // which it scrolls clear of below.
     await until(run, `${many} finds its cards`, nodes => {
       const first = shownNow(nodes, found)
-      return first != null && bottomOf(first) <= up.y
+      return first != null && first.y + first.height / 2 <= up.y
     })
     await holds(run, many, 'answered')
   }

@@ -214,7 +214,7 @@ function tab(label: string): HTMLElement {
 
 /** Every tab's slot, those of tabs on their way out too, in order. */
 function slots(): HTMLElement[] {
-  return [...list().querySelectorAll<HTMLElement>('[data-testid="tab-slot"]')]
+  return [...list().querySelectorAll<HTMLElement>('[data-testid="pill-slot"]')]
 }
 
 function slotOf(label: string): HTMLElement {
