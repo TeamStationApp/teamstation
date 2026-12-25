@@ -1,5 +1,6 @@
 import {
   asArray,
+  asBoolean,
   asEither,
   asNull,
   asNumber,
@@ -279,7 +280,7 @@ export interface SearchRosterFields {
   matched?: string[]
 }
 
-/** A person found by a search, within the reader's reach. */
+/** A person found by a search: within the reader's reach, or by their slug. */
 export interface SearchPersonResult {
   kind: 'person'
   userId: UserId
@@ -290,6 +291,11 @@ export interface SearchPersonResult {
   associations: string
   /** In mode `people` with `forTeam`: the card Add Existing Player draws. */
   roster?: SearchRosterFields
+  /**
+   * False for somebody a slug found whose page the reader cannot open. It
+   * matters only to a row that opens: one that chooses still does.
+   */
+  opens?: boolean
 }
 
 /** One row of a search's answer. */
@@ -348,7 +354,8 @@ const asSearchPersonShape = asObject({
   name: asText(TEXT_MAX),
   avatarUrl: asNullable(asText(2048)),
   associations: asText(1024),
-  roster: asOptional(asSearchRosterFields)
+  roster: asOptional(asSearchRosterFields),
+  opens: asOptional(asBoolean)
 })
 
 export const asSearchPersonResult: Cleaner<SearchPersonResult> = raw => {
@@ -361,6 +368,7 @@ export const asSearchPersonResult: Cleaner<SearchPersonResult> = raw => {
     associations: shape.associations
   }
   if (shape.roster != null) person.roster = shape.roster
+  if (shape.opens != null) person.opens = shape.opens
   return person
 }
 
