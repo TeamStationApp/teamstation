@@ -16,6 +16,7 @@ await mkdir(target, { recursive: true })
 for (const asset of [
   'index.html',
   'surface.js',
+  'appShift.js',
   'reference.html',
   'session.html',
   'session.js'
@@ -46,4 +47,9 @@ await writeFile(
     app,
     '<script src="/viewportProbe/scene.js"></script>\n<script src="/viewportProbe/surface.js"></script>\n$&'
   )
+)
+// Diagnostic only: the app's own page records itself too.
+await writeFile(
+  resolve(dir, 'index.html'),
+  index.replace(app, '<script src="/viewportProbe/appShift.js"></script>\n$&')
 )
