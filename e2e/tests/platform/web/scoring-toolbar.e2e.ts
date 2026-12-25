@@ -6,7 +6,8 @@ import { PNG } from 'pngjs'
 
 import { signInTestAccount } from '../../../../src/test/passwordFixtures'
 import type { FaultControl } from '../../../core/dropletStack'
-import type { FixtureManifest } from '../../../core/fixtures'
+import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
+import { keyboardOnScreen } from '../../../core/keyboard'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
@@ -15,6 +16,8 @@ import {
   type StackControl,
   type SurfaceNeeds
 } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
+import { recordScreen } from '../../../core/video'
 import type { GoldenOptions } from '../../../core/visual'
 import { withCleanups } from '../../../rigs/chat/cleanups'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
@@ -24,6 +27,14 @@ import {
   eachToolbarLayout,
   type ToolbarLayout
 } from '../../../rigs/platform/browserToolbarLayout'
+import { leaveRosters } from '../../../rigs/scoring/rosterFooter'
+import {
+  type Scorer,
+  SCORER_ROLE,
+  scorerOn,
+  textOf,
+  until
+} from '../../../rigs/scoring/scorerSheets'
 import {
   expectSwapped,
   remotePitch,
@@ -31,26 +42,31 @@ import {
 } from '../../../rigs/scoringLayout'
 import { freshReading, type Reading } from '../../../rigs/scoringViewport'
 import {
+  bandMatchesFoot,
+  drawnMenu,
   foldSafariToolbar,
   footColours,
+  grassRows,
+  hideSafariToolbar,
   nativeFooterRows,
   reopenSafariToolbar,
   requireStagedProbe,
+  safariToolbarShown,
   tapViewportBall
 } from '../../../rigs/scoringViewportPhone'
+import { tapPoint } from '../../../rigs/tapPoint'
+import {
+  beginRoster,
+  menuRosters,
+  pageBack,
+  press,
+  type Roster,
+  shown,
+  tapPlayer
+} from '../../scoring/roster-edit/player-settings.e2e'
 
 const grass = 'rgb(79, 121, 56)'
 const COVER = 'Rotate to portrait to continue scoring.'
-
-/**
- * Known fault, so no golden: with Safari's toolbar layout on Top and the
- * toolbar hidden, iOS 27 draws the whole scoring page 103 px too high, and
- * its menu and sound buttons end behind the status bar. `root.top` in
- * `toolbar-layout.json` records it (-103, where the other layouts have 0).
- * Once the page stays in place, pin this state and expect `root.top` at the
- * visible top in every state.
- */
-const UNPINNED = 'scoring-top-collapsed'
 
 /**
  * A phone browser's screen as a golden: its address field shows the pool
@@ -132,16 +148,36 @@ async function swapWorld(
   return world
 }
 
-/** Runs `body` in each toolbar layout of the surface's browser. */
+/** Counts the Balls the stack holds for `game`, as `account` reads them. */
+async function ballCounter(
+  origin: string,
+  game: string,
+  account: FixtureAccount
+): Promise<() => Promise<number>> {
+  const token = await signInTestAccount(origin + '/api/v1', account)
+  return async () => {
+    const events = await readJson(origin, `/api/v1/games/${game}/events`, {
+      headers: { authorization: 'Bearer ' + token }
+    })
+    return [...JSON.stringify(events).matchAll(/"call":\{"code":"B"/g)].length
+  }
+}
+
+/** Runs `body` in each toolbar layout of the surface's browser, or in `layouts`. */
 async function eachLayout(
   ctx: HarnessContext,
   m: any,
-  body: (layout: ToolbarLayout) => Promise<void>
+  body: (layout: ToolbarLayout) => Promise<void>,
+  layouts?: ToolbarLayout[]
 ): Promise<void> {
   const evidence = (name: string, data: string | Buffer): void => {
     writeFileSync(ctx.artifact(name), data)
   }
-  await eachToolbarLayout(m, { ...browserAppOf(ctx.surface), evidence }, body)
+  await eachToolbarLayout(
+    m,
+    { ...browserAppOf(ctx.surface), evidence, layouts },
+    body
+  )
 }
 
 /** Turns the phone upright and leaves the probe's page, each on its own. */
@@ -290,6 +326,15 @@ async function stripIn(
   }
 }
 
+/** What `above-toolbar` keeps of each state. */
+interface AboveState {
+  reading: Reading
+  colours: number[][]
+  footerRows: number
+  /** Where the phone draws the menu's button, with Top's toolbar hidden. */
+  drawn?: { y: number; expected: number }
+}
+
 async function aboveToolbar(ctx: HarnessContext): Promise<void> {
   const control = controlOf(ctx)
   const origin = ctx.stack.origin
@@ -298,10 +343,7 @@ async function aboveToolbar(ctx: HarnessContext): Promise<void> {
   const { platform, appId } = browserAppOf(ctx.surface)
   const ios = platform === 'ios'
   const m = await ctx.attach('phone', { platform, appId })
-  const results: Record<
-    string,
-    { reading: Reading; colours: number[][]; footerRows: number }
-  > = {}
+  const results: Record<string, AboveState> = {}
   await withCleanups(async () => {
     await eachLayout(ctx, m, async layout => {
       await aboveIn(ctx, m, control, world, layout, ios, results)
@@ -325,10 +367,7 @@ async function aboveIn(
   world: FixtureManifest,
   layout: ToolbarLayout,
   ios: boolean,
-  results: Record<
-    string,
-    { reading: Reading; colours: number[][]; footerRows: number }
-  >
+  results: Record<string, AboveState>
 ): Promise<void> {
   const origin = ctx.stack.origin
   const run = randomUUID()
@@ -343,16 +382,7 @@ async function aboveIn(
   await m.setOrientation({ orientation: 'PORTRAIT' })
   await clearSignInLimits(ctx)
   await signInOnPhone(m, world.accounts.scorekeeper, origin, ios)
-  const token = await signInTestAccount(
-    origin + '/api/v1',
-    world.accounts.coach
-  )
-  const balls = async (): Promise<number> => {
-    const events = await readJson(origin, `/api/v1/games/${game}/events`, {
-      headers: { authorization: 'Bearer ' + token }
-    })
-    return [...JSON.stringify(events).matchAll(/"call":\{"code":"B"/g)].length
-  }
+  const balls = await ballCounter(origin, game, world.accounts.coach)
   for (const channel of ['scoring', 'reference']) {
     await m.setOrientation({ orientation: 'PORTRAIT' })
     // Once turned sideways and back, Safari on iOS 27 folds its toolbar on a
@@ -382,7 +412,11 @@ async function aboveIn(
             ? await nativeFooterRows(m, pixels, r)
             : results[scoringKey].footerRows
         const colours = footColours(pixels, footerRows)
-        results[key] = { reading: r, colours, footerRows }
+        const drawn =
+          channel === 'scoring' && layout === 'top' && state === 'collapsed'
+            ? await drawnMenu(m, r)
+            : undefined
+        results[key] = { reading: r, colours, footerRows, drawn }
         writeFileSync(
           ctx.artifact('toolbar-layout.json'),
           JSON.stringify(results, null, 2) + '\n'
@@ -395,6 +429,12 @@ async function aboveIn(
           const { root, strip, deck } = r
           if (root == null || strip == null || deck == null)
             throw new Error('Missing scoring geometry')
+          expect(root.top, 'scorer at the visible top').closeTo(0, 1)
+          if (drawn != null)
+            expect(drawn.y, 'menu button drawn in its place').closeTo(
+              drawn.expected,
+              2
+            )
           expect(root.height, 'small viewport').closeTo(r.small, 1)
           expect(strip.bottom, 'strip at root foot').closeTo(root.bottom, 1)
           expect(deck.height, 'whole pitch deck').closeTo(120, 1)
@@ -418,11 +458,7 @@ async function aboveIn(
             ).equals(true)
         }
         const name = [channel, layout, state].join('-')
-        await ctx.checkpoint(
-          name,
-          name === UNPINNED ? {} : { golden: await phoneGolden(m) },
-          m
-        )
+        await ctx.checkpoint(name, { golden: await phoneGolden(m) }, m)
         return r
       }
       /**
@@ -522,9 +558,447 @@ async function aboveIn(
   }
 }
 
+type FreshReading = ReturnType<typeof freshReading>
+
+/** Whether the page has more room than with Safari's toolbar shown. */
+const toolbarHidden = (r: Reading): boolean => r.bottom - r.top > r.small + 8
+
+/** The scoring page once two readings in a row that match have all in one place. */
+async function restingReading(
+  fresh: FreshReading,
+  match: (r: Reading) => boolean
+): Promise<Reading> {
+  const places = (r: Reading): string =>
+    JSON.stringify([
+      r.top,
+      r.bottom,
+      r.scrollY,
+      r.root,
+      r.menu,
+      r.deck,
+      r.layers
+    ])
+  let last = await fresh('scoring', match)
+  for (let look = 0; look < 10; look++) {
+    const next = await fresh('scoring', match)
+    if (places(next) === places(last)) return next
+    last = next
+  }
+  throw new Error('The scoring page did not come to rest')
+}
+
+/** A reading of the scoring page, with where the phone draws its menu button. */
+interface Placed {
+  reading: Reading
+  drawn: { y: number; expected: number }
+}
+
+/** The page is in its place under Top's hidden toolbar, as read and as drawn. */
+function expectInPlace({ reading, drawn }: Placed): void {
+  expect(reading.root?.top, 'scorer at the visible top').closeTo(0, 1)
+  expect(drawn.y, 'menu button drawn in its place').closeTo(drawn.expected, 2)
+}
+
+function expectNoDrift(reading: Reading): void {
+  expect(reading.rootDrift, 'scorer in place in every frame').at.most(1)
+}
+
+/** Films `body`. The moves have no other proof, so a phone that refuses is Blocked. */
+async function filmed(
+  ctx: HarnessContext,
+  m: any,
+  name: string,
+  body: () => Promise<void>
+): Promise<void> {
+  let began = false
+  try {
+    await recordScreen(m, ctx.runDir, name, async () => {
+      began = true
+      await body()
+    })
+  } catch (error) {
+    if (began) throw error
+    throw new BlockedError(
+      `the phone did not record its screen: ${String(error)}`,
+      { cause: error }
+    )
+  }
+}
+
+/** Waits for the stack to hold `expected` Balls, and no other number after that. */
+async function expectBalls(
+  balls: () => Promise<number>,
+  expected: number,
+  what: string
+): Promise<void> {
+  await until(balls, count => count === expected, what)
+  await pause(2000)
+  expect(await balls(), what).equals(expected)
+}
+
+/** Holds Undo until the scoring history opens above it. */
+async function openHistory(s: Scorer): Promise<void> {
+  const undo = (await s.nodes()).find(
+    node => textOf(node)?.startsWith('Undo ') === true && node.bounds != null
+  )?.bounds
+  if (undo == null) throw new Error('There is no Undo to hold')
+  await s.m.tapOnPoint({
+    ...tapPoint({
+      x: undo.x + undo.width / 2,
+      y: undo.y + undo.height / 2
+    }),
+    duration: 2200
+  })
+}
+
+/** Opens the scoring page with the probe on it, in a Safari started again. */
+async function openProbe(
+  m: any,
+  origin: string,
+  run: string,
+  game: string
+): Promise<void> {
+  await m.launchApp({ appId: SAFARI, stopApp: true })
+  await m.openLink({
+    link: `${origin}/viewportProbe/scoring.html?run=${run}&game=${game}`,
+    browser: true
+  })
+}
+
+/** How far a menu's foot stands above the deck while Top's toolbar is hidden. */
+const MENU_ABOVE_DECK = 13
+
+/**
+ * The scoring page as Safari's Top toolbar hides and shows, filmed: where it
+ * is drawn, the band above it, a Ball, the menus and the history over it. The
+ * film alone shows the scorer's motion against Safari's slide: the page cannot
+ * see that slide, so nothing here asserts it.
+ */
+async function topHidden(ctx: HarnessContext): Promise<void> {
+  const control = controlOf(ctx)
+  const origin = ctx.stack.origin
+  await requireStagedProbe(origin)
+  const world = await ctx.fixture('coach-game')
+  const game = world.ids.game
+  const { platform, appId } = browserAppOf(ctx.surface)
+  const m = await ctx.attach('phone', { platform, appId })
+  const s = scorerOn(m, ctx.surface, origin, ctx.artifact)
+  const run = randomUUID()
+  const fresh = freshReading(probeControl(control), run)
+  const states: Record<string, unknown> = {}
+
+  const place = async (
+    name: string,
+    match: (r: Reading) => boolean
+  ): Promise<Placed> => {
+    const reading = await restingReading(fresh, match)
+    const placed = { reading, drawn: await drawnMenu(m, reading) }
+    states[name] = placed
+    return placed
+  }
+  const body = async (): Promise<void> => {
+    await clearSignInLimits(ctx)
+    await signInOnPhone(m, world.accounts.scorekeeper, origin, true)
+    const balls = await ballCounter(origin, game, world.accounts.coach)
+    await openProbe(m, origin, run, game)
+    await s.shown('^Open scoring menu$', 60000)
+    const shownFirst = await place('shown', r => !toolbarHidden(r))
+
+    await filmed(ctx, m, 'top-toolbar-hides-and-shows', async () => {
+      await pause(1000)
+      await hideSafariToolbar(m)
+      await pause(3000)
+      const hidden = await place('hidden', toolbarHidden)
+      const { reading, drawn } = hidden
+      const pixels = PNG.sync.read(Buffer.from(await m.screenshot()))
+      const pageTop = drawn.y - (reading.menu?.top ?? 0)
+      const foot = footColours(pixels, grassRows(pixels, reading))
+      const band = (pageTop * pixels.width) / reading.width
+      states.band = { rows: band, foot }
+      await ctx.checkpoint('top-hidden', {}, m)
+      expectInPlace(hidden)
+      expect(
+        bandMatchesFoot(pixels, band, foot),
+        'the band above the page is the grass below it'
+      ).equals(true)
+
+      const before = await balls()
+      await tapViewportBall(m, true)
+      await expectBalls(balls, before + 1, 'one more Ball on the stack')
+
+      // On the field near its top, above every menu and beside the pill.
+      const away = tapPoint({ x: reading.width / 2, y: pageTop + 48 })
+      /** Opens a layer, keeps its picture and its places, and closes it. */
+      const layer = async (
+        name: string,
+        last: string,
+        open: () => Promise<void>
+      ): Promise<Required<Pick<Reading, 'layers' | 'deck'>>> => {
+        await open()
+        const { layers, deck } = await restingReading(
+          fresh,
+          r => toolbarHidden(r) && r.layers?.[last] != null
+        )
+        states[name] = { layers, deck }
+        await ctx.checkpoint(name, {}, m)
+        await m.tapOnPoint(away)
+        await fresh(
+          'scoring',
+          r =>
+            r.layers?.more == null &&
+            r.layers?.outcomes == null &&
+            r.layers?.history == null
+        )
+        if (layers == null || deck == null)
+          throw new Error(`The reading of ${name} has no layers or no deck`)
+        return { layers, deck }
+      }
+
+      const more = await layer(
+        'top-hidden-more-menu',
+        'basePanel',
+        async () => {
+          await s.tap('More')
+          await s.tap('Put Batter on Base')
+        }
+      )
+      expect(more.layers.more?.top, 'More below the pill').at.least(0)
+      expect(
+        more.deck.top - (more.layers.more?.bottom ?? NaN),
+        'More just above the deck'
+      ).closeTo(MENU_ABOVE_DECK, 3)
+      expect(
+        more.layers.basePanel?.top,
+        'the bases beside Put Batter on Base'
+      ).closeTo(more.layers.baseRow?.top ?? NaN, 2)
+
+      const outcome = await layer(
+        'top-hidden-outcome-menu',
+        'outPanel',
+        async () => {
+          await s.tap('Swing in Play')
+          await s.tap('Batter Out')
+        }
+      )
+      const { outcomes, outRow, outPanel } = outcome.layers
+      if (outcomes == null || outRow == null || outPanel == null)
+        throw new Error('The outcome menu was not read whole')
+      expect(outcomes.top, 'outcomes below the pill').at.least(0)
+      expect(
+        outcome.deck.top - outcomes.bottom,
+        'outcomes just above the deck'
+      ).closeTo(MENU_ABOVE_DECK, 3)
+      // Beside its row, or as low as it goes: 8 px above the deck.
+      if (Math.abs(outPanel.top - outRow.top) > 2)
+        expect(
+          outcome.deck.top - outPanel.bottom,
+          'the outs beside Batter Out, or just above the deck'
+        ).closeTo(8, 2)
+
+      const { layers } = await layer(
+        'top-hidden-history',
+        'history',
+        async () => {
+          await openHistory(s)
+        }
+      )
+      expect(
+        (layers.undo?.top ?? NaN) - (layers.history?.bottom ?? NaN),
+        'the history just above Undo'
+      ).within(-1, 12)
+
+      await reopenSafariToolbar(m, true, 'top')
+      await pause(3000)
+      const again = await place('shown-again', r => !toolbarHidden(r))
+      await ctx.checkpoint('top-shown-again', {}, m)
+      expect(again.reading.root?.top, 'scorer back at the top').closeTo(0, 1)
+      expect(again.drawn.y, 'menu button back in its place').closeTo(
+        shownFirst.drawn.y,
+        1
+      )
+      expect(again.reading.documentId, 'the same page throughout').equals(
+        shownFirst.reading.documentId
+      )
+      expectNoDrift(again.reading)
+
+      // Only filmed: where a menu that is open stands as the toolbar hides.
+      await s.tap('More')
+      await fresh('scoring', r => r.layers?.more != null)
+      await hideSafariToolbar(m)
+      await pause(3000)
+      await m.tapOnPoint(away)
+      await fresh('scoring', r => r.layers?.more == null)
+      await reopenSafariToolbar(m, true, 'top')
+      await pause(1500)
+    })
+  }
+  await withCleanups(async () => {
+    await eachLayout(ctx, m, body, ['top'])
+  }, [
+    () => {
+      writeFileSync(
+        ctx.artifact('top-hidden.json'),
+        JSON.stringify(states, null, 2) + '\n'
+      )
+    },
+    ...leavePage(m, origin)
+  ])
+}
+
+/** The roster world's scorer, signed in: once more when Safari lost a tap on the form. */
+async function signedInRoster(ctx: HarnessContext): Promise<Roster> {
+  try {
+    return await beginRoster(ctx)
+  } catch (error) {
+    if (error instanceof BlockedError) throw error
+    await pause(3000)
+    return await beginRoster(ctx)
+  }
+}
+
+/**
+ * Back from a player's settings to the scorer. With Top's toolbar hidden the
+ * page's Back lies under Safari's address pill, and a tap there only brings
+ * the toolbar back: Back is tapped again once it has.
+ */
+async function leaveSettings(roster: Roster): Promise<void> {
+  const { s } = roster
+  for (let tap = 0; tap < 2; tap++) {
+    if ((await s.find('JERSEY NUMBER')) == null) break
+    await pageBack(s)
+    await pause(2000)
+  }
+  await shown(roster, 'Tap player to edit.')
+  await leaveRosters(s.m)
+  await s.shown('^Open scoring menu$', 20000)
+}
+
+/**
+ * The scorer keeps to the visible top under Top's hidden toolbar as it is
+ * left, opened and covered by a player's settings, and after the keyboard
+ * of a scoring sheet, filmed. One page throughout: a new one would forget
+ * the drift it measured.
+ */
+async function topHiddenVisits(ctx: HarnessContext): Promise<void> {
+  const control = controlOf(ctx)
+  const origin = ctx.stack.origin
+  await requireStagedProbe(origin)
+  const roster = await signedInRoster(ctx)
+  const { s, game, world } = roster
+  const { m } = s
+  const run = randomUUID()
+  const fresh = freshReading(probeControl(control), run)
+  const states: Record<string, unknown> = {}
+
+  const place = async (name: string): Promise<Placed> => {
+    const reading = await restingReading(fresh, toolbarHidden)
+    const placed = { reading, drawn: await drawnMenu(m, reading) }
+    states[name] = placed
+    expectInPlace(placed)
+    return placed
+  }
+  /** The scorer at rest with the toolbar hidden, again if Safari brought it back. */
+  const hiddenPlace = async (name: string): Promise<Placed> => {
+    if (!toolbarHidden(await fresh('scoring', () => true)))
+      await hideSafariToolbar(m)
+    return await place(name)
+  }
+  const body = async (): Promise<void> => {
+    const balls = await ballCounter(origin, game, world.accounts.scorer)
+    await openProbe(m, origin, run, game)
+    await s.shown('^Open scoring menu$', 60000)
+    const first = await hiddenPlace('scoring')
+
+    await filmed(ctx, m, 'top-hidden-open-leave-push', async () => {
+      await pause(1000)
+      await s.menu('Exit Current Game')
+      await s.shown('^(Score|Full game scoring)$', 30000)
+      await pause(2000)
+      if (await safariToolbarShown(m)) {
+        await hideSafariToolbar(m)
+        await pause(1500)
+      }
+      await ctx.checkpoint('top-hidden-game-page', {}, m)
+      if ((await s.find('Full game scoring')) == null) await s.tap('Score')
+      await s.shown('^Full game scoring$', 20000)
+      await pause(1200)
+      await s.tap('Full game scoring')
+      await s.shown('^Open scoring menu$', 60000)
+      await pause(2000)
+      expect(
+        toolbarHidden(await fresh('scoring', () => true)),
+        'the toolbar is still hidden as scoring opens'
+      ).equals(true)
+      await place('opened-again')
+
+      await menuRosters(roster)
+      await press(roster, 'Roster')
+      await tapPlayer(roster, 'Mookie Betts')
+      await shown(roster, 'JERSEY NUMBER')
+      await pause(1500)
+      await ctx.checkpoint('top-hidden-player-settings', {}, m)
+      await leaveSettings(roster)
+      await pause(1500)
+    })
+    const visited = await hiddenPlace('after-visits')
+    expect(visited.reading.documentId, 'the same page throughout').equals(
+      first.reading.documentId
+    )
+    expectNoDrift(visited.reading)
+
+    const before = await balls()
+    await tapViewportBall(m, true)
+    await expectBalls(balls, before + 1, 'one more Ball on the stack')
+    const held = await hiddenPlace('before-keyboard')
+    await filmed(ctx, m, 'top-hidden-keyboard', async () => {
+      await openHistory(s)
+      await pause(1000)
+      await s.tapStarts('Tag event: ')
+      await s.shown('^New tag$', 15000)
+      await typeIntoField(m, { id: 'New tag', name: 'New tag' }, 'wow')
+      await ctx.checkpoint('top-hidden-keyboard-up', {}, m)
+      // The keyboard's return key sends the field, which saves the tag.
+      await m.pressKey({ key: 'Enter' })
+      await pause(500)
+      if ((await s.find('Save tag')) != null) await s.tap('Save tag')
+      await s.gone('New tag')
+      await until(
+        async () => keyboardOnScreen(await m.hierarchy()),
+        up => !up,
+        'the keyboard to close'
+      )
+      await pause(2000)
+    })
+    const { plays, currentPlay } = await roster.book()
+    expect(
+      JSON.stringify([plays, currentPlay]),
+      'the tag is on the stack'
+    ).contains('"wow"')
+    // Not hidden again first: the keyboard itself must leave the page in place.
+    const after = await place('after-keyboard')
+    expect(
+      after.reading.scrollY,
+      'the scroll from before the keyboard'
+    ).closeTo(held.reading.scrollY ?? NaN, 1)
+    await s.tapStarts('Undo ')
+    await expectBalls(balls, before, 'Undo takes back one pitch')
+  }
+  await withCleanups(async () => {
+    await eachLayout(ctx, m, body, ['top'])
+  }, [
+    () => {
+      writeFileSync(
+        ctx.artifact('top-hidden-visits.json'),
+        JSON.stringify(states, null, 2) + '\n'
+      )
+    },
+    ...leavePage(m, origin)
+  ])
+}
+
 /** The phone and, for `bottom-strip`, the second scorer's browser. */
 const phone = (device: 'ios-phone' | 'android-phone'): SurfaceNeeds => ({
-  devices: [{ role: 'phone', needs: [device, 'gpu'], simulator: 'never' }],
+  devices: [{ role: SCORER_ROLE, needs: [device, 'gpu'], simulator: 'never' }],
   // The second scorer's scoring page draws in 3D.
   browser: { role: 'peer', needs: ['gpu'] }
 })
@@ -539,7 +1013,7 @@ export default defineHarness({
     'src/app/field/BaseballScreen.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['coach-game'],
+  fixtures: ['coach-game', 'roster-edit'],
   exclusive: false,
   // Each scenario runs once per toolbar layout of the surface's browser,
   // set through the phone's settings (`rigs/platform/browserToolbarLayout`).
@@ -560,6 +1034,13 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'bottom-strip': bottomStrip,
-    'above-toolbar': aboveToolbar
+    'above-toolbar': aboveToolbar,
+    'top-hidden': topHidden,
+    'top-hidden-visits': topHiddenVisits
+  },
+  // Only Safari on an iPhone has a Top toolbar that hides on this page.
+  scenarioOn: {
+    'top-hidden': ['web-safari-ios'],
+    'top-hidden-visits': ['web-safari-ios']
   }
 })

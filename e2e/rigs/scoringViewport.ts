@@ -12,9 +12,15 @@ export interface Reading {
   documentId: string
   width: number
   small: number
+  /** The visible page's top and foot, in the client pixels every box is in. */
   top: number
   bottom: number
+  scrollY?: number
   root?: ViewportBox
+  /** The scorer's largest distance from the visible top in any frame so far. */
+  rootDrift?: number
+  /** The menus, their submenus, the history and Undo, while on the page. */
+  layers?: Partial<Record<string, ViewportBox>>
   strip?: ViewportBox
   deck?: ViewportBox
   catcher?: number
