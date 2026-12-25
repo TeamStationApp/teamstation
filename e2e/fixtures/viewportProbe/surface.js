@@ -34,6 +34,23 @@
     return { top, bottom, left, right, width, height }
   }
   const box = id => rectOf('[data-testid="' + id + '"]')
+  // How far the scorer has been from the visible top, in any frame so far:
+  // its place in its scene, which slides, against the window's scroll. It is
+  // 0 for a scorer that follows the scroll, also under a pushed page.
+  let rootDrift
+  const follow = () => {
+    const scorer =
+      document.querySelector('[data-testid="scoring-viewport"]') ??
+      document.querySelector('[data-testid="scoring-loading"]')
+    const scene = scorer?.closest('[data-scene]')
+    if (scene) {
+      const place =
+        scorer.getBoundingClientRect().top - scene.getBoundingClientRect().top
+      rootDrift = Math.max(rootDrift ?? 0, Math.abs(place - window.scrollY))
+    }
+    window.requestAnimationFrame(follow)
+  }
+  window.requestAnimationFrame(follow)
   const matrix = query.has('geometry')
   const timer = setInterval(() => {
     if (document.hidden) return
@@ -50,7 +67,9 @@
       return
     const viewport = window.visualViewport
     const insets = window.getComputedStyle(probe)
-    const top = viewport?.offsetTop ?? 0
+    // The visible top as the boxes are read, from the window's own top. While
+    // iOS 27 hides a Top toolbar, `offsetTop` is 103 with that top visible.
+    const top = viewport ? viewport.pageTop - window.scrollY : 0
     const bottom = top + (viewport?.height ?? window.innerHeight)
     let exposed
     if (root && bottom > root.bottom + 2) {
@@ -110,9 +129,21 @@
       small: probe.getBoundingClientRect().height,
       top,
       bottom,
+      scrollY: window.scrollY,
       root,
+      rootDrift,
       strip,
       deck,
+      layers: {
+        more: rectOf('[aria-label="More scoring actions"]'),
+        baseRow: rectOf('[data-more="Put Batter on Base"]'),
+        basePanel: rectOf('[aria-label="Batter base"]'),
+        outcomes: rectOf('[aria-label="Swing in Play outcomes"]'),
+        outRow: rectOf('[data-outcome="Batter Out"]'),
+        outPanel: rectOf('[aria-label="Batter Out options"]'),
+        history: box('scoring-tag-history'),
+        undo: rectOf('[aria-label^="Undo "]')
+      },
       catcher: document
         .querySelector('[data-position="C"]')
         ?.getBoundingClientRect().bottom,
