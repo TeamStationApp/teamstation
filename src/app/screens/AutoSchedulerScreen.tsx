@@ -64,7 +64,8 @@ import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import type { SpreadsheetHandle } from '../components/SpreadsheetTable'
-import { linesSize, WarningCard } from '../components/WarningLines'
+import { useMotionPreference } from '../components/useMotionPreference'
+import { WarningCard, WarningLines } from '../components/WarningLines'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
@@ -1643,8 +1644,10 @@ function RunRows({
 }
 
 /**
- * The early warnings: the yellow card, or that there are none, one fading over
- * the other in a box that grows or shrinks once between them.
+ * The early warnings: the yellow card, or that there are none. With motion on
+ * one fades over the other in a box that grows or shrinks once between them.
+ * With Reduce Motion on each comes and goes where it stands: a box whose
+ * height changes would not fade over to a new place on the page.
  */
 export function EarlyWarnings({
   checks,
@@ -1654,21 +1657,26 @@ export function EarlyWarnings({
   gap: number
 }): React.ReactElement {
   const styles = getStyles(useTheme())
+  const reduced = useMotionPreference(true)
   const lines = checks.map(check => ({
     key: `${check.divisionId}:${check.kind}:${check.message}`,
     text: `${check.blocking ? 'Must fix: ' : ''}${check.message}`
   }))
   const none = lines.length === 0
-  return (
-    <MovedReveal resizes size={linesSize(lines)} gapBefore={gap}>
+  const note = <Text style={styles.meta}>No early warnings.</Text>
+  return reduced ? (
+    <>
+      <MovedReveal shown={none} gapBefore={gap}>
+        {note}
+      </MovedReveal>
+      <WarningLines testID="early-warnings" gap={gap} lines={lines} />
+    </>
+  ) : (
+    <Reveal resizes gapBefore={gap}>
       <CrossFade id={none ? 'none' : 'card'}>
-        {none ? (
-          <Text style={styles.meta}>No early warnings.</Text>
-        ) : (
-          <WarningCard testID="early-warnings" lines={lines} />
-        )}
+        {none ? note : <WarningCard testID="early-warnings" lines={lines} />}
       </CrossFade>
-    </MovedReveal>
+    </Reveal>
   )
 }
 

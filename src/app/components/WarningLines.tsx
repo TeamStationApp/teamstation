@@ -17,7 +17,7 @@ const CARD = 'card'
 const keyOf = (line: WarningLine): string => line.key
 
 /** What decides the height of a card of these lines, as `MovedReveal` asks. */
-export const linesSize = (lines: readonly WarningLine[]): string =>
+const linesSize = (lines: readonly WarningLine[]): string =>
   JSON.stringify(lines)
 
 /**
@@ -45,10 +45,7 @@ export function WarningLines({
   )
 }
 
-/**
- * The card itself, for a `MovedReveal` whose `size` is its `linesSize`: a line
- * that comes or goes in it moves the ones under it.
- */
+/** The card itself: a line that comes or goes in it moves the ones under it. */
 export function WarningCard({
   lines,
   testID

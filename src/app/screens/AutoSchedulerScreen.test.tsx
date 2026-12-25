@@ -36,6 +36,7 @@ import {
   fill,
   find,
   mount as mountAlone,
+  preferMotion,
   press,
   settle,
   text,
@@ -49,6 +50,7 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import { CrossFade } from '../components/CrossFade'
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { markLeagueChanged } from '../scheduling/schedulerRun'
@@ -2710,56 +2712,67 @@ describe('the Auto-Scheduler setup', () => {
     }
   })
 
-  it('swaps its early-warnings card for “No early warnings.” and back, a line that has gone leaving the card', async () => {
-    const odd: SchedulingCheck = {
-      kind: 'oddTotal',
-      divisionId: 'sea_a',
-      message: 'Demo Regular is one game short.',
-      blocking: false
-    }
-    const none: SchedulingCheck = {
-      kind: 'noGames',
-      divisionId: 'sea_a',
-      message: 'Demo Regular has no games to schedule.',
-      blocking: true
-    }
-    let draw: (checks: SchedulingCheck[]) => void = () => undefined
-    function Host(): React.ReactElement {
-      const [checks, setChecks] = React.useState([none, odd])
-      draw = setChecks
-      return <EarlyWarnings checks={checks} gap={16} />
-    }
-    const change = async (checks: SchedulingCheck[]): Promise<void> => {
-      await act(async () => {
-        draw(checks)
-      })
-      await settle(600)
-    }
-    const card = (): string | undefined =>
-      document.querySelector('[data-testid="early-warnings"]')?.textContent ??
-      undefined
-    await mount(<Host />)
-    expect(card()).equals(`Must fix: ${none.message}${odd.message}`)
-    await change([odd])
-    expect(card()).equals(odd.message)
-    await change([])
-    expect(card()).equals(undefined)
-    expect(text()).includes('No early warnings.')
-    await act(async () => {
-      draw([none])
+  for (const reduced of [false, true])
+    it(`swaps its early-warnings card for “No early warnings.” and back, a line that has gone leaving the card, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      const odd: SchedulingCheck = {
+        kind: 'oddTotal',
+        divisionId: 'sea_a',
+        message: 'Demo Regular is one game short.',
+        blocking: false
+      }
+      const none: SchedulingCheck = {
+        kind: 'noGames',
+        divisionId: 'sea_a',
+        message: 'Demo Regular has no games to schedule.',
+        blocking: true
+      }
+      let draw: (checks: SchedulingCheck[]) => void = () => undefined
+      function Host(): React.ReactElement {
+        const [checks, setChecks] = React.useState([none, odd])
+        draw = setChecks
+        return <EarlyWarnings checks={checks} gap={16} />
+      }
+      const change = async (checks: SchedulingCheck[]): Promise<void> => {
+        await act(async () => {
+          draw(checks)
+        })
+        await settle(600)
+      }
+      const card = (): string | undefined =>
+        document.querySelector('[data-testid="early-warnings"]')?.textContent ??
+        undefined
+      const undo = preferMotion(reduced)
+      try {
+        await mount(<Host />)
+        expect(card()).equals(`Must fix: ${none.message}${odd.message}`)
+        await change([odd])
+        expect(card()).equals(odd.message)
+        await change([])
+        expect(card()).equals(undefined)
+        expect(text()).includes('No early warnings.')
+        await act(async () => {
+          draw([none])
+        })
+        if (reduced)
+          // Each in a place of its own, so that the note fades where it stood.
+          expect(propsOf(CrossFade)).length(0)
+        else {
+          // In one box, which grows once: the note goes over the card, taking no
+          // room of its own.
+          let over: HTMLElement | null = drawn('No early warnings.')
+          while (over != null && over.style.position !== 'absolute')
+            over = over.parentElement
+          expect(over?.parentElement?.textContent).equals(
+            `Must fix: ${none.message}No early warnings.`
+          )
+        }
+        await settle(600)
+        expect(card()).equals(`Must fix: ${none.message}`)
+        expect(text()).not.includes('No early warnings.')
+      } finally {
+        undo()
+      }
     })
-    // In one box, which grows once: the note goes over the card, taking no
-    // room of its own.
-    let over: HTMLElement | null = drawn('No early warnings.')
-    while (over != null && over.style.position !== 'absolute')
-      over = over.parentElement
-    expect(over?.parentElement?.textContent).equals(
-      `Must fix: ${none.message}No early warnings.`
-    )
-    await settle(600)
-    expect(card()).equals(`Must fix: ${none.message}`)
-    expect(text()).not.includes('No early warnings.')
-  })
 
   it('moves its buttons with Reduce Motion on as an early warning or the previous preview comes or goes above them', async () => {
     const fake = fakeClient(setupOf())
