@@ -713,6 +713,28 @@ describe('the scheduler input of several leagues', () => {
     ])
   })
 
+  it('counts a published crossover of a group under each division once one of its teams has left', async () => {
+    const between = (home: string, away: string): Record<string, unknown> => ({
+      ...gameOf('gam_cross', 'sea_west', [home, away]),
+      cross_division_id: 'sea_east'
+    })
+    for (const teams of [
+      ['tem_hawks', 'tem_gone'],
+      ['tem_gone', 'tem_rays'],
+      // Moved into the other team's own division.
+      ['tem_hawks', 'tem_owls']
+    ]) {
+      const { snap } = await multi({}, [between(teams[0], teams[1])])
+      mock.restoreAll()
+      expect(
+        snap.engine.fixed.map(({ key, divisionId }) => [key, divisionId])
+      ).deep.equals([
+        ['gam_cross', 'sea_west'],
+        ['gam_cross', 'sea_east']
+      ])
+    }
+  })
+
   it('counts a waiting game with another league for the visitors’ division too', async () => {
     const proposal = (id: string): Record<string, unknown> => ({
       terms: {
