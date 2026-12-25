@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 
 import { HARNESS_MAILBOX } from '../../src/server/dev/fixtures/address'
@@ -417,6 +418,33 @@ export function normalizedNeeds(
 
 /** The platform suffix an app kind may carry. */
 const KIND_SUFFIX = /-(ios|android)$/
+
+/** A web attach's flags that have Chromium draw WebGL with SwiftShader, in software. */
+const SOFTWARE_WEBGL = {
+  gpu: 'on',
+  gpuBackend: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+}
+
+/** What draws the page's WebGL 2, read in the page. */
+const WEBGL_RENDERER = `(() => {
+  const gl = document.createElement('canvas').getContext('webgl2')
+  if (gl == null) return 'no WebGL 2'
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  return gl.getParameter(info == null ? gl.RENDERER : info.UNMASKED_RENDERER_WEBGL)
+})()`
+
+/** One line in the run's directory: where a browser runs, and what draws its WebGL. */
+async function noteRenderer(
+  file: string,
+  where: string,
+  read: () => Promise<unknown>
+): Promise<void> {
+  try {
+    appendFileSync(file, `${where}: ${String(await read())}\n`)
+  } catch (error) {
+    appendFileSync(file, `${where}: not read, ${String(error)}\n`)
+  }
+}
 
 /**
  * The app kinds among `kinds` a run on `surface` needs ids for: those whose
@@ -1325,7 +1353,9 @@ async function runScenarioInRun(
             browser: await browserFor(emulation),
             windowSize: browserWindowSize(size, emulation),
             headed: false,
-            userDataDir: profile
+            userDataDir: profile,
+            // A browser machine has no graphics card: SwiftShader draws WebGL in software.
+            ...(browserPlacement === 'droplet' ? SOFTWARE_WEBGL : {})
           }
         })
         let connected:
@@ -1342,6 +1372,11 @@ async function runScenarioInRun(
             emulation.observeNetwork
           )
           const { browser, page } = connected
+          await noteRenderer(
+            join(runDir, 'browser-webgl.log'),
+            `${name} on ${hostname()} (${process.platform}, placed ${browserPlacement}), ${await browser.version()}`,
+            async () => await page.evaluate(WEBGL_RENDERER)
+          )
           await applyEmulation(page, emulation)
           await openAtRequestedSize(page, size, emulation)
           retryNavigation(m)

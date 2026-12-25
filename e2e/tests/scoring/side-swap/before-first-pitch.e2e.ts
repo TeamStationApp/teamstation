@@ -144,10 +144,10 @@ export default defineHarness({
   fixtures: ['lineup-game'],
   exclusive: false,
   surfaces: {
-    // The scoring screen draws in 3D: the Mac's Chrome, with its GPU.
+    // The scoring screen draws in 3D, in software on a browser machine.
     'web-chromium': {
       devices: [],
-      browser: { role: 'browser', needs: ['gpu'] }
+      browser: { role: 'browser', needs: [] }
     }
   },
   services: [],
