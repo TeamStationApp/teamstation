@@ -63,12 +63,14 @@ export type EngineFailure = 'blocked' | 'broken' | 'canceled' | 'noSolver'
 
 /**
  * Why a team's crossovers fall short or are uneven, as the engine gives it:
- * no time open to it and an opponent alike, more teams in its division than
- * in the group's others together, an odd total that leaves one team a game
- * short, not enough of the home teams' field time, no even split of home and
- * away in the open times, or the schedule taken at the time limit.
+ * its fixed games leaving no room for more within its total, no time open to
+ * it and an opponent alike, more teams in its division than in the group's
+ * others together, an odd total that leaves one team a game short, not enough
+ * of the home teams' field time, no even split of home and away in the open
+ * times, or the schedule taken at the time limit.
  */
 export type GroupRule =
+  | 'totalReached'
   | 'noSharedTimes'
   | 'tooFewOpponents'
   | 'oddTotal'
@@ -269,6 +271,8 @@ export function reasonLine(
 }
 
 const GROUP_CAUSES: Record<GroupRule, string> = {
+  totalReached:
+    'the games already scheduled leave no room for more in its total',
   noSharedTimes:
     'its open dates and the other divisions’ field times never overlap',
   tooFewOpponents: 'the group’s other divisions have too few teams',

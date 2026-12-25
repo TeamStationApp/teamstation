@@ -481,8 +481,10 @@ struct Targets {
   int regular = 0;
 };
 
-// A team's fixed games that count toward its total: fixed exhibition games
-// hold their time and count toward none.
+// A team's fixed games that count toward its division's target: those inside
+// the division but exhibitions, which hold their time and count toward none,
+// and its fixed crossovers beyond its group's `interleague`, each in the place
+// of a game inside the division, so that no team plays more than its total.
 struct TeamCounts {
   int regular = 0;
 };
@@ -525,6 +527,10 @@ struct Hosting {
 };
 // Each team's fixed crossovers; exhibitions count, as every crossover does.
 std::unordered_map<int, Hosting> fixedHosting(const RunContext& context, int group);
+// The new crossovers each of `groupTeams` needs, in its order: what its fixed
+// ones leave of `interleague`, and never more than all its fixed games leave of
+// its total.
+std::vector<int> crossoverNeeds(const RunContext& context, int group);
 // Whether a team of the group may play a crossover hosted by the division.
 bool canVisit(const RunContext& context, const GroupTeam& away, int division);
 

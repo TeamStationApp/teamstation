@@ -1158,6 +1158,170 @@ TEST_CASE("a fixed crossover counts toward the group's target, an exhibition too
   CHECK(fixtures::number(built.find("groups")->array.front().find("placed")) == 8);
 }
 
+namespace {
+
+// The option's games as a published schedule: fixed, where they were placed.
+std::vector<fixtures::Game> published(const json::Value& option) {
+  std::vector<fixtures::Game> out;
+  for (const Played& game : playedIn(option))
+    out.push_back({"published" + std::to_string(out.size()), game.division, game.home, game.away,
+                   false, game.field, "50/70", game.start});
+  return out;
+}
+
+struct Total {
+  int own = 0;
+  int crossovers = 0;
+  int all() const { return own + crossovers; }
+};
+
+// Each team's games, the fixed ones and an option's, but its division's
+// exhibitions.
+std::map<std::string, Total> totalsOf(const Run& run, const json::Value* option) {
+  std::map<std::string, Total> out;
+  for (const fixtures::Division& division : run.divisions)
+    for (const std::string& team : division.participants) out[team];
+  auto add = [&](const std::string& home, const std::string& away, bool exhibition) {
+    const bool crosses = divisionOf(run, home).id != divisionOf(run, away).id;
+    if (exhibition && !crosses) return;
+    for (const std::string& team : {home, away}) ++(crosses ? out[team].crossovers : out[team].own);
+  };
+  for (const fixtures::Game& game : run.fixed) add(game.home, game.away, game.exhibition);
+  if (option != nullptr)
+    for (const Played& game : playedIn(*option)) add(game.home, game.away, false);
+  return out;
+}
+
+// Builds around the fixed games: no option gives a team more than its total,
+// or a team already there a game.
+json::Value builtWithin(const Run& run) {
+  json::Value built = fixtures::build(run);
+  REQUIRE(fixtures::text(built.find("kind")) == "options");
+  firstOption(built);
+  const auto before = totalsOf(run, nullptr);
+  for (const json::Value& option : built.find("options")->array)
+    for (const auto& [team, total] : totalsOf(run, &option)) {
+      INFO(team);
+      CHECK(total.all() <= std::max(before.at(team).all(), divisionOf(run, team).regularGames));
+    }
+  return built;
+}
+
+}  // namespace
+
+TEST_CASE("another # Interleague around published games never takes a team past its total") {
+  Run run = fixtures::twoLeagues(4, 4, 2);
+  run.fixed = published(firstOption(fixtures::build(run)));
+  for (const auto& [team, total] : totalsOf(run, nullptr)) CHECK(total.all() == 4);
+  // Fewer: the crossovers there are more than asked, in the division's place.
+  run.groups[0].interleague = 1;
+  const json::Value fewer = builtWithin(run);
+  CHECK(firstOption(fewer).find("games")->array.empty());
+  CHECK(firstOption(fewer).find("unmet")->array.empty());
+  // More: no room for them, and each team of the group says so.
+  run.groups[0].interleague = 3;
+  const json::Value more = builtWithin(run);
+  CHECK(firstOption(more).find("games")->array.empty());
+  CHECK(unmetOf(firstOption(more), "regular").empty());
+  const auto lines = unmetOf(firstOption(more), "interleague");
+  CHECK(lines.size() == 8);
+  for (const json::Value* line : lines) {
+    CHECK(fixtures::number(line->find("wanted")) == 3);
+    CHECK(fixtures::number(line->find("placed")) == 2);
+    CHECK(fixtures::text(line->find("rule")) == "totalReached");
+  }
+  // A larger total leaves room for exactly what it adds.
+  for (size_t majors : {0, 2}) run.divisions[majors].regularGames = 5;
+  const json::Value larger = builtWithin(run);
+  CHECK(firstOption(larger).find("unmet")->array.empty());
+  for (const auto& [team, total] : totalsOf(run, &firstOption(larger)))
+    if (team.find("majors") != std::string::npos) {
+      CHECK(total.crossovers == 3);
+      CHECK(total.own == 2);
+    }
+}
+
+TEST_CASE("another # Interleague: odd teams, three divisions and a partial run keep to the total") {
+  for (Run run : {fixtures::twoLeagues(5, 4, 2), fixtures::threeLeagues({3, 3, 3}, 4, 2),
+                  fixtures::threeLeagues({4, 3, 2}, 4, 2)}) {
+    run.fixed = published(firstOption(fixtures::build(run)));
+    for (const int interleague : {1, 3}) {
+      run.groups[0].interleague = interleague;
+      builtWithin(run);
+      // Only two teams of each division, their games with each other gone.
+      Run some = run;
+      some.partial = true;
+      for (const fixtures::Division& division : run.divisions)
+        some.teamIds.insert(some.teamIds.end(), division.participants.begin(),
+                            division.participants.begin() + 2);
+      auto listed = [&](const std::string& team) {
+        return std::count(some.teamIds.begin(), some.teamIds.end(), team) > 0;
+      };
+      some.fixed.erase(std::remove_if(some.fixed.begin(), some.fixed.end(),
+                                      [&](const fixtures::Game& game) {
+                                        return listed(game.home) && listed(game.away);
+                                      }),
+                       some.fixed.end());
+      REQUIRE(some.fixed.size() < run.fixed.size());
+      const json::Value built = builtWithin(some);
+      for (const Played& game : playedIn(firstOption(built)))
+        CHECK((listed(game.home) && listed(game.away)));
+    }
+  }
+}
+
+TEST_CASE("fixed games of both kinds fill a team's total, the crossovers still wanted first") {
+  // Two of each Majors have two games in the division of the one asked: one
+  // crossover each fits, of two.
+  Run run = fixtures::twoLeagues(4, 3, 2);
+  for (const std::string side : {"west", "east"})
+    for (const std::string day : {"2027-03-06", "2027-03-20"}) {
+      fixtures::Game game = fixedCrossover(side + day, "tem_" + side + "majors_1",
+                                           "tem_" + side + "majors_2", day + "T14:30:00Z");
+      game.division = "sea_" + side + "majors";
+      game.field = "fld_" + side + "majors";
+      run.fixed.push_back(game);
+    }
+  const json::Value built = builtWithin(run);
+  const json::Value& option = firstOption(built);
+  auto filled = [](const std::string& team) { return team.back() == '1' || team.back() == '2'; };
+  for (const auto& [team, total] : totalsOf(run, &option)) {
+    if (team.find("majors") == std::string::npos) continue;
+    INFO(team);
+    CHECK(total.own == (filled(team) ? 2 : 1));
+    CHECK(total.crossovers == (filled(team) ? 1 : 2));
+  }
+  const auto lines = unmetOf(option, "interleague");
+  CHECK(lines.size() == 4);
+  for (const json::Value* line : lines) {
+    CHECK(filled(fixtures::text(line->find("teamId"))));
+    CHECK(fixtures::text(line->find("rule")) == "totalReached");
+  }
+  // A total already exceeded stays, and gets nothing.
+  run.fixed.push_back(
+      fixedCrossover("one", "tem_westmajors_1", "tem_eastmajors_1", "2027-03-13T14:00:00Z"));
+  run.fixed.push_back(
+      fixedCrossover("two", "tem_westmajors_1", "tem_eastmajors_2", "2027-03-27T13:00:00Z"));
+  const json::Value over = builtWithin(run);
+  CHECK(totalsOf(run, &firstOption(over)).at("tem_westmajors_1").all() == 4);
+}
+
+TEST_CASE("another # Interleague: a fixed exhibition in the division leaves its teams' totals open") {
+  Run run = fixtures::twoLeagues(4, 4, 2);
+  run.fixed = published(firstOption(fixtures::build(run)));
+  const auto own = std::find_if(run.fixed.begin(), run.fixed.end(), [](const auto& game) {
+    return game.division == "sea_westmajors" && game.away.find("west") != std::string::npos;
+  });
+  REQUIRE(own != run.fixed.end());
+  own->exhibition = true;
+  for (const int interleague : {1, 2}) {
+    run.groups[0].interleague = interleague;
+    const json::Value built = builtWithin(run);
+    CHECK(firstOption(built).find("games")->array.size() == 1);
+    for (const auto& [team, total] : totalsOf(run, &firstOption(built))) CHECK(total.all() == 4);
+  }
+}
+
 TEST_CASE("shortfalls: one team of an odd total, and a division with too few opponents") {
   // Nine teams of 3 make 27: the last team of the first division has one
   // fewer, as groups.ts `groupBalance` says before the build.
