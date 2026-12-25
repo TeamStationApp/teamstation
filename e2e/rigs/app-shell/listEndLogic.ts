@@ -6,13 +6,18 @@ const BAR = /^(tab-|Tab Bar$)/
 /**
  * The bottom of the page's last card on the screen: the lowest node that
  * ends at or over the bar's top `nav`, past the bar's own nodes and anything
- * as tall as half the screen (the page, its scroller, its column).
+ * as tall as half the screen (the page, its scroller, its column). A row may
+ * bring an empty gap (`list-gap`) below its card: neither the gap nor a node
+ * that ends with one is a card.
  */
 export function lastCardBottom(
   nodes: HierarchyNode[],
   nav: number,
   screenHeight: number
 ): number | undefined {
+  const gaps = nodes.flatMap(node =>
+    node.id === 'list-gap' && node.bounds != null ? [node.bounds] : []
+  )
   let lowest: number | undefined
   for (const node of nodes) {
     const b = node.bounds
@@ -20,6 +25,11 @@ export function lastCardBottom(
     if (b.height <= 0 || b.height >= screenHeight / 2) continue
     const bottom = b.y + b.height
     if (bottom > nav + 1) continue
+    // A tree's bounds are whole units, so two equal ends may differ by one.
+    const endsWithGap = gaps.some(
+      gap => gap.y >= b.y && Math.abs(gap.y + gap.height - bottom) <= 1
+    )
+    if (endsWithGap) continue
     if (lowest == null || bottom > lowest) lowest = bottom
   }
   return lowest
