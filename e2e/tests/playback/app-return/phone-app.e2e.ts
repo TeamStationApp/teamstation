@@ -740,23 +740,46 @@ class PhoneApp {
     tiles: readonly Tile[],
     paused?: Readings
   ): Promise<void> {
-    await this.toggle(tiles)
-    const tappedMs = Date.now()
     const slug = step.replace(/[^A-Za-z0-9]+/g, '-')
+    let sentMs = 0
+    let tappedMs = 0
+    const tap = async (): Promise<void> => {
+      sentMs = Date.now()
+      await this.toggle(tiles)
+      tappedMs = Date.now()
+    }
+    // Where it plays on from is read off a film of the tap: it stands in it
+    // before the tap, and the command can answer long after it has moved.
+    let film: Readings | null = null
+    if (paused == null) await tap()
+    else
+      film = await this.read(
+        await this.film(`${slug}-film`, FILM_FPS * 2, async () => {
+          await pause(1500)
+          await tap()
+          await pause(2000)
+        }),
+        tiles
+      )
+    this.say(
+      `${step}: the tap answered ${tappedMs - sentMs} ms after it was sent`
+    )
     const seen = await this.read(await this.sample(slug, 6000), tiles)
-    this.keep(step, { seen })
+    this.keep(step, { seen, film, sentMs, tappedMs })
     const reasons: string[] = []
     for (const { name } of tiles) {
+      if (film != null)
+        this.say(
+          `${step} ${name}: filmed, from the tap being sent ${readingLine(film[name], sentMs)}`
+        )
       this.say(`${step} ${name}: ${readingLine(seen[name], tappedMs)}`)
       const moved = movementOf(seen[name], tappedMs)
       if (moved.first == null)
         reasons.push(`${name} was black or unreadable after the tap`)
       else if (!moved.moving) reasons.push(`${name} did not play after the tap`)
-      if (paused != null)
+      if (paused != null && film != null)
         reasons.push(
-          ...playedFrom(paused[name], seen[name], tappedMs).map(
-            one => `${name} ${one}`
-          )
+          ...playedFrom(paused[name], film[name]).map(one => `${name} ${one}`)
         )
     }
     this.judge(step, reasons)
