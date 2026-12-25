@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -336,6 +336,62 @@ describe('a view with its own clock, or that eases its own height', function () 
     layOut('free', 80)
     expect(clip('free')).not.eq('hidden')
     expect(height('free')).not.eq('40px')
+  })
+
+  it('with `resize` on a phone, lays its content over its held height, so a line that wraps can grow it', async function () {
+    const os = Platform.OS
+    Platform.OS = 'android'
+    try {
+      const line = (label: string, resize = true): React.ReactElement => (
+        <Expanding testID="phone" open resize={resize}>
+          <Text>{label}</Text>
+        </Expanding>
+      )
+      const position = (): string =>
+        getComputedStyle(drawn('phone')!.firstElementChild!).position
+      await draw(line('Tap to add.'))
+      // Until it has laid out it has no held height: the content is in the
+      // flow, so the view takes its height.
+      expect(position()).not.eq('absolute')
+      layOut('phone', 20)
+      await wait(40)
+      // Yoga would lay a content in the flow of a view of a set height out
+      // no taller than it (unless it scrolls): laid over it, the content
+      // takes its own height, and the view eases to the new one.
+      expect(height('phone')).eq('20px')
+      expect(position()).eq('absolute')
+      await draw(line('Tap to add. Hold briefly, then drag to reorder.'))
+      expect(position()).eq('absolute')
+      layOut('phone', 40)
+      expect(clip('phone')).eq('scroll')
+      await settle()
+      expect(height('phone')).eq('40px')
+      expect(position()).eq('absolute')
+      // Without `resize` its height is free, and its content stays in the flow.
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      await draw(line('Free', false))
+      layOut('phone', 20)
+      await wait(40)
+      expect(position()).not.eq('absolute')
+    } finally {
+      Platform.OS = os
+    }
+  })
+
+  it('with `resize` on the web, keeps its content in the flow', async function () {
+    await draw(
+      <Expanding testID="flow" open resize>
+        <Text>Flow</Text>
+      </Expanding>
+    )
+    layOut('flow', 20)
+    await wait(40)
+    expect(getComputedStyle(drawn('flow')!.firstElementChild!).position).not.eq(
+      'absolute'
+    )
   })
 })
 

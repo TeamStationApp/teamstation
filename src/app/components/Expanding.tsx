@@ -102,6 +102,8 @@ export function Expanding({
   children?: React.ReactNode
 }): React.ReactElement | null {
   const motion = useStateMotion()
+  const web = Platform.OS === 'web'
+  const least = web ? 0 : LEAST_PHONE_HEIGHT
   const resizes = resize !== false
   const fades = gentleClose || gentle
   const enterMs = ms ?? (motion.reducedMotion ? REDUCED_MS : ENTER_MS)
@@ -128,6 +130,16 @@ export function Expanding({
   const [clipped, setClipped] = useState(open && appear)
   /** With `resize`, clipped while its height eases to a new content height. */
   const [resizing, setResizing] = useState(false)
+  /**
+   * With `resize` on a phone, whether its content has laid out once, so its
+   * held height stands in for it and the content lies over it, out of the
+   * flow (`freed`). Yoga lays a child of a view of a set height out no taller
+   * than that height unless the view scrolls: a content left in the flow of
+   * the held height could never grow past it, a line that wraps to a second
+   * one drawn cut off at the first, and would never report the height to
+   * ease to. Laid over it from its top, it lays out at its own height.
+   */
+  const [free, setFree] = useState(false)
   const settled = useRef(open && !appear)
   const first = useRef(true)
   /** Which opening or collapse is running, so one replaced ends nothing. */
@@ -207,9 +219,9 @@ export function Expanding({
     height:
       progress.value >= 1
         ? resizes && held.value >= 0
-          ? Math.max(held.value, LEAST_HEIGHT)
+          ? Math.max(held.value, least)
           : 'auto'
-        : Math.max(natural.value * progress.value, LEAST_HEIGHT),
+        : Math.max(natural.value * progress.value, least),
     opacity: fades ? fade.value : progress.value,
     marginTop: -gap * (1 - progress.value)
   }))
@@ -243,10 +255,15 @@ export function Expanding({
   return (
     <Animated.View
       testID={testID}
-      style={[style, (clipped || resizing) && clipping, sized]}
+      style={[
+        style,
+        (clipped || resizing) && (web ? clipWeb : clipPhone),
+        sized
+      ]}
     >
       <Animated.View
         ref={inner}
+        style={free && freed}
         onLayout={
           listens
             ? event => {
@@ -258,6 +275,8 @@ export function Expanding({
                 laidOut.current = height
                 natural.value = height
                 if (!resizes) return
+                // From here on its held height is set (below, or before).
+                if (!web) setFree(true)
                 if (!settled.current || was === undefined) {
                   held.value = height
                   return
@@ -296,8 +315,6 @@ export function Expanding({
   )
 }
 
-const web = Platform.OS === 'web'
-
 /**
  * How it clips while it is shorter than its content. A phone draws both the
  * same, but Yoga lays a text inside a view of a set height out no taller
@@ -305,7 +322,14 @@ const web = Platform.OS === 'web'
  * from nothing would learn its padding's height alone, ease to that, and
  * jump to its full height at the end.
  */
-const clipping = { overflow: web ? 'hidden' : 'scroll' } as const
+const clipWeb = { overflow: 'hidden' } as const
+const clipPhone = { overflow: 'scroll' } as const
+
+/**
+ * A `resize` content on a phone once laid out: over its view from the top,
+ * as wide, at its own height (`free`).
+ */
+const freed = { position: 'absolute', top: 0, left: 0, right: 0 } as const
 
 /**
  * The least height it is drawn at. On a phone, Yoga gives what is inside a
@@ -313,7 +337,7 @@ const clipping = { overflow: web ? 'hidden' : 'scroll' } as const
  * one would never learn how high its content is: it keeps a sliver, less
  * than a pixel.
  */
-const LEAST_HEIGHT = web ? 0 : 0.1
+const LEAST_PHONE_HEIGHT = 0.1
 
 /** One item of `useKept`: shut while it collapses after it was taken away. */
 export interface Kept<T> {
