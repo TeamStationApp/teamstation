@@ -379,6 +379,8 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   await p.back()
   await p.show(hawks)
   await p.scrollDownTo('Pending approval')
+  // From its top again: the gear is there.
+  await p.visit(`teams/${ids.teamA}?tab=schedule`)
   await p.tap('Manage')
   await p.input('Name', 'Demo Renamed Hawks')
   await keyboardAway(m)
@@ -400,6 +402,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     },
     m
   )
+  await p.visit(`teams/${ids.teamA}?tab=schedule`)
   await p.tap('Manage')
   await p.input('Name', hawks)
   await keyboardAway(m)

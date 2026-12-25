@@ -147,10 +147,16 @@ async function pagesOf(
   ]
 }
 
-/**
- * Makes `userId` a coach of the Mudcats, and them and Mookie Betts adults who
- * have said so, so that chat asks neither their age.
- */
+/** Makes these users adults who have said so, so that chat asks no age. */
+async function sayAdult(ctx: HarnessContext, userIds: string[]): Promise<void> {
+  await stackSql(ctx)(
+    `update users set is_adult = true, age_source = 'self', age_set_at = now()
+      where id = any($1)`,
+    [userIds]
+  )
+}
+
+/** Makes `userId` a coach of the Mudcats who may write to Mookie Betts. */
 async function coachMudcats(
   ctx: HarnessContext,
   world: FixtureManifest,
@@ -163,11 +169,7 @@ async function coachMudcats(
     scope_id: world.ids.mudcats,
     role: 'coach'
   })
-  await stackSql(ctx)(
-    `update users set is_adult = true, age_source = 'self', age_set_at = now()
-      where id = any($1)`,
-    [[userId, world.accounts.slugger.userId]]
-  )
+  await sayAdult(ctx, [userId, world.accounts.slugger.userId])
 }
 
 /** Opens Mookie Betts from the Mudcats' roster, as a coach of theirs does. */
@@ -723,6 +725,7 @@ async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
   const { slugger, admin } = world.accounts
   const long = await longTeam(ctx, world)
   const mookie = await slugIn(ctx, 'user', slugger.userId)
+  await sayAdult(ctx, [admin.userId, slugger.userId])
   const { m, appId } = await signedInPhone(ctx, 'admin')
   const ios = ctx.surface === 'ios-app'
   const visit = async (path: string): Promise<void> => {
@@ -766,6 +769,11 @@ async function layoutOnPhone(ctx: HarnessContext): Promise<void> {
     await withRules([refused], async () => {
       await m.tapOn({ id: 'person-message' })
       await m.assertVisible({ text: exactly(REFUSED), timeout: 15000 })
+      // The message pushes the last line down, off a short screen.
+      await m.scrollUntilVisible({
+        element: { id: 'hero-slug' },
+        timeout: 15000
+      })
       await settle(m, 2000)
       const after = await phoneShows(m, 'person', mookie, 'refused')
       const line = (await phoneBoxes(m))('person-message')
