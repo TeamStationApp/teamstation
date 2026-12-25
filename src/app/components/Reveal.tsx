@@ -7,6 +7,7 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
+  Easing,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -43,6 +44,16 @@ const SEEN = { opacity: 1 }
 const SHOW = {
   duration: 160,
   easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+/**
+ * For a card (`fadesEvenly`): as long as it grows, and at one pace, so that
+ * its last row, which the growing edge uncovers in a frame or two, is still
+ * coming then.
+ */
+const SHOW_EVENLY = {
+  duration: SIZE.duration,
+  easing: Easing.linear,
   reduceMotion: ReduceMotion.Never
 }
 const HIDE = {
@@ -174,6 +185,12 @@ export interface RevealProps {
    * would otherwise cut them at its new width.
    */
   overhang?: number
+  /**
+   * As it grows, fades in at one pace for as long as that takes, rather than
+   * ahead of it: for a card with something to press at its foot, which its
+   * edge would otherwise uncover whole.
+   */
+  fadesEvenly?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
   /**
@@ -223,7 +240,7 @@ function Still({
   children
 }: Omit<
   RevealProps,
-  'still' | 'resizes' | 'rewraps' | 'overhang' | 'onShrink'
+  'still' | 'resizes' | 'rewraps' | 'overhang' | 'fadesEvenly' | 'onShrink'
 >): React.ReactElement | null {
   const web = Platform.OS === 'web'
   const [out, setOut] = useState(!shown)
@@ -295,6 +312,7 @@ function Moving({
   resizes = false,
   rewraps = false,
   overhang = 0,
+  fadesEvenly = false,
   gapBefore = 0,
   gapAfter = 0,
   layout,
@@ -328,6 +346,7 @@ function Moving({
   // What it draws while it goes: its children as they last were on show.
   const kept = useRef(children)
   if (shown) kept.current = children
+  const come = fadesEvenly ? SHOW_EVENLY : SHOW
   const showing = useRef(shown)
   showing.current = shown
   const wraps = useRef(rewraps)
@@ -434,10 +453,10 @@ function Moving({
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = fromFirstFrame(withTiming(1, SHOW))
+      opacity.value = fromFirstFrame(withTiming(1, come))
       ease(to)
     },
-    [ease, opacity]
+    [come, ease, opacity]
   )
 
   // Each render: whether it comes, goes or changes size.
@@ -504,7 +523,7 @@ function Moving({
       if (was?.shown === false) {
         // On again while it was going: back to its height.
         sizing.current = false
-        opacity.value = fromFirstFrame(withTiming(1, SHOW))
+        opacity.value = fromFirstFrame(withTiming(1, come))
         ease(now ?? natural.current!)
         return
       }

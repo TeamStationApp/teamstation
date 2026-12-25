@@ -162,6 +162,44 @@ describe('Reveal, moving', () => {
     expect(outer()!.getAttribute('aria-hidden')).equals(null)
   })
 
+  it('asked to, fades in no further than its edge has come, and goes as any other', async () => {
+    await prefer(false)
+    const view = (shown: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="r" shown={shown} fadesEvenly>
+          <Text>Keep game</Text>
+        </Reveal>
+        <Reveal testID="other" shown={shown}>
+          <Text>Field 1</Text>
+        </Reveal>
+      </>
+    )
+    await render(view(false))
+    await render(view(true))
+    await layOut(200)
+    await layOut(200, 'other')
+    let between = 0
+    for (let i = 0; i < 12; i++) {
+      await wait(15)
+      const height = parseFloat(heightOf())
+      if (Number.isNaN(height) || height <= 0 || height >= 200) continue
+      between++
+      expect(opacityOf()).lessThan(height / 200)
+      expect(opacityOf('other')).greaterThan(opacityOf())
+    }
+    expect(between).greaterThan(0)
+    await wait(300)
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+    await render(view(false))
+    await wait(50)
+    expect(opacityOf()).lessThan(1)
+    expect(opacityOf()).closeTo(opacityOf('other'), 0.05)
+    await render(view(true))
+    await wait(400)
+    expect(opacityOf()).equals(1)
+  })
+
   it('grows from nothing on the web when motion comes back after it was first drawn with Reduce Motion on', async () => {
     let reduced = true
     const heard: Array<(reduced: boolean) => void> = []
