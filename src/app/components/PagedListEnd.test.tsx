@@ -2,7 +2,16 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 
-import { find, mount, press, unmount } from '../../test/gameFormDom'
+import { copyOf } from '../../test/fadingCopy'
+import {
+  find,
+  layOutAll,
+  mount,
+  press,
+  redraw,
+  settle,
+  unmount
+} from '../../test/gameFormDom'
 import { PagedListEmpty, PagedListEnd, PagedListStart } from './PagedListEnd'
 
 describe('PagedListEnd', function () {
@@ -54,6 +63,51 @@ describe('PagedListEnd', function () {
     expect(find('Retry')).not.equals(undefined)
     await press('Retry')
     expect(retried).equals(1)
+  })
+
+  it('fades the spinner and Retry into each other, the spinner Retry brings back as tall as Retry', async function () {
+    const show = async (
+      state: 'loading' | 'failed' | 'none'
+    ): Promise<void> => {
+      await redraw(
+        <PagedListEnd
+          list={{
+            loadingMore: state === 'loading',
+            failed: state === 'failed',
+            failedWay: state === 'failed' ? 'next' : undefined,
+            retry: async () => undefined
+          }}
+        />
+      )
+    }
+    const spinner = (): Element =>
+      document.querySelector('[aria-label="Loading"]')!
+    const failure = (): Element =>
+      document.querySelector('[data-testid="paged-list-end-failed"]')!
+    /** The height the end's box is held to, if any. */
+    const room = (node: Element): string =>
+      copyOf(node).view.parentElement!.style.minHeight
+    await show('loading')
+    expect(room(spinner())).equals('')
+    await show('failed')
+    expect(copyOf(spinner()).leaving).equals(true)
+    expect(copyOf(failure()).leaving).equals(false)
+    await settle(300)
+    await layOutAll(100)
+    await show('loading')
+    expect(copyOf(failure()).leaving).equals(true)
+    expect(room(spinner())).equals('100px')
+    // The page came: its place stands until the rows are drawn, then goes.
+    await settle(300)
+    await show('none')
+    expect(copyOf(spinner()).leaving).equals(true)
+    expect(room(spinner())).equals('100px')
+    await settle(300)
+    await settle(300)
+    expect(document.querySelector('[aria-label="Loading"]')).equals(null)
+    // The next one's spinner is its own height again.
+    await show('loading')
+    expect(room(spinner())).equals('')
   })
 
   it('offers Retry for an older page at the start, not the end', async function () {
