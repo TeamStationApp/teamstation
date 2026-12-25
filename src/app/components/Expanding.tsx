@@ -6,7 +6,6 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { flushSync } from 'react-dom'
 import { Platform, type StyleProp, type ViewStyle } from 'react-native'
 import Animated, {
   Easing,
@@ -27,7 +26,6 @@ import {
   steadyTiming,
   useStateMotion
 } from './stateMotion'
-import { watchHeight } from './watchHeight'
 
 /**
  * A row, a line or a section that grows open from no height and collapses
@@ -205,29 +203,6 @@ export function Expanding({
     easing.current = false
     setResizing(false)
   }, [])
-  /**
-   * On the web, clips as the browser lays out a content of a new height,
-   * before it paints that frame. Its layout event comes a task later, after
-   * the frame is drawn: until then the new content would overflow the height
-   * it holds, unclipped, and a scroller around it would show a scrollbar for
-   * that frame, narrowing everything in it.
-   */
-  const clipNow = useCallback((height: number): void => {
-    const was = laidOut.current
-    if (!settled.current || was === undefined || height === was) return
-    if (height === 0) return
-    flushSync(() => {
-      setResizing(true)
-    })
-  }, [])
-  const absent = !open && shut
-  useLayoutEffect(() => {
-    const node = inner.current as unknown as Element | null
-    if (!web || !resizes || absent || typeof ResizeObserver === 'undefined')
-      return
-    if (!(node instanceof Element)) return
-    return watchHeight(node, clipNow)
-  }, [absent, clipNow, inner, resizes])
   const sized = useAnimatedStyle(() => ({
     height:
       progress.value >= 1
@@ -238,6 +213,25 @@ export function Expanding({
     opacity: fades ? fade.value : progress.value,
     marginTop: -gap * (1 - progress.value)
   }))
+  const absent = !open && shut
+  /**
+   * On the web, checks in each render, before the browser paints it, whether
+   * the content now lays out at a height other than the one it holds, and
+   * clips then. Its layout event comes only after that frame is drawn: until
+   * then the content would overflow the height it holds, unclipped, and a
+   * scroller around it would show a scrollbar for that frame, narrowing
+   * everything in it. Reading the height lays the page out, once a render.
+   */
+  useLayoutEffect(() => {
+    if (!web || !resizes || absent || !settled.current) return
+    const was = laidOut.current
+    const node = inner.current as unknown as HTMLElement | null
+    if (was === undefined || node == null || !('offsetHeight' in node)) return
+    // As its layout event measures it.
+    const height = node.offsetHeight
+    if (height === 0 || height === was) return
+    setResizing(true)
+  })
   if (absent) return null
   /**
    * Whether it listens for its content's layout. On a phone a layout event
@@ -269,8 +263,8 @@ export function Expanding({
                   return
                 }
                 // It only moved: it is at this height, or on its way there.
-                // Clipped by `clipNow` for a height it came back from, it
-                // clips no more.
+                // Clipped as it rendered a height it came back from, it clips
+                // no more.
                 if (was === height) {
                   if (!easing.current) setResizing(false)
                   return
