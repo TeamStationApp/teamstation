@@ -929,7 +929,8 @@ export default offlineSpec({
           ctx.runDir,
           `roster-notice-overlay-${phone.platform}`,
           async () => {
-            for (const tab of ['Roster', 'Lineup', 'Defense']) {
+            const tabs = ['Roster', 'Lineup', 'Defense']
+            for (const tab of tabs) {
               // Online: the sheet as it rests with the server answering,
               // the microphone drawn once dictation's health check answers.
               await openRostersOn(phone, tab)
@@ -977,8 +978,12 @@ export default offlineSpec({
               await pauseMs(1500)
               await heldStill(phone, /^Save Rosters$/)
               read.after = await boundsUnder(phone, tab)
-              await phone.tap(/^Cancel$/)
-              await phone.gone(/^Save Rosters$/, 15000)
+              // The last tab's sheet stays open, so the checkpoint's
+              // screenshot shows it at rest once the notice has gone.
+              if (tab !== tabs[tabs.length - 1]) {
+                await phone.tap(/^Cancel$/)
+                await phone.gone(/^Save Rosters$/, 15000)
+              }
             }
           }
         )
