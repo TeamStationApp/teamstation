@@ -49,6 +49,7 @@ const ALLOWED: Record<string, string> = {
   'e2e/tests/scoring/lineup-qr/share-import.e2e.ts':
     'a long payload in runs: a key-at-a-time retry would take minutes; Android sets it by its id',
   // Desktop Chrome only, where keys do not drop.
+  'e2e/rigs/scoring/practiceGame.ts': 'web-chromium only',
   'e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts':
     'web-chromium only',
   'e2e/tests/scoring/defensive-setup/current-setup.e2e.ts': 'web-chromium only',

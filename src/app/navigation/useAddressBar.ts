@@ -285,6 +285,19 @@ export function undoStep(
   } else showRoute(route, true)
 }
 
+/**
+ * Leaves an address that shows `route`, the page it is only ever opened from:
+ * a practice game that is over, which shows its setup. An entry this app
+ * pushed has that page beneath it, after a reload too, so this steps back to
+ * it; a typed address has nothing beneath, and `route` takes its place.
+ */
+export function stepToOpener(route: Route): void {
+  if (typeof window === 'undefined') return
+  initializeHistory()
+  if (position > 0) stepBackTo(route)
+  else showRoute(route, true)
+}
+
 /** Replace a workspace and its completed New message child with one chat. */
 export function finishChatChild(route: Route, origin: number): void {
   initializeHistory()

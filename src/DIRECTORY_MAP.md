@@ -10,7 +10,7 @@ Tess: `app/tess/`, `server/tess/`. Tool rounds: `server/tess/agent.ts`; budgets/
 Scoring: `app/scoring/`, `app/practice/`, `common/scoring/`, `server/scoring/`; game state/persistence: `server/games/`, `server/events/`; shared event model: `common/gumbo/`.
 Scheduling: `server/schedule/`; automatic placement: `common/autoScheduler/`, `common/practiceScheduler/`, `server/autoScheduler/`; scheduling setup: `server/scheduler/`.
 Identity/access: `server/auth/`, `server/access.ts`, `server/middleware/`, `server/users/`; API traffic budgets: `server/middleware/apiRateLimits.ts`, `server/valkey/apiBudgets.ts`, `server/observability/apiRateMetrics.ts`; accounts: `server/account/`; teams/rosters: `server/teams/`; seasons: `server/seasons/`; groups/leagues: `server/groups/`; guardians: `server/people/`; joining: `server/invites/`.
-Chat: `app/chat/`, `server/chat/`, `common/chatCrypto/`, `common/chatLinkPreview.ts` (private preview payloads); offline/cache/outbox: `app/sync/`; shared Valkey connections: `server/valkey/`; sockets/change feed: `server/socket/`, `server/changeFeed/`.
+Chat: `app/chat/`, `server/chat/`, `common/chatCrypto/`, `common/chatLinkPreview.ts`; offline/cache/outbox: `app/sync/`; shared Valkey connections: `server/valkey/`; sockets/change feed: `server/socket/`, `server/changeFeed/`.
 Assessments: `app/assessments/`, `server/assessments/`, `common/leagueAssessments.ts`; drafts: `app/drafts/`, `server/drafts/`, `common/leagueDrafts.ts`.
 Umpires: `app/umpires/`, `server/umpires/`; sponsor features: `app/sponsors/`, `common/sponsors/`, `server/sponsors/`; scoreboards: `app/scoreboard/`, `common/scoreboard.ts`, `server/scoreboard/`.
 Statistics: `server/stats/`, `server/statsBuilder/`; read-only queries: `server/graphql/`.

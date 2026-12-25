@@ -153,6 +153,11 @@ export function undoStep(
   history.show(route, true)
 }
 
+/** Leaves an address that shows `route`, the page it is only opened from. */
+export function stepToOpener(route: Route): void {
+  undoStep(route)
+}
+
 /** Replace a workspace and its completed New message child with one chat. */
 export function finishChatChild(route: Route, origin: number): void {
   while (history.depth() > origin && history.back()) {

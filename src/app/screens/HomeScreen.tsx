@@ -61,8 +61,9 @@ import { SCREENFUL, useScreenful } from '../components/useScreenful'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
-import { plural } from '../locales/strings'
+import { lstrings, plural } from '../locales/strings'
 import { loggedFetch, playbackOutcome } from '../player/playbackFetchLog'
+import { PracticeScoringDrawing } from '../practice/PracticeScoringDrawing'
 import { HOME_GUARDED, HOME_LISTS, HOME_RECENT } from '../sync/documentKeys'
 import { OFFLINE_UNPLAYABLE, usePhoneOffline } from '../sync/useOffline'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -115,6 +116,8 @@ export interface HomeScreenProps {
   onOpenAssessment?: (leagueId: string, id: string) => void
   /** Opens a started draft the person picks in. */
   onOpenDraft?: (leagueId: string, id: string) => void
+  /** Opens Practice Scoring, which Home then offers as its last row. */
+  onOpenPracticeScoring?: () => void
 }
 
 /** A started assessment or draft the person takes part in. */
@@ -633,7 +636,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     seasons: seasons.length > 0,
     divisions: counts.division > 0,
     leagues: counts.league > 0,
-    create: canCreate && !showEmptyHero && missingKinds.length > 0
+    create: canCreate && !showEmptyHero && missingKinds.length > 0,
+    practice: props.onOpenPracticeScoring != null
   }
   const anySection = Object.values(showing).some(Boolean)
   const drawn = { ...showing, hero: showEmptyHero }
@@ -1094,7 +1098,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       {section('teams', () => (
         <View style={styles.section}>
           <SectionHeader title="Your teams" actions={sectionActions('team')} />
-          <ListCard>
+          <ListCard testID="home-teams-rows">
             {teamRows.entries.map(entry => {
               const row = entry.item
               return rowReveal(
@@ -1225,7 +1229,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
             title="Your leagues"
             actions={sectionActions('league')}
           />
-          <ListCard>
+          <ListCard testID="home-leagues-rows">
             {leagueRows.entries.map(entry => {
               const row = entry.item
               return rowReveal(
@@ -1263,7 +1267,30 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
           )}
         </View>
       ))}
-      {section('create', () => creationCards('create', trailingCards, false))}
+      {section('create', () =>
+        creationCards('create', trailingCards, showing.practice)
+      )}
+      {section('practice', () => (
+        <ListCard testID="home-practice-row">
+          <ListRow
+            title={lstrings.practice_title}
+            subtitle={lstrings.practice_subtitle}
+            // It wraps on a phone, to as many lines as large text needs.
+            subtitleNumberOfLines={0}
+            leading={
+              <View style={styles.practiceTile}>
+                <ButtonIcon>
+                  <PracticeScoringDrawing
+                    size={theme.rem(1.6)}
+                    color={theme.buttonTextColor}
+                  />
+                </ButtonIcon>
+              </View>
+            }
+            onPress={props.onOpenPracticeScoring}
+          />
+        </ListCard>
+      ))}
     </Screen>
   )
 }
@@ -1281,9 +1308,10 @@ type Section =
   | 'divisions'
   | 'leagues'
   | 'create'
+  | 'practice'
 
 /** One that draws a list, whose rows come and go. */
-type ListSection = Exclude<Section, 'recent' | 'umpire'>
+type ListSection = Exclude<Section, 'recent' | 'umpire' | 'practice'>
 
 /** What `useLeaving` gives: the rows to draw, and how one that went is let go. */
 interface Leaving<T> {
@@ -1436,6 +1464,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   gameCard: {
     gap: theme.rem(theme.spaceMdRem)
+  },
+  // An `Emblem`'s tile, so the row's text starts where a team's does.
+  practiceTile: {
+    width: theme.rem(2.5),
+    height: theme.rem(2.5),
+    borderRadius: theme.rem(theme.radiusRem),
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.scoreActionColor
   },
   livePoster: {
     position: 'relative'
