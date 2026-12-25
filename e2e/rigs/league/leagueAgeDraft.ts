@@ -1,3 +1,4 @@
+import { compareIds } from '../../../src/common/nameOrder'
 import { mintUserId } from '../../../src/server/users/mintUserId'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
@@ -102,7 +103,7 @@ export async function seedAgeRoom(
       day: null
     }
   ] as const
-  const ids = sample.map(() => mintUserId()).sort((a, b) => a.localeCompare(b))
+  const ids = sample.map(() => mintUserId()).sort(compareIds)
   const players = []
   for (const [
     index,
