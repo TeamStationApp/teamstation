@@ -465,7 +465,8 @@ describe('the scheduler input of several leagues', () => {
   async function multi(
     changes: Partial<Parameters<typeof snapshot>[1]> = {},
     games: Array<Record<string, unknown>> = [],
-    bookings: calendar.Booking[] = []
+    bookings: calendar.Booking[] = [],
+    proposals: Array<Record<string, unknown>> = []
   ): Promise<{ snap: Snapshot; asked: unknown[]; sql: string[] }> {
     const asked: unknown[] = []
     const sql: string[] = []
@@ -515,6 +516,7 @@ describe('the scheduler input of several leagues', () => {
       query => {
         sql.push(query.sql)
         if (query.sql.includes('from "games"')) return games
+        if (query.sql.includes('from "group_requests"')) return proposals
         if (query.sql.includes('from "leagues"'))
           return [{ name: 'Westside Little League' }]
         if (query.sql.includes('from "division_team_parents"')) return []
@@ -620,6 +622,129 @@ describe('the scheduler input of several leagues', () => {
       'gam_friendly'
     ])
     expect(replaced.snap.engine.fixed).deep.equals([])
+  })
+
+  /** A game between the two leagues, filed in one's division or the other's. */
+  const crossover = (
+    id: string,
+    filed: 'sea_west' | 'sea_east'
+  ): Record<string, unknown> => ({
+    ...gameOf(
+      id,
+      filed,
+      filed === 'sea_west'
+        ? ['tem_hawks', 'tem_rays']
+        : ['tem_jays', 'tem_owls'],
+      true
+    ),
+    cross_division_id: filed === 'sea_west' ? 'sea_east' : 'sea_west'
+  })
+  const ALONE: PreviewRun = {
+    leagues: [RUN.leagues[1]],
+    groups: [],
+    countInBoth: true
+  }
+
+  it('counts, in one league’s own build, its games with another league, whichever of the two they are filed in', async () => {
+    const games = [
+      crossover('gam_away', 'sea_west'),
+      crossover('gam_home', 'sea_east'),
+      gameOf('gam_own', 'sea_east', ['tem_rays', 'tem_jays'])
+    ]
+    for (const existing of ['workAround', 'replace'] as const) {
+      const { snap, sql } = await multi(
+        { leagueId: 'lea_east', run: ALONE, existing },
+        games,
+        [
+          {
+            ...booked('gam_away', 'lea_west'),
+            divisionId: 'sea_west',
+            crossDivisionId: 'sea_east',
+            fieldId: 'fld_shared'
+          }
+        ]
+      )
+      expect(
+        sql.filter(
+          each =>
+            each.includes('from "games"') && each.includes('cross_division_id')
+        )
+      ).length(1)
+      // The other league's half of them is not this build's to replace.
+      expect(snap.replaceGameIds).deep.equals(
+        existing === 'replace' ? ['gam_own'] : []
+      )
+      expect(
+        snap.engine.fixed.map(({ key, divisionId, exhibition }) => [
+          key,
+          divisionId,
+          exhibition
+        ])
+      ).deep.equals([
+        ['gam_away', 'sea_east', false],
+        ['gam_home', 'sea_east', false],
+        ...(existing === 'workAround' ? [['gam_own', 'sea_east', false]] : [])
+      ])
+      // Its day and week limits count it as its own division's.
+      expect(
+        snap.engine.weeklyGames?.map(({ divisionId }) => divisionId)
+      ).deep.equals(['sea_east'])
+      mock.restoreAll()
+    }
+  })
+
+  it('counts a game between two divisions of the run that no group joins under each of them, and once under a group', async () => {
+    const games = [crossover('gam_cross', 'sea_west')]
+    const filedIn = async (groups: PreviewRun['groups']): Promise<unknown> => {
+      const { snap } = await multi({ run: { ...RUN, groups } }, games)
+      mock.restoreAll()
+      return snap.engine.fixed.map(({ key, divisionId, exhibition }) => [
+        key,
+        divisionId,
+        exhibition
+      ])
+    }
+    expect(await filedIn([])).deep.equals([
+      ['gam_cross', 'sea_west', false],
+      ['gam_cross', 'sea_east', false]
+    ])
+    expect(await filedIn(RUN.groups)).deep.equals([
+      ['gam_cross', 'sea_west', false]
+    ])
+  })
+
+  it('counts a waiting game with another league for the visitors’ division too', async () => {
+    const proposal = (id: string): Record<string, unknown> => ({
+      terms: {
+        schedulePreviewId: 'prv',
+        proposedGameId: id,
+        crossDivisionId: 'sea_east',
+        game: {
+          divisionId: 'sea_west',
+          homeTeamId: 'tem_hawks',
+          awayTeamId: 'tem_rays',
+          exhibition: true,
+          fieldId: 'fld_shared',
+          fieldSize: '50/70',
+          startAt: new Date(start).toISOString(),
+          endAt: new Date(end).toISOString()
+        }
+      }
+    })
+    const { snap } = await multi(
+      { leagueId: 'lea_east', run: ALONE },
+      [],
+      [],
+      [proposal('gam_waiting')]
+    )
+    expect(snap.engine.fixed).length(1)
+    expect(snap.engine.fixed[0]).deep.include({
+      key: 'gam_waiting',
+      divisionId: 'sea_east',
+      exhibition: false
+    })
+    expect(snap.engine.fixed[0]).not.property('crossDivisionId')
+    expect(snap.knownGameIds).includes('gam_waiting')
   })
 
   it('holds each kept game to its own league’s times on the field', async () => {

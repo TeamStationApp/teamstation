@@ -15,7 +15,7 @@ import {
   type StoredRequest
 } from '../groups/requests'
 import { withdrawGameRequest } from '../schedule/gameApprovals'
-import { cancelAsRescheduled, type Tallies } from './cancel'
+import { cancelAsRescheduled, changedDivisions, type Tallies } from './cancel'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
@@ -150,10 +150,10 @@ export async function publishedStates(
   })
 }
 
-/** The league's published games that need rescheduling, soonest first. */
+/** These leagues' published games that need rescheduling, soonest first. */
 export async function gamesToReschedule(
   db: Db,
-  leagueId: string,
+  leagueIds: readonly string[],
   clock: Clock
 ): Promise<GameToReschedule[]> {
   const rows = await db
@@ -170,7 +170,7 @@ export async function gamesToReschedule(
       'schedule_preview_games.request_id'
     )
     .selectAll('schedule_preview_games')
-    .where('schedule_previews.league_id', '=', leagueId)
+    .where('schedule_previews.league_id', 'in', leagueIds)
     .where('schedule_previews.status', '=', 'published')
     .where('schedule_preview_games.resolved_at', 'is', null)
     // Only the rows that can need rescheduling (`reasonOf` has the last
@@ -317,7 +317,8 @@ export async function rejectPublished(
     }
   await markSchedulesChanged(
     trx,
-    rows.map(row => row.division_id),
+    // A crossover taken off is sent to its visitors' division as well.
+    [...rows.map(row => row.division_id), ...changedDivisions(tallies)],
     clock.now()
   )
 }

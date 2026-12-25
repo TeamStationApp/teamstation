@@ -59,6 +59,7 @@ import {
   deviceInput,
   headCoachesOf,
   type RescheduleRef,
+  runDivisionOf,
   runGames,
   type Snapshot,
   snapshot,
@@ -541,7 +542,13 @@ export async function preparePreview(
         })
       existing = 'workAround'
     }
-    const listed = (await gamesToReschedule(trx, leagueId, clock)).filter(
+    const listed = (
+      await gamesToReschedule(
+        trx,
+        run?.leagues.map(league => league.leagueId) ?? [leagueId],
+        clock
+      )
+    ).filter(
       game =>
         teamIds == null ||
         (teamIds.includes(game.homeTeamId) && teamIds.includes(game.awayTeamId))
@@ -924,6 +931,7 @@ export async function currentHoldings(
     from: new Date(clock.now().getTime() - 8 * 86400000)
   }
   const left = new Set(leaveOut)
+  const inRun = new Set(snap.engine.divisions.map(division => division.id))
   const holdings: Holding[] = (await occupancy(db, query, clock))
     .filter(booking => !left.has(booking.key))
     .map(booking => ({
@@ -932,7 +940,8 @@ export async function currentHoldings(
       fieldId: booking.fieldId,
       size: booking.size,
       teamIds: [booking.homeTeamId, booking.awayTeamId],
-      divisionId: booking.divisionId,
+      // A game with a division outside the run is one of the run's own.
+      divisionId: runDivisionOf(inRun, booking),
       leagueId: booking.leagueId ?? null,
       start: booking.start,
       end: booking.end

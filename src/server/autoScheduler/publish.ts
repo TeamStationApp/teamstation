@@ -110,9 +110,13 @@ async function recheck(
     }
   }
   // The games and proposals the build counted (its kept games aside).
-  const counted = snap.engine.fixed
-    .map(game => game.key)
-    .filter(key => !key.startsWith('kept:'))
+  const counted = [
+    ...new Set(
+      snap.engine.fixed
+        .map(game => game.key)
+        .filter(key => !key.startsWith('kept:'))
+    )
+  ]
   const standing = new Set([
     ...proposals.map(proposal => proposal.key),
     ...(counted.length === 0
@@ -351,18 +355,18 @@ export async function publishPreview(
         tallies,
         options
       )
-      // A full build places again every listed game of its divisions that it
-      // was built with; one listed since stays listed. A partial build
-      // resolves the listed games it places again: one listed game for each
-      // game of the same two teams, whether the engine placed it or an admin
-      // added it by hand.
+      // A full build places again every game of its divisions that one of its
+      // leagues lists and that it was built with; one listed since stays
+      // listed. A partial build resolves the listed games it places again: one
+      // listed game for each game of the same two teams, whether the engine
+      // placed it or an admin added it by hand.
       const inRun = new Set(snap.divisions.map(division => division.id))
       const builtWith = new Set(
         snap.reschedules.map(ref => `${ref.previewId}\u0000${ref.gameKey}`)
       )
       const resolve =
         row.mode === 'full'
-          ? (await gamesToReschedule(trx, row.league_id, clock)).filter(
+          ? (await gamesToReschedule(trx, leagueIds, clock)).filter(
               game =>
                 inRun.has(game.divisionId) &&
                 builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
