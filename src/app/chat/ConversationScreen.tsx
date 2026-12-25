@@ -2950,6 +2950,7 @@ export function ConversationScreen(
     let live = true
     let opened = false
     let opening = false
+    let gone = false
     let tries = 0
     // On a return the conversation stands as it was until it is read again.
     if (engine.view(conversationId) == null) showView(undefined)
@@ -2981,6 +2982,7 @@ export function ConversationScreen(
     }
     const tryOpen = (): void => {
       if (opened || opening || !live) return
+      if (gone && engine.view(conversationId) == null) return
       listed()
       opening = true
       tries += 1
@@ -3041,9 +3043,13 @@ export function ConversationScreen(
         } else {
           draftOwner.forgetAttention(conversationId)
           attentionSession.current = undefined
-          showView(undefined)
+          publishView(undefined)
           setFailed(true)
           setMenu(undefined)
+          // Nothing reads it now. It is opened anew if the list brings it back.
+          opened = false
+          begun = false
+          gone = true
         }
       }
     })
