@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState
@@ -26,6 +27,7 @@ import {
   steadyTiming,
   useStateMotion
 } from './stateMotion'
+import { watchHeight } from './watchHeight'
 
 /**
  * A row, a line or a section that grows open from no height and collapses
@@ -196,9 +198,36 @@ export function Expanding({
   const laidOut = useRef<number | undefined>(undefined)
   /** Which resize is running, as `moving`. */
   const sizing = useRef(0)
+  /** With `resize`, whether its height is easing to a new content height. */
+  const easing = useRef(false)
   const resized = useCallback((which: number): void => {
-    if (which === sizing.current) setResizing(false)
+    if (which !== sizing.current) return
+    easing.current = false
+    setResizing(false)
   }, [])
+  /**
+   * On the web, clips as the browser lays out a content of a new height,
+   * before it paints that frame. Its layout event comes a task later, after
+   * the frame is drawn: until then the new content would overflow the height
+   * it holds, unclipped, and a scroller around it would show a scrollbar for
+   * that frame, narrowing everything in it.
+   */
+  const clipNow = useCallback((height: number): void => {
+    const was = laidOut.current
+    if (!settled.current || was === undefined || height === was) return
+    if (height === 0) return
+    flushSync(() => {
+      setResizing(true)
+    })
+  }, [])
+  const absent = !open && shut
+  useLayoutEffect(() => {
+    const node = inner.current as unknown as Element | null
+    if (!web || !resizes || absent || typeof ResizeObserver === 'undefined')
+      return
+    if (!(node instanceof Element)) return
+    return watchHeight(node, clipNow)
+  }, [absent, clipNow, inner, resizes])
   const sized = useAnimatedStyle(() => ({
     height:
       progress.value >= 1
@@ -209,7 +238,7 @@ export function Expanding({
     opacity: fades ? fade.value : progress.value,
     marginTop: -gap * (1 - progress.value)
   }))
-  if (!open && shut) return null
+  if (absent) return null
   /**
    * Whether it listens for its content's layout. On a phone a layout event
    * comes for every move, too: a settled view in a long list (a pool row)
@@ -240,19 +269,17 @@ export function Expanding({
                   return
                 }
                 // It only moved: it is at this height, or on its way there.
-                if (was === height) return
+                // Clipped by `clipNow` for a height it came back from, it
+                // clips no more.
+                if (was === height) {
+                  if (!easing.current) setResizing(false)
+                  return
+                }
                 // Open and settled: ease from the height it shows to the new one.
                 // A content that changes on every frame, as a row in it grows
                 // or collapses, moves the height on with it.
-                // On the web it clips before the browser draws this frame:
-                // the new content already overflows the height it holds, and
-                // drawn unclipped it would widen a scroller around it by a
-                // frame's scrollbar, narrowing everything in it.
-                if (web)
-                  flushSync(() => {
-                    setResizing(true)
-                  })
-                else setResizing(true)
+                setResizing(true)
+                easing.current = true
                 const which = ++sizing.current
                 held.value = steadyTiming(
                   height,
