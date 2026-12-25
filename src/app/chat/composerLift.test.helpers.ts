@@ -15,12 +15,18 @@ import type {
 } from './composerLiftModel'
 
 /**
- * An Android phone's conversation over stand-ins for React Native,
+ * A phone's conversation over stand-ins for React Native,
  * keyboard-controller, Reanimated and Legend List, on a clock the test turns:
  * the lift and the history's end are the real modules, and each `frame` is
  * one frame of the UI thread. The scroll view is as late as a phone's: a new
  * inset is there for the next frame's scroll, and an offset is heard a frame
  * after it changed.
+ *
+ * Styles and the list's inset reach the screen as Reanimated's do. A style of
+ * only a transform and an opacity is written when it changes, and no commit
+ * follows. Anything else waits for a commit, which waits while React has one in
+ * hand (`hold`). React's commit mounts every style as it was when it began, and
+ * changes only what differs from the mount before it. A scroll does not wait.
  */
 
 const GAP = 16
@@ -50,6 +56,14 @@ interface Place {
   opacity: number
 }
 
+interface Lifted {
+  style: () => any
+  shown: Place
+  mounted: Place
+  /** What Reanimated last wrote or asked a commit for. */
+  asked: Place
+}
+
 /** The keyboard and drawer as React knows them, and the conversation's frame. */
 export interface PhoneState {
   active: boolean
@@ -61,6 +75,8 @@ export interface PhoneState {
   keyboard: number | undefined
   /** The docked keyboard measured in this conversation. */
   dock: number | undefined
+  /** An iPad's floating keyboard, once React has heard of it. */
+  floating?: number
   canAttach: boolean
   rest: number
   /** How far the conversation's frame ends above the window's foot. */
@@ -105,6 +121,7 @@ function viewportOf(
         overlap -
         (handoff ? PANEL_GAP : 0)
     ),
+    floatingKeyboardHeight: state.floating,
     softwareKeyboardOpen: state.keyboard != null,
     returningToKeyboard: state.returning
   }
@@ -130,6 +147,10 @@ export interface Phone {
   lift: () => ComposerLift
   /** Commits a change of what React knows. */
   set: (change: Partial<PhoneState>) => Promise<void>
+  /** React takes a commit in hand, and mounts it. */
+  hold: () => void
+  /** The frame it mounts in. */
+  release: () => Step
   /** One 10 ms frame, or as many as `ms` holds; every step is returned. */
   run: (ms?: number) => Promise<Step[]>
   keyboard: (
@@ -140,6 +161,13 @@ export interface Phone {
   /** Moves the keyboard from one height to another, a frame at a time. */
   slide: (from: number, to: number, end?: boolean) => Promise<Step[]>
   step: () => Step
+  /**
+   * The field's foot as the last keyboard event left it, before any frame:
+   * what UIKit's keyboard animation carries.
+   */
+  told: () => number
+  /** The id of a lifted view, which React's tree has with its place. */
+  nativeId: (testID: string) => string | undefined
   list: () => Record<string, any>
   handle: () => ChatHistoryHandle
   history: () => ChatHistoryKeyboard
@@ -334,27 +362,83 @@ export async function openPhone(
   const plain = (props: any): React.ReactElement =>
     React.createElement('div', null, props.children)
 
-  // The lifted views on the screen: where each one's style puts it.
-  const views = new Map<string, () => Place>()
+  // The lifted views on the screen, by name.
+  const views = new Map<string, Lifted>()
+  let mountedInset = 0
+  let held: (() => void) | undefined
+  /** React has a commit to make, or Reanimated one it put off for React's. */
+  let owed = false
+  let askedInset = 0
+  let toldFoot = 0
+  const nativeIds = new Map<string, string | undefined>()
   const placeOf = (style: any): Place => ({
     y: style?.transform?.[0].translateY ?? 0,
     opacity: style?.opacity ?? 1
   })
   const AnimatedView = (props: any): React.ReactElement => {
-    const latest = React.useRef<any[]>([])
-    latest.current = [props.style].flat(3)
+    const styles: any[] = [props.style].flat(3)
+    const latest = React.useRef(styles)
+    latest.current = styles
+    nativeIds.set(props.testID, props.nativeID)
     const name: string = props.testID ?? 'history'
     React.useLayoutEffect(() => {
-      views.set(name, () =>
-        placeOf(
-          latest.current.find(one => one != null && 'value' in one)?.value
-        )
-      )
+      const style = (): any =>
+        latest.current.find(one => one != null && 'value' in one)?.value
+      const place = placeOf(style())
+      views.set(name, {
+        style,
+        shown: place,
+        mounted: place,
+        asked: place
+      })
       return () => {
         views.delete(name)
       }
     }, [name])
+    React.useLayoutEffect(() => {
+      owed = true
+    }, [props.nativeID])
     return plain(props)
+  }
+  /**
+   * Reanimated writes a style of these alone straight to its view, even while
+   * React holds a commit (`ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS`).
+   */
+  const isDirect = (style: any): boolean =>
+    Object.keys(style ?? {}).every(
+      key => key === 'transform' || key === 'opacity'
+    )
+  /** What a commit made now puts on the screen: React's has every view. */
+  const commitOf = (some = [...views.values()]): (() => void) => {
+    const places = some.map(view => [view, placeOf(view.style())] as const)
+    const inset = insetNow()
+    return () => {
+      for (const [view, place] of places) {
+        const { y, opacity } = view.mounted
+        if (y !== place.y || opacity !== place.opacity) view.shown = place
+        view.mounted = place
+      }
+      if (inset !== mountedInset) native.inset = inset
+      mountedInset = inset
+    }
+  }
+  const draw = (): void => {
+    const batch: Lifted[] = []
+    for (const view of views.values()) {
+      const place = placeOf(view.style())
+      const { y, opacity } = view.asked
+      if (y === place.y && opacity === place.opacity) continue
+      view.asked = place
+      if (isDirect(view.style())) view.shown = place
+      else batch.push(view)
+    }
+    const asks = batch.length > 0 || insetNow() !== askedInset
+    askedInset = insetNow()
+    if (held != null) owed ||= asks
+    else if (owed) {
+      owed = false
+      commitOf()()
+    } else if (asks) commitOf(batch)()
   }
 
   load('react-native', {
@@ -559,8 +643,9 @@ export async function openPhone(
   }
 
   const step = (): Step => {
+    draw()
     const shown = (name: string): Place =>
-      views.get(name)?.() ?? placeOf(undefined)
+      views.get(name)?.shown ?? placeOf(undefined)
     const band = shown('band')
     const foot = lift.bandBottom + drawer - band.y
     return {
@@ -580,7 +665,7 @@ export async function openPhone(
     const inset = insetNow()
     if (insets.at(-1) !== inset) insets.push(inset)
     // The native view keeps its offset when its inset shrinks.
-    native.inset = inset
+    draw()
   }
   /** What the UI thread asked of React, and the commits it makes. */
   const settle = async (): Promise<void> => {
@@ -654,6 +739,16 @@ export async function openPhone(
         await layout()
       await settle()
     },
+    hold: () => {
+      held = commitOf()
+    },
+    release: () => {
+      // Reanimated's own commits go on with the frame after the mount.
+      held?.()
+      const mounted = step()
+      held = undefined
+      return mounted
+    },
     run: async (ms = 10) => {
       const steps: Step[] = []
       for (let at = 0; at < ms; at += 10) steps.push(await frame())
@@ -662,6 +757,7 @@ export async function openPhone(
     keyboard: async (event, height, progress) => {
       for (const handler of [...handlers])
         handler[event]({ height, progress: progress ?? (height > 0 ? 1 : 0) })
+      toldFoot = lift.bandBottom + drawer - (lift.raised?.y?.value ?? 0)
       flush()
       return await frame()
     },
@@ -676,6 +772,8 @@ export async function openPhone(
       return steps
     },
     step,
+    told: () => toldFoot,
+    nativeId: testID => nativeIds.get(testID),
     list: () => listProps,
     handle: () => handle.current!,
     history: () => keyboard,
@@ -730,7 +828,10 @@ export function largestMove(steps: Step[]): number {
   return most
 }
 
-/** Opens the keyboard as Android does: React hears of its end at the start. */
+/**
+ * Opens the keyboard as Android's controller does: React hears of its end at
+ * the start. An iPhone sends the same events, and its app the same news.
+ */
 export async function showKeyboard(
   phone: Phone,
   height = 300

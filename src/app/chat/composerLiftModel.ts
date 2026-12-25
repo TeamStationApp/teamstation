@@ -16,6 +16,7 @@ export interface ComposerLiftOptions {
     | 'composerBottom'
     | 'contentBottom'
     | 'dockedOverlap'
+    | 'floatingKeyboardHeight'
     | 'restBottom'
     | 'returningToKeyboard'
     | 'rideOffset'
@@ -34,6 +35,8 @@ export interface LiftMotion {
   /** Points down. */
   y?: SharedValue<number>
   opacity?: SharedValue<number>
+  /** Tells of each motion that is over, once its last place is drawn. */
+  landed?: (listener: () => void) => () => void
 }
 
 export interface ComposerLift {
@@ -61,7 +64,7 @@ export interface ComposerLift {
 
 const nothing = (): void => {}
 
-/** iOS and the web: the composer stands where the viewport puts it. */
+/** The web: the composer stands where the viewport puts it. */
 export function plainLift(options: ComposerLiftOptions): ComposerLift {
   const { viewport } = options
   return {
@@ -174,4 +177,16 @@ export function seedOf(input: {
 export function strayed(ride: number, raised: number): boolean {
   'worklet'
   return Math.min(ride, raised) === 0 && Math.max(ride, raised) > 8
+}
+
+/**
+ * A keyboard this tall is the one known to float. Only its height is told
+ * where the field moves, rounded to a 32-bit float on the way.
+ */
+export function floatsAt(
+  floating: number | undefined,
+  height: number
+): boolean {
+  'worklet'
+  return floating != null && Math.abs(height - floating) < 0.5
 }

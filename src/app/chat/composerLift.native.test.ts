@@ -515,6 +515,84 @@ describe('the Android composer’s lift', function () {
     expect(phone.step().foot, 'the early ask is forgotten').lessThan(GUESSED)
   })
 
+  for (const [way, from, to, last] of [
+    ['up', 0, 300, RAISED],
+    ['down', 300, 0, REST]
+  ] as const)
+    it(`leaves the field in place when a commit begun on the way ${way} mounts after it`, async function () {
+      phone = await openPhone()
+      if (from > 0) await showKeyboard(phone)
+      await phone.keyboard('onStart', to)
+      const move = async (at: number): Promise<Step> => {
+        const height = from + ((to - from) * at) / 10
+        return await phone.keyboard('onMove', height, height / 300)
+      }
+      for (let at = 1; at <= 8; at++) await move(at)
+      phone.hold()
+      await move(9)
+      await move(10)
+      await phone.keyboard('onEnd', to)
+      await phone.run(50)
+      expect(phone.step().foot, 'the commit is still held').closeTo(last, 0.01)
+      phone.release()
+      for (const step of await phone.run(50)) {
+        expect(step.foot).closeTo(last, 0.01)
+        expect(step.controls).closeTo(last + 68, 0.01)
+        expect(step.rows).closeTo(last + 68, 0.01)
+      }
+    })
+
+  it('leaves the field on its drawer when a commit begun as it eased mounts after it', async function () {
+    phone = await openPhone()
+    await phone.set({ panel: true })
+    await phone.run(100)
+    phone.hold()
+    await phone.run(200)
+    phone.release()
+    for (const step of await phone.run(50)) {
+      expect(step.foot).closeTo(GUESSED, 0.01)
+      expect(step.panelTop).closeTo(GUESSED, 0.01)
+      expect(step.rows).closeTo(GUESSED + 68, 0.01)
+    }
+  })
+
+  it('has React commit once, a frame after each motion, and never during one or at rest', async function () {
+    phone = await openPhone()
+    const id = (): string | undefined => phone.nativeId('band')
+    let before = id()
+    expect(before).match(/^lifted-\d+$/)
+    const landsOnce = async (): Promise<void> => {
+      await phone.run(30)
+      const after = id()
+      const count = (one?: string): number => Number(one?.split('-')[1])
+      expect(count(after) - count(before)).equals(1)
+      await phone.run(700)
+      expect(id()).equals(after)
+      before = after
+    }
+    await phone.keyboard('onStart', 300)
+    await phone.set({ keyboard: 300, dock: 300 })
+    for (const height of [100, 200, 300]) {
+      await phone.keyboard('onMove', height, height / 300)
+      expect(id(), 'riding').equals(before)
+    }
+    await phone.keyboard('onEnd', 300)
+    await landsOnce()
+    await phone.keyboard('onStart', 0)
+    await phone.set({ keyboard: undefined })
+    for (const height of [200, 100, 0])
+      await phone.keyboard('onMove', height, height / 300)
+    await phone.keyboard('onEnd', 0)
+    await landsOnce()
+    for (const panel of [true, false]) {
+      await phone.set({ panel })
+      await phone.run(100)
+      expect(id(), 'easing').equals(before)
+      await phone.run(150)
+      await landsOnce()
+    }
+  })
+
   it('clears its timers when the conversation goes', async function () {
     phone = await openPhone()
     await phone.set({ panel: true })
@@ -524,29 +602,256 @@ describe('the Android composer’s lift', function () {
     await phone.unmount()
     expect(phone.timers()).equals(0)
   })
+})
 
-  it('leaves iOS where the viewport puts it', async function () {
+describe('the iPhone composer’s lift', function () {
+  let phone: Phone
+  afterEach(async function () {
+    await phone.unmount()
+    phone.restore()
+  })
+  /** One event, which must place the field in the call itself. */
+  const tell = async (
+    event: 'onStart' | 'onMove' | 'onInteractive' | 'onEnd',
+    height: number,
+    foot: number,
+    progress?: number
+  ): Promise<void> => {
+    const step = await phone.keyboard(event, height, progress)
+    expect(phone.told(), `in the call: ${event} ${height}`).closeTo(foot, 0.01)
+    expect(step.foot, `a frame later: ${event} ${height}`).closeTo(foot, 0.01)
+  }
+
+  it('is at the keyboard’s end from the call that starts it, and is not moved again', async function () {
     phone = await openPhone({ os: 'ios' })
-    const { LiftedView } = phone.modules.ComposerLift
-    const { View } = await import('react-native')
-    expect(LiftedView).equals(View)
+    expect(phone.lift()).include({ bandBottom: 8, controlsBottom: 76 })
+    expect(phone.step()).include({ foot: REST, controls: REST + 68 })
+    for (const [to, keyboard, foot] of [
+      [300, 300, RAISED],
+      [0, undefined, REST]
+    ] as const) {
+      await tell('onStart', to, foot)
+      // React's news of it, then guesses at where the keyboard has got to.
+      await phone.set({ keyboard, dock: 300 })
+      const steps = [phone.step()]
+      for (const height of [40, 150, 260])
+        steps.push(await phone.keyboard('onMove', height, height / 300))
+      steps.push(await phone.keyboard('onEnd', to), ...(await phone.run(700)))
+      expectStill(steps, foot)
+      for (const step of steps)
+        expect(step.controls - step.foot).closeTo(68, 0.01)
+      expect(phone.lift().bandBottom, 'the band itself rests').equals(8)
+    }
+  })
+
+  it('does not wait for a commit React holds, nor step when it mounts', async function () {
+    phone = await openPhone({ os: 'ios' })
+    phone.hold()
+    await tell('onStart', 300, RAISED)
+    expectStill([phone.release(), ...(await phone.run(50))], RAISED)
+  })
+
+  it('has React commit once the keyboard has landed, so a press is measured there', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await phone.keyboard('onStart', 300)
     await phone.set({ keyboard: 300, dock: 300 })
-    const lift = phone.lift()
-    expect(lift).include({
-      bandBottom: 308,
-      contentBottom: 308 + 52 + 16,
-      controlsBottom: 308 + 52 + 16,
-      drawerHeight: 0,
-      drawerLeaving: false,
-      raised: undefined,
-      panel: undefined,
-      fade: undefined,
-      history: undefined
-    })
-    lift.expectKeyboard()
+    const riding = phone.nativeId('band')
+    await phone.run(50)
+    expect(phone.nativeId('band'), 'not on its way').equals(riding)
+    await phone.keyboard('onEnd', 300)
+    await phone.run(20)
+    const landed = phone.nativeId('band')
+    expect(landed).not.equals(riding)
+    // Not under a finger that holds the keyboard part of the way down.
+    await phone.keyboard('onInteractive', 150, 0.5)
+    await phone.run(100)
+    expect(phone.nativeId('band')).equals(landed)
+    await phone.keyboard('onStart', 0)
+    await phone.set({ keyboard: undefined })
+    await phone.keyboard('onEnd', 0)
+    await phone.run(20)
+    const closed = phone.nativeId('band')
+    expect(closed).not.equals(landed)
+    // The drawer is put in place after the commit that opens it.
     await phone.set({ panel: true })
+    await phone.run(20)
+    expect(phone.nativeId('band')).not.equals(closed)
+  })
+
+  it('follows a finger that takes the keyboard down, or changes its mind', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    await tell('onInteractive', 240, 266.4, 0.8)
+    await tell('onInteractive', 150, 204, 0.5)
+    // Let go: UIKit takes it the rest of the way.
+    await tell('onStart', 0, REST)
+    await phone.set({ keyboard: undefined })
+    await phone.keyboard('onEnd', 0)
+    await showKeyboard(phone)
+    await tell('onInteractive', 150, 204, 0.5)
+    await tell('onStart', 300, RAISED)
+  })
+
+  it('goes with a keyboard that changes height while it is open', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    for (const height of [345, 300]) {
+      await tell('onStart', height, height + 8)
+      await phone.set({ keyboard: height, dock: height })
+      await phone.keyboard('onEnd', height)
+      expectStill(await phone.run(700), height + 8)
+    }
+  })
+
+  it('stays at rest for a key bar shorter than its clearance', async function () {
+    phone = await openPhone({ os: 'ios' })
+    const readable = phone.lift().contentBottom
+    await tell('onStart', 55, REST)
+    await phone.set({ keyboard: 55 })
+    await phone.keyboard('onEnd', 55)
+    expectStill(await phone.run(700), REST)
+    expect(phone.lift().contentBottom).equals(readable)
+  })
+
+  it('stays at rest for a keyboard that floats, once React has said so', async function () {
+    phone = await openPhone({ os: 'ios' })
+    // The first one: only its height is known where the field moves.
+    await phone.keyboard('onStart', 254)
+    expect(phone.step().foot).closeTo(262, 0.01)
+    await phone.set({ floating: 254 })
+    const down = [phone.step(), ...(await phone.run(50))]
+    down.push(await phone.keyboard('onEnd', 254), ...(await phone.run(200)))
+    expectTravel(down, 262, REST)
+    // Dragged about, closed, and opened again.
+    await tell('onInteractive', 400, REST, 1.5)
+    await tell('onStart', 0, REST)
+    await tell('onStart', 254, REST)
+    await tell('onEnd', 254, REST)
+    // Docked again.
+    await tell('onStart', 300, RAISED)
+  })
+
+  it('comes down from a docked keyboard that starts to float', async function () {
+    phone = await openPhone({ os: 'ios', state: { floating: 254 } })
+    await showKeyboard(phone)
+    await tell('onStart', 254, REST)
+    await phone.set({ keyboard: undefined })
+    await tell('onEnd', 254, REST)
+    expectStill(await phone.run(700), REST)
+  })
+
+  it('holds the field from the keyboard to the drawer and back', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    await phone.set({ panel: true, handoff: true })
+    expect(phone.step()).include({ foot: RAISED, panelTop: RAISED })
+    await tell('onStart', 0, RAISED)
+    await phone.set({ keyboard: undefined })
+    await tell('onEnd', 0, RAISED)
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false, returning: true })
+    await tell('onStart', 300, RAISED)
+    await phone.set({ keyboard: 300 })
+    expectStill([phone.step()], RAISED)
+    await tell('onEnd', 300, RAISED)
+    await phone.set({ returning: false, handoff: false })
+    expectStill([phone.step(), ...(await phone.run(700))], RAISED)
+    expect(phone.step()).include({ leaving: false, drawer: 0 })
+    await tell('onStart', 0, REST)
+  })
+
+  it('opens and closes the drawer in one step, the field held for its keyboard', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    await phone.set({ panel: true })
+    expect(phone.step()).include({ foot: RAISED, panelTop: RAISED })
     await phone.set({ panel: false })
-    expect(phone.lift().drawerLeaving).equals(false)
+    expect(phone.step()).include({ foot: REST, leaving: false, drawer: 0 })
+    await phone.set({ panel: true })
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false, returning: true })
+    await tell('onStart', 300, RAISED)
+    // The drawer gives up its height here, below a field that stays.
+    await phone.set({ keyboard: 300 })
+    expect(phone.step()).include({ foot: RAISED, drawer: 4 })
+    await tell('onEnd', 300, RAISED)
+    await phone.set({ returning: false })
+    expectStill([phone.step(), ...(await phone.run(700))], RAISED)
+  })
+
+  it('does not wait in mid-air for a keyboard that has not started', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await phone.set({ panel: true })
+    expect(phone.step().foot).closeTo(GUESSED, 0.01)
+    phone.lift().expectKeyboard()
+    await phone.set({ panel: false })
+    expect(phone.step().foot).equals(REST)
+    await tell('onStart', 300, RAISED)
+  })
+
+  it('keeps the drawer’s place until a keyboard already rising has landed', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await phone.set({ panel: true })
+    phone.lift().expectKeyboard()
+    await tell('onStart', 240, GUESSED)
+    await phone.set({ panel: false, keyboard: 240, dock: 240 })
+    expect(phone.step().foot).closeTo(GUESSED, 0.01)
+    await tell('onEnd', 240, 248)
+    expectStill(await phone.run(700), 248)
+  })
+
+  it('stands where the keyboard is on a conversation left and returned to', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    await phone.set({ active: false })
+    expectStill([phone.step(), ...(await phone.run(700))], RAISED)
+    // Its keyboard goes with another screen's field, and is back on return.
+    await tell('onStart', 0, REST)
+    await phone.set({ keyboard: undefined })
+    await phone.keyboard('onEnd', 0)
+    await phone.set({ keyboard: 300 })
+    await phone.run(200)
+    await phone.set({ active: true })
+    expectStill([phone.step(), ...(await phone.run(700))], RAISED)
+    await tell('onStart', 0, REST)
+  })
+
+  it('makes up a keyboard it was not told of, as when the app comes back', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    await phone.set({ keyboard: undefined })
+    const steps = [phone.step(), ...(await phone.run(900))]
+    expectTravel(steps, RAISED, REST)
+    expect(largestMove(steps)).at.most(easeStep(208, 150))
+  })
+
+  it('stays on the keyboard’s edge as the phone is turned', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    await tell('onStart', 200, 208)
+    await phone.set({ keyboard: 200, dock: 200, rest: 60 })
+    await phone.keyboard('onEnd', 200)
+    expectStill([phone.step(), ...(await phone.run(700))], 208)
+    await tell('onStart', 0, 60)
+  })
+
+  it('rides the keyboard with Reduce Motion as without it', async function () {
+    phone = await openPhone({ os: 'ios', reduced: true })
+    await tell('onStart', 300, RAISED)
+    await phone.set({ keyboard: 300, dock: 300 })
+    await tell('onEnd', 300, RAISED)
+    expect(phone.step().opacity).equals(1)
+    await tell('onStart', 0, REST)
+  })
+
+  it('leaves the history to its own list, and clears its timers', async function () {
+    phone = await openPhone({ os: 'ios' })
+    expect(phone.lift()).include({ history: undefined, fade: undefined })
+    const { contentBottom } = phone.lift()
+    await showKeyboard(phone)
+    expect(phone.lift().contentBottom - contentBottom).equals(RAISED - REST)
+    await phone.set({ keyboard: undefined })
+    expect(phone.timers()).greaterThan(0)
+    await phone.unmount()
     expect(phone.timers()).equals(0)
   })
 })
