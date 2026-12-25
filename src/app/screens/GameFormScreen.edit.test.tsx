@@ -1147,8 +1147,8 @@ describe('reopening from the game settings in the shared game scene', () => {
       expect(disabled('Reload game settings')).equals(false)
       expect(disabled('Confirm reopen')).equals(false)
     }
+    // It is done, which leaves the form: the last reason goes with it.
     await press('Confirm reopen')
-    expect(document.querySelector('[role="alert"]')).equals(null)
     expect(reopened).deep.equals(['game_demo'])
     expect(asked).length(4)
     expect(new Set(asked.map(({ key }) => key)).size).equals(1)

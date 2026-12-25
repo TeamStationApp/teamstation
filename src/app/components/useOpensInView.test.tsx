@@ -152,7 +152,9 @@ describe('useOpensInView', () => {
             ? parseFloat(kept())
             : form
       }
-      return new window.DOMRect(0, top - page().scrollTop, 300, height)
+      // The page's own ref is set after what it holds is laid out.
+      const at = held.scroll.current == null ? 0 : page().scrollTop
+      return new window.DOMRect(0, top - at, 300, height)
     }
     restores = [
       () => {
