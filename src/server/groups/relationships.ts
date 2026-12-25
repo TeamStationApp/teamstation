@@ -159,7 +159,9 @@ export async function previewParents(
   actions: ParentAction[]
 ): Promise<ParentPreview> {
   const original = await graph(db)
-  const proposed = await graph(db)
+  // A copy, never a second read: a group made between two reads would be in
+  // one and not the other.
+  const proposed = structuredClone(original)
   const affected = new Map<string, GroupRef>()
   // A season a division joins, held at its league and its dates: deleted,
   // moved or dated otherwise before the apply, the preview no longer stands.
