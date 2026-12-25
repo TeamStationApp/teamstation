@@ -686,15 +686,16 @@ export function Reveal({
     // more where it stands, out of the page's flow, for its fade over the page
     // (`FADE_OUT`) to start there. Never laid out, it has no height to shrink
     // from.
-    const from = moving ? (now ?? natural.current) : undefined
-    if (from == null) {
+    const tall = moving ? (now ?? natural.current) : undefined
+    if (tall == null) {
       gone()
       return
     }
     growing.current = false
     sizing.current = false
-    natural.current = from
-    height.value = from
+    natural.current = tall
+    // From the height it has reached, should it be growing or easing still.
+    if (height.value === AUTO) height.value = tall
     const web = Platform.OS === 'web'
     const end = (done?: boolean): void => {
       'worklet'
