@@ -11,7 +11,9 @@ import {
   type PracticeSettings
 } from '../../common/practiceSettings'
 import { MAIN_FIELD } from '../../common/venues'
+import { copyOf, standing, standingText } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
+import { installFrameClock, runFrames } from '../../test/frameClock'
 import {
   find,
   mount,
@@ -890,6 +892,38 @@ describe('division practice settings', () => {
         await remove()
       }
     )
+  })
+
+  it('keeps a line for the division’s name, which fades in once it is read', async () => {
+    const { client } = fixture()
+    const load = client.practiceSettings.bind(client)
+    let give: () => void = () => undefined
+    client.practiceSettings = async id => {
+      await new Promise<void>(resolve => {
+        give = resolve
+      })
+      return await load(id)
+    }
+    const clock = installFrameClock()
+    try {
+      await show(client)
+      const title = document.querySelector('[role="heading"]')!
+      const line = (): string => standingText(title.parentElement!)
+      expect(line()).equals('Schedule Practices\u00a0')
+      await act(async () => {
+        give()
+      })
+      await settle(20)
+      expect(line()).equals('Schedule PracticesSpring')
+      const name = standing('[dir="auto"]').find(
+        node => node.textContent === 'Spring'
+      )!
+      expect(copyOf(name).opacity).lessThan(0.5)
+      await runFrames(clock, 400)
+      expect(copyOf(name).opacity).equals(1)
+    } finally {
+      clock.restore()
+    }
   })
 
   it('says no more why it could not load once Retry has loaded it', async () => {

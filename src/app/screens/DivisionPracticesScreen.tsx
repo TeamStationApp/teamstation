@@ -33,6 +33,7 @@ import {
   MoveScope,
   useErrorLine
 } from '../components/Moved'
+import { NameLine } from '../components/NameLine'
 import { useKeptDialog } from '../components/PickerDialog'
 import { PreferredTimesTable } from '../components/PreferredTimesTable'
 import { Reveal } from '../components/Reveal'
@@ -420,7 +421,7 @@ export function DivisionPracticesScreen({
           <Text accessibilityRole="header" style={styles.title}>
             Schedule Practices
           </Text>
-          {division != null && <Text style={styles.meta}>{division.name}</Text>}
+          <NameLine name={division?.name ?? ''} style={styles.meta} />
         </View>
         <Reveal resizes shown={errorLine !== ''} gapBefore={gap}>
           <CrossFade id={errorLine} hold>
