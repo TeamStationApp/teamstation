@@ -72,7 +72,8 @@ const appSuites = [
   'src/app/components/BuildInfoModal.test.tsx',
   'src/app/screens/homeAddCreate.test.tsx',
   'src/app/screens/groupCreation.test.tsx',
-  'src/app/screens/FollowTeamScreen.test.tsx'
+  'src/app/screens/FollowTeamScreen.test.tsx',
+  'src/app/chat/chat2MentionsView.test.tsx'
 ]
 
 /**

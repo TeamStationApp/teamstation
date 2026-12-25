@@ -100,6 +100,7 @@ import {
   withDivisionConflict
 } from '../seasons/divisionConflict'
 import { leagueDivisionGroups } from '../seasons/seasons'
+import { findSlug } from '../slugs/slugs'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from '../teams/followMerges'
@@ -805,13 +806,21 @@ export function groupRoutes(
           const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
           if (!scopes.isAdmin) allowedIds = [...scopes.leagueIds]
         }
-        const groups = await discoverGroups(
-          db,
-          kind,
-          query,
-          media.space,
-          allowedIds
-        )
+        // Anybody may find any team here, so a whole slug is its team alone.
+        const slug =
+          kind === 'team'
+            ? await findSlug(db, req.actor ?? null, query, ['team'])
+            : undefined
+        const groups =
+          slug == null
+            ? await discoverGroups(db, kind, query, media.space, allowedIds)
+            : [
+                await publicGroup(
+                  db,
+                  { kind: 'team', id: slug.id },
+                  media.space
+                )
+              ]
         // A public team search shows each team's divisions and staff.
         res.json(
           kind === 'team' && req.query.view === 'public'
@@ -822,8 +831,13 @@ export function groupRoutes(
     )
     router.get(
       `/${collection}/:id`,
-      withAsync(async (req, res) => {
+      withAsync(async (req, res, next) => {
         const id = typeof req.params.id === 'string' ? req.params.id : ''
+        // `GET /teams/search`, which `followRoutes` answers.
+        if (kind === 'team' && id === 'search') {
+          next()
+          return
+        }
         if (kind === 'division' && req.query.view != null) {
           if (req.query.view !== 'brief')
             throw badRequest('view must be brief when provided')
