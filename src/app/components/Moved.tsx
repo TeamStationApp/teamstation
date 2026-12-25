@@ -401,7 +401,7 @@ export function Moved({
   )
 }
 
-type CarriedFadeProps = Omit<React.ComponentProps<typeof InPlaceFade>, 'appear'>
+type CarriedFadeProps = React.ComponentProps<typeof InPlaceFade>
 
 /**
  * An `InPlaceFade` in a view that a change elsewhere on the page may move
@@ -476,6 +476,7 @@ interface Carried {
 
 function WebCarriedFade({
   id,
+  appear = false,
   anchor,
   style,
   children,
@@ -491,7 +492,7 @@ function WebCarriedFade({
     id,
     arrangement,
     view: 0,
-    appear: false
+    appear
   })
   const { old } = drawn
   const covered = old?.fades === false
