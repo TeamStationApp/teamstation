@@ -224,12 +224,12 @@ describe('the existing-player rig', function () {
         const { m, steps } = device([
           { id: 'hero-kind-pill', text: 'Team', bounds: at(300, 21) },
           {
-            id: 'tab-slot',
+            id: 'pill-slot',
             bounds: { x: 121, y: 440, width: 64, height: 49 },
             children: [{ text: 'Schedule' }]
           },
           {
-            id: 'tab-slot',
+            id: 'pill-slot',
             bounds: { x: 185, y: 440, width: 64, height: 49 },
             children: [{ text: 'Team' }]
           }
