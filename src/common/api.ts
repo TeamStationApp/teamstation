@@ -2039,6 +2039,8 @@ export type PlayerName = ReturnType<typeof asPlayerName>
 
 export const asPlayerDetail = asObject({
   userId: asUserId,
+  /** Their slug, for whoever may open the page. Absent on an older server. */
+  slug: asOptional(asString),
   gumboId: asOptional(asNullable(asGumboId), null),
   name: asString,
   /** Whether to offer this person the name field. A parent or an admin. */
@@ -3219,6 +3221,8 @@ export const asPersonProfile = withoutAbsentAvailability(
       /** Whether they can hold a role: an account that signs in. */
       canHoldRoles: asBoolean
     }),
+    /** Their slug, for whoever may open the page. Absent on an older server. */
+    slug: asOptional(asString),
     /** The players they guard who play at this level, each with a team. */
     guardianOf: asArray(
       asObject({
