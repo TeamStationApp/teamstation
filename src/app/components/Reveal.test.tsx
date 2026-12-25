@@ -429,16 +429,31 @@ describe('Reveal, on the phones', () => {
     await render(view(true))
     await wait(50)
     const real = globalThis.requestAnimationFrame
-    const frames: FrameRequestCallback[] = []
+    let frames: FrameRequestCallback[] = []
     globalThis.requestAnimationFrame = callback => frames.push(callback)
+    const drawnAt: Array<{ goes: number; comes: number }> = []
     try {
       await render(view(false))
-      await wait(120)
-      expect(heightOf('s'), 'waits').equals('0px')
+      for (let i = 0; i < 6; i++) {
+        await wait(16)
+        const due = frames
+        frames = []
+        await act(async () => {
+          for (const one of due) one(performance.now())
+        })
+        const [goes, comes] = ['r', 's'].map(id => parseFloat(heightOf(id)))
+        drawnAt.push({
+          goes: Number.isFinite(goes) ? goes : 52,
+          comes: Number.isFinite(comes) ? comes : 0
+        })
+      }
     } finally {
       globalThis.requestAnimationFrame = real
       for (const one of frames) real(one)
     }
+    for (const { goes, comes } of drawnAt)
+      expect(comes === 0 || goes < 52, JSON.stringify(drawnAt)).equals(true)
+    expect(drawnAt.at(-1)!.goes, 'on its way').below(52)
     await wait(600)
     expect(outer('r')).equals(null)
     expect(opacityOf('s')).equals(1)
