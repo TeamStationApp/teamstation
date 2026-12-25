@@ -33,7 +33,8 @@ import { at, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
  *   opens none, and says so as the spinner fades.
  * - `search-and-remove`: the league search finds the administered leagues
  *   alone; the arrows and Enter, or a tap, add one, and Remove takes it out.
- *   One with no season is listed, and neither adds it.
+ *   One with no season is listed, and neither adds it. One taken out while its
+ *   adding is still being saved stays out.
  * - `seasons-and-fields`: an added league's season and its own Field Manager,
  *   and the run read back after each reload.
  */
@@ -328,6 +329,59 @@ async function joiningNames(
   ].map(called => ({ name: called }))
 }
 
+/**
+ * Takes a league out while its adding is still being saved, then adds it and
+ * takes it out again: each change is saved, and it is gone from the run opened
+ * anew.
+ */
+async function removedWhileSaved(
+  s: Session,
+  name: string,
+  { westsideLeague: west, eastsideLeague: east }: World['ids']
+): Promise<void> {
+  const { web } = s
+  const { page } = web
+  await tapUncovered(web.m, '[data-testid="search-leagues"]')
+  await at(page, /\/scheduler\/leagues$/)
+  await search(s, name)
+  const add = async (): Promise<void> => {
+    await tapUncovered(web.m, labelCss(`Add ${name}`))
+    await labelled(web, `Remove ${name}`)
+  }
+  const remove = async (): Promise<void> => {
+    await tapUncovered(web.m, labelCss(`Remove ${name}`))
+    await labelled(web, `Add ${name}`)
+  }
+  let hold: (request: HTTPRequest) => void = () => undefined
+  const saving = new Promise<HTTPRequest>(resolve => {
+    hold = resolve
+  })
+  const intercept = (request: HTTPRequest): void => {
+    if (request.method() === 'PUT') hold(request)
+    else request.continue().catch(() => undefined)
+  }
+  await page.setRequestInterception(true)
+  page.on('request', intercept)
+  await add()
+  const held = await saving
+  await remove()
+  await held.continue()
+  await page.setRequestInterception(false)
+  page.off('request', intercept)
+  // Past the rest that a change is given before it is saved.
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  await savedRun(s, west, 1)
+  await add()
+  await savedRun(s, west, 2)
+  await remove()
+  expect(
+    (await savedRun(s, west, 1)).leagues.map(league => league.leagueId)
+  ).deep.equals([east])
+  await visit(s, schedulerOf(west))
+  await pageHolds(web, '1 league added')
+  await labelled(web, `Remove ${name}`, false)
+}
+
 async function searchAndRemove(ctx: HarnessContext): Promise<void> {
   const { ids, nonce }: World = await ctx.fixture(WORLD)
   const west = ids.westsideLeague
@@ -427,6 +481,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
     }
     if (!reduced) await filmed(s, 'league-search.mp4', changes)
     await changes()
+    if (!reduced) await removedWhileSaved(s, north, ids)
     // An added league's row opens its page.
     await tapUncovered(web.m, labelCss(`Open ${east}`))
     await at(web.page, new RegExp(`^/groups/league/${ids.eastsideLeague}$`))
