@@ -27,6 +27,12 @@ import type {
  * follows. Anything else waits for a commit, which waits while React has one in
  * hand (`hold`). React's commit mounts every style as it was when it began, and
  * changes only what differs from the mount before it. A scroll does not wait.
+ *
+ * On an iPhone keyboard-controller's chat scroll view is modelled too, since it
+ * moves the rows with the keyboard: its padding, which it leaves alone while
+ * frozen, and its scrolls, which go out with a commit and never twice to the
+ * same place. A scroll is heard there as it happens, except by a mapper that
+ * made it, which hears of it a frame later.
  */
 
 const GAP = 16
@@ -137,6 +143,8 @@ export interface Step {
   controls: number
   /** The last row's foot above the frame's foot. */
   rows: number
+  /** How far below its place the list's own top edge is drawn. */
+  listTop: number
   opacity: number
   historyOpacity: number
   leaving: boolean
@@ -272,8 +280,11 @@ export async function openPhone(
     }
     return self
   }
+  let mapping = false
   const flush = (): void => {
+    mapping = true
     for (const reaction of [...reactions]) reaction.run()
+    mapping = false
   }
   const useReaction = (
     prepare: () => unknown,
@@ -319,10 +330,81 @@ export async function openPhone(
     Math.max(0, state.content - viewportHeight() + native.inset)
   const writes: string[] = []
   const insets: number[] = []
+  const hear = (): void => {
+    for (const offset of heard) offset.value = native.offset
+  }
   const scrollView = {
     scrollTo: ({ y }: { y: number }) => {
       native.offset = Math.min(Math.max(0, y), range())
+      if (os === 'ios' && !mapping) hear()
     }
+  }
+  const library = {
+    padding: 0,
+    height: 0,
+    full: 0,
+    sent: undefined as number | undefined,
+    target: undefined as number | undefined
+  }
+  const libraryAtEnd = (): boolean =>
+    native.offset + viewportHeight() >= state.content - 20
+  const libraryPadding = (height: number): number =>
+    library.full === 0
+      ? height
+      : (height / library.full) * (library.full - (REST - HALF + state.under))
+  const libraryScroll = (y: number): void => {
+    if (y === library.sent) return
+    library.sent = y
+    library.target = y
+  }
+  const libraryLast = (): number =>
+    Math.max(0, state.content - viewportHeight() + insetNow())
+  const useLibrary = (props: Record<string, any>): void => {
+    const room: Shared = props.contentInsetEndAdjustment
+    const freeze: Shared = props.freeze
+    useReaction(
+      () => room.value,
+      (next: number, before: number | null) => {
+        if (freeze.value === true || before == null || !libraryAtEnd()) return
+        const y = native.offset + next - before
+        libraryScroll(Math.max(0, Math.min(y, libraryLast())))
+      }
+    )
+    useReaction(
+      () => freeze.value,
+      (next, before) => {
+        if (next === false && before === true)
+          library.padding = libraryPadding(library.height)
+      }
+    )
+    React.useLayoutEffect(() => {
+      const handler: Record<string, (event: any) => void> = {
+        onStart: ({ height }) => {
+          if (height > 0) library.full = height
+          if (freeze.value === true) return
+          const y = native.offset - library.padding
+          const atEnd = libraryAtEnd()
+          library.padding = libraryPadding(height)
+          libraryScroll(
+            atEnd
+              ? Math.min(Math.max(0, y + library.padding), libraryLast())
+              : native.offset
+          )
+        },
+        onMove: ({ height }) => {
+          library.height = height
+        },
+        onInteractive: () => {},
+        onEnd: ({ height }) => {
+          library.height = height
+          if (freeze.value !== true) library.padding = libraryPadding(height)
+        }
+      }
+      handlers.add(handler)
+      return () => {
+        handlers.delete(handler)
+      }
+    }, [freeze])
   }
   let landing: (() => void) | undefined
   let listProps: Record<string, any> = {}
@@ -412,6 +494,8 @@ export async function openPhone(
   const commitOf = (some = [...views.values()]): (() => void) => {
     const places = some.map(view => [view, placeOf(view.style())] as const)
     const inset = insetNow()
+    const target = library.target
+    library.target = undefined
     return () => {
       for (const [view, place] of places) {
         const { y, opacity } = view.mounted
@@ -420,6 +504,7 @@ export async function openPhone(
       }
       if (inset !== mountedInset) native.inset = inset
       mountedInset = inset
+      if (target != null) native.offset = target
     }
   }
   const draw = (): void => {
@@ -432,13 +517,20 @@ export async function openPhone(
       if (isDirect(view.style())) view.shown = place
       else batch.push(view)
     }
-    const asks = batch.length > 0 || insetNow() !== askedInset
+    const asks =
+      batch.length > 0 || insetNow() !== askedInset || library.target != null
+    const offset = native.offset
     askedInset = insetNow()
     if (held != null) owed ||= asks
     else if (owed) {
       owed = false
       commitOf()()
     } else if (asks) commitOf(batch)()
+    // Heard in the turn that mounted it, and what follows is drawn with it.
+    if (os !== 'ios' || native.offset === offset) return
+    hear()
+    flush()
+    draw()
   }
 
   load('react-native', {
@@ -519,6 +611,8 @@ export async function openPhone(
       (props: Record<string, unknown>, ref: React.Ref<unknown>) => {
         listProps = props
         React.useImperativeHandle(ref, () => legend)
+        // On Android it is always frozen.
+        useLibrary(props)
         return null
       }
     ),
@@ -543,6 +637,7 @@ export async function openPhone(
     '../screens/SearchDock.native',
     './composerLiftModel',
     './ComposerLift.native',
+    './drawerEnd.native',
     './ChatHistoryList.native'
   ])
     load(name)
@@ -589,6 +684,7 @@ export async function openPhone(
     keyboard = modules.ChatHistoryList.useChatHistoryKeyboard({
       closedClearance: REST + GAP,
       keyboardOffset: REST - HALF,
+      attachmentHandoff: shown.handoff && (shown.panel || shown.returning),
       active: shown.active,
       lift: lift.history
     })
@@ -652,7 +748,9 @@ export async function openPhone(
       foot,
       panelTop: foot - shown('panel').y,
       controls: lift.controlsBottom - shown('controls').y,
-      rows: native.offset + viewportHeight() - state.content,
+      rows:
+        native.offset + viewportHeight() - state.content - shown('history').y,
+      listTop: shown('history').y,
       opacity: band.opacity,
       historyOpacity: shown('history').opacity,
       leaving: lift.drawerLeaving,
@@ -660,7 +758,8 @@ export async function openPhone(
     }
   }
   const insetNow = (): number =>
-    (listProps.contentInsetEndAdjustment as { value: number }).value
+    (listProps.contentInsetEndAdjustment as { value: number }).value +
+    library.padding
   const takeInset = (): void => {
     const inset = insetNow()
     if (insets.at(-1) !== inset) insets.push(inset)
@@ -682,7 +781,7 @@ export async function openPhone(
   }
   const frame = async (): Promise<Step> => {
     now += 10
-    for (const offset of heard) offset.value = native.offset
+    hear()
     const due = frames
     frames = []
     for (const run of due) run()

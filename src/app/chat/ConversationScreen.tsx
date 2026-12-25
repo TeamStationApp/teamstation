@@ -629,7 +629,8 @@ export function ConversationScreen(
   }, [expectKeyboard, returnToKeyboard])
   const keyboard = useKeyboard({
     closedClearance: viewport.closedClearance,
-    keyboardOffset: viewport.keyboardOffset,
+    // The same with the drawer drawn: the list hands its padding over then.
+    keyboardOffset: viewport.rideOffset,
     attachmentHandoff: viewport.attachmentHandoff,
     onKeyboardReturnSettled: viewport.keyboardReturnSettled,
     active,

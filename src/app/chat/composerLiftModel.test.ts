@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  atEndOf,
   endOf,
   floatsAt,
   liftOf,
@@ -10,6 +11,7 @@ import {
   scrollOf,
   seedOf,
   settledLift,
+  shareOf,
   strayed
 } from './composerLiftModel'
 
@@ -75,6 +77,22 @@ describe('the composer’s lift, in numbers', function () {
     expect(strayed(208, 190)).equals(false)
     expect(strayed(0, 8)).equals(false)
     expect(strayed(0, 0)).equals(false)
+  })
+
+  it('shares the drawer’s way with a reader at the end, as far as there is room', function () {
+    const list = { content: 2000, viewport: 800, base: 76 }
+    expect(atEndOf({ ...list, offset: 1180 })).equals(true)
+    expect(atEndOf({ ...list, offset: 1179 })).equals(false)
+    expect(atEndOf({ content: 0, viewport: 800, offset: 0 })).equals(false)
+    expect(atEndOf({ content: 100, viewport: 0, offset: 100 })).equals(false)
+    expect(shareOf({ ...list, offset: 1368 }, 92, 300)).equals(1)
+    expect(shareOf({ ...list, offset: 1576 }, 300, 92)).equals(1)
+    expect(shareOf({ ...list, offset: 900 }, 92, 300)).equals(0)
+    // A short history: no room before the end is 124 points up.
+    const short = { ...list, content: 600 }
+    expect(shareOf({ ...short, offset: 0 }, 92, 300)).equals(176 / 208)
+    expect(shareOf({ ...short, offset: 176 }, 300, 92)).equals(176 / 208)
+    expect(shareOf({ ...short, content: 300, offset: 0 }, 92, 300)).equals(0)
   })
 
   it('knows a floating keyboard by its height, as a 32-bit float too', function () {

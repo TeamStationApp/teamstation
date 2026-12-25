@@ -38,6 +38,7 @@ import type {
 } from './chatHistoryListTypes'
 import type { HistoryLift } from './ComposerLift.native'
 import { FOLLOW_THRESHOLD, scrollOf } from './composerLiftModel'
+import { type DrawerEnd, useDrawerEnd } from './drawerEnd.native'
 
 export type { ChatHistoryHandle } from './chatHistoryListTypes'
 
@@ -47,6 +48,8 @@ interface NativeKeyboardProps {
   keyboardOffset: number
   /** Android: the list's side of an end that follows the composer's lift. */
   end?: HistoryEnd
+  /** iPhone: the list's side of the attachment drawer. */
+  drawer?: DrawerEnd
 }
 
 interface NativeScroll {
@@ -76,12 +79,19 @@ export function ChatHistoryList<T>(
     list.current?.getNativeScrollRef() ?? undefined
   const keys = props.keyboard as NativeKeyboardProps | undefined
   const end = keys?.end
+  const drawer = keys?.drawer
   const liftedEnd = useRef(end)
   liftedEnd.current = end
   useLayoutEffect(() => {
     end?.view(scroll())
   }, [end])
-  useScrollOffset(end?.view ?? null, end?.offset)
+  useLayoutEffect(() => {
+    drawer?.view(scroll())
+  }, [drawer])
+  const read = end ?? drawer
+  useScrollOffset(read?.view ?? null, read?.offset)
+  const opened = useRef(read?.opened)
+  opened.current = read?.opened
   useImperativeHandle(
     props.listRef,
     (): ChatHistoryHandle => ({
@@ -124,7 +134,7 @@ export function ChatHistoryList<T>(
     () =>
       list.current?.getState().listen('lastPositionUpdate', () => {
         const at = list.current?.getState().scroll
-        if (at != null) liftedEnd.current?.opened(at)
+        if (at != null) opened.current?.(at)
         positions.current?.()
       }),
     []
@@ -169,9 +179,27 @@ export function ChatHistoryList<T>(
             freeze: keys.freeze,
             keyboardOffset: keys.keyboardOffset
           })}
+      {...(drawer == null ? {} : sizeEvents(props, drawer))}
       {...(end == null ? {} : readerEvents(props, end))}
     />
   )
+}
+
+/** The list's sizes, told to its end before the screen's handlers. */
+function sizeEvents<T>(
+  props: ChatHistoryListProps<T>,
+  end: Pick<HistoryEnd, 'content' | 'viewport'>
+): Pick<ChatHistoryListProps<T>, 'onContentSizeChange' | 'onLayout'> {
+  return {
+    onContentSizeChange: (width, height) => {
+      end.content.value = height
+      props.onContentSizeChange(width, height)
+    },
+    onLayout: event => {
+      end.viewport.value = event.nativeEvent.layout.height
+      props.onLayout(event)
+    }
+  }
 }
 
 /** The reader's own events, told to the end before the screen's handlers. */
@@ -188,14 +216,7 @@ function readerEvents<T>(
   | 'onTouchEnd'
 > {
   return {
-    onContentSizeChange: (width, height) => {
-      end.content.value = height
-      props.onContentSizeChange(width, height)
-    },
-    onLayout: event => {
-      end.viewport.value = event.nativeEvent.layout.height
-      props.onLayout(event)
-    },
+    ...sizeEvents(props, end),
     onScrollBeginDrag: event => {
       end.dragged()
       props.onScrollBeginDrag(event)
@@ -423,7 +444,7 @@ function endWorklets(values: EndValues): {
 /**
  * On Android the history ends where the composer's lift says, in the same
  * frame: this owns the list's end inset and, for a reader at the end, its
- * scroll. Without a lift (iOS) it does nothing.
+ * scroll. Without a lift (iPhone: see `useDrawerEnd`) it does nothing.
  */
 function useLiftedEnd(
   lift: HistoryLift | undefined,
@@ -591,7 +612,12 @@ export function useChatHistoryKeyboard(
     () => heldInset.value != null || freeze.value
   )
   useKeyboardControllerOwner(options.active)
-  const lift = options.lift as HistoryLift | undefined
+  const given = options.lift as HistoryLift | undefined
+  const drawer = useDrawerEnd(given)
+  const drawerFreeze = useDerivedValue(
+    () => freezeInset.value || drawer?.frozen.value === true
+  )
+  const lift = drawer == null ? given : undefined
   const {
     inset,
     list: end,
@@ -612,10 +638,12 @@ export function useChatHistoryKeyboard(
     },
     listProps: {
       // Read only by the scroll view's worklets.
-      contentInsetEndAdjustment: end == null ? endInset : inset,
-      freeze: end == null ? freezeInset : frozen,
+      contentInsetEndAdjustment:
+        drawer?.inset ?? (end == null ? endInset : inset),
+      freeze: end == null ? drawerFreeze : frozen,
       keyboardOffset: options.keyboardOffset,
-      end
+      end,
+      drawer
     } satisfies NativeKeyboardProps,
     managesEndInset: true,
     endPadding: noEndPadding,

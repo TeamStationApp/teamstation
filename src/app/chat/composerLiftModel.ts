@@ -53,7 +53,7 @@ export interface ComposerLift {
   raised: LiftMotion | undefined
   /** The drawer's own travel inside the band. */
   panel: LiftMotion | undefined
-  /** The history's cross-fade under Reduce Motion. */
+  /** The history's cross-fade under Reduce Motion, and its rows' own ease. */
   fade: LiftMotion | undefined
   onBandLayout: (event: LayoutChangeEvent, drawer: number) => void
   /** The field is about to ask for the keyboard while the drawer is drawn. */
@@ -156,6 +156,40 @@ export function scrollOf(input: {
     0,
     input.content - input.viewport + input.end - input.distance
   )
+}
+
+/** The list as the phone last told of it. */
+interface ListPlace {
+  content: number
+  viewport: number
+  offset: number
+}
+
+/** keyboard-controller's own test of a reader it keeps at the end. */
+export function atEndOf(list: ListPlace): boolean {
+  'worklet'
+  return (
+    list.content > 0 &&
+    list.viewport > 0 &&
+    list.offset + list.viewport >= list.content - 20
+  )
+}
+
+/**
+ * How far the list scrolls for each point the lift goes from one place to
+ * another: all of it for a reader at the end, nothing for anyone else, and in
+ * between where a short history runs out of room.
+ */
+export function shareOf(
+  list: ListPlace & { base: number },
+  from: number,
+  to: number
+): number {
+  'worklet'
+  if (!atEndOf(list)) return 0
+  const last = Math.max(0, list.content - list.viewport + list.base + to)
+  const target = Math.min(Math.max(0, list.offset + to - from), last)
+  return (target - list.offset) / (to - from)
 }
 
 /** The keyboard frame that matches what React knows of the keyboard. */

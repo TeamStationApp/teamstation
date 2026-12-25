@@ -155,7 +155,7 @@
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
-- fixed: On iPhone and Android, a conversation's message field moves with the keyboard as it opens and closes, instead of jumping ahead of it. On Android it slides with the attachment drawer too
+- fixed: On iPhone and Android, a conversation's message field moves with the keyboard and the attachment drawer as they open and close, instead of jumping ahead of them
 
 ## 1.6.2 (2026-12-18)
 
