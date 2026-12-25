@@ -222,7 +222,8 @@ async function spinnerGaveWay(
         for (const request of held.splice(0)) await request.continue()
         await pageHolds(s.web, says)
       },
-      [],
+      // The header's place for the title, empty while the title is on the page.
+      [{ name: 'headerHandoff' }],
       // The spinner turns until it goes.
       { settleMs: 1500 }
     )
