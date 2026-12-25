@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  Animated,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal } from '../components/Modal'
 import { useInsets } from '../platform/safeArea'
 import { useTheme } from '../theme/ThemeContext'
+import { FieldMotion, FROM_NOTHING } from './FieldMotion'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import type { PlayDescription } from './playDescription'
 
@@ -60,13 +60,21 @@ export interface HistoryRow extends TagTarget {
   display?: PlayDescription
 }
 
+/**
+ * The recent events over Undo. It grows out of the button and goes back into
+ * it, over a scrim that fades with it; its modal stays up for that long. Its
+ * caller keeps it mounted meanwhile, with the bounds it opened over.
+ */
 export function HistoryPopup({
+  open = true,
   bounds,
   rows,
   viewport,
   onSelect,
   onClose
 }: {
+  /** False while it goes: it takes no press. */
+  open?: boolean
   bounds: HistoryBounds
   rows: HistoryRow[]
   viewport: { width: number; height: number }
@@ -87,12 +95,13 @@ export function HistoryPopup({
   }, [])
   const openedSize = useRef(viewport)
   useEffect(() => {
+    if (!open) return
     if (
       viewport.width !== openedSize.current.width ||
       viewport.height !== openedSize.current.height
     )
       onClose()
-  }, [viewport.width, viewport.height, onClose])
+  }, [open, viewport.width, viewport.height, onClose])
   const bottom = Math.max(12, frame.height - (bounds.y - frame.y) + 4)
   // The scoring web route uses viewport-fit=cover, unlike other web routes.
   // CSS env values follow browser safe-area changes without another measurement.
@@ -113,7 +122,7 @@ export function HistoryPopup({
         style={{ flex: 1 }}
         onLayout={() => {
           overlayRef.current?.measureInWindow((x, y, width, height) => {
-            if (!alive.current || width <= 0 || height <= 0) return
+            if (!alive.current || !open || width <= 0 || height <= 0) return
             const prior = modalSize.current
             modalSize.current = { width, height }
             if (
@@ -135,16 +144,17 @@ export function HistoryPopup({
           })
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss scoring history"
-          onPress={onClose}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            backgroundColor: theme.overlayBackgroundColor
-          }}
-        />
+        <FieldMotion open={open} style={{ position: 'absolute', inset: 0 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss scoring history"
+            onPress={onClose}
+            style={{
+              flex: 1,
+              backgroundColor: theme.overlayBackgroundColor
+            }}
+          />
+        </FieldMotion>
         <View
           testID="scoring-history-frame"
           style={{
@@ -166,11 +176,17 @@ export function HistoryPopup({
               : {})
           }}
         >
-          <ScoringHistory
-            rows={rows}
-            onSelect={onSelect}
-            maxHeight={maxHeight}
-          />
+          <FieldMotion
+            open={open}
+            from={FROM_NOTHING}
+            origin={`${bounds.x + bounds.width / 2 - Math.max(12, insets.left)}px 100%`}
+          >
+            <ScoringHistory
+              rows={rows}
+              onSelect={onSelect}
+              maxHeight={maxHeight}
+            />
+          </FieldMotion>
         </View>
       </View>
     </Modal>
@@ -191,35 +207,14 @@ export function ScoringHistory({
   const surface = theme.scoringSurface
   const [headingHeight, setHeadingHeight] = useState(32)
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
-  const rise = useRef(new Animated.Value(0)).current
-  useEffect(() => {
-    const animation = Animated.timing(rise, {
-      toValue: 1,
-      duration: 180,
-      useNativeDriver: true
-    })
-    animation.start()
-    return () => {
-      animation.stop()
-    }
-  }, [rise])
   return (
-    <Animated.View
+    <View
       testID="scoring-tag-history"
       style={{
         borderRadius: 8,
         backgroundColor: surface.idle,
         borderColor: surface.border,
-        borderWidth: 1,
-        opacity: rise,
-        transform: [
-          {
-            translateY: rise.interpolate({
-              inputRange: [0, 1],
-              outputRange: [24, 0]
-            })
-          }
-        ]
+        borderWidth: 1
       }}
     >
       <Text
@@ -359,6 +354,6 @@ export function ScoringHistory({
           )
         })}
       </ScrollView>
-    </Animated.View>
+    </View>
   )
 }

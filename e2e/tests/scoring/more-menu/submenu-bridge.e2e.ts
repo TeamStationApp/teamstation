@@ -46,6 +46,7 @@ async function bridge(
     } finally {
       if (held) await pointer.up()
     }
+    await f.gone('[role="menu"]')
     await ctx.checkpoint(
       'released-on-parent',
       {

@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import { Platform, Text, View } from 'react-native'
 
 import { dictationModelOf } from '../../common/api'
 import { CancelAction } from '../components/CancelAction'
 import { Checkbox } from '../components/Checkbox'
+import { Expanding } from '../components/Expanding'
 import { Modal } from '../components/Modal'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { EXIT_MS, useHeld } from '../components/stateMotion'
 import { lstrings } from '../locales/strings'
 import { whenBack } from '../sync/whenBack'
 import { useTheme } from '../theme/ThemeContext'
@@ -15,6 +18,7 @@ import type {
   TalkKeys
 } from './dictationTypes'
 import { useDecisionEndGame } from './EndGameConfirmation'
+import { FieldMotion, FROM_NOTHING } from './FieldMotion'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import { PushToTalkButton, TAP_MS } from './PushToTalkButton'
 import {
@@ -182,14 +186,6 @@ export function useDictationControls(
       question != null,
     lingerMs
   )
-  const fade = useRef(new Animated.Value(1)).current
-  useEffect(() => {
-    Animated.timing(fade, {
-      toValue: linger === 'fading' ? 0 : 1,
-      duration: linger === 'fading' ? LOG_FADE_MS : 0,
-      useNativeDriver: false
-    }).start()
-  }, [fade, linger])
   const handle = { enabled: dictation.enabled, setEnabled, dictation }
   if (!available || !dictationOn(Platform.OS))
     return { control: null, log: null, ...handle }
@@ -285,27 +281,35 @@ export function useDictationControls(
             paddingBottom: 6
           }}
         >
-          {ask != null && (
-            <AskCard
-              question={ask.question}
-              options={ask.options.map(option => option.label)}
-              onChoose={index => {
-                dictation.answer(index)
-              }}
-              onDismiss={() => {
-                dictation.dismiss()
-              }}
-            />
-          )}
+          {/* It grows out of the microphone's corner, and back into it. */}
+          <FieldMotion
+            open={ask != null}
+            from={FROM_NOTHING}
+            origin="100% 100%"
+          >
+            <Expanding open resize>
+              <StateCrossFade id={askId(ask)}>
+                {ask != null && (
+                  <AskCard
+                    question={ask.question}
+                    options={ask.options.map(option => option.label)}
+                    onChoose={index => {
+                      dictation.answer(index)
+                    }}
+                    onDismiss={() => {
+                      dictation.dismiss()
+                    }}
+                  />
+                )}
+              </StateCrossFade>
+            </Expanding>
+          </FieldMotion>
         </View>
-        {ask == null && question != null && (
-          <ScreenQuestion
-            key={`${question.transcript}:${question.question}`}
-            question={question}
-            onAnswer={answer => onAnswer?.(answer)}
-            onDismiss={() => onDismissQuestion?.()}
-          />
-        )}
+        <ScreenQuestion
+          question={ask == null ? question : undefined}
+          onAnswer={answer => onAnswer?.(answer)}
+          onDismiss={() => onDismissQuestion?.()}
+        />
         {statusText}
       </View>
       {button}
@@ -319,13 +323,12 @@ export function useDictationControls(
     !round &&
     entries.length > 0 &&
     (enabled || entries.at(-1)?.kind === 'message') &&
-    linger !== 'gone'
+    linger
   const log = !showLog ? null : (
-    <Animated.View
+    <View
       accessibilityLiveRegion="polite"
       accessibilityLabel={lstrings.dictation_log}
       style={{
-        opacity: fade,
         borderRadius: theme.rem(theme.radiusRem),
         borderWidth: 2,
         borderColor: theme.scoringInstructionBorder,
@@ -376,7 +379,7 @@ export function useDictationControls(
           </Text>
         )
       })}
-    </Animated.View>
+    </View>
   )
   return { control, log, ...handle }
 }
@@ -459,35 +462,37 @@ export const SAID_COLOR = '#FFFFFF'
 /** A message, told apart from the yellow plays; 5:1 on the log's brown. */
 export const MESSAGE_COLOR = '#FFC9BD'
 
-/** How long the log stays up after its last new line, and its fade. */
+/** How long the log stays up after its last new line. */
 export const LOG_LINGER_MS = 8000
-const LOG_FADE_MS = 400
 
 /**
- * Whether the log is shown, fading, or gone: shown while `active` and for
- * `lingerMs` after the entries last changed, then faded out and removed.
+ * Whether the log is shown: while `active`, and for `lingerMs` after the
+ * entries last changed. The screen fades it out (`FieldMotion`).
  */
 function useLinger(
   entries: readonly LogEntry[],
   active: boolean,
   lingerMs: number
-): 'shown' | 'fading' | 'gone' {
-  const [state, setState] = useState<'shown' | 'fading' | 'gone'>('shown')
+): boolean {
+  const [shown, setShown] = useState(true)
   useEffect(() => {
-    setState('shown')
+    setShown(true)
     if (active) return
-    const fade = setTimeout(() => {
-      setState('fading')
-    }, lingerMs)
     const gone = setTimeout(() => {
-      setState('gone')
-    }, lingerMs + LOG_FADE_MS)
+      setShown(false)
+    }, lingerMs)
     return () => {
-      clearTimeout(fade)
       clearTimeout(gone)
     }
   }, [entries, active, lingerMs])
-  return state
+  return shown
+}
+
+/** One key per question of the model's, so that the next one cross-fades. */
+export function askId(ask: Dictation['ask']): string {
+  return ask == null
+    ? ''
+    : [ask.question, ...ask.options.map(option => option.label)].join('|')
 }
 
 /** The LLM's question: one button per option, and a dismissal. */
@@ -542,37 +547,68 @@ export function AskCard(props: {
 
 /**
  * What the screen asks about a sentence it could not finish on its own: one
- * button per answer, or a toggle per runner and Record.
+ * button per answer, or a toggle per runner and Record. It scales in and out
+ * from its centre over a scrim that fades, as `PickerDialog` does; a question
+ * that follows another, and End Game, cross-fade in the same dialog.
  */
 function ScreenQuestion(props: {
-  question: DictationQuestion
+  question: DictationQuestion | null | undefined
   onAnswer: (answer: { option?: number; picks?: number[] }) => void
   onDismiss: () => void
-}): React.ReactElement {
+}): React.ReactElement | null {
   const theme = useTheme()
-  const { question, onAnswer, onDismiss } = props
-  const [picks, setPicks] = useState<number[]>([])
+  const { onAnswer, onDismiss } = props
+  const open = props.question != null
+  const question = useHeld(props.question, EXIT_MS)
+  const id =
+    question == null ? '' : `${question.transcript}:${question.question}`
+  const [picked, setPicked] = useState<{ id: string; picks: number[] }>()
+  const picks = picked?.id === id ? picked.picks : []
   const end = useDecisionEndGame()
+  const { handleCancel } = end
+  // End Game was asked of a question that has gone.
+  const cancelEnd = useRef(handleCancel)
+  cancelEnd.current = handleCancel
+  useEffect(() => {
+    cancelEnd.current()
+  }, [id])
+  if (question == null) return null
   // Modal: nothing else is scored until it is answered or dismissed, and a
   // stray tap beside it dismisses nothing.
   return (
     <Modal
       transparent
-      animationType="fade"
+      animationType="none"
       visible
       supportedOrientations={MODAL_ORIENTATIONS}
-      onRequestClose={end.confirmation == null ? onDismiss : end.handleCancel}
+      onRequestClose={() => {
+        if (!open) return
+        if (end.confirmation == null) onDismiss()
+        else handleCancel()
+      }}
     >
+      <FieldMotion
+        open={open}
+        pointerEvents="auto"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.5)'
+        }}
+      />
       <View
+        pointerEvents={open ? 'box-none' : 'none'}
         style={{
           flex: 1,
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 16,
-          backgroundColor: 'rgba(0, 0, 0, 0.5)'
+          padding: 16
         }}
       >
-        <View
+        <FieldMotion
+          open={open}
+          from={FROM_NOTHING}
+          pointerEvents="auto"
           accessibilityRole="alert"
           accessibilityLabel={lstrings.dictation_question}
           style={{
@@ -581,78 +617,82 @@ function ScreenQuestion(props: {
             borderColor: theme.scoringInstructionBorder,
             backgroundColor: theme.backgroundColor,
             padding: 10,
-            gap: 6,
             minWidth: 220,
             maxWidth: 420
           }}
         >
-          {end.confirmation != null ? (
-            <>
-              {end.confirmation}
-              <CancelAction
-                accessibilityLabel="Cancel"
-                onPress={end.handleCancel}
-              />
-            </>
-          ) : (
-            <>
-              <Text
-                style={{
-                  color: theme.primaryTextColor,
-                  fontFamily: theme.semiBoldTextFont,
-                  fontSize: 16
-                }}
-              >
-                {question.question}
-              </Text>
-              {question.options?.map((option, index) => (
-                <ScoringButton
-                  key={`${index}:${option.label}`}
-                  label={option.label}
-                  onPress={() => {
-                    onAnswer({ option: index })
-                  }}
-                />
-              ))}
-              {question.pick?.choices.map((choice, index) => {
-                const on = picks.includes(index)
-                return (
-                  <Checkbox
-                    key={`${index}:${choice.label}`}
-                    label={choice.label}
-                    checked={on}
-                    onPress={() => {
-                      setPicks(
-                        on
-                          ? picks.filter(pick => pick !== index)
-                          : [...picks, index]
-                      )
-                    }}
+          <Expanding open resize>
+            <StateCrossFade id={end.confirmation != null ? 'endGame' : id}>
+              {end.confirmation != null ? (
+                <View style={{ gap: 6 }}>
+                  {end.confirmation}
+                  <CancelAction
+                    accessibilityLabel="Cancel"
+                    onPress={end.handleCancel}
                   />
-                )
-              })}
-              {question.pick != null && (
-                <ScoringButton
-                  label={lstrings.dictation_record}
-                  text={
-                    picks.length === 0
-                      ? lstrings.dictation_record_nobody
-                      : lstrings.dictation_record
-                  }
-                  onPress={() => {
-                    onAnswer({ picks })
-                  }}
-                />
+                </View>
+              ) : (
+                <View style={{ gap: 6 }}>
+                  <Text
+                    style={{
+                      color: theme.primaryTextColor,
+                      fontFamily: theme.semiBoldTextFont,
+                      fontSize: 16
+                    }}
+                  >
+                    {question.question}
+                  </Text>
+                  {question.options?.map((option, index) => (
+                    <ScoringButton
+                      key={`${index}:${option.label}`}
+                      label={option.label}
+                      onPress={() => {
+                        onAnswer({ option: index })
+                      }}
+                    />
+                  ))}
+                  {question.pick?.choices.map((choice, index) => {
+                    const on = picks.includes(index)
+                    return (
+                      <Checkbox
+                        key={`${index}:${choice.label}`}
+                        label={choice.label}
+                        checked={on}
+                        onPress={() => {
+                          setPicked({
+                            id,
+                            picks: on
+                              ? picks.filter(pick => pick !== index)
+                              : [...picks, index]
+                          })
+                        }}
+                      />
+                    )
+                  })}
+                  {question.pick != null && (
+                    <ScoringButton
+                      label={lstrings.dictation_record}
+                      text={
+                        picks.length === 0
+                          ? lstrings.dictation_record_nobody
+                          : lstrings.dictation_record
+                      }
+                      onPress={() => {
+                        onAnswer({ picks })
+                      }}
+                    />
+                  )}
+                  <ScoringButton
+                    label={lstrings.dictation_dismiss_question}
+                    text={lstrings.dictation_dismiss_score}
+                    onPress={onDismiss}
+                  />
+                  {end.button}
+                </View>
               )}
-              <ScoringButton
-                label={lstrings.dictation_dismiss_question}
-                text={lstrings.dictation_dismiss_score}
-                onPress={onDismiss}
-              />
-              {end.button}
-            </>
-          )}
-        </View>
+            </StateCrossFade>
+          </Expanding>
+        </FieldMotion>
       </View>
     </Modal>
   )

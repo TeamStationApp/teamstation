@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { DefensiveRosterSheet } from './DefensiveRosterSheet'
 import { gameFixture } from './isUnscoredGame.test'

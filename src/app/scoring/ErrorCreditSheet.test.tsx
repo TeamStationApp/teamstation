@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { completeMotions } from '../../test/scoringHelpers'
+import { act } from '../../test/settledAct'
 import { errorState } from './errorAttribution.test'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { scoringReducer } from './scoringMachine'

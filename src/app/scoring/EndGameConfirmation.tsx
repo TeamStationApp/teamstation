@@ -4,7 +4,7 @@ import { Text, View } from 'react-native'
 import { applyAction, endGameFiling } from '../../common/scoring/session'
 import { copyGame, type GameState } from '../../common/scoring/state'
 import { useTheme } from '../theme/ThemeContext'
-import { ScoringButton, ScoringSheet } from './ScoringSheet'
+import { ScoringButton, ScoringSheet, SheetTurns } from './ScoringSheet'
 
 export function EndGameConfirmation({
   session,
@@ -69,9 +69,7 @@ export function useDecisionEndGame(): {
   return {
     button:
       content == null ? null : (
-        <ScoringButton
-          row
-          label="End Game"
+        <EndGameButton
           onPress={() => {
             setAsking(true)
           }}
@@ -84,20 +82,83 @@ export function useDecisionEndGame(): {
   }
 }
 
-export function ScoringDecisionSheet(
-  props: React.ComponentProps<typeof ScoringSheet>
-): React.ReactElement {
-  const end = useDecisionEndGame()
-  if (end.confirmation != null)
-    return (
-      <ScoringSheet title="End Game" onClose={end.handleCancel}>
-        {end.confirmation}
-      </ScoringSheet>
-    )
+/** What the decision sheet asks: its title, its answers and its Cancel. */
+export interface ScoringDecision {
+  /** One key per question, so the next one cross-fades. */
+  id: string
+  title: string
+  fullScreen?: boolean
+  content: React.ReactNode
+  onClose: () => void
+}
+
+/**
+ * The sheet a decision is asked in, which offers End Game under its answers.
+ * It is one sheet for as long as something is asked: another question, End
+ * Game and the question End Game is cancelled back to cross-fade in it. Only
+ * a question that needs another frame gets a sheet of its own. With no
+ * decision it slides out showing what it last showed.
+ */
+export function ScoringDecisionSheet({
+  decision
+}: {
+  decision: ScoringDecision | null
+}): React.ReactElement {
   return (
-    <ScoringSheet {...props}>
-      {props.children}
-      {end.button}
+    <SheetTurns
+      of={decision}
+      keyOf={asked => (asked.fullScreen === true ? 'full' : 'docked')}
+    >
+      {(asked, visible) => <DecisionSheet decision={asked} visible={visible} />}
+    </SheetTurns>
+  )
+}
+
+function DecisionSheet({
+  decision,
+  visible
+}: {
+  decision: ScoringDecision
+  visible: boolean
+}): React.ReactElement {
+  const content = useContext(EndGameContext)
+  /** The question End Game was asked from: the next one drops it. */
+  const [asking, setAsking] = useState<string>()
+  if (asking != null && asking !== decision.id) setAsking(undefined)
+  const ending = asking === decision.id && content != null
+  return (
+    <ScoringSheet
+      visible={visible}
+      fullScreen={decision.fullScreen}
+      title={ending ? 'End Game' : decision.title}
+      contentId={ending ? 'endGame' : decision.id}
+      onClose={() => {
+        if (ending) setAsking(undefined)
+        else decision.onClose()
+      }}
+    >
+      {ending ? (
+        content
+      ) : (
+        <>
+          {decision.content}
+          {content != null && (
+            <EndGameButton
+              onPress={() => {
+                setAsking(decision.id)
+              }}
+            />
+          )}
+        </>
+      )}
     </ScoringSheet>
   )
+}
+
+function EndGameButton({
+  onPress
+}: {
+  onPress: () => void
+}): React.ReactElement {
+  return <ScoringButton row label="End Game" onPress={onPress} />
 }

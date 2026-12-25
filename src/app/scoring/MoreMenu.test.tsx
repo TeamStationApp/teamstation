@@ -1,9 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { menuRows } from '../../test/menuRows'
 import { scoringSession } from '../../test/scoringSession'
+import { act } from '../../test/settledAct'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -111,7 +113,7 @@ describe('More scoring menu', function () {
     await click('More')
     const parent = button('Put Batter on Base')
     let top = 230
-    parent.getBoundingClientRect = () => new window.DOMRect(0, top, 160, 44)
+    Object.defineProperty(parent, 'offsetTop', { get: () => top })
     await click('Put Batter on Base')
     expect(button('Batter base').style.top).equals('230px')
     expect(
@@ -202,15 +204,14 @@ describe('More scoring menu', function () {
     })
   it('supports captured release and rightward escape without scoring an opened menu', async function () {
     await mount()
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const saved = document.elementsFromPoint
     let hit: Element[] = []
-    document.elementsFromPoint = () => hit
+    const rows = menuRows(() => hit[0])
     const pointer = async (
       type: string,
       x: number,
       y: number
     ): Promise<void> => {
+      rows.at(x, y)
       await act(async () => {
         const event = new window.MouseEvent(type, {
           bubbles: true,
@@ -257,7 +258,7 @@ describe('More scoring menu', function () {
       })
       expect(document.querySelector('[aria-label="Hit by Pitch"]')).equals(null)
     } finally {
-      document.elementsFromPoint = saved
+      rows.restore()
     }
   })
 })
@@ -342,15 +343,14 @@ describe('More without Double Play', () => {
 describe('More drag boundary', () => {
   it('permits upward approach and the submenu bridge, then cancels a departed gesture permanently', async () => {
     await mount()
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const saved = document.elementsFromPoint
     let hit: Element[] = []
-    document.elementsFromPoint = () => hit
+    const rows = menuRows(() => hit[0])
     const pointer = async (
       type: string,
       x: number,
       y: number
     ): Promise<void> => {
+      rows.at(x, y)
       await act(async () => {
         const e = new window.MouseEvent(type, {
           bubbles: true,
@@ -398,7 +398,7 @@ describe('More drag boundary', () => {
         await click('Dismiss More')
       }
     } finally {
-      document.elementsFromPoint = saved
+      rows.restore()
     }
   })
 })

@@ -1,8 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { menuRows } from '../../test/menuRows'
+import { act } from '../../test/settledAct'
 import type { DoublePlayKind, DoublePlayRow } from './doublePlay'
 import { OutcomeControls } from './OutcomeControls'
 import { OutcomePicker, PRIMARY_OUTCOMES } from './OutcomePicker'
@@ -104,16 +106,14 @@ describe('ball-in-play outcome menu', function () {
     await mount(outcome => {
       chosen.push(outcome)
     })
-    // Save the host method solely for restoration.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const hitTest = document.elementsFromPoint
     let hit: Element[] = []
-    document.elementsFromPoint = () => hit
+    const rows = menuRows(() => hit[0])
     const pointer = async (
       type: string,
       x: number,
       y: number
     ): Promise<void> => {
+      rows.at(x, y)
       await act(async () => {
         const event = new window.MouseEvent(type, {
           bubbles: true,
@@ -186,7 +186,7 @@ describe('ball-in-play outcome menu', function () {
         'true'
       )
     } finally {
-      document.elementsFromPoint = hitTest
+      rows.restore()
     }
   })
   it('keeps the submenu open across a row a diagonal crosses on its way, and closes it once the pointer rests there', async function () {
@@ -194,16 +194,14 @@ describe('ball-in-play outcome menu', function () {
     await mount(outcome => {
       chosen.push(outcome)
     })
-    // Save the host method solely for restoration.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const hitTest = document.elementsFromPoint
     let hit: Element[] = []
-    document.elementsFromPoint = () => hit
+    const rows = menuRows(() => hit[0])
     const pointer = async (
       type: string,
       x: number,
       y: number
     ): Promise<void> => {
+      rows.at(x, y)
       await act(async () => {
         const event = new window.MouseEvent(type, {
           bubbles: true,
@@ -302,7 +300,7 @@ describe('ball-in-play outcome menu', function () {
       expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
       await pointer('pointercancel', 700, 720)
     } finally {
-      document.elementsFromPoint = hitTest
+      rows.restore()
     }
   })
 })
@@ -375,7 +373,8 @@ describe('ball-in-play outcome menu over the deck', function () {
       expect(1024 - px(panel.style.bottom)).equals(deck.top - 8)
       expect(px(panel.style.width)).equals(230)
       expect(right - px(panel.style.width)).at.least(deck.left)
-      expect(panel.style.maxHeight).equals(
+      const scroller = panel.firstElementChild!.firstElementChild as HTMLElement
+      expect(scroller.style.maxHeight).equals(
         `calc(100dvh - ${1024 - 880 + 20}px)`
       )
       await click('Batter Out')
@@ -707,15 +706,14 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
   it('lists Double Play first when the web menu is dragged open, and chooses a double play on release', async () => {
     const played: string[] = []
     await mountWith(false, ROWS, played)
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const hitTest = document.elementsFromPoint
     let hit: Element[] = []
-    document.elementsFromPoint = () => hit
+    const rows = menuRows(() => hit[0])
     const pointer = async (
       type: string,
       x: number,
       y: number
     ): Promise<void> => {
+      rows.at(x, y)
       await act(async () => {
         const event = new window.MouseEvent(type, {
           bubbles: true,
@@ -730,9 +728,9 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
     try {
       await pointer('pointerdown', 900, 800)
       await pointer('pointermove', 900, 700)
-      const rows = rowsOf('Swing in Play outcomes')
-      expect(rows[0]).equals('Double Play')
-      expect(rows.at(-1)).equals('Batter Out')
+      const labels = rowsOf('Swing in Play outcomes')
+      expect(labels[0]).equals('Double Play')
+      expect(labels.at(-1)).equals('Batter Out')
       hit = [button('Double Play')]
       await pointer('pointermove', 900, 300)
       expect(rowsOf('Double play')).has.length(7)
@@ -749,7 +747,7 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
       expect(played).deep.equals(['4-6-3'])
       expect(document.querySelector('[aria-label="Double play"]')).equals(null)
     } finally {
-      document.elementsFromPoint = hitTest
+      rows.restore()
     }
   })
   it('hands the contact on with the double play: a bunt from Bunt in Play', async () => {

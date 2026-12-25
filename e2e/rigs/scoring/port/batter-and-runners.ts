@@ -4,6 +4,7 @@ import type { HarnessContext } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { clearSignInLimits } from '../../coach/coachApp'
 import { atRest, type FieldDriver, groundPoint } from '../../fieldPointer'
+import { staying } from '../../staying'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -113,7 +114,7 @@ export async function present(
   page: Pick<Page, '$'>,
   css: string
 ): Promise<boolean> {
-  return (await page.$(css)) != null
+  return (await page.$(staying(css))) != null
 }
 
 /** Waits until the pitch controls take a press again: Ball is enabled. */
