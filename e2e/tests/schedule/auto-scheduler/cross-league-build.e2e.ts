@@ -1,7 +1,9 @@
 import { expect } from 'chai'
 
 import type { PlannedGame } from '../../../../src/common/autoScheduler/types'
+import type { ScheduleSetup } from '../../../../src/common/divisionScheduling'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
+import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
 import {
@@ -60,8 +62,9 @@ import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
  * - `two-leagues`: Westside and Eastside with their Majors grouped: every
  *   crossover on the home team's league's fields, no team or coach in two
  *   places, home and away even, and both leagues' own games placed; what the
- *   preview says of them, and the motion of its options and filters; and a
- *   group whose games did not all fit.
+ *   preview says of them, and the motion of its options and filters; a group
+ *   whose games did not all fit; and nothing said of pairing until Eastside is
+ *   read.
  * - `reject-and-recalculate`: a rejected crossover is placed again in the same
  *   run, with both leagues' games and the group kept; and the motion of
  *   rejecting one and of adding it back by hand.
@@ -301,6 +304,10 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
     ['eastside'],
     [majorsGroup(world, ['westside', 'eastside'], 3)]
   )
+  const letIn = await unreadOpened(s, world, 'eastside')
+  await letIn()
+  await waitForBuild(s)
+  expect(await bodyText(s.web)).not.includes('can’t pair up')
   const teams = await teamsOf(s, world, ['westside', 'eastside'])
   const found = await built(s)
   const log = await buildLog(s.web)
@@ -706,6 +713,43 @@ async function setupHeld(
   }
 }
 
+/**
+ * Opens the steps with one league still to be read, which say nothing of
+ * pairing until then, and answers what lets it be read.
+ */
+async function unreadOpened(
+  s: Session,
+  world: World,
+  league: LeagueKey
+): Promise<() => Promise<void>> {
+  const letIn = await setupHeld(s, setupPath(leagueOf(world, league)))
+  await visit(s, schedulerPath(world))
+  await s.web.page.waitForSelector(
+    '[data-testid="group-cell-grp_majors-interleagueGames"]',
+    { timeout: 30_000 }
+  )
+  await behindLoaded(s)
+  await s.web.m.waitForAnimationToEnd()
+  const said = await bodyText(s.web)
+  expect(said).includes('Step 9: Other constraints')
+  expect(said).not.includes('can’t pair up')
+  return letIn
+}
+
+/** Waits until the page has saved its run with Eastside alone. */
+async function eastsideAlone(s: Session, world: World): Promise<void> {
+  await eventually(async () => {
+    const { crossSchedule } = await api<ScheduleSetup>(
+      s.web,
+      'GET',
+      setupPath(leagueOf(world, 'westside'))
+    )
+    expect(crossSchedule?.leagues.map(each => each.leagueId)).deep.equals([
+      leagueOf(world, 'eastside')
+    ])
+  })
+}
+
 const checkedSwitch = async (s: Session, label: string): Promise<string> =>
   await s.web.page.evaluate(
     (words: string) =>
@@ -814,6 +858,8 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       const { web } = s
       await visit(s, schedulerPath(world))
       await waitForBuild(s)
+      // Taken out in the steps before, it stays out.
+      await labelled(web, `Remove Northside ${world.nonce}`, false)
       await pageHolds(web, 'No early warnings.')
       const early = async (
         label: string,
@@ -856,19 +902,27 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       await filmed(film, 'auto-scheduler-steps.mp4', async () => {
         await steps(film)
       })
-      await saveRun(
-        film,
-        world,
-        ['eastside'],
-        [majorsGroup(world, ['westside', 'eastside'], 2)]
-      )
+      await eastsideAlone(film, world)
       await filmed(film, 'early-warnings.mp4', async () => {
         await checks(film)
       })
       continue
     }
     const s = await session(ctx, 'admin', TALL, reduced)
+    // Fifteen teams of 3 is odd, which is said once every team is read.
+    await saveRun(
+      s,
+      world,
+      ['eastside', 'northside'],
+      [majorsGroup(world, keys, 3)]
+    )
+    const letIn = await unreadOpened(s, world, 'northside')
+    await motion(s, 'last league read', async () => {
+      await letIn()
+      await pageHolds(s.web, 'Majors can’t pair up: 15 teams')
+    })
     await steps(s)
+    await eastsideAlone(s, world)
     await checks(s)
     sessions.push(s)
   }
