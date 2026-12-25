@@ -20,6 +20,7 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { type ReaderNaming, readerNaming } from '../groups/playerNamePrivacy'
 import { canAdminister } from '../groups/rights'
+import { adminReadsInFull } from '../seasons/players'
 import { readerOf } from '../users/readerNames'
 import {
   type CandidateTarget,
@@ -757,6 +758,8 @@ async function gatherPeople(
   typed: string[],
   target: CandidateTarget | null,
   league: RawBuilder<boolean> | null,
+  /** Whom of some people the reader reads in full, by the search's own rule. */
+  readsFull: ((userIds: string[]) => string[] | undefined) | undefined,
   max: number,
   grants: Promise<FullNameGrants> | undefined,
   onPeople?: GatherOptions['onPeople']
@@ -791,7 +794,10 @@ async function gatherPeople(
         db,
         rows.map(row => ({ person: named(row) })),
         readerOf(actor),
-        held == null ? {} : { grants: held }
+        {
+          ...(held == null ? {} : { grants: held }),
+          readsFull: readsFull?.(rows.map(row => row.id))
+        }
       )
     })()
     // The first page's first `max` rows are the likeliest answered: what
@@ -1008,6 +1014,10 @@ export async function gather(
             typed,
             target,
             league,
+            // Whoever may ask for a league's players administers it.
+            league != null && ask.leagueRole !== 'assessor'
+              ? adminReadsInFull
+              : undefined,
             ask.mode === 'people'
               ? (options.peopleMax ?? PEOPLE_ONLY_MAX)
               : PER_KIND,
