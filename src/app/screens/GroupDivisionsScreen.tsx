@@ -54,6 +54,7 @@ import {
   useOpening
 } from '../components/SpreadsheetTable'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { wideTableStrip } from '../components/WideTable'
 import {
   changeRunGroup,
   groupRunDivisions,
@@ -67,7 +68,8 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 /** A row's height, its line included, in the names and in every league. */
 export const GROUP_ROW_REM = 3.5
-const HEAD_REM = 4.5
+/** Room for a league's emblem over two lines of its name. */
+const HEAD_REM = 5.25
 const COLUMN_REM = 10
 
 /** Colour and opacity only, so Reduce Motion keeps them. */
@@ -350,7 +352,7 @@ export function GroupDivisionsScreen({
             }}
           />
         </Reveal>
-        <Reveal still appear shown={!ready && !unread} gapBefore={gap}>
+        <Reveal shown={!ready && !unread} gapBefore={gap}>
           <ActivityIndicator accessibilityLabel="Loading the divisions" />
         </Reveal>
         <Reveal shown={ready} gapBefore={gap}>
@@ -499,12 +501,13 @@ function GroupGrid({
             ))}
           </View>
           <View style={styles.cells}>
-            <WideTable>
+            <WideTable flush>
               <View style={styles.columns}>
-                {columns.map(column => (
+                {columns.map((column, index) => (
                   <LeagueColumn
                     key={column.id}
                     column={column}
+                    last={index === columns.length - 1}
                     cells={columnCells(column.divisions, groups, spans, rows)}
                     selected={selected}
                     onToggle={onToggle}
@@ -672,11 +675,14 @@ function GroupName({
 /** One league's column: its emblem over its name, then its rows. */
 function LeagueColumn({
   column,
+  last,
   cells,
   selected,
   onToggle
 }: {
   column: Column
+  /** The last of them: its cells take up the strip at the table's end. */
+  last: boolean
   cells: GridCell[]
   selected: readonly string[]
   onToggle: (divisionId: string) => void
@@ -689,8 +695,15 @@ function LeagueColumn({
   const reordered = useReorderedTransition(list.map(keyOf).join(' '), dropped)
   const reduced = useMotionPreference(true)
   return (
-    <View style={styles.column} testID={`group-column-${column.id}`}>
-      <View style={styles.head} accessible accessibilityLabel={column.name}>
+    <View
+      style={last ? styles.lastColumn : styles.column}
+      testID={`group-column-${column.id}`}
+    >
+      <View
+        style={[styles.head, last && styles.lastCell]}
+        accessible
+        accessibilityLabel={column.name}
+      >
         <View style={styles.emblem}>
           <GroupEmblem
             kind="league"
@@ -700,7 +713,7 @@ function LeagueColumn({
             size={2}
           />
         </View>
-        <Text numberOfLines={1} style={styles.headText}>
+        <Text numberOfLines={2} style={styles.headText}>
           {column.name}
         </Text>
       </View>
@@ -720,6 +733,7 @@ function LeagueColumn({
           ) : (
             <DivisionCell
               division={item.division}
+              last={last}
               group={item.group}
               selected={selected.includes(item.division.id)}
               onToggle={onToggle}
@@ -734,11 +748,13 @@ function LeagueColumn({
 /** A division, filled with its group's colour, and outlined while selected. */
 const DivisionCell = React.memo(function DivisionCell({
   division,
+  last,
   group,
   selected,
   onToggle
 }: {
   division: NamedDivision
+  last: boolean
   group?: CrossGroup
   selected: boolean
   onToggle: (divisionId: string) => void
@@ -766,7 +782,11 @@ const DivisionCell = React.memo(function DivisionCell({
       accessibilityState={{ selected }}
       // react-native-web does not render `aria-selected` from the state above.
       aria-selected={selected}
-      style={({ pressed }) => [styles.cell, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.cell,
+        last && styles.lastCell,
+        pressed && styles.pressed
+      ]}
       onPress={() => {
         onToggle(division.id)
       }}
@@ -866,6 +886,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
   cells: { flexShrink: 1 },
   columns: { flexDirection: 'row' as const },
   column: { width: theme.rem(COLUMN_REM) },
+  lastColumn: {
+    width: theme.rem(COLUMN_REM) + wideTableStrip(theme)
+  },
+  // Its words stand as far from the strip as another column's from the next.
+  lastCell: { paddingRight: theme.rem(0.75) + wideTableStrip(theme) },
   head: {
     height: theme.rem(HEAD_REM),
     paddingHorizontal: theme.rem(0.75),

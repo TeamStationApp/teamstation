@@ -78,6 +78,11 @@ function Page({ first }: { first: ScheduledGroup[] }): React.ReactElement {
     </MoveScope>
   )
 }
+/** What an element is in, itself first. */
+function* parents(node: Element): Generator<Element> {
+  for (let at: Element | null = node; at != null; at = at.parentElement)
+    yield at
+}
 const warnings = (): string | undefined =>
   document.querySelector('[data-testid="group-warnings"]')?.textContent ??
   undefined
@@ -144,6 +149,21 @@ describe('the division groups’ table', () => {
       ['grp_majors', 'bufferMinutes', 20],
       ['grp_majors', 'interleagueGames', 4]
     ])
+  })
+
+  it('stands a group’s check box under its heading, where the other cells’ values start', async () => {
+    await mount(<Page first={[scheduled(majors)]} />)
+    // The square is centred in its target: 12 of its 48 points in.
+    const box = document.querySelector('[role="checkbox"]')!.parentElement!
+    const cell = document.querySelector(
+      '[data-testid="group-cell-grp_majors-gameMinutes"]'
+    )!
+    const padded = [...parents(cell)].find(
+      node => getComputedStyle(node).paddingLeft !== '0px'
+    )!
+    expect(parseFloat(getComputedStyle(box).left) + 12).equals(
+      parseFloat(getComputedStyle(padded).paddingLeft)
+    )
   })
 
   it('says why a group cannot pair up, in the yellow card, while it cannot', async () => {
