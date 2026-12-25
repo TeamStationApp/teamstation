@@ -192,8 +192,10 @@ export const rosterFooterDrop = (insets: Pick<Insets, 'bottom'>): number =>
   Math.min(10, insets.bottom)
 /**
  * The gap under the scorekeeper's bar where the screen has no bottom inset,
- * as on the web: his sheet has no padding of its own there, so without it
- * the microphone would touch the bottom edge. The coach's screen pads itself.
+ * as on the web, or where a sheet's notice band is its bottom edge: his
+ * sheet has no padding of its own there, so without it the microphone and
+ * the buttons would touch the edge or the strip. The coach's screen pads
+ * itself.
  */
 export const rosterFooterGap = (
   insets: Pick<Insets, 'bottom'>,
@@ -495,16 +497,15 @@ export function RosterEditor({
   const coach = audience === 'coach'
   const theme = useTheme()
   const insets = useInsets()
-  // Under a sheet's notice band the bar stays above it, lowering into nothing.
+  // Under a sheet's notice band the band is the bar's bottom edge, the
+  // inset lying under its strip: the bar lowers into nothing and keeps the
+  // gap it keeps over a bare edge, so no notice ever touches its buttons.
   const noticeBand = useContext(ScoringNoticeBand)
-  const footerDrop =
-    noticeBand > 0
-      ? 0
-      : rosterFooterDrop({ bottom: bottomInset ?? insets.bottom })
-  const footerGap = rosterFooterGap(
-    { bottom: bottomInset ?? insets.bottom },
-    audience
-  )
+  const edgeInset = {
+    bottom: noticeBand > 0 ? 0 : (bottomInset ?? insets.bottom)
+  }
+  const footerDrop = rosterFooterDrop(edgeInset)
+  const footerGap = rosterFooterGap(edgeInset, audience)
   const { height, width } = useWindowDimensions()
   const measuredHeight = useContext(ScoringSheetHeight)
   const availableHeight =
