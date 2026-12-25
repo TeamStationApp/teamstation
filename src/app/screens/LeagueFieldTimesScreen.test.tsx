@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
+import { Platform } from 'react-native'
 
 import type { LeagueFieldHoursCopy, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -10,6 +11,7 @@ import type {
   LeagueTimes,
   LeagueTimesLeague
 } from '../../common/leagueTimesSummary'
+import { installFrameClock } from '../../test/frameClock'
 import {
   layOutAll,
   mount,
@@ -679,6 +681,73 @@ describe('a league’s times for a field', () => {
       timedBlackouts: [],
       usesFieldTimes: false
     })
+  })
+
+  it('on a phone with motion on, is seen to trade the sentence for the week and back, however long it draws nothing', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    const restore = preferMotion(false)
+    let clock: ReturnType<typeof installFrameClock> | undefined
+    const pass = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock!.advance(ms)
+      })
+    }
+    /** How tall the box that eases around what is in it is drawn. */
+    const boxAround = (inside: Element | null | undefined): number => {
+      let height = NaN
+      for (let at = inside; at != null; at = at.parentElement)
+        if (
+          at instanceof window.HTMLElement &&
+          at.style.overflowY === 'hidden' &&
+          at.style.height.endsWith('px')
+        )
+          height = parseFloat(at.style.height)
+      return height
+    }
+    const sentence = (): number =>
+      boxAround(
+        [...document.querySelectorAll('div')].find(
+          node =>
+            node.childElementCount === 0 && node.textContent === USES_FIELD
+        )
+      )
+    const week = (): number =>
+      boxAround(document.querySelector(`[aria-label^="${WEEK}"]`))
+    try {
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+      const record = fakeClient(
+        [times()],
+        [copied({ windows: null, usesFieldTimes: true })]
+      )
+      await show(record.client)
+      await layOutAll(40)
+      await settle(400)
+      clock = installFrameClock(performance.now())
+      await press(USE)
+      await layOutAll(1000)
+      await pass(16)
+      clock.stall(400)
+      await pass(16)
+      expect(sentence(), 'the sentence, going').within(20, 40)
+      expect(week(), 'the week, coming').within(0, 100)
+      await pass(480)
+      expect(showsLine(USES_FIELD)).equals(false)
+      expect(week(), 'the week, here').equals(1000)
+      await press(USE)
+      await layOutAll(40)
+      await pass(16)
+      clock.stall(400)
+      await pass(16)
+      expect(week(), 'the week, going').within(900, 1000)
+      expect(sentence(), 'the sentence, coming').within(0, 20)
+      await pass(480)
+      expect(hasWeek(WEEK)).equals(false)
+      expect(showsLine(USES_FIELD)).equals(true)
+    } finally {
+      clock?.restore()
+      Object.defineProperty(Platform, 'OS', os)
+      restore()
+    }
   })
 
   it('with motion on, shrinks Use league hours away as a stale save’s reload takes it, drawn as it was', async () => {

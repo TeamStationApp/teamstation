@@ -25,6 +25,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { ContentEase } from './contentEase'
 import { clipping, LEAST_HEIGHT } from './Expanding'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
+import { easeInOutCubic, steadyTiming } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -49,6 +50,12 @@ const SIZE = {
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.Never
 }
+/**
+ * `gentle`'s own: slow at both ends, and long enough that a phone which shows
+ * none of the first frames, still drawing the block, has missed only its first
+ * few points.
+ */
+const GENTLE = { duration: 320, easing: easeInOutCubic }
 const SHOW = {
   duration: 160,
   easing: EASE_OUT,
@@ -180,6 +187,16 @@ export interface RevealProps {
    */
   resizes?: boolean
   /**
+   * On the phones, comes and goes easing in and out, on a clock slow frames
+   * cannot skip (`steadyTiming`): for a tall block and what it takes the place
+   * of. Easing out alone, a week's grid is past the foot of the screen in its
+   * first frames, and drawing it can hold the phone for as long as the ease
+   * lasts. It fades out for as long as it shrinks, so its place is not left
+   * empty meanwhile. Both of the pair take it, so what is below them moves one
+   * way.
+   */
+  gentle?: boolean
+  /**
    * Turned off or removed, it goes in that same render, with no fade: for
    * children the viewer may no longer be shown. It comes as it otherwise
    * would.
@@ -231,6 +248,7 @@ function MovingReveal({
   appear = false,
   still = false,
   resizes = false,
+  gentle = false,
   leavesAtOnce = false,
   gapBefore = 0,
   gapAfter = 0,
@@ -251,6 +269,7 @@ function MovingReveal({
   // holds through the render, and what it is given in the render's commit
   // comes only after.
   const autoAtRest = Platform.OS === 'web' || !resizes
+  const steady = gentle && Platform.OS !== 'web'
   const room = autoAtRest ? 0 : ROOM
   // As short as it gets: its margins take its room off the page, above and
   // below, so at this height it adds nothing, and at none it would pull what
@@ -340,13 +359,21 @@ function MovingReveal({
   const ease = useCallback(
     (to: number, from?: number) => {
       target.current = to
+      const gently = steady && from != null
       if (from != null || Date.now() >= followsUntil.current)
-        tell?.(to - (from ?? height.value), SIZE.duration)
-      height.value = withTiming(to, SIZE, done => {
-        if (done === true && autoAtRest) height.value = AUTO
-      })
+        tell?.(
+          to - (from ?? height.value),
+          gently ? GENTLE.duration : SIZE.duration
+        )
+      const done = (finished?: boolean): void => {
+        'worklet'
+        if (finished === true && autoAtRest) height.value = AUTO
+      }
+      height.value = gently
+        ? steadyTiming(to, GENTLE, done)
+        : withTiming(to, SIZE, done)
     },
-    [height, autoAtRest, tell]
+    [height, autoAtRest, steady, tell]
   )
   // A height its children take between renders (one growing inside it, say).
   // Standing as tall as they are (on the web), it follows them as it is.
@@ -381,10 +408,10 @@ function MovingReveal({
       growing.current = false
       sizing.current = false
       natural.current = to
-      opacity.value = withTiming(1, SHOW)
+      opacity.value = steady ? steadyTiming(1, SHOW) : withTiming(1, SHOW)
       ease(to, least)
     },
-    [ease, least, opacity]
+    [ease, least, opacity, steady]
   )
 
   // Each render: whether it comes, goes or changes size.
@@ -487,12 +514,19 @@ function MovingReveal({
     growing.current = false
     sizing.current = false
     natural.current = full
-    if (from > least) tell?.(least - from, SIZE.duration)
+    if (from > least)
+      tell?.(least - from, steady ? GENTLE.duration : SIZE.duration)
     height.value = from
-    height.value = withTiming(least, SIZE, done => {
-      if (done === true) scheduleOnRN(gone)
-    })
-    opacity.value = withTiming(0, HIDE)
+    const done = (finished?: boolean): void => {
+      'worklet'
+      if (finished === true) scheduleOnRN(gone)
+    }
+    height.value = steady
+      ? steadyTiming(least, GENTLE, done)
+      : withTiming(least, SIZE, done)
+    // Gently, it fades for as long as it shrinks: gone sooner, it would leave
+    // its place empty until what is below came up.
+    opacity.value = steady ? steadyTiming(0, GENTLE) : withTiming(0, HIDE)
   })
 
   // Its children's height as they are laid out: on the web as each frame lays

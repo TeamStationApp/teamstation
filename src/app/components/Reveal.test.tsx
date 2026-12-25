@@ -641,6 +641,68 @@ describe('Reveal, on the phones', () => {
     expect(Math.min(...going)).within(0, 4)
   })
 
+  it('gentle, is seen to open and to close on a phone kept from drawing for as long as that takes, slow at both ends', async () => {
+    await prefer(false)
+    restore = onPhone()
+    holdTime()
+    let gone = 0
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal
+        testID="r"
+        shown={shown}
+        resizes
+        gentle
+        onGone={() => {
+          gone++
+        }}
+      >
+        <Text>A week of hours</Text>
+      </Reveal>
+    )
+    /** How solid it was in each frame `seen` last saw. */
+    let solid: number[] = []
+    /** Its height in each frame after a stall longer than the whole ease. */
+    const seen = async (): Promise<number[]> => {
+      const heights: number[] = []
+      solid = []
+      await pass(16)
+      frames!.stall(400)
+      for (let n = 0; n < 40 && outer() != null; n++) {
+        await pass(16)
+        if (outer() == null) break
+        heights.push(parseFloat(heightOf()))
+        solid.push(opacityOf())
+      }
+      return heights
+    }
+    /** The frames that draw it part-way, in the 450 px left on the screen. */
+    const partWay = (heights: number[]): number =>
+      heights.filter(height => height > 17 && height < 450).length
+    await render(view(false))
+    await render(view(true))
+    await layOut(1000)
+    const opening = await seen()
+    expect(opening[0]).lessThan(100)
+    // A phone still drawing the block shows none of its first three frames:
+    // the one before the stall, and two after it.
+    expect(opening[2]).lessThan(100)
+    expect(partWay(opening.slice(2))).greaterThanOrEqual(4)
+    expect(opening).deep.equals([...opening].sort((a, b) => a - b))
+    expect(heightOf()).equals('1000px')
+    expect(opacityOf()).equals(1)
+    // One first drawn hidden has already told it was gone.
+    gone = 0
+    await render(view(false))
+    const closing = await seen()
+    expect(closing[0]).greaterThan(900)
+    expect(partWay(closing)).greaterThanOrEqual(4)
+    expect(closing).deep.equals([...closing].sort((a, b) => b - a))
+    // It is still to be seen as its foot comes onto the screen.
+    expect(solid[closing.findIndex(height => height < 450)]).greaterThan(0.25)
+    expect(outer()).equals(null)
+    expect(gone).equals(1)
+  })
+
   it('not asked to resize, stays as tall as its children through a render that changes them, as it grows and shrinks', async () => {
     await prefer(false)
     const heights: Record<string, number> = { r: 40 }
@@ -774,6 +836,36 @@ describe('Reveal, under a pinned head on the phones', () => {
       expect(outer()).equals(null)
       expect(told).to.have.length(1)
     }
+  })
+
+  it('H1b, gentle, tells the head the longer time it takes to come and go, and of its children’s own change the usual one', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 116 }
+    phone(heights)
+    const view = (shown: boolean): React.ReactElement => (
+      <ContentEase.Provider value={hear}>
+        <Reveal testID="r" shown={shown} resizes gentle>
+          <Text>A week of hours</Text>
+        </Reveal>
+      </ContentEase.Provider>
+    )
+    await render(view(false))
+    await render(view(true))
+    await layOut(116)
+    await pass(480)
+    expect(heightOf()).equals('116px')
+    heights.r = 216
+    await render(view(true))
+    await layOut(216)
+    await pass(480)
+    await render(view(false))
+    await pass(480)
+    expect(outer()).equals(null)
+    expect(told).deep.equals([
+      [100, 320],
+      [100, 220],
+      [-200, 320]
+    ])
   })
 
   it('H2 tells of the rest when it turns back as it goes, and of a height its children took by themselves as it grew', async () => {
