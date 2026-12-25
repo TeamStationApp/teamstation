@@ -416,8 +416,11 @@ describe('Roster tab cards and selector', function () {
         account.click()
       })
       expect(openedAccount).equals(false)
+      // The card shown, not one whose old text fades out over it.
       const card = (): HTMLElement =>
-        host.querySelector<HTMLElement>('[aria-label*="game-only player"]')!
+        host.querySelector<HTMLElement>(
+          '[aria-label*="game-only player"]:not([aria-hidden="true"] *)'
+        )!
       await act(async () => {
         card().click()
       })
@@ -731,6 +734,56 @@ describe('Roster tab cards: spacing and motion', function () {
     ])
     // The order does not matter.
     expect([...enteringKeys(drawn, ['create', 'player:1'])]).deep.equals([])
+  })
+
+  it('L7: cross-fades a card whose number changes as it moves, its text never swapped in one frame', async function () {
+    mount()
+    const rows = [row(1, '1'), row(2, '27'), row(3, '40')]
+    const props = {
+      unrostered: [] as number[],
+      onRosteredChange: () => undefined
+    }
+    await draw(listOf({ rows, ...props }))
+    const labelled = (jersey: string): HTMLElement[] => [
+      ...host.querySelectorAll<HTMLElement>(`[aria-label*="jersey ${jersey},"]`)
+    ]
+    /** How much of `element` shows: its opacity and its ancestors'. */
+    const shown = (element: HTMLElement): number => {
+      let opacity = 1
+      for (
+        let at: HTMLElement | null = element;
+        at != null && at !== host;
+        at = at.parentElement
+      ) {
+        const own = getComputedStyle(at).opacity
+        opacity *= own === '' ? 1 : Number(own)
+      }
+      return opacity
+    }
+    // A rostered switch turned off says nothing new: no cross-fade.
+    await draw(listOf({ rows, ...props, unrostered: [3] }))
+    expect(labelled('40')).length(1)
+    // 27 becomes 99 and sorts last.
+    await draw(
+      listOf({ rows: [row(1, '1'), row(3, '40'), row(2, '99')], ...props })
+    )
+    const [was, ...more] = labelled('27')
+    const [now] = labelled('99')
+    expect(more).length(0)
+    expect(was.textContent).includes('#27')
+    expect(now.textContent).includes('#99')
+    // The old card stays drawn over the new, untouchable, fading out; the
+    // new one fades in from nothing. Both go with the card as it moves.
+    expect(was.closest('[aria-hidden="true"]')).not.equals(null)
+    expect(now.closest('[aria-hidden="true"]')).equals(null)
+    expect(shown(was)).greaterThan(0)
+    expect(shown(now)).equals(0)
+    const wrapper = (element: HTMLElement): Element | null =>
+      element.closest('[data-testid="Edit roster players"] > * > *')
+    expect(wrapper(was)).equals(wrapper(now))
+    await wait(EXIT_MS + STALL_MS + SETTLED)
+    expect(labelled('27')).length(0)
+    expect(labelled('99')).length(1)
   })
 
   it('L7: names the cards a re-sort carries past others, and raises them while they move', async function () {

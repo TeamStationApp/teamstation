@@ -20,6 +20,7 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { Expanding } from '../components/Expanding'
 import { webStyle } from '../components/glass'
 import { useMovedTransition } from '../components/presenceMotion'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { MOVE_MS, useStateMotion } from '../components/stateMotion'
 import { lstrings } from '../locales/strings'
 import { LineupQrGlyph } from './LineupQrGlyph'
@@ -419,62 +420,70 @@ export function EditRosterList({
         {rows.map(row =>
           card(
             row.key,
-            <ScoringPlayerCard
-              label={editRosterLabel(row)}
-              trailing={
-                row.userId == null || onRosteredChange == null ? undefined : (
-                  <Switch
-                    accessibilityLabel="Rostered for this game"
-                    testID={`Rostered ${row.userId}`}
-                    value={!unrostered.includes(row.id)}
-                    disabled={rosterBusy}
-                    onValueChange={value => {
-                      onRosteredChange(row.userId!, value)
-                    }}
-                  />
-                )
-              }
-              disabled={
-                row.userId == null ? onEditLocal == null : onEdit == null
-              }
-              onPress={() => {
-                if (row.userId != null)
-                  onEdit?.(row.userId, row.navigationTitle)
-                else onEditLocal?.(row.id)
-              }}
-            >
-              <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
-                <Text
-                  style={{
-                    ...text,
-                    fontSize: 21,
-                    color: badge.text,
-                    fontFamily: theme.semiBoldTextFont
-                  }}
-                >
-                  {row.jersey === '' ? '—' : `#${row.jersey}`}
-                </Text>
-              </View>
-              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                <Text style={title}>{row.name}</Text>
-                <Text
-                  style={{ ...text, color: theme.scoringSurface.secondaryText }}
-                >
-                  {[
-                    `B:${rosterHand(row.bats)}`,
-                    `T:${rosterHand(row.throws)}`,
-                    ...row.positions
-                  ].join(' · ')}
-                </Text>
-                {row.userId == null && (
+            // What a card says changes in place: a new number or name fades
+            // in over the old as the card slides to its new place, never
+            // swapped in one frame (the switch's state is not part of it).
+            <StateCrossFade id={editRosterLabel(row)}>
+              <ScoringPlayerCard
+                label={editRosterLabel(row)}
+                trailing={
+                  row.userId == null || onRosteredChange == null ? undefined : (
+                    <Switch
+                      accessibilityLabel="Rostered for this game"
+                      testID={`Rostered ${row.userId}`}
+                      value={!unrostered.includes(row.id)}
+                      disabled={rosterBusy}
+                      onValueChange={value => {
+                        onRosteredChange(row.userId!, value)
+                      }}
+                    />
+                  )
+                }
+                disabled={
+                  row.userId == null ? onEditLocal == null : onEdit == null
+                }
+                onPress={() => {
+                  if (row.userId != null)
+                    onEdit?.(row.userId, row.navigationTitle)
+                  else onEditLocal?.(row.id)
+                }}
+              >
+                <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
                   <Text
-                    style={{ ...text, color: theme.scoringSurface.mutedText }}
+                    style={{
+                      ...text,
+                      fontSize: 21,
+                      color: badge.text,
+                      fontFamily: theme.semiBoldTextFont
+                    }}
                   >
-                    Game-only player
+                    {row.jersey === '' ? '—' : `#${row.jersey}`}
                   </Text>
-                )}
-              </View>
-            </ScoringPlayerCard>
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                  <Text style={title}>{row.name}</Text>
+                  <Text
+                    style={{
+                      ...text,
+                      color: theme.scoringSurface.secondaryText
+                    }}
+                  >
+                    {[
+                      `B:${rosterHand(row.bats)}`,
+                      `T:${rosterHand(row.throws)}`,
+                      ...row.positions
+                    ].join(' · ')}
+                  </Text>
+                  {row.userId == null && (
+                    <Text
+                      style={{ ...text, color: theme.scoringSurface.mutedText }}
+                    >
+                      Game-only player
+                    </Text>
+                  )}
+                </View>
+              </ScoringPlayerCard>
+            </StateCrossFade>
           )
         )}
         {onCreatePlayer != null &&
