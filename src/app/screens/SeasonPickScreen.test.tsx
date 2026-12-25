@@ -8,6 +8,7 @@ import type { SeasonSummary } from '../../common/seasons'
 import { propsOf } from '../../test/fiberProps'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import { CrossFade } from '../components/CrossFade'
+import { ListRow } from '../components/ListRow'
 import { NameLine } from '../components/NameLine'
 import { RadioMark } from '../components/RadioMark'
 import { Reveal, type RevealProps } from '../components/Reveal'
@@ -101,6 +102,12 @@ describe('the season of an added league', () => {
       ['Spring 2027, Mar 1, 2027 – May 31, 2027 · 2 divisions', 'true'],
       ['Spring 2026, Mar 1, 2026 – May 31, 2026 · 1 division', 'false']
     ])
+    // Its dates and its divisions are read whole on a phone.
+    expect(
+      propsOf<{ subtitleNumberOfLines?: number }>(ListRow).map(
+        ({ subtitleNumberOfLines }) => subtitleNumberOfLines
+      )
+    ).deep.equals([3, 3])
     const marks = (): boolean[] =>
       propsOf<{ on: boolean }>(RadioMark).map(({ on }) => on)
     expect(marks()).deep.equals([true, false])

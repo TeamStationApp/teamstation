@@ -53,6 +53,7 @@ import {
 import { CrossFade } from '../components/CrossFade'
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { StepHeader } from '../components/StepHeader'
 import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
@@ -866,6 +867,20 @@ describe('the Auto-Scheduler setup', () => {
         .map(node => node.textContent ?? '')
         .filter(words => HEADERS.includes(words))
     ).deep.equals(HEADERS)
+    // A long one wraps at a large text size, as its neighbours do.
+    expect(
+      propsOf<{ title: string; titleLines?: number }>(StepHeader)
+        .filter(({ titleLines }) => titleLines === 2)
+        .map(({ title }) => title)
+    ).deep.equals([
+      'Pick other leagues to cross-schedule with (optional)',
+      'Select fields for your schedule',
+      'Group divisions for cross-scheduling',
+      'Select division group scheduling constraints',
+      'Select division schedule constraints',
+      'Rank fields for games (optional)',
+      'Rank fields for practices (optional)'
+    ])
     const [
       leagues,
       seasons,
@@ -1227,8 +1242,18 @@ describe('the Auto-Scheduler setup', () => {
       expect(copyOf(note).leaving).equals(true)
       expect(copyOf(spinner()!).opacity).lessThan(1)
       expect(document.querySelector('[role="heading"]')).equals(title)
+      await settle(400)
+      const reading = spinner()!
       read.give(setupOf())
-      await settle(50)
+      await settle(20)
+      // The page fades in too, under the title that stands.
+      const step = document.querySelector('[data-testid="search-leagues"]')!
+      expect(copyOf(step).opacity).lessThan(1)
+      expect(copyOf(reading).leaving).equals(true)
+      expect(document.querySelector('[role="heading"]')).equals(title)
+      await settle(400)
+      expect(copyOf(step).opacity).equals(1)
+      expect(reading.isConnected).equals(false)
       expect(text()).includes('Step 1')
     })
 

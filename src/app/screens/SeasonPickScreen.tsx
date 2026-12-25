@@ -118,6 +118,7 @@ export function SeasonPickScreen({
                     selected={on}
                     title={season.name}
                     subtitle={`${formatDateRange(season.startsOn, season.endsOn)} · ${divisionCount(season.divisions.length)}`}
+                    subtitleNumberOfLines={3}
                     emblemIcon="event"
                     end={
                       <CrossFade id={on ? 'on' : 'off'}>
