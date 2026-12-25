@@ -191,6 +191,54 @@ describe('the schedule preview calendar', () => {
     ])
   })
 
+  it('names the league of a team whose name another of the run’s leagues has too, whichever division is chosen', () => {
+    const [spring, summer] = PREVIEW.divisions
+    const crossed = {
+      ...PREVIEW,
+      teams: [
+        ...PREVIEW.teams,
+        { id: 'tem_east_owls', name: 'Demo Owls' },
+        // In none of its divisions.
+        { id: 'tem_lost_owls', name: 'Demo Owls' }
+      ],
+      leagues: [
+        { id: 'lea_w', name: 'Westside' },
+        { id: 'lea_e', name: 'Eastside' }
+      ],
+      divisions: [
+        { ...spring, leagueId: 'lea_w' },
+        {
+          ...summer,
+          leagueId: 'lea_e',
+          participants: ['tem_bears', 'tem_east_owls']
+        }
+      ]
+    }
+    const labels = (
+      divisionId: string | null,
+      preview: Parameters<typeof filterChoices>[0] = crossed
+    ): string[] =>
+      filterChoices(preview, [], divisionId).teams.map(({ label }) => label)
+    expect(labels(null)).deep.equals([
+      'Demo Bears',
+      'Demo Foxes',
+      'Demo Hawks',
+      'Demo Otters',
+      'Demo Owls',
+      'Demo Owls · Eastside',
+      'Demo Owls · Westside'
+    ])
+    expect(labels('sea_spring')).includes('Demo Owls · Westside')
+    expect(labels('sea_summer')).deep.equals([
+      'Demo Bears',
+      'Demo Owls · Eastside'
+    ])
+    // One league's divisions are told apart by the row above.
+    expect(
+      labels('sea_spring', { ...crossed, leagues: crossed.leagues.slice(0, 1) })
+    ).includes('Demo Owls')
+  })
+
   it('puts a team or field the rows no longer offer back to all of them', () => {
     const games = [
       game('2027-03-08T18:00:00.000Z'),

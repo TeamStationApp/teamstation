@@ -121,22 +121,59 @@ const isIn = (
 const byLabel = (a: { label: string }, b: { label: string }): number =>
   a.label.localeCompare(b.label)
 
+/** What of a preview its Teams and Fields rows are made from. */
+type PreviewChoices = Pick<
+  SchedulePreview,
+  'teams' | 'divisions' | 'fields' | 'leagues'
+>
+
+/**
+ * Each team's name, with its league's after it where the preview schedules
+ * several leagues and two of its teams share the name: "Rays · Eastside".
+ */
+function teamLabels({
+  teams,
+  divisions,
+  leagues = []
+}: PreviewChoices): Map<string, string> {
+  const teamsNamed = new Map<string, number>()
+  for (const { name } of teams)
+    teamsNamed.set(name, (teamsNamed.get(name) ?? 0) + 1)
+  const leagueNames = new Map(leagues.map(({ id, name }) => [id, name]))
+  const leagueOf = new Map(
+    divisions.flatMap(({ leagueId, participants }) =>
+      participants.map(id => [id, leagueNames.get(leagueId ?? '')] as const)
+    )
+  )
+  return new Map(
+    teams.map(({ id, name }) => {
+      const league = leagueOf.get(id)
+      return [
+        id,
+        leagues.length < 2 || league == null || teamsNamed.get(name) === 1
+          ? name
+          : `${name} · ${league}`
+      ]
+    })
+  )
+}
+
 /**
  * The Teams and Fields rows under a division: its participants (every
  * active team), and the fields its games are on. With no division, every
  * team and every field.
  */
 export function filterChoices(
-  preview: Pick<SchedulePreview, 'teams' | 'divisions' | 'fields'>,
+  preview: PreviewChoices,
   games: PlannedGame[],
   divisionId: string | null,
   away: ReadonlyMap<string, string> = NO_CROSSOVERS
 ): FilterChoices {
   const division = preview.divisions.find(each => each.id === divisionId)
-  const names = new Map(preview.teams.map(team => [team.id, team.name]))
+  const names = teamLabels(preview)
   const teams =
     division == null
-      ? preview.teams.map(team => ({ id: team.id, label: team.name }))
+      ? preview.teams.map(({ id }) => ({ id, label: names.get(id)! }))
       : division.participants.map(id => ({
           id,
           label: names.get(id) ?? 'A team'
@@ -160,7 +197,7 @@ export function filterChoices(
  */
 export function normalizeFilter(
   filter: PreviewFilter,
-  preview: Pick<SchedulePreview, 'teams' | 'divisions' | 'fields'>,
+  preview: PreviewChoices,
   games: PlannedGame[],
   away: ReadonlyMap<string, string> = NO_CROSSOVERS
 ): { filter: PreviewFilter; choices: FilterChoices } {

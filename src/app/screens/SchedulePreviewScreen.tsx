@@ -60,7 +60,9 @@ import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { PickerDialog, useKeptDialog } from '../components/PickerDialog'
 import { Reveal } from '../components/Reveal'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
+import { TabPages } from '../components/TabPages'
 import { useConfirmedAction } from '../components/useConfirmedAction'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { warningCardStyles } from '../components/warningCard'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { markLeagueChanged } from '../scheduling/schedulerRun'
@@ -360,6 +362,10 @@ export function SchedulePreviewScreen({
   const [revision, setRevision] = useState(0)
   const [option, setOption] = useState(0)
   const [tab, setTab] = useState<Tab>('schedule')
+  // A tab chosen slides its page in, or with Reduce Motion on fades it in, as
+  // the first page comes.
+  const [turned, setTurned] = useState(false)
+  const reduced = useMotionPreference(true)
   const [chosen, setChosen] = useState<PreviewFilter>(ALL_GAMES)
   const [fairnessDivision, setFairnessDivision] = useState<string>()
   const adding = useKeptDialog()
@@ -491,26 +497,38 @@ export function SchedulePreviewScreen({
       setBusy(false)
     }
   }, [])
+  // What stands there until the preview is read, over the bands that then
+  // fade in under it as it fades out.
+  const waiting = (
+    <Reveal
+      key="waiting"
+      still
+      shown={preview == null || view == null}
+      boxStyle={styles.waiting}
+    >
+      <CrossFade id={error === '' ? 'loading' : 'error'}>
+        {error === '' ? (
+          <ActivityIndicator accessibilityLabel="Loading the preview" />
+        ) : (
+          <View style={styles.page}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+            <Button
+              label="Retry"
+              onPress={() => {
+                setRevision(value => value + 1)
+              }}
+            />
+          </View>
+        )}
+      </CrossFade>
+    </Reveal>
+  )
   if (preview == null || view == null)
     return (
-      <Screen>
-        <View style={styles.page}>
-          {error === '' ? (
-            <ActivityIndicator accessibilityLabel="Loading the preview" />
-          ) : (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error}
-              </Text>
-              <Button
-                label="Retry"
-                onPress={() => {
-                  setRevision(value => value + 1)
-                }}
-              />
-            </>
-          )}
-        </View>
+      <Screen {...pinned.screen} wide>
+        {waiting}
       </Screen>
     )
   const names = new Map(preview.teams.map(team => [team.id, team.name]))
@@ -544,6 +562,7 @@ export function SchedulePreviewScreen({
   const choose = (next: Tab): void => {
     selectTab(next)
     setTab(next)
+    setTurned(true)
   }
   const recalculate = (): void => {
     setNotice('')
@@ -693,313 +712,355 @@ export function SchedulePreviewScreen({
   const gap = theme.rem(1)
   return (
     <Screen {...pinned.screen} wide>
+      {waiting}
       <CardBand part={pinned.cardBand}>
-        <View style={styles.titleRow}>
-          <CrossFade id={title} hold style={styles.titleBox}>
-            <Text accessibilityRole="header" style={styles.title}>
-              {title}
-            </Text>
-          </CrossFade>
-          <Button
-            label="Recalculate"
-            kind="secondary"
-            compact
-            disabled={!canRecalculate}
-            onPress={recalculate}
-          />
-        </View>
-        <Text style={styles.meta}>
-          {preview.mode === 'partial'
-            ? 'Some teams placed again'
-            : 'Every team'}
-          {preview.replacing > 0
-            ? ` · replaces ${plural(preview.replacing, 'upcoming game')}`
-            : ''}
-          {published && preview.publishedAt != null
-            ? ` · published ${new Date(preview.publishedAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}`
-            : ''}
-        </Text>
-        {preview.status === 'discarded' && (
+        <Reveal still appear>
+          <View style={styles.titleRow}>
+            <CrossFade id={title} hold style={styles.titleBox}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {title}
+              </Text>
+            </CrossFade>
+            <Button
+              label="Recalculate"
+              kind="secondary"
+              compact
+              disabled={!canRecalculate}
+              onPress={recalculate}
+            />
+          </View>
           <Text style={styles.meta}>
-            This preview was replaced by a newer one.
+            {preview.mode === 'partial'
+              ? 'Some teams placed again'
+              : 'Every team'}
+            {preview.replacing > 0
+              ? ` · replaces ${plural(preview.replacing, 'upcoming game')}`
+              : ''}
+            {published && preview.publishedAt != null
+              ? ` · published ${new Date(preview.publishedAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}`
+              : ''}
           </Text>
-        )}
+          {preview.status === 'discarded' && (
+            <Text style={styles.meta}>
+              This preview was replaced by a newer one.
+            </Text>
+          )}
+        </Reveal>
       </CardBand>
 
       <PillBand part={pinned.pillBand}>
-        <View
-          testID="previewPinnedRows"
-          onLayout={event => {
-            setPinnedHeight(event.nativeEvent.layout.height)
-          }}
-        >
-          <PillTabs
-            accessibilityLabel="Preview sections"
-            tabs={TABS}
-            selected={tab}
-            onSelect={choose}
-            size="compact"
-          />
-          <View style={styles.filterStack}>
-            {tab === 'schedule' ? (
-              <>
-                <PillTabs
-                  accessibilityLabel="Divisions"
-                  size="small"
-                  stacked
-                  tabs={divisionPills(true)}
-                  selected={filter.divisionId ?? ALL}
-                  onSelect={id => {
-                    setChosen({ ...filter, divisionId: id === ALL ? null : id })
-                  }}
-                />
-                {/* Other pills come with other games: with Reduce Motion on,
-                    their row fades as one, as the calendar does. */}
-                <CardSwap holds={named(choices.teams)}>
-                  <PillTabs
-                    accessibilityLabel="Teams"
-                    size="small"
-                    stacked
-                    tabs={[{ id: ALL, label: 'All teams' }, ...choices.teams]}
-                    selected={filter.teamId ?? ALL}
-                    onSelect={id => {
-                      setChosen({ ...filter, teamId: id === ALL ? null : id })
-                    }}
-                  />
-                </CardSwap>
-                <CardSwap holds={named(choices.fields)}>
-                  <PillTabs
-                    accessibilityLabel="Fields"
-                    size="small"
-                    stacked
-                    tabs={[{ id: ALL, label: 'All fields' }, ...choices.fields]}
-                    selected={filter.fieldId ?? ALL}
-                    onSelect={id => {
-                      setChosen({ ...filter, fieldId: id === ALL ? null : id })
-                    }}
-                  />
-                </CardSwap>
-              </>
-            ) : (
+        <Reveal still appear>
+          {/* Fairness has fewer rows: the band, and all under it, ease to them.
+            The rows are measured at once, for the weeks' headers. */}
+          <Reveal resizes>
+            <View
+              testID="previewPinnedRows"
+              onLayout={event => {
+                setPinnedHeight(event.nativeEvent.layout.height)
+              }}
+            >
               <PillTabs
-                accessibilityLabel="Fairness divisions"
-                size="small"
-                stacked
-                tabs={divisionPills(false)}
-                selected={fairnessDivisionId ?? ''}
-                onSelect={setFairnessDivision}
+                accessibilityLabel="Preview sections"
+                tabs={TABS}
+                selected={tab}
+                onSelect={choose}
+                size="compact"
               />
-            )}
-          </View>
-        </View>
+              <CrossFade id={tab}>
+                <View style={styles.filterStack}>
+                  {tab === 'schedule' ? (
+                    <>
+                      <PillTabs
+                        accessibilityLabel="Divisions"
+                        size="small"
+                        stacked
+                        tabs={divisionPills(true)}
+                        selected={filter.divisionId ?? ALL}
+                        onSelect={id => {
+                          setChosen({
+                            ...filter,
+                            divisionId: id === ALL ? null : id
+                          })
+                        }}
+                      />
+                      {/* Other pills come with other games: with Reduce Motion on,
+                    their row fades as one, as the calendar does. */}
+                      <CardSwap holds={named(choices.teams)}>
+                        <PillTabs
+                          accessibilityLabel="Teams"
+                          size="small"
+                          stacked
+                          tabs={[
+                            { id: ALL, label: 'All teams' },
+                            ...choices.teams
+                          ]}
+                          selected={filter.teamId ?? ALL}
+                          onSelect={id => {
+                            setChosen({
+                              ...filter,
+                              teamId: id === ALL ? null : id
+                            })
+                          }}
+                        />
+                      </CardSwap>
+                      <CardSwap holds={named(choices.fields)}>
+                        <PillTabs
+                          accessibilityLabel="Fields"
+                          size="small"
+                          stacked
+                          tabs={[
+                            { id: ALL, label: 'All fields' },
+                            ...choices.fields
+                          ]}
+                          selected={filter.fieldId ?? ALL}
+                          onSelect={id => {
+                            setChosen({
+                              ...filter,
+                              fieldId: id === ALL ? null : id
+                            })
+                          }}
+                        />
+                      </CardSwap>
+                    </>
+                  ) : (
+                    <PillTabs
+                      accessibilityLabel="Fairness divisions"
+                      size="small"
+                      stacked
+                      tabs={divisionPills(false)}
+                      selected={fairnessDivisionId ?? ''}
+                      onSelect={setFairnessDivision}
+                    />
+                  )}
+                </View>
+              </CrossFade>
+            </View>
+          </Reveal>
+        </Reveal>
       </PillBand>
 
-      <PinnedContent key={tab} part={pinned.content}>
-        {/* A line above moves all of the page, an option what is under it. */}
-        <CardSwap holds={[error, notice, preview.status].join('|')}>
-          <View style={styles.page}>
-            <Line text={error} role="alert" style={styles.error} />
-            <Line text={notice} waits style={styles.notice} />
-            {preview.blocking != null ? (
-              <View style={warning.card} testID="preview-blocking">
-                <Text style={warning.text}>
-                  No schedule fits: {preview.blocking}.
-                </Text>
-              </View>
-            ) : (
-              <>
-                <Reveal
-                  shown={!published && preview.options.length > 1}
-                  gapAfter={gap}
-                >
-                  <PillTabs
-                    accessibilityLabel="Options"
-                    tabs={preview.options.map((_, index) => ({
-                      id: String(index),
-                      label:
-                        index === 0
-                          ? 'Option 1 · Recommended'
-                          : `Option ${index + 1}`
-                    }))}
-                    selected={String(option)}
-                    onSelect={id => {
-                      setOption(Number(id))
-                    }}
-                  />
-                </Reveal>
-                <CardSwap
-                  holds={[drawn, fairnessDivisionId, rejectedHere].join('|')}
-                >
-                  <View style={styles.page}>
+      <TabPages
+        sticky
+        page={tab}
+        index={TABS.findIndex(item => item.id === tab)}
+      >
+        <PinnedContent key={tab} part={pinned.content}>
+          <Reveal still appear={reduced || !turned}>
+            {/* A line above moves all of the page, an option what is under it. */}
+            <CardSwap holds={[error, notice, preview.status].join('|')}>
+              <View style={styles.page}>
+                <Line text={error} role="alert" style={styles.error} />
+                <Line text={notice} waits style={styles.notice} />
+                {preview.blocking != null ? (
+                  <View style={warning.card} testID="preview-blocking">
+                    <Text style={warning.text}>
+                      No schedule fits: {preview.blocking}.
+                    </Text>
+                  </View>
+                ) : (
+                  <>
                     <Reveal
-                      resizes
-                      shown={
-                        shownOption != null && shownOption.reasons.length > 0
-                      }
-                      gapAfter={gap}
-                      testID="preview-reasons"
-                    >
-                      <CrossFade id={String(option)}>
-                        <View style={styles.section}>
-                          <SectionHeader title="Why not Option 1" />
-                          {shownOption?.reasons.map(reason => (
-                            <Text key={reason} style={styles.body}>
-                              {reason}
-                            </Text>
-                          ))}
-                        </View>
-                      </CrossFade>
-                    </Reveal>
-                    <Reveal
-                      resizes
-                      shown={
-                        shownOption != null && shownOption.unmet.length > 0
-                      }
+                      shown={!published && preview.options.length > 1}
                       gapAfter={gap}
                     >
-                      <CrossFade id={String(option)}>
-                        <View style={styles.section}>
-                          <SectionHeader title="What couldn’t be met" />
-                          <View style={warning.card} testID="preview-unmet">
-                            {shownOption?.unmet.map(unmet => (
-                              <View
-                                key={`${unmet.divisionId}|${unmet.message}`}
-                                style={styles.section}
-                              >
-                                <Text style={warning.text}>
-                                  {/* A group's line names the group itself. */}
-                                  {unmet.groupId == null &&
-                                    `${divisions.get(unmet.divisionId) ?? 'A division'}: `}
-                                  {unmet.message}.
-                                </Text>
-                                <Text style={warning.detail}>
-                                  Why: {unmet.cause}.
-                                </Text>
-                              </View>
-                            ))}
-                          </View>
-                        </View>
-                      </CrossFade>
-                    </Reveal>
-                    {tab === 'schedule' ? (
-                      <View
-                        ref={measurePane}
-                        onLayout={event => {
-                          setPaneWidth(event.nativeEvent.layout.width)
+                      <PillTabs
+                        accessibilityLabel="Options"
+                        tabs={preview.options.map((_, index) => ({
+                          id: String(index),
+                          label:
+                            index === 0
+                              ? 'Option 1 · Recommended'
+                              : `Option ${index + 1}`
+                        }))}
+                        selected={String(option)}
+                        onSelect={id => {
+                          setOption(Number(id))
                         }}
-                      >
-                        {paneWidth != null && (
-                          <Reveal resizes swaps>
-                            <CrossFade id={drawn}>
-                              {weeks.length === 0 ? (
-                                <Text style={styles.meta}>
-                                  No games match these filters.
+                      />
+                    </Reveal>
+                    <CardSwap
+                      holds={[drawn, fairnessDivisionId, rejectedHere].join(
+                        '|'
+                      )}
+                    >
+                      <View style={styles.page}>
+                        <Reveal
+                          resizes
+                          shown={
+                            shownOption != null &&
+                            shownOption.reasons.length > 0
+                          }
+                          gapAfter={gap}
+                          testID="preview-reasons"
+                        >
+                          <CrossFade id={String(option)}>
+                            <View style={styles.section}>
+                              <SectionHeader title="Why not Option 1" />
+                              {shownOption?.reasons.map(reason => (
+                                <Text key={reason} style={styles.body}>
+                                  {reason}
                                 </Text>
-                              ) : (
-                                <PreviewCalendar
-                                  weeks={weeks}
-                                  width={calendarWidth}
-                                  scrollX={scrollX}
-                                  headPin={weekHeadPin}
-                                  box={box}
-                                />
-                              )}
-                            </CrossFade>
-                          </Reveal>
-                        )}
-                      </View>
-                    ) : (
-                      shownOption != null && (
-                        <Reveal resizes swaps>
-                          <CrossFade
-                            id={`${option}|${fairnessDivisionId ?? ''}`}
-                          >
-                            <ListCard>
-                              {shownOption.fairness
-                                .filter(
-                                  row => row.divisionId === fairnessDivisionId
-                                )
-                                .map(row => (
+                              ))}
+                            </View>
+                          </CrossFade>
+                        </Reveal>
+                        <Reveal
+                          resizes
+                          shown={
+                            shownOption != null && shownOption.unmet.length > 0
+                          }
+                          gapAfter={gap}
+                        >
+                          <CrossFade id={String(option)}>
+                            <View style={styles.section}>
+                              <SectionHeader title="What couldn’t be met" />
+                              <View style={warning.card} testID="preview-unmet">
+                                {shownOption?.unmet.map(unmet => (
                                   <View
-                                    key={`${row.divisionId}:${row.teamId}`}
-                                    style={styles.row}
-                                    accessibilityLabel={`${teamName(row.teamId)}: ${fairnessLine(row)}`}
+                                    key={`${unmet.divisionId}|${unmet.message}`}
+                                    style={styles.section}
                                   >
-                                    <Text style={styles.rowTitle}>
-                                      {teamName(row.teamId)}
+                                    <Text style={warning.text}>
+                                      {/* A group's line names the group itself. */}
+                                      {unmet.groupId == null &&
+                                        `${divisions.get(unmet.divisionId) ?? 'A division'}: `}
+                                      {unmet.message}.
                                     </Text>
-                                    <Text style={styles.rowDetail}>
-                                      {fairnessLine(row)}
+                                    <Text style={warning.detail}>
+                                      Why: {unmet.cause}.
                                     </Text>
                                   </View>
                                 ))}
-                            </ListCard>
+                              </View>
+                            </View>
                           </CrossFade>
                         </Reveal>
-                      )
-                    )}
-                    {tab === 'schedule' && (open || published) && (
-                      <Button
-                        label="Add game"
-                        kind="secondary"
-                        disabled={busy}
-                        onPress={() => {
-                          adding.handleOpen()
-                        }}
-                      />
-                    )}
-                    <Line
-                      below
-                      text={
-                        rejectedHere > 0
-                          ? `${plural(rejectedHere, 'game')} rejected. Recalculate to place them again; everything else stays.`
-                          : ''
-                      }
-                      style={styles.meta}
-                    />
-                    <Reveal shown={open && shownOption != null} gapBefore={gap}>
-                      <Button
-                        label="Publish this option"
-                        busy={publishing}
-                        disabled={busy}
-                        onPress={() => {
-                          setPublishing(true)
-                          run(async () => {
-                            const result = await client.publishSchedulePreview(
-                              preview.id,
-                              option
-                            )
-                            markChanged()
-                            setPreview(result.preview)
-                            setNotice(
-                              [
-                                `${plural(result.scheduled, 'game')} scheduled`,
-                                result.awaiting > 0
-                                  ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
-                                  : '',
-                                result.removed > 0
-                                  ? `${plural(result.removed, 'game')} replaced`
-                                  : ''
-                              ]
-                                .filter(part => part !== '')
-                                .join(', ') +
-                                '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
-                            )
-                          })
-                            .catch(() => undefined)
-                            .finally(() => {
-                              setPublishing(false)
-                            })
-                        }}
-                      />
-                    </Reveal>
-                  </View>
-                </CardSwap>
-              </>
-            )}
-          </View>
-        </CardSwap>
-      </PinnedContent>
+                        {tab === 'schedule' ? (
+                          <View
+                            ref={measurePane}
+                            onLayout={event => {
+                              setPaneWidth(event.nativeEvent.layout.width)
+                            }}
+                          >
+                            {paneWidth != null && (
+                              <Reveal resizes swaps>
+                                <CrossFade id={drawn}>
+                                  {weeks.length === 0 ? (
+                                    <Text style={styles.meta}>
+                                      No games match these filters.
+                                    </Text>
+                                  ) : (
+                                    <PreviewCalendar
+                                      weeks={weeks}
+                                      width={calendarWidth}
+                                      scrollX={scrollX}
+                                      headPin={weekHeadPin}
+                                      box={box}
+                                    />
+                                  )}
+                                </CrossFade>
+                              </Reveal>
+                            )}
+                          </View>
+                        ) : (
+                          shownOption != null && (
+                            <Reveal resizes swaps>
+                              <CrossFade
+                                id={`${option}|${fairnessDivisionId ?? ''}`}
+                              >
+                                <ListCard>
+                                  {shownOption.fairness
+                                    .filter(
+                                      row =>
+                                        row.divisionId === fairnessDivisionId
+                                    )
+                                    .map(row => (
+                                      <View
+                                        key={`${row.divisionId}:${row.teamId}`}
+                                        style={styles.row}
+                                        accessibilityLabel={`${teamName(row.teamId)}: ${fairnessLine(row)}`}
+                                      >
+                                        <Text style={styles.rowTitle}>
+                                          {teamName(row.teamId)}
+                                        </Text>
+                                        <Text style={styles.rowDetail}>
+                                          {fairnessLine(row)}
+                                        </Text>
+                                      </View>
+                                    ))}
+                                </ListCard>
+                              </CrossFade>
+                            </Reveal>
+                          )
+                        )}
+                        {tab === 'schedule' && (open || published) && (
+                          <Button
+                            label="Add game"
+                            kind="secondary"
+                            disabled={busy}
+                            onPress={() => {
+                              adding.handleOpen()
+                            }}
+                          />
+                        )}
+                        <Line
+                          below
+                          text={
+                            rejectedHere > 0
+                              ? `${plural(rejectedHere, 'game')} rejected. Recalculate to place them again; everything else stays.`
+                              : ''
+                          }
+                          style={styles.meta}
+                        />
+                        <Reveal
+                          shown={open && shownOption != null}
+                          gapBefore={gap}
+                        >
+                          <Button
+                            label="Publish this option"
+                            busy={publishing}
+                            disabled={busy}
+                            onPress={() => {
+                              setPublishing(true)
+                              run(async () => {
+                                const result =
+                                  await client.publishSchedulePreview(
+                                    preview.id,
+                                    option
+                                  )
+                                markChanged()
+                                setPreview(result.preview)
+                                setNotice(
+                                  [
+                                    `${plural(result.scheduled, 'game')} scheduled`,
+                                    result.awaiting > 0
+                                      ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
+                                      : '',
+                                    result.removed > 0
+                                      ? `${plural(result.removed, 'game')} replaced`
+                                      : ''
+                                  ]
+                                    .filter(part => part !== '')
+                                    .join(', ') +
+                                    '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
+                                )
+                              })
+                                .catch(() => undefined)
+                                .finally(() => {
+                                  setPublishing(false)
+                                })
+                            }}
+                          />
+                        </Reveal>
+                      </View>
+                    </CardSwap>
+                  </>
+                )}
+              </View>
+            </CardSwap>
+          </Reveal>
+        </PinnedContent>
+      </TabPages>
       <PinnedSpacer part={pinned.spacer} />
       {confirmation.sheet}
       {scheduleBuild.modal}
@@ -1280,6 +1341,8 @@ const COLUMN_GAP_REM = 0.375
 
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(1) },
+  // Over the bands, which are painted, as it fades out.
+  waiting: { zIndex: 4, elevation: 10, shadowColor: 'transparent' },
   section: { gap: theme.rem(0.5) },
   headerHandoff: {
     flexDirection: 'row' as const,

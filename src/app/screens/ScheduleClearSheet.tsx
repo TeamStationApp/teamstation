@@ -232,6 +232,7 @@ export function ScheduleClearSheet({
                   {choice.games && (
                     <ListRow
                       title="Pending game requests to withdraw"
+                      titleNumberOfLines={2}
                       trailing={String(counts.pendingRequests)}
                     />
                   )}
