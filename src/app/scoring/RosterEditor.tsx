@@ -1101,6 +1101,55 @@ export function RosterEditor({
   const shown =
     dictation ??
     (dictate == null || spoken.control == null ? undefined : spoken)
+  /**
+   * Whether the bar draws a microphone: dictation's control, or its glyph
+   * while the server is known to dictate. It comes once dictation's health
+   * check answers and goes when it fails, so the bar eases between Save
+   * Rosters' height and the microphone's and the panels above move with it,
+   * the microphone fading in and out in its place (`ui-state-animation`).
+   */
+  const micOn = shown != null || dictationAvailable
+  const { reducedMotion } = useStateMotion()
+  const micShare = useEasedNumber(micOn ? 1 : 0)
+  /**
+   * The microphone fades in its place, and the room it takes beside Cancel
+   * and Save Rosters (its width and one more gap of the bar's 12) opens with
+   * it, so they narrow on every frame, never in one.
+   */
+  const micArrival = useAnimatedStyle(() => {
+    const room = -((micDiameter.value + 12) * (1 - micShare.value)) / 2
+    return { opacity: micShare.value, marginLeft: room, marginRight: room }
+  })
+  const micPresent = usePresence(micOn, reducedMotion ? REDUCED_MS : ENTER_MS)
+  const mic =
+    shown != null ? (
+      <Animated.View
+        testID="Roster mic"
+        style={[
+          { alignItems: 'center', justifyContent: 'center' },
+          micStyle,
+          micArrival
+        ]}
+      >
+        {shown.control}
+      </Animated.View>
+    ) : (
+      <RosterMicGlyph
+        size={sizes.mic}
+        diameter={micDiameter}
+        style={micArrival}
+      />
+    )
+  /** What the bar last drew for the microphone, kept while it fades out. */
+  const lastMic = useRef<React.ReactNode>(null)
+  if (micOn) lastMic.current = mic
+  /** The bar as tall as Save Rosters, or the microphone as it comes. */
+  const barStyle = useAnimatedStyle(() => ({
+    height:
+      saveShell.value +
+      (micDiameter.value - saveShell.value) * micShare.value +
+      footerGap
+  }))
   const text = {
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont,
@@ -1925,15 +1974,18 @@ export function RosterEditor({
             {validation}
           </Text>
         </Expanding>
-        <View
+        <Animated.View
           testID="Roster footer bar"
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-            marginBottom: -footerDrop,
-            paddingBottom: footerGap
-          }}
+          style={[
+            {
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+              marginBottom: -footerDrop,
+              paddingBottom: footerGap
+            },
+            barStyle
+          ]}
         >
           {/* Cancel and Save Rosters, red and green, as wide as each other
               either side of the microphone. */}
@@ -1969,21 +2021,8 @@ export function RosterEditor({
               }}
             />
           </Animated.View>
-          {shown != null ? (
-            <Animated.View
-              testID="Roster mic"
-              style={[
-                { alignItems: 'center', justifyContent: 'center' },
-                micStyle
-              ]}
-            >
-              {shown.control}
-            </Animated.View>
-          ) : (
-            dictationAvailable && (
-              <RosterMicGlyph size={sizes.mic} diameter={micDiameter} />
-            )
-          )}
+          {/* Leaving, what it last drew fades out where it was. */}
+          {micPresent && (micOn ? mic : lastMic.current)}
           <Animated.View
             testID="Roster save box"
             style={[{ flex: 1, minWidth: 0 }, shellStyle]}
@@ -2024,7 +2063,7 @@ export function RosterEditor({
               }}
             />
           </Animated.View>
-        </View>
+        </Animated.View>
       </Animated.View>
       {/* The dictation chat, over the top of the screen rather than pushing
           it down, and never over the footer. */}
@@ -2183,11 +2222,14 @@ function BoxScorePill({
  */
 function RosterMicGlyph({
   size,
-  diameter
+  diameter,
+  style
 }: {
   size: number
   /** Its diameter as it eases, in place of `size`. */
   diameter?: SharedValue<number>
+  /** The bar's fade and room for it as it comes and goes. */
+  style?: React.ComponentProps<typeof Animated.View>['style']
 }): React.ReactElement {
   const eased = useAnimatedStyle(() =>
     diameter == null
@@ -2214,7 +2256,8 @@ function RosterMicGlyph({
           alignItems: 'center',
           justifyContent: 'center'
         },
-        diameter != null && eased
+        diameter != null && eased,
+        style
       ]}
     >
       <ButtonIcon

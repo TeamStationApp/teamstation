@@ -216,6 +216,56 @@ describe('roster screen bottom bar and slider', function () {
     expect(bar.textContent).equals('CancelSave Rosters')
   })
 
+  it('eases the bar to the microphone’s height as it comes and back as it goes, the microphone fading in and out in its place', async function () {
+    const state = fresh()
+    const editor = (dictates: boolean): React.ReactElement => (
+      <ThemeProvider>
+        <RosterEditor
+          state={state}
+          dictationAvailable={dictates}
+          onSave={() => undefined}
+        />
+      </ThemeProvider>
+    )
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    // Save Rosters' 36 and the microphone's 48, each over the bar's gap
+    // under it on a page with no inset.
+    const gap = rosterFooterGap({ bottom: 0 }, 'scorekeeper')
+    const bar = (): number =>
+      Number.parseFloat(testId('Roster footer bar')!.style.height)
+    const micOpacity = (): number =>
+      Number(getComputedStyle(testId('Roster mic')!).opacity)
+    await render(<RosterEditor state={state} onSave={() => undefined} />)
+    expect(bar()).equals(36 + gap)
+    // Dictation's health check answers: the bar grows on every frame, not
+    // in one, and the microphone fades in.
+    await act(async () => {
+      root!.render(editor(true))
+    })
+    await wait(40)
+    expect(bar()).within(36 + gap + 0.01, 48 + gap - 0.01)
+    expect(micOpacity()).within(0.01, 0.99)
+    await eased()
+    expect(bar()).equals(48 + gap)
+    expect(micOpacity()).equals(1)
+    // It fails again: the microphone stays drawn while it fades out, and
+    // the bar eases back down.
+    await act(async () => {
+      root!.render(editor(false))
+    })
+    await wait(40)
+    expect(bar()).within(36 + gap + 0.01, 48 + gap - 0.01)
+    expect(testId('Roster mic')).not.equals(null)
+    expect(micOpacity()).within(0.01, 0.99)
+    await eased()
+    expect(bar()).equals(36 + gap)
+    expect(testId('Roster mic')).equals(null)
+  })
+
   it('centres a round microphone, twelve points taller than Save Rosters', async function () {
     expect(rosterFooterSizes(false, false)).deep.equals({ save: 36, mic: 48 })
     expect(rosterFooterSizes(true, false)).deep.equals({ save: 36, mic: 48 })

@@ -367,13 +367,13 @@ describe('a view with its own clock, or that eases its own height', function () 
       await settle()
       expect(height('phone')).eq('40px')
       expect(position()).eq('absolute')
-      // Without `resize` its height is free, and its content stays in the flow.
+      // Without `resize` its height is free, and its content stays in the
+      // flow (a settled one on a phone does not even listen for its layout).
       await act(async () => {
         root?.unmount()
       })
       root = undefined
       await draw(line('Free', false))
-      layOut('phone', 20)
       await wait(40)
       expect(position()).not.eq('absolute')
     } finally {
