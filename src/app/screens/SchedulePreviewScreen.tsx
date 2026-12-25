@@ -57,6 +57,7 @@ import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { CrossFade } from '../components/CrossFade'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
+import { NameLine } from '../components/NameLine'
 import { PickerDialog, useKeptDialog } from '../components/PickerDialog'
 import { Reveal } from '../components/Reveal'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
@@ -710,6 +711,17 @@ export function SchedulePreviewScreen({
     view.standing
   ].join('|')
   const gap = theme.rem(1)
+  const about = [
+    preview.mode === 'partial' ? 'Some teams placed again' : 'Every team',
+    ...(preview.replacing > 0
+      ? [`replaces ${plural(preview.replacing, 'upcoming game')}`]
+      : []),
+    ...(published && preview.publishedAt != null
+      ? [
+          `published ${new Date(preview.publishedAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}`
+        ]
+      : [])
+  ].join(' · ')
   return (
     <Screen {...pinned.screen} wide>
       {waiting}
@@ -729,17 +741,7 @@ export function SchedulePreviewScreen({
               onPress={recalculate}
             />
           </View>
-          <Text style={styles.meta}>
-            {preview.mode === 'partial'
-              ? 'Some teams placed again'
-              : 'Every team'}
-            {preview.replacing > 0
-              ? ` · replaces ${plural(preview.replacing, 'upcoming game')}`
-              : ''}
-            {published && preview.publishedAt != null
-              ? ` · published ${new Date(preview.publishedAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}`
-              : ''}
-          </Text>
+          <NameLine name={about} style={styles.meta} />
           {preview.status === 'discarded' && (
             <Text style={styles.meta}>
               This preview was replaced by a newer one.

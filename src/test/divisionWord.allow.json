@@ -4009,10 +4009,6 @@
   "src/app/screens/FieldRanksScreen.test.tsx:365",
   "src/app/screens/FieldRanksScreen.test.tsx:393",
   "src/app/screens/FieldRanksScreen.test.tsx:399",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:141",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:419",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:1129",
-  "src/app/screens/SchedulePreviewScreen.test.tsx:1139",
   "src/app/screens/GroupDivisionsScreen.test.tsx:96",
   "src/app/screens/GroupDivisionsScreen.tsx:206",
   "src/app/screens/GroupDivisionsScreen.tsx:211",
@@ -4026,5 +4022,9 @@
   "src/app/screens/GroupDivisionsScreen.test.tsx:42",
   "src/app/screens/GroupDivisionsScreen.test.tsx:89",
   "src/app/screens/GroupDivisionsScreen.test.tsx:97",
-  "src/app/screens/GroupDivisionsScreen.test.tsx:136"
+  "src/app/screens/GroupDivisionsScreen.test.tsx:136",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:142",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:420",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:1154",
+  "src/app/screens/SchedulePreviewScreen.test.tsx:1164"
 ]

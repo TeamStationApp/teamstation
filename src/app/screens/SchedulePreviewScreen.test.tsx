@@ -24,6 +24,7 @@ import {
   standing,
   standingText
 } from '../../test/fadingCopy'
+import { installFrameClock, runFrames } from '../../test/frameClock'
 import {
   mount,
   preferMotion,
@@ -861,6 +862,30 @@ describe('a schedule preview', () => {
     expect(hasLabel('Publish this option')).equals(false)
     // A published preview is not recalculated.
     expect(recalculateDisabled()).equals(true)
+  })
+
+  it('cross-fades the line under its title as it is published', async () => {
+    const line = (words: string): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === words
+      )!
+    const clock = installFrameClock()
+    try {
+      await show(fakeClient(previewOf({ replacing: 2 })).client)
+      await runFrames(clock, 400)
+      const before = 'Every team · replaces 2 upcoming games'
+      expect(copyOf(line(before)).opacity).equals(1)
+      await tapText('Publish this option')
+      await settle(20)
+      const now = `${before} · published Oct 22`
+      expect(copyOf(line(before)).leaving).equals(true)
+      expect(copyOf(line(now)).opacity).lessThan(0.5)
+      await runFrames(clock, 400)
+      expect(line(before)).equals(undefined)
+      expect(copyOf(line(now)).opacity).equals(1)
+    } finally {
+      clock.restore()
+    }
   })
 
   it('enables Recalculate for an added game, and says a failed reject in its sheet', async () => {
