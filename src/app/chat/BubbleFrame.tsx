@@ -18,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { afterDrawn } from '../components/presenceMotion'
 import {
   Reveal,
   RevealLife,
@@ -200,6 +201,11 @@ function pinLane(lane: Lane, width: number | undefined): void {
     width == null ? '' : lane.end ? 'flex-end' : 'flex-start'
 }
 
+/** No run of the width: what still waits to start one is overtaken. */
+const NONE = -1
+/** What the width takes. */
+const timing = eased(220)
+
 /**
  * A bubble's own box: its fill, its border and its width. A render that
  * changes what it holds (`content`) eases the width from the old one to the
@@ -293,6 +299,8 @@ function EasingFrame(props: FrameProps): React.ReactElement {
   const from = useRef(0)
   if (web && changed) from.current = widthOf(node.current)
   const run = useRef(0)
+  // The same, where its motions run.
+  const turn = useSharedValue(0)
   const easing = useRef(false)
   const report = useRef(onWidth)
   report.current = onWidth
@@ -367,19 +375,27 @@ function EasingFrame(props: FrameProps): React.ReactElement {
     target.current = to
     setLeast(to - sides)
     setCuts(moves)
-    width.value = moves
-      ? withTiming(to, eased(220), done => {
-          if (done === true) scheduleOnRN(whole, at)
-        })
-      : to
+    turn.value = at
+    if (!moves) {
+      width.value = to
+      return
+    }
+    afterDrawn(() => {
+      'worklet'
+      if (turn.value !== at) return
+      width.value = withTiming(to, timing, done => {
+        if (done === true) scheduleOnRN(whole, at)
+      })
+    })
   })
   // A window turned or resized: laid out afresh, at rest.
   useLayoutEffect(() => {
     if (web || base != null || !owned.current) return
+    turn.value = NONE
     width.value = AUTO
     target.current = undefined
     setLeast(undefined)
-  }, [web, base, width])
+  }, [web, base, width, turn])
   const shownTone = useRef(muted)
   useLayoutEffect(() => {
     if (shownTone.current === muted) return
@@ -393,11 +409,12 @@ function EasingFrame(props: FrameProps): React.ReactElement {
       const next = inner + sides
       if (target.current == null || next <= target.current + 0.5) return
       target.current = next
+      turn.value = NONE
       if (owned.current) width.value = next
       else setStands({ max: maxWidth, width: next })
       setLeast(inner)
     },
-    [sides, maxWidth, width]
+    [sides, maxWidth, width, turn]
   )
   // Takes its lanes, at the width it was last laid out at.
   const unsettled = useRef<(() => void) | undefined>(undefined)

@@ -651,37 +651,43 @@ describe('chat history motion', () => {
       expect(frame().style.overflow).not.equals('hidden')
     })
 
-    it('stands on a phone at its width in pixels, from which it eases', async () => {
-      platform('ios')
-      layWidths()
-      const long = 'Bring water and the green bases'
-      const to = 8 * long.length + 24
-      // At rest, and changed before the rows have come to rest.
-      for (const rests of [true, false]) {
-        await render(
-          <React.Fragment key={String(rests)}>
-            {bubble({ mine: true })}
-          </React.Fragment>
-        )
-        await layOut(frame(), 60)
-        expect(frame().style.width, 'one layout as it is drawn').equals('')
-        if (rests) {
-          await settle()
-          expect(frame().style.width).equals('360px')
+    for (const os of ['ios', 'android'] as const)
+      it(`stands on ${os} at its width in pixels, from which it eases`, async () => {
+        platform(os)
+        layWidths()
+        const long = 'Bring water and the green bases'
+        const to = 8 * long.length + 24
+        // At rest, and changed before the rows have come to rest.
+        for (const rests of [true, false]) {
+          await render(
+            <React.Fragment key={String(rests)}>
+              {bubble({ mine: true })}
+            </React.Fragment>
+          )
+          await layOut(frame(), 60)
+          expect(frame().style.width, 'one layout as it is drawn').equals('')
+          if (rests) {
+            await settle()
+            expect(frame().style.width).equals('360px')
+          }
+          expect(frame().style.overflowY).not.equals('hidden')
+          await render(
+            <React.Fragment key={String(rests)}>
+              {bubble({ mine: true, body: long })}
+            </React.Fragment>
+          )
+          expect(frame().style.overflowY, 'cut only as it eases').equals(
+            'hidden'
+          )
+          const steps = await watchUntil(
+            wide,
+            () => Math.abs(wide() - to) < 0.5
+          )
+          falls(steps.filter(at => at < 360))
+          await settle(100)
+          expect(frame().style.overflowY).not.equals('hidden')
         }
-        expect(frame().style.overflowY).not.equals('hidden')
-        await render(
-          <React.Fragment key={String(rests)}>
-            {bubble({ mine: true, body: long })}
-          </React.Fragment>
-        )
-        expect(frame().style.overflowY, 'cut only as it eases').equals('hidden')
-        const steps = await watchUntil(wide, () => Math.abs(wide() - to) < 0.5)
-        falls(steps.filter(at => at < 360))
-        await settle(100)
-        expect(frame().style.overflowY).not.equals('hidden')
-      }
-    })
+      })
 
     it('is drawn in a phone’s history by plain views until it changes, which eases as any', async () => {
       platform('ios')
