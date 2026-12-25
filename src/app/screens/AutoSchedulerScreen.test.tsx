@@ -1531,6 +1531,35 @@ describe('the Auto-Scheduler setup', () => {
       expect(text()).includes('Too many games')
     })
 
+    it('sends a group’s setting typed again to every division, after only some took it', async () => {
+      const { fake } = run(undefined, [majors()])
+      const save = fake.client.saveScheduleSettings.bind(fake.client)
+      fake.client.saveScheduleSettings = async (id, settings) => {
+        if (id === 'sea_e') throw new Error('Not Eastside')
+        return await save(id, settings)
+      }
+      await open(fake.client, 'szn_now')
+      const type = async (shown: string): Promise<void> => {
+        await tapLabel(`Majors Game minutes: ${shown}`)
+        await settle(20)
+        await fill('Edit Majors Game minutes', '100')
+        await key('Enter')
+        await settle(200)
+      }
+      await type('90')
+      expect(text()).includes('Not Eastside')
+      expect(hasLabel('Demo Regular Game length in minutes: 100')).equals(true)
+      expect(hasLabel('East Regular Game length in minutes: 90')).equals(true)
+      fake.client.saveScheduleSettings = save
+      await type('100')
+      expect(text()).not.includes('Not Eastside')
+      expect(hasLabel('East Regular Game length in minutes: 100')).equals(true)
+      // Alike again, it is left as it is.
+      const { length } = fake.saves
+      await type('100')
+      expect(fake.saves).length(length)
+    })
+
     it('builds every league in its season with its groups, saying how many in the log', async () => {
       const { fake } = run(undefined, [majors()], false)
       let log = ''
@@ -1597,6 +1626,21 @@ describe('the Auto-Scheduler setup', () => {
       const card = (testID: string): string | undefined =>
         document.querySelector(`[data-testid="${testID}"]`)?.textContent ??
         undefined
+      /** Whether each of the group's cells, its check box last, is held. */
+      const held = (): boolean[] =>
+        [
+          ...[
+            'fieldSize',
+            'gameMinutes',
+            'bufferMinutes',
+            'interleagueGames'
+          ].map(column => `[data-testid="group-cell-grp_majors-${column}"]`),
+          '[aria-label="Majors: Make interleague exhibition"]'
+        ].map(
+          css =>
+            document.querySelector(css)!.getAttribute('aria-disabled') ===
+            'true'
+        )
       const teams = (league: string, count: number): SetupDivision['teams'] =>
         Array.from({ length: count }, (_, n) => ({
           id: `tem_${league}_${n + 1}`,
@@ -1673,10 +1717,41 @@ describe('the Auto-Scheduler setup', () => {
         await land()
         expect(row('run-season', EAST).textContent).includes('could not load')
         expect(card('group-warnings')).equals(undefined)
+        expect(held()).deep.equals([true, true, true, true, true])
         control.fail = false
         await press('Retry')
         await settle(400)
         expect(card('group-warnings')).includes('can play 6')
+        expect(held()).deep.equals([false, false, false, false, false])
+      })
+
+      it('counts no early warnings, nor says there are none, until then', async () => {
+        const early = (): string =>
+          propsOf<{ title: string; note?: string }>(StepHeader).find(
+            ({ title }) => title === 'Early warnings'
+          )!.note ?? ''
+        for (const odd of [true, false]) {
+          // Seven teams of 3 games in the division is odd; of 2 it is not.
+          const { fake, land } = grouped(7, {
+            divisions: [
+              division({
+                participants: 7,
+                teams: teams('west', 7),
+                settings: { ...SETTINGS, regularGames: odd ? 4 : 3 }
+              })
+            ]
+          })
+          await open(fake.client, 'szn_now')
+          expect(text()).includes('Early warnings')
+          expect(early()).equals('')
+          expect(text()).not.includes('No early warnings.')
+          expect(card('early-warnings')).equals(undefined)
+          await land()
+          expect(early()).equals(odd ? '1' : '0')
+          expect(text().includes('No early warnings.')).equals(!odd)
+          expect(card('early-warnings') != null).equals(odd)
+          await unmount()
+        }
       })
 
       it('misses no division or field that it may bring', async () => {
@@ -2898,13 +2973,15 @@ describe('the Auto-Scheduler setup', () => {
         message: 'Demo Regular has no games to schedule.',
         blocking: true
       }
-      let draw: (checks: SchedulingCheck[]) => void = () => undefined
+      let draw: (checks?: SchedulingCheck[]) => void = () => undefined
       function Host(): React.ReactElement {
-        const [checks, setChecks] = React.useState([none, odd])
+        const [checks, setChecks] = React.useState<
+          SchedulingCheck[] | undefined
+        >([none, odd])
         draw = setChecks
         return <EarlyWarnings checks={checks} gap={16} />
       }
-      const change = async (checks: SchedulingCheck[]): Promise<void> => {
+      const change = async (checks?: SchedulingCheck[]): Promise<void> => {
         await act(async () => {
           draw(checks)
         })
@@ -2941,6 +3018,13 @@ describe('the Auto-Scheduler setup', () => {
         await settle(600)
         expect(card()).equals(`Must fix: ${none.message}`)
         expect(text()).not.includes('No early warnings.')
+        // Neither while a league is still to be read, whichever stood there.
+        await change()
+        expect(text()).equals('')
+        await change([])
+        expect(text()).equals('No early warnings.')
+        await change()
+        expect(text()).equals('')
       } finally {
         undo()
       }

@@ -310,6 +310,10 @@ async function twoLeagues(ctx: HarnessContext): Promise<void> {
   const letIn = await unreadOpened(s, world, 'eastside')
   await letIn()
   await waitForBuild(s)
+  await s.web.page.waitForSelector(
+    '[data-testid="group-cell-grp_majors-interleagueGames"]:not([aria-disabled="true"])',
+    { timeout: 10_000 }
+  )
   expect(await bodyText(s.web)).not.includes('can’t pair up')
   const teams = await teamsOf(s, world, ['westside', 'eastside'])
   const found = await built(s)
@@ -719,7 +723,8 @@ async function setupHeld(
 
 /**
  * Opens the steps with one league still to be read, which say nothing of
- * pairing until then, and answers what lets it be read.
+ * pairing or of early warnings and hold the group's cells until then, and
+ * answers what lets it be read.
  */
 async function unreadOpened(
   s: Session,
@@ -729,14 +734,21 @@ async function unreadOpened(
   const letIn = await setupHeld(s, setupPath(leagueOf(world, league)))
   await visit(s, schedulerPath(world))
   await s.web.page.waitForSelector(
-    '[data-testid="group-cell-grp_majors-interleagueGames"]',
+    '[data-testid="group-cell-grp_majors-interleagueGames"][aria-disabled="true"]',
     { timeout: 30_000 }
   )
   await behindLoaded(s)
   await s.web.m.waitForAnimationToEnd()
   const said = await bodyText(s.web)
   expect(said).includes('Step 9: Other constraints')
-  expect(said).not.includes('can’t pair up')
+  expect(said).includes('Early warnings')
+  for (const claim of [
+    'can’t pair up',
+    'No early warnings.',
+    'an odd number',
+    'Must fix'
+  ])
+    expect(said).not.includes(claim)
   return letIn
 }
 
@@ -921,8 +933,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       [majorsGroup(world, keys, 3)]
     )
     const letIn = await unreadOpened(s, world, 'northside')
-    // Its cards are called anew, their words fading in; and with Reduce Motion
-    // on the early warnings take their new height at once.
+    // Its cards are called anew, their words fading in.
     const called = `Northside ${world.nonce}`
     await motion(
       s,
@@ -932,16 +943,13 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
         await pageHolds(s.web, 'Majors can’t pair up: 15 teams')
       },
       [
-        ...[
-          called,
-          `${called}, Spring`,
-          `${called}, Spring · 2 divisions`,
-          `${called}, 2 fields`,
-          `${called}, 2 divisions · 2 fields`,
-          `${called}, 2 divisions · 0 fields`
-        ].map(name => ({ name })),
-        ...(reduced ? ['early-warnings'] : [])
-      ]
+        called,
+        `${called}, Spring`,
+        `${called}, Spring · 2 divisions`,
+        `${called}, 2 fields`,
+        `${called}, 2 divisions · 2 fields`,
+        `${called}, 2 divisions · 0 fields`
+      ].map(name => ({ name }))
     )
     await steps(s)
     await eastsideAlone(s, world)

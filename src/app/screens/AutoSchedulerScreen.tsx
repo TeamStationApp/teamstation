@@ -941,7 +941,7 @@ export function AutoSchedulerScreen({
   const divisions = scheduled[0].divisions
   /** A league of the run still to be read, without which nothing is built. */
   const partial = rows.some(row => row.setup == null)
-  // Such a league may bring the division or the field that is missed.
+  // Until it is read, how many warnings there are is not known.
   const checks = schedulingChecks(
     scheduled.flatMap(league =>
       league.divisions.map(division => ({
@@ -951,8 +951,6 @@ export function AutoSchedulerScreen({
       }))
     ),
     runFields(scheduled)
-  ).filter(
-    ({ kind }) => !partial || (kind !== 'noDivisions' && kind !== 'noField')
   )
   const editedDivision =
     editing == null
@@ -967,10 +965,17 @@ export function AutoSchedulerScreen({
         ])
       )
   const scheduledGroups = groups.map((group): ScheduledGroup => {
-    const settings = group.divisionIds
-      .map(id => inRunDivisions.get(id)?.division.settings)
-      .find(found => found != null)
-    return { group, settings }
+    const read = group.divisionIds.flatMap(
+      id => inRunDivisions.get(id)?.division.settings ?? []
+    )
+    return {
+      group,
+      settings: read.at(0),
+      ready: read.length === group.divisionIds.length,
+      uneven: GROUP_SETTINGS.filter(key =>
+        read.some(settings => settings[key] !== read[0][key])
+      )
+    }
   })
   const sizedGroup = groups.find(group => group.id === sizing)
   /** Writes what a group plays at into each of its divisions' settings. */
@@ -1098,7 +1103,7 @@ export function AutoSchedulerScreen({
         rows.map(row => row.setup?.divisions.map(({ id }) => id)).join(' '),
         groups.map(group => group.id).join(' '),
         groups.flatMap(group => balanceLines(group, members)).join(' '),
-        checks.map(check => check.message).join(' '),
+        partial || checks.map(check => check.message).join(' '),
         latest != null,
         sentForLeague === leagueId
       ].join('\n')}
@@ -1373,9 +1378,12 @@ export function AutoSchedulerScreen({
               />
             </ListCard>
           </CardThemeScope>
-          <StepHeader title="Early warnings" note={String(checks.length)} />
+          <StepHeader
+            title="Early warnings"
+            note={partial ? undefined : String(checks.length)}
+          />
         </Moved>
-        <EarlyWarnings checks={checks} gap={gap} />
+        <EarlyWarnings checks={partial ? undefined : checks} gap={gap} />
         <MovedReveal
           shown={latest != null}
           gapBefore={gap}
@@ -1681,7 +1689,8 @@ function RunRows({
 }
 
 /**
- * The early warnings: the yellow card, or that there are none. With motion on
+ * The early warnings: the yellow card, or that there are none; neither until
+ * every league is read, when the right one comes in. With motion on
  * one fades over the other in a box that grows or shrinks once between them.
  * With Reduce Motion on each comes and goes where it stands: a box whose
  * height changes would not fade over to a new place on the page.
@@ -1690,12 +1699,17 @@ export function EarlyWarnings({
   checks,
   gap
 }: {
-  checks: SchedulingCheck[]
+  /** Undefined until every league of the run is read. */
+  checks: SchedulingCheck[] | undefined
   gap: number
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const reduced = useMotionPreference(true)
-  const lines = checks.map(check => ({
+  const known = checks != null
+  // What goes, goes as it was last drawn.
+  const kept = useRef<SchedulingCheck[]>([])
+  if (known) kept.current = checks
+  const lines = kept.current.map(check => ({
     key: `${check.divisionId}:${check.kind}:${check.message}`,
     text: `${check.blocking ? 'Must fix: ' : ''}${check.message}`
   }))
@@ -1703,13 +1717,17 @@ export function EarlyWarnings({
   const note = <Text style={styles.meta}>No early warnings.</Text>
   return reduced ? (
     <>
-      <MovedReveal shown={none} gapBefore={gap}>
+      <MovedReveal shown={known && none} gapBefore={gap}>
         {note}
       </MovedReveal>
-      <WarningLines testID="early-warnings" gap={gap} lines={lines} />
+      <WarningLines
+        testID="early-warnings"
+        gap={gap}
+        lines={known ? lines : []}
+      />
     </>
   ) : (
-    <Reveal resizes gapBefore={gap}>
+    <Reveal shown={known} resizes gapBefore={gap}>
       <CrossFade id={none ? 'none' : 'card'}>
         {none ? note : <WarningCard testID="early-warnings" lines={lines} />}
       </CrossFade>
@@ -1771,6 +1789,9 @@ function LeagueGrids({
 }
 
 const rowId = ({ id }: RunRow): string => id
+
+/** What a group plays at alike, in each of its divisions. */
+const GROUP_SETTINGS = ['fieldSize', 'gameMinutes', 'bufferMinutes'] as const
 
 /**
  * Why a run can't be built with these groups: a division that plays fewer

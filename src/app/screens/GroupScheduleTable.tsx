@@ -11,6 +11,7 @@ import {
 } from '../../common/divisionScheduling'
 import { fieldSizeLabel } from '../../common/venues'
 import { Checkbox } from '../components/Checkbox'
+import { CrossFade } from '../components/CrossFade'
 import { MovedReveal } from '../components/MovedReveal'
 import { Reveal } from '../components/Reveal'
 import {
@@ -30,6 +31,10 @@ export interface ScheduledGroup {
   group: CrossGroup
   /** What its divisions play at; undefined until one of them is read. */
   settings?: GroupSettings
+  /** Whether every division of it is read: until then nothing here is changed. */
+  ready: boolean
+  /** What its divisions differ in, as after a save that only some took. */
+  uneven?: ReadonlyArray<keyof GroupSettings>
 }
 
 /** A number of the table: the group's own, or its divisions' settings'. */
@@ -145,7 +150,9 @@ export function GroupScheduleTable({
   const cursor = useCellCursor(
     rows.map(row => row.id),
     COLUMN_IDS,
-    ({ columnId }) => isNumber(columnId)
+    ({ rowId, columnId }) =>
+      isNumber(columnId) &&
+      listed.some(({ group, ready }) => ready && group.id === rowId)
   )
   return (
     <>
@@ -164,17 +171,22 @@ export function GroupScheduleTable({
           cell={(row, column) => {
             const found = listed.find(({ group }) => group.id === row.id)
             if (found == null) return null
-            const { group, settings } = found
+            const { group, settings, ready, uneven } = found
             const width = theme.rem(column.widthRem)
             const at = { rowId: row.id, columnId: column.id }
             const { id } = column
+            // What can't be changed yet fades into what can.
+            const fading = (cell: React.ReactElement): React.ReactElement => (
+              <CrossFade id={ready ? 'ready' : 'unread'}>{cell}</CrossFade>
+            )
             if (id === 'exhibition')
-              return (
+              return fading(
                 <View style={[styles.check, { width }]}>
                   <Checkbox
                     hideLabel
                     label={`${group.name}: ${column.title}`}
                     checked={group.exhibition}
+                    disabled={!ready}
                     onPress={() => {
                       onExhibition(group.id, !group.exhibition)
                     }}
@@ -182,14 +194,14 @@ export function GroupScheduleTable({
                 </View>
               )
             if (!isNumber(id))
-              return (
+              return fading(
                 <SpreadsheetCell
                   testID={`group-cell-${group.id}-${id}`}
                   label={`${group.name} ${column.title}`}
                   text={
                     settings == null ? '' : fieldSizeLabel(settings.fieldSize)
                   }
-                  disabled={settings == null}
+                  disabled={!ready}
                   open={false}
                   width={width}
                   onOpen={() => {
@@ -204,12 +216,12 @@ export function GroupScheduleTable({
               id === 'interleagueGames'
                 ? group.interleagueGames
                 : settings?.[id]
-            return (
+            return fading(
               <SpreadsheetCell
                 testID={`group-cell-${group.id}-${id}`}
                 label={`${group.name} ${column.title}`}
                 text={String(value ?? '')}
-                disabled={value == null}
+                disabled={!ready}
                 open={cursor.isOpen(row.id, id)}
                 width={width}
                 keyboardType="number-pad"
@@ -226,7 +238,12 @@ export function GroupScheduleTable({
                     next % step !== 0
                   )
                     return `${column.title}: choose ${min} to ${max}${step === 1 ? '' : `, in ${step}-minute steps`}.`
-                  if (next !== value) onSave(group.id, id, next)
+                  // Typed again, it goes to those that have yet to take it.
+                  if (
+                    next !== value ||
+                    uneven?.some(item => item === id) === true
+                  )
+                    onSave(group.id, id, next)
                   cursor.move(at, move)
                   return undefined
                 }}

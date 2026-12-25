@@ -42,7 +42,8 @@ const majors: CrossGroup = {
 }
 const scheduled = (group: CrossGroup): ScheduledGroup => ({
   group,
-  settings: { fieldSize: '46/60', gameMinutes: 120, bufferMinutes: 15 }
+  settings: { fieldSize: '46/60', gameMinutes: 120, bufferMinutes: 15 },
+  ready: true
 })
 
 let saved: unknown[][] = []
@@ -189,36 +190,44 @@ describe('the division groups’ table', () => {
     expect(warnings()).equals(undefined)
   })
 
-  it('says nothing of pairing, nor what a group plays at, until that is read', async () => {
+  it('says nothing of pairing, and changes nothing of a group, until every division of it is read', async () => {
     await mount(<Page first={[]} />)
+    const group = { ...majors, interleagueGames: 1 }
     await act(async () => {
       read(false)
-      show([{ group: { ...majors, interleagueGames: 1 } }])
+      show([{ group, ready: false }])
     })
     await settle(300)
     const cell = (column: string): HTMLElement =>
       document.querySelector(`[data-testid="group-cell-grp_majors-${column}"]`)!
     const unread = ['fieldSize', 'gameMinutes', 'bufferMinutes']
-    for (const column of unread) {
-      expect(cell(column).textContent).equals('')
-      expect(cell(column).getAttribute('aria-disabled')).equals('true')
-    }
-    // The group's own number is the run's, and can be typed over.
+    const words = (): string[] => unread.map(column => cell(column).textContent)
+    /** Whether each cell, the check box last, can't be changed. */
+    const held = (): boolean[] =>
+      [
+        ...[...unread, 'interleagueGames'].map(cell),
+        document.querySelector('[role="checkbox"]')!
+      ].map(node => node.getAttribute('aria-disabled') === 'true')
+    expect(words()).deep.equals(['', '', ''])
     expect(cell('interleagueGames').textContent).equals('1')
-    expect(cell('interleagueGames').getAttribute('aria-disabled')).equals(null)
+    expect(held()).deep.equals([true, true, true, true, true])
+    // One of its divisions is read, and another not yet.
+    await act(async () => {
+      show([{ ...scheduled(group), ready: false }])
+    })
+    await settle(300)
+    expect(words()).deep.equals(['46/60', '120', '15'])
+    expect(held()).deep.equals([true, true, true, true, true])
     expect(warnings()).equals(undefined)
     await act(async () => {
       read(true)
-      show([scheduled({ ...majors, interleagueGames: 1 })])
+      show([scheduled(group)])
     })
     const card = document.querySelector('[data-testid="group-warnings"]')!
     expect(propsAbove<RevealProps>(card, Reveal)[0].shown).equals(true)
     await settle(300)
-    expect(unread.map(column => cell(column).textContent)).deep.equals([
-      '46/60',
-      '120',
-      '15'
-    ])
+    expect(words()).deep.equals(['46/60', '120', '15'])
+    expect(held()).deep.equals([false, false, false, false, false])
     expect(warnings()).includes('Majors can’t pair up: 7 teams')
   })
 
