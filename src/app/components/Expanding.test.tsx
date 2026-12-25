@@ -191,36 +191,75 @@ describe('a view with its own clock, or that eases its own height', function () 
     expect(height('sized')).eq('20px')
   })
 
-  it('with `resize`, clips a taller content before the frame is drawn, so no scroller around it overflows', async function () {
-    const view = (label: string): React.ReactElement => (
-      <Expanding testID="prompt" open resize>
-        <Text>{label}</Text>
-      </Expanding>
-    )
-    await draw(view('One line'))
-    layOut('prompt', 40)
-    await wait(40)
-    expect(clip('prompt')).not.eq('hidden')
-    await draw(view('Two\nlines'))
-    // The browser reports the new height between layout and paint, outside
-    // React: the clip is on before that callback returns, not a render later.
-    const inner = drawn('prompt')!.firstElementChild!
-    const onLayout = propsWith(inner, 'onLayout').onLayout as (event: {
-      nativeEvent: { layout: { width: number; height: number } }
-    }) => void
+  it('with `resize`, clips a taller content as the browser lays it out, before the frame is drawn', async function () {
+    const real = globalThis.ResizeObserver
+    const observers: Watching[] = []
+    /** As a browser's: tells each watched view's height before it paints. */
+    class Watching {
+      readonly nodes = new Set<Element>()
+      constructor(readonly report: (entries: unknown[]) => void) {
+        observers.push(this)
+      }
+
+      observe(node: Element): void {
+        this.nodes.add(node)
+      }
+
+      unobserve(node: Element): void {
+        this.nodes.delete(node)
+      }
+
+      disconnect(): void {
+        this.nodes.clear()
+      }
+    }
+    globalThis.ResizeObserver = Watching as unknown as typeof ResizeObserver
     const scope = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     const acting = scope.IS_REACT_ACT_ENVIRONMENT
-    scope.IS_REACT_ACT_ENVIRONMENT = false
     try {
-      onLayout({ nativeEvent: { layout: { width: 100, height: 80 } } })
+      const view = (label: string): React.ReactElement => (
+        <Expanding testID="prompt" open resize>
+          <Text>{label}</Text>
+        </Expanding>
+      )
+      await draw(view('One line'))
+      layOut('prompt', 40)
+      await wait(40)
+      const inner = drawn('prompt')!.firstElementChild!
+      const [watching] = observers
+      expect(watching.nodes.has(inner)).eq(true)
+      expect(clip('prompt')).not.eq('hidden')
+      /** The browser's report, outside React, between layout and paint. */
+      const report = (height: number): void => {
+        scope.IS_REACT_ACT_ENVIRONMENT = false
+        try {
+          watching.report([
+            { target: inner, borderBoxSize: [{ blockSize: height }] }
+          ])
+        } finally {
+          scope.IS_REACT_ACT_ENVIRONMENT = acting
+        }
+      }
+      await draw(view('Two\nlines'))
+      // Clipped as it returns, still at the height it held: what overflows
+      // that height is never drawn. Its layout event comes after the paint.
+      report(80)
       expect(height('prompt')).eq('40px')
       expect(clip('prompt')).eq('hidden')
+      layOut('prompt', 80)
+      await settle()
+      expect(height('prompt')).eq('80px')
+      expect(clip('prompt')).not.eq('hidden')
+      // A height it comes back from before its layout event clips no more.
+      report(120)
+      expect(clip('prompt')).eq('hidden')
+      layOut('prompt', 80)
+      expect(clip('prompt')).not.eq('hidden')
+      expect(height('prompt')).eq('80px')
     } finally {
       scope.IS_REACT_ACT_ENVIRONMENT = acting
+      globalThis.ResizeObserver = real
     }
-    await settle()
-    expect(height('prompt')).eq('80px')
-    expect(clip('prompt')).not.eq('hidden')
   })
 
   it('with a `gentle` resize, eases to the new height in and out', async function () {
