@@ -210,6 +210,8 @@ async function appShift(ctx: any): Promise<void> {
     })
     write(`${variant}-frames.json`, JSON.stringify(await readings(run)))
   }
+  // The phone's driver answered: turns on a doubtful phone are cut without it.
+  write('driver-up', new Date().toISOString())
   const evidence = (name: string, data: string | Buffer): void => {
     write(name, data)
   }
