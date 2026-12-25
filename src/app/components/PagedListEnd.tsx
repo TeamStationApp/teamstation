@@ -130,7 +130,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingVertical: theme.rem(theme.spaceMdRem)
   },
   note: {
-    color: theme.secondaryTextColor
+    color: theme.secondaryTextColor,
+    fontFamily: theme.regularTextFont
   },
   error: {
     color: theme.dangerColor,
