@@ -435,7 +435,10 @@ async function single(p: PracticeWeb): Promise<void> {
 /** Where the runner on first stands, by the plate he wears. */
 const RUNNER = '[data-nameplate][data-position="R1"]'
 
-type Point = { x: number; y: number }
+interface Point {
+  x: number
+  y: number
+}
 
 /** Drags the man on first to Safe at `second`, and says it was a wild pitch. */
 async function wildPitch(p: PracticeWeb, second: Point): Promise<void> {

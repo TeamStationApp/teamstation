@@ -14,7 +14,7 @@ import {
   START,
   tested
 } from '../../../rigs/scoring/practiceGame'
-import { atPracticeRow, openSetup } from '../../../rigs/scoring/practicePhone'
+import { atHome, openSetup } from '../../../rigs/scoring/practicePhone'
 import { pause } from '../../../rigs/scoring/scorerSheets'
 
 /**
@@ -125,7 +125,7 @@ async function filmed(
   world: FixtureManifest
 ): Promise<void> {
   const { cometsName, hiddenName } = world.ids
-  const s = await atPracticeRow(ctx, 'reader')
+  const s = await atHome(ctx, 'reader')
   await openSetup(s)
   await s.capture('setup-empty')
   const steps = async (): Promise<void> => {

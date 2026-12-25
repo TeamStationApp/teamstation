@@ -2,7 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
-  atPracticeRow,
+  atHome,
   batBoth,
   fieldHome,
   fillPlaceholders,
@@ -108,7 +108,7 @@ async function turn(
 
 async function boxScore(ctx: HarnessContext): Promise<void> {
   await ctx.fixture('league-pair')
-  const s = await atPracticeRow(ctx, 'emptyHome')
+  const s = await atHome(ctx, 'emptyHome')
   const { m } = s
   await turn(s, 'LANDSCAPE_LEFT')
   try {

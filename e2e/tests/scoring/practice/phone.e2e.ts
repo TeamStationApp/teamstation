@@ -5,7 +5,7 @@ import { recordScreen } from '../../../core/video'
 import { drop, whileShaped } from '../../../rigs/platform/phoneNetwork'
 import { FOXES, HERONS } from '../../../rigs/scoring/practiceGame'
 import {
-  atPracticeRow,
+  atHome,
   batBoth,
   fieldHome,
   fillPlaceholders,
@@ -40,7 +40,7 @@ async function backAtSetup(s: Scorer): Promise<void> {
 
 async function offlineGame(ctx: HarnessContext): Promise<void> {
   await ctx.fixture('league-pair')
-  const s = await atPracticeRow(ctx, 'emptyHome')
+  const s = await atHome(ctx, 'emptyHome')
   const { m } = s
   const game = async (): Promise<void> => {
     await openSetup(s)
@@ -78,7 +78,7 @@ async function offlineGame(ctx: HarnessContext): Promise<void> {
   await s.tap('Start Practice Game')
   await s.shown('Assign a pitcher', 90000)
   await m.launchApp({ appId: ctx.app(appKindOf(ctx.surface)), stopApp: true })
-  await s.shown('Practice Scoring', 60000)
+  await s.shown('Your Home', 60000)
   await pause(3000)
   const texts = await s.texts()
   expect(texts).not.includes('Open scoring menu')

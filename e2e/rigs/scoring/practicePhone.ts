@@ -12,13 +12,16 @@ import { openScorer, pause, type Scorer } from './scorerSheets'
  * Mason command, and a control is found by what the device's tree reads.
  */
 
-/** Signs `role` in and leaves the app on Home, at its last row. */
-export async function atPracticeRow(
+/**
+ * Signs `role` in and leaves the app on Home. Its last row may be below the
+ * window, where Android's tree has nothing of it: `openSetup` scrolls there.
+ */
+export async function atHome(
   ctx: HarnessContext,
   role: string
 ): Promise<Scorer> {
   const s = await openScorer(ctx, role)
-  await s.shown('Practice Scoring', 60000)
+  await s.shown('Your Home', 60000)
   return s
 }
 
