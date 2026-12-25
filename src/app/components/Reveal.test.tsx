@@ -15,6 +15,7 @@ import {
 
 import { copyOf } from '../../test/fadingCopy'
 import {
+  FRAME_MS,
   type FrameClock,
   installFrameClock,
   runFrames
@@ -617,6 +618,32 @@ describe('Reveal, on the phones', () => {
     root = undefined
     restore()
     clock.restore()
+  })
+
+  it('closed, stands at no height for some frames before it is taken away, so that its last steps are drawn first', async () => {
+    await prefer(false)
+    const drawn = laidOutAsDrawn({ r: 700 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(true))
+    await frames(400)
+    await render(view(false))
+    const seen: number[] = []
+    for (let frame = 0; frame < 40 && outer() != null; frame++) {
+      seen.push(parseFloat(heightOf()))
+      await frames(FRAME_MS)
+    }
+    expect(outer()).equals(null)
+    expect(seen.filter(height => height > 0).length).greaterThan(10)
+    expect(seen.slice(-3)).deep.equals([0, 0, 0])
   })
 
   it('asked to resize, stands at its children’s height, so that a render that changes it is drawn at the old one and eases to the new, then moves with them between renders', async () => {

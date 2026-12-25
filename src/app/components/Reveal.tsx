@@ -100,7 +100,17 @@ interface PacedAnimation extends AnimationObject<number> {
   last: number
   /** How much of its time it has played, in ms. */
   played: number
+  /** The frames it still stands at its end before it is done. */
+  rests: number
 }
+
+/**
+ * How many frames a card that has closed stands at no height before it is
+ * taken away. Taking it away holds the drawing for about 100 ms, and the
+ * steps just before are not drawn until it ends: taken away in the frame its
+ * ease ends, it was seen to stop short and then jump.
+ */
+const REST_FRAMES = 3
 
 /**
  * `withTiming` for the phones, for a card that comes or goes. Drawing a tall
@@ -112,7 +122,8 @@ interface PacedAnimation extends AnimationObject<number> {
 function withPace(
   to: number,
   config: { duration: number; easing: (part: number) => number },
-  callback?: (finished?: boolean) => void
+  callback?: (finished?: boolean) => void,
+  rests = 0
 ): number {
   const { duration, easing } = config
   const start = (): PacedAnimation => {
@@ -125,11 +136,13 @@ function withPace(
       from: 0,
       last: 0,
       played: 0,
+      rests,
       onStart: (animation: PacedAnimation, value: number, now: number) => {
         'worklet'
         animation.from = value
         animation.last = now
         animation.played = 0
+        animation.rests = rests
         animation.current = value
       },
       onFrame: (animation: PacedAnimation, now: number) => {
@@ -137,11 +150,13 @@ function withPace(
         const { from, last } = animation
         animation.played += Math.min(Math.max(0, now - last), PACE_MS)
         animation.last = now
-        const done = animation.played >= duration
-        animation.current = done
+        const ended = animation.played >= duration
+        animation.current = ended
           ? to
           : from + (to - from) * easing(animation.played / duration)
-        return done
+        if (!ended) return false
+        animation.rests -= 1
+        return animation.rests < 0
       }
     }
   }
@@ -701,7 +716,9 @@ export function Reveal({
       'worklet'
       if (done === true) scheduleOnRN(gone)
     }
-    height.value = web ? timing(0, SIZE, end) : withPace(0, PHONE_SIZE, end)
+    height.value = web
+      ? timing(0, SIZE, end)
+      : withPace(0, PHONE_SIZE, end, REST_FRAMES)
     opacity.value = web ? timing(0, HIDE) : withPace(0, PHONE_FADE)
   })
 
