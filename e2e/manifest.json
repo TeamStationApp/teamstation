@@ -75191,8 +75191,7 @@
             {
               "role": "phone",
               "needs": [
-                "ipad",
-                "gpu"
+                "ipad"
               ],
               "simulator": "never"
             }

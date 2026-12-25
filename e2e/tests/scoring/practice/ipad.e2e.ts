@@ -6,6 +6,7 @@ import {
   batBoth,
   fieldHome,
   fillPlaceholders,
+  halfOver,
   openSetup,
   startGame,
   strikeOut
@@ -78,11 +79,38 @@ async function fieldMiddle(s: Scorer): Promise<{ x: number; y: number }> {
   return { x: right / 2, y: window.height / 2 }
 }
 
+/** Taps the player on the field, below his name; the box score has him too. */
+async function tapFielder(s: Scorer, name: string): Promise<void> {
+  const plate = (await s.nodes())
+    .filter(node => node.bounds != null && textOf(node) === name)
+    .map(node => node.bounds!)
+    .sort((a, b) => a.x - b.x)[0]
+  if (plate == null) throw new Error(`${name} is not on the field`)
+  await s.point(plate.x + plate.width / 2, plate.y + plate.height + 36)
+}
+
+/** Turns the iPad. A device that has just been busy may refuse at first. */
+async function turn(
+  s: Scorer,
+  orientation: 'PORTRAIT' | 'LANDSCAPE_LEFT'
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await s.m.setOrientation({ orientation })
+      break
+    } catch (error) {
+      if (attempt === 4 || !/rotat/i.test(String(error))) throw error
+      await pause(3000)
+    }
+  }
+  await pause(2000)
+}
+
 async function boxScore(ctx: HarnessContext): Promise<void> {
   await ctx.fixture('league-pair')
   const s = await atPracticeRow(ctx, 'emptyHome')
   const { m } = s
-  await m.setOrientation({ orientation: 'LANDSCAPE_LEFT' })
+  await turn(s, 'LANDSCAPE_LEFT')
   try {
     await openSetup(s)
     await fillPlaceholders(s)
@@ -109,15 +137,14 @@ async function boxScore(ctx: HarnessContext): Promise<void> {
 
     // A ball the shortstop cannot handle: an error, and no hit.
     await hit(s, 'Error', 'Tap or drag a player')
-    await s.tap('Yordan Lindor')
+    await tapFielder(s, 'Yordan Lindor')
     await s.shown('Drag up and down for ball trajectory')
     await s.point(middle.x, middle.y)
     await s.shown('Tap or drag another defender')
     await s.tap('Finish defensive play')
     await s.shown('Error by ')
     await s.tapStarts('Error by ')
-    await s.shown('Finish at-bat')
-    await s.tap('Finish at-bat')
+    // The at-bat finishes by itself once the time to edit the play is up.
     await m.assertVisible({ text: '^Ball$', enabled: true, timeout: 60000 })
     await lineReads(s, [
       ['1', '1', '0'],
@@ -125,7 +152,7 @@ async function boxScore(ctx: HarnessContext): Promise<void> {
     ])
 
     await strikeOut(s, 3)
-    await m.assertVisible({ text: '.*[Bb]ottom.*', timeout: 60000 })
+    await halfOver(s)
     const scored = [
       ['1', '1', '0'],
       ['0', '0', '1']
@@ -133,16 +160,17 @@ async function boxScore(ctx: HarnessContext): Promise<void> {
     await lineReads(s, scored)
     await s.capture('box-score-ipad')
 
-    await m.setOrientation({ orientation: 'PORTRAIT' })
-    await pause(2000)
+    await turn(s, 'PORTRAIT')
     await s.shown('^Open scoring menu$')
     await s.capture('upright')
-    await m.setOrientation({ orientation: 'LANDSCAPE_LEFT' })
-    await pause(2000)
+    await turn(s, 'LANDSCAPE_LEFT')
     await lineReads(s, scored)
-  } finally {
-    await m.setOrientation({ orientation: 'PORTRAIT' })
+  } catch (error) {
+    // The first failure is the one to report.
+    await turn(s, 'PORTRAIT').catch(() => undefined)
+    throw error
   }
+  await turn(s, 'PORTRAIT')
 }
 
 export default defineHarness({
@@ -160,8 +188,8 @@ export default defineHarness({
   exclusive: false,
   surfaces: {
     'ios-app': {
-      // The field draws in 3D, which only a physical iPad's GPU draws.
-      devices: [{ role: 'phone', needs: ['ipad', 'gpu'], simulator: 'never' }]
+      // The field draws in 3D, so a physical iPad: every one has the GPU for it.
+      devices: [{ role: 'phone', needs: ['ipad'], simulator: 'never' }]
     }
   },
   services: [],

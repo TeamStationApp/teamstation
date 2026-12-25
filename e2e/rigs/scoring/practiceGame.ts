@@ -497,7 +497,7 @@ export async function watchForWrites(
       )
       const counts = new Map<string, number>()
       for (const row of asked) {
-        const key = `${row.method} ${row.path.replace(/(team|game|user)_[A-Za-z0-9]+|\d{4,}/g, ':id')}`
+        const key = `${row.method} ${row.path.replace(/[a-z]{3,}_[A-Za-z0-9]+|\d{4,}/g, ':id')}`
         counts.set(key, (counts.get(key) ?? 0) + 1)
       }
       writeFileSync(

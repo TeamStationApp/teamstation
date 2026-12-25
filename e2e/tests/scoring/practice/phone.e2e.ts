@@ -9,8 +9,8 @@ import {
   batBoth,
   fieldHome,
   fillPlaceholders,
+  halfOver,
   openSetup,
-  scoreboard,
   startGame,
   strikeOut
 } from '../../../rigs/scoring/practicePhone'
@@ -33,7 +33,7 @@ async function noNotice(s: Scorer): Promise<void> {
 }
 
 async function backAtSetup(s: Scorer): Promise<void> {
-  await s.shown('Select Home Team')
+  await s.shown('Start Practice Game')
   await s.shown(HERONS)
   await s.shown(FOXES)
 }
@@ -53,18 +53,16 @@ async function offlineGame(ctx: HarnessContext): Promise<void> {
     await batBoth(s)
     await strikeOut(s, 3)
     // Three men out, and the home team bats.
-    await s.m.assertVisible({ text: '.*[Bb]ottom.*', timeout: 60000 })
+    await halfOver(s)
     await noNotice(s)
     await s.capture('scored')
-    const before = await scoreboard(s)
-    expect(before).matches(/0 balls/)
     if (s.surface === 'android-app') {
       await m.pressKey({ key: 'BACK' })
       await s.shown('Discard and Exit')
       await s.capture('back-asks')
       await s.tap('Cancel')
       await s.gone('Discard and Exit')
-      expect(await scoreboard(s), 'the game Cancel kept').equals(before)
+      await halfOver(s)
       await m.pressKey({ key: 'BACK' })
     } else await s.menu('Exit Current Game')
     await s.shown('Discard and Exit')

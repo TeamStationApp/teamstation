@@ -50,7 +50,7 @@ describe('e2e easing', function () {
     const moved = [100, 60, 30, 10].map(y => at(y))
     expect(
       easingOf(samples('Row', moved), { name: 'Row', how: 'moves' })
-    ).deep.equals({ between: 2, past: 0 })
+    ).deep.equals({ between: 2, past: 0, moved: 90 })
     const bounced = [100, 40, -5, 10].map(y => at(y))
     expect(
       easingProblems(samples('Row', bounced), [{ name: 'Row', how: 'moves' }])
@@ -62,6 +62,16 @@ describe('e2e easing', function () {
     const still = samples('Row', [at(10), at(10), at(10)])
     expect(easingProblems(still, [{ name: 'Row', how: 'moves' }])).deep.equals([
       'Row moved in 0 frames between'
+    ])
+  })
+  it('holds a part that is to stay to its place', function () {
+    const stays = [{ name: 'Row', how: 'stays' as const }]
+    const still = samples('Row', [at(10), at(10), at(10)])
+    expect(easingProblems(still, stays)).deep.equals([])
+    // There and back again counts, though it ends where it began.
+    const twice = samples('Row', [at(10), at(40), at(10)])
+    expect(easingProblems(twice, stays)).deep.equals([
+      'Row moved 30 px and was to stay'
     ])
   })
   it('judges a part by its own text as well as its name', function () {

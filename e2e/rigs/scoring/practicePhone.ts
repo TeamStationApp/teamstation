@@ -26,7 +26,7 @@ export async function atPracticeRow(
 export async function openSetup(s: Scorer): Promise<void> {
   await s.reach('home-practice-row')
   await s.tap('home-practice-row')
-  await s.shown('Select Home Team')
+  await s.shown('Tap to select team')
   await s.shown('Tap to select away team')
 }
 
@@ -50,15 +50,17 @@ export async function fieldHome(s: Scorer, players: number): Promise<void> {
   for (const entry of PLACEHOLDER_HOME.roster.slice(0, players)) {
     const [spot] = entry.positions
     await s.tap(`Assign ${spot}`)
-    const row = `Assign ${spot} #${entry.jersey} ${entry.shortName}`
-    await s.shown(row.replace(/[()]/g, '.'))
+    // The sheet shortens a last name to its initial.
+    const name = entry.shortName.replace(/ (\S)\S*$/, ' $1')
+    const row = `Assign ${spot} #${entry.jersey} ${name}`
+    await s.shown(row)
     await s.reach(row)
     await s.tap(row)
     await s.gone(`Assign ${spot}`)
   }
 }
 
-/** Bats each team's first nine, in the roster sheet's Lineup tab. */
+/** Bats each team's nine lowest jerseys, in the roster sheet's Lineup tab. */
 export async function batBoth(s: Scorer): Promise<void> {
   await s.menu('Set Team Rosters')
   for (const [side, team] of [
@@ -69,8 +71,11 @@ export async function batBoth(s: Scorer): Promise<void> {
     await s.tap('Lineup')
     // The pane is drawn once the old one has faded out.
     await pause(1000)
-    for (const { shortName } of team.roster.slice(0, 9)) {
-      await s.reach(`Add ${shortName} to Lineup`)
+    // By jersey, as the list has them: the next one is always at its top.
+    const bench = [...team.roster].sort(
+      (a, b) => Number(a.jersey) - Number(b.jersey)
+    )
+    for (const { shortName } of bench.slice(0, 9)) {
       await s.tap(`Add ${shortName} to Lineup`)
       await s.gone(`Add ${shortName} to Lineup`)
     }
@@ -94,9 +99,12 @@ export async function strikeOut(s: Scorer, batters: number): Promise<void> {
     await pitch(s, 'Called Strike')
 }
 
-/** What the scoreboard says aloud: the inning, the count and the score. */
-export async function scoreboard(s: Scorer): Promise<string> {
-  const said = (await s.texts()).filter(text => /\d+ balls?/.test(text))
-  if (said.length === 0) throw new Error('The scoreboard says no count')
-  return said[0]
+/**
+ * Waits for the half inning to be over: the visitors, who have nobody in the
+ * field yet, are asked for their pitcher. The scoreboard is drawn, and a
+ * device's tree reads no word of it.
+ */
+export async function halfOver(s: Scorer): Promise<void> {
+  await s.shown('Assign a pitcher', 60000)
+  await s.shown('^Assign P$')
 }

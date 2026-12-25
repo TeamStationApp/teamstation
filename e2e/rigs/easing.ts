@@ -17,8 +17,11 @@ import {
 /** How one part changes, and what finds it: its test id, name or words. */
 export interface Part {
   name: string | RegExp
-  /** It comes, it leaves, or it is there throughout and changes place, size or strength. */
-  how: 'in' | 'out' | 'moves'
+  /**
+   * It comes, it leaves, it is there throughout and changes place, size or
+   * strength, or it is there throughout and never leaves its place.
+   */
+  how: 'in' | 'out' | 'moves' | 'stays'
 }
 
 /** What a part drew between where it began and where it came to rest. */
@@ -27,6 +30,8 @@ export interface Easing {
   between: number
   /** The furthest it went past either end, in pixels. */
   past: number
+  /** The furthest it was from where it began, in pixels. */
+  moved: number
 }
 
 /** The frames a change must be drawn in, between its first and its last. */
@@ -105,7 +110,7 @@ export function easingOf(
     const there = boxes.filter(
       (box): box is Box => box !== undefined && box[2] * box[3] > 0
     )
-    if (part.how === 'moves') {
+    if (part.how === 'moves' || part.how === 'stays') {
       // On the page throughout, in the window or past its edge.
       if (there.length < boxes.length) continue
     } else {
@@ -115,7 +120,10 @@ export function easingOf(
     }
     const states = new Set(
       there
-        .filter(box => part.how === 'moves' || drawn(box, view))
+        .filter(
+          box =>
+            part.how === 'moves' || part.how === 'stays' || drawn(box, view)
+        )
         .map(([x, y, w, h, opacity]) =>
           [x, y, w, h]
             .map(Math.round)
@@ -129,7 +137,13 @@ export function easingOf(
       beyond(there.map(box => box[0])),
       beyond(there.map(box => box[1]))
     )
-    if (best === undefined || between > best.between) best = { between, past }
+    const moved = Math.max(
+      ...there.map(([x, y]) =>
+        Math.max(Math.abs(x - there[0][0]), Math.abs(y - there[0][1]))
+      )
+    )
+    if (best === undefined || between > best.between)
+      best = { between, past, moved }
   }
   return best
 }
@@ -139,11 +153,20 @@ export function easingProblems(
   samples: MotionSamples,
   parts: Part[]
 ): string[] {
-  const said = { in: 'came in', out: 'left', moves: 'moved' }
+  const said = {
+    in: 'came in',
+    out: 'left',
+    moves: 'moved',
+    stays: 'stayed'
+  }
   return parts.flatMap(part => {
     const easing = easingOf(samples, part)
     const name = String(part.name)
     if (easing === undefined) return [`${name} never ${said[part.how]}`]
+    if (part.how === 'stays')
+      return easing.moved > PAST
+        ? [`${name} moved ${Math.round(easing.moved)} px and was to stay`]
+        : []
     return [
       ...(easing.between < FRAMES
         ? [`${name} ${said[part.how]} in ${easing.between} frames between`]

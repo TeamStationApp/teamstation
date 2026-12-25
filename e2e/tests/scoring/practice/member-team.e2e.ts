@@ -14,7 +14,6 @@ import {
   canPitch,
   centre,
   discard,
-  drag,
   field,
   fillPlaceholders,
   labelled,
@@ -46,6 +45,7 @@ const FOUND = 'Mookie B'
 
 const SHEET = 'Scoring sheet'
 const NO_MATCH = 'No players match'
+const DRAGGED = tested('Roster dragged card')
 
 /** The labels of what `css` names and is drawn, in page order. */
 async function labels(p: PracticeWeb, css: string): Promise<string[]> {
@@ -105,11 +105,12 @@ async function add(p: PracticeWeb, name: string): Promise<void> {
 const card = (name: string): string =>
   `${tested('Edit roster players')} [aria-label^=${JSON.stringify(name)}]`
 
-/** Picks the coach's team for home, seeing what the search offers him. */
+/** Picks `name` for home, once the search offers the teams it should; keeps `shot` of it. */
 async function pickTeam(
   p: PracticeWeb,
   name: string,
-  others: { offered: string[]; not: string[] }
+  others: { offered: string[]; not: string[] },
+  shot?: string
 ): Promise<void> {
   await openSetup(p)
   await p.press(
@@ -120,7 +121,7 @@ async function pickTeam(
   const text = await p.web.evaluate(() => document.body.innerText)
   for (const team of others.offered) expect(text).includes(team)
   for (const team of others.not) expect(text).not.includes(team)
-  await p.shot('team-search')
+  if (shot != null) await p.shot(shot)
   await p.press(labelled(name))
   await p.gone(tested('practice-team-search'))
 }
@@ -268,7 +269,33 @@ async function editLineup(p: PracticeWeb): Promise<string[]> {
   )
   expect(await lineup(p)).deep.equals([a, c])
   await bat(p, [b])
-  await drag(p, labelled(`Drag ${b}`), labelled(`Reorder ${a}`))
+  // Held over the first batter until the lift shows, then let go: his place
+  // was made while he was held, and nothing moves a second time.
+  const from = await centre(p, labelled(`Drag ${b}`))
+  const over = await centre(p, labelled(`Reorder ${a}`))
+  await p.m.pointerDown({ x: Math.round(from.x), y: Math.round(from.y) })
+  // The lifted copy is hidden from assistive technology.
+  await p.web.waitFor(
+    css => document.querySelector(css) != null,
+    { timeout: 5000 },
+    DRAGGED
+  )
+  await p.m.pointerMove({
+    x: Math.round(over.x),
+    y: Math.round(over.y),
+    steps: 12
+  })
+  await p.eases(
+    'batter-dropped',
+    async () => {
+      await p.m.pointerUp({})
+      await p.see(labelled(`Remove ${b}`))
+    },
+    [
+      { name: `Reorder ${c}`, how: 'stays' },
+      { name: 'Drop at end of lineup', how: 'stays' }
+    ]
+  )
   expect((await lineup(p)).slice().sort()).deep.equals([a, b, c].sort())
   expect((await lineup(p)).indexOf(b), 'he was dragged up').is.below(2)
   await p.eases(
@@ -397,7 +424,10 @@ async function single(p: PracticeWeb): Promise<void> {
       await p.press(tested('scoring-done-pill'))
       await p.gone(tested('scoring-done-pill'))
     },
-    [{ name: 'scoring-done-pill', how: 'out' }]
+    [
+      { name: 'scoring-done-pill', how: 'out' },
+      { name: 'Instruction toast', how: 'out' }
+    ]
   )
   await canPitch(p)
 }
@@ -572,10 +602,15 @@ async function managesHisTeam(
   const writes = await watchForWrites(ctx)
   const before = await realTeam(ctx, ids.falcons)
   await recordScreen(p.m, ctx.runDir, 'sheets-web-motion', async () => {
-    await pickTeam(p, falcons, {
-      offered: [`Ridgeview Owls ${nonce}`],
-      not: ['Valley Bears', 'Hillcrest Hawks']
-    })
+    await pickTeam(
+      p,
+      falcons,
+      {
+        offered: [`Ridgeview Owls ${nonce}`],
+        not: ['Valley Bears', 'Hillcrest Hawks']
+      },
+      'team-search'
+    )
     const row = await p.web.evaluate(selector => {
       const node = document.querySelector<HTMLElement>(selector)!
       return {
