@@ -21,6 +21,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
+import { changeTextSize, rowHeights } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { WideTable } from '../components/WideTable'
@@ -235,6 +236,33 @@ describe('grouping divisions for scheduling', () => {
     expect(text()).includes(
       'Tap one division of each league to group them for scheduling.'
     )
+  })
+
+  it('keeps its names level with the divisions at a larger text size, all of them taller', async () => {
+    await show(server([group('G', ['W1', 'W2', 'E1'])]).client)
+    const heights = (part: Element): string[] =>
+      rowHeights(part, '*').filter(height =>
+        /^(56|84|112|126|168)px$/.test(height)
+      )
+    const names = (): string[] =>
+      heights(
+        document.querySelector('[data-testid="group-grid"]')!.firstElementChild!
+          .firstElementChild!
+      )
+    const leagues = (): string[][] =>
+      [WEST, EAST].map(id =>
+        heights(document.querySelector(`[data-testid="group-column-${id}"]`)!)
+      )
+    // The group's two rows, then two of divisions in none.
+    expect(names()).deep.equals(['84px', '112px', '56px', '56px'])
+    const rows = ['84px', '56px', '56px', '56px', '56px']
+    expect(leagues()).deep.equals([rows, rows])
+    const back = await changeTextSize(1.5)
+    await settle(300)
+    expect(names()).deep.equals(['126px', '168px', '84px', '84px'])
+    const taller = ['126px', '84px', '84px', '84px', '84px']
+    expect(leagues()).deep.equals([taller, taller])
+    await back()
   })
 
   it('runs a group’s colour to the table’s edge in its last league, and heads each with its whole name', async () => {
