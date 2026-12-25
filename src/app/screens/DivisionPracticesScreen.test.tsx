@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, isValidElement, useState } from 'react'
+import { ActivityIndicator } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { addDays } from '../../common/calendarDates'
@@ -10,6 +11,7 @@ import {
   type PracticeSettings
 } from '../../common/practiceSettings'
 import { MAIN_FIELD } from '../../common/venues'
+import { propsOf } from '../../test/fiberProps'
 import {
   find,
   mount,
@@ -53,8 +55,10 @@ import {
   weekBusy,
   weekProps
 } from '../../test/weekDom'
+import { Button } from '../components'
 import { dateLabel } from '../components/BlackoutDatesEditor'
 import { HeaderSlotProvider } from '../components/headerSlot'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
@@ -892,6 +896,23 @@ describe('division practice settings', () => {
     await loadErrorGoesWithRetry(async () => {
       await show(client)
     })
+  })
+
+  it('draws Retry over the spinner, which its press would otherwise move, each with the gap before it', async () => {
+    const { client } = fixture()
+    client.practiceSettings = async () => await new Promise(() => undefined)
+    await show(client)
+    const drawn = propsOf<RevealProps>(Reveal).flatMap(
+      ({ children, gapBefore }) =>
+        isValidElement(children) &&
+        (children.type === Button || children.type === ActivityIndicator)
+          ? [[children.type, gapBefore]]
+          : []
+    )
+    expect(drawn).deep.equals([
+      [Button, 16],
+      [ActivityIndicator, 16]
+    ])
   })
 
   it('serializes rapid edits, recovers from a rejected write and retries loading', async () => {

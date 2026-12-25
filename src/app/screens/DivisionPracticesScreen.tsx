@@ -429,17 +429,23 @@ export function DivisionPracticesScreen({
             </Text>
           </CrossFade>
         </Reveal>
-        {/* The spinner fades where it stands as what it waited for fades in. */}
-        <Reveal still appear shown={settings == null && error === ''}>
-          <ActivityIndicator accessibilityLabel="Loading practice settings" />
-        </Reveal>
-        <Reveal shown={settings == null && error !== ''}>
+        {/* Over the spinner, which its press brings and must not move it. */}
+        <Reveal shown={settings == null && error !== ''} gapBefore={gap}>
           <Button
             label="Retry"
             onPress={() => {
               setRetry(n => n + 1)
             }}
           />
+        </Reveal>
+        {/* The spinner fades where it stands as what it waited for fades in. */}
+        <Reveal
+          still
+          appear
+          shown={settings == null && error === ''}
+          gapBefore={gap}
+        >
+          <ActivityIndicator accessibilityLabel="Loading practice settings" />
         </Reveal>
         {settings != null && division != null && (
           <Reveal still appear style={styles.page}>
