@@ -281,6 +281,41 @@ describe('the live sweep', function () {
     })
   })
 
+  it('deletes nothing of a copy whose playlist cannot be read, and goes on to the next', async function () {
+    if (options == null) this.skip()
+    const swept = {
+      storage: 'spaces' as const,
+      verifiedAt: LONG_AGO,
+      deleteAfter: new Date(Date.now() - 60_000)
+    }
+    await makeVideo('vid_unread', swept, 'segments')
+    await makeVideo('vid_noPlaylist', swept, 'segments')
+    const dirOf = (id: string): string => liveVideoDir(mediaRoot, id)
+    // A directory in its place: there, and not readable as a file.
+    await rm(join(dirOf('vid_unread'), 'master.m3u8'))
+    await mkdir(join(dirOf('vid_unread'), 'master.m3u8'))
+    await rm(join(dirOf('vid_noPlaylist'), 'master.m3u8'))
+    const said: string[] = []
+
+    await sweepLocalCopies({ ...options, log: message => said.push(message) })
+    await settleLiveWork()
+
+    expect(
+      (await stat(join(dirOf('vid_unread'), 'seg000000.m4s'))).size
+    ).equals(512)
+    expect(said.join('\n')).contains('local copy of vid_unread not deleted')
+    const row = await db
+      ?.selectFrom('videos')
+      .select(['local_delete_after as deleteAfter'])
+      .where('id', '=', 'vid_unread')
+      .executeTakeFirst()
+    expect(row?.deleteAfter, 'tried again').not.equals(null)
+    expect(await stat(dirOf('vid_noPlaylist')).catch(() => undefined)).equals(
+      undefined
+    )
+    await rm(dirOf('vid_unread'), { recursive: true })
+  })
+
   it('a recording that could not be packed does not block the next one', async function () {
     if (options == null) this.skip()
     held = new Map()

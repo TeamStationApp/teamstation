@@ -9,6 +9,7 @@ import {
   stampFile,
   writeLive
 } from '../../test/wallClockFixtures'
+import { deleteVideo } from '../media/deleteVideo'
 import { listSpaceObjects } from '../media/spacesVideo'
 import { parseMediaPlaylist, readRecordingStamps } from '../media/wallClockScan'
 import {
@@ -24,8 +25,14 @@ import {
 } from './controller'
 import * as finishVideo from './finishVideo'
 import { originFixture, until } from './originFixtures'
-import { placeSegmentOnTimeline } from './segmentClock'
-import { configureIngest, forcePublishForTest, writerForTest } from './splitter'
+import { placeSegmentOnTimeline, timelineStartSec } from './segmentClock'
+import {
+  configureIngest,
+  forcePublishForTest,
+  WRITER_INIT_NAME,
+  WRITER_PLAYLIST_NAME,
+  writerForTest
+} from './splitter'
 
 describe('closing a live Space origin', function () {
   this.timeout(60000)
@@ -105,6 +112,138 @@ describe('closing a live Space origin', function () {
       'scratch removed:',
       true
     )
+  })
+
+  /**
+   * A published recording of three seconds, and what a camera that came back
+   * ten seconds in left when this process died under its writer: two closed
+   * pieces that nothing placed, still on the writer's own clock. Each file was
+   * last written as its second ended, the first a minute ago.
+   */
+  async function crashedReturn(): Promise<number> {
+    const startMs = Date.now() - 60_000
+    const writtenAt = async (name: string, atSec: number): Promise<void> => {
+      const at = new Date(startMs + atSec * 1000)
+      await files.utimes(join(f.dir, name), at, at)
+    }
+    const date = (atSec: number): string =>
+      `#EXT-X-PROGRAM-DATE-TIME:${new Date(startMs + atSec * 1000).toISOString()}`
+    await f.stage(3, 'libx265')
+    const path = join(f.dir, 'master.m3u8')
+    const playlist = await files.readFile(path, 'utf8')
+    await files.writeFile(
+      path,
+      playlist.replace('#EXTINF', `${date(0)}\n#EXTINF`)
+    )
+    for (const at of [0, 1, 2]) await writtenAt(`seg00000${at}.m4s`, at + 1)
+    await f.begin()
+    await drainPublishForTest(f.videoId)
+    for (const [from, to] of [
+      ['init.mp4', WRITER_INIT_NAME],
+      ['seg000000.m4s', 'seg000003.m4s'],
+      ['seg000001.m4s', 'seg000004.m4s']
+    ]) {
+      await files.copyFile(join(f.dir, from), join(f.dir, to))
+    }
+    await writtenAt('seg000003.m4s', 11)
+    await writtenAt('seg000004.m4s', 12)
+    await files.writeFile(
+      join(f.dir, WRITER_PLAYLIST_NAME),
+      [
+        '#EXTM3U',
+        `#EXT-X-MAP:URI="${WRITER_INIT_NAME}"`,
+        '#EXTINF:1.000000,',
+        date(10),
+        'seg000003.m4s',
+        '#EXTINF:1.000000,',
+        date(11),
+        'seg000004.m4s',
+        ''
+      ].join('\n')
+    )
+    return startMs
+  }
+
+  it('sends what a crashed writer left, each piece at its time, before the local copy goes', async () => {
+    await crashedReturn()
+    await finish()
+    const names = parseMediaPlaylist(await f.body()).segments.map(
+      piece => piece.uri
+    )
+    expect(names).deep.equals(
+      [0, 1, 2, 3, 4].map(number => `seg00000${number}.m4s`)
+    )
+    const init = await files.readFile(join(f.remoteDir, 'init.mp4'))
+    const startOf = async (name: string): Promise<number> =>
+      timelineStartSec(init, await files.readFile(join(f.remoteDir, name))) ??
+      Number.NaN
+    expect(await startOf('seg000003.m4s')).closeTo(10, 0.001)
+    expect(await startOf('seg000004.m4s')).closeTo(11, 0.001)
+    expect((await f.row())?.spaces_verified_at).not.equals(null)
+    expect(await files.stat(f.dir).catch(() => undefined)).equals(undefined)
+  })
+
+  it('stores when a crashed writer’s pieces arrived, not when the close placed them', async () => {
+    const startMs = await crashedReturn()
+    await finish()
+    const points = await f.f.h.db
+      .selectFrom('video_wall_anchors')
+      .select(['wall', 'source'])
+      .where('video_id', '=', f.videoId)
+      .orderBy('media_ms')
+      .execute()
+    // These pieces carry no wall clock, so each goes by its file's own time.
+    expect(
+      points.map(point => [
+        point.source,
+        new Date(point.wall).getTime() - startMs
+      ])
+    ).deep.equals(
+      [0, 1000, 2000, 10_000, 11_000].map(wallMs => ['arrival', wallMs])
+    )
+  })
+
+  it('keeps the file of a piece it could not read, through the close and a later sweep, until the video is deleted', async () => {
+    await crashedReturn()
+    const cut = (await files.readFile(join(f.dir, 'seg000003.m4s'))).subarray(
+      0,
+      20
+    )
+    await files.writeFile(join(f.dir, 'seg000003.m4s'), cut)
+    const said: string[] = []
+    f.options.log = message => said.push(message)
+    await finish()
+
+    // The rest of the recording is sent and verified without it.
+    const body = await f.body()
+    expect(body).contains('seg000004.m4s')
+    expect(body).not.contains('seg000003.m4s')
+    expect((await f.row())?.spaces_verified_at).not.equals(null)
+    expect((await f.row())?.local_delete_after).equals(null)
+    expect(said.join('\n')).contains('; seg000003.m4s stay unlisted')
+    expect(said).contains(
+      `live: ${f.videoId}: seg000003.m4s kept in ${f.dir}: the recording does not list them`
+    )
+    const pieces = async (): Promise<string[]> =>
+      (await files.readdir(f.dir)).filter(name => name.endsWith('.m4s'))
+    expect(await pieces()).deep.equals(['seg000003.m4s'])
+
+    // Even a sweep told to take the local copy leaves it.
+    await f.f.h.db
+      .updateTable('videos')
+      .set({ local_delete_after: new Date(0) })
+      .where('id', '=', f.videoId)
+      .execute()
+    await sweepLocalCopies(f.options)
+    expect((await f.row())?.local_delete_after).equals(null)
+    expect(await pieces()).deep.equals(['seg000003.m4s'])
+    expect(await files.readFile(join(f.dir, 'seg000003.m4s'))).deep.equals(cut)
+
+    await deleteVideo(
+      { db: f.f.h.db, space: f.f.h.space, mediaRoot: f.root },
+      f.videoId
+    )
+    expect(await files.stat(f.dir).catch(() => undefined)).equals(undefined)
   })
 
   it('ends a recording on its largest part: the Space’s master and the row', async () => {

@@ -23,8 +23,13 @@ import {
   parameterSetNals,
   soundHeaderBody
 } from './frameWallFixture'
-import { listedSegments, timelineStartSec } from './segmentClock'
 import {
+  listedSegments,
+  recordPlacedBelow,
+  timelineStartSec
+} from './segmentClock'
+import {
+  absorbLastWriter,
   absorbWriterPlaylist,
   CONFIGURATION_WAIT_MS,
   configureIngest,
@@ -1729,6 +1734,119 @@ describe("carrying a writer's playlist onto the recording", function () {
     writer(['#EXTINF:1.000000,', 'seg000005.m4s'])
     absorbWriterPlaylist(dir)
     expect(listing()).contains('#EXT-X-TARGETDURATION:6\n')
+  })
+
+  /**
+   * A writer with an init segment of its own, its pieces from `atSec` on, and
+   * dated from `datedMs` on, if at all.
+   */
+  const ownWriter = (atSec: number, datedMs?: number): string[] => {
+    writeFileSync(
+      join(dir, 'init000003.mp4'),
+      configuredInit(parameterSetNals(2))
+    )
+    const names = [3, 4, 5, 6, 7].map(number => `seg00000${number}.m4s`)
+    names.forEach((name, at) => {
+      writeFileSync(join(dir, name), hevcSegment(atSec + at * 4, [IDR_SLICE]))
+    })
+    writer(
+      names.flatMap((name, at) => [
+        '#EXTINF:4.000000,',
+        ...(datedMs == null
+          ? []
+          : [
+              `#EXT-X-PROGRAM-DATE-TIME:${new Date(datedMs + at * 4000).toISOString()}`
+            ]),
+        name
+      ])
+    )
+    return names
+  }
+  const names = (): string[] =>
+    listedSegments(listing()).map(segment => segment.name)
+
+  it('lists at the close every piece a writer with its own init segment placed, with nothing but the disk to go by', function () {
+    const before = names()
+    // Placed right where the recording ends: the least a return is moved by.
+    const placed = ownWriter(11.96)
+    expect(absorbLastWriter(dir)).equals(undefined)
+    expect(names()).deep.equals([...before, ...placed])
+    expect(listing()).contains('#EXT-X-MAP:URI="init000003.mp4"')
+    expect(listing().match(/EXT-X-DISCONTINUITY/g)).length(1)
+  })
+
+  // What is listed ends at 11.96 s, and its first program date is 1.4 s after
+  // the start of the video.
+  for (const [what, datedMs, startSec] of [
+    ['at its program date', START_MS + 61_400, 60],
+    ['no earlier than what is listed ends', START_MS + 9_400, 11.96],
+    ['at the end of what is listed with no date', undefined, 11.96]
+  ] as const) {
+    it(`places at the close every piece still on its writer’s own clock: ${what}`, function () {
+      const before = names()
+      const unplaced = ownWriter(0, datedMs)
+      expect(absorbLastWriter(dir)).equals(undefined)
+      expect(names()).deep.equals([...before, ...unplaced])
+      const init = readFileSync(join(dir, 'init000003.mp4'))
+      expect(
+        unplaced.map(name =>
+          timelineStartSec(init, readFileSync(join(dir, name)))?.toFixed(3)
+        )
+      ).deep.equals([0, 4, 8, 12, 16].map(at => (startSec + at).toFixed(3)))
+    })
+  }
+
+  it('goes by the playlist for the end of what is listed when its last piece is gone', function () {
+    const [first] = ownWriter(0)
+    rmSync(join(dir, 'seg000002.m4s'))
+    expect(absorbLastWriter(dir)).equals(undefined)
+    const init = readFileSync(join(dir, 'init000003.mp4'))
+    expect(timelineStartSec(init, readFileSync(join(dir, first)))).closeTo(
+      11.96,
+      0.001
+    )
+  })
+
+  it('never places a piece the recording has gone on past, nor by it', function () {
+    const [first, second, third, ...rest] = ownWriter(0)
+    const init = readFileSync(join(dir, 'init000003.mp4'))
+    const written = readFileSync(join(dir, second))
+    // The third is listed at 48 s; nothing says the second was left out.
+    for (const [name, sec] of [
+      [first, 40],
+      [third, 48]
+    ] as const) {
+      writeFileSync(join(dir, name), hevcSegment(sec, [IDR_SLICE]))
+    }
+    writeFileSync(
+      join(dir, 'master.m3u8'),
+      `${listing()}#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI="init000003.mp4"\n#EXTINF:4.000000,\n${first}\n#EXTINF:4.000000,\n${third}\n`
+    )
+    expect(absorbLastWriter(dir)).contains(`; ${second} stay unlisted`)
+    expect(readFileSync(join(dir, second)).equals(written)).equals(true)
+    expect(
+      rest.map(name => timelineStartSec(init, readFileSync(join(dir, name))))
+    ).deep.equals([52, 56])
+    expect(names().slice(-4)).deep.equals([first, third, ...rest])
+  })
+
+  it('takes the recorded number’s word for a piece the close cannot read, and leaves out one past it', function () {
+    const before = names()
+    const [first, second, ...rest] = ownWriter(11.96)
+    rmSync(join(dir, first))
+    rmSync(join(dir, second))
+    recordPlacedBelow(dir, 4)
+    expect(absorbLastWriter(dir)).contains(`; ${second} stay unlisted`)
+    expect(names()).deep.equals([...before, first, ...rest])
+  })
+
+  it('leaves out a piece at the close when no init segment is there to read it with', function () {
+    const before = listing()
+    ownWriter(11.96)
+    rmSync(join(dir, 'init000003.mp4'))
+    rmSync(join(dir, 'init.mp4'))
+    expect(absorbLastWriter(dir)).contains('stay unlisted')
+    expect(listing()).equals(before)
   })
 
   it('lists up to the first segment that is not ready, in order', function () {
