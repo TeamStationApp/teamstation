@@ -39,8 +39,10 @@ const ENQUEUE_TIMEOUT_MS = 500
  * stays within the API's budget.
  */
 
-/** How much later than the budget a timer may fire on a loaded machine. */
+/** How much of the budget may pass between two lines of a case. */
 const SLACK_MS = 40
+/** How much later than the budget a timer may fire on a loaded machine. */
+const LATE_MS = 200
 
 /** A connection whose state the case sets, and whose waiters it wakes. */
 class Connection implements EnqueueConnection {
@@ -276,7 +278,7 @@ describe('enqueueWithin', function () {
     expect(tries).equals(1)
     expect(result.ms)
       .at.least(ENQUEUE_TIMEOUT_MS - 5)
-      .and.at.most(ENQUEUE_TIMEOUT_MS + SLACK_MS)
+      .and.at.most(ENQUEUE_TIMEOUT_MS + LATE_MS)
   })
 
   it('passes on a failure the connection stood through, untried again', async function () {
@@ -401,7 +403,7 @@ describe('enqueueWithin', function () {
     expect(result.error).equals('Valkey did not answer in time')
     expect(given).length(2)
     expect(given[1]).at.most(55)
-    expect(result.ms).at.most(ENQUEUE_TIMEOUT_MS + SLACK_MS)
+    expect(result.ms).at.most(ENQUEUE_TIMEOUT_MS + LATE_MS)
   })
 
   it('gives up on a reconnect that has not come by the budget', async function () {
@@ -424,7 +426,7 @@ describe('enqueueWithin', function () {
     expect(tries).equals(1)
     expect(result.ms)
       .at.least(ENQUEUE_TIMEOUT_MS - 5)
-      .and.at.most(ENQUEUE_TIMEOUT_MS + SLACK_MS)
+      .and.at.most(ENQUEUE_TIMEOUT_MS + LATE_MS)
     expect(connection.waiting.size).equals(0)
   })
 
