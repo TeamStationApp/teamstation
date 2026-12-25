@@ -152,7 +152,7 @@ describe('Routes for the person alone, asked by Tess', function () {
     }
   })
 
-  it('tells Tess nothing of how the password is kept, whatever she asks of the account', async () => {
+  it('tells Tess nothing of how the password is kept nor the slug, whatever she asks of the account', async () => {
     const answered = async (
       tess: boolean,
       method: string,
@@ -175,11 +175,13 @@ describe('Routes for the person alone, asked by Tess', function () {
       const {
         passwordParameters,
         newPasswordSalt: salt,
+        slug,
         ...rest
       } = await answered(false, method, path, body)
       expect(passwordParameters, path).not.equals(undefined)
       expect(salt, path).a('string')
-      // All the rest of it, and neither of these.
+      expect(slug, path).a('string')
+      // All the rest of it, and none of these.
       expect(await answered(true, method, path, body), path).deep.equals(rest)
     }
   })
