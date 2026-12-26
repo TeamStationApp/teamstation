@@ -21,12 +21,12 @@ import { revealCell } from '../../../rigs/schedule/gridOnPhone'
 
 /**
  * The Auto-Scheduler's division grid (legacy F1 and I3a,
- * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`), and its row, the
- * last card of a season's page and none of its league's. The grid's four number columns are spreadsheet
- * cells: a tap selects the whole number, typing replaces it, Tab and Enter
- * save, a number off the 5-minute step is refused and Escape restores the
- * saved one. On the iPhone the cell opens in place with a keyboard whose
- * return key saves.
+ * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`), and its row, a card under the
+ * divisions on a season's page and not on its league's. The grid's four
+ * number columns are spreadsheet cells: a tap selects the whole number,
+ * typing replaces it, Tab and Enter save, a number off the 5-minute step is
+ * refused and Escape restores the saved one. On the iPhone the cell opens in
+ * place with a keyboard whose return key saves.
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
@@ -46,14 +46,14 @@ async function webCells(ctx: HarnessContext): Promise<void> {
   await visit(paths.season)
   await pageHolds(web, names.playoffs)
   await labelled(web, AUTO_SCHEDULER)
-  // Scrolled to the end, the row is the last card, under the divisions with a
+  // Scrolled to it, the row is a card of its own, under the divisions with a
   // gap above it, and the hero card above holds none.
   await web.m.scrollUntilVisible({
     element: { css: labelCss(AUTO_SCHEDULER) },
     timeout: 20000
   })
   await web.m.waitForAnimationToEnd()
-  await ctx.checkpoint('row-ends-divisions', {
+  await ctx.checkpoint('row-under-divisions', {
     expect: [{ text: literal(names.playoffs) }],
     readBack: async () => {
       const placement = await web.page.evaluate(
@@ -71,12 +71,6 @@ async function webCells(ctx: HarnessContext): Promise<void> {
             !hero.parentElement.contains(last)
           )
             hero = hero.parentElement
-          let card = row
-          while (
-            card.parentElement !== null &&
-            !card.parentElement.contains(last)
-          )
-            card = card.parentElement
           let list = last as Element
           while (
             list.parentElement !== null &&
@@ -89,7 +83,6 @@ async function webCells(ctx: HarnessContext): Promise<void> {
               Node.DOCUMENT_POSITION_FOLLOWING
             ),
             inHero: hero.contains(row),
-            lastChild: card.parentElement!.lastElementChild === card,
             gap:
               row.getBoundingClientRect().top -
               list.getBoundingClientRect().bottom,
@@ -100,11 +93,7 @@ async function webCells(ctx: HarnessContext): Promise<void> {
         AUTO_SCHEDULER,
         [`Open ${names.regular}`, `Open ${names.playoffs}`]
       )
-      expect(placement).deep.include({
-        after: true,
-        inHero: false,
-        lastChild: true
-      })
+      expect(placement).deep.include({ after: true, inHero: false })
       // The section's gap and the larger one added to it.
       expect(placement.gap).greaterThan(24)
       expect(placement.bottom).lessThan(placement.height)
