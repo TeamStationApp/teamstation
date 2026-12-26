@@ -5,9 +5,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
+  asDivisionGame,
+  asDivisionSummary,
   asLiveNow,
-  asSeasonGame,
-  asSeasonSummary,
   asTeamSummary,
   TeamStationClient
 } from '../../common/api'
@@ -28,7 +28,7 @@ afterEach(async function () {
   host = undefined
 })
 
-const recent = asSeasonGame({
+const recent = asDivisionGame({
   id: 'gam_oct4',
   homeTeamId: 'tem_ag',
   awayTeamId: 'tem_br',
@@ -36,7 +36,7 @@ const recent = asSeasonGame({
   awayTeamName: 'Badgers (Ripken)',
   homeTeamExternal: false,
   awayTeamExternal: false,
-  seasonId: null,
+  divisionId: null,
   startAt: '2026-10-04T19:30:00Z',
   venue: null,
   status: 'inProgress',
@@ -56,7 +56,7 @@ const team = asTeamSummary({
   logoUrl: 'https://space.example/badgers-96.png'
 })
 
-const season = asSeasonSummary({
+const division = asDivisionSummary({
   id: 'sea_fall',
   leagueId: null,
   name: 'QPLL Fall 2026',
@@ -70,7 +70,7 @@ const season = asSeasonSummary({
 
 interface Opened {
   teams: string[]
-  seasons: string[]
+  divisions: string[]
   games: Array<{ id: string; options: unknown }>
 }
 
@@ -85,13 +85,13 @@ async function renderHome(
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   client.home = async () => ({
     teams: [{ ...team, direct: true, source: 'member' as const }],
-    seasons: [{ ...season, direct: true, source: 'member' as const }],
+    divisions: [{ ...division, direct: true, source: 'member' as const }],
     leagues: []
   })
   client.liveNow = async () => []
   client.recentGame = async () => recent
   setup(client)
-  const opened: Opened = { teams: [], seasons: [], games: [] }
+  const opened: Opened = { teams: [], divisions: [], games: [] }
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -103,7 +103,7 @@ async function renderHome(
             client={client}
             now={() => at}
             onOpenTeam={opened_ => opened.teams.push(opened_.id)}
-            onOpenSeason={opened_ => opened.seasons.push(opened_.id)}
+            onOpenDivision={opened_ => opened.divisions.push(opened_.id)}
             onOpenGame={(id, _title, options) =>
               opened.games.push({ id, options })
             }
@@ -181,7 +181,7 @@ describe('HomeScreen', function () {
   it('does not offer game controls for a pending event that has no published score or recording', async function () {
     const { container, opened } = await renderHome(client => {
       client.recentGame = async () =>
-        asSeasonGame({
+        asDivisionGame({
           ...recent,
           pendingApproval: true,
           pendingRequestId: null,
@@ -199,7 +199,7 @@ describe('HomeScreen', function () {
   it('labels a pending revision of the recent played game and opens its request while preserving its box score', async function () {
     const { container, opened } = await renderHome(client => {
       client.recentGame = async () =>
-        asSeasonGame({
+        asDivisionGame({
           ...recent,
           pendingApproval: true,
           pendingRequestId: 'req_recent',
@@ -228,7 +228,7 @@ describe('HomeScreen', function () {
     expect(leaf(container, 'BR')).equals(undefined)
   })
 
-  it('lists the teams and seasons, and opens what is pressed', async function () {
+  it('lists the teams and divisions, and opens what is pressed', async function () {
     const { container, opened } = await renderHome()
     expect(container.textContent).includes('QPLL Fall 2026')
     await press(container, 'Box Score')
@@ -243,14 +243,14 @@ describe('HomeScreen', function () {
       teamRow.click()
     })
     expect(opened.teams).includes('tem_br')
-    const seasonRow = Array.from(
+    const divisionRow = Array.from(
       container.querySelectorAll<HTMLElement>('[role="button"]')
     ).find(node => node.textContent?.includes('QPLL Fall 2026') === true)
-    if (seasonRow == null) throw new Error('no season row')
+    if (divisionRow == null) throw new Error('no division row')
     await act(async () => {
-      seasonRow.click()
+      divisionRow.click()
     })
-    expect(opened.seasons).includes('sea_fall')
+    expect(opened.divisions).includes('sea_fall')
   })
 
   it('plays a recent game that has a recording, and offers to watch it', async function () {

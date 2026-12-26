@@ -13,10 +13,12 @@ import { readAssessmentPeople } from '../assessments/people'
 import { leaguePlayerRegistration } from '../assessments/playerRegistrations'
 import {
   listAssessments,
+  pollAssessmentResults,
   readAssessment,
   readAssessmentResults
 } from '../assessments/results'
 import {
+  addFromSeason,
   autoNumber,
   changeParticipant,
   createAssessment,
@@ -33,7 +35,7 @@ import { withRolesRead } from '../db/readOnce'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
-import { valuesAmong } from './seasons'
+import { seasonAsked, valuesAmong } from './divisions'
 
 const ctx = (req: Request): { actor: Actor; leagueId: string; id: string } => {
   if (req.actor == null) throw unauthorized()
@@ -83,6 +85,15 @@ export function resultPlayers(
   if (format != null && format !== 'json')
     throw badRequest('The player filter answers JSON only, not CSV')
   return [...new Set(ids as string[])]
+}
+
+/** Whether the results are narrowed to the caller's own readings. */
+export function resultsMine(value: unknown, format: unknown): boolean {
+  if (value === undefined) return false
+  if (value !== 'me') throw badRequest('An assessor filter can only be me')
+  if (format != null && format !== 'json')
+    throw badRequest('The assessor filter answers JSON only, not CSV')
+  return true
 }
 
 export function registerLeagueAssessmentRoutes(
@@ -145,6 +156,7 @@ export function registerLeagueAssessmentRoutes(
     withAsync(async (req, res) => {
       const { actor, leagueId } = ctx(req)
       const states = valuesAmong(req.query.state, 'state', assessmentStates)
+      const season = seasonAsked(req.query.season)
       // One short transaction, so the access check's roles are read once
       // (`withRolesRead` holds only on a transaction, never the shared pool).
       res.json(
@@ -153,7 +165,8 @@ export function registerLeagueAssessmentRoutes(
           async trx =>
             await withRolesRead(
               trx,
-              async () => await listAssessments(trx, actor, leagueId, states)
+              async () =>
+                await listAssessments(trx, actor, leagueId, states, season)
             )
         )
       )
@@ -204,6 +217,16 @@ export function registerLeagueAssessmentRoutes(
       const { actor, leagueId, id } = ctx(req)
       res.json(
         await autoNumber(db, actor, leagueId, id, requestBody(req.body).version)
+      )
+    })
+  )
+  router.post(
+    record + '/season-players',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await addFromSeason(db, actor, leagueId, id, requestBody(req.body))
       )
     })
   )
@@ -282,14 +305,13 @@ export function registerLeagueAssessmentRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const { actor, leagueId, id } = ctx(req)
-      const results = await readAssessmentResults(
-        db,
-        actor,
-        leagueId,
-        id,
-        resultPlayers(req.query.player, req.query.format)
-      )
-      if (req.query.format === 'csv' || req.query.format === 'csv-json') {
+      const { format, since } = req.query
+      const players = resultPlayers(req.query.player, format)
+      const mine = resultsMine(req.query.assessor, format)
+      if (format === 'csv' || format === 'csv-json') {
+        if (since !== undefined)
+          throw badRequest('since answers JSON only, not CSV')
+        const results = await readAssessmentResults(db, actor, leagueId, id)
         if (!results.assessment.canAdmin)
           throw forbidden(
             'Only the league administrator can export these results'
@@ -304,12 +326,22 @@ export function registerLeagueAssessmentRoutes(
           exportOptions(req),
           columns as string[] | undefined
         )
-        if (req.query.format === 'csv-json') res.json({ csv })
+        if (format === 'csv-json') res.json({ csv })
         else res.attachment('assessment-results.csv').type('text/csv').send(csv)
       } else {
-        if (req.query.format != null && req.query.format !== 'json')
+        if (format != null && format !== 'json')
           throw badRequest('Choose JSON or CSV')
-        res.json(results)
+        res.json(
+          await pollAssessmentResults(
+            db,
+            actor,
+            leagueId,
+            id,
+            since,
+            players,
+            mine ? actor.userId : undefined
+          )
+        )
       }
     })
   )

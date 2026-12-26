@@ -9,6 +9,7 @@ import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as identity from '../admin/people'
 import * as assessments from '../assessments/access'
+import { programsOpen } from '../assessments/programs'
 import { readEventInfo } from '../events/eventInfo'
 import * as privacy from '../groups/playerNamePrivacy'
 import { groupDetail } from '../groups/publicSummary'
@@ -83,7 +84,7 @@ describe('team-scoped manager projections', () => {
       name: 'Chipper J.'
     }))
     mock.method(access, 'levelsAboveTeam', async () => ({
-      seasonIds: [],
+      divisionIds: [],
       leagueIds: []
     }))
     mock.method(access, 'givenRoleLevelsAt', async () => levels)
@@ -122,13 +123,13 @@ describe('team-scoped manager projections', () => {
     mock.method(access, 'visibleScopes', async () => ({
       isAdmin: false,
       leagueIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       teamIds: new Set()
     }))
     mock.method(access, 'seesPeopleOf', async () => false)
     mock.method(rights, 'canManagePeople', async () => false)
     mock.method(rights, 'canAdminister', async () => false)
-    mock.method(assessments, 'leagueAssessmentAccess', async () => ({
+    mock.method(assessments, 'seasonAssessmentAccess', async () => ({
       view: false
     }))
     let affiliated = true
@@ -145,18 +146,18 @@ describe('team-scoped manager projections', () => {
         return []
       },
       async db => {
-        const detail = async (): Promise<boolean | undefined> =>
+        const draftOpens = async (): Promise<boolean> =>
           (
-            await groupDetail(
+            await programsOpen(
               db,
-              { kind: 'league', id: 'league' },
-              space,
-              actor
+              actor,
+              { leagueId: 'league', seasonId: 'szn_spring' },
+              false
             )
           ).canOpenDrafts
-        expect(await detail()).eq(true)
+        expect(await draftOpens()).eq(true)
         affiliated = false
-        expect(await detail()).eq(false)
+        expect(await draftOpens()).eq(false)
       }
     )
   })
@@ -204,7 +205,7 @@ describe('team-scoped manager projections', () => {
     mock.method(access, 'visibleScopes', async () => ({
       isAdmin: false,
       teamIds: new Set([team.id]),
-      seasonIds: new Set()
+      divisionIds: new Set()
     }))
     mock.method(rights, 'canScheduleFor', async () => false)
     await withQueryReplies(

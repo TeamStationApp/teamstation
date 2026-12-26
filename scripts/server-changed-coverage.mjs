@@ -86,6 +86,12 @@ const check = spawnSync(
     'src/server/statsBuilder/start.ts',
     '--exclude',
     'src/migrate/cli.ts',
+    // Types only: every importer takes it as `import type`, so no test loads
+    // it and it has no line to run.
+    '--exclude',
+    'src/common/autoScheduler/types.ts',
+    '--exclude',
+    'src/server/drafts/tables.ts',
     'src/server',
     'src/common',
     'src/migrate'

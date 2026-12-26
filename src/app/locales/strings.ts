@@ -32,7 +32,7 @@ export function selectLocale(strings: LocaleFile | undefined): void {
 /**
  * Fills the `%s` placeholders in a string, left to right. `%1$s` and `%2$s`
  * name a value by its place instead, so a language can put the words of
- * `Season coach` the other way round.
+ * `Division coach` the other way round.
  */
 export function sprintf(
   template: string,

@@ -6,6 +6,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { type StateChanges, stateChanges } from '../../../rigs/umpires/motion'
 import { rows, stackSql, unready } from '../../../rigs/umpires/seed'
 import { DESKTOP, openPath, signedIn } from '../../../rigs/umpires/session'
 import {
@@ -19,22 +20,91 @@ import {
 
 /**
  * A league administrator turns umpire management on from the league's
- * settings: a type, levels, a season's requirements, and an umpire found
+ * settings: a type, levels, a division's requirements, and an umpire found
  * among the league's people and certified, from a league that had none of
- * it.
+ * it. `types-levels-requirements-motion` takes the steps of
+ * `types-levels-requirements` with its state changes in `checkMotion`, and
+ * once more under Reduce Motion.
  */
 
 const SWITCH = '[role="switch"][aria-label="Enable umpire management"]'
 
+/**
+ * On the requirements page: the tick of "Select Demo Regular" (its box's fill
+ * and border cross-fading, its mark fading in, the box not moving), then
+ * Next and Apply, and the return from Apply (Demo Regular's row growing its
+ * badges in, the rows below moving, the box fading out as the selection
+ * clears and Next collapsing), each one of `changes`.
+ */
+async function tickAndApply(
+  ctx: HarnessContext,
+  web: WebSession,
+  league: string,
+  changes: StateChanges
+): Promise<void> {
+  await changes.change('umpire-requirements-tick', async () => {
+    await web.m.tapOn({ text: 'Select Demo Regular', role: 'checkbox' })
+    await until(web, () =>
+      [...document.querySelectorAll('[role="checkbox"]')].some(
+        n =>
+          n.getAttribute('aria-label') === 'Select Demo Regular' &&
+          n.getAttribute('aria-checked') === 'true'
+      )
+    )
+  })
+  await tap(web, 'Next')
+  await contains(web, 'Apply umpire requirements to the below divisions')
+  // Apply pops the edit step off the stack: that slide is the stack's own
+  // move, no change of this page's. The list's read again is held until it
+  // stands alone; the change is that read answering.
+  const control = ctx.stack.control!
+  const { rule } = (await control.call('PUT', 'rules', {
+    conversation: league,
+    class: 'umpire-requirements-read',
+    action: 'defer'
+  })) as { rule: { id: string } }
+  const release = async (): Promise<void> => {
+    await control.call('DELETE', `rules/${rule.id}`)
+  }
+  try {
+    await tap(web, 'Apply umpire requirements to the below divisions')
+    await until(
+      web,
+      () =>
+        !document.body.innerText.includes(
+          'Apply umpire requirements to the below divisions'
+        )
+    )
+    await changes.change('umpire-requirements-apply-return', async () => {
+      await release()
+      await contains(web, 'majors')
+      await until(web, () =>
+        [...document.querySelectorAll('[role="checkbox"]')].every(
+          n => n.getAttribute('aria-checked') !== 'true'
+        )
+      )
+    })
+  } finally {
+    await release().catch(() => undefined)
+  }
+}
+
 /** Demo League before umpire management, its settings open, a type and a level added. */
 async function begin(
   ctx: HarnessContext,
-  level: string
-): Promise<{ world: FixtureManifest; web: WebSession; settings: string }> {
+  level: string,
+  motion = false
+): Promise<{
+  world: FixtureManifest
+  web: WebSession
+  settings: string
+  changes: StateChanges
+}> {
   const world = await ctx.fixture('umpire-league')
   await unready(stackSql(ctx), world)
   const settings = `/groups/league/${world.ids.league}/settings`
-  const web = await signedIn(ctx, world, 'ada', DESKTOP)
+  const web = await signedIn(ctx, world, 'ada', DESKTOP, { clock: false })
+  const changes = stateChanges(ctx, web, motion ? 'normal' : 'off')
   await openPath(ctx, web, settings, 'Enable umpire management')
   await tapCss(web, SWITCH)
   await tap(web, 'Manage Umpire Types')
@@ -56,7 +126,7 @@ async function begin(
   await openPath(ctx, web, settings)
   await tap(web, 'Manage Umpire Levels')
   await addLevel(web, level)
-  return { world, web, settings }
+  return { world, web, settings, changes }
 }
 
 async function addLevel(web: WebSession, name: string): Promise<void> {
@@ -76,6 +146,73 @@ async function addLevel(web: WebSession, name: string): Promise<void> {
   })
 }
 
+/** Types, levels and Demo Regular's requirements; with `motion`, its state changes checked, and again under Reduce Motion. */
+async function typesLevelsRequirements(
+  ctx: HarnessContext,
+  motion: boolean
+): Promise<void> {
+  const { world, web, settings, changes } = await begin(ctx, 'majors', motion)
+  await addLevel(web, 'minors')
+  await openPath(ctx, web, settings)
+  await tap(web, 'Set Division Requirements')
+  await contains(web, 'Demo Regular')
+  const requirementsPage = new URL(await web.web.url()).pathname
+  await tickAndApply(ctx, web, world.ids.league, changes)
+  if (motion) {
+    // Once more under Reduce Motion, in a second browser on the same page:
+    // each change a cross-fade. Demo Regular's requirements are taken away
+    // first, so that the return from Apply gives its row its badges again.
+    const sql = stackSql(ctx)
+    for (const table of [
+      'division_umpire_type_requirements',
+      'division_umpire_requirements'
+    ])
+      await sql(
+        `delete from ${table} where division_id in (select id from divisions where league_id = $1)`,
+        [world.ids.league]
+      )
+    const reduced = await signedIn(ctx, world, 'ada', DESKTOP, {
+      clock: false,
+      path: requirementsPage,
+      reducedMotion: true
+    })
+    await contains(reduced, 'Demo Regular')
+    const still = stateChanges(ctx, reduced, 'reduced')
+    await tickAndApply(ctx, reduced, world.ids.league, still)
+    changes.clean()
+    still.clean()
+  }
+  await openPath(ctx, web, settings, 'Enable umpire management')
+  await ctx.checkpoint(
+    'set-up',
+    {
+      expect: [{ text: 'Enable umpire management' }],
+      readBack: async () => {
+        const sql = stackSql(ctx)
+        const levels = await rows(
+          sql,
+          'select name from umpire_levels where league_id = $1 order by position',
+          [world.ids.league]
+        )
+        expect(levels).deep.equals([{ name: 'majors' }, { name: 'minors' }])
+        const required = await rows(
+          sql,
+          'select l.name from division_umpire_requirements r join umpire_levels l on l.id = r.level_id where r.division_id = $1',
+          [world.ids.regular]
+        )
+        expect(required).deep.equals([{ name: 'majors' }])
+        const [league] = await rows(
+          sql,
+          'select umpire_management from leagues where id = $1',
+          [world.ids.league]
+        )
+        expect(league.umpire_management).equals(true)
+      }
+    },
+    web.m
+  )
+}
+
 export default defineHarness({
   id: 'umpires/management/setup',
   title:
@@ -87,7 +224,8 @@ export default defineHarness({
     'src/app/umpires/UmpireRequirementsScreen.tsx',
     'src/app/umpires/LeagueUmpiresScreen.tsx',
     'src/server/umpires/admin.ts',
-    'src/server/routes/umpires.ts'
+    'src/server/routes/umpires.ts',
+    'e2e/faults/requestRules.ts'
   ],
   stack: 'isolated',
   fixtures: ['umpire-league'],
@@ -105,45 +243,10 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'types-levels-requirements': async ctx => {
-      const { world, web, settings } = await begin(ctx, 'majors')
-      await addLevel(web, 'minors')
-      await openPath(ctx, web, settings)
-      await tap(web, 'Set Season Requirements')
-      await contains(web, 'Demo Regular')
-      await web.m.tapOn({ text: 'Select Demo Regular', role: 'checkbox' })
-      await tap(web, 'Next')
-      await contains(web, 'Apply umpire requirements to the below seasons')
-      await tap(web, 'Apply umpire requirements to the below seasons')
-      await contains(web, 'majors')
-      await openPath(ctx, web, settings, 'Enable umpire management')
-      await ctx.checkpoint(
-        'set-up',
-        {
-          expect: [{ text: 'Enable umpire management' }],
-          readBack: async () => {
-            const sql = stackSql(ctx)
-            const levels = await rows(
-              sql,
-              'select name from umpire_levels where league_id = $1 order by position',
-              [world.ids.league]
-            )
-            expect(levels).deep.equals([{ name: 'majors' }, { name: 'minors' }])
-            const required = await rows(
-              sql,
-              'select l.name from season_umpire_requirements r join umpire_levels l on l.id = r.level_id where r.season_id = $1',
-              [world.ids.regular]
-            )
-            expect(required).deep.equals([{ name: 'majors' }])
-            const [league] = await rows(
-              sql,
-              'select umpire_management from leagues where id = $1',
-              [world.ids.league]
-            )
-            expect(league.umpire_management).equals(true)
-          }
-        },
-        web.m
-      )
+      await typesLevelsRequirements(ctx, false)
+    },
+    'types-levels-requirements-motion': async ctx => {
+      await typesLevelsRequirements(ctx, true)
     },
 
     // The league's administrator manages its people, Uma among them as a

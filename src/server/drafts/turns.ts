@@ -6,6 +6,7 @@ import {
   type DraftTeam,
   teamOnTurn
 } from '../../common/leagueDrafts'
+import type { SeasonRef } from '../../common/seasons'
 import { lockPlayerEdits } from '../admin/people'
 import { expectedVersion } from '../assessments/access'
 import { draftTeamEligible } from '../assessments/candidates'
@@ -15,10 +16,32 @@ import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
-import { teamHeadCoach } from '../teams/teamHeadCoach'
+import {
+  inSeason,
+  lockSeasonPicks,
+  passClaim,
+  pickedInSeason
+} from '../seasons/players'
+import { activeHeadCoaches } from '../teams/teamHeadCoach'
 import { survivorsOf } from '../users/survivors'
 
 export type DraftRow = Selectable<Database['league_drafts']>
+
+/** The draft as it stands, holding nobody up: for a read that writes nothing. */
+export async function readDraft(
+  db: Kysely<Database>,
+  leagueId: string,
+  id: string
+): Promise<DraftRow> {
+  const record = await db
+    .selectFrom('league_drafts')
+    .selectAll()
+    .where('league_id', '=', leagueId)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  if (record == null) throw notFound()
+  return record
+}
 
 export async function lockedDraft(
   trx: Transaction<Database>,
@@ -31,15 +54,6 @@ export async function lockedDraft(
     .selectAll()
     .where('league_id', '=', leagueId)
     .where('id', '=', id)
-    .where(eb =>
-      eb.exists(
-        eb
-          .selectFrom('seasons')
-          .select('seasons.id')
-          .whereRef('seasons.id', '=', 'league_drafts.season_id')
-          .where('seasons.league_id', '=', leagueId)
-      )
-    )
   const record = await (
     write ? query.forUpdate() : query.forShare()
   ).executeTakeFirst()
@@ -48,7 +62,7 @@ export async function lockedDraft(
 }
 
 export async function draftTeams(
-  trx: Transaction<Database>,
+  trx: Kysely<Database>,
   draft: DraftRow,
   lockManagers = false
 ): Promise<Array<DraftTeam & { affiliated: boolean }>> {
@@ -86,20 +100,17 @@ export async function draftTeams(
       .forShare()
       .execute()
   }
-  return await Promise.all(
-    rows.map(async team => {
-      const manager = eligible.has(team.teamId)
-        ? await teamHeadCoach(trx, team.teamId, { requireActiveAccount: true })
-        : undefined
-      return {
-        ...team,
-        affiliated: eligible.has(team.teamId),
-        name: eligible.has(team.teamId) ? team.name : 'Unavailable team',
-        managerId: manager?.userId ?? null,
-        managerName: manager?.name ?? null
-      }
-    })
-  )
+  const managers = await activeHeadCoaches(trx, [...eligible])
+  return rows.map(team => {
+    const manager = managers.get(team.teamId)
+    return {
+      ...team,
+      affiliated: eligible.has(team.teamId),
+      name: eligible.has(team.teamId) ? team.name : 'Unavailable team',
+      managerId: manager?.userId ?? null,
+      managerName: manager?.name ?? null
+    }
+  })
 }
 
 function requireAffiliated(
@@ -107,7 +118,7 @@ function requireAffiliated(
 ): void {
   if (teams.some(t => !t.affiliated))
     throw conflict(
-      'A participating team has left this league or season. Review the team order.'
+      'A participating team has left this season. Review the team order.'
     )
 }
 
@@ -135,13 +146,27 @@ export function representativeRows(
   return new Map([...survivors].map(([id, person]) => [id, rows.get(person)!]))
 }
 
-/** Keep one selectable pool row per current person, preferring the survivor's own row. */
-export async function availablePoolIds(
+/** Who of a draft's pool can be picked, and why the others cannot, by pool row. */
+export interface PoolStanding {
+  /**
+   * One row a person, the survivor's own where there is one: open accounts,
+   * still in the draft's season, picked neither here nor in another draft of
+   * it.
+   */
+  available: Set<string>
+  /** The season's other draft they stand picked in. */
+  pickedIn: Map<string, SeasonRef>
+  /** In the season no longer: off its teams, or taken out of it. */
+  left: Set<string>
+}
+
+export async function poolStanding(
   trx: Transaction<Database>,
+  draft: Pick<DraftRow, 'id' | 'season_id'>,
   pool: string[],
   picked: string[],
   reserve = false
-): Promise<Set<string>> {
+): Promise<PoolStanding> {
   await lockPlayerEdits(trx)
   const survivors = await survivorsOf(trx, pool)
   const query = trx
@@ -155,12 +180,21 @@ export async function availablePoolIds(
     (await (reserve ? query.forShare() : query).execute()).map(row => row.id)
   )
   for (const id of picked) live.delete(survivors.get(id)!)
-  const rows = representativeRows(survivors)
-  return new Set(
-    [...rows]
-      .filter(([id]) => live.has(survivors.get(id)!))
-      .map(([, row]) => row)
-  )
+  const elsewhere = await pickedInSeason(trx, draft.season_id, pool, draft.id)
+  const present = await inSeason(trx, draft.season_id, pool)
+  const standing: PoolStanding = {
+    available: new Set(),
+    pickedIn: new Map(),
+    left: new Set()
+  }
+  for (const [id, row] of representativeRows(survivors)) {
+    if (!live.has(survivors.get(id)!)) continue
+    const other = elsewhere.get(id)
+    if (other != null) standing.pickedIn.set(row, other)
+    else if (!present.has(id)) standing.left.add(row)
+    else standing.available.add(row)
+  }
+  return standing
 }
 
 export async function activePicks(
@@ -210,10 +244,10 @@ export async function changeDraftState(
         requireAffiliated(teams)
         if (
           teams.length === 0 ||
-          (await availablePoolIds(trx, await poolIds(trx, id), [], true))
-            .size === 0
+          (await poolStanding(trx, draft, await poolIds(trx, id), [], true))
+            .available.size === 0
         )
-          throw conflict('Add at least one team and one player')
+          throw conflict('Add at least one team and one available player')
         if (teams.some(t => t.managerId == null && !t.allowProxy))
           throw conflict(
             'Assign a Manager/Head Coach or choose an admin proxy for each team'
@@ -239,12 +273,19 @@ export async function changeDraftState(
         const latest = picks.at(-1)
         if (latest == null || latest.id !== data.pickId)
           throw conflict('Only the latest accepted pick can be undone')
+        await lockSeasonPicks(trx, draft.season_id)
+        await lockPlayerEdits(trx)
         await trx
           .updateTable('draft_picks')
-          .set({ undone_at: new Date(), undone_by: actor.userId })
+          .set({
+            undone_at: new Date(),
+            undone_by: actor.userId,
+            season_id: null
+          })
           .where('draft_id', '=', id)
           .where('id', '=', latest.id)
           .execute()
+        await passClaim(trx, draft.season_id, latest.player_id)
         return await advanceDraft(
           trx,
           draft,
@@ -316,17 +357,30 @@ export async function confirmPick(
     const picks = await activePicks(trx, id)
     if (teamOnTurn(teams, picks.length, draft.pick_order)?.teamId !== teamId)
       throw conflict('It is another team’s turn')
-    const available = await availablePoolIds(
+    const pool = await poolIds(trx, id)
+    await lockSeasonPicks(trx, draft.season_id)
+    const { available, pickedIn, left } = await poolStanding(
       trx,
-      await poolIds(trx, id),
+      draft,
+      pool,
       picks.map(p => p.player_id),
       true
     )
-    if (!available.has(playerId)) throw conflict('This player is unavailable')
+    if (!available.has(playerId)) {
+      const other = pickedIn.get(playerId)
+      throw conflict(
+        other != null
+          ? `Picked in ${other.name}`
+          : left.has(playerId)
+            ? 'No longer in this season'
+            : 'This player is unavailable'
+      )
+    }
     await trx
       .insertInto('draft_picks')
       .values({
         draft_id: id,
+        season_id: draft.season_id,
         id: pickId,
         team_id: teamId,
         player_id: playerId,

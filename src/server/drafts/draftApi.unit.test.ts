@@ -43,6 +43,7 @@ const draft = {
   id: 'spring',
   name: 'Spring',
   season_id: 'season',
+  seasonName: 'Spring 2026',
   league_id: 'league',
   state: 'setup',
   version: 1,
@@ -114,8 +115,15 @@ describe('league draft API decisions at the database boundary', () => {
     mock.method(rights, 'currentActor', async () => admin)
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(rights, 'canAdminister', async () => canAdminister)
-    mock.method(coaches, 'teamHeadCoach', async () =>
-      designated ? { userId: 'manager', name: 'Manager' } : undefined
+    mock.method(
+      coaches,
+      'activeHeadCoaches',
+      async (_db: unknown, teamIds: string[]) =>
+        new Map(
+          designated
+            ? teamIds.map(id => [id, { userId: 'manager', name: 'Manager' }])
+            : []
+        )
     )
     mock.method(assess, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(
@@ -124,6 +132,7 @@ describe('league draft API decisions at the database boundary', () => {
       async (_db: unknown, _league: string, id: string) => ({
         id,
         name: id,
+        season_id: 'season',
         version: 1,
         state: sourceState
       })
@@ -193,7 +202,7 @@ describe('league draft API decisions at the database boundary', () => {
     run: (db: Kysely<Database>) => Promise<void>
   ): Promise<void> {
     await withQueryReplies(({ sql: statement, parameters }) => {
-      if (/^(insert|delete|update)/.test(statement)) {
+      if (/^\s*(insert|delete|update)/.test(statement)) {
         writes.push({ statement, parameters })
         if (statement.includes('into "creation_idempotency"'))
           storedCreation = {
@@ -207,6 +216,12 @@ describe('league draft API decisions at the database boundary', () => {
         statement.includes('from "scope_roles"')
       )
         return []
+      // The versions behind the board's token.
+      if (statement.includes('from league_assessments a')) return []
+      // In the season, and picked in none of its other drafts.
+      if (statement.includes('join draft_picks k')) return []
+      if (statement.includes('join season_players sp'))
+        return [{ asked: 'player' }]
       if (statement.includes('from "creation_idempotency"'))
         return storedCreation == null ? [] : [storedCreation]
       if (statement.includes('from "league_drafts"'))
@@ -266,7 +281,7 @@ describe('league draft API decisions at the database boundary', () => {
     }
   it('gives each draft team to add the picture, city line and associations the search engine reads', async () => {
     const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
-    mock.method(matching, 'draftTeamCandidates', async () => ({
+    const found = mock.method(matching, 'draftTeamCandidates', async () => ({
       items: [
         { id: 'comets', name: 'Comets', sources: [] },
         // Gone between the eligibility read and this one.
@@ -293,14 +308,14 @@ describe('league draft API decisions at the database boundary', () => {
         if (statement.includes('"follows"')) return []
         if (statement.includes('"leagues"'))
           return [{ id: 'league', name: 'Demo League' }]
-        if (statement.includes('season_team_parents'))
+        if (statement.includes('division_team_parents'))
           return [{ team_id: 'comets', name: 'Spring', league: 'Demo League' }]
         throw Error('Unexpected SQL: ' + statement)
       },
       async db => {
         const page = await draftTeamSearch(db, admin, space, {
           draftLeague: 'league',
-          season: 'season'
+          division: 'division'
         })
         expect(page.nextCursor).eq('merged')
         const [comets, merged] = page.items
@@ -321,7 +336,8 @@ describe('league draft API decisions at the database boundary', () => {
     // One read of the page's teams, then the engine's own group facts.
     expect(statements.filter(q => q.includes('from "teams"'))).length(1)
     statements.length = 0
-    mock.method(matching, 'draftTeamCandidates', async () => ({
+    // The same mock: `restoreAll` would leave the first of two in place.
+    found.mock.mockImplementation(async () => ({
       items: [],
       nextCursor: null
     }))
@@ -387,7 +403,7 @@ describe('league draft API decisions at the database boundary', () => {
       if (statement.includes('"follows"')) return []
       if (statement.includes('"leagues"'))
         return [{ id: 'league', name: 'Demo League' }]
-      if (statement.includes('season_team_parents'))
+      if (statement.includes('division_team_parents'))
         return [{ team_id: 'comets', name: 'Spring', league: 'Demo League' }]
       throw Error('Unexpected SQL: ' + statement)
     }
@@ -497,7 +513,7 @@ describe('league draft API decisions at the database boundary', () => {
           'from "league_drafts"',
           live,
           q => {
-            expect(q.sql).includes('"state" in ($')
+            expect(q.sql).includes('"league_drafts"."state" in ($')
             expect(q.parameters).include.members(['live', 'paused'])
             expect(q.sql).include('from "draft_teams"')
           }
@@ -521,7 +537,7 @@ describe('league draft API decisions at the database boundary', () => {
         [
           'from "league_drafts"',
           live,
-          q => expect(q.sql).not.includes('"state" in')
+          q => expect(q.sql).not.includes('"league_drafts"."state" in')
         ]
       ],
       async db => {
@@ -566,7 +582,7 @@ describe('league draft API decisions at the database boundary', () => {
       }
     ])
   })
-  it('creates and retries an independent season draft, validates teams, roster identities and source versions, and maps imported metrics', async () => {
+  it('creates and retries an independent division draft, validates teams, roster identities and source versions, and maps imported metrics', async () => {
     await fixture(async db => {
       const create = async (
         params: Record<string, unknown>
@@ -625,8 +641,8 @@ describe('league draft API decisions at the database boundary', () => {
       expect(
         writes.some(
           w =>
-            w.statement.includes('insert into "draft_player_sources"') &&
-            w.parameters.includes('Sunday')
+            w.statement.includes('insert into draft_player_sources') &&
+            w.parameters.flat().includes('Sunday')
         )
       ).eq(true)
       const mapping = {

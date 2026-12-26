@@ -1,7 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, Switch, Text, View } from 'react-native'
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  View
+} from 'react-native'
 
-import type { TeamStationClient } from '../../common/api'
+import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
 import type { PublicGroup } from '../../common/publicGroups'
 import {
@@ -15,10 +22,13 @@ import { EventArrivalField } from '../components/EventArrivalField'
 import { EventScheduleFields } from '../components/EventScheduleFields'
 import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
+import { useBackOverride } from '../components/headerSlot'
 import { ListRow } from '../components/ListRow'
+import { RadioMark } from '../components/RadioMark'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { offlineCreateFailure } from '../sync/useOffline'
+import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { type EventCreationRetry, EventDetailsForm } from './EventDetailsForm'
 import { FieldPickerScene } from './FieldPickerScene'
@@ -49,6 +59,24 @@ export interface GameSettingsResult {
   gameId: string | null
   notice?: string
 }
+
+/**
+ * A draft's game as Save would send it, to compare two drafts by; none when
+ * the draft builds no game.
+ */
+function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
+  try {
+    return JSON.stringify(editedGame(value, value.home!, value.away!, loaded))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The longest division name two Counts in choices still show side by side,
+ * in characters: about half the capsule's 27rem on a narrow phone.
+ */
+const COUNTS_SHARED_NAME = 16
 
 const retryKey = (): string =>
   `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -89,7 +117,7 @@ export function GameFormScreen({
   // The source as the server names it: a merged team's address answers with
   // the team it became, and that is the team that must stay in the game.
   const [sourceGroupId, setSourceGroupId] = useState<string>()
-  const [seasonConsentTeams, setSeasonConsentTeams] = useState<string[]>([])
+  const [divisionConsentTeams, setDivisionConsentTeams] = useState<string[]>([])
   const formMode: GameFormMode =
     mode.kind === 'create' && sourceGroupId != null
       ? {
@@ -117,13 +145,36 @@ export function GameFormScreen({
   const [confirmation, setConfirmation] = useState<string>()
   /** The draft as it loaded: a Save that only swaps its sides is a swap. */
   const loadedDraft = useRef<GameDraft | undefined>(undefined)
+  /** `loadedDraft`'s game as Save would send it, built once per load. */
+  const loadedFields = useRef<string | undefined>(undefined)
   /** Reset and Swap is asked for: the game has plays a swap deletes. */
   const [resetAsked, setResetAsked] = useState(false)
+  /** Where the game counts, and where it could; none when it did not load. */
+  const [counts, setCounts] = useState<GameDivision>()
+  /**
+   * A saved swap whose new home team plays in another division: whether
+   * the game moves there too, and what closing the form says either way.
+   */
+  const [movePrompt, setMovePrompt] = useState<{
+    team: string
+    division: GameDivision['options'][number]
+    notice: string
+  }>()
+  /** A move from Counts in on its way: the division it goes to. */
+  const [moving, setMoving] = useState<string>()
+  /** Why the last move failed, shown beside where it was asked for. */
+  const [moveError, setMoveError] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState(0)
+  /**
+   * A move from Counts in reloads the game, and only what the move changes:
+   * `movedTo` holds the move's own answer for that reload.
+   */
+  const [moved, setMoved] = useState(0)
+  const movedTo = useRef<GameDivision | undefined>(undefined)
   const begin = useLatestRequest()
   const submitted = useRef<{ body: string; key: string } | undefined>(undefined)
   const createdPlaceholders = useRef(new Map<string, TeamChoice>())
@@ -141,7 +192,7 @@ export function GameFormScreen({
     setLoading(true)
     setLoadError('')
     setError('')
-    setSeasonConsentTeams([])
+    setDivisionConsentTeams([])
     const load = async (): Promise<void> => {
       if (sourceKind != null && sourceId != null) {
         const own = await client.group({ kind: sourceKind, id: sourceId })
@@ -153,8 +204,8 @@ export function GameFormScreen({
         )
         setSourceName(own.group.name)
         setSourceGroupId(own.group.id)
-        if (sourceKind === 'season' && own.canManage)
-          setSeasonConsentTeams(own.competingTeams.map(team => team.id))
+        if (sourceKind === 'division' && own.canManage)
+          setDivisionConsentTeams(own.competingTeams.map(team => team.id))
         setEventTeam(
           sourceKind === 'team' && !own.group.external ? own.group : undefined
         )
@@ -171,42 +222,57 @@ export function GameFormScreen({
         )
         return
       }
+      // After a move: where the game counts is the move's answer, and its
+      // teams are the ones that loaded, which a move does not change.
+      const after = movedTo.current
+      movedTo.current = undefined
+      const kept = after == null ? undefined : loadedDraft.current
+      // Started first, as it needs only the game's id. Without it the form
+      // shows no Counts in, and nothing else changes.
+      const division =
+        after ?? client.gameDivision(gameId!).catch(() => undefined)
       const state = await client.gameScheduling(gameId!)
-      const [home, away] = await Promise.all([
-        client.group({ kind: 'team', id: state.game.homeTeamId }),
-        client.group({ kind: 'team', id: state.game.awayTeamId })
+      const team = async (
+        id: string,
+        held?: TeamChoice
+      ): Promise<TeamChoice> => {
+        if (held?.group.id === id) return held
+        const read = await client.group({ kind: 'team', id })
+        return {
+          group: read.group,
+          canManage: read.canManage || read.canManagePeople === true
+        }
+      }
+      const [home, away, read] = await Promise.all([
+        team(state.game.homeTeamId, kept?.home),
+        team(state.game.awayTeamId, kept?.away),
+        division
       ])
       if (!current()) return
       setLoaded(state)
-      if (state.game.seasonId != null) {
+      setCounts(read)
+      setMovePrompt(undefined)
+      setMoveError('')
+      if (state.game.divisionId != null) {
         const host = await client
-          .group({ kind: 'season', id: state.game.seasonId })
+          .group({ kind: 'division', id: state.game.divisionId })
           .catch(() => undefined)
         if (!current()) return
         if (
           host?.canManage === true &&
-          host.group.kind === 'season' &&
-          host.group.id === state.game.seasonId
+          host.group.kind === 'division' &&
+          host.group.id === state.game.divisionId
         )
-          setSeasonConsentTeams(host.competingTeams.map(team => team.id))
+          setDivisionConsentTeams(host.competingTeams.map(team => team.id))
       }
       setPermitted(state.canPropose)
       setOriginalNames({
         [home.group.id]: home.group.name,
         [away.group.id]: away.group.name
       })
-      const opened = loadedGameDraft(
-        state,
-        {
-          group: home.group,
-          canManage: home.canManage || home.canManagePeople === true
-        },
-        {
-          group: away.group,
-          canManage: away.canManage || away.canManagePeople === true
-        }
-      )
+      const opened = loadedGameDraft(state, home, away)
       loadedDraft.current = opened
+      loadedFields.current = draftFields(opened, state)
       setDraft(opened)
       setResetAsked(false)
       setConfirmation(undefined)
@@ -219,6 +285,7 @@ export function GameFormScreen({
           // and its retry, not the stale form.
           setDraft(undefined)
           setLoaded(undefined)
+          setCounts(undefined)
           setPermitted(false)
           setLoadError(
             caught instanceof Error
@@ -232,12 +299,12 @@ export function GameFormScreen({
       .finally(() => {
         if (current()) setLoading(false)
       })
-  }, [client, sourceKind, sourceId, gameId, creating, retry, begin])
+  }, [client, sourceKind, sourceId, gameId, creating, retry, moved, begin])
 
   // Who may keep a placeholder made here, best first.
   const homeId = draft?.home?.group.id
   const awayId = draft?.away?.group.id
-  const seasonId = draft?.season?.id ?? loaded?.game.seasonId ?? undefined
+  const divisionId = draft?.division?.id ?? loaded?.game.divisionId ?? undefined
   useEffect(() => {
     let active = true
     setAdministered('loading')
@@ -263,9 +330,9 @@ export function GameFormScreen({
             participantIds: [homeId, awayId].filter(
               (id): id is string => id != null
             ),
-            seasonIds: seasonId == null ? [] : [seasonId]
+            divisionIds: divisionId == null ? [] : [divisionId]
           }),
-    [administered, formSource, homeId, awayId, seasonId]
+    [administered, formSource, homeId, awayId, divisionId]
   )
   const custodianNote =
     administered === 'loading'
@@ -308,6 +375,12 @@ export function GameFormScreen({
       fields(draft) !== fields(opened)
     )
   }
+  /** Whether the draft still holds the game as it loaded. */
+  const untouched = (value: GameDraft): boolean => {
+    const opened = loadedFields.current
+    if (opened == null || loaded == null) return false
+    return draftFields(value, loaded) === opened
+  }
   /** Swaps the game's sides, resetting its plays once the scorer confirmed. */
   const swapGame = async (): Promise<void> => {
     if (draft == null || loaded == null || gameId == null) return
@@ -326,13 +399,89 @@ export function GameFormScreen({
         ? {}
         : { generation: plays.generation, playsDigest: plays.playsDigest })
     })
-    if (mounted.current)
-      onSaved({
-        id: gameId,
-        status: 'accepted',
-        gameId,
-        notice: `Home and away swapped: ${draft.home!.group.name} vs ${draft.away!.group.name}`
-      })
+    const notice = `Home and away swapped: ${draft.home!.group.name} vs ${draft.away!.group.name}`
+    // The new home team is the one that loaded away: when it plays in
+    // another division, ask whether the game moves there too. A swap changes
+    // neither the options nor who may move the game to each, so the answer
+    // as it loaded rules the prompt out without another read.
+    const loadedHome = counts?.options.find(
+      option => option.teamId === loaded.game.awayTeamId
+    )
+    const mayAsk =
+      counts == null ||
+      (loadedHome?.canMove === true &&
+        loadedHome.divisionId !== counts.divisionId)
+    const fresh = mayAsk
+      ? await client.gameDivision(gameId).catch(() => undefined)
+      : undefined
+    const newHome = fresh?.options.find(
+      option => option.teamId === loaded.game.awayTeamId
+    )
+    if (!mounted.current) return
+    if (
+      fresh?.movable === true &&
+      newHome?.canMove === true &&
+      newHome.divisionId !== fresh.divisionId
+    ) {
+      // The prompt opens clean, as useConfirmedAction's does: a refusal
+      // left by an earlier move from Counts in is not this question's.
+      setMoveError('')
+      setMovePrompt({ team: draft.home!.group.name, division: newHome, notice })
+      return
+    }
+    onSaved({ id: gameId, status: 'accepted', gameId, notice })
+  }
+  /**
+   * Moves the game to another of its teams' divisions: from Counts in,
+   * reloading the form, whose version covers the division; from the swap
+   * prompt, closing it with the swap's notice and where the game counts now.
+   * Its progress and its failure show where it was asked for.
+   */
+  const moveDivision = async (
+    division: GameDivision['options'][number],
+    closing?: string
+  ): Promise<void> => {
+    if (gameId == null || sending.current) return
+    sending.current = true
+    setBusy(true)
+    setError('')
+    setMoveError('')
+    if (closing == null) setMoving(division.divisionId)
+    try {
+      const answer = await client.moveGameDivision(gameId, division.divisionId)
+      if (!mounted.current) return
+      if (closing == null) {
+        movedTo.current = answer
+        setMoved(value => value + 1)
+      } else
+        onSaved({
+          id: gameId,
+          status: 'accepted',
+          gameId,
+          notice: `${closing}. Counts in ${division.name}.`
+        })
+    } catch (caught) {
+      if (mounted.current)
+        setMoveError(
+          caught instanceof Error
+            ? caught.message
+            : 'The game could not move. Retry.'
+        )
+    } finally {
+      sending.current = false
+      if (mounted.current) {
+        setBusy(false)
+        setMoving(undefined)
+      }
+    }
+  }
+  /**
+   * Leaves the swap prompt without moving the game: the swap is saved, so
+   * the form closes with its notice, from Not now and from Cancel alike.
+   */
+  const keepDivision = (notice: string): void => {
+    if (gameId != null)
+      onSaved({ id: gameId, status: 'accepted', gameId, notice })
   }
   const submitGame = async (): Promise<void> => {
     if (draft == null || sending.current) return
@@ -344,11 +493,12 @@ export function GameFormScreen({
       if (problem != null) throw new Error(`${problem}.`)
       if (
         creating &&
-        draft.season != null &&
-        !(await client.group({ kind: 'season', id: draft.season.id })).canManage
+        draft.division != null &&
+        !(await client.group({ kind: 'division', id: draft.division.id }))
+          .canManage
       )
         throw new Error(
-          'You need administrator access to host this game in that season.'
+          'You need administrator access to host this game in that division.'
         )
       if (onlySwapped()) {
         await swapGame()
@@ -374,7 +524,7 @@ export function GameFormScreen({
       if (mounted.current)
         onSaved({
           ...result,
-          notice: `${result.status === 'accepted' ? (creating ? 'Game scheduled' : 'Game changes saved') : 'Game proposal sent'}: ${home.group.name} vs ${away.group.name}${draft.season == null ? '' : ` in ${draft.season.name}`}`
+          notice: `${result.status === 'accepted' ? (creating ? 'Game scheduled' : 'Game changes saved') : 'Game proposal sent'}: ${home.group.name} vs ${away.group.name}${draft.division == null ? '' : ` in ${draft.division.name}`}`
         })
     } catch (caught) {
       if (mounted.current)
@@ -414,6 +564,12 @@ export function GameFormScreen({
   const eventMode = eventType !== 'game'
   const title = creating ? titles[eventType] : 'Game Settings'
   const handoff = useTitleHandoff(title)
+  // The swap is saved while its prompt is open, so the header's Back answers
+  // it as Not now does, closing with the swap's notice. A move on its way
+  // holds Back until it answers.
+  useBackOverride(movePrompt != null, () => {
+    if (movePrompt != null && !sending.current) keepDivision(movePrompt.notice)
+  })
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
       <Text style={styles.title} accessibilityRole="header">
@@ -448,42 +604,68 @@ export function GameFormScreen({
       </Screen>
     )
 
-  const inert = busy || !permitted
+  // A saved swap waits for its answer: only the prompt's buttons act.
+  const prompting = movePrompt != null
+  const inert = busy || !permitted || prompting
   // A scorekeeper who schedules neither team: the swap and Save only.
   const swapOnly =
     loaded != null && !loaded.canPropose && loaded.canSwap === true
   // A game scored outside TeamStation keeps its sides.
   const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
-  const swapInert = busy || scoredElsewhere || (!permitted && !swapOnly)
+  const swapInert =
+    busy || prompting || scoredElsewhere || (!permitted && !swapOnly)
   // Asked for, and the draft still only swaps the sides: Save resets.
   const resetShown = resetAsked && onlySwapped()
   const replaceable = replaceableSides(draft, formMode, loaded)
+  // Counts in: shown when the teams' divisions for the game differ, and
+  // changeable only while the form holds the game as it loaded.
+  const countsShown =
+    counts?.options.length === 2 &&
+    counts.options[0].divisionId !== counts.options[1].divisionId
+  // Two names too long to share the capsule's line are a list of rows, one
+  // choice a row, so neither is cut short; a name longer than a row wraps.
+  const countsRows =
+    countsShown &&
+    counts.options.some(option => option.name.length > COUNTS_SHARED_NAME)
+  const countsMovable = counts?.canMove === true && counts.movable
+  // Built once a render, and only where Counts in could act on it.
+  const countsUntouched = countsShown && countsMovable && untouched(draft)
+  const countsEditable = countsUntouched && !busy && !prompting
+  // The swap prompt asks for itself while it is open.
+  const countsHint =
+    counts?.canMove !== true || prompting
+      ? undefined
+      : !counts.movable
+        ? 'Counts in can change only before the first pitch.'
+        : !countsUntouched
+          ? 'Save or cancel your changes before changing where this game counts.'
+          : undefined
   const anchor =
     choosing == null
       ? undefined
-      : selectorAnchor(draft, choosing, formMode, seasonId)
-  const { season } = draft
+      : selectorAnchor(draft, choosing, formMode, divisionId)
+  const { division } = draft
   const outsideRange =
     creating &&
-    season?.startsOn != null &&
-    season.endsOn != null &&
-    (draft.schedule.date < season.startsOn ||
-      draft.schedule.date > season.endsOn)
+    division?.startsOn != null &&
+    division.endsOn != null &&
+    (draft.schedule.date < division.startsOn ||
+      draft.schedule.date > division.endsOn)
   const rangeWarning = JSON.stringify([
-    season?.id,
-    season?.startsOn,
-    season?.endsOn,
+    division?.id,
+    division?.startsOn,
+    division?.endsOn,
     draft.schedule.date
   ])
   const problem = draftProblem(draft, formMode, sourceName)
-  const seasonApproves = [draft.away, draft.home].every(
+  const divisionApproves = [draft.away, draft.home].every(
     choice =>
       choice != null &&
       choice.placeholder == null &&
-      seasonConsentTeams.includes(choice.group.id)
+      divisionConsentTeams.includes(choice.group.id)
   )
   const missing = [draft.away, draft.home]
-    .filter(choice => choice != null && !choice.canManage && !seasonApproves)
+    .filter(choice => choice != null && !choice.canManage && !divisionApproves)
     .map(choice => choice!.group.name)
   const teamRow = (side: Side): React.ReactElement => {
     const choice = draft[side]
@@ -601,6 +783,102 @@ export function GameFormScreen({
               >
                 <Text style={styles.swapLabel}>Swap home and away</Text>
               </Pressable>
+              {countsShown && (
+                <View testID="counts-in" style={styles.counts}>
+                  <Text style={styles.countsLabel}>COUNTS IN</Text>
+                  <View style={styles.choicesRow}>
+                    {/* PlayerForm's radio pill, one filled capsule, for two
+                        names that share its line; rows, the chosen one
+                        marked, for names too long to. */}
+                    <View
+                      accessibilityRole="radiogroup"
+                      accessibilityLabel="Counts in"
+                      style={[
+                        countsRows ? styles.choiceRows : styles.choices,
+                        !countsEditable && styles.inert
+                      ]}
+                    >
+                      {counts.options.map((option, index) => {
+                        const chosen = option.divisionId === counts.divisionId
+                        // The one it counts in, or one the caller may move
+                        // it to.
+                        const disabled =
+                          !countsEditable || (!chosen && !option.canMove)
+                        return (
+                          <Pressable
+                            key={option.divisionId}
+                            accessibilityRole="radio"
+                            accessibilityLabel={`Counts in ${option.name}`}
+                            accessibilityState={{
+                              checked: chosen,
+                              disabled
+                            }}
+                            // react-native-web renders no `aria-checked` from
+                            // the state above.
+                            aria-checked={chosen}
+                            disabled={disabled}
+                            onPress={() => {
+                              if (!chosen)
+                                moveDivision(option).catch(() => undefined)
+                            }}
+                            style={({ pressed }) =>
+                              countsRows
+                                ? [
+                                    styles.choiceRow,
+                                    index > 0 && styles.choiceRowDivider,
+                                    pressed && styles.pressed
+                                  ]
+                                : [
+                                    styles.choice,
+                                    chosen
+                                      ? styles.chosen
+                                      : pressed && styles.choicePressed
+                                  ]
+                            }
+                          >
+                            {countsRows ? (
+                              <>
+                                <Text style={styles.choiceRowLabel}>
+                                  {option.name}
+                                </Text>
+                                <RadioMark
+                                  testID={
+                                    chosen ? 'counts-mark-on' : 'counts-mark'
+                                  }
+                                  on={chosen}
+                                />
+                              </>
+                            ) : (
+                              <Text
+                                style={[
+                                  styles.choiceLabel,
+                                  chosen && styles.chosenLabel
+                                ]}
+                              >
+                                {option.name}
+                              </Text>
+                            )}
+                          </Pressable>
+                        )
+                      })}
+                    </View>
+                    {moving != null && (
+                      <ActivityIndicator
+                        accessibilityLabel="Moving the game"
+                        color={theme.activeColor}
+                      />
+                    )}
+                  </View>
+                  {!prompting && moveError !== '' && (
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {moveError}
+                    </Text>
+                  )}
+                  {countsHint != null && (
+                    <Text style={styles.hint}>{countsHint}</Text>
+                  )}
+                </View>
+              )}
             </Card>
             <Card style={styles.card}>
               <Text style={styles.section}>Details</Text>
@@ -695,11 +973,11 @@ export function GameFormScreen({
               />
               {creating && (
                 <>
-                  {season != null && (
+                  {division != null && (
                     <Text style={styles.hint}>
-                      In {season.name}.{' '}
-                      {seasonApproves
-                        ? 'You can schedule this game for both season participants.'
+                      In {division.name}.{' '}
+                      {divisionApproves
+                        ? 'You can schedule this game for both division participants.'
                         : 'Each team must approve unless you can approve for it.'}
                     </Text>
                   )}
@@ -716,8 +994,8 @@ export function GameFormScreen({
                   {outsideRange && dismissedRange !== rangeWarning && (
                     <>
                       <Text style={styles.hint}>
-                        This date is outside the season’s reference time frame.
-                        You may still send and schedule this game.
+                        This date is outside the division’s reference time
+                        frame. You may still send and schedule this game.
                       </Text>
                       <Button
                         label="Dismiss date warning"
@@ -783,19 +1061,64 @@ export function GameFormScreen({
             {creating && sourceKind === 'team' && (
               <Text style={styles.note}>{TEAM_GAME_NOTE}</Text>
             )}
-            <Button
-              label={resetShown ? 'Reset and Swap' : 'Save'}
-              block
-              busy={busy}
-              color={resetShown ? theme.dangerColor : theme.successColor}
-              disabled={
-                (!permitted && !(swapOnly && onlySwapped())) || problem != null
-              }
+            {movePrompt != null && (
+              <Card style={styles.card}>
+                {/* useConfirmedAction's shape: a titled question, its
+                    error above the action, and a quiet way out. */}
+                <Text style={styles.section}>
+                  Move this game to {movePrompt.team}'s division too?
+                </Text>
+                {moveError !== '' && (
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {moveError}
+                  </Text>
+                )}
+                <Button
+                  label={`Move to ${movePrompt.division.name}`}
+                  busy={busy}
+                  onPress={() => {
+                    moveDivision(movePrompt.division, movePrompt.notice).catch(
+                      () => undefined
+                    )
+                  }}
+                />
+                <CancelAction
+                  label="Not now"
+                  disabled={busy}
+                  onPress={() => {
+                    keepDivision(movePrompt.notice)
+                  }}
+                />
+              </Card>
+            )}
+            {/* The prompt's Move is the form's one filled button while it
+                asks: the swap is saved already. */}
+            {!prompting && (
+              <Button
+                label={resetShown ? 'Reset and Swap' : 'Save'}
+                block
+                // A move beside Counts in spins there, not here.
+                busy={busy && moving == null}
+                color={resetShown ? theme.dangerColor : theme.successColor}
+                disabled={
+                  (!permitted && !(swapOnly && onlySwapped())) ||
+                  problem != null ||
+                  moving != null
+                }
+                onPress={() => {
+                  submitGame().catch(() => undefined)
+                }}
+              />
+            )}
+            <CancelAction
+              label="Cancel"
+              disabled={busy}
               onPress={() => {
-                submitGame().catch(() => undefined)
+                // The swap is saved: Cancel answers the prompt as Not now.
+                if (movePrompt != null) keepDivision(movePrompt.notice)
+                else onCancel()
               }}
             />
-            <CancelAction label="Cancel" disabled={busy} onPress={onCancel} />
             {loaded?.canPropose === true &&
               loaded.withdrawTeamIds.map(id => (
                 <Button
@@ -804,7 +1127,7 @@ export function GameFormScreen({
                   kind="text"
                   small
                   textColor={theme.dangerColor}
-                  disabled={busy}
+                  disabled={busy || prompting}
                   onPress={() => {
                     setConfirmation(id)
                   }}
@@ -937,6 +1260,80 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.activeColor,
     fontFamily: theme.semiBoldTextFont
   },
+  // The form's label-to-control gap (`fieldRow`), inset as the card's team
+  // rows are.
+  counts: {
+    gap: theme.rem(0.375),
+    paddingHorizontal: theme.rem(theme.cardContentInsetRem),
+    paddingVertical: theme.rem(theme.cardContentInsetRem),
+    borderTopWidth: 1,
+    borderTopColor: theme.defaultBorderColor
+  },
+  countsLabel: {
+    fontFamily: theme.boldTextFont,
+    fontSize: theme.rem(0.75),
+    letterSpacing: 0.5,
+    color: theme.primaryTextColor
+  },
+  choicesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.rem(0.5)
+  },
+  // PlayerForm's Bats and Throws capsule: a 40-point track, 36-point
+  // choices sharing it, on one line. Their ends are fixed arcs, half the
+  // one-line height, so a label that wraps stays clear of them.
+  choices: {
+    flexDirection: 'row',
+    flexGrow: 1,
+    flexShrink: 1,
+    maxWidth: theme.rem(27),
+    minHeight: theme.rem(2.5),
+    padding: 2,
+    borderRadius: theme.rem(1.25),
+    backgroundColor: theme.pillBackground
+  },
+  // A picker's rows (ui-rules, Pickers): at least 48 points, a hairline
+  // between them, a mark on the chosen one and no filled background.
+  choiceRows: { flexGrow: 1, flexShrink: 1 },
+  choiceRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.rem(0.75),
+    paddingVertical: theme.rem(0.5)
+  },
+  choiceRowDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.defaultBorderColor
+  },
+  choiceRowLabel: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: theme.rem(1),
+    color: theme.primaryTextColor,
+    fontFamily: theme.semiBoldTextFont
+  },
+  choice: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: theme.rem(2.25),
+    paddingHorizontal: pillPadding(theme.rem(2.25)),
+    paddingVertical: theme.rem(0.375),
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: theme.rem(1.125)
+  },
+  chosen: { backgroundColor: theme.pillActiveBackground },
+  choicePressed: { backgroundColor: theme.pillPressedBackground },
+  choiceLabel: {
+    maxWidth: '100%',
+    textAlign: 'center',
+    fontSize: theme.rem(0.875),
+    color: theme.pillTextColor,
+    fontFamily: theme.semiBoldTextFont
+  },
+  chosenLabel: { color: theme.pillActiveTextColor },
   pressed: { backgroundColor: theme.highlightRowActiveBackground },
   inert: { opacity: 0.5 },
   switchRow: {

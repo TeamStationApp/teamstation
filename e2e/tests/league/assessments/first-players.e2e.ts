@@ -18,6 +18,10 @@ import {
   search
 } from '../../../rigs/league/assessmentPeople'
 import { type Phone, shownNodes } from '../../../rigs/league/draftTurn'
+import {
+  PROGRAM_SEASON,
+  programSeason
+} from '../../../rigs/league/programSeason'
 import { label } from '../../../rigs/people/pinnedHeadLogic'
 import { stackSql } from '../../../rigs/umpires/seed'
 import { signedIn, WIDE } from '../../../rigs/umpires/session'
@@ -52,16 +56,18 @@ async function saved(ctx: HarnessContext, league: string): Promise<string[]> {
 async function inBrowser(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const sql = stackSql(ctx)
+  const season = await programSeason(ctx, world)
   for (const name of [...FIRST, ...MORE]) {
     const [first, last] = name.split(' ')
     await player(sql, first, last, world.ids.hawks)
   }
   const ada = await signedIn(ctx, world, 'ada', WIDE, {
     clock: false,
-    path: '/groups/league/' + world.ids.league + '/assessments'
+    path: `/groups/league/${world.ids.league}/assessments?season=${season}`
   })
   await ada.m.tapOn({ text: '^Create assessment$', timeout: 20000 })
   await fill(ada, 'Assessment name', NAME)
+  await ada.m.assertVisible({ text: '^' + PROGRAM_SEASON + '$' })
   await ada.m.tapOn({ text: '^Create$' })
   await ada.m.tapOn({ text: '^Players · 0$', timeout: 20000 })
   await onTop(ada, 'No players yet.')
@@ -154,6 +160,7 @@ async function find(m: Phone, name: string, row: string): Promise<void> {
 async function onPhone(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const sql = stackSql(ctx)
+  const season = await programSeason(ctx, world)
   for (const name of FIRST) {
     const [first, last] = name.split(' ')
     await player(sql, first, last, world.ids.hawks)
@@ -169,11 +176,12 @@ async function onPhone(ctx: HarnessContext): Promise<void> {
   await openInApp(
     m,
     appId,
-    appLink('/groups/league/' + world.ids.league + '/assessments')
+    appLink(`/groups/league/${world.ids.league}/assessments?season=${season}`)
   )
   await m.tapOn({ text: '^Create assessment$', timeout: 20000 })
   await m.tapOn({ text: '^Assessment name$', timeout: 15000 })
   await m.inputText({ text: NAME })
+  await m.assertVisible({ text: '^' + PROGRAM_SEASON + '$' })
   await tapStill(m, 'Create')
   await m.tapOn({ text: '^Players · 0$', timeout: 20000 })
   await m.assertVisible({ text: '^No players yet.$', timeout: 20000 })

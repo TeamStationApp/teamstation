@@ -17,11 +17,13 @@ import {
   asCreateGroup,
   asGroupKind,
   asGroupRef,
+  asTimezone,
   calendarDateText,
   type GroupRef,
   isRecord
 } from '../../common/groupCreation'
 import { asParentActions } from '../../common/groupLinks'
+import { isId } from '../../common/idPrefixes'
 import { makeId } from '../../common/ids'
 import { asLeagueAgeCutoff } from '../../common/leagueAge'
 import { asLocality } from '../../common/locality'
@@ -52,6 +54,7 @@ import {
 import { publicNames, teamsFormattedBy } from '../groups/playerNamePrivacy'
 import {
   discoverGroups,
+  divisionBrief,
   groupDetail,
   publicGroup
 } from '../groups/publicSummary'
@@ -91,6 +94,12 @@ import { withAsync } from '../middleware/withErrors'
 import { completionNotice } from '../notifications/completionNotice'
 import { gamesAround, rewriteTeamBoards } from '../scoreboard/gameSource'
 import type { ScoreboardStore } from '../scoreboard/scoreboardStore'
+import { supersedeDatedRequests } from '../seasons/dates'
+import {
+  refuseSeasonConflict,
+  withDivisionConflict
+} from '../seasons/divisionConflict'
+import { leagueDivisionGroups } from '../seasons/seasons'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from '../teams/followMerges'
@@ -182,24 +191,24 @@ async function invitation(
     }
   }
   if (raw.kind === 'participation') {
-    if (typeof raw.teamId !== 'string' || typeof raw.seasonId !== 'string')
-      throw badRequest('Choose a season and team')
-    const season = await db
-      .selectFrom('seasons')
+    if (typeof raw.teamId !== 'string' || typeof raw.divisionId !== 'string')
+      throw badRequest('Choose a division and team')
+    const division = await db
+      .selectFrom('divisions')
       .select(['starts_on', 'ends_on', 'timezone'])
-      .where('id', '=', raw.seasonId)
+      .where('id', '=', raw.divisionId)
       .executeTakeFirst()
-    if (season == null) throw badRequest('Choose an existing season')
+    if (division == null) throw badRequest('Choose an existing division')
     return {
       sender,
       terms: {
         kind: 'participation',
         teamId: raw.teamId,
-        seasonId: raw.seasonId,
+        divisionId: raw.divisionId,
         range: {
-          startsOn: calendarDateText(season.starts_on),
-          endsOn: calendarDateText(season.ends_on),
-          timezone: season.timezone
+          startsOn: calendarDateText(division.starts_on),
+          endsOn: calendarDateText(division.ends_on),
+          timezone: division.timezone
         }
       },
       confirmBoth: raw.confirmBoth === true,
@@ -312,11 +321,11 @@ async function guardianTerms(
   }
 }
 
-/** `relatedTeam` and `relatedSeason`, each at most once, or nothing asked. */
+/** `relatedTeam` and `relatedDivision`, each at most once, or nothing asked. */
 function relatedAnchorAsked(
   query: Request['query']
 ): RelatedAnchor | undefined {
-  const one = (name: 'relatedTeam' | 'relatedSeason'): string | undefined => {
+  const one = (name: 'relatedTeam' | 'relatedDivision'): string | undefined => {
     const value = query[name]
     if (value == null) return undefined
     if (typeof value !== 'string' || value === '' || value.length > 120)
@@ -324,15 +333,15 @@ function relatedAnchorAsked(
     return value
   }
   const teamId = one('relatedTeam')
-  const seasonId = one('relatedSeason')
-  if (teamId == null && seasonId == null) return undefined
+  const divisionId = one('relatedDivision')
+  if (teamId == null && divisionId == null) return undefined
   return {
     ...(teamId == null ? {} : { teamId }),
-    ...(seasonId == null ? {} : { seasonId })
+    ...(divisionId == null ? {} : { divisionId })
   }
 }
 
-/** Mount before the compatible private team/season collection routers. */
+/** Mount before the compatible private team/division collection routers. */
 export function groupRoutes(
   db: Kysely<Database>,
   media: MediaContext,
@@ -477,13 +486,13 @@ export function groupRoutes(
           if (
             !isRecord(row) ||
             typeof row.teamId !== 'string' ||
-            !Array.isArray(row.parentSeasonIds) ||
-            row.parentSeasonIds.some(id => typeof id !== 'string')
+            !Array.isArray(row.parentDivisionIds) ||
+            row.parentDivisionIds.some(id => typeof id !== 'string')
           )
             throw badRequest('Invalid parent choice')
           choices.push({
             teamId: row.teamId,
-            parentSeasonIds: row.parentSeasonIds as string[]
+            parentDivisionIds: row.parentDivisionIds as string[]
           })
         }
       }
@@ -560,7 +569,7 @@ export function groupRoutes(
     withAsync(async (req, res, next) => {
       const creation =
         req.method === 'POST' &&
-        (/^\/(leagues|seasons)\/?$/i.test(req.path) ||
+        (/^\/(leagues|divisions)\/?$/i.test(req.path) ||
           (/^\/teams\/?$/i.test(req.path) && req.body?.idempotencyKey != null))
       const relationship =
         req.method === 'POST' &&
@@ -569,13 +578,13 @@ export function groupRoutes(
         )
       const settings =
         req.method === 'PUT' &&
-        /^\/(parent-links|groups\/(?:league|season|team)\/[^/]+)\/?$/i.test(
+        /^\/(parent-links|groups\/(?:league|division|team)\/[^/]+)\/?$/i.test(
           req.path
         )
       const competition =
         req.method === 'DELETE' &&
-        /^\/seasons\/[^/]+\/memberships\/[^/]+\/?$/i.test(req.path)
-      // Retained team/season routes continue operating during an unresolved
+        /^\/divisions\/[^/]+\/memberships\/[^/]+\/?$/i.test(req.path)
+      // Retained team/division routes continue operating during an unresolved
       // cutover; only these new graph-dependent method/path pairs need it.
       if (!creation && !relationship && !settings && !competition) {
         next()
@@ -620,10 +629,10 @@ export function groupRoutes(
           )),
           ...(await discoverGroups(
             db,
-            'season',
+            'division',
             '',
             media.space,
-            [...scopes.seasonIds],
+            [...scopes.divisionIds],
             null
           )),
           ...(await discoverGroups(
@@ -661,10 +670,10 @@ export function groupRoutes(
         )),
         ...(await discoverGroups(
           db,
-          'season',
+          'division',
           '',
           media.space,
-          actor.isAdmin ? undefined : [...visible.seasonIds],
+          actor.isAdmin ? undefined : [...visible.divisionIds],
           null
         )),
         ...(await discoverGroups(
@@ -741,7 +750,7 @@ export function groupRoutes(
   )
   for (const [kind, collection] of [
     ['league', 'leagues'],
-    ['season', 'seasons'],
+    ['division', 'divisions'],
     ['team', 'teams']
   ] as const) {
     router.get(
@@ -752,7 +761,10 @@ export function groupRoutes(
         const anchor =
           kind === 'team' ? relatedAnchorAsked(req.query) : undefined
         if (anchor != null && req.query.view !== 'public')
-          throw badRequest('relatedTeam and relatedSeason need view=public')
+          throw badRequest('relatedTeam and relatedDivision need view=public')
+        const league = kind === 'division' ? req.query.league : undefined
+        if (league != null && req.query.view !== 'public')
+          throw badRequest('league needs view=public')
         if (req.query.view !== 'public' && kind !== 'league') {
           next()
           return
@@ -763,7 +775,7 @@ export function groupRoutes(
         if (anchor != null) {
           if (query !== '')
             throw badRequest(
-              'relatedTeam and relatedSeason do not combine with query'
+              'relatedTeam and relatedDivision do not combine with query'
             )
           res.json(
             await teamRowExtras(
@@ -771,6 +783,20 @@ export function groupRoutes(
               await relatedTeams(db, anchor, media.space, clock.now())
             )
           )
+          return
+        }
+        // Every division of a league, in a season or in none: Add existing
+        // division's list. Anybody reads it, as anybody reads a league.
+        if (league != null) {
+          if (
+            typeof league !== 'string' ||
+            league === '' ||
+            league.length > 100
+          )
+            throw badRequest('Choose a league')
+          if (query !== '')
+            throw badRequest('league does not combine with query')
+          res.json(await leagueDivisionGroups(db, media.space, league))
           return
         }
         let allowedIds: string[] | undefined
@@ -786,7 +812,7 @@ export function groupRoutes(
           media.space,
           allowedIds
         )
-        // A public team search shows each team's seasons and staff.
+        // A public team search shows each team's divisions and staff.
         res.json(
           kind === 'team' && req.query.view === 'public'
             ? await teamRowExtras(db, groups)
@@ -798,6 +824,12 @@ export function groupRoutes(
       `/${collection}/:id`,
       withAsync(async (req, res) => {
         const id = typeof req.params.id === 'string' ? req.params.id : ''
+        if (kind === 'division' && req.query.view != null) {
+          if (req.query.view !== 'brief')
+            throw badRequest('view must be brief when provided')
+          res.json(await divisionBrief(db, id, media.space, req.actor))
+          return
+        }
         res.json(await groupDetail(db, { kind, id }, media.space, req.actor))
       })
     )
@@ -814,7 +846,7 @@ export function groupRoutes(
       })
     )
   }
-  router.get('/seasons/:seasonId/games', publicGamesRoute(db, 'season'))
+  router.get('/divisions/:divisionId/games', publicGamesRoute(db, 'division'))
   router.post(
     '/parent-previews',
     requireActor,
@@ -854,7 +886,9 @@ export function groupRoutes(
           trx,
           preview.effects.flatMap(effect => [effect.child, effect.parent])
         )
-        await applyParents(trx, [actor], preview)
+        await withDivisionConflict(async () => {
+          await applyParents(trx, [actor], preview, clock.now())
+        })
         await trx
           .insertInto('notification_events')
           .values({
@@ -1055,7 +1089,8 @@ export function groupRoutes(
             terms.kind === 'participation' || terms.kind === 'promotion'
               ? terms.teamId
               : undefined,
-          seasonId: terms.kind === 'participation' ? terms.seasonId : undefined,
+          divisionId:
+            terms.kind === 'participation' ? terms.divisionId : undefined,
           recipientUserId:
             terms.kind === 'promotion' ? terms.recipientUserId : undefined,
           recipientEmail:
@@ -1103,21 +1138,21 @@ export function groupRoutes(
     })
   )
   router.delete(
-    '/seasons/:seasonId/memberships/:teamId',
+    '/divisions/:divisionId/memberships/:teamId',
     requireActor,
     withAsync(async (req, res) => {
-      const seasonId = String(req.params.seasonId)
+      const divisionId = String(req.params.divisionId)
       const teamId = String(req.params.teamId)
       await atomic(db, async trx => {
         await lockKeys(trx, [
           'creation:parent-graph',
-          `group:season:${seasonId}`,
+          `group:division:${divisionId}`,
           `group:team:${teamId}`
         ])
         const actor = await currentActor(trx, actorOf(req))
         let allowed = false
         for (const ref of [
-          { kind: 'season' as const, id: seasonId },
+          { kind: 'division' as const, id: divisionId },
           { kind: 'team' as const, id: teamId }
         ]) {
           try {
@@ -1127,12 +1162,12 @@ export function groupRoutes(
         }
         if (!allowed) throw forbidden()
         await trx
-          .updateTable('season_teams')
+          .updateTable('division_teams')
           .set({ active: false })
-          .where('season_id', '=', seasonId)
+          .where('division_id', '=', divisionId)
           .where('team_id', '=', teamId)
           .execute()
-        noteScopeChange(trx, { seasonId, teamId })
+        noteScopeChange(trx, { divisionId, teamId })
       })
       res.json({ ok: true })
     })
@@ -1159,18 +1194,19 @@ export function groupRoutes(
         const table =
           ref.kind === 'league'
             ? 'leagues'
-            : ref.kind === 'season'
-              ? 'seasons'
+            : ref.kind === 'division'
+              ? 'divisions'
               : 'teams'
-        if (req.body?.name != null)
+        if (req.body?.name != null) {
+          const name = clean(asAccountName, req.body.name)
+          // A division's season keeps its own name: its league's admins
+          // named it.
           await trx
             .updateTable(table)
-            .set({
-              name: clean(asAccountName, req.body.name),
-              updated_at: clock.now()
-            })
+            .set({ name, updated_at: clock.now() })
             .where('id', '=', ref.id)
             .execute()
+        }
         if (Object.hasOwn(req.body ?? {}, 'leagueAgeCutoff')) {
           if (ref.kind !== 'league')
             throw badRequest('League age cutoff belongs to a league')
@@ -1211,16 +1247,16 @@ export function groupRoutes(
         }
         if (Object.hasOwn(req.body ?? {}, 'playingTimeRules')) {
           if (ref.kind === 'league')
-            throw badRequest('Playing time rules belong to a season or team')
+            throw badRequest('Playing time rules belong to a division or team')
           // The whole set, cleaned: a team's override never follows a later
-          // change to its season. Null is none on a season, and on a team
-          // follows its season's.
+          // change to its division. Null is none on a division, and on a team
+          // follows its division's.
           const rules =
             req.body.playingTimeRules === null
               ? null
               : clean(asPlayingTimeRules, req.body.playingTimeRules)
           await trx
-            .updateTable(ref.kind === 'season' ? 'seasons' : 'teams')
+            .updateTable(ref.kind === 'division' ? 'divisions' : 'teams')
             .set({
               playing_time_rules: rules,
               updated_at: clock.now()
@@ -1228,7 +1264,7 @@ export function groupRoutes(
             .where('id', '=', ref.id)
             .execute()
         }
-        if (ref.kind !== 'season' && req.body?.locality != null) {
+        if (ref.kind !== 'division' && req.body?.locality != null) {
           const locality = clean(asLocality, req.body.locality)
           await trx
             .updateTable(ref.kind === 'team' ? 'teams' : 'leagues')
@@ -1236,19 +1272,112 @@ export function groupRoutes(
             .where('id', '=', ref.id)
             .execute()
         }
+        const datesSent =
+          Object.hasOwn(req.body ?? {}, 'startsOn') ||
+          Object.hasOwn(req.body ?? {}, 'endsOn') ||
+          req.body?.timezone != null
+        const seasonId: unknown = req.body?.seasonId
+        // Null takes a division out of its season, back to its league.
+        const leavesSeason =
+          req.body != null &&
+          Object.hasOwn(req.body, 'seasonId') &&
+          req.body.seasonId === null
+        const override: unknown = req.body?.datesOverridden
+        if (ref.kind !== 'division' && (seasonId != null || leavesSeason))
+          throw badRequest('Only a division belongs to a season')
+        // The dates that applied before this edit.
+        let dates:
+          { starts_on: string; ends_on: string; timezone: string } | undefined
         if (
-          ref.kind === 'season' &&
-          (Object.hasOwn(req.body ?? {}, 'startsOn') ||
-            Object.hasOwn(req.body ?? {}, 'endsOn') ||
-            req.body?.timezone != null)
+          ref.kind === 'division' &&
+          (datesSent || seasonId != null || leavesSeason || override != null)
         ) {
           const row = await trx
-            .selectFrom('seasons')
-            .select(['starts_on', 'ends_on', 'timezone', 'year'])
+            .selectFrom('divisions')
+            .select([
+              'league_id',
+              'season_id',
+              'starts_on',
+              'ends_on',
+              'timezone'
+            ])
+            .where('id', '=', ref.id)
+            .executeTakeFirstOrThrow()
+          dates = row
+          // True says what sent dates already do; alone it has nothing to
+          // override with.
+          if (
+            override != null &&
+            override !== false &&
+            (override !== true || !datesSent)
+          )
+            throw badRequest('Choose the dates to override with')
+          if (override === false && datesSent)
+            throw badRequest("Choose the season's dates or dates of its own")
+          let season = row.season_id
+          if (seasonId != null) {
+            // Into another season of its league, which its league's
+            // administrators arrange. The season it leaves stays.
+            if (typeof seasonId !== 'string' || !isId('season', seasonId))
+              throw badRequest('Choose a season of this league')
+            if (row.league_id == null)
+              throw badRequest('Add this division to a league first')
+            await requireGroupAdmin(trx, actor, {
+              kind: 'league',
+              id: row.league_id
+            })
+            const target = await trx
+              .selectFrom('seasons')
+              .select('league_id')
+              .where('id', '=', seasonId)
+              .executeTakeFirst()
+            if (target == null)
+              throw badRequest('Choose a season of this league')
+            if (target.league_id !== row.league_id)
+              throw conflict('That season belongs to another league')
+            if (seasonId !== row.season_id) {
+              await refuseSeasonConflict(trx, ref.id, seasonId)
+              // Without an override it takes the season's dates.
+              await withDivisionConflict(
+                async () =>
+                  await trx
+                    .updateTable('divisions')
+                    .set({ season_id: seasonId })
+                    .where('id', '=', ref.id)
+                    .execute()
+              )
+              season = seasonId
+            }
+          }
+          if (leavesSeason && row.season_id != null) {
+            if (row.league_id != null)
+              await requireGroupAdmin(trx, actor, {
+                kind: 'league',
+                id: row.league_id
+              })
+            // Its dates, the season's until now, stay as its own.
+            await trx
+              .updateTable('divisions')
+              .set({ season_id: null, dates_overridden: false })
+              .where('id', '=', ref.id)
+              .execute()
+            season = null
+          }
+          if (override === false && season != null)
+            await trx
+              .updateTable('divisions')
+              .set({ dates_overridden: false })
+              .where('id', '=', ref.id)
+              .execute()
+        }
+        if (ref.kind === 'division' && datesSent) {
+          const row = await trx
+            .selectFrom('divisions')
+            .select(['season_id', 'starts_on', 'ends_on', 'timezone'])
             .where('id', '=', ref.id)
             .executeTakeFirstOrThrow()
           if (req.body.startsOn === null || req.body.endsOn === null)
-            throw badRequest('A season needs a start and an end')
+            throw badRequest('A division needs a start and an end')
           const start =
             req.body.startsOn == null
               ? calendarDateText(row.starts_on)
@@ -1258,41 +1387,37 @@ export function groupRoutes(
               ? calendarDateText(row.ends_on)
               : clean(asCalendarDate, req.body.endsOn)
           if (start == null || end == null)
-            throw badRequest('A season needs a start and an end')
+            throw badRequest('A division needs a start and an end')
           if (end < start) throw badRequest('End date precedes start date')
-          const timezone = req.body.timezone ?? row.timezone
-          try {
-            new Intl.DateTimeFormat('en', { timeZone: timezone }).format()
-          } catch {
-            throw badRequest('Choose a timezone')
-          }
+          const timezone = clean(asTimezone, req.body.timezone ?? row.timezone)
+          // A division in a season keeps these as its own from now on.
           await trx
-            .updateTable('seasons')
+            .updateTable('divisions')
             .set({
               starts_on: start,
               ends_on: end,
               timezone,
-              year: Number(start.slice(0, 4))
+              year: Number(start.slice(0, 4)),
+              ...(row.season_id == null ? {} : { dates_overridden: true })
             })
             .where('id', '=', ref.id)
             .execute()
+        }
+        if (ref.kind === 'division' && dates != null) {
+          // What a pending request agreed to no longer holds.
+          const after = await trx
+            .selectFrom('divisions')
+            .select(['starts_on', 'ends_on', 'timezone'])
+            .where('id', '=', ref.id)
+            .executeTakeFirstOrThrow()
           if (
-            start !== calendarDateText(row.starts_on) ||
-            end !== calendarDateText(row.ends_on) ||
-            timezone !== row.timezone
+            calendarDateText(after.starts_on) !==
+              calendarDateText(dates.starts_on) ||
+            calendarDateText(after.ends_on) !==
+              calendarDateText(dates.ends_on) ||
+            after.timezone !== dates.timezone
           )
-            await trx
-              .updateTable('group_requests')
-              .set({ status: 'superseded', resolved_at: clock.now() })
-              .where('kind', 'in', ['participation', 'parent'])
-              .where('status', '=', 'pending')
-              .where(eb =>
-                eb.or([
-                  eb(sql<string>`terms->>'seasonId'`, '=', ref.id),
-                  sql<boolean>`(terms->'preview'->'expected') ? ${`season:${ref.id}`}`
-                ])
-              )
-              .execute()
+            await supersedeDatedRequests(trx, [ref.id], clock.now())
         }
         const picture =
           req.body?.picture ??

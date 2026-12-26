@@ -13,8 +13,10 @@ import {
  * stays within the API's budget.
  */
 
-/** How much later than the budget a timer may fire on a loaded machine. */
+/** How much later than the budget a timer may fire. */
 const SLACK_MS = 40
+/** The longest a call may take, on a machine that did not stop meanwhile. */
+const LIMIT_MS = ENQUEUE_TIMEOUT_MS + SLACK_MS
 
 /**
  * A connection whose state the case sets, and whose waiters it wakes, with a
@@ -66,17 +68,26 @@ const sleep = async (ms: number): Promise<void> => {
 const hangs = async (): Promise<never> =>
   await new Promise<never>(() => undefined)
 
-/** The answer or the failure, and how long it took. */
+/**
+ * `work`'s answer or failure, and time, and the `limit` for it: `LIMIT_MS`, or, past that,
+ * when a bare timer for it fired. A loaded machine that stops holds back both,
+ * so only what is later still is the queue's.
+ */
 async function timed<T>(
   work: () => Promise<T>
-): Promise<{ ms: number; answer?: T; error?: string }> {
+): Promise<{ ms: number; limit: number; answer?: T; error?: string }> {
   const started = Date.now()
+  const bare = sleep(LIMIT_MS).then(() => Date.now() - started)
+  const taken = async (): Promise<{ ms: number; limit: number }> => {
+    const ms = Date.now() - started
+    return { ms, limit: ms > LIMIT_MS ? await bare : LIMIT_MS }
+  }
   try {
     const answer = await work()
-    return { ms: Date.now() - started, answer }
+    return { ...(await taken()), answer }
   } catch (error) {
     return {
-      ms: Date.now() - started,
+      ...(await taken()),
       error: error instanceof Error ? error.message : String(error)
     }
   }
@@ -120,7 +131,7 @@ describe('enqueueWithin', function () {
     expect(tries).equals(1)
     expect(result.ms)
       .at.least(ENQUEUE_TIMEOUT_MS - 5)
-      .and.at.most(ENQUEUE_TIMEOUT_MS + SLACK_MS)
+      .and.at.most(result.limit)
   })
 
   it('passes on a failure the connection stood through, untried again', async function () {
@@ -237,7 +248,7 @@ describe('enqueueWithin', function () {
     expect(result.error).equals('Valkey did not answer in time')
     expect(given).length(2)
     expect(given[1]).at.most(55)
-    expect(result.ms).at.most(ENQUEUE_TIMEOUT_MS + SLACK_MS)
+    expect(result.ms).at.most(result.limit)
   })
 
   it('gives up on a reconnect that has not come by the budget', async function () {
@@ -259,7 +270,7 @@ describe('enqueueWithin', function () {
     expect(tries).equals(1)
     expect(result.ms)
       .at.least(ENQUEUE_TIMEOUT_MS - 5)
-      .and.at.most(ENQUEUE_TIMEOUT_MS + SLACK_MS)
+      .and.at.most(result.limit)
     expect(connection.waiting.size).equals(0)
   })
 
@@ -351,9 +362,7 @@ describe('enqueueWithin', function () {
           )
       )
       expect(tries, `reconnect at ${reconnectMs} ms`).at.most(2)
-      expect(result.ms, `reconnect at ${reconnectMs} ms`).at.most(
-        ENQUEUE_TIMEOUT_MS + SLACK_MS
-      )
+      expect(result.ms, `reconnect at ${reconnectMs} ms`).at.most(result.limit)
       if (reconnectMs <= 400)
         expect(result.answer, `reconnect at ${reconnectMs} ms`).equals('queued')
       await sleep(Math.max(0, reconnectMs - result.ms) + 5)

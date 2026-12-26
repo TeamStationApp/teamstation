@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 import { expect } from 'chai'
@@ -58,7 +58,11 @@ describe('stills of a closed live Space recording', function () {
       const jpeg = Buffer.from(
         await (await fetch(response.headers.get('location')!)).arrayBuffer()
       )
-      expect(jpeg.equals(await readFile(join(f.remote, expected)))).equals(true)
+      const stored = resolve(f.remote, expected)
+      if (!stored.startsWith(resolve(f.remote) + sep)) {
+        throw new Error('The still is stored outside the fixture store')
+      }
+      expect(jpeg.equals(await readFile(stored))).equals(true)
       expect(
         f.requests
           .filter(r => r.method === 'GET' && r.key.endsWith('.m4s'))

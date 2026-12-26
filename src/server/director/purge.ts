@@ -135,7 +135,7 @@ export async function purgeReplacedRecordings(options: {
           .where('id', '=', videoId)
           .returning('game_id as gameId')
           .executeTakeFirst()
-        // One video fewer on its season's row: Home's lists are told.
+        // One video fewer on its division's row: Home's lists are told.
         if (deleted?.gameId != null) await noteGameFigures(trx, deleted.gameId)
       })
       gone.push(videoId)

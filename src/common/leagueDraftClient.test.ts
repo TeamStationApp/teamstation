@@ -94,11 +94,10 @@ describe('typed draft requests', () => {
       id,
       leagueId: league,
       name: 'Draft',
-      seasonId: 'spring',
+      season: { id: 'spring', name: 'Spring' },
       state: 'setup',
       version: 0,
       canAdmin: false,
-      seasonName: 'Spring',
       nextTeamId: null,
       teams: [],
       picks: [],
@@ -108,12 +107,26 @@ describe('typed draft requests', () => {
       editableSources: []
     }
     expect((await api.board(league, id)).unavailablePlayerIds).deep.eq([])
+    expect((await api.board(league, id)).pickedElsewhere).deep.eq([])
+    // The board since a token: the whole of it, or that nothing changed.
+    expect((await api.boardSince(league, id, 'a+b'))?.name).eq('Draft')
+    expect(calls.at(-1)?.[1]).eq(root + '?since=a%2Bb')
+    const changed = response
+    response = { unchanged: true }
+    expect(await api.boardSince(league, id, 'a+b')).eq(null)
+    response = changed
     response = {
       ...(response as Record<string, unknown>),
       unavailablePlayerIds: ['disabled'],
+      pickedElsewhere: [
+        { userId: 'disabled', draft: { id: 'minors', name: 'Minors' } }
+      ],
       mappingWarnings: ['spring rubric']
     }
     const cleaned = await api.board(league, id)
+    expect(cleaned.pickedElsewhere).deep.eq([
+      { userId: 'disabled', draft: { id: 'minors', name: 'Minors' } }
+    ])
     expect(cleaned.unavailablePlayerIds).deep.eq(['disabled'])
     expect(cleaned.mappingWarnings).deep.eq(['spring rubric'])
     const source = {
@@ -176,7 +189,7 @@ describe('typed draft requests', () => {
     })
     expect(refused).eq(true)
   })
-  it('asks the draft team search for one season and keeps the lines Search draws a team with', async () => {
+  it('asks the draft team search for one division and keeps the lines Search draws a team with', async () => {
     const paths: string[] = []
     const api = leagueDraftClient(
       async <T>(

@@ -3,7 +3,7 @@ import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act, useLayoutEffect, useState } from 'react'
+import React, { act, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -22,7 +22,11 @@ import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase } from './contentEase'
-import { useMovedTransition } from './presenceMotion'
+import {
+  useMovedTransition,
+  useMovedTransitions,
+  useReorderedRows
+} from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import { Swapped } from './Swapped'
 import { SharedMotionPreference } from './useMotionPreference'
@@ -157,9 +161,9 @@ function laidOutAsDrawn(
 }
 
 /** Has Reveal run as on a phone; the function returned puts the web back. */
-function onPhone(): () => void {
+function onPhone(phone: 'ios' | 'android' = 'ios'): () => void {
   const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
-  Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+  Object.defineProperty(Platform, 'OS', { ...os, value: phone })
   return () => {
     Object.defineProperty(Platform, 'OS', os)
   }
@@ -498,6 +502,45 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     expect(parseFloat(heightOf()) - before).closeTo(30, 1)
     await wait(400)
     expect(heightOf()).equals('auto')
+  })
+
+  it('swapping cards, holds the page’s height while the shorter one is measured, and shrinks to it once the old one has faded', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 400 }
+    restore = laidOutAsDrawn(heights)
+    /** The box's height as its new card's own parts are measured. */
+    const measured: string[] = []
+    function Card({ label }: { label: string }): React.ReactElement {
+      React.useLayoutEffect(() => {
+        measured.push(heightOf())
+      }, [label])
+      return <Text>{label}</Text>
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r" swaps>
+        <Card label={label} />
+      </Reveal>
+    )
+    await render(view('Review'))
+    expect(heightOf()).equals('auto')
+    // Drawn again as tall, it is as tall as its children again.
+    await render(view('Review, again'))
+    expect(measured.at(-1)).equals('400px')
+    expect(heightOf()).equals('auto')
+    heights.r = 100
+    await render(view('Search'))
+    expect(measured.at(-1)).equals('400px')
+    await wait(50)
+    expect(parseFloat(heightOf())).equals(400)
+    await wait(110)
+    expect(parseFloat(heightOf())).lessThan(400)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    // A taller card grows at once.
+    heights.r = 300
+    await render(view('Review'))
+    await wait(60)
+    expect(parseFloat(heightOf())).greaterThan(100)
   })
 
   it('stands at its height as what hid it shows it again, its size observed as nothing meanwhile', async () => {
@@ -1251,6 +1294,31 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('auto')
     await wait(60)
     expect(heightOf()).equals('auto')
+  })
+
+  it('grows from nothing in a box that lays its children out at their own height: one that hid what it cuts would lay them out no taller than itself', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 64 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    await render(
+      <Reveal testID="r" appear>
+        <Text>Majors</Text>
+      </Reveal>
+    )
+    expect(outer()!.style.overflowY).equals('scroll')
+    await wait(80)
+    const midway = parseFloat(heightOf())
+    expect(midway).greaterThan(0)
+    expect(midway).lessThan(64)
+    expect(outer()!.style.overflowY).equals('scroll')
+    await wait(300)
+    expect(heightOf()).equals('auto')
+    expect(outer()!.style.overflowY).equals('visible')
   })
 
   it('asked to wait, shown again as it goes, stands where it was turned back and never closes further', async () => {
@@ -2024,5 +2092,231 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+})
+
+describe('useMovedTransitions', () => {
+  type Moves = Record<'teams' | 'leagues', BaseAnimationBuilder | undefined>
+  function Lists({
+    teams,
+    leagues,
+    seen
+  }: {
+    teams: string
+    leagues: string
+    seen: (moves: Moves) => void
+  }): React.ReactElement {
+    seen(useMovedTransitions({ teams, leagues }))
+    return <Text>{teams + leagues}</Text>
+  }
+
+  it('gives a list’s rows a move only as their own list changes, not as one above them does', async () => {
+    let last: Moves | undefined
+    const record = (moves: Moves): void => {
+      last = moves
+    }
+    await prefer(true)
+    await render(<Lists teams="a" leagues="x" seen={record} />)
+    await wait(0)
+    await render(<Lists teams="a,b" leagues="x" seen={record} />)
+    expect(last?.teams, 'the list that grew').not.equals(undefined)
+    expect(last?.leagues, 'the one its section carries').equals(undefined)
+    await render(<Lists teams="a,b" leagues="x,y" seen={record} />)
+    expect(last?.teams).equals(undefined)
+    expect(last?.leagues).not.equals(undefined)
+  })
+})
+
+describe('useReorderedRows', () => {
+  /**
+   * A list as its screens draw it: through `useLeaving`, which sets state in
+   * the render that is given a new order, so React runs that render twice.
+   */
+  function Reordered({
+    order,
+    drops,
+    seen
+  }: {
+    order: string
+    /** This order comes of the reader's own drop. */
+    drops: boolean
+    seen: (moved: BaseAnimationBuilder | undefined, rows: string) => void
+  }): React.ReactElement {
+    const dropped = useRef(false)
+    const [given, setGiven] = useState(order)
+    if (given !== order) {
+      // As a drop's handler turns it on, before the render it makes.
+      if (drops) dropped.current = true
+      setGiven(order)
+    }
+    const items = useMemo(() => order.split(' '), [order])
+    const rows = useLeaving(items, item => item)
+    const moved = useReorderedRows(rows.entries, dropped)
+    // What was committed, not each pass of the render.
+    useLayoutEffect(() => {
+      seen(moved.layout, moved.rows.map(row => row.key).join(' '))
+    })
+    return <Text>{order}</Text>
+  }
+
+  it('slides rows put back in order, in that render only, and gives a drop none', async () => {
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    const record = (moved: BaseAnimationBuilder | undefined): void => {
+      seen.push(moved)
+    }
+    /** What the commits of one order gave, the first given if any was. */
+    const given = async (
+      order: string,
+      drops = false
+    ): Promise<BaseAnimationBuilder | undefined> => {
+      seen.length = 0
+      await render(<Reordered order={order} drops={drops} seen={record} />)
+      return seen.find(moved => moved != null)
+    }
+    await prefer(false)
+    expect(await given('a b')).equals(undefined)
+    await wait(0)
+    // The reader's own drop lands in its gap.
+    expect(await given('b a', true)).equals(undefined)
+    // Cancel puts the rows back: they slide, in that render only.
+    const slide = await given('a b')
+    expect(slide).not.equals(undefined)
+    expect(await given('a b')).equals(undefined)
+    // A row that joins or leaves moves none of the others.
+    expect(await given('a c b')).equals(undefined)
+    expect(await given('a b')).equals(undefined)
+    // With Reduce Motion they cross-fade instead.
+    await prefer(true)
+    expect(await given('a b')).equals(undefined)
+    await wait(0)
+    const fade = await given('b a')
+    expect(fade).not.equals(undefined)
+    expect(fade).not.equals(slide)
+  })
+
+  describe('on Android', () => {
+    let restore: () => void
+    /** Each commit: the rows as drawn, and whether they were given a slide. */
+    let drawn: Array<[string, boolean]>
+    const show = async (order: string, drops = false): Promise<void> => {
+      await render(
+        <Reordered
+          order={order}
+          drops={drops}
+          seen={(moved, rows) => {
+            drawn.push([rows, moved != null])
+          }}
+        />
+      )
+    }
+
+    beforeEach(() => {
+      restore = onPhone('android')
+      drawn = []
+    })
+    afterEach(() => {
+      restore()
+    })
+
+    it('gives the slide a frame before the rows change places', async () => {
+      await prefer(false)
+      holdTime()
+      await show('a b c')
+      drawn = []
+      await show('c a b')
+      expect(drawn).deep.equals([['a b c', true]])
+      await pass(20)
+      expect(drawn).deep.equals([
+        ['a b c', true],
+        ['c a b', true]
+      ])
+      // The next move is told of its slide anew.
+      drawn = []
+      await show('a b c')
+      await pass(20)
+      expect(drawn).deep.equals([
+        ['c a b', true],
+        ['a b c', true]
+      ])
+      drawn = []
+      await show('a b c')
+      expect(drawn).deep.equals([['a b c', false]])
+    })
+
+    it('never slides a row back past where it stood, however early its first frame', async () => {
+      await prefer(false)
+      holdTime()
+      let slide: BaseAnimationBuilder | undefined
+      const seen = (moved: BaseAnimationBuilder | undefined): void => {
+        slide = moved
+      }
+      await render(<Reordered order="a b" drops={false} seen={seen} />)
+      await render(<Reordered order="b a" drops={false} seen={seen} />)
+      const { easingV: ease } = slide as unknown as {
+        easingV: (progress: number) => number
+      }
+      expect(ease(-0.08)).equals(0)
+      expect(ease(0.5)).within(0.5, 1)
+      expect(ease(1.1)).closeTo(1, 1e-12)
+    })
+
+    it('draws a drop, and a row that joins, where they go at once', async () => {
+      await prefer(false)
+      holdTime()
+      await show('a b')
+      drawn = []
+      await show('b a', true)
+      await show('b c a')
+      await pass(20)
+      expect(drawn).deep.equals([
+        ['b a', false],
+        ['b c a', false]
+      ])
+    })
+
+    it('keeps a row that joins with the move in its place while the others wait', async () => {
+      await prefer(false)
+      holdTime()
+      await show('a b')
+      drawn = []
+      await show('b n a')
+      await pass(20)
+      expect(drawn).deep.equals([
+        ['a n b', true],
+        ['b n a', true]
+      ])
+    })
+
+    it('goes to the newest order when another comes while it waits', async () => {
+      await prefer(false)
+      holdTime()
+      await show('a b c')
+      drawn = []
+      await show('b a c')
+      await show('c b a')
+      await pass(20)
+      expect(drawn).deep.equals([
+        ['a b c', true],
+        ['a b c', true],
+        ['c b a', true]
+      ])
+    })
+
+    it('cross-fades at once with Reduce Motion, and waits for nothing once gone', async () => {
+      await prefer(true)
+      holdTime()
+      await show('a b')
+      drawn = []
+      await show('b a')
+      await pass(20)
+      expect(drawn).deep.equals([['b a', true]])
+      await prefer(false)
+      await show('b a')
+      drawn = []
+      await show('a b')
+      await render(<Text>elsewhere</Text>)
+      await pass(20)
+      expect(drawn).deep.equals([['b a', true]])
+    })
   })
 })

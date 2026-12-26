@@ -18,11 +18,13 @@ import type {
 import type { RatingDefinition } from './assessmentRubric'
 import type {
   AssessmentDetail,
+  AssessmentList,
   AssessmentPersonDetail,
   AssessmentResults,
   AssessmentState,
   AssessmentSummary
 } from './leagueAssessments'
+import { asSeasonRef, type SeasonPlayerChoice } from './seasons'
 
 type Request = <T>(
   method: string,
@@ -42,6 +44,7 @@ const player = {
 const summary = {
   id: asString,
   leagueId: asString,
+  season: asSeasonRef,
   name: asString,
   state: asLiteral('setup', 'open', 'closed'),
   version: asNumber,
@@ -75,7 +78,11 @@ const asDetail: Cleaner<AssessmentDetail> = asObject({
   players: asArray(asObject(player)),
   assessors: asArray(asObject(person))
 })
-const result: Cleaner<AssessmentResults> = asObject({
+/** Results as read, with what a poll sends back to ask only for a change. */
+export type ReadResults = AssessmentResults & { token?: string }
+const result: Cleaner<ReadResults> = asObject({
+  // A server from before the token sends none.
+  token: asOptional(asString),
   assessment: asDetail,
   players: asArray(
     asObject({
@@ -144,32 +151,51 @@ const collection = (league: string): string =>
   '/leagues/' + enc(league) + '/assessments'
 const record = (league: string, id: string): string =>
   collection(league) + '/' + enc(id)
-/** `?state=a&state=b`, one per state asked for; nothing with none. */
-export function stateQuery(state: readonly string[] | undefined): string {
-  if (state == null || state.length === 0) return ''
-  return '?' + state.map(each => 'state=' + enc(each)).join('&')
+/** What narrows a list of a league's assessments or drafts. */
+export interface ProgramFilter<State extends string> {
+  /** Only those in this season. */
+  season?: string
+  /** Only those in one of these states. */
+  state?: readonly State[]
 }
+/** `?season=s&state=a&state=b`, one state each asked for; nothing with none. */
+export function programQuery({
+  season,
+  state = []
+}: ProgramFilter<string>): string {
+  const asked = [
+    ...(season == null ? [] : ['season=' + enc(season)]),
+    ...state.map(each => 'state=' + enc(each))
+  ]
+  return asked.length === 0 ? '' : '?' + asked.join('&')
+}
+
+/** The read of a league's assessments, or those of them `filter` keeps. */
+export function assessmentsPath(
+  league: string,
+  filter: ProgramFilter<AssessmentState> = {}
+): string {
+  return collection(league) + programQuery(filter)
+}
+export const asAssessmentList: Cleaner<AssessmentList> = asObject({
+  canAdmin: asBoolean,
+  season: asOptional(asSeasonRef),
+  assessments: asArray(asObject(summary))
+})
 
 // The request cleaners supply each endpoint's return type.
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function leagueAssessmentClient(request: Request) {
   return {
-    /** The league's assessments; with `state`, only those in these states. */
+    /** The league's assessments, or those of them `filter` keeps. */
     list: async (
       league: string,
-      filter: { state?: readonly AssessmentState[] } = {}
-    ): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> =>
-      await request(
-        'GET',
-        collection(league) + stateQuery(filter.state),
-        asObject({
-          canAdmin: asBoolean,
-          assessments: asArray(asObject(summary))
-        })
-      ),
+      filter: ProgramFilter<AssessmentState> = {}
+    ): Promise<AssessmentList> =>
+      await request('GET', assessmentsPath(league, filter), asAssessmentList),
     create: async (
       league: string,
-      data: { id: string; name: string; copyFrom?: string }
+      data: { id: string; seasonId: string; name: string; copyFrom?: string }
     ) =>
       await request(
         'POST',
@@ -193,6 +219,22 @@ export function leagueAssessmentClient(request: Request) {
             : '?' + players.map(player => 'player=' + enc(player)).join('&')),
         result
       ),
+    /** The results, or null when nothing changed since those `token` came with. */
+    resultsSince: async (
+      league: string,
+      id: string,
+      token: string
+    ): Promise<ReadResults | null> => {
+      const answer = await request(
+        'GET',
+        record(league, id) + '/results?since=' + enc(token),
+        asEither(asObject({ unchanged: asLiteral(true) }), result)
+      )
+      return 'unchanged' in answer ? null : answer
+    },
+    /** The assessment with every player, and of the readings only the caller's. */
+    myResults: async (league: string, id: string) =>
+      await request('GET', record(league, id) + '/results?assessor=me', result),
     /** Each added player's or assessor's picture and associations line. */
     people: async (
       league: string,
@@ -235,6 +277,18 @@ export function leagueAssessmentClient(request: Request) {
         remove ? 'DELETE' : 'PUT',
         record(league, id) + '/' + kind + '/' + enc(userId),
         version,
+        data
+      ),
+    /** Adds players of the season: those named, or everybody but some. */
+    addFromSeason: async (
+      league: string,
+      id: string,
+      data: { version: number } & SeasonPlayerChoice
+    ) =>
+      await request(
+        'POST',
+        record(league, id) + '/season-players',
+        asObject({ version: asNumber, added: asNumber }),
         data
       ),
     number: async (league: string, id: string, expected: number) =>

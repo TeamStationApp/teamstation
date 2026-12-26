@@ -12,15 +12,17 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { asLeagueAgeCutoff } from './leagueAge'
-import { stateQuery } from './leagueAssessmentClient'
+import { type ProgramFilter, programQuery } from './leagueAssessmentClient'
 import type {
   DraftBoard,
   DraftChoices,
+  DraftList,
   DraftPickOrder,
   DraftSummary,
   DraftTeamPage,
   ImportPreview
 } from './leagueDrafts'
+import { asSeasonRef } from './seasons'
 
 type Request = <T>(
   method: string,
@@ -33,7 +35,7 @@ const summary = {
   id: asString,
   name: asString,
   leagueId: asString,
-  seasonId: asString,
+  season: asSeasonRef,
   state,
   version: asNumber,
   // A server from before pick orders ran every draft round robin.
@@ -64,10 +66,14 @@ const metric = asObject({
 })
 const board: Cleaner<DraftBoard> = asObject({
   ...summary,
+  token: asOptional(asString),
   canAdmin: asBoolean,
   unavailablePlayerIds: asOptional(asArray(asString), () => []),
+  pickedElsewhere: asOptional(
+    asArray(asObject({ userId: asString, draft: asSeasonRef })),
+    () => []
+  ),
   mappingWarnings: asOptional(asArray(asString), () => []),
-  seasonName: asString,
   seasonYear: asOptional(asNumber),
   leagueAgeCutoff: asEither(asNull, asOptional(asLeagueAgeCutoff)),
   nextTeamId: nullableText,
@@ -251,11 +257,11 @@ interface VersionedDraft {
   version: number
 }
 interface LeagueDraftClient {
-  /** The league's drafts; with `state`, only those in these states. */
+  /** The league's drafts, or those of them `filter` keeps. */
   list: (
     leagueId: string,
-    filter?: { state?: ReadonlyArray<DraftSummary['state']> }
-  ) => Promise<{ canAdmin: boolean; drafts: DraftSummary[] }>
+    filter?: ProgramFilter<DraftSummary['state']>
+  ) => Promise<DraftList>
   create: (
     leagueId: string,
     id: string,
@@ -264,6 +270,12 @@ interface LeagueDraftClient {
     pickOrder?: DraftPickOrder
   ) => Promise<{ id: string }>
   board: (leagueId: string, id: string) => Promise<DraftBoard>
+  /** The board, or null when nothing changed since the one `token` came with. */
+  boardSince: (
+    leagueId: string,
+    id: string,
+    token: string
+  ) => Promise<DraftBoard | null>
   /** The season's teams a draft may add, as Search draws them. */
   teams: (
     leagueId: string,
@@ -316,14 +328,22 @@ interface LeagueDraftClient {
     data: DraftPickInput
   ) => Promise<VersionedDraft>
 }
+/** The read of a league's drafts, or those of them `filter` keeps. */
+export function draftsPath(
+  leagueId: string,
+  filter: ProgramFilter<DraftSummary['state']> = {}
+): string {
+  return root(leagueId) + programQuery(filter)
+}
+export const asDraftList: Cleaner<DraftList> = asObject({
+  canAdmin: asBoolean,
+  season: asOptional(asSeasonRef),
+  drafts: asArray(asObject(summary))
+})
 export function leagueDraftClient(request: Request): LeagueDraftClient {
   return {
     list: async (leagueId, filter = {}) =>
-      await request(
-        'GET',
-        root(leagueId) + stateQuery(filter.state),
-        asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
-      ),
+      await request('GET', draftsPath(leagueId, filter), asDraftList),
     create: async (leagueId, id, name, seasonId, pickOrder) =>
       await request('POST', root(leagueId), asObject({ id: asString }), {
         id,
@@ -333,6 +353,14 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
       }),
     board: async (leagueId, id) =>
       await request('GET', one(leagueId, id), board),
+    boardSince: async (leagueId, id, token) => {
+      const answer = await request(
+        'GET',
+        `${one(leagueId, id)}?since=${encodeURIComponent(token)}`,
+        asEither(asObject({ unchanged: asLiteral(true) }), board)
+      )
+      return 'unchanged' in answer ? null : answer
+    },
     teams: async (leagueId, seasonId, query) => {
       // By its string: React Native's URLSearchParams copies another
       // instance's own fields, which adds a stray key the server refuses.

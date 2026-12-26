@@ -9,6 +9,7 @@ import {
   TeamStationClient
 } from '../common/api'
 import { HttpError } from '../common/errors'
+import { makeId } from '../common/ids'
 import { COALESCE_MS } from '../common/screenScope'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
@@ -16,10 +17,12 @@ import { fakeSockets } from '../test/fakeScoreboardSocket'
 import { fill, mount, press, settle, unmount } from '../test/gameFormDom'
 import { App } from './App'
 import { setApprovalHoldForTests } from './chat/deviceApprovals'
+import { routePath } from './navigation/routes'
 import { showRoute } from './navigation/useAddressBar'
 import { RELEASE_TIMEOUT_MS } from './platform/pushState'
 import type { StoredUser } from './platform/storedUser'
 import type { DocumentStore, StoredDocument } from './sync/cacheStore'
+import { HOME_DIVISIONS, HOME_LISTS } from './sync/documentKeys'
 
 const ICHIRO: StoredUser = {
   id: userIdOfGumbo(51),
@@ -134,8 +137,8 @@ describe('the phone session with no signal', () => {
     api.myRoles = async () => ({ teams: {}, guardianOf: [] })
     api.hasNotifications = async () => false
     api.teams = async () => []
-    api.home = async () => ({ teams: [], seasons: [], leagues: [] })
-    api.seasons = async () => []
+    api.home = async () => ({ teams: [], divisions: [], leagues: [] })
+    api.divisions = async () => []
     api.ownGroups = async () => []
     api.follows = async () => []
     api.guardedPlayers = async () => []
@@ -178,6 +181,188 @@ describe('the phone session with no signal', () => {
     expect(users, 'the stored user is kept').deep.equals([])
     expect(caches.opened).deep.equals([ICHIRO.id])
     expect(caches.destroyed).deep.equals([])
+  })
+
+  it('opens a link to a division from the phone’s own list with no signal, and asks once with one', async () => {
+    const division = {
+      id: makeId('division'),
+      leagueId: makeId('league'),
+      name: 'Majors',
+      year: 2027,
+      term: null,
+      ageGroup: null,
+      teams: 2,
+      games: 0,
+      videos: 0
+    }
+    // The client's own read, through the phone's store.
+    TeamStationClient.prototype.divisions = originals.divisions.value
+    const listed = (): number =>
+      fetched.filter(url => url.endsWith('/divisions')).length
+    const link = { name: 'division' as const, divisionId: division.id }
+    const caches = memoryCaches()
+    const app = (): React.ReactElement => (
+      <App
+        initialToken="token-one"
+        initialUser={ICHIRO}
+        documentCache={caches.open}
+      />
+    )
+    caches.files.set(
+      ICHIRO.id,
+      new Map([
+        [
+          HOME_DIVISIONS,
+          {
+            body: JSON.stringify([division]),
+            revision: '0',
+            serverDigest: null,
+            pending: false
+          }
+        ]
+      ])
+    )
+    netDown = true
+    showRoute(link, true)
+    await mount(app())
+    await settle(50)
+    expect(
+      window.location.pathname,
+      'the address is still the division’s'
+    ).equals(routePath(link))
+    expect(document.body.textContent).contains('Majors')
+    await unmount()
+
+    // With a signal the list answers before the session does: asked once.
+    netDown = false
+    fetched = []
+    globalThis.fetch = async (url: unknown) => {
+      fetched.push(String(url))
+      return String(url).endsWith('/divisions')
+        ? new Response(JSON.stringify([division]), { status: 200 })
+        : new Response('[]', { status: 200 })
+    }
+    answer = async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return asSessionUser({ ...ICHIRO })
+    }
+    showRoute(link, true)
+    await mount(app())
+    await settle(80)
+    expect(document.body.textContent).contains('Majors')
+    expect(listed(), 'the list is asked for once').equals(1)
+  })
+
+  it('looks a division’s link up a second time at most, not again after signing out and in', async () => {
+    const api = TeamStationClient.prototype
+    const division = {
+      id: makeId('division'),
+      leagueId: makeId('league'),
+      name: 'Majors',
+      year: 2027,
+      term: null,
+      ageGroup: null,
+      teams: 2,
+      games: 0,
+      videos: 0,
+      logoUrl: null,
+      leaguePictureUrl: null,
+      leagueName: null,
+      season: null,
+      endsOn: null
+    }
+    // Each lookup by the link, and none of the lists other screens read.
+    let looked = 0
+    api.divisions = async options => {
+      if (options?.offlineFirst !== true) return []
+      looked++
+      throw new HttpError('offline', 'Cannot reach TeamStation.')
+    }
+    api.signInWithPassword = async function (this: TeamStationClient) {
+      this.token = 'token-two'
+      return {
+        token: 'token-two',
+        expiresAt: '',
+        user: asSessionUser({ ...ICHIRO, id: userIdOfGumbo(52) })
+      }
+    }
+    showRoute({ name: 'division', divisionId: division.id }, true)
+    await mount(
+      <App
+        initialToken="token-one"
+        initialUser={ICHIRO}
+        documentCache={memoryCaches().open}
+      />
+    )
+    await settle(50)
+    expect(looked, 'before the session is known, and once it is').equals(2)
+    // The picture's menu, and Account in it.
+    await press('Account')
+    await settle(50)
+    await press('Account')
+    await settle(400)
+    await press('Sign out')
+    await settle(50)
+    api.divisions = async options => {
+      if (options?.offlineFirst === true) looked++
+      return [division]
+    }
+    await press('Use a password instead')
+    await fill('E-mail address', 'mookie@example.test')
+    await fill('Password', 'not-a-real-password')
+    await press('Sign in')
+    await settle(100)
+    expect(looked).equals(2)
+    expect(document.body.textContent).not.contains('Majors')
+  })
+
+  it('opens a link to a division from Home’s stored rows with no signal, whether the phone has no list or an old one', async () => {
+    const division = {
+      id: makeId('division'),
+      leagueId: makeId('league'),
+      name: 'Majors',
+      year: 2027,
+      term: null,
+      ageGroup: null,
+      teams: 2,
+      games: 0,
+      videos: 0
+    }
+    TeamStationClient.prototype.divisions = originals.divisions.value
+    const stored = (value: unknown): StoredDocument => ({
+      body: JSON.stringify(value),
+      revision: '0',
+      serverDigest: null,
+      pending: false
+    })
+    const home = stored({
+      teams: [],
+      divisions: [{ ...division, direct: true, source: 'member' }],
+      leagues: []
+    })
+    const link = { name: 'division' as const, divisionId: division.id }
+    netDown = true
+    const none: Array<[string, StoredDocument]> = []
+    const old: Array<[string, StoredDocument]> = [[HOME_DIVISIONS, stored([])]]
+    for (const list of [none, old]) {
+      const caches = memoryCaches()
+      caches.files.set(ICHIRO.id, new Map([[HOME_LISTS, home], ...list]))
+      showRoute(link, true)
+      await mount(
+        <App
+          initialToken="token-one"
+          initialUser={ICHIRO}
+          documentCache={caches.open}
+        />
+      )
+      await settle(50)
+      expect(
+        window.location.pathname,
+        'the address is still the division’s'
+      ).equals(routePath(link))
+      expect(document.body.textContent).contains('Majors')
+      await unmount()
+    }
   })
 
   it('starts the phone’s offline scoring set once signed in: it asks which games to keep', async () => {
@@ -867,7 +1052,7 @@ describe('the phone session with no signal', () => {
     let homeReads = 0
     TeamStationClient.prototype.home = async () => {
       homeReads++
-      return { teams: [], seasons: [], leagues: [] }
+      return { teams: [], divisions: [], leagues: [] }
     }
     await mount(
       <App

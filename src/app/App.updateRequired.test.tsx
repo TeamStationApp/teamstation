@@ -80,7 +80,7 @@ describe('the update required notice', () => {
     api.chatConversations = async () => []
     api.chatLinks = async () => []
     api.teams = async () => []
-    api.seasons = async () => []
+    api.divisions = async () => []
     api.ownGroups = async () => []
     api.follows = async () => []
     api.guardedPlayers = async () => []

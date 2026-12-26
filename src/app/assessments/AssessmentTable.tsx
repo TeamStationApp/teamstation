@@ -1,5 +1,13 @@
-import React, { useRef, useState } from 'react'
-import { PixelRatio, Platform, ScrollView, View } from 'react-native'
+import React, { useCallback, useReducer, useRef, useState } from 'react'
+import {
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  PixelRatio,
+  Platform,
+  ScrollView,
+  useWindowDimensions,
+  View
+} from 'react-native'
 
 import { StateCrossFade } from '../components/StateCrossFade'
 
@@ -29,6 +37,74 @@ function holdPlace(node: React.ComponentRef<typeof ScrollView> | null): void {
   element.style.overflowAnchor = 'none'
 }
 
+/** Rows are drawn and dropped this many at a time as the table scrolls. */
+const BLOCK = 10
+/** The least height a screen is taken to have, as one not yet measured has none. */
+const LEAST_SCREEN = 480
+
+/** The rows drawn, from `from` up to `to`, and the room of those that are not. */
+export interface TableWindow {
+  from: number
+  to: number
+  above: number
+  below: number
+}
+
+/**
+ * Of `count` rows of one height in a table scrolled by `offset`, those on the
+ * screen and a screen's worth above and below, in whole blocks. An `offset`
+ * past the end counts as the end: a table that got shorter moves its scroller
+ * without always saying so.
+ */
+export function tableWindow(
+  count: number,
+  height: number,
+  offset: number,
+  screen: number
+): TableWindow {
+  const at = Math.max(0, Math.min(offset, count * height - screen))
+  const from = Math.floor(Math.max(0, at - screen) / height / BLOCK) * BLOCK
+  const to = Math.min(
+    count,
+    Math.ceil((at + 2 * screen) / height / BLOCK) * BLOCK
+  )
+  return { from, to, above: from * height, below: (count - to) * height }
+}
+
+/**
+ * Which rows a long table draws: it draws again only once a scroll needs
+ * rows it has not drawn. Both of its halves take the same rows and the same
+ * room above and below them, so they stay in line.
+ */
+export function useTableWindow(
+  count: number,
+  height: number
+): TableWindow & {
+  handleScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void
+} {
+  const screen = Math.max(useWindowDimensions().height, LEAST_SCREEN)
+  const offset = useRef(0)
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const drawn = tableWindow(count, height, offset.current, screen)
+  const latest = useRef({ count, height, screen, from: 0, to: 0 })
+  latest.current = { count, height, screen, from: drawn.from, to: drawn.to }
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      offset.current = event.nativeEvent.contentOffset.y
+      const now = latest.current
+      const next = tableWindow(
+        now.count,
+        now.height,
+        offset.current,
+        now.screen
+      )
+      if (next.from !== now.from || next.to !== now.to) redraw()
+    },
+    []
+  )
+  return { ...drawn, handleScroll }
+}
+
 interface Props {
   fixedHeading: React.ReactNode
   headings: React.ReactNode
@@ -40,6 +116,10 @@ interface Props {
    * and keep the user's place. With none, nothing fades, not even at first.
    */
   bodyKey?: string
+  /** The headings' own key, where they stay through some of its changes. */
+  headingsKey?: string
+  /** The rows' scrolling, for `useTableWindow`. */
+  onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void
   onScrollBeginDrag?: () => void
   children?: React.ReactNode
 }
@@ -52,10 +132,13 @@ export function AssessmentTable({
   fixedRows,
   rows,
   bodyKey,
+  headingsKey = bodyKey,
+  onScroll,
   onScrollBeginDrag,
   children
 }: Props): React.ReactElement {
   const heading = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const data = useRef<React.ComponentRef<typeof ScrollView>>(null)
   /** How far the data columns are panned, for the headings to follow. */
   const panned = useRef(0)
   /** The data scroller's width, to clamp the pan to its new content. */
@@ -72,35 +155,54 @@ export function AssessmentTable({
     setGutter(Math.max(0, headingsWidth.current - viewport.current))
   }
   /**
+   * A browser pans the headings itself to show one the keyboard moves to:
+   * the data follows. Headings that stop short of the data, being narrower
+   * for a moment, are not such a pan. A phone never pans them, and there an
+   * event that comes late would stop the data's own scrolling.
+   */
+  const handleHeadingScroll = ({
+    nativeEvent: { contentOffset, contentSize, layoutMeasurement }
+  }: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    if (Platform.OS !== 'web') return
+    const { x } = contentOffset
+    const end = contentSize.width - layoutMeasurement.width
+    if (Math.abs(x - panned.current) < 1) return
+    if (x < panned.current && x >= end - 1) return
+    panned.current = x
+    data.current?.scrollTo({ x, animated: false })
+  }
+  /**
    * One part of the table, faded out and in by `bodyKey` when it is set:
    * out first, so a narrower or shorter table clamps its scrollers' offsets
    * while none of it shows.
    */
-  const part = (node: React.ReactNode): React.ReactNode =>
-    bodyKey == null ? (
+  const part = (node: React.ReactNode, key = bodyKey): React.ReactNode =>
+    key == null ? (
       node
     ) : (
-      <StateCrossFade id={bodyKey} sequential>
+      <StateCrossFade id={key} sequential>
         {node}
       </StateCrossFade>
     )
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: 'row' }}>
-        {part(fixedHeading)}
+        {part(fixedHeading, headingsKey)}
         <ScrollView
           testID="assessment-column-headings"
           ref={heading}
           horizontal
           scrollEnabled={false}
           showsHorizontalScrollIndicator={false}
+          onScroll={handleHeadingScroll}
+          scrollEventThrottle={16}
           onLayout={e => {
             headingsWidth.current = e.nativeEvent.layout.width
             measure()
           }}
           contentContainerStyle={{ paddingRight: gutter }}
         >
-          {part(headings)}
+          {part(headings, headingsKey)}
         </ScrollView>
       </View>
       <ScrollView
@@ -108,11 +210,14 @@ export function AssessmentTable({
         testID="assessment-table-scroller"
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={onScrollBeginDrag}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         style={{ flex: 1 }}
       >
         <View style={{ flexDirection: 'row' }}>
           <View>{part(fixedRows)}</View>
           <ScrollView
+            ref={data}
             testID="assessment-column-data"
             horizontal
             keyboardShouldPersistTaps="handled"

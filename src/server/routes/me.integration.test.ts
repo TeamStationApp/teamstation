@@ -6,7 +6,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import { asMyRoles } from '../../common/api'
+import { asHomeLists, asMyRoles } from '../../common/api'
 import { makeId } from '../../common/ids'
 import { ROLES } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
@@ -89,11 +89,11 @@ describe('what the signed-in person may do', function () {
     }
     const user = (person: Person): number => users.get(person) ?? 0
 
-    // League `lea_me` holds season `sea_me`, which holds `tem_a` and `tem_b`;
-    // `tem_c` is in no season at all.
+    // League `lea_me` holds division `sea_me`, which holds `tem_a` and `tem_b`;
+    // `tem_c` is in no division at all.
     await db.insertInto('leagues').values({ id: 'lea_me', name: 'L' }).execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
@@ -108,10 +108,10 @@ describe('what the signed-in person may do', function () {
       .values(['tem_a', 'tem_b', 'tem_c'].map(id => ({ id, name: id })))
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: 'sea_me', team_id: 'tem_a' },
-        { season_id: 'sea_me', team_id: 'tem_b' }
+        { division_id: 'sea_me', team_id: 'tem_a' },
+        { division_id: 'sea_me', team_id: 'tem_b' }
       ])
       .execute()
     // This fixture explicitly models management in addition to competition.
@@ -121,10 +121,10 @@ describe('what the signed-in person may do', function () {
       .where('id', 'in', ['tem_a', 'tem_b'])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: 'sea_me', team_id: 'tem_a' },
-        { season_id: 'sea_me', team_id: 'tem_b' }
+        { division_id: 'sea_me', team_id: 'tem_a' },
+        { division_id: 'sea_me', team_id: 'tem_b' }
       ])
       .execute()
     await db
@@ -147,7 +147,7 @@ describe('what the signed-in person may do', function () {
         {
           id: makeId('scopeRole'),
           user_id: userIdOfGumbo(user('assistant')),
-          scope_type: 'season',
+          scope_type: 'division',
           scope_id: 'sea_me',
           role: 'assistant'
         }
@@ -222,7 +222,7 @@ describe('what the signed-in person may do', function () {
     })
   })
 
-  it('lists an assistant as assistant, carried down from the season', async function () {
+  it('lists an assistant as assistant, carried down from the division', async function () {
     if (db == null) this.skip()
     expect(await rolesOf('assistant')).deep.equals({
       tem_a: ['assistant'],
@@ -268,5 +268,53 @@ describe('what the signed-in person may do', function () {
     expect(await rolesOf('nobody')).deep.equals({})
     const response = await fetch(`${base}/me/roles`)
     expect(response.status).equals(401)
+  })
+
+  it("lists a division on Home with its league's name, its season and the end that applies to it, as the app reads them", async function () {
+    // Made in no season, as every league division is.
+    const read = async (): Promise<ReturnType<typeof asHomeLists>> => {
+      const answer = await fetch(`${base}/me/home`, {
+        headers: { authorization: `Bearer ${token('assistant')}` }
+      })
+      expect(answer.status).equals(200)
+      return asHomeLists(await answer.json())
+    }
+    expect((await read()).divisions[0]).deep.include({
+      id: 'sea_me',
+      leagueName: 'L',
+      season: null
+    })
+    // Its league's administrators put it in a season, named S as it is.
+    const season = 'szn_me'
+    await db!
+      .insertInto('seasons')
+      .values({
+        id: season,
+        league_id: 'lea_me',
+        name: 'S',
+        starts_on: '2026-03-01',
+        ends_on: '2026-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await db!
+      .updateTable('divisions')
+      .set({ season_id: season })
+      .where('id', '=', 'sea_me')
+      .execute()
+    const response = await fetch(`${base}/me/home`, {
+      headers: { authorization: `Bearer ${token('assistant')}` }
+    })
+    expect(response.status).equals(200)
+    const home = asHomeLists(await response.json())
+    expect(home.divisions).length(1)
+    expect(home.divisions[0]).deep.include({
+      id: 'sea_me',
+      direct: true,
+      source: 'member',
+      leagueName: 'L',
+      season: { id: season, name: 'S' },
+      endsOn: '2026-05-31'
+    })
   })
 })

@@ -5,10 +5,11 @@ import {
   type DraftRatings,
   draftRatings
 } from '../../common/draftRatings'
-import { notFound } from '../../common/errors'
+import { badRequest, notFound } from '../../common/errors'
 import { leagueAgeOn } from '../../common/leagueAge'
 import {
   type DraftBoard,
+  type DraftList,
   type DraftState,
   type DraftSummary,
   type DraftTeamPage,
@@ -28,36 +29,47 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { canAdminister } from '../groups/rights'
 import type { SpaceSettings } from '../media/spacesHls'
+import { adminReadsInFull } from '../seasons/players'
+import { leagueSeason } from '../seasons/seasons'
 import { rowsOfPeople } from '../teams/teamStaff'
 import { shortNamesOf } from '../users/nameBook'
-import { readerOf } from '../users/readerNames'
+import { isSpoken, readerOf } from '../users/readerNames'
 import { survivorsOf } from '../users/survivors'
+import {
+  boardToken,
+  ratingsToken,
+  sentToken,
+  sharedRatings,
+  stands
+} from './boardToken'
 import { teamLines } from './teamLines'
 import {
-  availablePoolIds,
   type DraftRow,
   draftTeams,
   lockedDraft,
   poolIds,
+  poolStanding,
+  readDraft,
   representativeRows
 } from './turns'
 
-const summaryFields = [
-  'id',
-  'league_id',
-  'season_id',
-  'name',
-  'state',
-  'version',
-  'pick_order'
-] as const
 function summary(
-  draft: Pick<DraftRow, (typeof summaryFields)[number]>
+  draft: Pick<
+    DraftRow,
+    | 'id'
+    | 'league_id'
+    | 'season_id'
+    | 'name'
+    | 'state'
+    | 'version'
+    | 'pick_order'
+  >,
+  seasonName: string
 ): DraftSummary {
   return {
     id: draft.id,
     leagueId: draft.league_id,
-    seasonId: draft.season_id,
+    season: { id: draft.season_id, name: seasonName },
     name: draft.name,
     state: draft.state,
     version: draft.version,
@@ -70,19 +82,21 @@ function summary(
  * read, which only names a draft and opens its board), only those in one of
  * them, read outside any transaction and under no lock: the board's own read
  * checks the parent graph when it opens. Without, the Drafts screen's read
- * holds the shared parent-graph lock in its transaction.
+ * holds the shared parent-graph lock in its transaction. With `seasonId`,
+ * only that season's.
  */
 export async function listDrafts(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  states?: readonly DraftState[]
-): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
+  states?: readonly DraftState[],
+  seasonId?: string
+): Promise<DraftList> {
   if (states != null && states.length > 0)
-    return await draftSummaries(db, actor, leagueId, states)
+    return await draftSummaries(db, actor, leagueId, states, seasonId)
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
-    return await draftSummaries(trx, actor, leagueId)
+    return await draftSummaries(trx, actor, leagueId, undefined, seasonId)
   })
 }
 
@@ -90,24 +104,31 @@ async function draftSummaries(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  states?: readonly DraftState[]
-): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
+  states?: readonly DraftState[],
+  seasonId?: string
+): Promise<DraftList> {
   const canAdmin = await canAdminister(db, actor, {
     kind: 'league',
     id: leagueId
   })
+  const season =
+    seasonId == null ? undefined : await leagueSeason(db, leagueId, seasonId)
   let selection = db
     .selectFrom('league_drafts')
-    .select(summaryFields)
-    .where('league_id', '=', leagueId)
-    .where(eb =>
-      eb.exists(
-        eb
-          .selectFrom('seasons')
-          .select('seasons.id')
-          .whereRef('seasons.id', '=', 'league_drafts.season_id')
-          .where('seasons.league_id', '=', leagueId)
-      )
+    .innerJoin('seasons', 'seasons.id', 'league_drafts.season_id')
+    .select([
+      'league_drafts.id',
+      'league_drafts.league_id',
+      'league_drafts.season_id',
+      'league_drafts.name',
+      'league_drafts.state',
+      'league_drafts.version',
+      'league_drafts.pick_order',
+      'seasons.name as seasonName'
+    ])
+    .where('league_drafts.league_id', '=', leagueId)
+    .$if(seasonId != null, query =>
+      query.where('league_drafts.season_id', '=', seasonId!)
     )
   if (!canAdmin) {
     const identities = await rowsOfPeople(db, [actor.userId])
@@ -128,12 +149,14 @@ async function draftSummaries(
     )
   }
   const wanted =
-    states == null ? selection : selection.where('state', 'in', states)
+    states == null
+      ? selection
+      : selection.where('league_drafts.state', 'in', states)
   const records = await wanted
-    .orderBy('created_at', 'desc')
-    .orderBy('id')
+    .orderBy('league_drafts.created_at', 'desc')
+    .orderBy('league_drafts.id')
     .execute()
-  const drafts = records.map(summary)
+  const drafts = records.map(row => summary(row, row.seasonName))
   // Nothing found is not found to who may see none of the league's drafts;
   // where only the states left none, the answer is an empty list.
   if (
@@ -142,7 +165,7 @@ async function draftSummaries(
     (states == null || (await selection.limit(1).execute()).length === 0)
   )
     throw notFound()
-  return { canAdmin, drafts }
+  return { canAdmin, ...(season == null ? {} : { season }), drafts }
 }
 
 export function draftFieldKeys(pool: DraftRatings): Set<string> {
@@ -153,20 +176,58 @@ export function draftFieldKeys(pool: DraftRatings): Set<string> {
   )
 }
 
+/**
+ * The pool with its ratings. `admin`, whom the pool's names are for: a
+ * league's administrator reads them in full, a head coach as their own
+ * grants say. With `token` (`ratingsToken`), the ratings are those every
+ * board of the draft shares while it stands.
+ */
 export async function projectPool(
   trx: Transaction<Database>,
   actor: Actor,
   draft: DraftRow,
   mappings?: DraftMetricMapping[],
-  projectedRows?: Map<string, string>
+  projectedRows?: Map<string, string>,
+  admin = false,
+  token?: string
 ): Promise<DraftRatings> {
   await lockPlayerEdits(trx)
   const representatives =
     projectedRows ??
     representativeRows(await survivorsOf(trx, await poolIds(trx, draft.id)))
   const ids = [...new Set(representatives.values())]
-  const names = await shortNamesOf(trx, ids, { reader: readerOf(actor) })
+  const names = await shortNamesOf(trx, ids, {
+    reader: readerOf(actor),
+    ...(admin && { readsFull: adminReadsInFull })
+  })
   const pool = ids.map(userId => ({ userId, name: names.get(userId) ?? '' }))
+  const work = async (people: typeof pool): Promise<DraftRatings> =>
+    await rate(trx, actor, draft, people, representatives, mappings)
+  // Speech reads an assessor's short name, so its ratings are its own.
+  if (token == null || isSpoken()) return await work(pool)
+  const shared = await sharedRatings(
+    draft.id,
+    JSON.stringify([token, [...representatives]]),
+    async () => await work(ids.map(userId => ({ userId, name: '' })))
+  )
+  return {
+    ...shared,
+    players: shared.players.map(player => ({
+      ...player,
+      name: names.get(player.userId) ?? ''
+    }))
+  }
+}
+
+/** The pool's ratings, from every assessment its players were imported from. */
+async function rate(
+  trx: Transaction<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  pool: Array<{ userId: string; name: string }>,
+  representatives: Map<string, string>,
+  mappings?: DraftMetricMapping[]
+): Promise<DraftRatings> {
   const links = await trx
     .selectFrom('draft_player_sources')
     .select(['assessment_id', 'user_id'])
@@ -197,6 +258,61 @@ export async function projectPool(
   })
 }
 
+/**
+ * The board, or that nothing changed since the one its reader holds, whose
+ * token `since` is. Saying so takes no transaction and no lock, and still
+ * checks that the reader may see the board. While somebody is writing to the
+ * draft, as a publish does for seconds, nothing has changed yet: the reader
+ * keeps the board they hold and asks again, rather than wait behind the write.
+ */
+export async function pollDraftBoard(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  since: unknown
+): Promise<DraftBoard | { unchanged: true }> {
+  if (since !== undefined) {
+    if (typeof since !== 'string' || since === '')
+      throw badRequest('Send the token of the board you hold')
+    const draft = await readDraft(db, leagueId, id)
+    const canAdmin = await requireBoard(db, actor, draft)
+    const ratings = await ratingsToken(db, draft)
+    if (stands(since, await boardToken(db, actor, draft, canAdmin, ratings)))
+      return { unchanged: true }
+    const free = await db
+      .selectFrom('league_drafts')
+      .select('id')
+      .where('id', '=', id)
+      .forShare()
+      .skipLocked()
+      .executeTakeFirst()
+    if (free == null) return { unchanged: true }
+  }
+  return await readDraftBoard(db, actor, leagueId, id)
+}
+
+/** 404 unless the actor may see the draft's board; whether they administer it. */
+async function requireBoard(
+  db: Kysely<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  teams?: ReadonlyArray<{ managerId: string | null }>
+): Promise<boolean> {
+  const canAdmin = await canAdminister(db, actor, {
+    kind: 'league',
+    id: draft.league_id
+  })
+  if (
+    !canAdmin &&
+    !(teams ?? (await draftTeams(db, draft))).some(
+      team => team.managerId === actor.userId
+    )
+  )
+    throw notFound()
+  return canAdmin
+}
+
 export async function readDraftBoard(
   db: Kysely<Database>,
   actor: Actor,
@@ -206,13 +322,11 @@ export async function readDraftBoard(
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
     const draft = await lockedDraft(trx, leagueId, id)
-    const canAdmin = await canAdminister(trx, actor, {
-      kind: 'league',
-      id: leagueId
-    })
     const teams = await draftTeams(trx, draft)
-    if (!canAdmin && !teams.some(team => team.managerId === actor.userId))
-      throw notFound()
+    const canAdmin = await requireBoard(trx, actor, draft, teams)
+    // Before what they stand for: a change in between is read twice, not missed.
+    const ratings = await ratingsToken(trx, draft)
+    const token = await boardToken(trx, actor, draft, canAdmin, ratings)
     await lockPlayerEdits(trx)
     const ids = await poolIds(trx, id)
     const survivors = await survivorsOf(trx, ids)
@@ -222,7 +336,9 @@ export async function readDraftBoard(
       actor,
       draft,
       undefined,
-      representatives
+      representatives,
+      canAdmin,
+      ratings
     )
     const history = await trx
       .selectFrom('draft_picks')
@@ -246,7 +362,9 @@ export async function readDraftBoard(
     const pickedIds = new Set(
       picks.filter(p => p.undoneAt == null).map(p => p.playerId)
     )
-    const available = await availablePoolIds(trx, ids, [...pickedIds])
+    const { available, pickedIn } = await poolStanding(trx, draft, ids, [
+      ...pickedIds
+    ])
     const unavailablePlayerIds = [...new Set(representatives.values())].filter(
       id => !available.has(id) && !pickedIds.has(id)
     )
@@ -255,7 +373,7 @@ export async function readDraftBoard(
       .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
       .select([
         'seasons.name',
-        'seasons.year',
+        sql<number>`extract(year from seasons.starts_on)::integer`.as('year'),
         sql<string | null>`to_char(leagues.league_age_cutoff, 'YYYY-MM-DD')`.as(
           'cutoff'
         )
@@ -299,8 +417,9 @@ export async function readDraftBoard(
           )?.teamId ?? null)
     const fields = draftFieldKeys(pool)
     return {
-      ...summary(draft),
+      ...summary(draft, season.name),
       ...pool,
+      token: sentToken(token),
       leagueAgeCutoff: season.cutoff,
       seasonYear: season.year,
       players: pool.players.map(p => ({
@@ -308,8 +427,11 @@ export async function readDraftBoard(
         leagueAge: ages.get(survivors.get(p.userId)!) ?? null
       })),
       unavailablePlayerIds,
+      pickedElsewhere: unavailablePlayerIds.flatMap(userId => {
+        const other = pickedIn.get(userId)
+        return other == null ? [] : [{ userId, draft: other }]
+      }),
       canAdmin,
-      seasonName: season.name,
       teams,
       picks,
       nextTeamId,

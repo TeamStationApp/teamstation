@@ -7,6 +7,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { proof } from '../../../rigs/league/assessmentPeople'
+import { programSeason } from '../../../rigs/league/programSeason'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { contains } from '../../../rigs/umpires/web'
@@ -28,6 +29,7 @@ async function setupDay(
   await insert(sql, 'league_assessments', {
     id,
     league_id: world.ids.league,
+    season_id: await programSeason(ctx, world),
     name,
     state: 'setup',
     rubric: JSON.stringify([
@@ -193,7 +195,8 @@ async function listAndActions(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const saturday = await setupDay(ctx, world, 'Saturday tryouts')
   await setupDay(ctx, world, 'Sunday tryouts')
-  const listPath = '/groups/league/' + world.ids.league + '/assessments'
+  const season = await programSeason(ctx, world)
+  const listPath = `/groups/league/${world.ids.league}/assessments?season=${season}`
   const sql = stackSql(ctx)
   const stateOf = async (): Promise<string> =>
     String(

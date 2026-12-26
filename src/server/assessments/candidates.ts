@@ -13,6 +13,7 @@ import { lockKeysShared } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
+import { adminReadsInFull } from '../seasons/players'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { shownMatches } from '../users/rosterCandidates'
@@ -37,7 +38,7 @@ interface Filter {
   season?: string
   role?: string
   sourceTeam?: string
-  sourceSeason?: string
+  sourceDivision?: string
   after?: string
   q: string
   limit: number
@@ -52,7 +53,7 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
         'after',
         'limit',
         'sourceTeam',
-        'sourceSeason'
+        'sourceDivision'
       ]
   if (Object.keys(query).some(key => !allowed.includes(key)))
     throw badRequest(
@@ -71,8 +72,8 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
         : 'poolLeague requires poolRole=player or assessor'
     )
   const sourceTeam = parameter(query, 'sourceTeam')
-  const sourceSeason = parameter(query, 'sourceSeason')
-  if (role === 'assessor' && (sourceTeam != null || sourceSeason != null))
+  const sourceDivision = parameter(query, 'sourceDivision')
+  if (role === 'assessor' && (sourceTeam != null || sourceDivision != null))
     throw badRequest('Historical filters apply only to players')
   const limit = Number(parameter(query, 'limit') ?? '50')
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -82,23 +83,26 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
     season,
     role,
     sourceTeam,
-    sourceSeason,
+    sourceDivision,
     limit,
     q: (parameter(query, 'q') ?? '').toLocaleLowerCase(),
     after: parameter(query, 'after')
   }
 }
 
-/** Share the league and season eligibility test between discovery and the draft setup write. */
+/**
+ * Whether `teams` may draft in the season: active in any division of it. The
+ * one test for draft setup's Add teams, its write, and every later read.
+ */
 export function draftTeamEligible(
   leagueId: string,
   seasonId: string | RawBuilder<string>
 ): RawBuilder<boolean> {
   return sql<boolean>`teams.kind='full' and teams.merged_into is null and exists (
-    select 1 from season_teams st join seasons s on s.id = st.season_id
-    where st.team_id = teams.id and st.active and s.id = ${seasonId} and s.league_id = ${leagueId}
+    select 1 from division_teams st join divisions s on s.id = st.division_id
+    where st.team_id = teams.id and st.active and s.season_id = ${seasonId} and s.league_id = ${leagueId}
       and (teams.league_id = ${leagueId} or exists (
-        select 1 from season_team_parents p where p.team_id=teams.id and p.season_id=s.id)))`
+        select 1 from division_team_parents p where p.team_id=teams.id and p.division_id=s.id)))`
 }
 
 function page(items: PoolCandidate[], limit: number): PoolCandidatePage {
@@ -157,17 +161,17 @@ export async function priorTeamChoices(
     .execute()
 }
 
-type HistoryFilter = Pick<Filter, 'leagueId' | 'sourceTeam' | 'sourceSeason'>
+type HistoryFilter = Pick<Filter, 'leagueId' | 'sourceTeam' | 'sourceDivision'>
 function history(filter: HistoryFilter): RawBuilder<unknown> {
-  const { leagueId, sourceTeam, sourceSeason } = filter
+  const { leagueId, sourceTeam, sourceDivision } = filter
   // A player's affiliation in another league is never revealed by a match here.
   return sql`from memberships m join teams t on t.id=m.team_id
-    left join (season_teams st join seasons s on s.id=st.season_id)
+    left join (division_teams st join divisions s on s.id=st.division_id)
       on st.team_id=t.id and s.league_id=${leagueId}
       and (m.joined_at at time zone s.timezone)::date <= s.ends_on
     where m.user_id=users.id and m.is_player and t.id in (${leagueTeams(leagueId)})
     ${sourceTeam == null ? sql`` : sql`and t.id=${sourceTeam}`}
-    ${sourceSeason == null ? sql`` : sql`and s.id=${sourceSeason}`}`
+    ${sourceDivision == null ? sql`` : sql`and s.id=${sourceDivision}`}`
 }
 
 function historyLabels(sources: RawBuilder<unknown>): RawBuilder<string[]> {
@@ -203,7 +207,7 @@ export async function assessmentCandidates(
       ? eligibleAssessor(f.leagueId)
       : eligiblePoolPlayer(f.leagueId)
   const sources = history(f)
-  const filtering = f.sourceTeam != null || f.sourceSeason != null
+  const filtering = f.sourceTeam != null || f.sourceDivision != null
   const base = db
     .selectFrom('users')
     .select(['users.id', 'users.first_name', 'users.last_name'])
@@ -228,7 +232,8 @@ export async function assessmentCandidates(
     db,
     inspected.map(r => r.id),
     {
-      reader: readerOf(actor)
+      reader: readerOf(actor),
+      ...(f.role === 'player' && { readsFull: adminReadsInFull })
     }
   )
   const words = wordsOf(f.q)
@@ -294,7 +299,10 @@ export async function registrationMatches(
   if (rows.length > budget)
     throw badRequest('Too many matches. Choose a player from the pool search.')
   const ids = rows.map(row => row.id)
-  const names = await shortNamesOf(db, ids, { reader: readerOf(actor) })
+  const names = await shortNamesOf(db, ids, {
+    reader: readerOf(actor),
+    readsFull: adminReadsInFull
+  })
   const matched = partial
     ? ids.filter(id => names.get(id)?.toLowerCase() === entered.toLowerCase())
     : ids

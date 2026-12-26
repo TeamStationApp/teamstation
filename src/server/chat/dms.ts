@@ -29,9 +29,9 @@ import {
  *
  * - **A minor's staff:** direct `admin`, `coach` or `assistant` roles on a
  *   team the minor plays on, and that team's `owner` and `manager`
- *   memberships. Not scorekeepers, songkeepers, season or league roles, and
+ *   memberships. Not scorekeepers, songkeepers, division or league roles, and
  *   not a team that holds the minor only by an add their side may reject.
- * - **A minor's peers:** players who share a team or a season with them and
+ * - **A minor's peers:** players who share a team or a division with them and
  *   are minors themselves, or adults born no more than 48 months before the
  *   minor, both birth months known. An adult with only `is_adult` is no
  *   peer.
@@ -45,9 +45,9 @@ import {
  * - A **minor** M may be named only by M's staff, peers and relatives.
  * - A minor may name their staff, peers and relatives, and anybody else the
  *   rules below allow, provided the pair rule holds.
- * - A **fan of T** who shares no Staff, Members, Season Staff, All Staff or
+ * - A **fan of T** who shares no Staff, Members, Division Staff, All Staff or
  *   Org chat with the creator may be named by T's team staff, the All Staff
- *   of a season T plays in (season staff included), and role holders on its
+ *   of a division T plays in (division staff included), and role holders on its
  *   league.
  * - **Anyone else** may be named by someone they share one of those five
  *   chats with.
@@ -61,7 +61,7 @@ import {
  * staff, peer or relative. A minor who plays on no team and has no guardian
  * so can be in no DM. A refusal is `notCandidate`.
  *
- * **The MAAPP rule.** For a covered minor M (on a team in a season of a
+ * **The MAAPP rule.** For a covered minor M (on a team in a division of a
  * league with `safesport_lao`) and every adult A beside M in the DM who is
  * not M's relative, the DM also holds an included adult for M other than A.
  * An adult beside M is anyone whose band is adult, except an adult player
@@ -102,7 +102,7 @@ export class DmFacts {
   private readonly rows = new Map<string, UserRow | null>()
   private readonly teams = new Map<string, string[]>()
   private readonly settled = new Map<string, string[]>()
-  private readonly seasons = new Map<string, string[]>()
+  private readonly divisions = new Map<string, string[]>()
   private readonly staff = new Map<string, Set<string>>()
   private readonly kin = new Map<
     string,
@@ -218,7 +218,7 @@ export class DmFacts {
   /**
    * Whether `creatorId` may ask to message somebody for `playerId`, a player
    * who cannot use chat: their guardian, their teams' staff, or somebody who
-   * may use chat and plays in a season with them.
+   * may use chat and plays in a division with them.
    */
   async mayNamePlayer(creatorId: string, playerId: string): Promise<boolean> {
     if (creatorId === playerId) return false
@@ -227,23 +227,24 @@ export class DmFacts {
     if ((await this.staffOf(playerId)).has(creatorId)) return true
     return (
       (await this.eligible(creatorId)) &&
-      (await this.sharesSeason(creatorId, playerId))
+      (await this.sharesDivision(creatorId, playerId))
     )
   }
 
-  /** The seasons these teams play in. */
-  async seasonsOf(teamIds: string[]): Promise<string[]> {
-    const missing = teamIds.filter(id => !this.seasons.has(id))
+  /** The divisions these teams play in. */
+  async divisionsOf(teamIds: string[]): Promise<string[]> {
+    const missing = teamIds.filter(id => !this.divisions.has(id))
     if (missing.length > 0) {
       const rows = await this.db
-        .selectFrom('season_teams')
-        .select(['season_id', 'team_id'])
+        .selectFrom('division_teams')
+        .select(['division_id', 'team_id'])
         .where('team_id', 'in', missing)
         .execute()
-      for (const id of missing) this.seasons.set(id, [])
-      for (const row of rows) this.seasons.get(row.team_id)?.push(row.season_id)
+      for (const id of missing) this.divisions.set(id, [])
+      for (const row of rows)
+        this.divisions.get(row.team_id)?.push(row.division_id)
     }
-    return [...new Set(teamIds.flatMap(id => this.seasons.get(id) ?? []))]
+    return [...new Set(teamIds.flatMap(id => this.divisions.get(id) ?? []))]
   }
 
   /**
@@ -316,14 +317,14 @@ export class DmFacts {
     return kin
   }
 
-  /** Whether two people share a team or a season they play in. */
-  async sharesSeason(a: string, b: string): Promise<boolean> {
+  /** Whether two people share a team or a division they play in. */
+  async sharesDivision(a: string, b: string): Promise<boolean> {
     const teamsA = await this.settledTeams(a)
     const teamsB = await this.settledTeams(b)
     if (teamsA.some(team => teamsB.includes(team))) return true
-    const seasonsA = await this.seasonsOf(teamsA)
-    const seasonsB = await this.seasonsOf(teamsB)
-    return seasonsA.some(season => seasonsB.includes(season))
+    const divisionsA = await this.divisionsOf(teamsA)
+    const divisionsB = await this.divisionsOf(teamsB)
+    return divisionsA.some(division => divisionsB.includes(division))
   }
 
   /**
@@ -349,13 +350,13 @@ export class DmFacts {
   }
 
   /**
-   * Whether `otherId` is a minor's peer: a player sharing a team or a season
+   * Whether `otherId` is a minor's peer: a player sharing a team or a division
    * with them who is a minor, or an adult born no more than 48 months before
    * them with both birth months known.
    */
   async isPeer(minorId: string, otherId: string): Promise<boolean> {
     if (otherId === minorId || !(await this.eligible(otherId))) return false
-    if (!(await this.sharesSeason(minorId, otherId))) return false
+    if (!(await this.sharesDivision(minorId, otherId))) return false
     const band = await this.band(otherId)
     if (band === 'minor') return true
     return band === 'adult' && (await this.closeInAge(otherId, minorId))
@@ -380,16 +381,16 @@ export class DmFacts {
     return !(await this.closeInAge(adultId, minorId))
   }
 
-  /** A minor on a team in a season of a league that is a SafeSport LAO. */
+  /** A minor on a team in a division of a league that is a SafeSport LAO. */
   async covered(minorId: string): Promise<boolean> {
     if (!(await this.isMinor(minorId))) return false
-    const seasons = await this.seasonsOf(await this.playerTeams(minorId))
-    if (seasons.length === 0) return false
+    const divisions = await this.divisionsOf(await this.playerTeams(minorId))
+    if (divisions.length === 0) return false
     const lao = await this.db
-      .selectFrom('seasons')
-      .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
+      .selectFrom('divisions')
+      .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
       .select(['leagues.id'])
-      .where('seasons.id', 'in', seasons)
+      .where('divisions.id', 'in', divisions)
       .where('leagues.safesport_lao', '=', true)
       .executeTakeFirst()
     return lao != null
@@ -406,7 +407,7 @@ export class DmFacts {
     return adults
   }
 
-  /** Whether two people share a Staff, Members, Season Staff, All Staff or Org chat. */
+  /** Whether two people share a Staff, Members, Division Staff, All Staff or Org chat. */
   async shareNamingChat(a: string, b: string): Promise<boolean> {
     const row = await this.db
       .selectFrom('chat_members as mine')
@@ -432,7 +433,7 @@ export class DmFacts {
 
   /**
    * Whether C may name X as a fan of a team: C is the team's staff, in the
-   * All Staff of a season it plays in, or holds a role on that season's
+   * All Staff of a division it plays in, or holds a role on that division's
    * league.
    */
   async mayNameFan(creatorId: string, fanId: string): Promise<boolean> {
@@ -448,11 +449,11 @@ export class DmFacts {
     if (teams.length === 0) return false
     const staff = await survivors(this.db, await teamStaffIds(this.db, teams))
     if ([...staff.values()].includes(creatorId)) return true
-    for (const season of await this.seasonsOf(teams)) {
+    for (const division of await this.divisionsOf(teams)) {
       const allStaff = await audienceOf(
         this.db,
-        'seasonAllStaff',
-        season,
+        'divisionAllStaff',
+        division,
         this.now
       )
       if (allStaff.has(creatorId)) return true
@@ -998,7 +999,7 @@ export async function dmCandidateIds(
     .execute()
   add(coMembers.map(row => row.user_id))
 
-  // Players the caller is staff, a guardian or a season-mate of, and fans
+  // Players the caller is staff, a guardian or a division-mate of, and fans
   // of the teams the caller is staff over.
   const teams = new Set<string>()
   const roles = await db
@@ -1013,31 +1014,31 @@ export async function dmCandidateIds(
     .where('role', 'in', ['owner', 'manager'])
     .execute()
   for (const row of owned) teams.add(row.team_id)
-  const seasons = new Set<string>()
+  const divisions = new Set<string>()
   const leagues = new Set<string>()
   for (const row of roles) {
     if (row.scope_type === 'team') teams.add(row.scope_id)
-    if (row.scope_type === 'season') seasons.add(row.scope_id)
+    if (row.scope_type === 'division') divisions.add(row.scope_id)
     if (row.scope_type === 'league') leagues.add(row.scope_id)
   }
   if (leagues.size > 0) {
     const rows = await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select(['id'])
       .where('league_id', 'in', [...leagues])
       .execute()
-    for (const row of rows) seasons.add(row.id)
+    for (const row of rows) divisions.add(row.id)
   }
   const ownTeams = await facts.settledTeams(callerId)
-  for (const season of await facts.seasonsOf([...teams, ...ownTeams])) {
-    seasons.add(season)
+  for (const division of await facts.divisionsOf([...teams, ...ownTeams])) {
+    divisions.add(division)
   }
   for (const team of ownTeams) teams.add(team)
-  if (seasons.size > 0) {
+  if (divisions.size > 0) {
     const rows = await db
-      .selectFrom('season_teams')
+      .selectFrom('division_teams')
       .select(['team_id'])
-      .where('season_id', 'in', [...seasons])
+      .where('division_id', 'in', [...divisions])
       .execute()
     for (const row of rows) teams.add(row.team_id)
   }

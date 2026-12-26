@@ -31,15 +31,16 @@ describe('league participant search contracts', () => {
       [{ poolRole: 'player' }, false],
       [{ poolLeague: 'l' }, false],
       [{ ...player, after: ['two'] }, false],
-      [{ ...player, sourceSeason: ' ' }, false],
+      [{ ...player, sourceDivision: ' ' }, false],
       [{ ...player, limit: '0' }, false],
       [{ ...player, limit: '101' }, false],
       [{ ...player, limit: 'x' }, false],
       [{ ...player, forTeam: 'team' }, false],
-      [{ ...player, poolRole: 'assessor', sourceSeason: 'year' }, false],
-      [{ ...player, sourceDivision: '12U' }, false],
+      [{ ...player, poolRole: 'assessor', sourceDivision: 'year' }, false],
+      [{ ...player, sourceSeason: '12U' }, false],
       [{ draftLeague: 'league' }, true],
-      [{ ...team, season: ['one', 'two'] }, true]
+      [{ ...team, season: ['one', 'two'] }, true],
+      [{ draftLeague: 'league', division: 'division' }, true]
     ] as const)
       expect(() => selectionQuery(q, teams)).to.throw()
     expect(selectionQuery({ ...team, q: 'HawKs', limit: '5' }, true)).includes({
@@ -189,7 +190,7 @@ describe('league participant search contracts', () => {
           q: 'TIM',
           limit: '1',
           sourceTeam: 'team',
-          sourceSeason: 'year'
+          sourceDivision: 'year'
         }
         const empty = await assessmentCandidates(db, actor, query)
         expect(empty).deep.eq({ items: [], nextCursor: 'hidden-099' })

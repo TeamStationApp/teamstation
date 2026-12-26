@@ -102,6 +102,7 @@ import { deviceEventControlRoutes } from './routes/deviceEventControl'
 import { devMediaRoutes } from './routes/devMedia'
 import { directorRoutes } from './routes/director'
 import { directorUploadRoutes } from './routes/directorUploads'
+import { divisionRoutes } from './routes/divisions'
 import { eventInfoRoutes } from './routes/eventInfo'
 import { eventListRoutes } from './routes/eventList'
 import { eventRoutes } from './routes/events'
@@ -114,6 +115,7 @@ import { groupRoutes } from './routes/groups'
 import { guardianRoutes } from './routes/guardians'
 import { healthRoutes } from './routes/health'
 import { inviteRoutes } from './routes/invites'
+import { legacySeasonRoutes } from './routes/legacySeasons'
 import { lineupRoutes } from './routes/lineups'
 import type { LiveRouteOptions } from './routes/live'
 import { liveRoutes } from './routes/live'
@@ -186,6 +188,7 @@ import { rosterCacheOn, startRosterBumpPrune } from './teams/rosterCore'
 import { startTessClearing } from './tess/changes'
 import { loopbackOrigin } from './tess/loopback'
 import { startUmpireDigests } from './umpires/notices'
+import { nameCursors } from './users/namePages'
 import { sharedBudgets } from './valkey/apiBudgets'
 
 /**
@@ -841,6 +844,8 @@ function runWorker(): void {
   app.use(jsonBody)
   app.post('/api/v1/teams/:teamId/games', limits.scheduleBatch)
   app.use(withAudit(db))
+  // A 1.x app's season addresses, told to update before any router reads them.
+  app.use('/api/v1', legacySeasonRoutes())
 
   app.get('/api/v1/openapi.json', (req, res) => {
     res.json(openApiDocument(VERSION))
@@ -940,7 +945,14 @@ function runWorker(): void {
   app.use('/api/v1', notificationRoutes(db))
   app.use('/api/v1', guardianRoutes(db, { sendInvite, publicUrl }))
   app.use('/api/v1', followRoutes(db, mediaContext))
-  app.use('/api/v1', seasonRoutes(db, mediaContext))
+  app.use('/api/v1', divisionRoutes(db, mediaContext))
+  // The lists of people a season's administrator pages through.
+  // Every worker opens a cursor another sealed: with no `sessionSecret`, by
+  // the media key, which the primary makes for them all.
+  const cursors = nameCursors(
+    serverConfig.sessionSecret === '' ? mediaSecret : serverConfig.sessionSecret
+  )
+  app.use('/api/v1', seasonRoutes(db, mediaContext, { cursors }))
   app.use(
     '/api/v1',
     eventListRoutes(db, mediaContext, { store: scoreboard.store })
@@ -1028,7 +1040,7 @@ function runWorker(): void {
   app.use('/api/v1', statsRoutes(db, mediaContext))
   app.use('/api/v1', playerRoutes(db, mediaContext, rosterCache))
   app.use('/api/v1', walkUpSongRoutes(db))
-  app.use('/api/v1', userRoutes(db, mediaContext.space))
+  app.use('/api/v1', userRoutes(db, mediaContext.space, cursors))
   app.use('/api/v1', meRoutes(db, serverConfig.buildsUrl, mediaContext))
   // Tess's tools call this same server back, as the person they act for.
   app.use(

@@ -48,15 +48,6 @@ export async function readDraftChoices(
       .select(['id', 'season_id'])
       .where('league_id', '=', leagueId)
       .where('id', '=', draftId)
-      .where(eb =>
-        eb.exists(
-          eb
-            .selectFrom('seasons')
-            .select('seasons.id')
-            .whereRef('seasons.id', '=', 'league_drafts.season_id')
-            .where('seasons.league_id', '=', leagueId)
-        )
-      )
       .executeTakeFirst()
     if (draft == null) throw notFound()
     const admin = await canAdminister(trx, actor, {

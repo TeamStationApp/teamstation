@@ -40,7 +40,7 @@ const SETUP = [
 /**
  * The Age draft (Demo Hawks, Lou Gehrig its head coach, then Draft Eagles,
  * with no manager and a proxy allowed; six players from one assessment, in
- * a season with a year, so the league age cutoff is Step 1) on the phone
+ * a division with a year, so the league age cutoff is Step 1) on the phone
  * the surface names, and a way to sign in on it as a fixture account.
  */
 async function onPhone(ctx: HarnessContext): Promise<{
@@ -104,12 +104,46 @@ async function underHeader(m: Phone, pattern: string): Promise<void> {
 }
 
 /**
+ * Scrolls down until every label `pattern` names stands whole above the
+ * search field, as the steps are taller than a short phone's page; one that
+ * already does stays put. Fails if the page ends before that.
+ */
+async function clearOfSearch(m: Phone, pattern: string): Promise<void> {
+  const target = new RegExp(pattern)
+  let foot = Infinity
+  let edge = 0
+  let last = ''
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const nodes = await shownNodes(m)
+    const height = screenHeight(nodes)
+    const feet = nodes
+      .filter(n => target.test(label(n)))
+      .map(n => n.bounds!.y + n.bounds!.height)
+    foot = feet.length === 0 ? Infinity : Math.max(...feet)
+    edge = band(nodes).bottom
+    const places = placesIn(nodes)
+    if (foot < edge || places === last) break
+    last = places
+    // Up by what is left, a short step at a time.
+    const left = foot === Infinity ? 0.25 : (foot - edge) / height + 0.03
+    const step = Math.max(0.08, Math.min(0.25, left))
+    await m.swipe({
+      start: '45%, 66%',
+      end: `45%, ${Math.round((0.66 - step) * 100)}%`,
+      duration: 600
+    })
+  }
+  expect(foot, `"${pattern}" above the search field`).lessThan(edge)
+}
+
+/**
  * A league administrator's draft in setup reads as numbered steps, top to
  * bottom: Step 1 the league age cutoff, Step 2 the players (one card of
  * Add players from assessments, Add player manually, the sources and the
  * manual additions, the counts under it), Step 3 Add teams and the team
  * order, Step 4 the pick order, then Start draft, and the pool below. Two
- * pictures show them: the page's top (Steps 1 and 2) and Steps 3 and 4.
+ * pictures show each pair, Steps 1 and 2 and Steps 3 and 4: its top under
+ * the header, and its last row clear of the search field.
  */
 async function numberedSetup(ctx: HarnessContext): Promise<void> {
   const { m, platform, as } = await onPhone(ctx)
@@ -124,17 +158,12 @@ async function numberedSetup(ctx: HarnessContext): Promise<void> {
     ['steps-3-4', '^Step 3: Select teams and order$', '^(Pick|Snake) order$']
   ]) {
     await underHeader(m, words)
-    // The picture shows both steps whole, clear of the search field.
-    const nodes = await shownNodes(m)
-    const foot = nodes
-      .filter(n => new RegExp(last).test(label(n)))
-      .map(n => n.bounds!.y + n.bounds!.height)
-    expect(foot.length, `"${last}" on screen`).greaterThan(0)
-    expect(Math.max(...foot), `"${last}" above the search field`).lessThan(
-      band(nodes).bottom
-    )
     await m.takeScreenshot({
       path: ctx.artifact(`numbered-setup-${step}-${platform}.png`)
+    })
+    await clearOfSearch(m, last)
+    await m.takeScreenshot({
+      path: ctx.artifact(`numbered-setup-${step}-foot-${platform}.png`)
     })
   }
   await ctx.checkpoint(

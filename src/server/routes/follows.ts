@@ -3,8 +3,9 @@ import type { Kysely } from 'kysely'
 
 import type { FollowableTeam, ScheduleEntry } from '../../common/api'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
+import { compareNames } from '../../common/nameOrder'
 import { canReadFollowedTeam, canSeeTeam, visibleScopes } from '../access'
-import { seasonTitle } from '../chat/titles'
+import { divisionTitle } from '../chat/titles'
 import type { Database } from '../db/database'
 import { setFollow } from '../groups/follows'
 import { imageUrl } from '../media/imageUrls'
@@ -215,7 +216,7 @@ async function followableTeam(
   return team.id
 }
 
-/** Teams as a follow list draws them: seasons titled, and followed or not. */
+/** Teams as a follow list draws them: divisions titled, and followed or not. */
 async function followable(
   db: Kysely<Database>,
   media: MediaContext,
@@ -224,20 +225,23 @@ async function followable(
 ): Promise<FollowableTeam[]> {
   if (teams.length === 0) return []
   const ids = teams.map(team => team.id)
-  const seasons = await db
-    .selectFrom('season_teams')
-    .innerJoin('seasons', 'seasons.id', 'season_teams.season_id')
-    .leftJoin('leagues', 'leagues.id', 'seasons.league_id')
+  const divisions = await db
+    .selectFrom('division_teams')
+    .innerJoin('divisions', 'divisions.id', 'division_teams.division_id')
+    .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
     .select([
-      'season_teams.team_id as teamId',
-      'seasons.id as id',
-      'seasons.name as name',
+      'division_teams.team_id as teamId',
+      'divisions.id as id',
+      'divisions.name as name',
+      'divisions.year as year',
       'leagues.name as leagueName'
     ])
-    .where('season_teams.team_id', 'in', ids)
-    .orderBy('seasons.year', 'desc')
-    .orderBy('seasons.name')
+    .where('division_teams.team_id', 'in', ids)
     .execute()
+  // The newest year first, then by name.
+  divisions.sort((a, b) =>
+    a.year === b.year ? compareNames(a.name, b.name) : b.year - a.year
+  )
   const follows = await db
     .selectFrom('team_follows')
     .select(['team_id as teamId'])
@@ -250,11 +254,11 @@ async function followable(
     id: team.id,
     name: team.name,
     logoUrl: imageUrl(media.space, team.logoPath),
-    seasons: seasons
-      .filter(season => season.teamId === team.id)
-      .map(season => ({
-        id: season.id,
-        title: seasonTitle(season.name, season.leagueName)
+    divisions: divisions
+      .filter(division => division.teamId === team.id)
+      .map(division => ({
+        id: division.id,
+        title: divisionTitle(division.name, division.leagueName)
       })),
     following: followed.has(team.id)
   }))

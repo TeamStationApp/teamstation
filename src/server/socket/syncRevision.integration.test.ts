@@ -9,12 +9,18 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../migrate/testDatabase'
+import {
+  type CrossDivisionWorld,
+  crossDivisionWorld
+} from '../../test/crossDivisionWorld'
 import { recordStatements, type SentStatement } from '../../test/pgStatements'
 import { atomic } from '../db/atomic'
 import { type Database, makeDatabase } from '../db/database'
 import {
   announceNoted,
   announceNotedScopes,
+  type GameFigureIds,
+  noteGameFigures,
   noteScopeChange,
   SCREEN_SCOPES_CHANNEL,
   type ScreenScopePayload
@@ -192,6 +198,30 @@ describe('announcing screen scope changes', function () {
     await heardNamed({ teamId: 'tem_notes_a' }, count)
   })
 
+  it('announces a division’s notice as one of its games only when every note of it was', async function () {
+    const count = heard.length
+    const { sent } = await recordStatements(async () => {
+      await db.transaction().execute(async trx => {
+        await announceNotedScopes(trx, [
+          { divisionId: 'sea_games', ofGames: true },
+          { divisionId: 'sea_games', ofGames: true },
+          { divisionId: 'sea_left', ofGames: true },
+          { divisionId: 'sea_left' },
+          { divisionId: 'sea_joined' },
+          { divisionId: 'sea_joined', ofGames: true }
+        ])
+      })
+    })
+    expect(notifies(sent)).deep.equals([
+      [
+        { divisionId: 'sea_games', ofGames: true },
+        { divisionId: 'sea_left' },
+        { divisionId: 'sea_joined' }
+      ]
+    ])
+    await heardNamed({ divisionId: 'sea_joined' }, count)
+  })
+
   it('notes nothing for a post that names no id', async function () {
     const count = heard.length
     const { sent } = await recordStatements(async () => {
@@ -365,5 +395,86 @@ describe('announcing screen scope changes', function () {
       { teamId: 'tem_notes_b' },
       { teamId: 'tem_notes_a' }
     ])
+  })
+
+  describe('a game’s figures, in every division it counts in', function () {
+    let world: CrossDivisionWorld
+    before(async () => {
+      world = await crossDivisionWorld(db, 'notes')
+    })
+
+    /** What one `noteGameFigures` announces, in its one notify. */
+    const noted = async (
+      gameId: string,
+      write: (trx: Kysely<Database>) => Promise<void> = async () => {},
+      before?: GameFigureIds
+    ): Promise<ScreenScopePayload[]> => {
+      const { sent } = await recordStatements(async () => {
+        await atomic(db, async trx => {
+          await write(trx)
+          await noteGameFigures(trx, gameId, before)
+        })
+      })
+      const [only, ...more] = notifies(sent)
+      expect(more).deep.equals([])
+      return only
+    }
+
+    it('tells both teams’ divisions of a game filed in one of them, once each', async function () {
+      const { games, teams } = world
+      expect(await noted(games.cbInB)).to.have.deep.members([
+        { gameId: games.cbInB },
+        { teamId: teams.b1 },
+        { teamId: teams.c1 },
+        { divisionId: world.b, ofGames: true },
+        { divisionId: world.c, ofGames: true }
+      ])
+    })
+
+    it('tells no division of another season', async function () {
+      const { games, teams } = world
+      expect(await noted(games.cdInD)).to.have.deep.members([
+        { gameId: games.cdInD },
+        { teamId: teams.d1 },
+        { teamId: teams.c1 },
+        { divisionId: world.d, ofGames: true }
+      ])
+    })
+
+    it('tells the divisions a moved game counted in before as well as now', async function () {
+      const { games, teams } = world
+      const was = {
+        home_team_id: teams.d1,
+        away_team_id: teams.c1,
+        division_id: world.d
+      }
+      try {
+        expect(
+          await noted(
+            games.cdInD,
+            async trx => {
+              await trx
+                .updateTable('games')
+                .set({ division_id: world.c })
+                .where('id', '=', games.cdInD)
+                .execute()
+            },
+            was
+          )
+        ).to.have.deep.members([
+          { gameId: games.cdInD },
+          { teamId: teams.d1 },
+          { teamId: teams.c1 },
+          { divisionId: world.d, ofGames: true },
+          { divisionId: world.c, ofGames: true }
+        ])
+      } finally {
+        await db
+          .updateTable('games')
+          .set({ division_id: world.d })
+          .where('id', '=', games.cdInD)
+          .execute()
+      }
+    })
   })
 })

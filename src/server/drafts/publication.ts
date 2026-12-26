@@ -21,6 +21,7 @@ import {
 } from '../groups/noticePolicy'
 import { realClock } from '../groups/requests'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
+import { adminReadsInFull, pickedInSeason } from '../seasons/players'
 import { addByPolicy, reviewPlayerAdd } from '../teams/addExistingPlayer'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
@@ -28,11 +29,11 @@ import { survivorsOf } from '../users/survivors'
 import {
   activePicks,
   advanceDraft,
-  availablePoolIds,
   type DraftRow,
   draftTeams,
   lockedDraft,
-  poolIds
+  poolIds,
+  poolStanding
 } from './turns'
 
 type Trx = Transaction<Database>
@@ -101,7 +102,7 @@ async function reviewRows(
   const picks = active.filter(p => teamNames.has(p.team_id))
   if (mode === 'publish' && active.length !== picks.length)
     throw conflict(
-      'A picked team has left this league or season. Review its picks before publishing.'
+      'A picked team has left this season. Review its picks before publishing.'
     )
   await lockPlayerEdits(trx)
   await lockTeams(
@@ -125,8 +126,23 @@ async function reviewRows(
   const names = await shortNamesOf(
     trx,
     persons.map(p => p.userId),
-    { reader: readerOf(actor) }
+    { reader: readerOf(actor), readsFull: adminReadsInFull }
   )
+  if (mode === 'publish') {
+    // Accounts merged since they were picked, or picks made before a
+    // season's drafts shared its players: one person is placed once.
+    const elsewhere = await pickedInSeason(
+      trx,
+      draft.season_id,
+      persons.map(p => p.userId),
+      draft.id
+    )
+    const [twice] = elsewhere
+    if (twice != null)
+      throw conflict(
+        `${names.get(twice[0]) ?? 'A drafted player'} is also picked in ${twice[1].name}. Undo one of the picks before publishing.`
+      )
+  }
   const samePlacement = new Map<string, string[]>()
   for (const [i, pick] of picks.entries()) {
     const key = JSON.stringify([persons[i].userId, pick.team_id])
@@ -211,14 +227,17 @@ async function reviewRows(
     })
   }
   const unpicked = (
-    await availablePoolIds(
+    await poolStanding(
       trx,
+      draft,
       await poolIds(trx, draft.id),
       active.map(p => p.player_id)
     )
-  ).size
+  ).available.size
+  // Not how many were not picked: a pick in another draft changes that, and
+  // neither the placements nor the recipients.
   const token = createHash('sha256')
-    .update(JSON.stringify([draft.id, draft.version, mode, unpicked, rows]))
+    .update(JSON.stringify([draft.id, draft.version, mode, rows]))
     .digest('hex')
   return { version: draft.version, token, unpicked, rows }
 }

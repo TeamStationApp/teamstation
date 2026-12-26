@@ -8,7 +8,8 @@ import {
   asOptional,
   asString,
   asValue,
-  type Cleaner
+  type Cleaner,
+  type ObjectCleaner
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
@@ -21,14 +22,15 @@ import {
 } from './playerNamePrivacy'
 import { asPlayingTimeRules } from './playingTimeRules'
 import { asRole } from './roles'
+import { asSeasonRef, type SeasonRef } from './seasons'
 
 const nullable =
   <T>(clean: (raw: unknown) => T) =>
   (raw: unknown): T | null =>
     raw == null ? null : clean(raw)
-export const asPublicGroup = asObject({
+const cleanPublicGroup = asObject({
   id: asString,
-  kind: asLiteral('league', 'season', 'team'),
+  kind: asLiteral('league', 'division', 'team'),
   name: asString,
   imageUrl: nullable(asString),
   locality: nullable(asLocality),
@@ -37,35 +39,52 @@ export const asPublicGroup = asObject({
   timezone: asOptional(asString, 'UTC'),
   external: asOptional(asBoolean, false),
   parentNames: asOptional(asArray(asString), []),
-  /** A season's or team's parent league, so a picker can keep to one. */
+  /** A division's or team's parent league, so a picker can keep to one. */
   leagueId: asOptional(nullable(asString), null),
   /**
-   * A season's league's picture, signed, which the season is drawn with when
+   * A division's league's picture, signed, which the division is drawn with when
    * it has none of its own; null for a team or a league, and absent on older
    * servers.
    */
-  leaguePictureUrl: asOptional(nullable(asString), null)
+  leaguePictureUrl: asOptional(nullable(asString), null),
+  /**
+   * A division's season; null for a division in no season, a league or a
+   * team, and absent on older servers.
+   */
+  season: asOptional(nullable(asSeasonRef), null),
+  /** True when a division's dates are its own rather than its season's. */
+  datesOverridden: asOptional(asBoolean, false)
 })
-export type PublicGroup = ReturnType<typeof asPublicGroup> & {
+/**
+ * A group as every public answer carries it. The cleaner always fills
+ * `season` and `datesOverridden`; a group built by hand may leave them out.
+ */
+export type PublicGroup = Omit<
+  ReturnType<typeof cleanPublicGroup>,
+  'season' | 'datesOverridden'
+> & {
+  season?: SeasonRef | null
+  datesOverridden?: boolean
   leagueAgeCutoff?: string | null
 }
+export const asPublicGroup: ObjectCleaner<PublicGroup> = cleanPublicGroup
 /** The settings returned on group detail and on saving a group. */
 export const asEditableGroup: Cleaner<PublicGroup> = asObject({
   ...asPublicGroup.shape,
   leagueAgeCutoff: asEither(asNull, asOptional(asLeagueAgeCutoff))
 })
 /**
- * A row of a public search or suggestion: a group, and for a team the seasons
+ * A row of a public search or suggestion: a group, and for a team the divisions
  * it is in, newest first, and its staff as public short names, coaches first.
  * No other answer carries these, and absent means not loaded, not none.
  */
 export const asSearchRow = asObject({
   ...asPublicGroup.shape,
-  seasonNames: asOptional(asArray(asString)),
+  divisionNames: asOptional(asArray(asString)),
   staffNames: asOptional(asArray(asString))
 })
 export type SearchRow = PublicGroup & {
-  seasonNames?: string[]
+  divisionNames?: string[]
   staffNames?: string[]
 }
 export const asPublicGame = withEventMetadata(
@@ -73,7 +92,7 @@ export const asPublicGame = withEventMetadata(
     id: asString,
     homeTeam: asObject({ id: asString, name: asString }),
     awayTeam: asObject({ id: asString, name: asString }),
-    seasonId: nullable(asString),
+    divisionId: nullable(asString),
     startAt: asString,
     venue: nullable(asString),
     exhibition: asOptional(asBoolean, false),
@@ -104,7 +123,7 @@ const cleanPublicStaff = asObject({
   inheritedFrom: asOptional(
     nullable(
       asObject({
-        level: asLiteral('season', 'league'),
+        level: asLiteral('division', 'league'),
         role: asRole
       })
     )
@@ -122,16 +141,31 @@ export const asGroupDetail = asObject({
   group: asEditableGroup,
   parents: asArray(asPublicGroup),
   children: asArray(asPublicGroup),
-  participatingSeasons: asArray(asPublicGroup),
+  participatingDivisions: asArray(asPublicGroup),
   competingTeams: asArray(asPublicGroup),
   staff: asArray(asPublicStaff),
   games: asArray(asPublicGame),
   custodian: asOptional(nullable(asPublicGroup), null),
   /** Placeholder teams this group keeps; a league's only. */
   keptTeams: asOptional(asArray(asPublicGroup), []),
-  /** For a league: which of its seasons each of its teams is in. */
-  teamSeasons: asOptional(
-    asArray(asObject({ teamId: asString, seasonIds: asArray(asString) })),
+  /** For a league: which of its divisions each of its teams is in. */
+  teamDivisions: asOptional(
+    asArray(asObject({ teamId: asString, divisionIds: asArray(asString) })),
+    []
+  ),
+  /**
+   * For a league: how many teams play in each of its divisions, another
+   * league's too. A division with none is left out. Absent on older servers.
+   */
+  divisionTeams: asOptional(
+    asArray(asObject({ divisionId: asString, teams: asNumber }))
+  ),
+  /**
+   * For a league: the calendar day (UTC) each team it lists was made, which
+   * places a team in no dated division. Empty from older servers.
+   */
+  teamsCreated: asOptional(
+    asArray(asObject({ teamId: asString, createdOn: asString })),
     []
   ),
   canViewPrivate: asOptional(asBoolean, false),
@@ -139,11 +173,9 @@ export const asGroupDetail = asObject({
    * Anybody signed in who is not a member of this team, following it or
    * not: the team page shows names without pictures, the schedule and each
    * game's score, and says the figures and the video are for members. False
-   * for members, for nobody signed in, and on every season and league.
+   * for members, for nobody signed in, and on every division and league.
    */
   nonMemberView: asBoolean,
-  canOpenAssessments: asOptional(asBoolean),
-  canOpenDrafts: asOptional(asBoolean),
   canManage: asBoolean,
   /**
    * An administrator, coach or assistant of this group: they open anybody on
@@ -152,14 +184,21 @@ export const asGroupDetail = asObject({
   canManagePeople: asOptional(asBoolean),
   /**
    * Whether this viewer reads the group's people list with its photos: its
-   * members and role holders. A season's and league's People tab is theirs.
+   * members and role holders. A division's and league's People tab is theirs.
    */
   canSeePeople: asOptional(asBoolean),
   /**
    * An administrator, coach, assistant or scorekeeper of this team: they add
-   * and create its players. False on every season and league.
+   * and create its players. False on every division and league.
    */
   canManageRoster: asOptional(asBoolean, false),
+  /**
+   * A signed-in administrator of a division's league (never an API token):
+   * they add the division to one of the league's seasons or take it out.
+   * False on a league-less division, a team and a league, and absent on older
+   * servers.
+   */
+  canChangeSeason: asOptional(asBoolean, false),
   /** What this level stores: null is Default, which inherits. */
   playerNamePrivacy: asOptional(asEither(asNull, asPlayerNamePrivacy), null),
   /** The format this level's players are shown in. */
@@ -171,7 +210,7 @@ export const asGroupDetail = asObject({
   playerNamePrivacyInheritedFrom: asOptional(
     asArray(
       asObject({
-        kind: asValue('league', 'season', 'team'),
+        kind: asValue('league', 'division', 'team'),
         id: asString,
         name: asString
       })
@@ -179,27 +218,30 @@ export const asGroupDetail = asObject({
     () => []
   ),
   /**
-   * A season's or team's own Playing Time Rules, for its administrators
-   * only: null is none on a season, and on a team follows its season's.
+   * A division's or team's own Playing Time Rules, for its administrators
+   * only: null is none on a division, and on a team follows its division's.
    */
   playingTimeRules: asOptional(nullable(asPlayingTimeRules), null),
   /**
-   * For a team's administrators: the rules of the managing season it
+   * For a team's administrators: the rules of the managing division it
    * follows, the latest-starting one that has rules, or null for none.
    */
-  seasonPlayingTimeRules: asOptional(
+  divisionPlayingTimeRules: asOptional(
     nullable(
       asObject({
-        season: asObject({ id: asString, name: asString }),
+        division: asObject({ id: asString, name: asString }),
         rules: asPlayingTimeRules
       })
     ),
     null
   )
 })
-type CleanGroupDetail = ReturnType<typeof asGroupDetail>
-export type GroupDetail = Omit<
-  CleanGroupDetail,
-  'canOpenAssessments' | 'canOpenDrafts'
-> &
-  Partial<Pick<CleanGroupDetail, 'canOpenAssessments' | 'canOpenDrafts'>>
+export type GroupDetail = ReturnType<typeof asGroupDetail>
+
+/** A division alone (`view=brief`): these three as `GroupDetail` has them. */
+export const asGroupBrief = asObject({
+  group: asPublicGroup,
+  parents: asArray(asPublicGroup),
+  canSeePeople: asOptional(asBoolean, false)
+})
+export type GroupBrief = ReturnType<typeof asGroupBrief>

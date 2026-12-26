@@ -35,7 +35,7 @@ type PlannedGame = PlanGame & { home_team_id: string; away_team_id: string }
 /**
  * A coach's per-inning game plans. Each side's plan is read and saved only
  * by a coach or assistant of that team (`planTeams`: given the coach or the
- * assistant flag on the team, a season it belongs to or its league, head
+ * assistant flag on the team, a division it belongs to or its league, head
  * coach or not), and answered with the Playing Time Rules and same-day load
  * its warnings are judged by. No administrator or scorekeeper reads it. A plan is on when it
  * holds a position: the `enabled` a save sends is not read. A save is
@@ -63,7 +63,7 @@ export function gamePlanRoutes(db: Kysely<Database>): Router {
         'id',
         'home_team_id',
         'away_team_id',
-        'season_id',
+        'division_id',
         'start_at',
         'timezone'
       ])
@@ -75,7 +75,7 @@ export function gamePlanRoutes(db: Kysely<Database>): Router {
       !canSeeGame(scopes, {
         homeTeamId: game.home_team_id,
         awayTeamId: game.away_team_id,
-        seasonId: game.season_id
+        divisionId: game.division_id
       })
     )
       throw notFound()

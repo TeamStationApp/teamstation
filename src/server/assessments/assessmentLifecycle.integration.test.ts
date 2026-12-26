@@ -17,9 +17,11 @@ import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import {
   actor,
+  DEMO_SEASON,
   demoLocality,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { recordStatements } from '../../test/pgStatements'
@@ -72,7 +74,7 @@ const ratings = [
  * The statements of one list request's transaction, from its `begin` to its
  * `commit`, whatever the league's or the person's number of assessments.
  */
-const LIST_STATEMENTS = 12
+const LIST_STATEMENTS = 10
 const first = userIdOfGumbo(103)
 const second = userIdOfGumbo(104)
 const player = userIdOfGumbo(106)
@@ -145,6 +147,7 @@ describe('league player assessment HTTP lifecycle', function () {
     )
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     for (const [i, userId] of [first, second].entries()) {
       await f.h.db
         .insertInto('league_members')
@@ -164,7 +167,13 @@ describe('league player assessment HTTP lifecycle', function () {
     }
     const path = `/leagues/${f.leagueA}/assessments`
     base = path
-    await send('POST', '', { id: 'day-one', name: 'Saturday' }, 101, 201)
+    await send(
+      'POST',
+      '',
+      { id: 'day-one', seasonId: DEMO_SEASON, name: 'Saturday' },
+      101,
+      201
+    )
     base += '/day-one'
     version = 0
   })
@@ -553,7 +562,8 @@ describe('league player assessment HTTP lifecycle', function () {
         scope_id: f.teamA
       })
       .execute()
-    await read(106)
+    // A coach of the league's teams reads no assessment of it.
+    await send('GET', '', undefined, 106, 404)
     await entry(106, 'infield', 1, 0, 403)
     await write('PUT', '/rubric', { ratings })
     await write('PUT', `/assessors/${first}`, {})
@@ -566,14 +576,24 @@ describe('league player assessment HTTP lifecycle', function () {
     await send(
       'POST',
       '',
-      { id: 'day-two', name: 'Sunday', copyFrom: 'day-one' },
+      {
+        id: 'day-two',
+        seasonId: DEMO_SEASON,
+        name: 'Sunday',
+        copyFrom: 'day-one'
+      },
       101,
       201
     )
     await send(
       'POST',
       '',
-      { id: 'day-two', name: 'Sunday', copyFrom: 'day-one' },
+      {
+        id: 'day-two',
+        seasonId: DEMO_SEASON,
+        name: 'Sunday',
+        copyFrom: 'day-one'
+      },
       101,
       201
     )
@@ -815,6 +835,7 @@ describe('league player assessment HTTP lifecycle', function () {
         .values({
           id,
           league_id: f.leagueA,
+          season_id: DEMO_SEASON,
           name: 'Closed ' + n,
           state: 'closed',
           rubric: JSON.stringify(ratings),
@@ -875,10 +896,22 @@ describe('league player assessment HTTP lifecycle', function () {
         .values({ id: 'list_lm_' + n, league_id: league, user_id: first })
         .execute()
       await db
+        .insertInto('seasons')
+        .values({
+          id: 'szn_of_' + league,
+          league_id: league,
+          name: 'Demo Fall',
+          starts_on: '2027-09-01',
+          ends_on: '2027-11-30',
+          timezone: 'UTC'
+        })
+        .execute()
+      await db
         .insertInto('league_assessments')
         .values({
           id: 'open-' + n,
           league_id: league,
+          season_id: 'szn_of_' + league,
           name: 'Open ' + n,
           state: 'open',
           rubric: JSON.stringify(ratings)
@@ -976,6 +1009,7 @@ describe('league player assessment HTTP lifecycle', function () {
       .values({
         id: 'day-big',
         league_id: f.leagueA,
+        season_id: DEMO_SEASON,
         name: 'Big day',
         state: 'open',
         rubric: JSON.stringify(ratings)
@@ -1042,5 +1076,67 @@ describe('league player assessment HTTP lifecycle', function () {
     ]
     for (const answer of unchanged)
       expect(JSON.stringify(answer)).not.match(/avatarUrl|associations/)
+  })
+  it('narrows the results to one assessor: every player, and nobody else’s readings', async () => {
+    const { db } = f.h
+    const admin = actor(101)
+    const [keeper, other] = [103, 104].map(userIdOfGumbo)
+    await db
+      .updateTable('league_assessments')
+      .set({ state: 'open', rubric: JSON.stringify(ratings) })
+      .where('id', '=', 'day-one')
+      .execute()
+    await db
+      .insertInto('assessment_players')
+      .values(
+        [player, second].map((userId, number) => ({
+          assessment_id: 'day-one',
+          user_id: userId,
+          number
+        }))
+      )
+      .execute()
+    await db
+      .insertInto('assessment_assessors')
+      .values(
+        [keeper, other].map(userId => ({
+          assessment_id: 'day-one',
+          user_id: userId
+        }))
+      )
+      .execute()
+    await db
+      .insertInto('assessment_entries')
+      .values(
+        [keeper, other].map((userId, i) => ({
+          assessment_id: 'day-one',
+          player_id: player,
+          assessor_id: userId,
+          rating_id: 'infield',
+          reading: 2 + i,
+          version: 1
+        }))
+      )
+      .execute()
+    const whole = await readAssessmentResults(db, admin, f.leagueA, 'day-one')
+    for (const { userId } of whole.assessment.assessors) {
+      const mine = await readAssessmentResults(
+        db,
+        admin,
+        f.leagueA,
+        'day-one',
+        undefined,
+        userId
+      )
+      expect(mine.assessment).deep.eq(whole.assessment)
+      expect(mine.players.map(row => row.userId)).deep.eq(
+        whole.players.map(row => row.userId)
+      )
+      for (const [i, row] of mine.players.entries())
+        expect(row.observations).deep.eq(
+          whole.players[i].observations.filter(o => o.assessorId === userId)
+        )
+    }
+    expect(whole.assessment.assessors).length(2)
   })
 })

@@ -43,6 +43,7 @@ const header: AssessmentDetail = {
   id: 'assessment',
   name: 'Tryouts',
   leagueId: 'league',
+  season: { id: 'season', name: 'Spring' },
   state: 'open',
   version: 1,
   createdAt: '2026-01-01',

@@ -6,6 +6,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import type { HomeSeason } from '../../common/api'
 import { makeId } from '../../common/ids'
 import type { Role } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
@@ -23,9 +24,9 @@ import type { SpaceSettings } from '../media/spacesHls'
 import { withAudit } from '../middleware/withAudit'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
+import { divisionRoutes } from '../routes/divisions'
 import { groupRoutes } from '../routes/groups'
 import { meRoutes } from '../routes/me'
-import { seasonRoutes } from '../routes/seasons'
 import { teamRoutes } from '../routes/teams'
 import { homeLists } from './homeLists'
 
@@ -64,12 +65,18 @@ interface Row {
   teams?: number
   videos?: number
   externalIds?: string[]
-  record?: { w: number; l: number; t: number; seasonName: string | null } | null
+  record?: {
+    w: number
+    l: number
+    t: number
+    divisionName: string | null
+  } | null
 }
 
 interface Lists {
   teams: Row[]
-  seasons: Row[]
+  seasons: HomeSeason[]
+  divisions: Row[]
   leagues: Row[]
 }
 
@@ -144,12 +151,16 @@ describe('GET /me/home', function () {
     fx.clocksId = clocks.id
     fx.zuluLeague = await league('Zulu League')
     fx.alphaLeague = await league('Alpha League')
-    fx.zuluSeason = await season('Zulu Season', { leagueId: fx.zuluLeague })
-    fx.alphaSeason = await season('Alpha Season', { leagueId: fx.alphaLeague })
+    fx.zuluDivision = await division('Zulu Division', {
+      leagueId: fx.zuluLeague
+    })
+    fx.alphaDivision = await division('Alpha Division', {
+      leagueId: fx.alphaLeague
+    })
     await leagueMember(clocks.id, fx.zuluLeague)
     await leagueMember(clocks.id, fx.alphaLeague)
-    await play(ball, '2028-04-01T15:00:00Z', fx.zuluSeason)
-    await play(ball, '2020-04-01T15:00:00Z', fx.alphaSeason)
+    await play(ball, '2028-04-01T15:00:00Z', fx.zuluDivision)
+    await play(ball, '2020-04-01T15:00:00Z', fx.alphaDivision)
 
     const flags = await user('Sam Rivera')
     fx.flags = flags.token
@@ -163,31 +174,31 @@ describe('GET /me/home', function () {
     await flag(flags.id, 'team', fx.scoreT, 'scorekeeper')
     await flag(flags.id, 'team', fx.songT, 'songkeeper')
     await flag(flags.id, 'team', fx.videoT, 'videographer')
-    fx.seasonCoach = await season('Coached Season')
-    fx.teamInSeason = await team('Inherited Team')
-    await flag(flags.id, 'season', fx.seasonCoach, 'coach')
-    await inSeason(fx.seasonCoach, fx.teamInSeason)
+    fx.divisionCoach = await division('Coached Division')
+    fx.teamInDivision = await team('Inherited Team')
+    await flag(flags.id, 'division', fx.divisionCoach, 'coach')
+    await inDivision(fx.divisionCoach, fx.teamInDivision)
     fx.leagueCoach = await league('Coached League')
-    fx.seasonUnderLeague = await season('Under League', {
+    fx.divisionUnderLeague = await division('Under League', {
       leagueId: fx.leagueCoach
     })
     fx.teamUnderLeague = await team('Under League Team')
     await flag(flags.id, 'league', fx.leagueCoach, 'coach')
-    await inSeason(fx.seasonUnderLeague, fx.teamUnderLeague)
-    fx.seasonAdmin = await season('Admin Season')
-    await flag(flags.id, 'season', fx.seasonAdmin, 'admin')
+    await inDivision(fx.divisionUnderLeague, fx.teamUnderLeague)
+    fx.divisionAdmin = await division('Admin Division')
+    await flag(flags.id, 'division', fx.divisionAdmin, 'admin')
     fx.leagueAdmin = await league('Admin League')
     await flag(flags.id, 'league', fx.leagueAdmin, 'admin')
-    fx.seasonMember = await season('Member Season')
-    await seasonMember(flags.id, fx.seasonMember)
-    await play(ball, '2026-05-01T15:00:00Z', fx.seasonMember)
+    fx.divisionMember = await division('Member Division')
+    await divisionMember(flags.id, fx.divisionMember)
+    await play(ball, '2026-05-01T15:00:00Z', fx.divisionMember)
     await database()
       .insertInto('games')
       .values({
         id: makeId('game'),
         home_team_id: ball,
         away_team_id: fx.foes,
-        season_id: fx.seasonMember,
+        division_id: fx.divisionMember,
         start_at: new Date('2026-05-01T17:00:00Z'),
         status: 'cancelled',
         cancellation_reason: 'cleared'
@@ -195,8 +206,8 @@ describe('GET /me/home', function () {
       .execute()
     fx.leagueMember = await league('Member League')
     await leagueMember(flags.id, fx.leagueMember)
-    fx.seasonFollow = await season('Followed Season')
-    await follow(flags.id, 'season', fx.seasonFollow)
+    fx.divisionFollow = await division('Followed Division')
+    await follow(flags.id, 'division', fx.divisionFollow)
     fx.leagueFollow = await league('Followed League')
     await follow(flags.id, 'league', fx.leagueFollow)
 
@@ -230,10 +241,10 @@ describe('GET /me/home', function () {
     await member(ties.id, fx.externalT)
     await follow(ties.id, 'team', fx.externalFollow)
     await follow(ties.id, 'team', makeId('team'))
-    await follow(ties.id, 'season', makeId('season'))
+    await follow(ties.id, 'division', makeId('division'))
     await follow(ties.id, 'league', makeId('league'))
-    const spring2024 = await season('Spring 2024', { year: 2024 })
-    const spring2025 = await season('Spring 2025', { year: 2025 })
+    const spring2024 = await division('Spring 2024', { year: 2024 })
+    const spring2025 = await division('Spring 2025', { year: 2025 })
     await play(fx.memberT, '2024-06-01T15:00:00Z', spring2024, {
       home: 1,
       away: 3
@@ -269,9 +280,9 @@ describe('GET /me/home', function () {
     const keeper = await user('Eden Brooks')
     const closed = await user('Finn Cole', { mergedInto: keeper.id })
     fx.keeper = keeper.token
-    fx.closedSeason = await season('Closed Season')
+    fx.closedDivision = await division('Closed Division')
     fx.closedTeam = await team('Closed Team')
-    await seasonMember(closed.id, fx.closedSeason)
+    await divisionMember(closed.id, fx.closedDivision)
     await flag(closed.id, 'team', fx.closedTeam, 'coach')
 
     const empty = await user('Gray Diaz')
@@ -292,12 +303,12 @@ describe('GET /me/home', function () {
     fx.site = site.token
     fx.adminTeam = await team('Direct Team')
     fx.unrelatedTeam = await team('Unrelated Team')
-    fx.adminSeason = await season('Direct Season')
-    fx.unrelatedSeason = await season('Unrelated Season')
+    fx.adminDivision = await division('Direct Division')
+    fx.unrelatedDivision = await division('Unrelated Division')
     fx.adminLeague = await league('Direct League')
     fx.unrelatedLeague = await league('Unrelated League')
     await member(site.id, fx.adminTeam)
-    await seasonMember(site.id, fx.adminSeason)
+    await divisionMember(site.id, fx.adminDivision)
     await leagueMember(site.id, fx.adminLeague)
 
     const app = express()
@@ -306,7 +317,7 @@ describe('GET /me/home', function () {
     app.use(withAudit(db))
     app.use('/api/v1', meRoutes(db, undefined, media))
     app.use('/api/v1', teamRoutes(db, media))
-    app.use('/api/v1', seasonRoutes(db, media))
+    app.use('/api/v1', divisionRoutes(db, media))
     app.use('/api/v1', groupRoutes(db, media))
     app.use(errorHandler)
     server = app.listen(0, '127.0.0.1')
@@ -375,19 +386,19 @@ describe('GET /me/home', function () {
     return id
   }
 
-  async function season(
+  async function division(
     name: string,
-    opts: { leagueId?: string; year?: number } = {}
+    opts: { leagueId?: string; year?: number; endsOn?: string } = {}
   ): Promise<string> {
-    const id = makeId('season')
+    const id = makeId('division')
     await database()
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         name,
         year: opts.year ?? 2026,
         starts_on: '2026-03-01',
-        ends_on: '2026-06-30',
+        ends_on: opts.endsOn ?? '2026-06-30',
         league_id: opts.leagueId ?? null
       })
       .execute()
@@ -403,7 +414,7 @@ describe('GET /me/home', function () {
   async function play(
     homeId: string,
     start: string,
-    seasonId?: string,
+    divisionId?: string,
     score?: { home: number; away: number }
   ): Promise<void> {
     await database()
@@ -413,7 +424,7 @@ describe('GET /me/home', function () {
         home_team_id: homeId,
         away_team_id: fx.foes,
         start_at: new Date(start),
-        season_id: seasonId ?? null,
+        division_id: divisionId ?? null,
         ...(score == null
           ? {}
           : {
@@ -446,7 +457,7 @@ describe('GET /me/home', function () {
 
   async function flag(
     userId: string,
-    scopeType: 'league' | 'season' | 'team',
+    scopeType: 'league' | 'division' | 'team',
     scopeId: string,
     role: Role
   ): Promise<void> {
@@ -463,13 +474,16 @@ describe('GET /me/home', function () {
       .execute()
   }
 
-  async function seasonMember(userId: string, seasonId: string): Promise<void> {
+  async function divisionMember(
+    userId: string,
+    divisionId: string
+  ): Promise<void> {
     await database()
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: userId,
-        season_id: seasonId,
+        division_id: divisionId,
         joined_at: new Date()
       })
       .execute()
@@ -489,7 +503,7 @@ describe('GET /me/home', function () {
 
   async function follow(
     userId: string,
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     groupId: string
   ): Promise<void> {
     await database()
@@ -515,11 +529,11 @@ describe('GET /me/home', function () {
       .execute()
   }
 
-  async function inSeason(seasonId: string, teamId: string): Promise<void> {
+  async function inDivision(divisionId: string, teamId: string): Promise<void> {
     await database()
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values({
-        season_id: seasonId,
+        division_id: divisionId,
         team_id: teamId,
         joined_at: new Date()
       })
@@ -588,24 +602,182 @@ describe('GET /me/home', function () {
       true,
       false
     ])
-    expect(home.seasons).deep.equals([])
+    expect(home.divisions).deep.equals([])
     expect(home.leagues).deep.equals([])
   })
 
-  it('orders a league by the latest game in any of its seasons', async () => {
+  it('orders a league by the latest game in any of its divisions', async () => {
     const home = await lists(fx.clocks)
     expect(ids(home.leagues)).deep.equals([fx.zuluLeague, fx.alphaLeague])
     expect(
       home.leagues.every(row => row.direct && row.source === 'member')
     ).equals(true)
-    expect(ids(home.seasons)).deep.equals([fx.zuluSeason, fx.alphaSeason])
+    // A division by its end, not its games: these end together, so by name.
+    expect(ids(home.divisions)).deep.equals([fx.alphaDivision, fx.zuluDivision])
     expect(
-      home.seasons.every(row => !row.direct && row.source === 'member')
+      home.divisions.every(row => !row.direct && row.source === 'member')
     ).equals(true)
     expect(home.teams).deep.equals([])
   })
 
-  it("gives a member season its league's id and signed picture, for its tile", async () => {
+  it('orders divisions direct first, then by the end that applies to them, then by name, each with its season', async () => {
+    const reader = await user('Casey Season')
+    const harbor = await league('Harbor League')
+    const bravo = await division('Bravo', {
+      leagueId: harbor,
+      endsOn: '2027-05-31'
+    })
+    const alpha = await division('Alpha', { leagueId: harbor })
+    const charlie = await division('Charlie', {
+      leagueId: harbor,
+      endsOn: '2027-05-31'
+    })
+    const zed = await division('Zed', { endsOn: '2026-04-30' })
+    const followed = await division('Followed Cup', { endsOn: '2030-01-31' })
+    await leagueMember(reader.id, harbor)
+    await divisionMember(reader.id, zed)
+    await follow(reader.id, 'division', followed)
+    // Harbor's administrators put Bravo in Spring 2027, on Bravo's dates;
+    // Alpha and Charlie stay in no season, as they were made.
+    const spring = makeId('season')
+    await database()
+      .insertInto('seasons')
+      .values({
+        id: spring,
+        league_id: harbor,
+        name: 'Spring 2027',
+        starts_on: '2026-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    await database()
+      .updateTable('divisions')
+      .set({ season_id: spring })
+      .where('id', '=', bravo)
+      .execute()
+    const home = await lists(reader.token)
+    expect(ids(home.divisions)).deep.equals([
+      followed,
+      zed,
+      bravo,
+      charlie,
+      alpha
+    ])
+    const row = (id: string): Row => home.divisions.find(one => one.id === id)!
+    expect(row(bravo)).deep.include({
+      source: 'member',
+      leagueName: 'Harbor League',
+      season: { id: spring, name: 'Spring 2027' },
+      endsOn: '2027-05-31'
+    })
+    expect(row(alpha)).deep.include({
+      endsOn: '2026-06-30',
+      season: null,
+      leagueName: 'Harbor League'
+    })
+    expect(row(charlie)).deep.include({ season: null })
+    // A member division with no league carries no league's name.
+    expect(row(zed)).deep.include({
+      source: 'member',
+      leagueId: null,
+      leagueName: null,
+      season: null,
+      endsOn: '2026-04-30'
+    })
+    expect(row(followed)).deep.include({
+      source: 'follow',
+      season: null,
+      datesOverridden: false,
+      endsOn: '2030-01-31'
+    })
+  })
+
+  it('lists the seasons of the divisions one is in, newest first, each once with its count', async () => {
+    const reader = await user('Mookie Betts')
+    const harbor = await league('Harbor Nine')
+    await leagueMember(reader.id, harbor)
+    const made = new Map<string, string>()
+    /** A season of Harbor Nine from its first day, with this many divisions. */
+    const season = async (
+      name: string,
+      startsOn: string,
+      divisions: number,
+      leagueId = harbor
+    ): Promise<string[]> => {
+      const id = makeId('season')
+      made.set(name, id)
+      await database()
+        .insertInto('seasons')
+        .values({
+          id,
+          league_id: leagueId,
+          name,
+          starts_on: startsOn,
+          ends_on: '2028-12-31',
+          timezone: 'UTC'
+        })
+        .execute()
+      const held: string[] = []
+      for (let one = 0; one < divisions; one++)
+        held.push(await division(`${name} ${one}`, { leagueId }))
+      if (held.length > 0)
+        await database()
+          .updateTable('divisions')
+          .set({ season_id: id })
+          .where('id', 'in', held)
+          .execute()
+      return held
+    }
+    await season('Spring 2026', '2026-01-01', 1)
+    await season('Spring 2027', '2027-01-01', 2)
+    // Starts with Spring 2027: by name.
+    await season('Autumn League 2027', '2027-01-01', 1)
+    await season('Fall 2026', '2026-09-01', 1)
+    // Their numbers read as numbers.
+    await season('Session 10', '2025-06-01', 1)
+    await season('Session 2', '2025-06-01', 1)
+    // With no division of the reader's, or one only followed: not listed.
+    await season('Fall 2027', '2027-09-01', 0)
+    const other = await league('Lakeside Nine')
+    const [followed] = await season('Winter 2028', '2028-01-01', 1, other)
+    await follow(reader.id, 'division', followed)
+    const home = await lists(reader.token)
+    expect(ids(home.divisions)).includes(followed)
+    expect(home.seasons).deep.equals(
+      (
+        [
+          ['Autumn League 2027', 1],
+          ['Spring 2027', 2],
+          ['Fall 2026', 1],
+          ['Spring 2026', 1],
+          ['Session 2', 1],
+          ['Session 10', 1]
+        ] as const
+      ).map(([name, divisions]) => ({
+        id: made.get(name),
+        name,
+        leagueId: harbor,
+        leagueName: 'Harbor Nine',
+        leaguePictureUrl: null,
+        divisions
+      }))
+    )
+    // In one division of a season and only following its other, one counts.
+    const player = await user('Freddie Freeman')
+    const [inOne, followedToo] = await season('Summer 2028', '2028-06-01', 2)
+    await divisionMember(player.id, inOne)
+    await follow(player.id, 'division', followedToo)
+    const theirs = await lists(player.token)
+    expect(ids(theirs.divisions).sort()).deep.equals(
+      [inOne, followedToo].sort()
+    )
+    expect(
+      theirs.seasons.map(held => `${held.name} ${held.divisions}`)
+    ).deep.equals(['Summer 2028 1'])
+  })
+
+  it("gives a member division and its season their league's id and signed picture, for their tiles", async () => {
     const signed: SpaceSettings = {
       endpoint: 'https://media.example.test',
       region: 'test',
@@ -621,7 +793,7 @@ describe('GET /me/home', function () {
       .execute()
     try {
       const home = await homeLists(database(), fx.clocksId, signed)
-      const zulu = home.seasons.find(row => row.id === fx.zuluSeason)!
+      const zulu = home.divisions.find(row => row.id === fx.zuluDivision)!
       expect(zulu.leagueId).equals(fx.zuluLeague)
       const picture = new URL(String(zulu.leaguePictureUrl))
       expect(picture.hostname).equals('media.example.test')
@@ -629,10 +801,45 @@ describe('GET /me/home', function () {
         true
       )
       expect(picture.searchParams.has('X-Amz-Signature')).equals(true)
-      // A league with no picture gives its season none.
-      const alpha = home.seasons.find(row => row.id === fx.alphaSeason)!
+      // A league with no picture gives its division none.
+      const alpha = home.divisions.find(row => row.id === fx.alphaDivision)!
       expect(alpha.leagueId).equals(fx.alphaLeague)
       expect(alpha.leaguePictureUrl).equals(null)
+      // A season's row has its league's picture too.
+      const reader = await user('Mookie Betts')
+      const harbor = await league('Harbor Nine')
+      await leagueMember(reader.id, harbor)
+      await database()
+        .updateTable('leagues')
+        .set({ logo_path: 'fixtures/harbor-league' })
+        .where('id', '=', harbor)
+        .execute()
+      const seasonId = makeId('season')
+      await database()
+        .insertInto('seasons')
+        .values({
+          id: seasonId,
+          league_id: harbor,
+          name: 'Spring 2029',
+          starts_on: '2029-01-01',
+          ends_on: '2029-12-31',
+          timezone: 'UTC'
+        })
+        .execute()
+      await database()
+        .updateTable('divisions')
+        .set({ season_id: seasonId })
+        .where('id', '=', await division('Majors', { leagueId: harbor }))
+        .execute()
+      const { seasons } = await homeLists(database(), reader.id, signed)
+      expect(seasons.map(row => [row.id, row.leagueId])).deep.equals([
+        [seasonId, harbor]
+      ])
+      const badge = new URL(String(seasons[0].leaguePictureUrl))
+      expect(badge.pathname.endsWith('/fixtures/harbor-league-96.png')).equals(
+        true
+      )
+      expect(badge.searchParams.has('X-Amz-Signature')).equals(true)
     } finally {
       await database()
         .updateTable('leagues')
@@ -647,22 +854,26 @@ describe('GET /me/home', function () {
     partition(
       home.teams,
       [fx.coachT, fx.asstT, fx.scoreT, fx.songT, fx.videoT],
-      [fx.teamInSeason, fx.teamUnderLeague]
+      [fx.teamInDivision, fx.teamUnderLeague]
     )
     expect(home.teams.every(row => row.source === 'member')).equals(true)
     partition(
-      home.seasons,
-      [fx.seasonCoach, fx.seasonMember, fx.seasonFollow],
-      [fx.seasonUnderLeague, fx.seasonAdmin]
+      home.divisions,
+      [fx.divisionCoach, fx.divisionMember, fx.divisionFollow],
+      [fx.divisionUnderLeague, fx.divisionAdmin]
     )
-    const followedSeason = home.seasons.find(row => row.id === fx.seasonFollow)
-    expect(followedSeason?.source).equals('follow')
-    expect(followedSeason?.kind).equals('season')
-    const memberSeason = home.seasons.find(row => row.id === fx.seasonMember)
-    expect(memberSeason?.source).equals('member')
-    expect(memberSeason?.games).equals(1)
-    expect(memberSeason?.videos).equals(0)
-    expect(memberSeason?.teams).equals(2)
+    const followedDivision = home.divisions.find(
+      row => row.id === fx.divisionFollow
+    )
+    expect(followedDivision?.source).equals('follow')
+    expect(followedDivision?.kind).equals('division')
+    const memberDivision = home.divisions.find(
+      row => row.id === fx.divisionMember
+    )
+    expect(memberDivision?.source).equals('member')
+    expect(memberDivision?.games).equals(1)
+    expect(memberDivision?.videos).equals(0)
+    expect(memberDivision?.teams).equals(2)
     partition(
       home.leagues,
       [fx.leagueCoach, fx.leagueMember, fx.leagueFollow],
@@ -700,14 +911,14 @@ describe('GET /me/home', function () {
       w: 1,
       l: 0,
       t: 0,
-      seasonName: 'Spring 2025'
+      divisionName: 'Spring 2025'
     })
     expect(
       home.teams.find(row => row.id === fx.memberT)?.externalIds
     ).deep.equals(['ext-member'])
     expect(home.teams.find(row => row.id === fx.playerT)?.record).equals(null)
     expect(home.teams.find(row => row.id === fx.ownerT)?.direct).equals(false)
-    expect(home.seasons).deep.equals([])
+    expect(home.divisions).deep.equals([])
     expect(home.leagues).deep.equals([])
   })
 
@@ -719,25 +930,26 @@ describe('GET /me/home', function () {
     ).equals(true)
   })
 
-  it('reads a season membership on a closed id onePerson still includes', async () => {
+  it('reads a division membership on a closed id onePerson still includes', async () => {
     const home = await lists(fx.keeper)
-    expect(ids(home.seasons)).deep.equals([fx.closedSeason])
-    expect(home.seasons[0].direct).equals(true)
-    expect(home.seasons[0].source).equals('member')
+    expect(ids(home.divisions)).deep.equals([fx.closedDivision])
+    expect(home.divisions[0].direct).equals(true)
+    expect(home.divisions[0].source).equals('member')
     expect(ids(home.teams)).deep.equals([])
     expect(home.leagues).deep.equals([])
   })
 
-  it('gives an empty account three empty arrays', async () => {
+  it('gives an empty account four empty arrays', async () => {
     expect(await lists(fx.empty)).deep.equals({
       teams: [],
       seasons: [],
+      divisions: [],
       leagues: []
     })
   })
 
   it('gives a disabled, merged or missing account nothing', async () => {
-    const none = { teams: [], seasons: [], leagues: [] }
+    const none = { teams: [], seasons: [], divisions: [], leagues: [] }
     expect(await homeLists(database(), fx.disabled, media.space)).deep.equals(
       none
     )
@@ -755,7 +967,7 @@ describe('GET /me/home', function () {
     console.log(`home teams ${home.teams.map(row => row.name).join(', ')}`)
     expect(ids(home.teams)).deep.equals([fx.adminTeam])
     expect(home.teams[0].direct).equals(true)
-    expect(ids(home.seasons)).deep.equals([fx.adminSeason])
+    expect(ids(home.divisions)).deep.equals([fx.adminDivision])
     expect(ids(home.leagues)).deep.equals([fx.adminLeague])
     const teams = await fetch(`${base}/teams`, {
       headers: { authorization: `Bearer ${fx.site}` }
@@ -765,12 +977,14 @@ describe('GET /me/home', function () {
     expect(teamBody.some(row => row.id === fx.unrelatedTeam)).equals(true)
     expect(teamBody.some(row => row.id === fx.adminTeam)).equals(true)
     console.log(`GET /teams ${teamBody.map(row => row.name).join(', ')}`)
-    const seasons = await fetch(`${base}/seasons`, {
+    const divisions = await fetch(`${base}/divisions`, {
       headers: { authorization: `Bearer ${fx.site}` }
     })
-    expect(seasons.status).equals(200)
-    const seasonBody = (await seasons.json()) as Row[]
-    expect(seasonBody.some(row => row.id === fx.unrelatedSeason)).equals(true)
+    expect(divisions.status).equals(200)
+    const divisionBody = (await divisions.json()) as Row[]
+    expect(divisionBody.some(row => row.id === fx.unrelatedDivision)).equals(
+      true
+    )
     const groups = await fetch(`${base}/me/groups`, {
       headers: { authorization: `Bearer ${fx.site}` }
     })

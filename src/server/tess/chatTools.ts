@@ -47,7 +47,7 @@ export const CHAT_TOOLS: ToolDefinition[] = [
         query: {
           type: 'string',
           description:
-            'Only chats whose title contains this, such as a team, season or person'
+            'Only chats whose title contains this, such as a team, division or person'
         }
       }
     }

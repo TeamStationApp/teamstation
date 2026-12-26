@@ -18,17 +18,17 @@ import { personProfile } from '../teams/personProfile'
 import { onPeopleList, peopleAt, teamRoster } from '../teams/teamRoster'
 
 /**
- * People at a team, a season and a league, through the real routes: who may
- * give and take away which role, leaving and stepping down, the season's and
+ * People at a team, a division and a league, through the real routes: who may
+ * give and take away which role, leaving and stepping down, the division's and
  * league's people lists, and the person profile.
  *
  * One fixture for the suite, built up case by case: Demo Hawks (the creator,
  * 101, administers it, Demo Regular above it and Demo League A above that),
  * and around it a coach, an assistant, a scorekeeper, a member, a player and
  * their guardian, somebody who cannot sign in, a follower, and members of
- * the season and the league.
+ * the division and the league.
  */
-describe('people at a team, a season and a league', function () {
+describe('people at a team, a division and a league', function () {
   this.timeout(60000)
   let f: GroupFixture
   const COACH = 104
@@ -39,11 +39,11 @@ describe('people at a team, a season and a league', function () {
   const GUARDIAN = 203
   const NO_LOGIN = 204
   const FOLLOWER = 205
-  const SEASON_MEMBER = 206
+  const DIVISION_MEMBER = 206
   const LEAGUE_MEMBER = 207
   /** Plays on the Hawks and is a member of their league. */
   const PLAYING_MEMBER = 221
-  /** Plays on the Hawks and keeps score for their season. */
+  /** Plays on the Hawks and keeps score for their division. */
   const PLAYING_STAFF = 222
 
   before(async () => {
@@ -84,13 +84,13 @@ describe('people at a team, a season and a league', function () {
     await person(GUARDIAN, 'Pat', 'Neshek')
     await person(NO_LOGIN, 'Nolan', 'Ryan', false)
     await person(FOLLOWER, 'Frank', 'Francisco')
-    await person(SEASON_MEMBER, 'Sam', 'Fuld')
+    await person(DIVISION_MEMBER, 'Sam', 'Fuld')
     await person(LEAGUE_MEMBER, 'Lee', 'Smith')
     await person(PLAYING_MEMBER, 'Pete', 'Rose')
     await person(PLAYING_STAFF, 'Paul', 'Molitor')
     const role = async (
       userId: number,
-      kind: 'team' | 'season' | 'league',
+      kind: 'team' | 'division' | 'league',
       id: string,
       given: 'coach' | 'assistant' | 'scorekeeper'
     ): Promise<void> => {
@@ -127,7 +127,7 @@ describe('people at a team, a season and a league', function () {
     await member(PLAYER, true)
     await member(PLAYING_MEMBER, true)
     await member(PLAYING_STAFF, true)
-    await role(PLAYING_STAFF, 'season', f.seasonA, 'scorekeeper')
+    await role(PLAYING_STAFF, 'division', f.divisionA, 'scorekeeper')
     await member(NO_LOGIN)
     await db
       .insertInto('user_links')
@@ -151,16 +151,16 @@ describe('people at a team, a season and a league', function () {
       .insertInto('follows')
       .values({
         user_id: userIdOfGumbo(FOLLOWER),
-        group_type: 'season',
-        group_id: f.seasonA
+        group_type: 'division',
+        group_id: f.divisionA
       })
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
-        user_id: userIdOfGumbo(SEASON_MEMBER),
-        season_id: f.seasonA
+        id: makeId('divisionMember'),
+        user_id: userIdOfGumbo(DIVISION_MEMBER),
+        division_id: f.divisionA
       })
       .execute()
     for (const leagueMember of [LEAGUE_MEMBER, PLAYING_MEMBER])
@@ -172,10 +172,10 @@ describe('people at a team, a season and a league', function () {
           league_id: f.leagueA
         })
         .execute()
-    // The Hawks are in the playoffs too: two seasons above one team.
+    // The Hawks are in the playoffs too: two divisions above one team.
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: f.playoffs, team_id: f.teamA })
+      .insertInto('division_team_parents')
+      .values({ division_id: f.playoffs, team_id: f.teamA })
       .execute()
   })
   after(async () => {
@@ -228,14 +228,14 @@ describe('people at a team, a season and a league', function () {
       GUARDIAN,
       NO_LOGIN,
       FOLLOWER,
-      SEASON_MEMBER,
+      DIVISION_MEMBER,
       LEAGUE_MEMBER,
       PLAYING_MEMBER,
       PLAYING_STAFF
     ].map(userIdOfGumbo)
     for (const ref of [
       { kind: 'team', id: f.teamA },
-      { kind: 'season', id: f.seasonA },
+      { kind: 'division', id: f.divisionA },
       { kind: 'league', id: f.leagueA }
     ] as const) {
       const listed = new Set(
@@ -246,7 +246,7 @@ describe('people at a team, a season and a league', function () {
           await onPeopleList(f.h.db, ref, id, viewer),
           `${ref.kind} ${id}`
         ).equals(listed.has(id) || (ref.kind !== 'team' && players.has(id)))
-      // Somebody who only plays is left off a season's or league's list,
+      // Somebody who only plays is left off a division's or league's list,
       // and their profile still opens from it.
       if (ref.kind !== 'team')
         expect(listed.has(userIdOfGumbo(PLAYER))).equals(false)
@@ -285,7 +285,8 @@ describe('people at a team, a season and a league', function () {
       200
     )
     expect(
-      (await role('PUT', target, 'headCoach', 101, 'season', f.seasonA)).status
+      (await role('PUT', target, 'headCoach', 101, 'division', f.divisionA))
+        .status
     ).equals(400)
     expect((await call('PUT', path(COACH), 101, {})).status).equals(200)
     expect((await profile(COACH)).headCoach?.userId).equals(
@@ -601,19 +602,43 @@ describe('people at a team, a season and a league', function () {
         404
       )
       expect((await role('DELETE', COACH, 'coach', PLAYER)).status).equals(404)
-      // A team's coach holds nothing over its season: the server checks
+      // A team's coach holds nothing over its division: the server checks
       // authority at the role's level, whatever page the app is on.
       expect(
-        (await role('PUT', SEASON_MEMBER, 'coach', COACH, 'season', f.seasonA))
-          .status
+        (
+          await role(
+            'PUT',
+            DIVISION_MEMBER,
+            'coach',
+            COACH,
+            'division',
+            f.divisionA
+          )
+        ).status
       ).equals(404)
       expect(
-        (await role('PUT', SEASON_MEMBER, 'coach', 101, 'season', f.seasonA))
-          .status
+        (
+          await role(
+            'PUT',
+            DIVISION_MEMBER,
+            'coach',
+            101,
+            'division',
+            f.divisionA
+          )
+        ).status
       ).equals(200)
       expect(
-        (await role('DELETE', SEASON_MEMBER, 'coach', 101, 'season', f.seasonA))
-          .status
+        (
+          await role(
+            'DELETE',
+            DIVISION_MEMBER,
+            'coach',
+            101,
+            'division',
+            f.divisionA
+          )
+        ).status
       ).equals(200)
       // Nor a role on a team that is not theirs.
       expect(
@@ -626,9 +651,9 @@ describe('people at a team, a season and a league', function () {
       expect(refused.status).equals(409)
       expect(refused.body.message).includes('can sign in')
       expect((await role('PUT', NO_LOGIN, 'member', COACH)).status).equals(200)
-      // Ichiro's season member is not on the Eagles' list.
+      // Ichiro's division member is not on the Eagles' list.
       expect(
-        (await role('PUT', SEASON_MEMBER, 'member', 102, 'team', f.teamB))
+        (await role('PUT', DIVISION_MEMBER, 'member', 102, 'team', f.teamB))
           .status
       ).equals(404)
       expect((await role('PUT', MEMBER, 'umpire', COACH)).status).equals(400)
@@ -836,27 +861,28 @@ describe('people at a team, a season and a league', function () {
     })
 
     it('leaves a team, every role there with it, and leaves what a level above gives', async () => {
-      await role('PUT', SEASON_MEMBER, 'member', COACH)
-      await role('PUT', SEASON_MEMBER, 'coach', COACH)
+      await role('PUT', DIVISION_MEMBER, 'member', COACH)
+      await role('PUT', DIVISION_MEMBER, 'coach', COACH)
       const gone = await call(
         'DELETE',
         `/me/groups/team/${f.teamA}`,
-        SEASON_MEMBER
+        DIVISION_MEMBER
       )
       expect(gone.body).deep.equals({ removed: true })
       expect(
-        await rolesAt(f.h.db, 'team', f.teamA, userIdOfGumbo(SEASON_MEMBER))
+        await rolesAt(f.h.db, 'team', f.teamA, userIdOfGumbo(DIVISION_MEMBER))
       ).deep.equals([])
-      // The season's membership is the season's, left where it was given.
-      const season = await f.h.db
-        .selectFrom('season_members')
+      // The division's membership is the division's, left where it was given.
+      const division = await f.h.db
+        .selectFrom('division_members')
         .select('id')
-        .where('user_id', '=', userIdOfGumbo(SEASON_MEMBER))
-        .where('season_id', '=', f.seasonA)
+        .where('user_id', '=', userIdOfGumbo(DIVISION_MEMBER))
+        .where('division_id', '=', f.divisionA)
         .execute()
-      expect(season).length(1)
+      expect(division).length(1)
       expect(
-        (await call('DELETE', `/me/groups/team/${f.teamA}`, SEASON_MEMBER)).body
+        (await call('DELETE', `/me/groups/team/${f.teamA}`, DIVISION_MEMBER))
+          .body
       ).deep.equals({ removed: false })
       expect(
         (await call('DELETE', '/me/groups/team/tem_nowhere', MEMBER)).status
@@ -874,15 +900,15 @@ describe('people at a team, a season and a league', function () {
     })
   })
 
-  describe('a season’s and a league’s people', function () {
+  describe('a division’s and a league’s people', function () {
     const sectionOf = (
       people: RosterEntry[],
       userId: number
     ): string | undefined =>
       people.find(person => person.userId === userIdOfGumbo(userId))?.section
 
-    it('lists a season’s people in the roster’s sections, the league’s with their pill', async () => {
-      const answer = await call('GET', `/seasons/${f.seasonA}/people`, 101)
+    it('lists a division’s people in the roster’s sections, the league’s with their pill', async () => {
+      const answer = await call('GET', `/divisions/${f.divisionA}/people`, 101)
       expect(answer.status).equals(200)
       const { people, manages, admin } = answer.body as LevelPeople
       expect({ manages, admin }).deep.equals({ manages: true, admin: true })
@@ -905,7 +931,7 @@ describe('people at a team, a season and a league', function () {
       )
       expect(guardian?.section).equals('family')
       expect(guardian?.guardianOf).deep.equals(['Alex Young'])
-      expect(sectionOf(people, SEASON_MEMBER)).equals('spectator')
+      expect(sectionOf(people, DIVISION_MEMBER)).equals('spectator')
       const leagueMember = people.find(
         person => person.userId === userIdOfGumbo(LEAGUE_MEMBER)
       )
@@ -915,11 +941,11 @@ describe('people at a team, a season and a league', function () {
         role: 'member'
       })
       expect(sectionOf(people, FOLLOWER)).equals('follower')
-      // Team staff hold nothing over the season.
+      // Team staff hold nothing over the division.
       expect(sectionOf(people, COACH)).equals(undefined)
     })
 
-    it('marks the signed-in person on a team, a season and a league', async () => {
+    it('marks the signed-in person on a team, a division and a league', async () => {
       const team = await call('GET', `/teams/${f.teamA}/roster`, SCOREKEEPER)
       expect(team.status).equals(200)
       const rows = team.body as RosterEntry[]
@@ -934,18 +960,19 @@ describe('people at a team, a season and a league', function () {
         rows.find(row => row.userId === userIdOfGumbo(PLAYER))?.section
       ).equals('player')
 
-      const season = await call(
+      const division = await call(
         'GET',
-        `/seasons/${f.seasonA}/people`,
-        SEASON_MEMBER
+        `/divisions/${f.divisionA}/people`,
+        DIVISION_MEMBER
       )
-      const seasonPeople = (season.body as LevelPeople).people
+      const divisionPeople = (division.body as LevelPeople).people
       expect(
-        seasonPeople.find(row => row.userId === userIdOfGumbo(SEASON_MEMBER))
-          ?.self
+        divisionPeople.find(
+          row => row.userId === userIdOfGumbo(DIVISION_MEMBER)
+        )?.self
       ).equals(true)
       expect(
-        seasonPeople.find(row => row.userId === userIdOfGumbo(GUARDIAN))?.self
+        divisionPeople.find(row => row.userId === userIdOfGumbo(GUARDIAN))?.self
       ).equals(false)
 
       const league = await call(
@@ -982,30 +1009,30 @@ describe('people at a team, a season and a league', function () {
       expect(sectionOf(people, PLAYER)).equals(undefined)
       expect(sectionOf(people, PLAYING_MEMBER)).equals('spectator')
       expect(sectionOf(people, GUARDIAN)).equals('family')
-      expect(sectionOf(people, SEASON_MEMBER)).equals(undefined)
-      // A season member reads its season, and the league member reads both.
+      expect(sectionOf(people, DIVISION_MEMBER)).equals(undefined)
+      // A division member reads its division, and the league member reads both.
       expect(
-        (await call('GET', `/seasons/${f.seasonA}/people`, SEASON_MEMBER))
+        (await call('GET', `/divisions/${f.divisionA}/people`, DIVISION_MEMBER))
           .status
       ).equals(200)
       expect(
-        (await call('GET', `/seasons/${f.seasonA}/people`, LEAGUE_MEMBER))
+        (await call('GET', `/divisions/${f.divisionA}/people`, LEAGUE_MEMBER))
           .status
       ).equals(200)
       expect(
-        (await call('GET', `/leagues/${f.leagueA}/people`, SEASON_MEMBER))
+        (await call('GET', `/leagues/${f.leagueA}/people`, DIVISION_MEMBER))
           .status
       ).equals(404)
-      // A team's coach is not in the season.
+      // A team's coach is not in the division.
       expect(
-        (await call('GET', `/seasons/${f.seasonA}/people`, COACH)).status
+        (await call('GET', `/divisions/${f.divisionA}/people`, COACH)).status
       ).equals(404)
       expect(
         (await call('GET', `/leagues/${f.leagueB}/people`, LEAGUE_MEMBER))
           .status
       ).equals(404)
       expect(
-        (await call('GET', '/seasons/sea_nowhere/people', 105)).status
+        (await call('GET', '/divisions/sea_nowhere/people', 105)).status
       ).equals(404)
     })
 
@@ -1021,7 +1048,9 @@ describe('people at a team, a season and a league', function () {
         canManagePeople: false,
         canSeePeople: true
       })
-      expect(await detail(`/seasons/${f.seasonA}`, SEASON_MEMBER)).includes({
+      expect(
+        await detail(`/divisions/${f.divisionA}`, DIVISION_MEMBER)
+      ).includes({
         canManagePeople: false,
         canSeePeople: true
       })
@@ -1050,8 +1079,8 @@ describe('people at a team, a season and a league', function () {
     before(async () => {
       // Demo Hawks plays in Demo Regular, which makes its members accepted.
       await f.h.db
-        .insertInto('season_teams')
-        .values({ season_id: f.seasonA, team_id: f.teamA, active: true })
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: f.teamA, active: true })
         .onConflict(oc => oc.doNothing())
         .execute()
       await f.h.db
@@ -1063,7 +1092,7 @@ describe('people at a team, a season and a league', function () {
         .insertInto('league_umpires')
         .values({
           league_id: f.leagueA,
-          user_id: userIdOfGumbo(SEASON_MEMBER),
+          user_id: userIdOfGumbo(DIVISION_MEMBER),
           granted_by: userIdOfGumbo(101)
         })
         .execute()
@@ -1072,7 +1101,7 @@ describe('people at a team, a season and a league', function () {
       await f.h.db
         .deleteFrom('league_umpires')
         .where('league_id', '=', f.leagueA)
-        .where('user_id', '=', userIdOfGumbo(SEASON_MEMBER))
+        .where('user_id', '=', userIdOfGumbo(DIVISION_MEMBER))
         .execute()
       await f.h.db
         .updateTable('leagues')
@@ -1082,9 +1111,9 @@ describe('people at a team, a season and a league', function () {
     })
 
     it('shows a member of the league the umpire alone: no sections, no family', async () => {
-      const { status, body } = await card(SEASON_MEMBER, MEMBER)
+      const { status, body } = await card(DIVISION_MEMBER, MEMBER)
       expect(status).equals(200)
-      expect(body.person.userId).equals(userIdOfGumbo(SEASON_MEMBER))
+      expect(body.person.userId).equals(userIdOfGumbo(DIVISION_MEMBER))
       expect(body.context).includes({ kind: 'league', id: f.leagueA })
       expect(body.sections).deep.equals([])
       expect(body.guardianOf).deep.equals([])
@@ -1098,7 +1127,7 @@ describe('people at a team, a season and a league', function () {
     it('answers 404 for somebody who is not an umpire, and to a reader outside the league', async () => {
       expect((await card(LEAGUE_MEMBER, MEMBER)).status).equals(404)
       // A follower of a team in the league is not accepted into it.
-      expect((await card(SEASON_MEMBER, FOLLOWER)).status).equals(404)
+      expect((await card(DIVISION_MEMBER, FOLLOWER)).status).equals(404)
     })
 
     it('shows a league coach, who manages its people, an umpire off its list as the card alone', async () => {
@@ -1116,10 +1145,10 @@ describe('people at a team, a season and a league', function () {
         })
         .execute()
       try {
-        const { status, body } = await card(SEASON_MEMBER, ASSISTANT)
+        const { status, body } = await card(DIVISION_MEMBER, ASSISTANT)
         expect(status).equals(200)
         expect(body.viewer.manages).equals(false)
-        expect(body.person.userId).equals(userIdOfGumbo(SEASON_MEMBER))
+        expect(body.person.userId).equals(userIdOfGumbo(DIVISION_MEMBER))
         // Not the administrator's read: no family, no role sections.
         expect(body.sections).deep.equals([])
         expect(body.guardianOf).deep.equals([])
@@ -1135,13 +1164,13 @@ describe('people at a team, a season and a league', function () {
         .where('id', '=', f.leagueA)
         .execute()
       try {
-        expect((await card(SEASON_MEMBER, MEMBER)).status).equals(404)
-        const admin = await card(SEASON_MEMBER, 101)
+        expect((await card(DIVISION_MEMBER, MEMBER)).status).equals(404)
+        const admin = await card(DIVISION_MEMBER, 101)
         expect(admin.status).equals(200)
         // No saved filter while the league does not manage umpires, for its
         // administrator or the umpire themselves.
         expect(admin.body).not.to.have.property('umpireAvailability')
-        const own = await card(SEASON_MEMBER, SEASON_MEMBER)
+        const own = await card(DIVISION_MEMBER, DIVISION_MEMBER)
         expect(own.status).equals(200)
         expect(own.body).not.to.have.property('umpireAvailability')
       } finally {
@@ -1165,7 +1194,7 @@ describe('people at a team, a season and a league', function () {
         undefined,
         tess,
         { kind: 'league', id: f.leagueA },
-        userIdOfGumbo(SEASON_MEMBER)
+        userIdOfGumbo(DIVISION_MEMBER)
       ).then(
         () => undefined,
         (error: unknown) => error
@@ -1175,19 +1204,19 @@ describe('people at a team, a season and a league', function () {
     })
 
     it('keeps the administrator’s read as it was: the role sections, read only', async () => {
-      const { status, body } = await card(SEASON_MEMBER, 101)
+      const { status, body } = await card(DIVISION_MEMBER, 101)
       expect(status).equals(200)
       expect(body.sections.length).greaterThan(0)
       expect(body.viewer.manages).equals(false)
     })
 
     it('carries the umpire’s saved availability to themselves and the league’s administrators alone', async () => {
-      const umpire = userIdOfGumbo(SEASON_MEMBER)
+      const umpire = userIdOfGumbo(DIVISION_MEMBER)
       // Null before one is saved, for the person and for an administrator.
-      expect((await card(SEASON_MEMBER, SEASON_MEMBER)).body).deep.include({
+      expect((await card(DIVISION_MEMBER, DIVISION_MEMBER)).body).deep.include({
         umpireAvailability: null
       })
-      expect((await card(SEASON_MEMBER, 101)).body).deep.include({
+      expect((await card(DIVISION_MEMBER, 101)).body).deep.include({
         umpireAvailability: null
       })
       await f.h.db
@@ -1230,8 +1259,8 @@ describe('people at a team, a season and a league', function () {
         })
         .execute()
       try {
-        for (const viewer of [SEASON_MEMBER, 101]) {
-          const { status, body } = await card(SEASON_MEMBER, viewer)
+        for (const viewer of [DIVISION_MEMBER, 101]) {
+          const { status, body } = await card(DIVISION_MEMBER, viewer)
           expect(status, String(viewer)).equals(200)
           expect(body.umpireAvailability).deep.equals(saved)
         }
@@ -1244,16 +1273,16 @@ describe('people at a team, a season and a league', function () {
           LEAGUE_MEMBER,
           102
         ]) {
-          const { status, body } = await card(SEASON_MEMBER, viewer)
+          const { status, body } = await card(DIVISION_MEMBER, viewer)
           if (status === 200)
             expect(body, String(viewer)).not.to.have.property(
               'umpireAvailability'
             )
           else expect(status, String(viewer)).equals(404)
         }
-        // A season or team profile never carries it.
+        // A division or team profile never carries it.
         for (const path of [
-          `/seasons/${f.seasonA}/people/${umpire}`,
+          `/divisions/${f.divisionA}/people/${umpire}`,
           `/teams/${f.teamA}/people/${userIdOfGumbo(COACH)}`
         ]) {
           const { status, body } = await call('GET', path, 101)
@@ -1280,11 +1309,13 @@ describe('people at a team, a season and a league', function () {
           .where('league_id', '=', f.leagueA)
           .where('user_id', 'in', [umpire, userIdOfGumbo(LEAGUE_MEMBER)])
           .execute()
-        expect((await card(SEASON_MEMBER, 101)).status).equals(404)
+        expect((await card(DIVISION_MEMBER, 101)).status).equals(404)
         const admin = await card(LEAGUE_MEMBER, 101)
         expect(admin.status).equals(200)
         expect(admin.body).not.to.have.property('umpireAvailability')
-        expect((await card(SEASON_MEMBER, SEASON_MEMBER)).body).deep.include({
+        expect(
+          (await card(DIVISION_MEMBER, DIVISION_MEMBER)).body
+        ).deep.include({
           umpireAvailability: saved
         })
       } finally {
@@ -1324,7 +1355,7 @@ describe('people at a team, a season and a league', function () {
         viewer
       )
 
-    it('shows a team’s profile: the guardian’s child there, and Team, one Season and League sections', async () => {
+    it('shows a team’s profile: the guardian’s child there, and Team, one Division and League sections', async () => {
       const { status, body } = await profile('team', f.teamA, GUARDIAN, COACH)
       expect(status).equals(200)
       expect(body.context).deep.equals({
@@ -1356,10 +1387,10 @@ describe('people at a team, a season and a league', function () {
       })
       expect(body.sections.map(section => section.level)).deep.equals([
         'team',
-        'season',
+        'division',
         'league'
       ])
-      // One Season section for both of the team's seasons.
+      // One Division section for both of the team's divisions.
       expect(body.sections[1].groups.map(group => group.name)).deep.equals([
         'Demo Playoffs',
         'Demo Regular'
@@ -1400,7 +1431,8 @@ describe('people at a team, a season and a league', function () {
         player.body.sections.find(section => section.level === 'team')?.player
       ).equals(true)
       expect(
-        player.body.sections.find(section => section.level === 'season')?.player
+        player.body.sections.find(section => section.level === 'division')
+          ?.player
       ).equals(false)
 
       const alias = 210
@@ -1442,9 +1474,9 @@ describe('people at a team, a season and a league', function () {
         ['admin'],
         ['admin']
       ])
-      const follower = await profile('season', f.seasonA, FOLLOWER, 101)
+      const follower = await profile('division', f.divisionA, FOLLOWER, 101)
       expect(follower.body.sections.map(section => section.level)).deep.equals([
-        'season',
+        'division',
         'league'
       ])
       expect(follower.body.sections[0]).includes({
@@ -1458,9 +1490,9 @@ describe('people at a team, a season and a league', function () {
       expect(quiet.body.person.canHoldRoles).equals(false)
     })
 
-    it('finds a guardian’s child on any team of the season or the league', async () => {
-      const season = await profile('season', f.seasonA, GUARDIAN, 101)
-      expect(season.body.guardianOf.map(child => child.userId)).deep.equals(
+    it('finds a guardian’s child on any team of the division or the league', async () => {
+      const division = await profile('division', f.divisionA, GUARDIAN, 101)
+      expect(division.body.guardianOf.map(child => child.userId)).deep.equals(
         [PLAYER].map(userIdOfGumbo)
       )
       const league = await profile('league', f.leagueA, GUARDIAN, 101)
@@ -1492,7 +1524,7 @@ describe('people at a team, a season and a league', function () {
         (await profile('team', f.teamA, GUARDIAN, SCOREKEEPER)).status
       ).equals(404)
       expect(
-        (await profile('season', f.seasonA, GUARDIAN, COACH)).status
+        (await profile('division', f.divisionA, GUARDIAN, COACH)).status
       ).equals(404)
       const own = await profile('team', f.teamA, MEMBER, MEMBER)
       expect(own.status).equals(200)

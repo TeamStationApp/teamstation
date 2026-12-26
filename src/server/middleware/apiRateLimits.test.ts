@@ -53,6 +53,8 @@ describe('API traffic budgets', () => {
       ['POST', '/leagues/one/practice-previews/preparations', 'expensive'],
       ['PUT', '/practice-previews/one/result', 'expensive'],
       ['POST', '/me/tess/changes/one/confirm', 'expensive'],
+      ['GET', '/seasons/one/players', 'aggregate'],
+      ['DELETE', '/seasons/one/players/two', 'aggregate'],
       ['GET', '/anything-new', 'ordinary']
     ])
       expect(apiCost(verb, path), path).equals(cost)

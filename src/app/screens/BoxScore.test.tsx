@@ -615,7 +615,7 @@ describe('the box score module (U24)', function () {
       pa: 0,
       ab: 0,
       h: 0,
-      seasonAvg: null
+      divisionAvg: null
     })
     expect(ordered[3]).deep.include({ userId: null, openable: false })
     expect(ordered[2].openable).equals(true)
@@ -846,6 +846,85 @@ describe('the box score module (U24)', function () {
     expect(opened).deep.equals([BLAIR.userId])
   })
 
+  it('opens each line’s Player screen on the division its average is of, as each side counts the game', async function () {
+    // Filed in the home side's division, B; the away side counts it in C.
+    const opened: Array<
+      [string, string | undefined, string | undefined, string | undefined]
+    > = []
+    const line = (
+      gumbo: number,
+      name: string,
+      side: string,
+      counted: string
+    ): BattingRow =>
+      asBattingRow({
+        userId: userIdOfGumbo(gumbo),
+        gumboId: gumbo,
+        shortName: name,
+        teamId: side,
+        countedDivisionId: counted,
+        pa: 2,
+        ab: 2,
+        h: 1,
+        singles: 1,
+        doubles: 0,
+        triples: 0,
+        hr: 0,
+        bb: 0,
+        k: 1,
+        hbp: 0,
+        rbi: 0,
+        rates: { avg: 0.5 },
+        divisionAvg: 0.5
+      })
+    await moduleBoxScore({
+      game: { ...gameFixture, divisionId: 'div_b' },
+      box: {
+        batting: [
+          line(1, 'Alex L', 'away', 'div_c'),
+          line(5, 'Dana E', 'home', 'div_b')
+        ],
+        pitching: [{ ...BLAIR, teamId: 'away', countedDivisionId: 'div_c' }],
+        stats: undefined
+      },
+      first: 'away',
+      onOpenPlayer: (userId, _name, from) => {
+        opened.push([userId, from?.divisionId, from?.teamId, from?.onTeam])
+      }
+    })
+    for (const name of ['Alex L', 'Dana E', 'Blair']) {
+      await act(async () => {
+        host!
+          .querySelector<HTMLElement>(`[role="button"][aria-label="${name}"]`)!
+          .click()
+      })
+    }
+    // The division alone: the team is only the one it was opened for.
+    expect(opened).deep.equals([
+      [userIdOfGumbo(1), 'div_c', undefined, 'away'],
+      [userIdOfGumbo(5), 'div_b', undefined, 'home'],
+      [BLAIR.userId, 'div_c', undefined, 'away']
+    ])
+  })
+
+  it('opens a Player screen on the game’s division where an older server names none', async function () {
+    const opened: Array<string | undefined> = []
+    await moduleBoxScore({
+      game: { ...gameFixture, divisionId: 'div_b' },
+      box: { batting: [], pitching: [BLAIR], stats: undefined },
+      first: 'away',
+      onOpenPlayer: (_userId, _name, from) => {
+        opened.push(from?.divisionId)
+      }
+    })
+    await act(async () => {
+      host!
+        .querySelector<HTMLElement>('[role="button"][aria-label="Blair"]')!
+        .click()
+    })
+    expect(opened).deep.equals(['div_b'])
+  })
+
   it('draws a coach an empty line score before the game, over a word that it has not started', async function () {
     const text = await moduleBoxScore({
       game: { ...gameFixture, linescore: null },
@@ -877,12 +956,12 @@ describe('the box score module (U24)', function () {
 })
 
 describe('box score totals', function () {
-  /** A batter with a season average that is nothing like the afternoon's. */
+  /** A batter with a division average that is nothing like the afternoon's. */
   const hitter = (
     id: number,
     ab: number,
     h: number,
-    seasonAvg: number
+    divisionAvg: number
   ): BattingRow =>
     asBattingRow({
       userId: userIdOfGumbo(id),
@@ -902,7 +981,7 @@ describe('box score totals', function () {
       rbi: h,
       r: 1,
       rates: {},
-      seasonAvg
+      divisionAvg
     })
   const arm = (id: number, outs: number, ip: string): PitchingRow =>
     asPitchingRow({
@@ -943,7 +1022,7 @@ describe('box score totals', function () {
       '0',
       '.429'
     ])
-    // Not the mean of the season averages on the rows.
+    // Not the mean of the division averages on the rows.
     expect(total[9]).not.equals('.167')
     const { names } = tableOf(frozen(container, 'Totals')[0])
     expect(names.at(-1)!.textContent).equals('Totals')

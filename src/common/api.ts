@@ -9,7 +9,8 @@ import {
   asTuple,
   asUnknown,
   asValue,
-  type Cleaner
+  type Cleaner,
+  type ObjectCleaner
 } from 'cleaners'
 
 import {
@@ -36,6 +37,16 @@ import { asLiteral } from './asLiteral'
 import { asChatBoxCursor } from './chatHistory'
 import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from './chatKinds'
 import { type Approval, asApproval, asBuildsLink } from './distribution'
+import {
+  asDivisionScheduleSettings,
+  asScheduleSetup,
+  asSetupField,
+  type DivisionScheduleSettings,
+  type ScheduleSettings,
+  type ScheduleSetup,
+  type ScheduleSetupChoice,
+  type SetupField
+} from './divisionScheduling'
 import {
   type ApiError,
   asApiError,
@@ -153,10 +164,12 @@ import {
 import { asPracticeSettings, type PracticeSettings } from './practiceSettings'
 import {
   asEditableGroup,
+  asGroupBrief,
   asGroupDetail,
   asPublicGame,
   asPublicGroup,
   asSearchRow,
+  type GroupBrief,
   type GroupDetail,
   type PublicGame,
   type PublicGroup,
@@ -219,15 +232,19 @@ import { type Position, POSITIONS, type Side } from './scoring/state'
 import { SCORING_FEATURE_HEADER } from './scoring/teamRecord'
 import { SEARCH_RESULTS_MAX } from './search/types'
 import {
-  asScheduleSetup,
-  asSeasonScheduleSettings,
-  asSetupField,
-  type ScheduleSettings,
-  type ScheduleSetup,
-  type ScheduleSetupChoice,
-  type SeasonScheduleSettings,
-  type SetupField
-} from './seasonScheduling'
+  asSeasonDetail,
+  asSeasonPage,
+  asSeasonPlayer,
+  asSeasonPlayerPage,
+  asSeasonRef,
+  type CreateSeason,
+  type SeasonDetail,
+  type SeasonPage,
+  type SeasonPlayer,
+  type SeasonPlayerPage,
+  type SeasonRef,
+  type UpdateSeason
+} from './seasons'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
   GameSponsors,
@@ -258,6 +275,7 @@ import {
   asUmpireAvailabilityAnswer,
   asUmpireColumn,
   asUmpireCommitments,
+  asUmpireDivisions,
   asUmpireGameRow,
   asUmpireLeaderboard,
   asUmpireLeagues,
@@ -267,7 +285,6 @@ import {
   asUmpirePeople,
   asUmpireSchedule,
   asUmpireScheduleHead,
-  asUmpireSeasons,
   asUmpireSettings,
   asUmpireTypes,
   withoutAbsentAvailability
@@ -276,10 +293,10 @@ import type { UmpireEdit } from './umpireEdits'
 import type {
   UmpireAvailability,
   UmpireCertification,
+  UmpireDivision,
   UmpireLevel,
   UmpireNotificationSettings,
   UmpirePerson,
-  UmpireSeason,
   UmpireSettings,
   UmpireType,
   UmpireTypeCount
@@ -340,7 +357,7 @@ export const asTeamSummary = asObject({
   videoRelationship: asOptional(
     asLiteral('member', 'following', 'admin', 'other')
   ),
-  videoSeason: asOptional(
+  videoDivision: asOptional(
     asNullable(asObject({ name: asString, leagueName: asNullable(asString) }))
   ),
   id: asString,
@@ -353,10 +370,10 @@ export const asTeamSummary = asObject({
    */
   logoUrl: asOptional(asNullable(asString), null),
   /**
-   * The team's record in its most recent season, counted from its finished
+   * The team's record in its most recent division, counted from its finished
    * games' scores.
    *
-   * Per season, never across all time: seasons overlap, so a child on a spring
+   * Per division, never across all time: divisions overlap, so a child on a spring
    * team and an all-stars team at once would have one combined record that
    * means nothing. Null for a team that has not played — `0–0` is a claim
    * about games that were played, and there were none.
@@ -367,17 +384,17 @@ export const asTeamSummary = asObject({
         w: asNumber,
         l: asNumber,
         t: asNumber,
-        seasonName: asNullable(asString)
+        divisionName: asNullable(asString)
       })
     ),
     null
   ),
   /**
    * `full` for a team and the compatible `external` token for a placeholder.
-   * Placeholder identity is independent of season membership and exhibition
+   * Placeholder identity is independent of division membership and exhibition
    * game classification. Older servers omit this field and default to full.
    */
-  seasonCategory: asOptional(
+  divisionCategory: asOptional(
     asLiteral('inSeason', 'exhibition', 'unscheduled'),
     'unscheduled'
   ),
@@ -394,7 +411,7 @@ export type TeamSummary = Omit<
   | 'access'
   | 'following'
   | 'onTeam'
-  | 'videoSeason'
+  | 'videoDivision'
   | 'latestVideoAt'
   | 'videoRelationship'
 > &
@@ -404,7 +421,7 @@ export type TeamSummary = Omit<
       | 'access'
       | 'following'
       | 'onTeam'
-      | 'videoSeason'
+      | 'videoDivision'
       | 'latestVideoAt'
       | 'videoRelationship'
     >
@@ -415,8 +432,8 @@ export const asFollowableTeam = asObject({
   id: asString,
   name: asString,
   logoUrl: asNullable(asString),
-  /** The seasons it plays in, each titled `<league> <season>`. */
-  seasons: asArray(asObject({ id: asString, title: asString })),
+  /** The divisions it plays in, each titled `<league> <division>`. */
+  divisions: asArray(asObject({ id: asString, title: asString })),
   following: asBoolean
 })
 export type FollowableTeam = ReturnType<typeof asFollowableTeam>
@@ -456,9 +473,9 @@ export const asChatKind = asLiteral(
   'teamStaff',
   'teamMembers',
   'teamFans',
-  'seasonStaff',
-  'seasonAllStaff',
-  'seasonAnnouncements',
+  'divisionStaff',
+  'divisionAllStaff',
+  'divisionAnnouncements',
   'leagueOrg',
   'leagueUmpires',
   'dm'
@@ -529,10 +546,10 @@ export const asChatConversation = asObject({
   kind: asChatKind,
   title: asNullable(asString),
   scope: asNullable(
-    asObject({ type: asLiteral('team', 'season', 'league'), id: asString })
+    asObject({ type: asLiteral('team', 'division', 'league'), id: asString })
   ),
   /**
-   * The scope's own name, as its chats are titled (a team, a season title,
+   * The scope's own name, as its chats are titled (a team, a division title,
    * a league); null for a DM. The list groups chats by it.
    */
   scopeName: asNullable(asString),
@@ -540,8 +557,8 @@ export const asChatConversation = asObject({
   avatarName: asOptional(asNullable(asString), null),
   avatarUrl: asOptional(asNullable(asString), null),
   /**
-   * A season chat's league, whose colour its tile takes, and the league's
-   * signed picture, drawn when the season has none; null for the rest and
+   * A division chat's league, whose colour its tile takes, and the league's
+   * signed picture, drawn when the division has none; null for the rest and
    * absent on older servers.
    */
   leagueId: asOptional(asNullable(asString), null),
@@ -1116,11 +1133,11 @@ export const asChatReport = asObject({
 export type ChatReport = ReturnType<typeof asChatReport>
 
 /**
- * A team on a season's list: `exhibition` is set, and true, when the
- * season's admin flagged it as an exhibition team. Older servers omit it.
+ * A team on a division's list: `exhibition` is set, and true, when the
+ * division's admin flagged it as an exhibition team. Older servers omit it.
  */
-export type SeasonTeamSummary = TeamSummary & { exhibition?: true }
-function asSeasonTeamSummary(raw: unknown): SeasonTeamSummary {
+export type DivisionTeamSummary = TeamSummary & { exhibition?: true }
+function asDivisionTeamSummary(raw: unknown): DivisionTeamSummary {
   const team = asTeamSummary(raw)
   return isRecord(raw) && raw.exhibition === true
     ? { ...team, exhibition: true }
@@ -1134,7 +1151,7 @@ export const asGameSummary = withEventMetadata(
     awayTeamId: asString,
     homeTeamName: asString,
     awayTeamName: asString,
-    seasonId: asNullable(asString),
+    divisionId: asNullable(asString),
     startAt: asNullable(asString),
     venue: asNullable(asString),
     exhibition: asOptional(asBoolean, false),
@@ -1259,7 +1276,7 @@ export const asGameDetail = withEventMetadata(
     generation: asOptional(asNumber, 0),
     homeTeamName: asString,
     awayTeamName: asString,
-    seasonId: asNullable(asString),
+    divisionId: asNullable(asString),
     startAt: asNullable(asString),
     venue: asNullable(asString),
     exhibition: asOptional(asBoolean, false),
@@ -1279,7 +1296,7 @@ export const asGameDetail = withEventMetadata(
       asNullable(asLiteral('external', 'teamstation')),
       null
     ),
-    /** Each side's record in this game's season, `12–3`. */
+    /** Each side's record in this game's division, `12–3`. */
     awayRecord: asOptional(asNullable(asString), null),
     homeRecord: asOptional(asNullable(asString), null),
     /** Each side's mark, signed and short-lived. */
@@ -1303,7 +1320,7 @@ export const asGameDetail = withEventMetadata(
     ),
     /**
      * Feet from home plate to the fence the game is played to: its own, its
-     * season's or its league's, fixed once the game has plays. A server from
+     * division's or its league's, fixed once the game has plays. A server from
      * before fences had sizes sends none, and every game there is played to
      * the default.
      */
@@ -1320,7 +1337,7 @@ export const asGameDetail = withEventMetadata(
      * server, and false.
      */
     canDj: asOptional(asBoolean, false),
-    /** Assigned roles, including season/league inheritance, without implied privileges. UI only. */
+    /** Assigned roles, including division/league inheritance, without implied privileges. UI only. */
     assignedRoles: asOptional(
       asObject({ away: asArray(asRole), home: asArray(asRole) }),
       () => ({ away: [], home: [] })
@@ -1434,6 +1451,13 @@ export const asBattingRow = asObject({
   /** First name, last initial. Never the whole name. */
   shortName: asOptional(asString),
   teamId: asNullable(asString),
+  /**
+   * On a box score: the division this line counts in, its team's in the
+   * game's season (M3's rule), which its `divisionAvg` and the Player screen
+   * it opens both read. Null where the game is in no division; absent from
+   * older servers and from team tables.
+   */
+  countedDivisionId: asOptional(asNullable(asString), null),
   /** Games this line is the sum of. */
   g: asOptional(asNumber, 0),
   pa: asNumber,
@@ -1460,10 +1484,10 @@ export const asBattingRow = asObject({
   pik: asOptional(asNullable(asNumber), null),
   rates: asRates,
   /**
-   * This player's average for the season so far, up to and including this
+   * This player's average for the division so far, up to and including this
    * game — not the afternoon's. Null where they have no at-bats to average.
    */
-  seasonAvg: asOptional(asNullable(asNumber), null),
+  divisionAvg: asOptional(asNullable(asNumber), null),
   /** A withdrawn line's: the gumbo id of the batter it stands in for. */
   standsFor: asOptional(asNullable(asNumber), null)
 })
@@ -1475,7 +1499,7 @@ export type BattingRow = ReturnType<typeof asBattingRow>
  * An earned run is not a figure a play-by-play can produce — telling one from
  * an unearned one means replaying the inning without the mistakes — so these
  * come from the stat lines the stats engine writes. `rates.era` is earned runs
- * per game, a game being the season's or its league's ERA innings, six where
+ * per game, a game being the division's or its league's ERA innings, six where
  * neither sets one.
  */
 export const asPitchingRow = asObject({
@@ -1491,6 +1515,8 @@ export const asPitchingRow = asObject({
   openable: asOptional(asBoolean, true),
   shortName: asOptional(asString),
   teamId: asNullable(asString),
+  /** On a box score: the division this line counts in, as a batting line's. */
+  countedDivisionId: asOptional(asNullable(asString), null),
   /** `5.2`, the way it is always written. */
   ip: asString,
   g: asOptional(asNumber, 0),
@@ -1521,14 +1547,14 @@ export type PitchingRow = ReturnType<typeof asPitchingRow>
  * One player's figures, and what there is to narrow them to.
  *
  * The filter comes back with the answer because the two are the same question:
- * these are the seasons, teams and years this player has figures for, and the
+ * these are the divisions, teams and years this player has figures for, and the
  * totals are whichever of those rows were asked for. A career is the unfiltered
  * answer, which is what the page opens on unless the reader arrived from a game.
  */
 export const asPlayerStats = asObject({
   userId: asUserId,
   filter: asObject({
-    seasonId: asNullable(asString),
+    divisionId: asNullable(asString),
     teamId: asNullable(asString),
     year: asNullable(asNumber)
   }),
@@ -1537,9 +1563,9 @@ export const asPlayerStats = asObject({
   batting: asNullable(asBattingRow),
   pitching: asNullable(asPitchingRow),
   options: asObject({
-    seasons: asArray(
+    divisions: asArray(
       asObject({
-        seasonId: asString,
+        divisionId: asString,
         name: asString,
         year: asNullable(asNumber)
       })
@@ -1549,7 +1575,7 @@ export const asPlayerStats = asObject({
   }),
   /**
    * The rows the totals are the sum of, newest first: a team each for a
-   * career, a game each under a season, a team or a year. Absent from a
+   * career, a game each under a division, a team or a year. Absent from a
    * server older than the page, which then shows the totals alone.
    */
   splits: asOptional(
@@ -1563,12 +1589,12 @@ export const asPlayerStats = asObject({
 export type PlayerStats = Omit<ReturnType<typeof asPlayerStats>, 'splits'> &
   Partial<Pick<ReturnType<typeof asPlayerStats>, 'splits'>>
 
-export const asSeasonStats = asObject({
-  seasonId: asString,
+export const asDivisionStats = asObject({
+  divisionId: asString,
   batting: asArray(asBattingRow),
   pitching: asArray(asPitchingRow)
 })
-export type SeasonStats = ReturnType<typeof asSeasonStats>
+export type DivisionStats = ReturnType<typeof asDivisionStats>
 
 export const asGameStatsStatus = asEither(
   asObject({ status: asLiteral('none') }),
@@ -1609,7 +1635,7 @@ export const asThrows = asEither(
 /**
  * A roster's sections, in the order they are listed: administrators, staff
  * (coach, assistant, scorekeeper, songkeeper, videographer), players, the
- * players' guardians, the other members (of the team, or of its season or
+ * players' guardians, the other members (of the team, or of its division or
  * league), and the people who follow the team.
  */
 export const asRosterSection = asLiteral(
@@ -1676,20 +1702,20 @@ const cleanRosterEntry = asObject({
   isHeadCoach: asOptional(asBoolean),
   /**
    * For somebody listed for a role given above the team, the highest level
-   * that gives it ("League admin", "Season coach"), and for a spectator
-   * who is a member through the team's season or league, that level with
-   * `member` ("Season spectator"); null for the team's own.
+   * that gives it ("League admin", "Division coach"), and for a spectator
+   * who is a member through the team's division or league, that level with
+   * `member` ("Division spectator"); null for the team's own.
    */
   inheritedFrom: asNullable(
     asObject({
-      level: asLiteral('season', 'league'),
+      level: asLiteral('division', 'league'),
       role: asEither(asRole, asLiteral('member'))
     })
   ),
   /** Their walk-up song on this team, or null for none. */
   walkUpSong: asOptional(asNullable(asWalkUpSong), null),
   /**
-   * On a season's or league's people list, the teams a player plays on
+   * On a division's or league's people list, the teams a player plays on
    * there; absent from a team's roster, where the team is the page.
    */
   teamNames: asOptional(asArray(asString)),
@@ -1926,7 +1952,7 @@ export function parseStoredGame(raw: unknown): StoredGame {
 }
 
 /**
- * A team this player has played for, in which season, and their number and
+ * A team this player has played for, in which division, and their number and
  * positions there: null and empty on a team they only have stats for.
  * `current` is whether they play on it now; a team they left is false.
  */
@@ -1934,9 +1960,9 @@ export const asPlayerTeam = asObject({
   teamId: asString,
   teamName: asString,
   logoUrl: asNullable(asString),
-  seasonId: asNullable(asString),
-  seasonName: asNullable(asString),
-  seasonYear: asNullable(asNumber),
+  divisionId: asNullable(asString),
+  divisionName: asNullable(asString),
+  divisionYear: asNullable(asNumber),
   jersey: asNullable(asString),
   positions: asArray(asString),
   current: asBoolean
@@ -2116,9 +2142,9 @@ export type Playback = Omit<ReturnType<typeof asPlayback>, 'pending'> & {
   pending?: boolean
 }
 
-export const asSeasonSummary = asObject({
+const cleanDivisionSummary = asObject({
   id: asString,
-  /** Null until somebody creates a league and moves this season into it. */
+  /** Null until somebody creates a league and moves this division into it. */
   leagueId: asNullable(asString),
   name: asString,
   year: asNumber,
@@ -2128,17 +2154,39 @@ export const asSeasonSummary = asObject({
   games: asNumber,
   videos: asNumber,
   /**
-   * The season's mark, from the organisation it was imported from. Signed and
+   * The division's mark, from the organisation it was imported from. Signed and
    * short-lived, like every other picture the app is given.
    */
   logoUrl: asOptional(asNullable(asString), null),
   /**
-   * The league's picture, signed, which the season is drawn with when it has
+   * The league's picture, signed, which the division is drawn with when it has
    * none of its own; null without a league. Absent on older servers.
    */
-  leaguePictureUrl: asOptional(asNullable(asString), null)
+  leaguePictureUrl: asOptional(asNullable(asString), null),
+  /**
+   * The league's name, which only `GET /me/home` sends: null from any other
+   * read, without a league, and from an older server.
+   */
+  leagueName: asOptional(asNullable(asString), null),
+  /** Its season; null for a division in no season, and absent on older servers. */
+  season: asOptional(asNullable(asSeasonRef), null),
+  /** The end date that applies to it; null from an older server. */
+  endsOn: asOptional(asNullable(asString), null)
 })
-export type SeasonSummary = ReturnType<typeof asSeasonSummary>
+/**
+ * The cleaner always fills `leagueName`, `season` and `endsOn`; a summary
+ * built by hand may leave them out.
+ */
+export type DivisionSummary = Omit<
+  ReturnType<typeof cleanDivisionSummary>,
+  'leagueName' | 'season' | 'endsOn'
+> & {
+  leagueName?: string | null
+  season?: SeasonRef | null
+  endsOn?: string | null
+}
+export const asDivisionSummary: ObjectCleaner<DivisionSummary> =
+  cleanDivisionSummary
 
 const asHomeMemberTeam = asObject({
   ...asTeamSummary.shape,
@@ -2150,8 +2198,8 @@ const asHomeFollow = asObject({
   direct: asBoolean,
   source: asLiteral('follow')
 })
-const asHomeMemberSeason = asObject({
-  ...asSeasonSummary.shape,
+const asHomeMemberDivision = asObject({
+  ...asDivisionSummary.shape,
   direct: asBoolean,
   source: asLiteral('member')
 })
@@ -2164,13 +2212,13 @@ export const asHomeTeam = (raw: unknown): HomeTeam => {
 }
 export type HomeTeam = ReturnType<typeof asHomeMemberTeam | typeof asHomeFollow>
 
-/** One season on Home: a member summary, or a follow's public group. */
-export const asHomeSeason = (raw: unknown): HomeSeason => {
+/** One division on Home: a member summary, or a follow's public group. */
+export const asHomeDivision = (raw: unknown): HomeDivision => {
   const source = asHomeSource(raw).source
-  return source === 'follow' ? asHomeFollow(raw) : asHomeMemberSeason(raw)
+  return source === 'follow' ? asHomeFollow(raw) : asHomeMemberDivision(raw)
 }
-export type HomeSeason = ReturnType<
-  typeof asHomeMemberSeason | typeof asHomeFollow
+export type HomeDivision = ReturnType<
+  typeof asHomeMemberDivision | typeof asHomeFollow
 >
 
 /** One league on Home. Membership and follow both use the public group. */
@@ -2181,16 +2229,38 @@ export const asHomeLeague = asObject({
 })
 export type HomeLeague = ReturnType<typeof asHomeLeague>
 
-export const asHomeLists = asObject({
+/** A season on Home's Seasons list. */
+export const asHomeSeason = asObject({
+  id: asString,
+  name: asString,
+  leagueId: asNullable(asString),
+  /** Its league's name, which its row's emblem is drawn for. */
+  leagueName: asNullable(asString),
+  leaguePictureUrl: asNullable(asString),
+  /** How many of the user's divisions it holds. */
+  divisions: asNumber
+})
+export type HomeSeason = ReturnType<typeof asHomeSeason>
+
+const cleanHomeLists = asObject({
   teams: asArray(asHomeTeam),
-  seasons: asArray(asHomeSeason),
+  /**
+   * The seasons that hold the divisions the user is in, not those only
+   * followed: newest first, as the server sorts them.
+   */
+  seasons: asOptional(asArray(asHomeSeason), []),
+  divisions: asArray(asHomeDivision),
   leagues: asArray(asHomeLeague)
 })
-export type HomeLists = ReturnType<typeof asHomeLists>
+/** The cleaner always fills `seasons`; lists built by hand may leave it out. */
+export type HomeLists = Omit<ReturnType<typeof cleanHomeLists>, 'seasons'> & {
+  seasons?: HomeSeason[]
+}
+export const asHomeLists: ObjectCleaner<HomeLists> = cleanHomeLists
 
-/** A league, season or team the person belongs to directly (`GET /me/affiliations`). */
+/** A league, division or team the person belongs to directly (`GET /me/affiliations`). */
 export const asAccountAffiliationGroup = asObject({
-  kind: asLiteral('league', 'season', 'team'),
+  kind: asLiteral('league', 'division', 'team'),
   id: asString,
   group: asPublicGroup,
   roles: asArray(asRole),
@@ -2220,7 +2290,7 @@ export const asAccountAffiliations = asObject({
 })
 export type AccountAffiliations = ReturnType<typeof asAccountAffiliations>
 
-export const asSeasonGame = withEventMetadata(
+export const asDivisionGame = withEventMetadata(
   asObject({
     id: asString,
     homeTeamId: asString,
@@ -2230,7 +2300,7 @@ export const asSeasonGame = withEventMetadata(
     /** Placeholder identities have no roster of their own. */
     homeTeamExternal: asBoolean,
     awayTeamExternal: asBoolean,
-    seasonId: asNullable(asString),
+    divisionId: asNullable(asString),
     startAt: asNullable(asString),
     venue: asNullable(asString),
     exhibition: asOptional(asBoolean, false),
@@ -2258,14 +2328,14 @@ export const asSeasonGame = withEventMetadata(
     externalIds: asOptional(asArray(asString), () => [])
   })
 )
-export type SeasonGame = ReturnType<typeof asSeasonGame>
+export type DivisionGame = ReturnType<typeof asDivisionGame>
 
-export type VideoGame = SeasonGame & {
+export type VideoGame = DivisionGame & {
   latestVideoId: string
   latestVideoAt: string
 }
 export const asVideoGame: Cleaner<VideoGame> = raw => ({
-  ...asSeasonGame(raw),
+  ...asDivisionGame(raw),
   ...asObject({ latestVideoId: asString, latestVideoAt: asString })(raw)
 })
 export interface VideoCollectionOptions {
@@ -2296,8 +2366,8 @@ export const asListCounts = asObject({
   /** Rows with a video, and the videos they hold between them. */
   withVideo: asNumber,
   videos: asNumber,
-  /** The first `seasonId` of the list, newest first. */
-  newestSeasonId: asNullable(asString)
+  /** The first `divisionId` of the list, newest first. */
+  newestDivisionId: asNullable(asString)
 })
 export type ListCounts = ReturnType<typeof asListCounts>
 
@@ -2375,13 +2445,32 @@ export interface UmpirePageAsk {
   limit?: number
 }
 
-/** The read of a league's, season's or team's page. */
+/** A page of seasons: how many, past how many. */
+export interface SeasonPaging {
+  limit?: number
+  offset?: number
+}
+
+/** The read of a page of a league's seasons. */
+export function seasonsPath(leagueId: string, page: SeasonPaging = {}): string {
+  const params = new URLSearchParams({ league: leagueId })
+  if (page.limit != null) params.set('limit', String(page.limit))
+  if (page.offset != null) params.set('offset', String(page.offset))
+  return `/seasons?${params.toString()}`
+}
+
+/** The read of a season's page. */
+export function seasonPath(id: string): string {
+  return `/seasons/${encodeURIComponent(id)}`
+}
+
+/** The read of a league's, division's or team's page. */
 export function groupPath(ref: GroupRef): string {
   const collection =
     ref.kind === 'league'
       ? 'leagues'
-      : ref.kind === 'season'
-        ? 'seasons'
+      : ref.kind === 'division'
+        ? 'divisions'
         : 'teams'
   return `/${collection}/${encodeURIComponent(ref.id)}`
 }
@@ -2437,7 +2526,7 @@ export interface RosterCandidate {
   teams: Array<{ teamId: string; name: string }>
   /** Their affiliation line, as the reader may see it; empty for nothing. */
   affiliations: string
-  tier: 'mine' | 'season' | 'league' | 'other'
+  tier: 'mine' | 'division' | 'league' | 'other'
 }
 const cleanRosterCandidate = asObject({
   userId: asString,
@@ -2455,7 +2544,7 @@ const cleanRosterCandidate = asObject({
   affiliations: asOptional(asString, ''),
   tier: asEither(
     asLiteral('mine'),
-    asLiteral('season'),
+    asLiteral('division'),
     asLiteral('league'),
     asLiteral('other')
   )
@@ -2476,6 +2565,13 @@ export const asFoundRosterCandidate: Cleaner<FoundRosterCandidate> = raw => {
     ? candidate
     : { ...candidate, matched }
 }
+
+/** A page of the people who may be added to a season, by name. */
+export const asSeasonCandidatePage = asObject({
+  items: asArray(asFoundRosterCandidate),
+  nextCursor: asNullable(asString)
+})
+export type SeasonCandidatePage = ReturnType<typeof asSeasonCandidatePage>
 
 /**
  * The most rows one roster search answers, as the search engine shows them:
@@ -2866,7 +2962,7 @@ export const asInvite = asObject({
   code: asString,
   /** The address to send somebody, built by the server. */
   url: asString,
-  scopeType: asLiteral('league', 'season', 'team'),
+  scopeType: asLiteral('league', 'division', 'team'),
   scopeId: asString,
   label: asNullable(asString),
   maxUses: asNullable(asNumber),
@@ -2892,7 +2988,7 @@ const cleanInviteInfo = asObject({
   valid: asBoolean,
   problem: asNullable(asLiteral('revoked', 'expired', 'exhausted')),
   scope: asObject({
-    kind: asLiteral('league', 'season', 'team'),
+    kind: asLiteral('league', 'division', 'team'),
     id: asString,
     name: asString
   }),
@@ -2910,7 +3006,7 @@ export const asInviteInfo: (raw: unknown) => InviteInfo = cleanInviteInfo
 export const asRedeemed = asObject({
   granted: asBoolean,
   scope: asObject({
-    kind: asLiteral('league', 'season', 'team'),
+    kind: asLiteral('league', 'division', 'team'),
     id: asString,
     name: asString
   })
@@ -2924,7 +3020,7 @@ export const asScopeGrant = asObject({
   role: asString,
   isPlayer: asOptional(asBoolean, false)
 })
-/** `isPlayer` optional, so a season's or league's grant is one too. */
+/** `isPlayer` optional, so a division's or league's grant is one too. */
 export type ScopeGrant = Omit<ReturnType<typeof asScopeGrant>, 'isPlayer'> & {
   isPlayer?: boolean
 }
@@ -2933,7 +3029,7 @@ export const asNamed = asObject({ id: asString, name: asString })
 
 /** The roles one person holds on one level of the tree being managed. */
 export const asRoleGrant = asObject({
-  kind: asLiteral('league', 'season', 'team'),
+  kind: asLiteral('league', 'division', 'team'),
   id: asString,
   name: asString,
   roles: asArray(asRole)
@@ -2952,7 +3048,7 @@ const cleanScopePerson = asObject({
   displayName: asString,
   emails: asArray(asString),
   teams: asArray(asScopeGrant),
-  seasons: asArray(asScopeGrant),
+  divisions: asArray(asScopeGrant),
   leagues: asArray(asScopeGrant),
   /**
    * Every role they hold in this tree, one entry per level. A server from
@@ -2961,7 +3057,7 @@ const cleanScopePerson = asObject({
   grants: asOptional(asArray(asRoleGrant)),
   adminOf: asArray(
     asObject({
-      kind: asLiteral('league', 'season', 'team'),
+      kind: asLiteral('league', 'division', 'team'),
       id: asString,
       name: asString
     })
@@ -2982,10 +3078,10 @@ export const asScopePerson = cleanScopePerson
 type ScopePersonFromPage = ReturnType<typeof asScopePerson>
 export type ScopePerson = Omit<
   ScopePersonFromPage,
-  'teams' | 'seasons' | 'leagues'
+  'teams' | 'divisions' | 'leagues'
 > & {
   teams: ScopeGrant[]
-  seasons: ScopeGrant[]
+  divisions: ScopeGrant[]
   leagues: ScopeGrant[]
 }
 
@@ -2998,10 +3094,10 @@ export function grantsOf(person: ScopePerson): RoleGrant[] {
 }
 
 /** A level as a person's profile names it. */
-export const asPeopleLevel = asLiteral('league', 'season', 'team')
+export const asPeopleLevel = asLiteral('league', 'division', 'team')
 
 /**
- * What a person holds at one level of their profile: the team, every season
+ * What a person holds at one level of their profile: the team, every division
  * the team belongs to taken together, or the league. `roles` and `member`
  * are what was given at that level itself, never inherited; `follower` is
  * whether they follow it. `editable` is whether this viewer's buttons change
@@ -3017,7 +3113,7 @@ export const asProfileSection = asObject({
   follower: asBoolean,
   editable: asBoolean,
   /**
-   * A team membership that is a player. Absent, and every season or league
+   * A team membership that is a player. Absent, and every division or league
    * section, means no.
    */
   player: asOptional(asBoolean, false)
@@ -3028,7 +3124,7 @@ export type ProfileSection = Omit<
 > & { headCoach?: { userId: string; name: string } }
 
 /**
- * One person as a team, season or league's people see them, opened from its
+ * One person as a team, division or league's people see them, opened from its
  * people list: who they are, the players they are a guardian of there, and
  * what they hold at that level and the ones above it.
  */
@@ -3068,7 +3164,7 @@ export const asPersonProfile = withoutAbsentAvailability(
      * On a league profile, the person's saved umpire availability filter for
      * the league (null when none is saved), for the person themselves and the
      * league's admins while the person holds its umpire role. Absent for
-     * everyone else and on team and season profiles.
+     * everyone else and on team and division profiles.
      */
     umpireAvailability: asOptionalUmpireAvailability
   })
@@ -3097,7 +3193,7 @@ export type PersonProfile = Omit<
   umpireAvailability?: UmpireAvailability | null
 }
 
-/** A season's or league's people, and what this viewer may do with them. */
+/** A division's or league's people, and what this viewer may do with them. */
 export const asLevelPeople = asObject({
   people: asArray(asRosterEntry),
   manages: asBoolean,
@@ -3139,7 +3235,7 @@ export const asPendingPerson: (raw: unknown) => PendingPerson =
 /** Everything the page behind the gear draws, in one answer. */
 export const asManagePage = asObject({
   scope: asObject({
-    kind: asLiteral('league', 'season', 'team'),
+    kind: asLiteral('league', 'division', 'team'),
     id: asString,
     name: asString,
     /**
@@ -3151,7 +3247,7 @@ export const asManagePage = asObject({
   /** The levels around this one, named, so a tick can say which it is. */
   tree: asObject({
     leagues: asArray(asNamed),
-    seasons: asArray(asNamed),
+    divisions: asArray(asNamed),
     teams: asArray(asNamed)
   }),
   people: asArray(asScopePerson),
@@ -4872,38 +4968,40 @@ export class TeamStationClient {
     )
   }
 
-  async umpireRequirements(league: string): Promise<UmpireSeason[]> {
+  async umpireRequirements(league: string): Promise<UmpireDivision[]> {
     return (
       await this.request(
         'GET',
         `/leagues/${encodeURIComponent(league)}/umpire-requirements`,
-        asUmpireSeasons
+        asUmpireDivisions
       )
-    ).seasons
+    ).divisions
   }
 
   /**
-   * Saves the league's season order: `seasonIds`, current and upcoming
-   * seasons first to last. The league's other seasons lose their position.
+   * Saves the league's division order: `divisionIds`, current and upcoming
+   * divisions first to last. They take the positions they already held, plus
+   * new ones after the league's last for those with none, in the order sent;
+   * every other division of the league keeps its position.
    */
-  async setUmpireSeasonPriority(
+  async setUmpireDivisionPriority(
     league: string,
-    seasonIds: string[]
-  ): Promise<UmpireSeason[]> {
+    divisionIds: string[]
+  ): Promise<UmpireDivision[]> {
     return (
       await this.request(
         'PUT',
-        `/leagues/${encodeURIComponent(league)}/umpire-season-priority`,
-        asUmpireSeasons,
-        { seasonIds }
+        `/leagues/${encodeURIComponent(league)}/umpire-division-priority`,
+        asUmpireDivisions,
+        { divisionIds }
       )
-    ).seasons
+    ).divisions
   }
 
   async setUmpireRequirements(
     league: string,
     requirement: {
-      seasonIds: string[]
+      divisionIds: string[]
       levelId: string
       types: UmpireTypeCount[]
     }
@@ -6026,7 +6124,7 @@ export class TeamStationClient {
     return await this.request('GET', '/teams', asArray(asTeamSummary))
   }
 
-  /** Home's teams, seasons and leagues, direct ties first. */
+  /** Home's teams, divisions and leagues, direct ties first. */
   async home(): Promise<HomeLists> {
     return await this.request('GET', '/me/home', asHomeLists)
   }
@@ -6038,7 +6136,11 @@ export class TeamStationClient {
 
   async discoverGroups(kind: GroupKind, query = ''): Promise<SearchRow[]> {
     const collection =
-      kind === 'league' ? 'leagues' : kind === 'season' ? 'seasons' : 'teams'
+      kind === 'league'
+        ? 'leagues'
+        : kind === 'division'
+          ? 'divisions'
+          : 'teams'
     return await this.request(
       'GET',
       `/${collection}?view=public&query=${encodeURIComponent(query)}`,
@@ -6047,16 +6149,17 @@ export class TeamStationClient {
   }
 
   /**
-   * Teams a game is likely to be against: the anchor team's season, league,
-   * recent opponents and region, in that order, around `seasonId` too.
+   * Teams a game is likely to be against: the anchor team's division, league,
+   * recent opponents and region, in that order, around `divisionId` too.
    */
   async relatedTeams(anchor: {
     teamId?: string
-    seasonId?: string
+    divisionId?: string
   }): Promise<SearchRow[]> {
     const query = new URLSearchParams({ view: 'public' })
     if (anchor.teamId != null) query.set('relatedTeam', anchor.teamId)
-    if (anchor.seasonId != null) query.set('relatedSeason', anchor.seasonId)
+    if (anchor.divisionId != null)
+      query.set('relatedDivision', anchor.divisionId)
     return await this.request(
       'GET',
       `/teams?${query.toString()}`,
@@ -6073,7 +6176,7 @@ export class TeamStationClient {
     )
   }
 
-  /** The leagues, seasons and teams this person follows as a fan. */
+  /** The leagues, divisions and teams this person follows as a fan. */
   async follows(): Promise<PublicGroup[]> {
     return await this.request('GET', '/me/follows', asArray(asPublicGroup))
   }
@@ -6122,6 +6225,19 @@ export class TeamStationClient {
     return await this.request('GET', groupPath(ref), asGroupDetail)
   }
 
+  /**
+   * A division alone: its league and season, and whether this viewer reads its
+   * people, without its teams or games. A server that does not know the view
+   * answers `group`'s whole detail, which holds the same.
+   */
+  async divisionBrief(id: string): Promise<GroupBrief> {
+    return await this.request(
+      'GET',
+      `${groupPath({ kind: 'division', id })}?view=brief`,
+      asGroupBrief
+    )
+  }
+
   async createGroup(body: CreateGroup): Promise<{
     id: string
     kind: GroupKind
@@ -6131,15 +6247,15 @@ export class TeamStationClient {
     const collection =
       body.kind === 'league'
         ? 'leagues'
-        : body.kind === 'season'
-          ? 'seasons'
+        : body.kind === 'division'
+          ? 'divisions'
           : 'teams'
     return await this.request(
       'POST',
       `/${collection}`,
       asObject({
         id: asString,
-        kind: asLiteral('league', 'season', 'team'),
+        kind: asLiteral('league', 'division', 'team'),
         name: asString,
         imageUrl: asNullable(asString)
       }),
@@ -6149,16 +6265,26 @@ export class TeamStationClient {
 
   async updateGroup(
     ref: GroupRef,
-    fields: Partial<Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey'>> & {
+    fields: Partial<
+      Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey' | 'seasonId'>
+    > & {
       /** A league-wide civil date. Null clears it. */
       leagueAgeCutoff?: string | null
       /** Null goes back to Default. */
       playerNamePrivacy?: PlayerNamePrivacy | null
       /**
-       * A season's or team's whole set. Null is none on a season, and on a
-       * team follows its season's again.
+       * A division's or team's whole set. Null is none on a division, and on a
+       * team follows its division's again.
        */
       playingTimeRules?: PlayingTimeRules | null
+      /**
+       * Moves a division into another season of its league, for the league's
+       * admins; null takes it out of its season, back to its league. Dates
+       * sent for a division with a season override its season's.
+       */
+      seasonId?: string | null
+      /** False takes the season's dates back; an override is set by dates. */
+      datesOverridden?: false
     }
   ): Promise<PublicGroup> {
     return await this.request(
@@ -6304,10 +6430,10 @@ export class TeamStationClient {
     )
   }
 
-  async endParticipation(seasonId: string, teamId: string): Promise<void> {
+  async endParticipation(divisionId: string, teamId: string): Promise<void> {
     await this.request(
       'DELETE',
-      `/seasons/${encodeURIComponent(seasonId)}/memberships/${encodeURIComponent(teamId)}`,
+      `/divisions/${encodeURIComponent(divisionId)}/memberships/${encodeURIComponent(teamId)}`,
       asUnknownOk
     )
   }
@@ -6375,7 +6501,7 @@ export class TeamStationClient {
       homeTeamId: string
       awayTeamId: string
       started: boolean
-      schedule: SeasonGame | null
+      schedule: DivisionGame | null
     }>
     nextBoundary: string | null
     digest: string
@@ -6395,7 +6521,7 @@ export class TeamStationClient {
             homeTeamId: asString,
             awayTeamId: asString,
             started: asBoolean,
-            schedule: asNullable(asSeasonGame)
+            schedule: asNullable(asDivisionGame)
           })
         ),
         nextBoundary: asNullable(asString),
@@ -6565,7 +6691,7 @@ export class TeamStationClient {
   /** Prepare the league calendar, place practices on this device, then save the proposed times. */
   async buildPracticePreview(
     leagueId: string,
-    seasonIds: string[],
+    divisionIds: string[],
     session: BuildSession = {}
   ): Promise<PracticePreview> {
     const { onProgress, signal } = session
@@ -6582,7 +6708,7 @@ export class TeamStationClient {
         encodeURIComponent(leagueId) +
         '/practice-previews/preparations',
       asPracticePreparation,
-      { seasonIds }
+      { divisionIds }
     )
     const path = '/practice-previews/' + encodeURIComponent(prepared.id)
     let sent = false
@@ -6652,7 +6778,7 @@ export class TeamStationClient {
     )
   }
 
-  /** Count or apply a clearing over the same selected seasons and date range. */
+  /** Count or apply a clearing over the same selected divisions and date range. */
   async clearSchedule(
     leagueId: string,
     selection: ClearSelection,
@@ -6671,20 +6797,20 @@ export class TeamStationClient {
     )
   }
 
-  /** Release pending game approvals and send the selected seasons' current team summaries. */
+  /** Release pending game approvals and send the selected divisions' current team summaries. */
   async sendSchedules(
     leagueId: string,
-    seasonIds: string[]
+    divisionIds: string[]
   ): Promise<{ teams: number; released: number }> {
     return await this.request(
       'POST',
       `/leagues/${encodeURIComponent(leagueId)}/schedule-sends`,
       asObject({ teams: asNumber, released: asNumber }),
-      { seasonIds }
+      { divisionIds }
     )
   }
 
-  /** The league's Auto-Scheduler setup: its seasons, fields and choices. */
+  /** The league's Auto-Scheduler setup: its divisions, fields and choices. */
   async scheduleSetup(leagueId: string): Promise<ScheduleSetup> {
     return await this.request(
       'GET',
@@ -6892,9 +7018,9 @@ export class TeamStationClient {
     ).items
   }
 
-  /** Chooses the seasons and fields of the league's next schedule. */
+  /** Chooses the divisions and fields of the league's next schedule. */
   /**
-   * Chooses a run's seasons and fields. The fields added from other venues
+   * Chooses a run's divisions and fields. The fields added from other venues
    * stay listed, chosen or not: with `removedFieldIds`, `addedFieldIds`
    * adds to that list and `removedFieldIds` takes off it; without, the
    * list is replaced by `addedFieldIds`.
@@ -6977,11 +7103,11 @@ export class TeamStationClient {
   }
 
   async practiceSettings(
-    seasonId: string
+    divisionId: string
   ): Promise<PracticeSettings & { selectedFields: SetupField[] }> {
     return await this.request(
       'GET',
-      `/seasons/${encodeURIComponent(seasonId)}/practice-settings`,
+      `/divisions/${encodeURIComponent(divisionId)}/practice-settings`,
       raw => ({
         ...asPracticeSettings(raw),
         ...asObject({ selectedFields: asArray(asSetupField) })(raw)
@@ -6990,45 +7116,45 @@ export class TeamStationClient {
   }
 
   /**
-   * Saves a season's practice settings whole. With `addedFieldIds`, the
+   * Saves a division's practice settings whole. With `addedFieldIds`, the
    * fields the screen added since its last answer, which join the league's
    * list, another venue's field the league no longer lists and the screen
    * did not add is left out as stale, and the answer is what was saved.
    */
   async savePracticeSettings(
-    seasonId: string,
+    divisionId: string,
     settings: PracticeSettings,
     addedFieldIds?: string[]
   ): Promise<PracticeSettings> {
     return await this.request(
       'PUT',
-      `/seasons/${encodeURIComponent(seasonId)}/practice-settings`,
+      `/divisions/${encodeURIComponent(divisionId)}/practice-settings`,
       asPracticeSettings,
       addedFieldIds == null ? settings : { ...settings, addedFieldIds }
     )
   }
 
   async saveScheduleSettings(
-    seasonId: string,
+    divisionId: string,
     settings: ScheduleSettings
-  ): Promise<SeasonScheduleSettings> {
+  ): Promise<DivisionScheduleSettings> {
     return await this.request(
       'PUT',
-      `/seasons/${encodeURIComponent(seasonId)}/schedule-settings`,
-      asSeasonScheduleSettings,
+      `/divisions/${encodeURIComponent(divisionId)}/schedule-settings`,
+      asDivisionScheduleSettings,
       settings
     )
   }
 
-  /** Flags a team in a season as an exhibition team, or not. */
+  /** Flags a team in a division as an exhibition team, or not. */
   async setExhibitionTeam(
-    seasonId: string,
+    divisionId: string,
     teamId: string,
     exhibition: boolean
   ): Promise<void> {
     await this.request(
       'PUT',
-      `/seasons/${encodeURIComponent(seasonId)}/memberships/${encodeURIComponent(teamId)}`,
+      `/divisions/${encodeURIComponent(divisionId)}/memberships/${encodeURIComponent(teamId)}`,
       asObject({ exhibition: asBoolean }),
       { exhibition }
     )
@@ -7156,13 +7282,174 @@ export class TeamStationClient {
     )
   }
 
-  /** The seasons this person can see, which is what home leads with. */
-  async seasons(): Promise<SeasonSummary[]> {
-    return await this.request('GET', '/seasons', asArray(asSeasonSummary))
+  /** The divisions this person can see, which is what home leads with. */
+  async divisions(options?: ReadOptions): Promise<DivisionSummary[]> {
+    return await this.request(
+      'GET',
+      '/divisions',
+      asArray(asDivisionSummary),
+      undefined,
+      readOptions(options)
+    )
+  }
+
+  /** A page of a league's seasons, newest-ending first, each with its divisions. */
+  async seasons(
+    leagueId: string,
+    page: SeasonPaging = {}
+  ): Promise<SeasonPage> {
+    return await this.request('GET', seasonsPath(leagueId, page), asSeasonPage)
   }
 
   /**
-   * Every game this person can see, across all their seasons, in one request.
+   * Every division of the league, in a season or in none, with its season:
+   * one read of the divisions alone, for Add existing division's list.
+   */
+  async leagueDivisions(leagueId: string): Promise<PublicGroup[]> {
+    return await this.request(
+      'GET',
+      `/divisions?${new URLSearchParams({ view: 'public', league: leagueId }).toString()}`,
+      asArray(asPublicGroup)
+    )
+  }
+
+  async season(id: string): Promise<SeasonDetail> {
+    return await this.request('GET', seasonPath(id), asSeasonDetail)
+  }
+
+  async createSeason(body: CreateSeason): Promise<SeasonDetail> {
+    return await this.request('POST', '/seasons', asSeasonDetail, body)
+  }
+
+  /** Its name, or its dates, which reach every division that takes them. */
+  async updateSeason(id: string, fields: UpdateSeason): Promise<SeasonDetail> {
+    return await this.request(
+      'PUT',
+      `/seasons/${encodeURIComponent(id)}`,
+      asSeasonDetail,
+      fields
+    )
+  }
+
+  /** Refused while the season has any division. */
+  async deleteSeason(id: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/seasons/${encodeURIComponent(id)}`,
+      asUnknownOk
+    )
+  }
+
+  /**
+   * Copies each division of `fromSeasonId`, another season of the league, into
+   * this one: its settings, not its teams, games or dates. Sent again with the
+   * same `idempotencyKey`, a copy that was made answers and is not made twice.
+   */
+  async copySeasonDivisions(
+    id: string,
+    fromSeasonId: string,
+    idempotencyKey: string
+  ): Promise<SeasonDetail> {
+    return await this.request(
+      'POST',
+      `/seasons/${encodeURIComponent(id)}/copy-divisions`,
+      asSeasonDetail,
+      { fromSeasonId, idempotencyKey }
+    )
+  }
+
+  /** A page of the season's players by name, for its league's administrators. */
+  async seasonPlayers(
+    id: string,
+    ask: {
+      q?: string
+      cursor?: string
+      limit?: number
+      /** Only those this assessment may add from the season. */
+      forAssessment?: string
+      /** Only those this draft may add from the season. */
+      forDraft?: string
+      signal?: AbortSignal
+    } = {}
+  ): Promise<SeasonPlayerPage> {
+    const params = new URLSearchParams()
+    if (ask.q != null && ask.q !== '') params.set('q', ask.q)
+    if (ask.cursor != null) params.set('cursor', ask.cursor)
+    if (ask.limit != null) params.set('limit', String(ask.limit))
+    if (ask.forAssessment != null)
+      params.set('forAssessment', ask.forAssessment)
+    if (ask.forDraft != null) params.set('forDraft', ask.forDraft)
+    const query = params.toString()
+    return await this.request(
+      'GET',
+      `/seasons/${encodeURIComponent(id)}/players${query === '' ? '' : `?${query}`}`,
+      asSeasonPlayerPage,
+      undefined,
+      ask.signal == null ? {} : { signal: ask.signal }
+    )
+  }
+
+  /** Puts somebody in the season, on a team or not; again does nothing. */
+  async addSeasonPlayer(id: string, userId: string): Promise<SeasonPlayer> {
+    return await this.request(
+      'POST',
+      `/seasons/${encodeURIComponent(id)}/players`,
+      asSeasonPlayer,
+      { userId }
+    )
+  }
+
+  /** Refused for somebody in the season only by playing on one of its teams. */
+  async removeSeasonPlayer(id: string, userId: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/seasons/${encodeURIComponent(id)}/players/${encodeURIComponent(userId)}`,
+      asUnknownOk
+    )
+  }
+
+  /**
+   * The league's people who are not in the season, by name, a page at a time
+   * (`GET /users?forSeason=`). A page of a search may hold nobody and still
+   * have a `nextCursor`.
+   */
+  async seasonCandidates(
+    id: string,
+    ask: {
+      q?: string
+      after?: string
+      limit?: number
+      signal?: AbortSignal
+    } = {}
+  ): Promise<SeasonCandidatePage> {
+    const params = new URLSearchParams({ forSeason: id })
+    if (ask.q != null && ask.q !== '') params.set('q', ask.q)
+    if (ask.after != null) params.set('after', ask.after)
+    if (ask.limit != null) params.set('limit', String(ask.limit))
+    return await this.request(
+      'GET',
+      `/users?${params.toString()}`,
+      asSeasonCandidatePage,
+      undefined,
+      ask.signal == null ? {} : { signal: ask.signal }
+    )
+  }
+
+  /** Orders the season's divisions: every one of them, once, first to last. */
+  async sortSeasonDivisions(
+    id: string,
+    divisionIds: string[]
+  ): Promise<SeasonDetail> {
+    return await this.request(
+      'PUT',
+      `/seasons/${encodeURIComponent(id)}/division-order`,
+      asSeasonDetail,
+      { divisionIds }
+    )
+  }
+
+  /**
+   * Every game this person can see, across all their divisions, in one request.
    * `externalIds` narrows it to the games another service knows by those ids.
    * `when` asks the server for past or upcoming rather than the whole list.
    */
@@ -7171,7 +7458,7 @@ export class TeamStationClient {
       externalIds?: string[]
       when?: 'past' | 'upcoming' | 'all'
     } = {}
-  ): Promise<SeasonGame[]> {
+  ): Promise<DivisionGame[]> {
     const params: string[] = []
     if (options.when != null && options.when !== 'all') {
       params.push(`when=${options.when}`)
@@ -7180,7 +7467,7 @@ export class TeamStationClient {
       params.push(`externalId=${encodeURIComponent(id)}`)
     }
     const query = params.length === 0 ? '' : `?${params.join('&')}`
-    return await this.request('GET', `/events${query}`, asArray(asSeasonGame))
+    return await this.request('GET', `/events${query}`, asArray(asDivisionGame))
   }
 
   async videoGames(options: VideoCollectionOptions = {}): Promise<VideoGame[]> {
@@ -7212,11 +7499,11 @@ export class TeamStationClient {
   }
 
   /** `games`, a page at a time. */
-  async gamesPage(query: GamesPageQuery = {}): Promise<Page<SeasonGame>> {
+  async gamesPage(query: GamesPageQuery = {}): Promise<Page<DivisionGame>> {
     return await this.request(
       'GET',
       `/events?${gamesPageParams(query)}`,
-      asPage(asSeasonGame)
+      asPage(asDivisionGame)
     )
   }
 
@@ -7246,23 +7533,23 @@ export class TeamStationClient {
     )
   }
 
-  async seasonGames(seasonId: string): Promise<SeasonGame[]> {
+  async divisionGames(divisionId: string): Promise<DivisionGame[]> {
     return await this.request(
       'GET',
-      `/events?season=${encodeURIComponent(seasonId)}`,
-      asArray(asSeasonGame)
+      `/events?division=${encodeURIComponent(divisionId)}`,
+      asArray(asDivisionGame)
     )
   }
 
-  /** `seasonGames`, a page at a time. */
-  async seasonGamesPage(
-    seasonId: string,
+  /** `divisionGames`, a page at a time. */
+  async divisionGamesPage(
+    divisionId: string,
     query: GamesPageQuery = {}
-  ): Promise<Page<SeasonGame>> {
+  ): Promise<Page<DivisionGame>> {
     return await this.request(
       'GET',
-      `/events?season=${encodeURIComponent(seasonId)}&${gamesPageParams(query)}`,
-      asPage(asSeasonGame)
+      `/events?division=${encodeURIComponent(divisionId)}&${gamesPageParams(query)}`,
+      asPage(asDivisionGame)
     )
   }
 
@@ -7289,20 +7576,20 @@ export class TeamStationClient {
   }
 
   /** The newest played game anywhere this person can see, or null. */
-  async recentGame(): Promise<SeasonGame | null> {
+  async recentGame(): Promise<DivisionGame | null> {
     const games = await this.request(
       'GET',
       '/events?played=1&limit=1',
-      asArray(asSeasonGame)
+      asArray(asDivisionGame)
     )
     return games[0] ?? null
   }
 
-  async seasonTeams(seasonId: string): Promise<SeasonTeamSummary[]> {
+  async divisionTeams(divisionId: string): Promise<DivisionTeamSummary[]> {
     return await this.request(
       'GET',
-      `/seasons/${encodeURIComponent(seasonId)}/teams`,
-      asArray(asSeasonTeamSummary)
+      `/divisions/${encodeURIComponent(divisionId)}/teams`,
+      asArray(asDivisionTeamSummary)
     )
   }
 
@@ -7315,16 +7602,16 @@ export class TeamStationClient {
   }
 
   /**
-   * The games a team's or a season's public page shows, a page at a time, to
+   * The games a team's or a division's public page shows, a page at a time, to
    * anybody signed in or not. `PublicGame` is another shape from the member
    * reads above.
    */
   async publicGamesPage(
-    kind: 'team' | 'season',
+    kind: 'team' | 'division',
     id: string,
     query: Omit<GamesPageQuery, 'around'> = {}
   ): Promise<Page<PublicGame>> {
-    const groups = kind === 'team' ? 'teams' : 'seasons'
+    const groups = kind === 'team' ? 'teams' : 'divisions'
     return await this.request(
       'GET',
       `/${groups}/${encodeURIComponent(id)}/games?public=1&${gamesPageParams(query)}`,
@@ -7715,7 +8002,7 @@ export class TeamStationClient {
   }
 
   /**
-   * Both sides' game plans in a game, each with the rules, season history and
+   * Both sides' game plans in a game, each with the rules, division history and
    * same-day load its warnings are judged by; a side the caller may not save
    * the lineup of is null.
    */
@@ -7815,6 +8102,35 @@ export class TeamStationClient {
       `/games/${encodeURIComponent(gameId)}/swap-sides`,
       asSwapSidesAnswer,
       read
+    )
+  }
+
+  /**
+   * Where a game counts: its division, the home and the away team's division
+   * for it, whether the caller may move it to the other one, and whether it
+   * is still before the first pitch.
+   */
+  async gameDivision(gameId: string): Promise<GameDivision> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/division`,
+      asGameDivision
+    )
+  }
+
+  /**
+   * Moves a game that has not started to its home or its away team's
+   * division, and answers where it counts now.
+   */
+  async moveGameDivision(
+    gameId: string,
+    divisionId: string
+  ): Promise<GameDivision> {
+    return await this.request(
+      'PUT',
+      `/games/${encodeURIComponent(gameId)}/division`,
+      asGameDivision,
+      { divisionId }
     )
   }
 
@@ -8858,14 +9174,14 @@ export class TeamStationClient {
 
   /**
    * Every highlight one player is credited on, newest first, a page at a
-   * time, narrowed to a season, a team or a year as `playerStats` is.
+   * time, narrowed to a division, a team or a year as `playerStats` is.
    */
   async playerHighlights(
     userId: string,
     options: {
       before?: string
       limit?: number
-      seasonId?: string
+      divisionId?: string
       teamId?: string
       year?: number
     } = {}
@@ -8873,7 +9189,7 @@ export class TeamStationClient {
     const query = new URLSearchParams()
     if (options.before != null) query.set('before', options.before)
     if (options.limit != null) query.set('limit', String(options.limit))
-    if (options.seasonId != null) query.set('seasonId', options.seasonId)
+    if (options.divisionId != null) query.set('divisionId', options.divisionId)
     if (options.teamId != null) query.set('teamId', options.teamId)
     if (options.year != null) query.set('year', String(options.year))
     const text = query.toString()
@@ -8887,7 +9203,7 @@ export class TeamStationClient {
   }
 
   /**
-   * One player's figures, narrowed to a season, a team or a year.
+   * One player's figures, narrowed to a division, a team or a year.
    *
    * The narrowing is done by the server rather than here: the page would
    * otherwise have to add rows up and work out rates a second time, and two
@@ -8895,10 +9211,10 @@ export class TeamStationClient {
    */
   async playerStats(
     userId: string,
-    filter: { seasonId?: string; teamId?: string; year?: number } = {}
+    filter: { divisionId?: string; teamId?: string; year?: number } = {}
   ): Promise<PlayerStats> {
     const query = new URLSearchParams()
-    if (filter.seasonId != null) query.set('seasonId', filter.seasonId)
+    if (filter.divisionId != null) query.set('divisionId', filter.divisionId)
     if (filter.teamId != null) query.set('teamId', filter.teamId)
     if (filter.year != null) query.set('year', String(filter.year))
     const text = query.toString()
@@ -8911,10 +9227,10 @@ export class TeamStationClient {
     )
   }
 
-  /** A team's batting for a season, or across every season when unset. */
-  async teamStats(teamId: string, seasonId?: string): Promise<BattingRow[]> {
+  /** A team's batting for a division, or across every division when unset. */
+  async teamStats(teamId: string, divisionId?: string): Promise<BattingRow[]> {
     const query =
-      seasonId == null ? '' : `?seasonId=${encodeURIComponent(seasonId)}`
+      divisionId == null ? '' : `?divisionId=${encodeURIComponent(divisionId)}`
     return await this.request(
       'GET',
       `/teams/${encodeURIComponent(teamId)}/stats${query}`,
@@ -8924,10 +9240,10 @@ export class TeamStationClient {
 
   async teamPitchingStats(
     teamId: string,
-    seasonId?: string
+    divisionId?: string
   ): Promise<PitchingRow[]> {
     const query = new URLSearchParams({ kind: 'pitching' })
-    if (seasonId != null) query.set('seasonId', seasonId)
+    if (divisionId != null) query.set('divisionId', divisionId)
     return await this.request(
       'GET',
       `/teams/${encodeURIComponent(teamId)}/stats?${query.toString()}`,
@@ -8935,28 +9251,28 @@ export class TeamStationClient {
     )
   }
 
-  async seasonStats(seasonId: string): Promise<SeasonStats> {
+  async divisionStats(divisionId: string): Promise<DivisionStats> {
     return await this.request(
       'GET',
-      `/seasons/${encodeURIComponent(seasonId)}/stats`,
-      asSeasonStats
+      `/divisions/${encodeURIComponent(divisionId)}/stats`,
+      asDivisionStats
     )
   }
 
   async standings(
-    seasonId: string,
+    divisionId: string,
     filter: { includeExhibitions?: boolean } = {}
   ): Promise<StandingsRow[]> {
     return await this.request(
       'GET',
-      `/seasons/${encodeURIComponent(seasonId)}/standings${filter.includeExhibitions == null ? '' : `?includeExhibitions=${String(filter.includeExhibitions)}`}`,
+      `/divisions/${encodeURIComponent(divisionId)}/standings${filter.includeExhibitions == null ? '' : `?includeExhibitions=${String(filter.includeExhibitions)}`}`,
       asArray(asStandingsRow)
     )
   }
 
-  /** The invite codes for one league, season or team. */
+  /** The invite codes for one league, division or team. */
   async invites(
-    scopeType: 'league' | 'season' | 'team',
+    scopeType: 'league' | 'division' | 'team',
     scopeId: string
   ): Promise<InviteList> {
     return await this.request(
@@ -8967,7 +9283,7 @@ export class TeamStationClient {
   }
 
   async createInvite(options: {
-    scopeType: 'league' | 'season' | 'team'
+    scopeType: 'league' | 'division' | 'team'
     scopeId: string
     code?: string
     label?: string
@@ -9027,7 +9343,7 @@ export class TeamStationClient {
 
   /** Everything the page behind the gear needs, in one call. */
   async managePage(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string
   ): Promise<ManagePage> {
     return await this.request(
@@ -9042,7 +9358,7 @@ export class TeamStationClient {
    * invitation in the post if they do not.
    */
   async addPerson(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     email: string,
     options: {
@@ -9110,7 +9426,7 @@ export class TeamStationClient {
 
   /** Take away what this level grants, and only that. */
   async removePerson(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     userId: string
   ): Promise<{ removed: boolean }> {
@@ -9129,7 +9445,7 @@ export class TeamStationClient {
    * leaves them able to watch.
    */
   async setRole(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     userId: string,
     role: 'admin' | 'member'
@@ -9147,7 +9463,7 @@ export class TeamStationClient {
    * of the four flags. The whole set, so a flag left out is taken away.
    */
   async setRoles(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     userId: string,
     roles: { admin: boolean; flags: RoleFlag[] }
@@ -9161,9 +9477,9 @@ export class TeamStationClient {
     return answer.roles
   }
 
-  /** A season's or league's people, in the roster's sections. */
+  /** A division's or league's people, in the roster's sections. */
   async levelPeople(
-    kind: 'league' | 'season',
+    kind: 'league' | 'division',
     id: string
   ): Promise<LevelPeople> {
     return await this.request(
@@ -9175,7 +9491,7 @@ export class TeamStationClient {
 
   /** One person, as the level they were opened from sees them. */
   async personProfile(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     userId: string
   ): Promise<PersonProfile> {
@@ -9191,7 +9507,7 @@ export class TeamStationClient {
    * once: a role brings the membership with it.
    */
   async addRole(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     userId: string,
     role: Role | 'member' | 'headCoach',
@@ -9210,7 +9526,7 @@ export class TeamStationClient {
    * them out of the level, every role there with it.
    */
   async removeRole(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     userId: string,
     role: Role | 'member' | 'headCoach'
@@ -9223,11 +9539,11 @@ export class TeamStationClient {
   }
 
   /**
-   * Leaves a team, season or league: its membership and every role there.
+   * Leaves a team, division or league: its membership and every role there.
    * What a level above gives is left where it was given.
    */
   async leaveGroup(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string
   ): Promise<{ removed: boolean }> {
     return await this.request(
@@ -9239,7 +9555,7 @@ export class TeamStationClient {
 
   /** Steps down from one role of your own at this level. */
   async stepDown(
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     id: string,
     role: Role
   ): Promise<HeldAt> {
@@ -9681,14 +9997,14 @@ export class TeamStationClient {
 
   /**
    * The sponsored rows of every league that manages a team in a Schedule: a
-   * team's, a season's, or the signed-in person's own. A team or season read
+   * team's, a division's, or the signed-in person's own. A team or division read
    * `public` needs nobody signed in.
    */
   async sponsorRows(query: SponsorRowsQuery): Promise<SponsoredRow[]> {
     const params =
       'scope' in query
         ? 'scope=me'
-        : `${'team' in query ? `team=${encodeURIComponent(query.team)}` : `season=${encodeURIComponent(query.season)}`}${query.public === true ? '&public=1' : ''}`
+        : `${'team' in query ? `team=${encodeURIComponent(query.team)}` : `division=${encodeURIComponent(query.division)}`}${query.public === true ? '&public=1' : ''}`
     return await this.request('GET', `/sponsor-rows?${params}`, asSponsoredRows)
   }
 
@@ -10002,6 +10318,39 @@ export class TeamStationClient {
     return error
   }
 }
+
+/**
+ * Where a game counts (`GET /games/:gameId/division`): its division, and the
+ * home and then the away team's division for the game, those they have.
+ * An option's `canMove` says the caller may move it there, the answer's
+ * that they may move it to any of them; `movable` that it is still before
+ * the first pitch.
+ */
+export interface GameDivision {
+  divisionId: string | null
+  options: Array<{
+    divisionId: string
+    name: string
+    teamId: string
+    canMove: boolean
+  }>
+  canMove: boolean
+  movable: boolean
+}
+
+const asGameDivision: Cleaner<GameDivision> = asObject({
+  divisionId: asNullable(asString),
+  options: asArray(
+    asObject({
+      divisionId: asString,
+      name: asString,
+      teamId: asString,
+      canMove: asBoolean
+    })
+  ),
+  canMove: asBoolean,
+  movable: asBoolean
+})
 
 function guardiansPath(teamId: string, userId: string): string {
   return `/teams/${encodeURIComponent(teamId)}/players/${encodeURIComponent(userId)}/guardians`

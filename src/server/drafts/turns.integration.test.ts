@@ -5,8 +5,10 @@ import type { DraftState } from '../../common/leagueDrafts'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { readDraftBoard } from './board'
 import { changeDraftState, confirmPick } from './turns'
@@ -69,6 +71,7 @@ describe('fixed turn league draft reservations', function () {
   }
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     teams = [f.teamA, 'draft-foxes', 'draft-owls']
     version = 0
     await f.h.db
@@ -76,7 +79,7 @@ describe('fixed turn league draft reservations', function () {
       .values({
         id: 'draft-test',
         league_id: f.leagueA,
-        season_id: f.seasonA,
+        season_id: DEMO_SEASON,
         name: 'Spring',
         pick_order: 'round_robin'
       })
@@ -94,13 +97,13 @@ describe('fixed turn league draft reservations', function () {
           })
           .execute()
       await f.h.db
-        .insertInto('season_teams')
-        .values({ season_id: f.seasonA, team_id: t })
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: t })
         .onConflict(oc => oc.doNothing())
         .execute()
       await f.h.db
-        .insertInto('season_team_parents')
-        .values({ season_id: f.seasonA, team_id: t })
+        .insertInto('division_team_parents')
+        .values({ division_id: f.divisionA, team_id: t })
         .onConflict(oc => oc.doNothing())
         .execute()
       await f.h.db
@@ -124,6 +127,10 @@ describe('fixed turn league draft reservations', function () {
         .insertInto('draft_players')
         .values({ draft_id: 'draft-test', user_id: p })
         .execute()
+    await f.h.db
+      .insertInto('season_players')
+      .values(people.map(p => ({ season_id: DEMO_SEASON, user_id: p })))
+      .execute()
   })
   afterEach(async () => {
     await f?.h.close()

@@ -107,7 +107,7 @@ describe('the game a team schedule opens on', function () {
     expect(nextGameIndex([played, scoredEarly, later], NOW)).equals(2)
   })
 
-  it('is the last dated game once the season is over', function () {
+  it('is the last dated game once the division is over', function () {
     const undated = at(null, null)
     const earlier = at('2026-08-01T16:00:00Z', 2, 'final')
     expect(nextGameIndex([earlier, played, undated], NOW)).equals(1)

@@ -193,7 +193,7 @@ export async function runScoringSheets(
  * scorekeeper of both teams, `scorer`, and one game of Owls at Hawks, two
  * hours from now (so Schedule lists it as upcoming), with the twelve a side
  * `ROSTER_PLAYERS` names, every one of them in each side's batting order;
- * and `spareTeam`, on no season and with nobody on
+ * and `spareTeam`, on no division and with nobody on
  * it, where a scenario can set a roster aside to show an empty one.
  */
 export async function runRosterEdit(

@@ -5,8 +5,10 @@ import type { PoolCandidatePage } from '../../common/assessmentEnrollment'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { searchOnce } from '../search/engine'
@@ -19,15 +21,16 @@ describe('league pool selection in existing collections', function () {
   const out = userIdOfGumbo(102)
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: f.teamA })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamA })
       .onConflict(oc => oc.doNothing())
       .execute()
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ age_group: '12U' })
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .execute()
     for (const [id, userId, teamId] of [
       ['first', player, f.teamA],
@@ -69,7 +72,7 @@ describe('league pool selection in existing collections', function () {
     expect(r.status, text).eq(200)
     return JSON.parse(text) as PoolCandidatePage
   }
-  it('returns matching players with visible history, pages by identity, filters historical seasons and teams, and refuses a division', async () => {
+  it('returns matching players with visible history, pages by identity, filters historical divisions and teams, and refuses an unknown filter', async () => {
     expect(
       (await f.h.request('GET', '/users?sourceTeam=' + f.teamA, undefined, 101))
         .status
@@ -79,8 +82,8 @@ describe('league pool selection in existing collections', function () {
       path +
       '&sourceTeam=' +
       f.teamA +
-      '&sourceSeason=' +
-      f.seasonA +
+      '&sourceDivision=' +
+      f.divisionA +
       '&limit=1'
     const first = await get(filter)
     expect(first.items).length(1)
@@ -91,22 +94,24 @@ describe('league pool selection in existing collections', function () {
     )
     expect(next.nextCursor).eq(null)
     expect(next.items[0].sources[0]).includes('12U')
-    expect((await get(path + '&sourceSeason=' + f.seasonB)).items).deep.eq([])
-    const division = await f.h.request(
+    expect((await get(path + '&sourceDivision=' + f.divisionB)).items).deep.eq(
+      []
+    )
+    const unknown = await f.h.request(
       'GET',
-      path + '&sourceDivision=12U',
+      path + '&sourceSeason=12U',
       undefined,
       101
     )
-    expect(division.status).eq(400)
-    expect(await division.text()).includes('other collection filters')
+    expect(unknown.status).eq(400)
+    expect(await unknown.text()).includes('other collection filters')
     expect((await get(path + '&sourceTeam=' + f.teamB)).items).deep.eq([])
     const search = await get(path + '&q=tim')
     expect(search.items.map(row => row.id)).deep.eq([player])
     expect(search.items[0].name.toLowerCase()).includes('tim')
     expect((await f.h.request('GET', path, undefined, 102)).status).eq(403)
   })
-  it('offers seasonal and direct historical teams and excludes visitors from the prior-team filter', async () => {
+  it('offers divisional and direct historical teams and excludes visitors from the prior-team filter', async () => {
     const path = '/teams?poolLeague=' + f.leagueA
     const { db } = f.h
     await db
@@ -115,14 +120,14 @@ describe('league pool selection in existing collections', function () {
       .where('id', '=', f.standaloneTeam)
       .execute()
     await db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .where('team_id', '=', f.teamA)
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ team_id: f.teamB, season_id: f.seasonA })
+      .insertInto('division_teams')
+      .values({ team_id: f.teamB, division_id: f.divisionA })
       .execute()
     const r = await f.h.request('GET', path, undefined, 101)
     expect(r.status).eq(200)
@@ -173,8 +178,8 @@ describe('league pool selection in existing collections', function () {
       f.leagueA +
       '&sourceTeam=' +
       f.teamA +
-      '&sourceSeason=' +
-      f.seasonA +
+      '&sourceDivision=' +
+      f.divisionA +
       '&q=Cal&limit=1&after='
     expect(await get(path + userIdOfGumbo(9999))).deep.eq({
       items: [],
@@ -184,10 +189,12 @@ describe('league pool selection in existing collections', function () {
     expect(last.items.map(p => p.id)).deep.eq([userIdOfGumbo(ids[100])])
     expect(last.nextCursor).eq(null)
   })
-  it('credits a prior season only to the players already on the team by its closing day', async () => {
+  it('credits a prior division only to the players already on the team by its closing day', async () => {
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({
+        // A division of no season, so that the team may play in both.
+        season_id: null,
         age_group: '10U',
         starts_on: '2026-02-01',
         ends_on: '2026-05-31',
@@ -196,8 +203,8 @@ describe('league pool selection in existing collections', function () {
       .where('id', '=', f.playoffs)
       .execute()
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.playoffs, team_id: f.teamA })
+      .insertInto('division_teams')
+      .values({ division_id: f.playoffs, team_id: f.teamA })
       .execute()
     await f.h.db
       .updateTable('memberships')
@@ -206,7 +213,7 @@ describe('league pool selection in existing collections', function () {
       .where('user_id', '=', second)
       .execute()
     const path = '/users?poolRole=player&poolLeague=' + f.leagueA
-    const old = await get(path + '&sourceSeason=' + f.playoffs)
+    const old = await get(path + '&sourceDivision=' + f.playoffs)
     expect(old.items.map(p => p.id)).deep.eq([second])
     const all = await get(path + '&sourceTeam=' + f.teamA)
     expect(all.items.find(p => p.id === player)?.sources).deep.eq([
@@ -217,7 +224,7 @@ describe('league pool selection in existing collections', function () {
       'Demo Hawks · Demo Regular · 12U'
     ])
   })
-  it('finds and assigns the signing survivor of a retained league or season membership', async () => {
+  it('finds and assigns the signing survivor of a retained league or division membership', async () => {
     const signer = userIdOfGumbo(103)
     await f.h.db
       .updateTable('league_members')
@@ -252,11 +259,11 @@ describe('league pool selection in existing collections', function () {
       .execute()
     expect(await labels()).not.includes(signer)
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: 'previous-season-member',
+        id: 'previous-division-member',
         user_id: second,
-        season_id: f.seasonA
+        division_id: f.divisionA
       })
       .execute()
     expect(await labels()).includes(signer)
@@ -266,7 +273,7 @@ describe('league pool selection in existing collections', function () {
         await f.h.request(
           'POST',
           collection,
-          { id: 'merged-assignment', name: 'Spring' },
+          { id: 'merged-assignment', seasonId: DEMO_SEASON, name: 'Spring' },
           101
         )
       ).status
@@ -294,11 +301,12 @@ describe('league pool selection in existing collections', function () {
   })
   it('answers players and assessors from the same population as the league search', async () => {
     const { db } = f.h
-    // A player of a team that only visits a league season is not the
-    // league's, and an adult league member on no team is.
+    // A player of a team that visits a division of the league's season plays
+    // in that season, so they may be a player and not an assessor; an adult
+    // league member on no team may be either.
     await db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: f.standaloneTeam })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.standaloneTeam })
       .execute()
     await db
       .insertInto('memberships')
@@ -343,11 +351,11 @@ describe('league pool selection in existing collections', function () {
         ).results)
           if (row.kind === 'person') searched.add(row.userId)
       expect(new Set(pool.map(p => p.id)), role).deep.eq(searched)
-      expect(searched).not.includes(userIdOfGumbo(105))
+      expect(searched.has(userIdOfGumbo(105)), role).eq(role === 'player')
       expect(searched).not.includes(out)
     }
   })
-  it('finds eligible sign-in users without a coach role and limits draft teams to one league season', async () => {
+  it('finds eligible sign-in users without a coach role and limits draft teams to one season of the league', async () => {
     const path = '/users?poolRole=assessor&poolLeague=' + f.leagueA
     const people = (await get(path)).items.map(p => p.id)
     expect(people).includes(userIdOfGumbo(103))
@@ -355,20 +363,21 @@ describe('league pool selection in existing collections', function () {
     expect(people).not.includes(out)
     const teams = '/teams?draftLeague=' + f.leagueA + '&season='
     expect(
-      (await get(teams + f.seasonA + '&q=hawk')).items.map(t => t.id)
+      (await get(teams + DEMO_SEASON + '&q=hawk')).items.map(t => t.id)
     ).deep.eq([f.teamA])
     expect(
-      (await f.h.request('GET', teams + f.seasonB, undefined, 101)).status
+      (await f.h.request('GET', teams + 'szn_other_league', undefined, 101))
+        .status
     ).eq(404)
     expect(
-      (await f.h.request('GET', teams + f.seasonA, undefined, 102)).status
+      (await f.h.request('GET', teams + DEMO_SEASON, undefined, 102)).status
     ).eq(403)
     await f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
       .where('team_id', '=', f.teamA)
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .execute()
-    expect((await get(teams + f.seasonA)).items).deep.eq([])
+    expect((await get(teams + DEMO_SEASON)).items).deep.eq([])
   })
 })

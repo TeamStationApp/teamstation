@@ -1,24 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { localityLabel } from '../../common/locality'
 import type { PublicGroup, SearchRow } from '../../common/publicGroups'
 import { Button, TextField } from '../components'
 import { ListRow } from '../components/ListRow'
-import { Modal } from '../components/Modal'
-import { useInsets } from '../platform/safeArea'
+import { PickerScene } from '../components/PickerScene'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { PlaceholderTeamForm, type TeamChoice } from './PlaceholderTeamForm'
 
 export interface TeamSelectorAnchor {
   teamId?: string
-  seasonId?: string
+  divisionId?: string
 }
 
-/** The seasons and leagues a row names, else where it plays. */
+/** The divisions and leagues a row names, else where it plays. */
 export function teamRowContext(row: SearchRow): string {
-  const names = [...new Set([...(row.seasonNames ?? []), ...row.parentNames])]
+  const names = [...new Set([...(row.divisionNames ?? []), ...row.parentNames])]
   const parts =
     names.length > 0
       ? names
@@ -60,7 +59,6 @@ export function TeamSelectorScene({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const insets = useInsets()
   const [query, setQuery] = useState('')
   const [rows, setRows] = useState<SearchRow[]>()
   const [error, setError] = useState('')
@@ -76,8 +74,8 @@ export function TeamSelectorScene({
     }
   }, [])
   const searching = query.trim() !== ''
-  const { teamId, seasonId } = anchor
-  const suggesting = teamId != null || seasonId != null
+  const { teamId, divisionId } = anchor
+  const suggesting = teamId != null || divisionId != null
   useEffect(() => {
     let active = true
     setError('')
@@ -91,7 +89,7 @@ export function TeamSelectorScene({
         ? await client.discoverGroups('team', query.trim())
         : await client.relatedTeams({
             ...(teamId == null ? {} : { teamId }),
-            ...(seasonId == null ? {} : { seasonId })
+            ...(divisionId == null ? {} : { divisionId })
           })
     const timer = setTimeout(
       () => {
@@ -110,7 +108,7 @@ export function TeamSelectorScene({
       active = false
       clearTimeout(timer)
     }
-  }, [client, query, searching, suggesting, teamId, seasonId, retry])
+  }, [client, query, searching, suggesting, teamId, divisionId, retry])
   const shown = [
     ...new Map(
       (rows ?? [])
@@ -140,178 +138,114 @@ export function TeamSelectorScene({
   }
   const custodian = custodians[0]
   return (
-    <Modal
-      visible
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={onClose}
+    <PickerScene
+      title={title}
+      cancelLabel="Cancel team selector"
+      testID="team-selector"
+      onClose={onClose}
     >
-      <View
-        style={[
-          styles.scene,
-          { paddingTop: insets.top, paddingBottom: insets.bottom }
-        ]}
-        testID="team-selector"
-      >
-        <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">
-            {title}
-          </Text>
-          <Button
-            label="Cancel"
-            accessibilityLabel="Cancel team selector"
-            kind="text"
-            textColor={theme.dangerColor}
-            style={styles.cancel}
-            onPress={onClose}
+      {placing && custodian != null ? (
+        <PlaceholderTeamForm
+          client={client}
+          custodian={custodian}
+          onUse={onChoose}
+          onCancel={() => {
+            setPlacing(false)
+          }}
+        />
+      ) : (
+        <>
+          <TextField
+            label="Search all teams"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Team name, city or state"
           />
-        </View>
-        <ScrollView
-          style={styles.body}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-        >
-          {placing && custodian != null ? (
-            <PlaceholderTeamForm
-              client={client}
-              custodian={custodian}
-              onUse={onChoose}
-              onCancel={() => {
-                setPlacing(false)
-              }}
-            />
-          ) : (
+          {!searching && suggesting && (
+            <Text style={styles.section}>Suggested</Text>
+          )}
+          {error !== '' && (
             <>
-              <TextField
-                label="Search all teams"
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Team name, city or state"
-              />
-              {!searching && suggesting && (
-                <Text style={styles.section}>Suggested</Text>
-              )}
-              {error !== '' && (
-                <>
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {error}
-                  </Text>
-                  <Button
-                    label="Retry"
-                    kind="secondary"
-                    onPress={() => {
-                      setRetry(value => value + 1)
-                    }}
-                  />
-                </>
-              )}
-              {rows == null && error === '' && (
-                <Text style={styles.hint}>Loading teams…</Text>
-              )}
-              {searching && rows != null && shown.length === 0 && (
-                <Text style={styles.hint}>
-                  No teams match “{query.trim()}”.
-                </Text>
-              )}
-              <View style={styles.list}>
-                {shown.map((row, index) => (
-                  <View
-                    key={row.id}
-                    style={index > 0 ? styles.divider : undefined}
-                  >
-                    <ListRow
-                      testID={`team-result-${row.id}`}
-                      accessibilityLabel={`Choose ${row.name}`}
-                      selected={row.id === currentId}
-                      disabled={choosing}
-                      group={{
-                        kind: 'team',
-                        id: row.id,
-                        name: row.name,
-                        uri: row.imageUrl
-                      }}
-                      title={row.name}
-                      subtitle={
-                        teamRowContext(row) === ''
-                          ? undefined
-                          : teamRowContext(row)
-                      }
-                      subtitleNumberOfLines={2}
-                      detailTestID={`team-staff-${row.id}`}
-                      detail={
-                        row.staffNames == null || row.staffNames.length === 0
-                          ? undefined
-                          : row.staffNames.join(', ')
-                      }
-                      onPress={() => {
-                        choose(row).catch(() => undefined)
-                      }}
-                    />
-                  </View>
-                ))}
-              </View>
-              <ListRow
-                title="Create Placeholder Team"
-                subtitle={
-                  custodianNote ??
-                  (custodian == null
-                    ? 'You need to manage a team or season to create a placeholder.'
-                    : 'A team that is not on TeamStation yet')
-                }
-                subtitleNumberOfLines={2}
-                emblemIcon="groups"
-                onPress={
-                  custodian == null || custodianNote != null
-                    ? undefined
-                    : () => {
-                        setPlacing(true)
-                      }
-                }
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+              <Button
+                label="Retry"
+                kind="secondary"
+                onPress={() => {
+                  setRetry(value => value + 1)
+                }}
               />
             </>
           )}
-        </ScrollView>
-      </View>
-    </Modal>
+          {rows == null && error === '' && (
+            <Text style={styles.hint}>Loading teams…</Text>
+          )}
+          {searching && rows != null && shown.length === 0 && (
+            <Text style={styles.hint}>No teams match “{query.trim()}”.</Text>
+          )}
+          <View style={styles.list}>
+            {shown.map((row, index) => (
+              <View key={row.id} style={index > 0 ? styles.divider : undefined}>
+                <ListRow
+                  testID={`team-result-${row.id}`}
+                  accessibilityLabel={`Choose ${row.name}`}
+                  selected={row.id === currentId}
+                  disabled={choosing}
+                  group={{
+                    kind: 'team',
+                    id: row.id,
+                    name: row.name,
+                    uri: row.imageUrl
+                  }}
+                  title={row.name}
+                  subtitle={
+                    teamRowContext(row) === '' ? undefined : teamRowContext(row)
+                  }
+                  subtitleNumberOfLines={2}
+                  detailTestID={`team-staff-${row.id}`}
+                  detail={
+                    row.staffNames == null || row.staffNames.length === 0
+                      ? undefined
+                      : row.staffNames.join(', ')
+                  }
+                  onPress={() => {
+                    choose(row).catch(() => undefined)
+                  }}
+                />
+              </View>
+            ))}
+          </View>
+          <ListRow
+            title="Create Placeholder Team"
+            subtitle={
+              custodianNote ??
+              (custodian == null
+                ? 'You need to manage a team or division to create a placeholder.'
+                : 'A team that is not on TeamStation yet')
+            }
+            subtitleNumberOfLines={2}
+            emblemIcon="groups"
+            onPress={
+              custodian == null || custodianNote != null
+                ? undefined
+                : () => {
+                    setPlacing(true)
+                  }
+            }
+          />
+        </>
+      )}
+    </PickerScene>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  scene: { flex: 1, backgroundColor: theme.backgroundColor },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: theme.rem(1),
-    paddingVertical: theme.rem(0.5),
-    borderBottomWidth: 1,
-    borderBottomColor: theme.defaultBorderColor
-  },
-  title: {
-    flex: 1,
-    fontSize: theme.rem(1.25),
-    color: theme.primaryTextColor,
-    fontFamily: theme.semiBoldTextFont
-  },
-  body: { flex: 1 },
-  content: {
-    width: '100%',
-    maxWidth: theme.rem(36),
-    alignSelf: 'center',
-    padding: theme.rem(1),
-    gap: theme.rem(0.75)
-  },
   section: {
     fontSize: theme.rem(0.875),
     color: theme.secondaryTextColor,
     fontFamily: theme.semiBoldTextFont,
     textTransform: 'uppercase'
-  },
-  cancel: {
-    paddingRight: 0,
-    paddingLeft: theme.rem(1),
-    minWidth: theme.rem(3),
-    alignItems: 'flex-end'
   },
   list: {},
   divider: { borderTopWidth: 1, borderTopColor: theme.defaultBorderColor },

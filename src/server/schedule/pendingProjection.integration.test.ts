@@ -8,7 +8,7 @@ import {
   groupFixture
 } from '../../test/groupFixtures'
 import { publicGames } from '../groups/publicSummary'
-import { scheduleOf } from '../routes/seasons'
+import { scheduleOf } from '../routes/divisions'
 import { pendingSchedule } from './pendingProjection'
 
 describe('scoped pending schedules and request-local authority', function () {
@@ -25,11 +25,11 @@ describe('scoped pending schedules and request-local authority', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: unrelated ? f.seasonB : f.seasonA },
+        sender: { kind: 'division', id: unrelated ? f.divisionB : f.divisionA },
         game: {
           homeTeamId: unrelated ? f.teamB : f.teamA,
           awayTeamId: unrelated ? f.standaloneTeam : f.teamB,
-          seasonId: unrelated ? f.seasonB : f.seasonA,
+          divisionId: unrelated ? f.divisionB : f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           venue: 'Demo Park',
           status: 'scheduled'
@@ -77,7 +77,7 @@ describe('scoped pending schedules and request-local authority', function () {
       const counts = []
       for (const lookup of [
         { teamId: f.teamA },
-        { seasonIds: [f.seasonA] },
+        { divisionIds: [f.divisionA] },
         undefined
       ]) {
         m.reset()
@@ -144,7 +144,7 @@ describe('scoped pending schedules and request-local authority', function () {
       { ...actor(101), apiTokenId: 'fixture-read-token' }
     ]) {
       const rows = await pendingSchedule(f.h.db, viewer, f.clock.now(), {
-        seasonIds: [f.seasonA]
+        divisionIds: [f.divisionA]
       })
       expect(rows).length(20)
       expect(rows.every(row => row.pendingRequestId == null)).equals(true)
@@ -164,7 +164,7 @@ describe('scoped pending schedules and request-local authority', function () {
       .where('id', '=', userIdOfGumbo(102))
       .execute()
     const disabled = await pendingSchedule(f.h.db, actor(102), f.clock.now(), {
-      seasonIds: [f.seasonA]
+      divisionIds: [f.divisionA]
     })
     expect(disabled.every(row => row.pendingRequestId == null)).equals(true)
     expect(
@@ -172,7 +172,7 @@ describe('scoped pending schedules and request-local authority', function () {
     ).deep.equals([])
     expect(
       await pendingSchedule(f.h.db, actor(101), f.clock.now(), {
-        seasonIds: []
+        divisionIds: []
       })
     ).deep.equals([])
   })
@@ -234,7 +234,7 @@ describe('scoped pending schedules and request-local authority', function () {
     expect(
       (
         await pendingSchedule(f.h.db, actor(103), f.clock.now(), {
-          seasonIds: [f.seasonA]
+          divisionIds: [f.divisionA]
         })
       )[0].pendingRequestId
     ).equals(pending.id)
@@ -286,7 +286,7 @@ describe('scoped pending schedules and request-local authority', function () {
       'POST',
       '/teams',
       {
-        name: 'Demo Season Placeholder',
+        name: 'Demo Division Placeholder',
         locality: {
           city: 'Demo City',
           region: 'Demo Region',
@@ -295,8 +295,8 @@ describe('scoped pending schedules and request-local authority', function () {
           timezone: 'UTC'
         },
         external: true,
-        custodian: { kind: 'season', id: f.seasonA },
-        idempotencyKey: 'query-season-placeholder'
+        custodian: { kind: 'division', id: f.divisionA },
+        idempotencyKey: 'query-division-placeholder'
       },
       101
     )
@@ -306,11 +306,11 @@ describe('scoped pending schedules and request-local authority', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: {
           homeTeamId: placeholder,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           status: 'scheduled'
         },
@@ -323,24 +323,34 @@ describe('scoped pending schedules and request-local authority', function () {
     expect(
       (
         await pendingSchedule(f.h.db, actor(102), f.clock.now(), {
-          seasonIds: [f.seasonA]
+          divisionIds: [f.divisionA]
         })
       )[0].pendingRequestId
     ).equals(request.id)
     const collection = await (
-      await f.h.request('GET', `/seasons/${f.seasonA}/teams`, undefined, 101)
+      await f.h.request(
+        'GET',
+        `/divisions/${f.divisionA}/teams`,
+        undefined,
+        101
+      )
     ).json()
-    // An unapproved proposal does not invent season membership.
+    // An unapproved proposal does not invent division membership.
     expect(collection.some((row: any) => row.id === placeholder)).equals(false)
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: f.seasonA, team_id: placeholder },
-        { season_id: f.seasonA, team_id: f.teamB }
+        { division_id: f.divisionA, team_id: placeholder },
+        { division_id: f.divisionA, team_id: f.teamB }
       ])
       .execute()
     const rows = await (
-      await f.h.request('GET', `/seasons/${f.seasonA}/teams`, undefined, 101)
+      await f.h.request(
+        'GET',
+        `/divisions/${f.divisionA}/teams`,
+        undefined,
+        101
+      )
     ).json()
     expect(rows.find((row: any) => row.id === f.teamA).canViewPrivate).equals(
       true
@@ -371,7 +381,12 @@ describe('scoped pending schedules and request-local authority', function () {
       })
       .execute()
     const legacy = await (
-      await f.h.request('GET', `/seasons/${f.seasonA}/teams`, undefined, 101)
+      await f.h.request(
+        'GET',
+        `/divisions/${f.divisionA}/teams`,
+        undefined,
+        101
+      )
     ).json()
     expect(
       legacy.find((row: any) => row.id === placeholder).canViewPrivate
@@ -410,7 +425,7 @@ describe('scoped pending schedules and request-local authority', function () {
         game: {
           homeTeamId: placeholder,
           awayTeamId: f.standaloneTeam,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           status: 'scheduled'
         },

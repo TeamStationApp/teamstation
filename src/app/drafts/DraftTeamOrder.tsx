@@ -11,10 +11,11 @@ import {
 import type { DraftTeam } from '../../common/leagueDrafts'
 import { MotionListCard } from '../components/MotionListCard'
 import { RemoveBadge } from '../components/RemoveBadge'
+import { useStableCallback } from '../hooks/useStableCallback'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
 import type { RosterPageScroll } from '../scoring/RosterDragContext'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { moveSeason } from '../umpires/UmpireRequirementsScreen'
+import { moveDivision } from '../umpires/UmpireRequirementsScreen'
 
 /** Whether two orders list the same teams, proxies alike, in the same order. */
 function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
@@ -27,29 +28,7 @@ function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
   )
 }
 
-/**
- * Draft setup's Team order. For the league administrator it is the umpire
- * season-priority list's drag: a long press on a row, or a touch on the grip
- * at its left, lifts it (a mouse anywhere on it), while a swipe on a row
- * scrolls the page; and a drop, or a screen reader's or keyboard's move,
- * hands `onChange` the new order to save. While a row is held the page stands
- * still, and scrolls slowly under it at or past its top or bottom edge. A team with no Manager/Head Coach
- * has a switch in the "Allow proxy" column, and every row a red remove
- * badge, centred, in the "Remove" column; the headings sit over the list as
- * a table's, so the name has the row's width. While a row is dragged the
- * rows it passes move apart to open its place. Anyone else sees the order
- * alone. A team's name opens its page. A team taken out fades and collapses, and the
- * rows below move up into its place.
- */
-export function DraftTeamOrder({
-  teams,
-  editable,
-  busy,
-  onChange,
-  onRemove,
-  onOpenTeam,
-  pageScroll
-}: {
+interface DraftTeamOrderProps {
   teams: DraftTeam[]
   /** The league administrator, during setup. */
   editable: boolean
@@ -62,7 +41,49 @@ export function DraftTeamOrder({
   onOpenTeam?: (teamId: string, name: string) => void
   /** The setup page the order scrolls with. */
   pageScroll?: RosterPageScroll
-}): React.ReactElement {
+}
+
+/**
+ * Draft setup's Team order. For the league administrator it is the umpire
+ * division-priority list's drag: a long press on a row, or a touch on the grip
+ * at its left, lifts it (a mouse anywhere on it), while a swipe on a row
+ * scrolls the page; and a drop, or a screen reader's or keyboard's move,
+ * hands `onChange` the new order to save. While a row is held the page stands
+ * still, and scrolls slowly under it at or past its top or bottom edge. A team with no Manager/Head Coach
+ * has a switch in the "Allow proxy" column, and every row a red remove
+ * badge, centred, in the "Remove" column; the headings sit over the list as
+ * a table's, so the name has the row's width. While a row is dragged the
+ * rows it passes move apart to open its place. Anyone else sees the order
+ * alone. A team's name opens its page. A team taken out fades and collapses, and the
+ * rows below move up into its place.
+ */
+export function DraftTeamOrder(props: DraftTeamOrderProps): React.ReactElement {
+  // Its page makes these anew for each letter of a search, which changes no
+  // team: the rows are drawn again only when a team or a state of theirs does.
+  const change = useStableCallback(props.onChange)
+  const remove = useStableCallback(props.onRemove)
+  const open = useStableCallback((teamId: string, name: string): void => {
+    props.onOpenTeam?.(teamId, name)
+  })
+  return (
+    <TeamOrder
+      {...props}
+      onChange={change}
+      onRemove={remove}
+      onOpenTeam={props.onOpenTeam == null ? undefined : open}
+    />
+  )
+}
+
+const TeamOrder = React.memo(function TeamOrder({
+  teams,
+  editable,
+  busy,
+  onChange,
+  onRemove,
+  onOpenTeam,
+  pageScroll
+}: DraftTeamOrderProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const change = (next: DraftTeam[]): void => {
@@ -160,11 +181,13 @@ export function DraftTeamOrder({
         insertion="row"
         immediateMouseDrag
         onDropPlayer={(id, edge) => {
-          change(moveSeason(teams, id - 1, index + (edge === 'after' ? 1 : 0)))
+          change(
+            moveDivision(teams, id - 1, index + (edge === 'after' ? 1 : 0))
+          )
         }}
         onReorder={delta => {
           change(
-            moveSeason(
+            moveDivision(
               teams,
               index,
               delta > 0 ? index + delta + 1 : index + delta
@@ -215,14 +238,14 @@ export function DraftTeamOrder({
       {list}
     </View>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   row: {
     flexDirection: 'row',
     backgroundColor: theme.cardBackgroundColor
   },
-  // As the umpire season list's grip column, but laid out as a row, so the
+  // As the umpire division list's grip column, but laid out as a row, so the
   // grip stretches over the row's whole height and takes a touch anywhere
   // in it.
   grip: {

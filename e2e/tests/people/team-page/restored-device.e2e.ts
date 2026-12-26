@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { keyboardShowing } from '../../../core/keyboard'
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
@@ -12,7 +13,10 @@ import {
   boundsOf,
   fieldSearchStep,
   fieldStep,
+  flatten,
   keyboardAwayStep,
+  middleOf,
+  named,
   type Node,
   percentOf,
   tapStep,
@@ -24,7 +28,7 @@ import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
  * The restored team page in the phone app: Home's team row opening the
  * five-section shell, the standings' placeholder key in both filters with
  * the name column frozen, gear-only management with Back leaving a typed
- * name unsaved, a visitor's restricted sections, the league and season
+ * name unsaved, a visitor's restricted sections, the league and division
  * heroes' gears, and a game's settings: a swap canceled without a change, a
  * placeholder opponent made and kept by Demo Hawks, the original game
  * canceled for a distinct replacement, and Demo Hawks' withdrawal from it.
@@ -65,6 +69,7 @@ interface Phone {
    * answer is a five-second notice checks it at once.
    */
   tap: (text: string, settle?: boolean) => Promise<void>
+  teamTab: () => Promise<void>
   /** Types `value` into the field `label`, clearing what it held. */
   input: (label: string, value: string) => Promise<void>
   show: (text: string) => Promise<void>
@@ -164,6 +169,22 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
       'Native control could not be positioned clear of header/nav: ' + text
     )
   }
+  /** Taps the page's Team tab: the one in line with Stats, not the hero's kind pill, which reads Team too. */
+  const teamTab = async (): Promise<void> => {
+    await m.waitForAnimationToEnd()
+    const nodes = flatten(await still())
+    const row = nodes.find(n => named(n, 'Stats') && n.bounds != null)?.bounds
+    const tab = nodes.find(
+      n =>
+        named(n, 'Team') &&
+        n.bounds != null &&
+        row != null &&
+        Math.abs(n.bounds.y - row.y) < row.height
+    )
+    expect(tab, 'the Team tab, beside Stats').not.equals(undefined)
+    await m.tapOn({ point: middleOf(tab!.bounds!) })
+    await m.waitForAnimationToEnd()
+  }
   /**
    * Brings the field labelled `label` onto the screen (fieldSearchStep):
    * up the page first, then down, failing with the field's name.
@@ -238,7 +259,18 @@ async function signedIn(ctx: HarnessContext): Promise<Phone> {
     else await m.tapOn({ text: '^Back$', timeout: 15000 })
     await m.waitForAnimationToEnd()
   }
-  return { world, ids, hawks: ids.teamAName, m, visit, tap, input, show, back }
+  return {
+    world,
+    ids,
+    hawks: ids.teamAName,
+    m,
+    visit,
+    tap,
+    teamTab,
+    input,
+    show,
+    back
+  }
 }
 
 /** The games and teams of the world, and the placeholders Demo Hawks keep. */
@@ -287,7 +319,7 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
   const { m, ids, hawks } = p
   await p.show(`.*${hawks}.*`)
-  await m.tapOn({ text: `${hawks}, ${ids.seasonAName} · 2–1–1` })
+  await m.tapOn({ text: `${hawks}, ${ids.divisionAName} · 2–1–1` })
   await p.show('Team')
   await p.show('Stats')
   await p.show('GAME VIDEO LIBRARY')
@@ -298,10 +330,10 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
   )
   await p.tap('Schedule')
   await p.show('Pending approval')
-  await p.tap('Team')
+  await p.teamTab()
   await p.tap('Stats')
   await p.tap('Videos')
-  await p.visit(`groups/season/${ids.seasonA}`)
+  await p.visit(`groups/division/${ids.divisionA}`)
   await p.show('Standings')
   await ctx.checkpoint('ph-after', { expect: [{ text: 'Standings' }] }, m)
   await m.scrollUntilVisible({
@@ -396,7 +428,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   // players' stats are kept for members.
   await p.visit(`groups/team/${ids.visitors}`)
   await p.show('GAME VIDEO LIBRARY')
-  await p.tap('Team')
+  await p.teamTab()
   await p.show('ADMINS')
   await p.tap('Schedule')
   await p.show('.*games, .* to play')
@@ -409,8 +441,8 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   )
 }
 
-/** N3: the league and season heroes' gears, and the Unscheduled explanation. */
-async function leagueSeasonHeroes(ctx: HarnessContext): Promise<void> {
+/** N3: the league and division heroes' gears, and the Unscheduled explanation. */
+async function leagueDivisionHeroes(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
   const { m, ids } = p
   await m.tapOn({ id: navTabId('search') })
@@ -419,22 +451,36 @@ async function leagueSeasonHeroes(ctx: HarnessContext): Promise<void> {
   await p.show('League settings')
   await p.tap('League settings')
   await p.show('Save name')
-  await p.visit(`groups/season/${ids.seasonA}`)
-  await p.tap('Season settings')
+  await p.visit(`groups/division/${ids.divisionA}`)
+  await p.tap('Division settings')
   await p.show('Save name')
-  await p.visit(`groups/season/${ids.seasonA}?tab=teams`)
+  await p.visit(`groups/division/${ids.divisionA}?tab=teams`)
   await p.show('Teams')
   await m.scrollUntilVisible({
     element: { text: 'Unscheduled' },
     centerElement: true,
     timeout: 15000
   })
-  await p.show('.*These teams are in the season.*')
+  await p.show('.*These teams are in the division.*')
   await ctx.checkpoint(
     'unscheduled',
-    { expect: [{ text: '.*These teams are in the season.*' }] },
+    { expect: [{ text: '.*These teams are in the division.*' }] },
     m
   )
+}
+
+/**
+ * Opens the team picker's placeholder form. Its row is under every suggested
+ * team, and the stack suggests those of the other scenarios it has run.
+ */
+async function openPlaceholderForm(p: Phone): Promise<void> {
+  await p.m.scrollUntilVisible({
+    element: { text: 'Create Placeholder Team.*' },
+    centerElement: true,
+    maxScrolls: 60,
+    timeout: 120000
+  })
+  await p.tap('Create Placeholder Team')
 }
 
 /**
@@ -457,8 +503,14 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   await p.visit(`games/${ids.managedGame}/settings`)
   await p.tap('Save', false)
   await p.show('Game changes saved')
-  // The notice goes by itself.
-  await m.assertNotVisible({ text: 'Game changes saved', timeout: 15000 })
+  // The notice goes by itself. Read from the screen: Mason's Android
+  // assertNotVisible reports an element that leaves during its lookup as
+  // still there.
+  await eventually(async () => {
+    expect(JSON.stringify(await m.hierarchy())).not.includes(
+      'Game changes saved'
+    )
+  }, 15000)
   await p.visit(`games/${ids.settingsGame}/settings`)
   await m.scrollUntilVisible({
     element: { text: 'Save' },
@@ -468,11 +520,13 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   await p.show('Save')
   const count = (await inspect(ctx, ids)).teams.length
   await p.tap(eagles)
-  await p.tap('Create Placeholder Team')
+  await openPlaceholderForm(p)
   await p.show('TEAM NAME')
   await p.input('Team name', 'Demo iOS Preview')
   // The team selector is a full-screen modal: on Android no Back over it.
-  await keyboardAway(m, { android, modal: true })
+  // A tap on the caption puts Android's keyboard away; the first tap
+  // elsewhere would only do that.
+  if (android) await m.tapOn({ text: 'TEAM NAME', timeout: 15000 })
   await p.tap('Continue')
   await p.tap('Skip')
   await p.tap('Skip')
@@ -484,10 +538,12 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   await p.visit(`games/${ids.settingsGame}/settings`)
   await p.show(eagles)
   await p.tap(eagles)
-  await p.tap('Create Placeholder Team')
+  await openPlaceholderForm(p)
   await p.show('TEAM NAME')
   await p.input('Team name', 'Demo iOS Opponent')
-  await keyboardAway(m, { android, modal: true })
+  // A tap on the caption puts Android's keyboard away; the first tap
+  // elsewhere would only do that.
+  if (android) await m.tapOn({ text: 'TEAM NAME', timeout: 15000 })
   await p.tap('Continue')
   await p.tap('Skip')
   await p.tap('Skip')
@@ -548,8 +604,8 @@ export default defineHarness({
     'src/app/screens/TeamScreen.tsx',
     'src/app/screens/PublicTeamContent.tsx',
     'src/app/screens/HomeScreen.tsx',
-    'src/app/screens/SeasonScreen.tsx',
-    'src/app/screens/SeasonStandings.tsx',
+    'src/app/screens/DivisionScreen.tsx',
+    'src/app/screens/DivisionStandings.tsx',
     'src/app/screens/LeaguePage.tsx',
     'src/app/screens/ManagementCard.tsx',
     'src/server/schedule/gameApprovals.ts'
@@ -579,7 +635,7 @@ export default defineHarness({
   scenarios: {
     'home-shell': homeShell,
     'gear-management': gearManagement,
-    'league-season-heroes': leagueSeasonHeroes,
+    'league-division-heroes': leagueDivisionHeroes,
     'settings-swap': settingsSwap
   }
 })

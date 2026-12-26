@@ -53,6 +53,7 @@ const migratedRubric = ratings.map(field => ({
 const record = {
   id: 'spring',
   league_id: 'league1',
+  season_id: 'season',
   name: 'Spring',
   state: 'open',
   version: 5,
@@ -62,8 +63,20 @@ const record = {
   closed_by: null,
   first_entry_at: null
 }
+const season: QueryStep = [
+  'from "seasons"',
+  [{ id: 'season', name: 'Spring 2027' }]
+]
 const lock: QueryStep = ['pg_advisory_xact_lock_shared', []]
 const row: QueryStep = ['for update', [record]]
+/** Adding or numbering a player holds off account merges first. */
+const merges: QueryStep = ['pg_advisory_xact_lock_shared', []]
+/** Whoever joins an assessment joins its season. */
+const joins = (userId: string): QueryStep => [
+  'insert into season_players',
+  [{ user_id: userId }],
+  q => expect(q.parameters).deep.includes([userId])
+]
 const setupRow: QueryStep = ['for update', [{ ...record, state: 'setup' }]]
 const changed: QueryStep = ['update "league_assessments" set "version"', []]
 const assigned: QueryStep = [
@@ -119,10 +132,13 @@ async function write(
   })
 }
 describe('assessment API decisions with independent database replies', () => {
+  // One mock per test: a second `mock.method` on it would leave this one in
+  // place after `restoreAll`, leaking into every later test file.
+  let administers: ReturnType<typeof mock.method>
   beforeEach(() => {
     mock.method(rights, 'currentActor', async () => user)
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
-    mock.method(rights, 'canAdminister', async () => true)
+    administers = mock.method(rights, 'canAdminister', async () => true)
     mock.method(
       names,
       'shortNamesOf',
@@ -137,14 +153,17 @@ describe('assessment API decisions with independent database replies', () => {
     await withQueryReplies(
       [
         lock,
+        season,
         ['pg_advisory_xact_lock(', []],
         ['from "league_assessments"', []],
         ['for share', [record]],
         [
           'insert into "league_assessments"',
           [],
-          q =>
-            expect(JSON.parse(String(q.parameters[3]))).deep.eq(migratedRubric)
+          q => {
+            expect(q.parameters).includes('season')
+            expect(JSON.parse(String(q.parameters[4]))).deep.eq(migratedRubric)
+          }
         ],
         [
           'insert into "assessment_assessors"',
@@ -156,6 +175,7 @@ describe('assessment API decisions with independent database replies', () => {
         expect(
           await request(db, 'POST', collection, {
             id: 'copy',
+            seasonId: 'season',
             name: 'Sunday',
             copyFrom: 'spring'
           })
@@ -232,6 +252,7 @@ describe('assessment API decisions with independent database replies', () => {
   it('preserves the original participant when a league admin re-adds a merged identity or edits its tryout number', async () => {
     const steps = (id: string): QueryStep[] => [
       lock,
+      merges,
       row,
       [
         'with recursive up',
@@ -268,12 +289,13 @@ describe('assessment API decisions with independent database replies', () => {
 
   it('numbers only unnumbered players, in last-name order, with the lowest free numbers, and counts them', async () => {
     const numbers: unknown[][] = []
-    const update = (id: string): QueryStep => [
-      'update "assessment_players"',
+    // One write, whatever their number.
+    const update: QueryStep = [
+      'update assessment_players',
       [],
       q => {
-        expect(q.parameters).includes(id)
-        numbers.push([id, q.parameters[0]])
+        const [ids, given] = q.parameters as [string[], number[]]
+        numbers.push(...ids.map((id, i): [string, unknown] => [id, given[i]]))
       }
     ]
     await write(
@@ -296,9 +318,7 @@ describe('assessment API decisions with independent database replies', () => {
               'order by "users"."last_name", "users"."first_name", "p"."user_id"'
             )
         ],
-        update('aaron'),
-        update('clemente'),
-        update('dawson'),
+        update,
         changed
       ],
       { version: 6, numbered: 3 }
@@ -372,6 +392,7 @@ describe('assessment API decisions with independent database replies', () => {
     ])
     await write('PUT', '/players/runner', { version: 5, number: 1 }, [
       lock,
+      merges,
       row,
       [
         'with recursive up',
@@ -383,11 +404,13 @@ describe('assessment API decisions with independent database replies', () => {
         q => expect(q.sql).includes('league_pool_identities')
       ],
       ['from "assessment_players"', []],
+      ['from "assessment_players"', []],
       [
         'insert into "assessment_players"',
         [],
         q => expect(q.parameters).includes(1)
       ],
+      joins('runner'),
       changed
     ])
     for (const table of ['players', 'assessors']) {
@@ -405,6 +428,7 @@ describe('assessment API decisions with independent database replies', () => {
   it('edits the tryout number of an enrolled player whose account has closed, and refuses a closed account not yet enrolled', async () => {
     const closed = (enrolled: unknown[]): QueryStep[] => [
       lock,
+      merges,
       row,
       [
         'with recursive up',
@@ -419,6 +443,7 @@ describe('assessment API decisions with independent database replies', () => {
     ]
     await write('PUT', '/players/runner', { version: 5, number: 4 }, [
       ...closed([{ user_id: 'runner' }]),
+      ['from "assessment_players"', [{ user_id: 'runner', number: 2 }]],
       ['from "assessment_players"', []],
       [
         'insert into "assessment_players"',
@@ -528,7 +553,8 @@ describe('assessment API decisions with independent database replies', () => {
         [
           ['for share', [{ ...flagged, state }]],
           ['from "assessment_players" as "p"', []],
-          ['from "assessment_assessors" as "s"', []]
+          ['from "assessment_assessors" as "s"', []],
+          season
         ],
         async db => {
           const detail = (await request(db, 'GET', url)) as {
@@ -620,7 +646,8 @@ describe('assessment API decisions with independent database replies', () => {
           expect(q.sql).includes('"reading" is not null')
           expect(q.parameters).deep.equals(['spring', 'assessor'])
         }
-      ]
+      ],
+      season
     ]
     const scores: QueryStep[] = [
       [
@@ -665,12 +692,15 @@ describe('assessment API decisions with independent database replies', () => {
         lastPlayerId: 'runner'
       })
     })
-    await withQueryReplies([...detail, ...scores], async db => {
+    // Its versions first, then what they stand for.
+    const versions: QueryStep = ['concat_ws', [{ held: '5.3.0' }]]
+    await withQueryReplies([versions, ...detail, ...scores], async db => {
       const results = (await request(
         db,
         'GET',
         url + '/results'
-      )) as AssessmentResults
+      )) as AssessmentResults & { token: string }
+      expect(results.token).matches(/^[\w-]{43}\.[0-9a-z]+$/)
       expect(results.players[0]).includes({
         firstName: 'R.',
         lastName: 'Runner',
@@ -692,6 +722,23 @@ describe('assessment API decisions with independent database replies', () => {
       })
       expect(csv).is.a('string').and.includes('R.')
     })
+  })
+
+  it('refuses a token with a CSV export, and a format it does not know, before any read', async () => {
+    for (const query of [
+      { format: 'csv', since: 'held.1' },
+      { format: 'csv-json', since: 'held.1' },
+      { format: 'xml', since: 'held.1' }
+    ])
+      await withQueryReplies([], async db => {
+        let status = 0
+        try {
+          await request(db, 'GET', url + '/results', undefined, query)
+        } catch (error) {
+          status = (error as { status: number }).status
+        }
+        expect(status, query.format).equals(400)
+      })
   })
 
   it('lists each assessment with whether this person is its assessor and may rate, in one eligibility read, filtered by state', async () => {
@@ -928,10 +975,10 @@ describe('assessment API decisions with independent database replies', () => {
         { code: 'notFound' }
       )
     })
-    mock.method(rights, 'canAdminister', async () => false)
+    administers.mock.mockImplementation(async () => false)
     const none = {
       leagueIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       teamIds: new Set()
     }
     mock.method(scopes, 'roleScopes', async () => ({

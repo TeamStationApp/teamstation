@@ -5,7 +5,7 @@ import React from 'react'
 import { mount, unmount } from '../../test/gameFormDom'
 import { GroupEmblem } from './GroupEmblem'
 import { ListRow } from './ListRow'
-import { leagueTint, seasonTint, TEAM_TINTS, teamTint } from './teamTile'
+import { divisionTint, leagueTint, TEAM_TINTS, teamTint } from './teamTile'
 
 function rgb(hex: string): string {
   return `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`
@@ -55,10 +55,10 @@ describe('GroupEmblem', () => {
     expect(pictures().join(' ')).includes('league.png')
   })
 
-  it('draws a season with no picture in its league’s picture', async () => {
+  it('draws a division with no picture in its league’s picture', async () => {
     await mount(
       <GroupEmblem
-        kind="season"
+        kind="division"
         id="sea_spring"
         leagueId="lea_lakeshore"
         name="Demo Spring"
@@ -69,36 +69,36 @@ describe('GroupEmblem', () => {
     expect(pictures().join(' ')).includes('league.png')
   })
 
-  it('draws a season’s own picture over its league’s', async () => {
+  it('draws a division’s own picture over its league’s', async () => {
     await mount(
       <GroupEmblem
-        kind="season"
+        kind="division"
         id="sea_spring"
         leagueId="lea_lakeshore"
         name="Demo Spring"
-        uri="https://images.example.test/season.png"
+        uri="https://images.example.test/division.png"
         leagueUri="https://images.example.test/league.png"
       />
     )
-    expect(pictures().join(' ')).includes('season.png')
+    expect(pictures().join(' ')).includes('division.png')
     expect(pictures().join(' ')).not.includes('league.png')
   })
 
-  it('draws a season with no picture anywhere as initials on its league’s colour, or its own without a league', async () => {
+  it('draws a division with no picture anywhere as initials on its league’s colour, or its own without a league', async () => {
     await mount(
       <>
         <GroupEmblem
-          kind="season"
+          kind="division"
           id="sea_spring"
           leagueId="lea_lakeshore"
           name="Demo Spring"
         />
-        <GroupEmblem kind="season" id="sea_alone" name="Lone Fall" />
+        <GroupEmblem kind="division" id="sea_alone" name="Lone Fall" />
       </>
     )
     expect(tile('DS').backgroundColor).equals(rgb(leagueTint('lea_lakeshore')))
     expect(tile('LF').backgroundColor).equals(
-      rgb(seasonTint({ id: 'sea_alone' }))
+      rgb(divisionTint({ id: 'sea_alone' }))
     )
   })
 
@@ -106,7 +106,7 @@ describe('GroupEmblem', () => {
     await mount(
       <>
         <GroupEmblem kind="team" id={null} name="Draft Team" />
-        <GroupEmblem kind="season" id={null} name="Next Year" />
+        <GroupEmblem kind="division" id={null} name="Next Year" />
       </>
     )
     for (const letters of ['DT', 'NY'])

@@ -71,7 +71,7 @@ export async function saveNote(
   )
 }
 
-export interface RequirementSeason {
+export interface RequirementDivision {
   id: string
   name: string
   priority?: number | null
@@ -83,19 +83,19 @@ export interface RequirementSeason {
 export async function requirements(
   web: Web,
   leagueId: string
-): Promise<RequirementSeason[]> {
+): Promise<RequirementDivision[]> {
   return (
-    await ok<{ seasons: RequirementSeason[] }>(
+    await ok<{ divisions: RequirementDivision[] }>(
       web,
       'GET',
       `${league(leagueId)}/umpire-requirements`
     )
-  ).seasons
+  ).divisions
 }
 
 export interface ScheduleGame {
   id: string
-  seasonName: string
+  divisionName: string
   notes: string | null
   umpireNotes: Record<string, string>
 }
@@ -133,13 +133,13 @@ export async function leaderboard(
   return await ok(web, 'GET', `${league(leagueId)}/umpire-leaderboard`)
 }
 
-/** Saves the league's season order, first to last. */
-export async function seasonPriority(
+/** Saves the league's division order, first to last. */
+export async function divisionPriority(
   web: Web,
   leagueId: string,
-  seasonIds: string[]
+  divisionIds: string[]
 ): Promise<void> {
-  await ok(web, 'PUT', `${league(leagueId)}/umpire-season-priority`, {
-    seasonIds
+  await ok(web, 'PUT', `${league(leagueId)}/umpire-division-priority`, {
+    divisionIds
   })
 }

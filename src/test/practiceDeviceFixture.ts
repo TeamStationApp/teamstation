@@ -4,7 +4,7 @@ import type { PracticeInput } from '../common/practiceScheduler/buildPractices'
 export function practiceDeviceFixture(): PracticeInput {
   const hours = [{ weekday: 1, start: '16:00', end: '17:30' }]
   return {
-    seasons: [
+    divisions: [
       {
         id: 'spring',
         timezone: 'UTC',

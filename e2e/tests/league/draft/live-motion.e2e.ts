@@ -26,6 +26,10 @@ import {
   undoByApi
 } from '../../../rigs/league/draftMotion'
 import { turnIs } from '../../../rigs/league/draftTurn'
+import {
+  PROGRAM_SEASON,
+  programSeason
+} from '../../../rigs/league/programSeason'
 import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn, SMALLEST, WIDE } from '../../../rigs/umpires/session'
 import {
@@ -310,21 +314,21 @@ async function startSwap(ctx: HarnessContext): Promise<void> {
         kind: 'full',
         league_id: world.ids.league
       })
-      await insert(sql, 'season_teams', {
+      await insert(sql, 'division_teams', {
         team_id: third,
-        season_id: world.ids.regular,
+        division_id: world.ids.regular,
         active: true
       })
       await eased(
         run,
         'order preview on a team added',
         async () => {
-          await insert(sql, 'draft_teams', {
-            draft_id: room.draft,
-            team_id: third,
-            position: 2,
-            allow_proxy: true
-          })
+          // As every write to a draft does, it moves the version on: the page's
+          // poll reads the board again only then.
+          await sql(
+            'with joined as (insert into draft_teams (draft_id, team_id, position, allow_proxy) values ($1, $2, 2, true)) update league_drafts set version = version + 1 where id = $1',
+            [room.draft, third]
+          )
           await preview(
             'Demo Hawks → Draft Eagles → Draft Orioles → Demo Hawks → Draft Eagles → Draft Orioles'
           )
@@ -1151,7 +1155,7 @@ async function warnings(ctx: HarnessContext): Promise<void> {
 
 /**
  * On a draft being set up, the league age cutoff's step grows in above the
- * others and collapses, as the season gains and loses the year it needs,
+ * others and collapses, as the division gains and loses the year it needs,
  * the steps below moving with it and their numbers cross-fading.
  */
 async function cutoffStep(ctx: HarnessContext): Promise<void> {
@@ -1198,11 +1202,12 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * The create dialog's form and its season page swap, the dialog's height
- * easing, and a failed create's error grows in and collapses.
+ * The create dialog names the season the list is of, and a failed create's
+ * error grows in and collapses.
  */
 async function createDialog(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
+  const season = await programSeason(ctx, world)
   await bothModes(
     ctx,
     SPEC,
@@ -1211,35 +1216,21 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
     async (reduced, log, file) => {
       const web = await signedIn(ctx, world, 'ada', NARROW, {
         clock: false,
-        path: '/groups/league/' + world.ids.league + '/drafts',
+        path: `/groups/league/${world.ids.league}/drafts?season=${season}`,
         reducedMotion: reduced
       })
       const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
       await tap(run, '^Create draft$')
       await element(web, '[data-testid="draft-create-form"]')
-      // The season control reads the season's name when the league has one,
-      // else Choose season: the form's first button.
-      const season = await web.web.evaluate(() => {
-        const form = document.querySelector('[data-testid="draft-create-form"]')
-        const button =
-          form === null ? null : form.querySelector('[role="button"]')
-        return button === null ? '' : String(button.textContent).trim()
-      })
-      expect(season, 'the season control').not.eq('')
-      await eased(run, 'the season page swaps in', async () => {
-        await web.m.tapOn({
-          text: '^' + season.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
-          timeout: 15000
-        })
-        await element(web, '[data-testid="draft-create-seasons"]')
-        await element(web, '[data-testid="draft-create-form"]', true)
-      })
-      await eased(run, 'the form swaps back', async () => {
-        // The dialog's own Back: the page's header has one too, under it.
-        await tapCss(run, '[data-testid="draft-create-season-back"]')
-        await element(web, '[data-testid="draft-create-form"]')
-        await element(web, '[data-testid="draft-create-seasons"]', true)
-      })
+      expect(
+        await web.web.evaluate(() => {
+          const form = document.querySelector<HTMLElement>(
+            '[data-testid="draft-create-form"]'
+          )
+          return form === null ? '' : form.innerText
+        }),
+        'the season is named'
+      ).contains(PROGRAM_SEASON)
       // A failed create's error grows the dialog, and the next collapses it.
       const error = '[data-testid="draft-dialog-error"]'
       const lines = [error, '[data-testid="draft-error"]']
@@ -1247,13 +1238,6 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
         '[data-testid="draft-create-form"] input',
         reduced ? 'Quiet draft' : 'Moving draft'
       )
-      await web.m.tapOn({
-        text: '^' + season.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
-        timeout: 15000
-      })
-      await element(web, '[data-testid="draft-create-form"]', true)
-      await tapCss(run, '[data-testid="draft-create-seasons"] [role="button"]')
-      await element(web, '[data-testid="draft-create-seasons"]', true)
       await new Promise(resolve => setTimeout(resolve, 600))
       const creates = await holdRequests(web, '*/drafts', 'POST')
       try {

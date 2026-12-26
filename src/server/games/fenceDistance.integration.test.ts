@@ -24,7 +24,7 @@ import { teamRoutes } from '../routes/teams'
 import { fenceDistanceFor } from './fenceDistance'
 
 /**
- * The fence a game is played to: its own, its season's, its league's, or 200
+ * The fence a game is played to: its own, its division's, its league's, or 200
  * feet — and the game's page says which.
  */
 
@@ -57,12 +57,12 @@ describe('the fence a game is played to', function () {
   let server: ReturnType<express.Express['listen']> | undefined
   let base = ''
   const league = makeId('league')
-  const season = makeId('season')
-  const loose = makeId('season')
+  const division = makeId('division')
+  const loose = makeId('division')
   const home = makeId('team')
   const away = makeId('team')
   const game = makeId('game')
-  const unseasoned = makeId('game')
+  const undivisioned = makeId('game')
   const inLoose = makeId('game')
   const scored = makeId('game')
   const ownFence = makeId('game')
@@ -72,7 +72,7 @@ describe('the fence a game is played to', function () {
   const raced = makeId('game')
 
   const setFence = async (
-    table: 'leagues' | 'seasons' | 'games',
+    table: 'leagues' | 'divisions' | 'games',
     id: string,
     feet: number | null
   ): Promise<void> => {
@@ -109,12 +109,12 @@ describe('the fence a game is played to', function () {
     })
     await db.insertInto('leagues').values({ id: league, name: 'L' }).execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2026-03-01`,
           ends_on: `2026-05-31`,
-          id: season,
+          id: division,
           league_id: league,
           name: 'S',
           year: 2026
@@ -139,15 +139,19 @@ describe('the fence a game is played to', function () {
       .insertInto('games')
       .values(
         [
-          { id: game, season_id: season },
-          { id: unseasoned, season_id: null },
-          { id: inLoose, season_id: loose },
-          { id: scored, season_id: season },
-          { id: ownFence, season_id: season, fence_distance_ft: 150 },
-          { id: cancelled, season_id: season, status: 'cancelled' as const },
-          { id: sized, season_id: season },
-          { id: missized, season_id: season },
-          { id: raced, season_id: season }
+          { id: game, division_id: division },
+          { id: undivisioned, division_id: null },
+          { id: inLoose, division_id: loose },
+          { id: scored, division_id: division },
+          { id: ownFence, division_id: division, fence_distance_ft: 150 },
+          {
+            id: cancelled,
+            division_id: division,
+            status: 'cancelled' as const
+          },
+          { id: sized, division_id: division },
+          { id: missized, division_id: division },
+          { id: raced, division_id: division }
         ].map(row => ({
           ...row,
           home_team_id: home,
@@ -182,27 +186,27 @@ describe('the fence a game is played to', function () {
     }
   })
 
-  it('takes the game’s, then the season’s, then the league’s, then 200 feet', async function () {
+  it('takes the game’s, then the division’s, then the league’s, then 200 feet', async function () {
     if (db == null) this.skip()
     expect(await fenceDistanceFor(db, game)).equals(200)
     await setFence('leagues', league, 250)
     expect(await fenceDistanceFor(db, game)).equals(250)
-    await setFence('seasons', season, 220)
+    await setFence('divisions', division, 220)
     expect(await fenceDistanceFor(db, game)).equals(220)
     await setFence('games', game, 175)
     expect(await fenceDistanceFor(db, game)).equals(175)
     // Clearing a level hands the fence back to the one above.
     await setFence('games', game, null)
     expect(await fenceDistanceFor(db, game)).equals(220)
-    await setFence('seasons', season, null)
+    await setFence('divisions', division, null)
     expect(await fenceDistanceFor(db, game)).equals(250)
     await setFence('leagues', league, null)
     expect(await fenceDistanceFor(db, game)).equals(200)
-    // No season, a season with no league, and no game at all.
-    expect(await fenceDistanceFor(db, unseasoned)).equals(200)
-    await setFence('games', unseasoned, 160)
-    expect(await fenceDistanceFor(db, unseasoned)).equals(160)
-    await setFence('seasons', loose, 190)
+    // No division, a division with no league, and no game at all.
+    expect(await fenceDistanceFor(db, undivisioned)).equals(200)
+    await setFence('games', undivisioned, 160)
+    expect(await fenceDistanceFor(db, undivisioned)).equals(160)
+    await setFence('divisions', loose, 190)
     expect(await fenceDistanceFor(db, inLoose)).equals(190)
     expect(await fenceDistanceFor(db, makeId('game'))).equals(200)
   })
@@ -231,7 +235,7 @@ describe('the fence a game is played to', function () {
     expect(await page(game)).equals(240)
     await setFence('games', game, 210)
     expect(await page(game)).equals(210)
-    expect(await page(unseasoned)).equals(160)
+    expect(await page(undivisioned)).equals(160)
   })
   it('fixes a game’s fence when its first plays are posted, whatever its status', async function () {
     if (db == null) this.skip()
@@ -262,16 +266,16 @@ describe('the fence a game is played to', function () {
           .where('id', '=', id)
           .executeTakeFirstOrThrow()
       ).fence_distance_ft
-    await setFence('seasons', season, null)
+    await setFence('divisions', division, null)
     await setFence('leagues', league, 230)
     // A post with no plays starts nothing, so nothing is fixed.
     await post(scored, [])
     expect(await stored(scored)).equals(null)
     await post(scored, [stolen])
     expect(await stored(scored)).equals(230)
-    // The league and season move on; the game keeps the fence it began with.
+    // The league and division move on; the game keeps the fence it began with.
     await setFence('leagues', league, 260)
-    await setFence('seasons', season, 205)
+    await setFence('divisions', division, 205)
     expect(await fenceDistanceFor(db, scored)).equals(230)
     await post(scored, [stolen])
     expect(await stored(scored)).equals(230)
@@ -281,10 +285,10 @@ describe('the fence a game is played to', function () {
     // A cancelled game with plays has them all the same.
     await post(cancelled, [stolen])
     expect(await stored(cancelled)).equals(205)
-    await setFence('seasons', season, 215)
+    await setFence('divisions', division, 215)
     expect(await fenceDistanceFor(db, cancelled)).equals(205)
     // The fence the scorer's documents were sized by, when the post says,
-    // and only on the first: the season's fence has moved since he opened
+    // and only on the first: the division's fence has moved since he opened
     // the game.
     await post(sized, [stolen], 240)
     expect(await stored(sized)).equals(240)
@@ -293,7 +297,7 @@ describe('the fence a game is played to', function () {
     // A fence that is no fence is left out, and the game's is fixed.
     await post(missized, [stolen], 900)
     expect(await stored(missized)).equals(215)
-    await setFence('seasons', season, null)
+    await setFence('divisions', division, null)
     await setFence('leagues', league, null)
   })
 

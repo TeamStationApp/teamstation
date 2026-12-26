@@ -126,7 +126,7 @@ export function UmpireLevelsScreen({
             title={
               notes
                 ? `Removing notes type “${removing.name}” permanently clears its notes from every game.`
-                : `Removing ${noun.toLowerCase()} “${removing.name}” clears its season requirements, certifications, game assignments and their credits.`
+                : `Removing ${noun.toLowerCase()} “${removing.name}” clears its division requirements, certifications, game assignments and their credits.`
             }
             onClose={() => {
               setRemoving(undefined)

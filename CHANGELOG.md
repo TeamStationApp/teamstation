@@ -15,6 +15,10 @@
 - fixed: Tests: the phone browser sign-in types the password only once the password form is open, instead of into the e-mail code form when the page missed the tap on "Use a password instead"
 - fixed: Tests: the scoring toolbar test sets, reads and puts back Safari's toolbar layout on iOS 27, and folds and reopens its toolbar there; a phone that fails sideways is turned upright before its own layout is put back
 - changed: Test infrastructure: `e2e dump` works on a server `stack up` made: it takes off the two baseline accounts that stack up seeds, only when every account on the server proves to be one of them, nothing else on it names them by id or address, and no test setting is set, and still refuses any other server (so dump from a server nothing else has run on); a failed database command no longer prints the server's database password
+- changed: At the end of a long list, the spinner and "Could not load more" fade into each other, and Retry moves nothing on the page
+- fixed: Adding or removing a group's parent no longer fails now and then when somebody makes a team at the same moment
+- fixed: In an assessment's results on the web, moving through the headings with the keyboard brings their columns along
+- fixed: Tests: the test of a gentle fade waits for the fade itself, instead of failing on a busy test machine
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
@@ -84,9 +88,28 @@
 - changed: Test infrastructure: the dictation pipeline tests, and two Overrides sheet tests that count every save the app sends and read back the stored game, run on the shared mesh browsers; a watch inside the page follows the app's saves, and a save it misses fails the test
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
+- added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
+- added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
+- added: Home has a Seasons section above Divisions, listing the seasons your divisions are in, newest first
+- added: A season's Add existing division opens a search, titled as the button is, that lists the league's own divisions first, says which season each is in now and that it takes the season's dates, and invites a division from outside the league
+- added: The pages of a league, a season, a division and a team show which of them they are
+- added: API: `GET /me/home` answers `seasons`, the seasons of the divisions the reader is in, newest first, each with its league and how many of those divisions it holds
+- added: API: `GET /divisions/{id}?view=brief` answers a division alone, with its league and season and whether you read its people, without its teams and games
+- added: Test infrastructure: a request rule can hold or fail a league's or division's page read and a league's Umpire requirements read
+- added: Tests: an iPhone test opens every page that has a tab strip and checks from a screenshot, before any tap, that the pill is behind the tab the page opens on
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
+- changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
+- changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
+- changed: Choosing a season for a division, or one to copy divisions from, opens a full screen of the league's seasons that scrolls to the oldest, says when they cannot load and offers Retry
+- changed: Adding a division to a league opens a screen titled Add existing division, no longer Add a management relationship, and its review says that joining shares the league's roles and permissions
+- changed: The search for a group to link (adding a division, a team or a league, and joining a division) has the app's search field, which floats at the bottom on a phone or tablet and rises with the keyboard
+- changed: A league's People tab lists its admins and staff only
+- changed: Umpire requirements and the umpire schedule put divisions with no set order by start date, the newest first
+- changed: Lists of divisions read a number in a name as a number, so 8U comes before 10U everywhere, not only on the umpire schedule
+- changed: A division made in a league takes the league's picture, with no photo step
+- changed: Rows, sections, sheets and buttons on Home, the league, season, division, team and settings pages grow, slide or fade as they come and go; with Reduce Motion on they fade
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the real-model evals (dictation's interpreter cases and Tess's) are `*.models.ts` files that `npm run test.models` runs, no longer parked legacy suite files; each reports its pass rate and the tokens and dollars it spent
@@ -108,6 +131,8 @@
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
 - changed: Test infrastructure: end-to-end typing on a phone or tablet waits for the keyboard before the first key, drags the form clear of an iPad's keyboard and its shortcut bar before tapping a field under them, types an accented letter as one key, and reads a password field or a web page's field back truthfully; the password form's preparing line is checked by a spec of its own, so the form's other rows run on cloud phones again
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
+- added: A division's schedule and stats include its teams' games filed in another division of the same season.
+- fixed: A box score's division batting average and the Player screen a name opens read the same division: in a game between teams of two divisions of a season, each side's own. A team's page reads its stats and standings in the division its newest game counts in for it.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Builds: a commit no longer runs lint, typecheck and the tests on the computer making it; the pre-commit hook accepts a commit whose tree the commit gate has passed on a test machine, and otherwise refuses it and names the gate to run; a contributor without the gate commits with `TS_NO_COMMIT_GATE=1` and CI checks the pull request
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
@@ -200,6 +225,23 @@
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
+- changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
+- changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
+- added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
+- added: A player can be in a season without being on a team. League admins, and nobody else, see everybody in a season from the Players row on its page, search them, add people to it from the league and take them back, and through the API (`GET`, `POST` and `DELETE /seasons/{seasonId}/players`, `GET /users?forSeason=`).
+- added: Every assessment and every draft belongs to a season of its league: a draft can take teams of any division of that season, and the draft and its publication name the season. Those made before join the season they were for
+- added: An assessment takes its players from its season: Add players from the season, on its Players page, lists everybody in the season who is not in the assessment yet, each with a switch, and Everybody turns them all on. People added to an assessment by hand or from a file join its season
+- added: A season's drafts share its players: Add players from the season, in draft setup, lists everybody in the season who is on no team of it and picked in none of its drafts, and Everybody turns them all on. Once a player is picked in one draft, every other draft of the season shows them as picked in it and refuses the pick, until it is undone. A picked player cannot be taken out of the season
+- changed: Assessments are seen by the fewest people: league administrators see all of them, an assessor only those they are assigned to, and coaches none. A head coach still sees ratings on their draft's board, for that draft's players
+- changed: League administrators read the full names of the players in their assessments and drafts
+- changed: Season Settings: loading, errors and saved notices fade and slide into place, and Delete season says that the players added to the season go with it
+- changed: An assessment's results, a draft's pool and the players an import adds: long lists scroll smoothly, drawing only the rows near the screen, and a rating that changes while one is open cross-fades in its cell
+- changed: Player Assessments and Draft open from the bottom of a season's page, for whoever may open one, and are gone from the league's page. Each lists that season's own, which its address names, and Create makes one in it; Back from an assessment or a draft opened by its link leads to that list, the season and the league
+- changed: Home's Run Assessment and Run Draft rows name the season after the assessment or draft
+- changed: Home, a league's and a division's page, and the league's Seasons tab cross-fade from loading or an error to what they show, and the seasons See more adds grow in
+- changed: With no signal, a league's divisions, a season's page and a season's lists of assessments and drafts show at once what the phone last read. The phone keeps no season's players, and no assessment or draft itself: with no signal those say so
+- changed: An open draft board and an assessment's open results ask only whether anything changed, and read themselves again when something did, so a draft that many coaches watch and an assessment of a whole season stay quick
+- added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
 - fixed: The scoring screen no longer offers Undo Last play, or names a roster change as the last play, when the only thing new is a roster changed elsewhere, even after the pitch scored on top of it is undone; Undo names the last thing somebody scored
@@ -208,6 +250,7 @@
 - fixed: On phones, the Roster tab of Set Team Rosters stays where it was scrolled after a look at another tab, and no longer jumps back later to where it was before
 - fixed: On a coach's game screen, saving a game plan on a connection that never answers gives up after ten seconds, says so and keeps the changes, instead of waiting for good
 - fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
+- fixed: A list read again after its first row was deleted elsewhere no longer keeps that row at the top
 
 ## 1.6.2 (2026-12-18)
 

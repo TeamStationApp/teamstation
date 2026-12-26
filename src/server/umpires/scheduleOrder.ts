@@ -35,9 +35,10 @@ export function encodeUmpireCursor(cursor: UmpireCursor): string {
           row.day,
           new Date(row.start).toISOString(),
           row.id,
-          row.seasonId,
-          row.seasonName,
-          row.seasonPriority,
+          row.divisionId,
+          row.divisionName,
+          row.divisionPriority,
+          row.divisionStartsOn,
           row.levelName
         ],
         direction
@@ -67,11 +68,19 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
     sort == null ||
     (direction !== 'next' && direction !== 'prev') ||
     !Array.isArray(row) ||
-    row.length !== 7
+    row.length !== 8
   )
     throw badRequest(notOurs)
-  const [day, startAt, id, seasonId, seasonName, seasonPriority, levelName] =
-    row as unknown[]
+  const [
+    day,
+    startAt,
+    id,
+    divisionId,
+    divisionName,
+    divisionPriority,
+    divisionStartsOn,
+    levelName
+  ] = row as unknown[]
   if (
     typeof day !== 'string' ||
     !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
@@ -79,9 +88,12 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
     Number.isNaN(Date.parse(startAt)) ||
     typeof id !== 'string' ||
     id === '' ||
-    typeof seasonId !== 'string' ||
-    typeof seasonName !== 'string' ||
-    (seasonPriority !== null && !Number.isInteger(seasonPriority)) ||
+    typeof divisionId !== 'string' ||
+    typeof divisionName !== 'string' ||
+    (divisionPriority !== null && !Number.isInteger(divisionPriority)) ||
+    (divisionStartsOn !== null &&
+      (typeof divisionStartsOn !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(divisionStartsOn))) ||
     typeof levelName !== 'string'
   )
     throw badRequest(notOurs)
@@ -91,9 +103,10 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
       day,
       start: Date.parse(startAt),
       id,
-      seasonId,
-      seasonName,
-      seasonPriority: seasonPriority as number | null,
+      divisionId,
+      divisionName,
+      divisionPriority: divisionPriority as number | null,
+      divisionStartsOn,
       levelName
     },
     direction

@@ -10,6 +10,10 @@ import { hostname } from 'node:os'
 
 import { Client, Pool } from 'pg'
 
+import { migration156SeasonsToDivisions } from './migrations/156seasonsToDivisions'
+import { migration157ThinSeasons } from './migrations/157thinSeasons'
+import { migration158SeasonPlayers } from './migrations/158seasonPlayers'
+import { migration159SeasonDraftsAssessments } from './migrations/159seasonDraftsAssessments'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -18,13 +22,45 @@ export const testDatabaseUrl =
 
 /**
  * Today's read code on an older schema: what a test of an old migration needs
- * to read its result as the server does.
+ * to read its result as the server does. That code reads the division tables
+ * 156 renamed, so each it reads is a view of its season table here.
  */
 export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
   await pool.query(`
     alter table leagues add column player_name_privacy text;
     alter table seasons add column player_name_privacy text;
-    alter table teams add column player_name_privacy text`)
+    alter table teams add column player_name_privacy text;
+    create view divisions as select * from seasons;
+    create view division_team_parents as
+      select season_id as division_id, team_id, created_at
+      from season_team_parents`)
+}
+
+/**
+ * Runs `fn` with 157's thin seasons and 156's renames undone, for a test that
+ * replays an older migration's own SQL on the full schema: that SQL meets the
+ * season tables it was written for, and every row goes back through 156 and
+ * 157 afterwards, each division in no season. 157 goes first, since 156's
+ * `down` names its divisions `seasons`, and 159 and 158 before 157, whose
+ * seasons their rows name: 158's table comes back empty. `run` executes one SQL text on the
+ * test's connection or transaction.
+ */
+export async function withSeasonNames<T>(
+  run: (text: string) => Promise<unknown>,
+  fn: () => Promise<T>
+): Promise<T> {
+  await run(migration159SeasonDraftsAssessments.down)
+  await run(migration158SeasonPlayers.down)
+  await run(migration157ThinSeasons.down)
+  await run(migration156SeasonsToDivisions.down)
+  try {
+    return await fn()
+  } finally {
+    await run(migration156SeasonsToDivisions.up)
+    await run(migration157ThinSeasons.up)
+    await run(migration158SeasonPlayers.up)
+    await run(migration159SeasonDraftsAssessments.up)
+  }
 }
 
 /** Waits for graceful client shutdown; never terminates a leaked test session. */

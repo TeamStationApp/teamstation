@@ -6,8 +6,10 @@ import type { DraftBoard } from '../../common/leagueDrafts'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
+  DEMO_SEASON,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { deleteAccount, DELETED_NAME } from '../account/deleteAccount'
@@ -60,7 +62,13 @@ describe('assessments and drafts of merged and deleted people', function () {
   }
   /** An open assessment of both records, for these assessors. */
   const assess = async (id: string, assessors: string[]): Promise<void> => {
-    await send('POST', '/assessments', { id, name: id }, 101, 201)
+    await send(
+      'POST',
+      '/assessments',
+      { id, seasonId: DEMO_SEASON, name: id },
+      101,
+      201
+    )
     let version = 0
     const change = async (
       method: string,
@@ -122,6 +130,7 @@ describe('assessments and drafts of merged and deleted people', function () {
 
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     league = f.leagueA
     for (const id of [201, 202])
       await insertFixtureUsers(f.h.db, {
@@ -149,10 +158,10 @@ describe('assessments and drafts of merged and deleted people', function () {
         })
         .execute()
   })
-  /** The league's own team, playing its season. */
-  const enterSeason = async (): Promise<void> => {
-    const row = { season_id: f.seasonA, team_id: f.teamA }
-    for (const table of ['season_teams', 'season_team_parents'] as const)
+  /** The league's own team, playing its division. */
+  const enterDivision = async (): Promise<void> => {
+    const row = { division_id: f.divisionA, team_id: f.teamA }
+    for (const table of ['division_teams', 'division_team_parents'] as const)
       await f.h.db
         .insertInto(table)
         .values(row)
@@ -225,11 +234,11 @@ describe('assessments and drafts of merged and deleted people', function () {
         { userId: CLOSED, birthDate: '2015-08-15' }
       ])
     })
-    await enterSeason()
+    await enterDivision()
     await send(
       'POST',
       '/drafts',
-      { id: 'draft', name: 'Spring', seasonId: f.seasonA },
+      { id: 'draft', name: 'Spring', seasonId: DEMO_SEASON },
       101,
       201
     )

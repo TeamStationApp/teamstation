@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useId } from 'react'
 import { View } from 'react-native'
 
 import { localityLabel } from '../../common/locality'
@@ -11,27 +11,32 @@ import { ListRow } from './ListRow'
 /** Home's group row, in its own card for an unbounded search result list. */
 export function GroupSearchCard({
   group,
+  note,
   accessibilityLabel,
   disabled,
   onPress,
   action
 }: {
   group: PublicGroup
+  /** A last line of its own, for what choosing it does. */
+  note?: string
   accessibilityLabel: string
   disabled?: boolean
   onPress: () => void
   action?: React.ReactNode
 }): React.ReactElement {
   const styles = getStyles(useTheme())
+  const detailsId = useId()
   const details = [
     ...(group.parentNames.length === 0
       ? []
       : [`Parents: ${group.parentNames.join(', ')}`]),
     ...(group.locality == null ? [] : [localityLabel(group.locality)]),
-    ...(group.kind === 'season'
+    ...(group.kind === 'division'
       ? [seasonPeriodLabel(group.startsOn, group.endsOn)]
       : []),
-    ...(group.external ? ['Placeholder team'] : [])
+    ...(group.external ? ['Placeholder team'] : []),
+    note ?? ''
   ].filter(Boolean)
   return (
     <Card flush style={styles.card} testID="group-search-card">
@@ -49,6 +54,13 @@ export function GroupSearchCard({
           subtitle={details.length === 0 ? undefined : details.join('\n')}
           subtitleNumberOfLines={0}
           accessibilityLabel={accessibilityLabel}
+          // The name says what a press does; where the group belongs and its
+          // dates tell it from one named alike.
+          accessibilityHint={
+            details.length === 0 ? undefined : details.join(', ')
+          }
+          subtitleID={detailsId}
+          describedBy={details.length === 0 ? undefined : detailsId}
           disabled={disabled}
           onPress={onPress}
         />

@@ -11,25 +11,20 @@ import {
 } from '../../../rigs/app/pointAtStack'
 import { tapRow } from '../../../rigs/league/draftTurn'
 import { seedAgeRoom } from '../../../rigs/league/leagueAgeDraft'
-import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
-import { DESKTOP, moved, signedIn } from '../../../rigs/umpires/session'
+import { stackSql } from '../../../rigs/umpires/seed'
+import { DESKTOP, signedIn } from '../../../rigs/umpires/session'
 import {
   address,
   element,
-  fitsWidth,
   focus,
   reveal,
-  tapCss,
-  until
+  tapCss
 } from '../../../rigs/umpires/web'
 
 /** Times a sort is chosen: a modal lost to another was lost only sometimes. */
 const SORTS = 12
 /** Ratings enough for the list of sorts to run past a phone's screen. */
 const RATINGS = 24
-
-/** Seasons enough to run past a short phone's screen several times over. */
-const SEASONS = 24
 
 /**
  * On a phone the draft goes on taking touches after each of its dialogs that
@@ -153,103 +148,6 @@ async function takesTouches(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * A league with more seasons than a short, narrow phone shows: the create
- * dialog's season list scrolls to its last season and to Back under it, and
- * the form after it to Cancel.
- */
-async function manySeasons(ctx: HarnessContext): Promise<void> {
-  const world = await ctx.fixture('umpire-league')
-  const sql = stackSql(ctx)
-  for (let one = 1; one <= SEASONS; one++)
-    await insert(sql, 'seasons', {
-      id: newId('season'),
-      league_id: world.ids.league,
-      name: 'Autumn Division ' + String(one).padStart(2, '0'),
-      year: Number(moved(world, '2027')),
-      starts_on: moved(world, '2027-03-02'),
-      ends_on: moved(world, '2027-06-30'),
-      timezone: 'America/Los_Angeles'
-    })
-  // The narrowest and shortest phone; any shorter, the sign-in page's own
-  // buttons lie under its tab bar.
-  const size = { width: 320, height: 568 }
-  const web = await signedIn(ctx, world, 'ada', size, {
-    clock: false,
-    path: '/groups/league/' + world.ids.league + '/drafts'
-  })
-  /** Scrolls the dialog as far as it goes; whether `css` then shows whole. */
-  const atTheEnd = async (css: string): Promise<boolean> =>
-    await web.web.evaluate(async (wanted: string) => {
-      const target = document.querySelector<HTMLElement>(wanted)!
-      let scroller = target.parentElement!
-      while (
-        !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) &&
-        scroller !== document.body
-      )
-        scroller = scroller.parentElement!
-      scroller.scrollTop = scroller.scrollHeight
-      await new Promise(resolve => setTimeout(resolve, 200))
-      const box = target.getBoundingClientRect()
-      const top = document.elementFromPoint(
-        box.left + box.width / 2,
-        box.top + box.height / 2
-      )
-      return (
-        box.height > 0 &&
-        box.top >= 0 &&
-        box.bottom <= window.innerHeight &&
-        box.left >= 0 &&
-        box.right <= window.innerWidth &&
-        top !== null &&
-        (target.contains(top) || top.contains(target))
-      )
-    }, css)
-  const back = '[data-testid="draft-create-season-back"]'
-  const seasons = '[data-testid="draft-create-seasons"]'
-  const form = '[data-testid="draft-create-form"]'
-  await web.m.tapOn({ text: '^Create draft$', timeout: 20000 })
-  await element(web, form)
-  await web.m.tapOn({ text: '^Choose season$', timeout: 15000 })
-  await element(web, seasons)
-  await element(web, form, true)
-  await new Promise(resolve => setTimeout(resolve, 600))
-  expect(await atTheEnd(back), 'Back in reach under the seasons').eq(true)
-  expect(await fitsWidth(web), 'no sideways scrolling').eq(true)
-  await web.m.takeScreenshot({ path: ctx.artifact('many-seasons-end.png') })
-  await tapCss(web, back)
-  await element(web, form)
-  await element(web, seasons, true)
-  // The last season, which only the scroll brings into reach.
-  await web.m.tapOn({ text: '^Choose season$', timeout: 15000 })
-  await element(web, seasons)
-  await new Promise(resolve => setTimeout(resolve, 600))
-  const last = seasons + ' [role="button"][aria-label*="Division 24"]'
-  await atTheEnd(last)
-  await tapCss(web, last)
-  await element(web, form)
-  await until(
-    web,
-    (css: string) => {
-      const node = document.querySelector<HTMLElement>(css)
-      if (node === null) return false
-      return node.innerText.includes('Division 24')
-    },
-    form
-  )
-  await new Promise(resolve => setTimeout(resolve, 600))
-  // Cancel is named by its words alone: marked, to be found by css.
-  const cancel = '[data-e2e-cancel]'
-  await web.web.evaluate((css: string) => {
-    for (const node of document.querySelectorAll(css + ' [role="button"]'))
-      if (String(node.textContent).trim() === 'Cancel')
-        node.setAttribute('data-e2e-cancel', '')
-  }, form)
-  expect(await atTheEnd(cancel), 'Cancel in reach under the form').eq(true)
-  await tapCss(web, cancel)
-  await element(web, form, true)
-}
-
-/**
  * A browser's own click, and Enter, on a team's name in draft setup's Team
  * order open the team, though the row the name sits in is dragged with the
  * mouse.
@@ -282,7 +180,7 @@ async function teamName(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'league/draft/dialogs',
   title:
-    'The draft takes touches after a sort is chosen and a publication confirmed, a long season list scrolls to its end, and a team opens from its name',
+    'The draft takes touches after a sort is chosen and a publication confirmed, and a team opens from its name',
   kind: 'e2e',
   covers: [
     'src/app/drafts/DraftSort.tsx',
@@ -313,12 +211,10 @@ export default defineHarness({
   manual: false,
   scenarioOn: {
     'takes-touches': ['ios-app', 'android-app'],
-    'many-seasons': ['web-chromium'],
     'team-name': ['web-chromium']
   },
   scenarios: {
     'takes-touches': takesTouches,
-    'many-seasons': manySeasons,
     'team-name': teamName
   }
 })

@@ -191,6 +191,7 @@ describe('search engine queries', function () {
   let deps: SearchDeps
   let coach: Actor
   let nonce: string
+  let ids: Record<string, string>
 
   before(async function () {
     // The server warms its place catalog at startup. Measure database waits
@@ -209,6 +210,7 @@ describe('search engine queries', function () {
       mailbox: 'testmailbox@example.test',
       nonce
     })
+    ids = world.ids
     coach = {
       userId: world.accounts.coach.userId,
       isAdmin: false,
@@ -530,6 +532,76 @@ describe('search engine queries', function () {
       .execute()
     expect((await desert())?.follow).equals('follow')
   })
+
+  it('answers each division with its season and its end, read in the query that finds it', async function () {
+    const typed = ask(`hawks spring ${nonce}`)
+    const hawks = [ids.division, ids.pastDivision]
+    const found = async (): Promise<SearchGroupResult[]> =>
+      (await searchOnce(f.h.db, coach, typed, deps)).results.filter(
+        (result): result is SearchGroupResult =>
+          result.kind === 'division' && hawks.includes(result.id)
+      )
+    const before = await found()
+    expect(before.map(division => division.endsOn)).members([
+      '2024-12-31',
+      '2026-12-31'
+    ])
+    for (const division of before) {
+      // In no season, as a league division is made: its league alone.
+      expect(division.season).equals(null)
+      expect(division.associations).not.includes(' · ')
+    }
+    // Each put in a season of its league named as it is, on its dates.
+    const placed = [
+      { division: ids.division, season: `szn_now${nonce}`, year: 2026 },
+      { division: ids.pastDivision, season: `szn_past${nonce}`, year: 2024 }
+    ]
+    for (const { division, season, year } of placed) {
+      const { name } = await f.h.db
+        .selectFrom('divisions')
+        .select('name')
+        .where('id', '=', division)
+        .executeTakeFirstOrThrow()
+      await f.h.db
+        .insertInto('seasons')
+        .values({
+          id: season,
+          league_id: ids.league,
+          name,
+          starts_on: `${year}-01-01`,
+          ends_on: `${year}-12-31`,
+          timezone: 'UTC'
+        })
+        .execute()
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: season })
+        .where('id', '=', division)
+        .execute()
+    }
+    try {
+      const divisions = await found()
+      expect(divisions.map(division => division.endsOn)).members([
+        '2024-12-31',
+        '2026-12-31'
+      ])
+      for (const division of divisions) {
+        // Each the season its league gave it, named as it is, so its line
+        // names its league alone.
+        expect(division.season?.name).equals(division.name)
+        expect(division.associations).not.includes(' · ')
+      }
+    } finally {
+      for (const { division, season } of placed) {
+        await f.h.db
+          .updateTable('divisions')
+          .set({ season_id: null })
+          .where('id', '=', division)
+          .execute()
+        await f.h.db.deleteFrom('seasons').where('id', '=', season).execute()
+      }
+    }
+  })
 })
 
 /**
@@ -545,8 +617,8 @@ describe('league people search', function () {
   const admin = actor(101)
   const person = (id: number): string => userIdOfGumbo(id)
   const leagueMember = 7001
-  const pastSeasonMember = 7002
-  const seasonCoach = 7003
+  const pastDivisionMember = 7002
+  const divisionCoach = 7003
   const pastTeamCoach = 7004
   const teamMember = 7005
   const poolIdentity = 7006
@@ -583,8 +655,8 @@ describe('league people search', function () {
         email: 'tony.gwynn@example.test',
         avatar_path: 'avatars/tony.jpg'
       }),
-      gwynn(pastSeasonMember, 'Chris'),
-      gwynn(seasonCoach, 'Anthony'),
+      gwynn(pastDivisionMember, 'Chris'),
+      gwynn(divisionCoach, 'Anthony'),
       gwynn(pastTeamCoach, 'Keith'),
       gwynn(teamMember, 'Ray'),
       gwynn(poolIdentity, 'Sam'),
@@ -614,7 +686,7 @@ describe('league people search', function () {
       .execute()
     // Demo Playoffs is over; a team it parented still belongs to the league.
     await db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ starts_on: '2025-03-01', ends_on: '2025-05-31' })
       .where('id', '=', f.playoffs)
       .execute()
@@ -625,7 +697,7 @@ describe('league people search', function () {
         name: 'Demo Comets',
         idempotencyKey: 'league-search-past-team',
         locality: demoLocality,
-        parent: { kind: 'season', id: f.playoffs }
+        parent: { kind: 'division', id: f.playoffs }
       },
       101
     )
@@ -633,8 +705,8 @@ describe('league people search', function () {
     const pastTeam = ((await created.json()) as { id: string }).id
     // Demo Visitors only plays in Demo Regular: it is not the league's.
     await db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: f.standaloneTeam })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.standaloneTeam })
       .onConflict(oc => oc.doNothing())
       .execute()
     await db
@@ -654,21 +726,21 @@ describe('league people search', function () {
       ])
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: 'lps-season',
-        season_id: f.playoffs,
-        user_id: person(pastSeasonMember)
+        id: 'lps-division',
+        division_id: f.playoffs,
+        user_id: person(pastDivisionMember)
       })
       .execute()
     await db
       .insertInto('scope_roles')
       .values([
         {
-          id: 'lps-season-coach',
-          user_id: person(seasonCoach),
-          scope_type: 'season',
-          scope_id: f.seasonA,
+          id: 'lps-division-coach',
+          user_id: person(divisionCoach),
+          scope_type: 'division',
+          scope_id: f.divisionA,
           role: 'coach'
         },
         {
@@ -761,8 +833,8 @@ describe('league people search', function () {
 
   const associated = [
     leagueMember,
-    pastSeasonMember,
-    seasonCoach,
+    pastDivisionMember,
+    divisionCoach,
     pastTeamCoach,
     teamMember,
     poolIdentity,
@@ -771,14 +843,11 @@ describe('league people search', function () {
     minorAccount
   ]
 
-  it("finds only the league's people: members of it and its seasons, role holders, members of its teams and its pool", async function () {
+  it("finds only the league's people: members of it and its divisions, role holders, members of its teams and its pool", async function () {
     const league = { forLeague: f.leagueA, leagueRole: 'player' } as const
-    // The reader sees the pool identity, on no team, as "Sam G": a hidden
-    // surname alone finds nobody, so the whole name is typed for them.
-    const players = [
-      ...(await ids(ask('gwynn', league))),
-      ...(await ids(ask('sam gwynn', league)))
-    ]
+    // The league's administrator reads the pool identity, on no team, in
+    // full, so a part of the surname finds them too.
+    const players = await ids(ask('gwynn', league))
     expect(new Set(players)).deep.equals(new Set(associated.map(person)))
     // A player of a visiting team, of a second league the reader also
     // administers, and the reader's own ward are not the league's.
@@ -845,6 +914,13 @@ describe('league people search', function () {
 
   it('draws each person as the Search screen does, with their picture and associations', async function () {
     const rows = await found(ask('gwynn', { forLeague: f.leagueA }))
+    // Read in full by the league's administrator, on no team of it, as in its
+    // assessments and drafts; the whole reach's search reads them short.
+    const nameIn = (of: typeof rows): string | undefined =>
+      of.find(row => row.userId === person(poolIdentity))?.name
+    expect(nameIn(rows)).equals('Sam Gwynn')
+    const everywhere = await found(ask('sam'))
+    expect(nameIn(everywhere)).not.equals('Sam Gwynn')
     const tony = rows.find(row => row.userId === person(leagueMember))
     expect(tony?.avatarUrl).to.be.a('string')
     const ray = rows.find(row => row.userId === person(teamMember))

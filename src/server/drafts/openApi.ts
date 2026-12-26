@@ -3,6 +3,11 @@ import { draftStates } from '../../common/leagueDrafts'
 const text = { type: 'string' }
 const strings = { type: 'array', items: text, uniqueItems: true }
 const version = { type: 'integer', minimum: 0 }
+const season = {
+  type: 'object',
+  required: ['id', 'name'],
+  properties: { id: text, name: text }
+}
 const pickOrder = {
   enum: ['snake', 'round_robin'],
   description:
@@ -16,9 +21,10 @@ const boardContent = {
       properties: {
         pickOrder,
         leagueAgeCutoff: { type: ['string', 'null'], format: 'date' },
+        season,
         seasonYear: {
           type: 'integer',
-          description: 'Playing year of the selected season.'
+          description: 'The year the season is played in.'
         },
         players: {
           type: 'array',
@@ -104,10 +110,18 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     description:
       'Only drafts in these states; repeat it for several. Left out, every state.'
   })
+  listed.parameters.push({
+    name: 'season',
+    in: 'query',
+    required: false,
+    schema: text,
+    description:
+      'Only drafts of this season of the league. Left out, every season’s.'
+  })
   route(
     root,
     'post',
-    'Create an independent draft for one league season',
+    'Create a draft in one of the league’s seasons, for teams of any division of it',
     { id: text, name: text, seasonId: text, pickOrder },
     ['id', 'name', 'seasonId']
   )
@@ -116,6 +130,14 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     'get',
     'Read turn, order, pick history, participants, current source observations and editable-source warnings'
   )
+  ;(paths[one].get as { parameters: unknown[] }).parameters.push({
+    name: 'since',
+    in: 'query',
+    required: false,
+    schema: text,
+    description:
+      'The `token` of the board already held. While nothing has changed since, the answer is `{ unchanged: true }` alone.'
+  })
   const choices = one + '/choices'
   route(
     choices,
@@ -187,8 +209,11 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
           'import',
           'mappings',
           'addPlayer',
+          'addFromSeason',
           'removePlayer'
-        ]
+        ],
+        description:
+          '`addFromSeason` adds players of the draft’s season: `playerIds`, or everybody `GET /seasons/{seasonId}/players?forDraft=` offers at that moment with `all`, but `exceptIds`. Answers how many as `added`. Whoever is added to the pool, by any action, joins the season.'
       },
       pickOrder,
       teamIds: strings,
@@ -196,6 +221,8 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
       assessmentIds: strings,
       sourceVersions: { type: 'object', additionalProperties: version },
       playerIds: strings,
+      all: { type: 'boolean' },
+      exceptIds: strings,
       mappings: {
         type: 'array',
         items: {

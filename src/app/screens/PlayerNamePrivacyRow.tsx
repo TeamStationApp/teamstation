@@ -69,7 +69,7 @@ export function PlayerNamePrivacyRow(props: {
       <ListRow
         title={TITLE}
         subtitle={text.subtitle}
-        // Two tied seasons can run long: this line wraps rather than cuts.
+        // Two tied divisions can run long: this line wraps rather than cuts.
         detailContent={
           text.detail == null ? undefined : (
             <Text style={styles.detail}>{text.detail}</Text>
@@ -78,7 +78,9 @@ export function PlayerNamePrivacyRow(props: {
         accessibilityLabel={[TITLE, text.subtitle, text.detail]
           .filter(line => line != null)
           .join(', ')}
-        onPress={disabled ? undefined : opening}
+        // Disabled, it keeps its chevron: a row that loses it moves its words.
+        disabled={disabled}
+        onPress={opening}
       />
       {stop != null && (
         <PickerDialog

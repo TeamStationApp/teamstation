@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely'
 
 import type { Database } from '../db/database'
+import { countedIn, statDivision } from '../seasons/crossDivision'
 
 /**
  * The channel a write that changes a screen scope announces itself on. The
@@ -13,7 +14,7 @@ export const SCREEN_SCOPES_CHANNEL = 'screen_scopes'
 export interface ScreenScopeIds {
   gameId?: string
   teamId?: string
-  seasonId?: string
+  divisionId?: string
   userId?: string
 }
 
@@ -21,20 +22,25 @@ export interface ScreenScopeIds {
  * A `screen_scopes` notify: the ids a write changed, and `byPost` when a
  * scorer's post of plays made the change. That post's play frames already
  * make the game's own screen read it, so that screen lets the notice pass.
+ * `ofGames` when only the games of the division it names changed: a page
+ * reading the division itself, its league and season, lets that pass.
  */
 export interface ScreenScopePayload extends ScreenScopeIds {
   byPost?: boolean
+  ofGames?: boolean
 }
 
-const ID_KEYS = ['gameId', 'teamId', 'seasonId', 'userId'] as const
+const ID_KEYS = ['gameId', 'teamId', 'divisionId', 'userId'] as const
+/** What a notice says of its change, kept only while every note agrees. */
+export const MARKS = ['byPost', 'ofGames'] as const
 
 /**
  * Announces the write, as the last statement of the writing transaction:
  * one statement that notifies once for each distinct set of ids the write
- * names. A set is `byPost` only when every note of it was. The notices carry
- * no revision: a screen reads on a notice, gated by time. Postgres delivers
- * them on commit, so a rollback announces nothing, and this takes no row:
- * writers that announce never wait on each other here.
+ * names. A set is `byPost`, or `ofGames`, only when every note of it was. The
+ * notices carry no revision: a screen reads on a notice, gated by time.
+ * Postgres delivers them on commit, so a rollback announces nothing, and this
+ * takes no row: writers that announce never wait on each other here.
  */
 export async function announceNotedScopes(
   trx: Kysely<Database>,
@@ -53,10 +59,13 @@ export async function announceNotedScopes(
     }
     const key = JSON.stringify(payload)
     const held = named.get(key)
-    const byPost =
-      (each as ScreenScopePayload).byPost === true &&
-      (held == null || held.byPost === true)
-    named.set(key, byPost ? { ...payload, byPost } : payload)
+    for (const mark of MARKS)
+      if (
+        (each as ScreenScopePayload)[mark] === true &&
+        (held == null || held[mark] === true)
+      )
+        payload[mark] = true
+    named.set(key, payload)
   }
   const payloads = [...named.values()].map(payload => JSON.stringify(payload))
   await sql`select pg_notify(${SCREEN_SCOPES_CHANNEL}, payload) from unnest(${payloads}::text[]) as payload`.execute(
@@ -105,21 +114,22 @@ export function noteScopeChange(
   else list.push(ids)
 }
 
-/** A game's teams and season, as a row names them. */
+/** A game's teams and division, as a row names them. */
 export interface GameFigureIds {
   home_team_id: string
   away_team_id: string
-  season_id: string | null
+  division_id: string | null
 }
 
 /**
  * Notes a change to what a game counts for on Home's lists, beyond the game
- * itself: its teams' records (a final score), its season's games and
+ * itself: its teams' records (a final score), its divisions' games and
  * videos. Those lists pass over a notice that names only a game, as every
- * play's does, so this also tells the game's teams and season, as its row
- * stands in `trx`, and those of `before` when the write moved it. Only for
- * the writes that change those figures, never for a play. `byPost` marks the
- * game's own notice as a post of plays' (`ScreenScopePayload`).
+ * play's does, so this also tells the game's teams and every division it
+ * counts in (its own and each team's, `countedIn`), as its row stands in
+ * `trx`, and those of `before` when the write moved it. Only for the writes
+ * that change those figures, never for a play. `byPost` marks the game's own
+ * notice as a post of plays' (`ScreenScopePayload`).
  */
 export async function noteGameFigures(
   trx: Kysely<Database>,
@@ -133,14 +143,28 @@ export async function noteGameFigures(
   )
   const now = await trx
     .selectFrom('games')
-    .select(['home_team_id', 'away_team_id', 'season_id'])
+    .select([
+      'home_team_id',
+      'away_team_id',
+      'division_id',
+      statDivision(sql.ref('games.home_team_id')).as('homeDivisionId'),
+      statDivision(sql.ref('games.away_team_id')).as('awayDivisionId')
+    ])
     .where('id', '=', gameId)
     .executeTakeFirst()
-  for (const row of [before, now]) {
-    if (row == null) continue
+  const counted: Array<[GameFigureIds, Array<string | null>]> = []
+  if (before != null) counted.push([before, await countedIn(trx, before)])
+  if (now != null)
+    counted.push([
+      now,
+      [now.division_id, now.homeDivisionId, now.awayDivisionId]
+    ])
+  for (const [row, divisions] of counted) {
     noteScopeChange(trx, { teamId: row.home_team_id })
     noteScopeChange(trx, { teamId: row.away_team_id })
-    if (row.season_id != null) noteScopeChange(trx, { seasonId: row.season_id })
+    for (const divisionId of new Set(divisions))
+      if (divisionId != null)
+        noteScopeChange(trx, { divisionId, ofGames: true })
   }
 }
 
@@ -156,12 +180,12 @@ export async function announceNoted(trx: Kysely<Database>): Promise<void> {
   await announceNotedScopes(trx, list)
 }
 
-/** The ids a change to a team, season or league names; a league names none. */
+/** The ids a change to a team, division or league names; a league names none. */
 export function groupScopeIds(
-  kind: 'team' | 'season' | 'league',
+  kind: 'team' | 'division' | 'league',
   id: string
 ): ScreenScopeIds {
   if (kind === 'team') return { teamId: id }
-  if (kind === 'season') return { seasonId: id }
+  if (kind === 'division') return { divisionId: id }
   return {}
 }

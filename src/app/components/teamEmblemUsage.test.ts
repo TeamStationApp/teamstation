@@ -4,7 +4,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 /**
- * Guard the audited group identity boundaries: every team, league and season
+ * Guard the audited group identity boundaries: every team, league and division
  * tile is drawn by `TeamEmblem` or `GroupEmblem` (directly, or through
  * `ListRow`'s `group`), from the group's id, and no row picks a colour of its
  * own.
@@ -13,7 +13,7 @@ describe('group identity composition boundaries', () => {
   for (const [file, mode] of [
     ['components/GameHeroCard.tsx', '<TeamEmblem teamId={props.teamId}'],
     ['screens/TeamScreen.tsx', '<TeamEmblem\n            teamId={team.id}'],
-    ['screens/SeasonStandings.tsx', 'teamId={row.teamId}'],
+    ['screens/DivisionStandings.tsx', 'teamId={row.teamId}'],
     ['screens/SearchScreen.tsx', '<SearchResultRow'],
     [
       'components/SearchResultRow.tsx',
@@ -25,25 +25,28 @@ describe('group identity composition boundaries', () => {
     ],
     [
       'screens/TeamSelectorScene.tsx',
-      "kind: 'team',\n                        id: row.id,"
+      "kind: 'team',\n                    id: row.id,"
     ],
     [
       'screens/GameFormScreen.tsx',
       "kind: 'team',\n          id: choice.group.id,"
     ],
-    ['screens/HomeScreen.tsx', "kind: 'team',\n                  id: team.id,"],
     [
       'screens/HomeScreen.tsx',
-      "kind: 'season',\n                  id: season.id,"
+      "kind: 'team',\n                      id: row.id,"
     ],
     [
       'screens/HomeScreen.tsx',
-      "kind: 'league',\n                  id: row.id,"
+      "kind: 'division',\n                      id: row.id,"
+    ],
+    [
+      'screens/HomeScreen.tsx',
+      "kind: 'league',\n                      id: row.id,"
     ],
     // A started assessment's or draft's row, under its league's emblem.
     [
       'screens/HomeScreen.tsx',
-      "kind: 'league',\n                id: run.leagueId,"
+      "kind: 'league',\n                    id: run.leagueId,"
     ],
     ['screens/HomeScreen.tsx', 'id: game.homeTeamId,'],
     ['screens/HomeScreen.tsx', 'leagueUri: group.leaguePictureUrl'],
@@ -56,20 +59,20 @@ describe('group identity composition boundaries', () => {
       'screens/GroupSettingsScreen.tsx',
       'leagueUri: detail.group.leaguePictureUrl'
     ],
-    ['screens/CreateGroupScreen.tsx', 'group={{ kind, id: null }}'],
+    ['screens/CreateGroupScreen.tsx', 'group={{ kind: groupKind, id: null }}'],
     ['screens/PlaceholderTeamForm.tsx', "group={{ kind: 'team', id: null }}"],
     ['screens/LeaguePage.tsx', '<GroupRelationshipRow'],
     ['screens/LeaguePage.tsx', '<GroupEmblem\n          kind="league"'],
-    ['screens/SeasonPresentation.tsx', '<GroupRelationshipRow'],
-    ['screens/SeasonPresentation.tsx', 'leagueUri={leagueMark}'],
-    ['screens/ParentChooser.tsx', 'leagueUri={season.leaguePictureUrl}'],
+    ['screens/DivisionPresentation.tsx', '<GroupRelationshipRow'],
+    ['screens/DivisionPresentation.tsx', 'leagueUri={leagueMark}'],
+    ['screens/ParentChooser.tsx', 'leagueUri={division.leaguePictureUrl}'],
     [
       'screens/GroupRelationshipRow.tsx',
       '<GroupEmblem\n          kind={group.kind}'
     ],
     [
       'umpires/UmpireRequirementsScreen.tsx',
-      'leagueUri: season.leaguePictureUrl'
+      'leagueUri: division.leaguePictureUrl'
     ],
     [
       'umpires/UmpireScheduleScreen.tsx',

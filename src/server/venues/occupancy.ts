@@ -25,9 +25,9 @@ export interface Booking {
   size: string | null
   homeTeamId: string
   awayTeamId: string
-  seasonId: string | null
+  divisionId: string | null
   /**
-   * The league whose booking it is: its season's league, or with none the
+   * The league whose booking it is: its division's league, or with none the
    * league both its teams belong to. Absent, it belongs to no league and
    * holds the field for everyone.
    */
@@ -49,15 +49,15 @@ export interface OccupancyQuery {
 }
 
 /**
- * A booking's league from its season's league and its two teams' leagues,
- * read beside it: the season's, else the one league both teams are in.
+ * A booking's league from its division's league and its two teams' leagues,
+ * read beside it: the division's, else the one league both teams are in.
  */
 function bookingLeague(
-  season: string | null,
+  division: string | null,
   home: string | null,
   away: string | null
 ): { leagueId?: string } {
-  const league = season ?? (home != null && home === away ? home : null)
+  const league = division ?? (home != null && home === away ? home : null)
   return league == null ? {} : { leagueId: league }
 }
 
@@ -86,7 +86,7 @@ export async function occupancy(
   // the default length.
   const rows = await db
     .selectFrom('games')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .leftJoin('teams as home', 'home.id', 'games.home_team_id')
     .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
@@ -95,10 +95,10 @@ export async function occupancy(
       'games.field_size',
       'games.home_team_id',
       'games.away_team_id',
-      'games.season_id',
+      'games.division_id',
       'games.start_at',
       'games.end_at',
-      'seasons.league_id as season_league',
+      'divisions.league_id as division_league',
       'home.league_id as home_league',
       'away.league_id as away_league'
     ])
@@ -142,8 +142,8 @@ export async function occupancy(
       size: row.field_size,
       homeTeamId: row.home_team_id,
       awayTeamId: row.away_team_id,
-      seasonId: row.season_id,
-      ...bookingLeague(row.season_league, row.home_league, row.away_league),
+      divisionId: row.division_id,
+      ...bookingLeague(row.division_league, row.home_league, row.away_league),
       start: row.start_at.getTime(),
       end
     })
@@ -158,12 +158,12 @@ export async function occupancy(
       keepTeams.has(booking.homeTeamId) ||
       keepTeams.has(booking.awayTeamId)
   )
-  // A proposal's league comes from the season and teams its terms name.
+  // A proposal's league comes from the division and teams its terms name.
   const requests = await db
     .selectFrom('group_requests')
-    .leftJoin('seasons', join =>
+    .leftJoin('divisions', join =>
       join.on(
-        sql<boolean>`seasons.id = group_requests.terms->'game'->>'seasonId'`
+        sql<boolean>`divisions.id = group_requests.terms->'game'->>'divisionId'`
       )
     )
     .leftJoin('teams as home', join =>
@@ -178,7 +178,7 @@ export async function occupancy(
     )
     .select([
       'group_requests.terms',
-      'seasons.league_id as season_league',
+      'divisions.league_id as division_league',
       'home.league_id as home_league',
       'away.league_id as away_league'
     ])
@@ -240,9 +240,9 @@ export async function occupancy(
       size: game.fieldSize ?? null,
       homeTeamId: game.homeTeamId,
       awayTeamId: game.awayTeamId,
-      seasonId: game.seasonId,
+      divisionId: game.divisionId,
       ...bookingLeague(
-        request.season_league,
+        request.division_league,
         request.home_league,
         request.away_league
       ),
@@ -286,9 +286,9 @@ export function collides(
 
 /**
  * Team calendar entries hold their team, and practices also hold their field
- * and local day. A practice's holds name its season, and its field hold its
+ * and local day. A practice's holds name its division, and its field hold its
  * team and its team hold its field, so a practice build can tell its own
- * season's practices from what closes the field or the coach's time.
+ * division's practices from what closes the field or the coach's time.
  */
 export interface EventHolds {
   fieldHolds: Array<{
@@ -297,9 +297,9 @@ export interface EventHolds {
     start: number
     end: number
     practice: boolean
-    seasonId?: string
+    divisionId?: string
     teamId?: string
-    /** Its season's league, else its team's. */
+    /** Its division's league, else its team's. */
     leagueId?: string
   }>
   teamHolds: Array<{
@@ -308,12 +308,12 @@ export interface EventHolds {
     start: number
     end: number
     fieldId?: string
-    seasonId?: string
+    divisionId?: string
   }>
   practiceDays: Array<{
     teamId: string
-    seasonId?: string
-    seasonTimezone?: string
+    divisionId?: string
+    divisionTimezone?: string
     start: number
     date: string
     timezone: string
@@ -333,19 +333,19 @@ export async function teamEventHolds(
   const from = query.from
   const rows = await db
     .selectFrom('team_events')
-    .leftJoin('seasons', 'seasons.id', 'team_events.season_id')
+    .leftJoin('divisions', 'divisions.id', 'team_events.division_id')
     .leftJoin('teams', 'teams.id', 'team_events.team_id')
     .select([
       'team_events.id',
       'team_events.field_id',
       'team_events.team_id',
       'team_events.event_type',
-      'team_events.season_id',
+      'team_events.division_id',
       'team_events.start_at',
       'team_events.end_at',
       'team_events.timezone',
-      'seasons.timezone as season_timezone',
-      'seasons.league_id as season_league',
+      'divisions.timezone as division_timezone',
+      'divisions.league_id as division_league',
       'teams.league_id as team_league'
     ])
     .where('team_events.status', '=', 'scheduled')
@@ -393,14 +393,15 @@ export async function teamEventHolds(
         start,
         end,
         ...(practice && row.field_id != null && { fieldId: row.field_id }),
-        ...(practice && row.season_id != null && { seasonId: row.season_id })
+        ...(practice &&
+          row.division_id != null && { divisionId: row.division_id })
       })
       if (practice)
         holds.practiceDays.push({
           teamId: row.team_id,
-          ...(row.season_id != null && { seasonId: row.season_id }),
-          ...(row.season_timezone != null && {
-            seasonTimezone: row.season_timezone
+          ...(row.division_id != null && { divisionId: row.division_id }),
+          ...(row.division_timezone != null && {
+            divisionTimezone: row.division_timezone
           }),
           start,
           date: gameCalendarDay(row.start_at.toISOString(), row.timezone),
@@ -414,10 +415,10 @@ export async function teamEventHolds(
         start,
         end,
         practice: true,
-        ...(row.season_id != null && { seasonId: row.season_id }),
+        ...(row.division_id != null && { divisionId: row.division_id }),
         teamId: row.team_id,
-        ...((row.season_league ?? row.team_league) != null && {
-          leagueId: (row.season_league ?? row.team_league)!
+        ...((row.division_league ?? row.team_league) != null && {
+          leagueId: (row.division_league ?? row.team_league)!
         })
       })
   }

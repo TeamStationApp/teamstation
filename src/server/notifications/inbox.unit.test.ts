@@ -73,16 +73,17 @@ async function* yieldRows(rows: Candidate[]): AsyncGenerator<Candidate> {
 }
 
 describe('inbox orchestration keeps wording behind selection', () => {
+  let shortNames: ReturnType<typeof mock.method>
   beforeEach(() => {
     mock.method(rights, 'currentActor', async () => actor)
     mock.method(access, 'adminScopes', async () => ({
       isAdmin: true,
       teamIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       leagueIds: new Set()
     }))
     mock.method(names, 'userNames', async () => new Map())
-    mock.method(names, 'shortNamesOf', async () => new Map())
+    shortNames = mock.method(names, 'shortNamesOf', async () => new Map())
   })
   it('filters held requests before listing or opening an inbox item, even for an administrator', async () => {
     await withQueryReplies(
@@ -176,7 +177,7 @@ describe('inbox orchestration keeps wording behind selection', () => {
     mock.method(access, 'adminScopes', async () => ({
       isAdmin: true,
       teamIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       leagueIds: new Set()
     }))
     mock.method(pages, 'requestPages', () => yieldRows([]))
@@ -203,9 +204,8 @@ describe('inbox orchestration keeps wording behind selection', () => {
       description: 'Old full name'
     }
     mock.method(access, 'mayViewFullNames', async () => new Set())
-    mock.method(
-      names,
-      'shortNamesOf',
+    // The same mock: `restoreAll` would leave the first of two in place.
+    shortNames.mock.mockImplementation(
       async () => new Map([['player', 'Ted W.']])
     )
     await withQueryReplies(

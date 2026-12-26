@@ -171,7 +171,7 @@ async function checkWidth(
         readBack: async () => {
           for (const row of shown)
             expect(row.pill, `${row.label}: its kind pill`).match(
-              /^(Person|Team|Season|League)/
+              /^(Person|Team|Division|League)/
             )
           expect(long.ticker, 'the long line').not.eq(null)
           expect(long.ticker!.textWidth, 'the long line overflows its row').gt(

@@ -9,7 +9,7 @@ pieces they name live in [`src/app/components`](../src/app/components).
 ### Multi-row pickers are rows, never pills
 
 A choice among more options than fit on one line is a list of rows. Time
-zones, months, seasons, teams and cities are all lists of rows. Pills are
+zones, months, divisions, teams and cities are all lists of rows. Pills are
 never used for them: a wall of pills wrapping onto several lines reads as a
 heap of buttons rather than one list to choose from.
 
@@ -18,8 +18,8 @@ A row in a picker has:
 - an optional leading tile: a logo, initials or an icon (`Emblem`, or the
   tile in `ListRow`);
 - the name, on one line;
-- a quieter detail line when there is something worth knowing: a season's
-  dates and league, a team's seasons, a time zone's offset and time now;
+- a quieter detail line when there is something worth knowing: a division's
+  dates and league, a team's divisions, a time zone's offset and time now;
 - a mark on the chosen row (`RadioMark`), never a filled background; immediate
   navigation choices such as Choose Team use a right chevron instead;
 - at least 48 points of height, and a hairline divider between rows.
@@ -60,9 +60,16 @@ When a picker needs a search field, or holds more than a screenful of rows,
 it is its own scene that slides up from the bottom (a full-screen `Modal`
 with `animationType="slide"`). The scene has its title and a red **Cancel**
 text button at the top. Cancelling changes nothing. Choosing a row closes the
-scene and returns the choice. `TeamSelectorScene` and the time zone picker
-are the examples. Such a picker is
-never a list expanding inside a card on the screen beneath.
+scene and returns the choice. `PickerScene`
+(`src/app/components/PickerScene.tsx`) is the frame, which fades with Reduce
+Motion; `TeamSelectorScene`, `SeasonPicker` and the time zone picker are the
+examples. Such a picker is never a list expanding inside a card on the screen
+beneath.
+
+A list with no limit, read once the picker is up, is always a scene, however
+few rows it has today: a league's seasons (`SeasonPicker`). Its loading, empty
+and error states, with Retry, are in the scene. A `ChoiceSheet` is for a few
+choices known as it opens.
 
 ### A search field floats at the bottom
 
@@ -84,7 +91,8 @@ the thumb and right above the keyboard it opens.
   `useKeyboardControllerHeld()` and render the `Modal` only once it is held.
   On Android the controller attaches to a modal's window only if it is on as
   the modal shows; otherwise the dock never rides the keyboard there.
-  `AddPlayerScene` is the example.
+  `PersonSearchScene` is the example, and the frame of a scene that finds
+  somebody to add.
 - It has a leading `search` icon, placeholder text naming what it searches
   ("Search players"), and a clear button while it holds text.
 - The scene's title and red Cancel stay at the top.
@@ -95,7 +103,9 @@ the thumb and right above the keyboard it opens.
   browser has no keyboard to rise over and a pointer is not a thumb. The
   Search tab is the example.
 
-Search (`SearchScreen`) and Add Player (`AddPlayerScene`) are the examples.
+Search (`SearchScreen`), Add Player (`AddPlayerScene`, `AddSeasonPlayerScene`)
+and the screen that finds a group to link (`GroupLinkScreen`: Add existing
+division, Join a division and every management relationship) are the examples.
 `ScoringPlayerSearchField` (scoring colours, in `ExistingPlayerSheet`) is an
 older one, still raised by a `KeyboardAvoidingView`, to move to these the next
 time it is changed, as is a screen with a search field at the top.
@@ -139,13 +149,14 @@ and every text column at the same left edge, regardless of the number of lines.
   and shadow, and space between cards. Do not wrap the whole result list in one
   white card. Discover and Add Team/management-relationship searches use
   `GroupSearchCard`, which wraps the Home row in a single `Card`. This applies to
-  team, season and league search results, including additional relationship changes.
+  team, division and league search results, including additional relationship changes.
 - **Static collections on Home and settings screens:** group related people,
-  teams, seasons or leagues in one `ListCard`, with padded rows and hairline
+  teams, divisions or leagues in one `ListCard`, with padded rows and hairline
   dividers. Relationship lists with independent actions use `ActionList bounded`
   and `GroupRelationshipRow`. Each category may have its own shared card.
-  League Teams, including kept placeholder teams, is one such collection:
-  keep its heading, count and Add/Create actions outside the shared card,
+  A league's or a division's Teams, including kept placeholder teams, is one
+  such collection: keep its heading, count and Add/Create actions outside the
+  shared card,
   even when the list is large. An empty collection has no empty card shell.
   `ActionList bounded` keeps the colours its rows read from the theme readable
   on a theme whose card surface matches its canvas text. Only colours read
@@ -214,7 +225,7 @@ are `platform/button-icons/actions-app` (`button-icons-fixture-ios` and
 
 Order hero actions Score, Record, Coach, DJ, filtering each by its capability
 and assigned scorekeeper, videographer, coach, or songkeeper role respectively.
-Inherited season/league assignments count; admin privileges and roles implied
+Inherited division/league assignments count; admin privileges and roles implied
 by another role do not. This presentation rule does not change authorization.
 Coach and DJ use Score's existing scoring availability; DJ also needs device
 support. Divide the card's full inner width into four equal slots with the
@@ -227,7 +238,7 @@ Coach green, DJ dark purple, and Record red.
 
 Whenever a collection lets the user enable or disable, join or leave, add or
 revoke, or end a relationship, render a proper list with one row per item.
-Use a leading image, initials (a team, league or season on the colour its id gives it, through `GroupEmblem`; a person on the colour their account id gives them, through `PersonEmblem` or `ListRow`'s `person`; every tile's colour is a hash of its entity's unique id, and names choose only the initials) or an appropriate icon when available;
+Use a leading image, initials (a team, league or division on the colour its id gives it, through `GroupEmblem`; a person on the colour their account id gives them, through `PersonEmblem` or `ListRow`'s `person`; every tile's colour is a hash of its entity's unique id, and names choose only the initials) or an appropriate icon when available;
 put the name above quieter details in the flexible middle and a compact action
 at the right. Use short visible labels such as **Add**, **Leave**, **Revoke** or
 **End**, with an accessible label that also names the affected item.
@@ -243,7 +254,7 @@ Use `ActionRow` and `ActionList` for these collections, with
 separate touch targets. The confirmation names the item and the relationship,
 keeps failed writes retryable, blocks duplicate submissions, and ignores a
 completion after the user leaves its owning group or person. This includes
-ending season participation, disabling invite links, withdrawing invitations
+ending division participation, disabling invite links, withdrawing invitations
 and removing held roles. Existing permission checks and inherited-role rules
 remain in force.
 
@@ -292,7 +303,7 @@ route by the actual result. Cancel and failed writes show no success confirmatio
 When a screen cannot offer a choice, say why in a sentence near the action
 it affects, instead of a control that does nothing. A team page's Create
 Game says above Save that its games are always scrimmages or exhibitions,
-and that games counting for standings are created from the season.
+and that games counting for standings are created from the division.
 
 ## Access warnings
 
@@ -311,7 +322,7 @@ raises it over the camera for a QR code that is not a GameChanger lineup or a
 camera the app may not use, with Scan Again as its action.
 
 Stats restrictions use the same message and blue login/membership action inline
-under the public stats (the inning box score or team season performance). Do not
+under the public stats (the inning box score or team division performance). Do not
 open a warning modal for stats. Keep team selection, request errors and pending
 confirmation inline too; signing in returns to the same stats tab.
 

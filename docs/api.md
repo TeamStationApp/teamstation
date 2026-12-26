@@ -25,10 +25,26 @@ collection that already exists**, never a new path:
 - `GET /users?externalId=…` finds people the same way
   ([`src/server/routes/users.ts`](../src/server/routes/users.ts));
 - `GET /teams?externalId=…` finds teams the same way
-  ([`src/server/routes/teams.ts`](../src/server/routes/teams.ts)).
+  ([`src/server/routes/teams.ts`](../src/server/routes/teams.ts));
 
-So the teams a season holds are `GET /teams?season=…`, not
-`/seasons/:seasonId/opponents`, and a search is `GET /teams?…`, not
+- `GET /divisions?view=public&league=…` lists every division of a league, in a
+  season or in none, one bounded read
+  ([`src/server/routes/groups.ts`](../src/server/routes/groups.ts)).
+
+- `GET /users?forSeason=…` lists the people a league's administrator may add to a
+  season, by name ([`src/server/users/seasonCandidates.ts`](../src/server/users/seasonCandidates.ts)).
+
+So does asking for less of one thing: `GET /divisions/:id?view=brief` answers
+`{ group, parents, canSeePeople }`, each as the whole answer has it, in a
+number of queries that does not grow with the division's teams or games. A
+member's Division page, which reads its teams and games elsewhere, asks it each
+time it is shown. A phone keeps one copy of a division for offline, the whole
+answer: a brief one is written into it, and the whole one is read behind that
+page only while the phone has none. It is the same route, so it has the same
+readers and spends from the same allowance.
+
+So the teams a division holds are `GET /teams?division=…`, not
+`/divisions/:divisionId/opponents`, and a search is `GET /teams?…`, not
 `/teams/search`.
 
 The same holds for people: the players a roster manager may add to a team are
@@ -44,7 +60,7 @@ below). A search keeps only somebody every typed word finds, so each row found
 by typing lists, as `matched`, every typed word, folded: what the phone keeps to
 find them again offline.
 
-- **Repeat a parameter for several values:** `?season=a&season=b`.
+- **Repeat a parameter for several values:** `?division=a&division=b`.
 - **Leaving a parameter out keeps the collection's existing answer.** Adding
   a parameter never changes what a caller that does not send it gets. A new
   field in each item is allowed; a changed or missing one is not. The umpire
@@ -89,9 +105,15 @@ interface Page<T> {
   one the app uses, and it runs over the merged list because a team's next item
   can be a practice.
 - **`hasVideo=1`** keeps only games with a video that is not hidden.
-- **`counts`** are `{ total, upcoming, withVideo, videos, newestSeasonId }`,
+- **`counts`** are `{ total, upcoming, withVideo, videos, newestDivisionId }`,
   counted for the list's whole filter ignoring `when`, so a hero or a note is
   right with one page loaded. They come on a first page only.
+- **`GET /seasons/:seasonId/players`** and **`GET /users?forSeason=…`** are lists of
+  people by name ([`src/server/users/namePages.ts`](../src/server/users/namePages.ts)).
+  They page always, without `paged`, forward only. The first answers a `Page<T>`
+  with `total`, everybody in the season, on the first page when nothing is typed;
+  the second answers `{ items, nextCursor }` and takes the cursor as `after`. A
+  search may answer an empty page with a `nextCursor`, and goes on from it.
 - **`scoreboard=open`** does not take `paged`, since that filter runs per row
   after the query.
 
@@ -99,7 +121,7 @@ A first page costs the server what the whole list costs, because `counts` and
 `around` need the merged list. A later page costs only its own rows.
 
 **Public lists.** `GET /teams/:teamId/games?public=1&paged=1` and
-`GET /seasons/:seasonId/games?public=1&paged=1` answer `Page<PublicGame>` to
+`GET /divisions/:divisionId/games?public=1&paged=1` answer `Page<PublicGame>` to
 anybody, signed in or not, with `when`, `order`, `hasVideo`, `cursor` and
 `limit`. Only `public=1` admits a guest, and it does not take `around`.
 
@@ -224,7 +246,7 @@ see the game.
 Event info's `replyUserIds` and attendee `canReply` are authoritative for the
 Info card, schedule and RSVP modal. Self replies require an explicit membership
 or team admin/coach (including assistant coach) role on a participating team.
-Inherited season/league access, site administration and guardianship alone do
+Inherited division/league access, site administration and guardianship alone do
 not qualify. Guardian-linked children must be current players on either game
 team, or the one team for a practice/other event. Canonical merged identities
 are deduplicated and disabled people are excluded. Saves recheck the same
@@ -264,20 +286,20 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 `<area>:write`, which brings read, for the rest. The routes of each area are
 `API_KEY_FAMILIES` in `src/server/auth/apiKeyFamilies.ts`:
 
-| Area | What it opens |
-| --- | --- |
-| `account` | Name, email addresses, photo, home, first-run setup and memberships |
-| `gameEvents` | Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, narration |
-| `schedule` | Games, events, requests, schedule and practice previews, league times on a field |
-| `league`, `season`, `team` | Their details, and what belongs to each |
-| `umpire` | Umpire management |
-| `people` | People, roles and invites; guardians to read only |
-| `venue` | Venues, fields, claims and place search |
-| `live` | A game's stream keys and cameras |
-| `video` | Recorded video and highlights, sending a recording in and downloading one |
-| `sponsor` | A league's logos, reels and sponsor rows |
-| `social` | Follows and notifications |
-| `merge` | Merging another account into the key's own, and merging two player records |
+| Area                         | What it opens                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `account`                    | Name, email addresses, photo, home, first-run setup and memberships                  |
+| `gameEvents`                 | Scoring, lineups, roster, stats, RSVPs, game plans, guests, walk-up songs, narration |
+| `schedule`                   | Games, events, requests, schedule and practice previews, league times on a field     |
+| `league`, `division`, `team` | Their details, and what belongs to each                                              |
+| `umpire`                     | Umpire management                                                                    |
+| `people`                     | People, roles and invites; guardians to read only                                    |
+| `venue`                      | Venues, fields, claims and place search                                              |
+| `live`                       | A game's stream keys and cameras                                                     |
+| `video`                      | Recorded video and highlights, sending a recording in and downloading one            |
+| `sponsor`                    | A league's logos, reels and sponsor rows                                             |
+| `social`                     | Follows and notifications                                                            |
+| `merge`                      | Merging another account into the key's own, and merging two player records           |
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
@@ -297,7 +319,7 @@ When two entries match one request, the one with more of its path written out
 decides, so `/teams/search` is not `/teams/{id}`.
 
 `GET /me/api-keys` lists the permissions of the first seven areas (`account`,
-`gameEvents`, `schedule`, `league`, `season`, `team`, `umpire`) and of those
+`gameEvents`, `schedule`, `league`, `division`, `team`, `umpire`) and of those
 `?areas=` names. An app built before an area existed cannot read a list that
 holds it, so a client names the areas it knows.
 
@@ -399,18 +421,20 @@ unchanged.
 
 `GET /leagues/:leagueId/umpire-schedule` takes `sort`: up to two keys of
 different fields joined by a comma, first first. The keys are `date` (the
-calendar day in the zone the schedule is shown in), `season` (the season's
-name), `seasonPriority` (the league's season order, with seasons that have none
-after those that have one, by name, both ways) and `certification` (the season's
+calendar day in the zone the schedule is shown in), `division` (the division's
+name), `divisionPriority` (the league's division order, with divisions that have none
+after those that have one both ways; those with none run by start date, newest
+first, or oldest first under `-divisionPriority`, one with no start date last
+both ways, then by name) and `certification` (the division's
 required umpire level), each with an optional leading `-` for the other
-direction. `season` and `seasonPriority` are one field. Names compare naturally
+direction. `division` and `divisionPriority` are one field. Names compare naturally
 and without case ("U8" before "U10"). The date, start time and game id break
 every tie, newest first under `-date` and oldest first otherwise. `sort=none` is
 the empty sort, those tie-breakers alone. Anything else is a 400.
 
 Without `sort` the league's default applies, which an administrator saves as
 `sort` on `PUT /leagues/:leagueId/umpire-settings` (a JSON array: `[]` for the
-empty sort, `null` to go back to none saved); with none saved, `date,season`.
+empty sort, `null` to go back to none saved); with none saved, `date,division`.
 A save that leaves `sort` out keeps the stored default as it is.
 
 Every answer names the sort its rows are in as `sort`, and the league default as
@@ -419,7 +443,7 @@ are sorted too.
 
 This changes what a caller that sends no `sort` gets, paged or not: the rows
 used to run by start time across the league, and with no default saved they
-now run by calendar day, then season name, then start time. It is the one
+now run by calendar day, then division name, then start time. It is the one
 place the rule that leaving a parameter out keeps a collection's answer yields,
 on purpose: the schedule is a table read a day at a time, and its default
 (issue #348) groups each day's games by division unless the league saves
@@ -440,19 +464,19 @@ that game's place in the sort, and names it in `anchorId`, when the game is
 listed, and as `around=next` does when it is not (filtered out, or gone). That
 is how an umpire notice opens the schedule on its game. Anything else is a 400
 `around must be next or a game id`; it still needs `paged` and does not take
-`cursor`. The other lists' `around` stays `next` alone. Season priorities
+`cursor`. The other lists' `around` stays `next` alone. Division priorities
 are read live, so a priority saved between two reads can repeat or skip a row at
 a page boundary, as on the leaderboard.
 
-The season order itself is `PUT /leagues/:leagueId/umpire-season-priority` with
-`{ seasonIds }`, the league's current and upcoming seasons first to last
-(a season of the league that has ended since the list was read is left out,
-since its position is cleared anyway; another league's season is a 400), and it
-answers the seasons as `GET …/umpire-requirements` does, each with its
+The division order itself is `PUT /leagues/:leagueId/umpire-division-priority` with
+`{ divisionIds }`, the league's current and upcoming divisions first to last
+(a division of the league that has ended since the list was read is left out,
+since its position is cleared anyway; another league's division is a 400), and it
+answers the divisions as `GET …/umpire-requirements` does, each with its
 `priority`. It is a path of its own rather than a parameter, because it is not a
 filter or a search of an existing collection: it writes a league setting whole,
-one position per season, and clears the position of the league's other seasons.
-A season created later has none, so it sorts last.
+one position per division, and clears the position of the league's other divisions.
+A division created later has none, so it sorts last.
 
 ## Umpire Management Notifications
 
@@ -571,6 +595,50 @@ feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
 
+### Assessments and drafts of a season
+
+Every assessment and every draft belongs to one season of its league. `POST` on
+either collection requires `seasonId`, and `?season=` narrows either list to one,
+which the answer then names as `season`.
+A draft may take the teams of any division of its season.
+
+Who reads an assessment, its people, results and notes: an administrator of the
+league reads every one, an assessor those they are assigned to. Anybody else,
+coaches included, is answered 404. The head coach of a team in a draft reads the
+ratings of that draft's own players on its board and nowhere else. `GET
+/seasons/{seasonId}` says for its reader alone whether there is anything to open:
+`canOpenAssessments` and `canOpenDrafts`.
+
+`GET /seasons/{seasonId}/players` with `forAssessment` or `forDraft` lists whom
+that assessment or draft may still add from the season. A player who is on a team
+of the season, or picked in any of its drafts, is not offered to a draft.
+`POST /leagues/{leagueId}/assessments/{assessmentId}/season-players` adds them:
+`{ version, playerIds }`, or `{ version, all: true, exceptIds }` for
+everybody offered at that moment. A draft takes the same choice in setup:
+`PATCH /leagues/{leagueId}/drafts/{draftId}` with the action `addFromSeason`.
+Whoever is added to an assessment or a draft, by hand or from a file or an
+import too, is added to its season.
+
+A pick claims its player for the season until it is undone, also once its draft
+is published. In the season's other drafts that player is among the board's
+`unavailablePlayerIds`, and `pickedElsewhere` names the draft; picking them is
+answered 409, and so is taking them out of the season. A draft imports only from
+assessments of its own season, and from any other it already has players of.
+
+A board carries a `token`. Sent back as `?since=` on the next read, it is
+answered `{ "unchanged": true }` while no draft of the season, none of the
+pool's assessments and not the league's age cutoff has changed; at least once a
+minute the whole board is answered again.
+
+`GET …/assessments/{assessmentId}/results` answers its JSON with a `token` too.
+Sent back as `?since=` with the same `player` and `assessor` filters, it is
+answered `{ "unchanged": true }` while the assessment, its people, readings,
+notes and inclusions stand as they were for the same reader with the same
+rights. A reader who may no longer see the assessment is answered 404, never
+`unchanged`. The token does not cover a changed name (a person's or the
+season's) or a closed account: those arrive with the whole answer, sent again
+at least once a minute. A CSV format with `since` is answered 400.
+
 ### Assessment rating definitions
 
 An assessment is in `setup`, `open` or `closed`. Its ratings are saved with
@@ -615,7 +683,7 @@ During draft setup, an administrator can check an entered name using both
 with `poolLeague` and `poolRole=player`. Each match supplies its `userId`,
 reader-visible `name` and `registrationVersion`. When a name matches several players,
 the draft and assessment registration previews also supply `sources` with team and
-season labels from that league. A named `addPlayer` with an
+division labels from that league. A named `addPlayer` with an
 eligible match returns HTTP 409 with the same list in `details.matches`.
 Resubmit the name and operation ID with `matchUserId` to select an existing
 player, or with `createDistinct: true` to register another player. Include the

@@ -11,7 +11,7 @@ import { runSpoken } from '../users/readerNames'
 
 /**
  * Who Tess is answering, as she reads it with every request: enough to start
- * from the person's own teams, seasons and leagues without asking. Read on
+ * from the person's own teams, divisions and leagues without asking. Read on
  * the server, never sent by the client, and never the person's whole name or
  * e-mail address: a name is in its public form ("Mookie B."), as the app
  * shows staff to people outside the team.
@@ -31,8 +31,8 @@ export interface UserContext {
     shortName: string
     roles: string[]
   }>
-  /** Seasons and leagues they administer. */
-  seasonsAdministered: Array<{ seasonId: string; name: string }>
+  /** Divisions and leagues they administer. */
+  divisionsAdministered: Array<{ divisionId: string; name: string }>
   leaguesAdministered: Array<{ leagueId: string; name: string }>
   /** Leagues where they umpire. */
   umpireLeagues: Array<{ leagueId: string; name: string }>
@@ -84,14 +84,14 @@ export async function userContext(
           .limit(MAX_ITEMS)
           .execute()
 
-  const seasonIds = [...scopes.admin.seasonIds]
-  const seasons =
-    seasonIds.length === 0
+  const divisionIds = [...scopes.admin.divisionIds]
+  const divisions =
+    divisionIds.length === 0
       ? []
       : await db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select(['id', 'name'])
-          .where('id', 'in', seasonIds)
+          .where('id', 'in', divisionIds)
           .orderBy('starts_on', 'desc')
           .limit(MAX_ITEMS)
           .execute()
@@ -128,9 +128,9 @@ export async function userContext(
       shortName: team.short_name ?? team.name,
       roles: [...(roles.get(team.id) ?? [])]
     })),
-    seasonsAdministered: seasons.map(season => ({
-      seasonId: season.id,
-      name: season.name
+    divisionsAdministered: divisions.map(division => ({
+      divisionId: division.id,
+      name: division.name
     })),
     leaguesAdministered: leagues.map(league => ({
       leagueId: league.id,

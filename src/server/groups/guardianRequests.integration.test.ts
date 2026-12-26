@@ -201,7 +201,7 @@ describe('guardian invitations and requests', function () {
   }
   const role = async (
     userId: number,
-    scopeType: 'season' | 'team',
+    scopeType: 'division' | 'team',
     scopeId: string,
     name: 'assistant' | 'songkeeper'
   ): Promise<void> => {
@@ -377,7 +377,7 @@ describe('guardian invitations and requests', function () {
       )
     })
 
-    it('refuses a scorekeeper, a team the player is not on, a season, and a body without a guardian', async () => {
+    it('refuses a scorekeeper, a team the player is not on, a division, and a body without a guardian', async () => {
       const scorekeeper = await invite(
         202,
         { email: 'someone@example.com' },
@@ -400,8 +400,8 @@ describe('guardian invitations and requests', function () {
               kind: 'guardian',
               playerUserId: userIdOfGumbo(202),
               guardian: { email: 'someone@example.com' },
-              sender: { kind: 'season', id: f.seasonA },
-              idempotencyKey: 'guardian-season'
+              sender: { kind: 'division', id: f.divisionA },
+              idempotencyKey: 'guardian-division'
             },
             101
           )
@@ -565,14 +565,14 @@ describe('guardian invitations and requests', function () {
       }
     })
 
-    it('is approved by a coach, an assistant, and an assistant inherited from the season', async () => {
+    it('is approved by a coach, an assistant, and an assistant inherited from the division', async () => {
       await person(302, 'Sam Fuld', null)
-      await role(302, 'season', f.seasonA, 'assistant')
+      await role(302, 'division', f.divisionA, 'assistant')
       for (const [player, approver] of [
         [202, f.people.teamCoach],
         [203, f.people.assistant],
         [204, 302],
-        [205, f.people.seasonCoach]
+        [205, f.people.divisionCoach]
       ]) {
         const sent = await ask(player, f.people.scorekeeper)
         const waiting = await inbox(approver)
@@ -763,7 +763,7 @@ describe('guardian invitations and requests', function () {
       for (const user of [
         f.people.teamCoach,
         f.people.assistant,
-        f.people.seasonCoach,
+        f.people.divisionCoach,
         101
       ]) {
         expect(
@@ -1170,7 +1170,7 @@ describe('guardian invitations and requests', function () {
         [202, f.people.teamCoach, 'team'],
         [202, f.people.assistant, 'team'],
         [202, 101, 'team'],
-        [202, f.people.seasonCoach, 'team'],
+        [202, f.people.divisionCoach, 'team'],
         [202, f.people.scorekeeper, null],
         [202, f.people.guardian, null],
         [202, f.people.siteAdmin, 'team']

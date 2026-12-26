@@ -35,6 +35,14 @@ describe('league assessment client', () => {
     })
     response = { version: 2, numbered: 3 }
     expect(await api.number(league, record, 1)).deep.eq(response)
+    response = { version: 2, added: 11 }
+    expect(
+      await api.addFromSeason(league, record, {
+        version: 1,
+        all: true,
+        exceptIds: ['p']
+      })
+    ).deep.eq(response)
     response = { version: 2 }
     await api.entry(league, record, 'p', 'A', 0, 1, 'c')
     await api.include(league, record, 'p', 'c', false, 1)
@@ -45,11 +53,17 @@ describe('league assessment client', () => {
       ['PUT', '/players/a%2Fb'],
       ['DELETE', '/assessors/c'],
       ['POST', '/numbering'],
+      ['POST', '/season-players'],
       ['PUT', '/entries/p/A'],
       ['PUT', '/inclusions/p/c'],
       ['POST', '/enrollment/commit']
     ])
     expect(captured[5].body).deep.eq({
+      version: 1,
+      all: true,
+      exceptIds: ['p']
+    })
+    expect(captured[6].body).deep.eq({
       version: 1,
       value: 0,
       expectedAssessorId: 'c'
@@ -62,11 +76,25 @@ describe('league assessment client', () => {
       (await api.results(league, record)).players[0].observations[0].note
     ).eq('Clean throw')
     expect(captured.at(-1)?.path).eq(root + '/results')
+    // A server from before the token sends none.
+    expect((await api.results(league, record)).token).eq(undefined)
+    response = { ...fixture, token: 'held.1' }
+    expect((await api.results(league, record)).token).eq('held.1')
+    // A poll sends it back, and reads the results or that they stand.
+    const next = await api.resultsSince(league, record, 'held/1')
+    expect(captured.at(-1)?.path).eq(root + '/results?since=held%2F1')
+    expect([next?.token, next?.players.length]).deep.eq(['held.1', 2])
+    response = { unchanged: true }
+    expect(await api.resultsSince(league, record, 'held.1')).eq(null)
+    response = fixture
     // Narrowed to some players: one repeated filter each, encoded.
     await api.results(league, record, ['a/b', 'c d'])
     expect(captured.at(-1)?.path).eq(
       root + '/results?player=a%2Fb&player=c%20d'
     )
+    // The caller's own readings alone.
+    expect((await api.myResults(league, record)).players).length.greaterThan(0)
+    expect(captured.at(-1)?.path).eq(root + '/results?assessor=me')
     const runner = {
       userId: 'runner',
       avatarUrl: 'https://example.test/runner.png',
@@ -116,9 +144,13 @@ describe('league assessment client', () => {
     })
     expect(refused).instanceOf(TypeError)
     response = { id: 'new' }
-    expect(await api.create(league, { id: 'new', name: 'Sunday' })).deep.eq(
-      response
-    )
+    expect(
+      await api.create(league, {
+        id: 'new',
+        seasonId: 'season',
+        name: 'Sunday'
+      })
+    ).deep.eq(response)
     response = { rows: [] }
     await api.preview(league, record, [])
     response = { csv: 'Player #' }

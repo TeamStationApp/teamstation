@@ -1,4 +1,5 @@
 import type { DraftMetricMapping, DraftRatings } from './draftRatings'
+import type { SeasonRef } from './seasons'
 
 export type DraftState = 'setup' | 'live' | 'paused' | 'finished' | 'published'
 /** Every state, in order: the values the list's `state` filter takes. */
@@ -18,11 +19,17 @@ export const draftPickOrders: readonly DraftPickOrder[] = [
 export interface DraftSummary {
   id: string
   leagueId: string
-  seasonId: string
+  season: SeasonRef
   name: string
   state: DraftState
   version: number
   pickOrder: DraftPickOrder
+}
+/** A league's drafts, or one season's: `season`, when it was asked for. */
+export interface DraftList {
+  canAdmin: boolean
+  season?: SeasonRef
+  drafts: DraftSummary[]
 }
 export interface DraftTeam {
   teamId: string
@@ -45,13 +52,17 @@ export interface DraftPick {
   undoneBy: string | null
 }
 export interface DraftBoard extends DraftSummary, DraftRatings {
+  /** What a poll sends as `since`, to be told when nothing has changed. */
+  token?: string
   canAdmin: boolean
-  seasonName: string
+  /** The year its season starts in. */
   seasonYear?: number
   leagueAgeCutoff?: string | null
   teams: DraftTeam[]
   picks: DraftPick[]
   unavailablePlayerIds?: string[]
+  /** Those of them who stand picked in another draft of the season. */
+  pickedElsewhere?: Array<{ userId: string; draft: SeasonRef }>
   nextTeamId: string | null
   mappings: DraftMetricMapping[]
 }
@@ -114,7 +125,7 @@ export interface DraftTeamCandidate {
   imageUrl: string | null
   /** Its city as the Search screen reads it, `City, AB`; null with none. */
   cityLine: string | null
-  /** Its seasons and leagues, as the Search screen's row lists them. */
+  /** Its divisions and leagues, as the Search screen's row lists them. */
   associations: string
 }
 export interface DraftTeamPage {

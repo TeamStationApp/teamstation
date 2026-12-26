@@ -135,7 +135,7 @@ export function assessmentPaths(
   operation(
     root,
     'get',
-    'List the league assessments visible to the signed-in person',
+    'List the assessments of the league: every one to its administrators, their own to an assessor, and 404 to anybody else, coaches included',
     undefined,
     [
       {
@@ -150,7 +150,12 @@ export function assessmentPaths(
         explode: true,
         description:
           'Only assessments in these states; repeat it for several. Left out, every state.'
-      }
+      },
+      query(
+        'season',
+        string,
+        'Only assessments of this season of the league. Left out, every season’s.'
+      )
     ]
   )
   const listed = paths[root].get as { responses: Record<number, unknown> }
@@ -163,6 +168,12 @@ export function assessmentPaths(
           required: ['canAdmin', 'assessments'],
           properties: {
             canAdmin: { type: 'boolean' },
+            season: {
+              type: 'object',
+              required: ['id', 'name'],
+              properties: { id: string, name: string },
+              description: 'The season asked for with `season`.'
+            },
             assessments: {
               type: 'array',
               items: {
@@ -170,6 +181,7 @@ export function assessmentPaths(
                 required: [
                   'id',
                   'leagueId',
+                  'season',
                   'name',
                   'state',
                   'version',
@@ -183,6 +195,11 @@ export function assessmentPaths(
                 properties: {
                   id: string,
                   leagueId: string,
+                  season: {
+                    type: 'object',
+                    required: ['id', 'name'],
+                    properties: { id: string, name: string }
+                  },
                   name: string,
                   state: { type: 'string', enum: [...assessmentStates] },
                   version: { type: 'integer', minimum: 0 },
@@ -207,14 +224,15 @@ export function assessmentPaths(
   operation(
     root,
     'post',
-    'Create a named league assessment, optionally copying a rubric with empty readings',
+    'Create a named assessment in one of the league’s seasons, optionally copying a rubric with empty readings',
     body(
       {
         id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,90}$' },
+        seasonId: string,
         name: string,
         copyFrom: string
       },
-      ['id', 'name']
+      ['id', 'seasonId', 'name']
     )
   )
   operation(
@@ -280,6 +298,35 @@ export function assessmentPaths(
     'post',
     'Give unnumbered assessment players the lowest free tryout numbers, by last then first name; returns how many were numbered',
     body({ version })
+  )
+  operation(
+    one + '/season-players',
+    'post',
+    'Add players of the assessment’s season to it: those named, or everybody it does not hold yet; returns how many joined',
+    body(
+      {
+        version,
+        playerIds: {
+          type: 'array',
+          items: string,
+          minItems: 1,
+          maxItems: 5000,
+          description: 'Players of the season. Leave out with `all`.'
+        },
+        all: {
+          type: 'boolean',
+          description:
+            'Everybody `GET /seasons/{seasonId}/players?forAssessment=` offers at that moment.'
+        },
+        exceptIds: {
+          type: 'array',
+          items: string,
+          maxItems: 5000,
+          description: 'With `all`, players to leave out.'
+        }
+      },
+      ['version']
+    )
   )
   operation(
     one + '/entries/{playerId}/{ratingId}',
@@ -353,6 +400,16 @@ export function assessmentPaths(
         'player',
         { type: 'array', items: string },
         'Repeat to narrow the JSON answer to these players (at most 500). Not with CSV formats.'
+      ),
+      query(
+        'assessor',
+        { type: 'string', enum: ['me'] },
+        'Narrow the JSON answer to the caller’s own readings, notes and averages. Not with CSV formats.'
+      ),
+      query(
+        'since',
+        string,
+        'The `token` of the JSON answer already held, sent with the same filters. While nothing has changed since, the answer is `{ unchanged: true }` alone. Not with CSV formats.'
       )
     ],
     true

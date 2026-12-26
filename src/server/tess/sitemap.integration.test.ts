@@ -25,7 +25,7 @@ import {
  */
 const ROOT = resolve(__dirname, '../../..')
 const ROUTES_FILE = 'src/app/navigation/routes.ts'
-const SEASON_FILE = 'src/app/screens/SeasonPresentation.tsx'
+const DIVISION_FILE = 'src/app/screens/DivisionPresentation.tsx'
 
 function source(path: string): string {
   return readFileSync(join(ROOT, path), 'utf8')
@@ -72,9 +72,9 @@ describe('Tess sitemap', function () {
     )
   })
 
-  it('lists a season’s time frame on season settings, with its seasons', function () {
+  it('lists a division’s time frame on division settings, with its divisions', function () {
     const names: string[] = sitemap.routes.map(route => route.name)
-    expect(names).not.include('seasonTimeFrame')
+    expect(names).not.include('divisionTimeFrame')
     expect(
       sitemap.routes.find(route => route.name === 'groupSettings')?.settings
     ).to.include.members([
@@ -141,7 +141,7 @@ describe('Tess sitemap', function () {
       expect(route.path, route.name).not.include('zzz')
     }
     expect(routeOf(sitemap, 'umpireRequirementEdit').path).equals(
-      '/groups/league/:id/umpire-requirements/edit?seasons=:seasonIds'
+      '/groups/league/:id/umpire-requirements/edit?divisions=:divisionIds'
     )
     expect(routeOf(sitemap, 'leagueUmpires').path).equals(
       '/groups/league/:id/umpires'
@@ -174,6 +174,15 @@ describe('Tess sitemap', function () {
     })
   })
 
+  it('gives the assessment and draft lists the season they need', function () {
+    expect(routeOf(sitemap, 'leagueAssessments').path).equals(
+      '/groups/league/:leagueId/assessments?season=:seasonId'
+    )
+    expect(routeOf(sitemap, 'leagueDrafts').path).equals(
+      '/groups/league/:leagueId/drafts?season=:seasonId'
+    )
+  })
+
   it('gives the game its section tabs and none of its actions', function () {
     expect(
       routeOf(sitemap, 'game').tabs.map(tab => [tab.param, tab.id, tab.label])
@@ -193,7 +202,8 @@ describe('Tess sitemap', function () {
       ['Schedule', '/teams/:teamId?tab=schedule'],
       ['Team', '/teams/:teamId?tab=team'],
       ['Stats', '/teams/:teamId?tab=stats'],
-      ['Chats', '/teams/:teamId?tab=chats']
+      ['Chats', '/teams/:teamId?tab=chats'],
+      ['Orgs', '/teams/:teamId?tab=orgs']
     ])
   })
 
@@ -205,8 +215,8 @@ describe('Tess sitemap', function () {
       }
   })
 
-  it('places the season tabs, its people and its when filters', function () {
-    const tabs = routeOf(sitemap, 'season').tabs
+  it('places the division tabs, its people and its when filters', function () {
+    const tabs = routeOf(sitemap, 'division').tabs
     expect(
       tabs.filter(tab => tab.param === 'tab').map(tab => tab.id)
     ).deep.equals([
@@ -216,33 +226,46 @@ describe('Tess sitemap', function () {
       'videos',
       'teams',
       'people',
+      'orgs',
       'chats'
     ])
     expect(tabs.find(tab => tab.id === 'people')).deep.equals({
       param: 'tab',
       id: 'people',
       label: 'People',
-      path: '/seasons/:seasonId?tab=people'
+      path: '/divisions/:divisionId?tab=people'
     })
     expect(
       tabs.filter(tab => tab.param === 'when').map(tab => [tab.id, tab.path])
     ).deep.equals([
-      ['past', '/seasons/:seasonId'],
-      ['upcoming', '/seasons/:seasonId?when=upcoming'],
-      ['all', '/seasons/:seasonId?when=all']
+      ['past', '/divisions/:divisionId'],
+      ['upcoming', '/divisions/:divisionId?when=upcoming'],
+      ['all', '/divisions/:divisionId?when=all']
     ])
   })
 
-  it("reads the season's people tab from PEOPLE_TAB", function () {
-    const text = source(SEASON_FILE)
+  it("gives a league's address the League page's own tabs", function () {
+    expect(
+      routeOf(sitemap, 'group').tabs.map(tab => [tab.param, tab.id, tab.path])
+    ).deep.equals(
+      ['seasons', 'divisions', 'teams', 'chats', 'people'].map(id => [
+        'tab',
+        id,
+        `/groups/league/:id?tab=${id}`
+      ])
+    )
+  })
+
+  it("reads the division's people tab from PEOPLE_TAB", function () {
+    const text = source(DIVISION_FILE)
     const renamed = text.replace(
       "const PEOPLE_TAB = { id: 'people' as const, label: 'People' }",
       "const PEOPLE_TAB = { id: 'people' as const, label: 'Everybody' }"
     )
     expect(renamed).not.equal(text)
-    const changed = generateSitemap({ sources: { [SEASON_FILE]: renamed } })
+    const changed = generateSitemap({ sources: { [DIVISION_FILE]: renamed } })
     expect(
-      routeOf(changed, 'season').tabs.find(tab => tab.id === 'people')?.label
+      routeOf(changed, 'division').tabs.find(tab => tab.id === 'people')?.label
     ).equals('Everybody')
   })
 

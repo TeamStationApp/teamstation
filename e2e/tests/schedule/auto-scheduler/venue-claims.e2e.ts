@@ -153,7 +153,9 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'baseAdmin')
       await admin.m.grantPermissions({ permissions: ['geolocation'] })
       await admin.m.setLocation(NEAR)
-      await visit(ctx, admin, `/groups/league/${league}`)
+      // The Auto-Scheduler is on the league's League page, under its
+      // Divisions tab.
+      await visit(ctx, admin, `/groups/league/${league}?tab=divisions`)
       await ctx.checkpoint(
         'league-page',
         { expect: [containing('Auto-Scheduler'), containing(leagueName)] },

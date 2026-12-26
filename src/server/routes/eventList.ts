@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import type { SeasonGame } from '../../common/api'
+import type { DivisionGame } from '../../common/api'
 import { notFound, unauthorized, unavailable } from '../../common/errors'
 import { adminScopes, roleScopes, visibleScopes } from '../access'
 import type { Database } from '../db/database'
@@ -26,13 +26,13 @@ import {
   scheduleOf,
   schedulePage,
   type ScheduleRow
-} from './seasons'
+} from './divisions'
 
 /**
  * Every game list is this one route.
  *
  * `scope=visible` is what the schedule shows. `scope=run` is the games this
- * account may score. `scope=film` is the games it may film. Season, time,
+ * account may score. `scope=film` is the games it may film. Division, time,
  * and the scoreboard being open are query parameters on the same URL.
  */
 
@@ -44,7 +44,7 @@ export interface EventListStore {
   exists: (gameId: string) => Promise<boolean>
 }
 
-export interface EventListItem extends SeasonGame {
+export interface EventListItem extends DivisionGame {
   gameId: string
   homeLogoUrl: string | null
   awayLogoUrl: string | null
@@ -206,9 +206,9 @@ export function eventListRoutes(
           }
         }
         const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-        if (parsed.seasonIds != null && !scopes.isAdmin) {
-          for (const seasonId of parsed.seasonIds) {
-            if (!scopes.seasonIds.has(seasonId)) throw notFound()
+        if (parsed.divisionIds != null && !scopes.isAdmin) {
+          for (const divisionId of parsed.divisionIds) {
+            if (!scopes.divisionIds.has(divisionId)) throw notFound()
           }
         }
         return { visible: scopes }
@@ -217,7 +217,7 @@ export function eventListRoutes(
         ...scoped,
         actor,
         publishedOnly: parsed.scoreboardOpen,
-        seasonIds: parsed.seasonIds,
+        divisionIds: parsed.divisionIds,
         externalIds: parsed.externalIds,
         played: window.played,
         since: window.since,

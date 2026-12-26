@@ -21,14 +21,14 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import type {
+  DivisionSummary,
   InviteInfo,
   MyRoles,
-  SeasonSummary,
   Session,
   TeamStationClient,
   TeamSummary
 } from '../common/api'
-import { asTeamSummary } from '../common/api'
+import { asHomeLists, asTeamSummary } from '../common/api'
 import { isRefusal } from '../common/errors'
 import { GameSocket, type ScreenScope } from '../common/gameSocket'
 import type { GroupRef } from '../common/groupCreation'
@@ -114,6 +114,7 @@ import { ScreenScopeProvider } from './hooks/useScreenScope'
 import { UserTopicProvider, useUserTopic } from './hooks/useUserTopic'
 import { lstrings, sprintf } from './locales/strings'
 import { routeOfUrl } from './navigation/deepLink'
+import { divisionParticipantDestination } from './navigation/divisionParticipant'
 import {
   anglesOpenPage,
   type PlayerFrom,
@@ -142,7 +143,6 @@ import {
   presentationOf,
   screenIdentity
 } from './navigation/screenIdentity'
-import { seasonParticipantDestination } from './navigation/seasonParticipant'
 import { type StackIntent, StackNavigator } from './navigation/StackNavigator'
 import {
   frameKey,
@@ -207,6 +207,8 @@ import { ChatReportsScreen } from './screens/ChatReportsScreen'
 import { CoachGameScreen } from './screens/CoachGameScreen'
 import { CreateGroupScreen } from './screens/CreateGroupScreen'
 import { CreatePlayerScreen } from './screens/CreatePlayerScreen'
+import { DivisionPracticesScreen } from './screens/DivisionPracticesScreen'
+import { DivisionScreen } from './screens/DivisionScreen'
 import { EventSettingsScreen } from './screens/EventSettingsScreen'
 import { FieldManagerScreen } from './screens/FieldManagerScreen'
 import { FieldScreen } from './screens/FieldScreen'
@@ -219,7 +221,7 @@ import { GamesFeedScreen } from './screens/GamesFeedScreen'
 import { GroupLinkScreen } from './screens/GroupLinkScreen'
 import { GroupLocationPage } from './screens/GroupLocationPage'
 import { GroupPeoplePage } from './screens/GroupPeoplePage'
-import { GroupScreen } from './screens/GroupScreen'
+import { type GroupLinkChoice, GroupScreen } from './screens/GroupScreen'
 import { GroupSettingsScreen } from './screens/GroupSettingsScreen'
 import { clearHomeListExpanded } from './screens/homeListExpanded'
 import { HomeScreen } from './screens/HomeScreen'
@@ -239,11 +241,12 @@ import { PlayerScreen } from './screens/PlayerScreen'
 import { PlayingTimeRulesScreen } from './screens/PlayingTimeRulesScreen'
 import { PracticePreviewScreen } from './screens/PracticePreviewScreen'
 import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
+import { ScheduleDivisionScreen } from './screens/ScheduleDivisionScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
-import { ScheduleSeasonScreen } from './screens/ScheduleSeasonScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
-import { SeasonPracticesScreen } from './screens/SeasonPracticesScreen'
+import { SeasonPlayersScreen } from './screens/SeasonPlayersScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
+import { SeasonSettingsScreen } from './screens/SeasonSettingsScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
 import { TeamPage } from './screens/TeamPage'
 import {
@@ -267,6 +270,7 @@ import {
   OFFLINE_CREATE_MESSAGE,
   type OpenDocumentCache
 } from './sync/cachingClient'
+import { HOME_LISTS } from './sync/documentKeys'
 import { watchReachability } from './sync/reachability'
 import { leaveStalledConnections } from './sync/stalledConnections'
 import { timedRequest } from './sync/timedRequests'
@@ -374,7 +378,7 @@ export type Pushed =
    */
   | { name: 'djGame'; gameId: string; side?: 'away' | 'home' }
   | { name: 'scoreboardOverride'; gameId: string }
-  | { name: 'season'; season: SeasonSummary; tab?: string; when?: When }
+  | { name: 'division'; division: DivisionSummary; tab?: string; when?: When }
   | { name: 'team'; team: TeamSummary; tab?: string }
   | {
       name: 'game'
@@ -432,7 +436,7 @@ export type Pushed =
   /**
    * One player, and what their stats and videos are narrowed to.
    *
-   * The narrowing arrives with the tap — a box score knows the season and the
+   * The narrowing arrives with the tap — a box score knows the division and the
    * side — and is written straight to the address, so a link reproduces what
    * the reader was looking at. It is a default they can change, not a lock.
    * A roster hands over only the team it was opened for, which the screen
@@ -444,10 +448,10 @@ export type Pushed =
       /** The name the tapped row showed, so the header has one immediately. */
       title: string
       tab?: 'videos' | 'stats' | 'teams' | 'settings' | 'walkup'
-      seasonId?: string
+      divisionId?: string
       teamId?: string
       year?: number
-      videoSeasonId?: string
+      videoDivisionId?: string
       videoTeamId?: string
       videoYear?: number
       /** The team the page was opened for, which Settings and Walk-up edit. */
@@ -465,13 +469,13 @@ export type Pushed =
       song: WalkUpSong | null
     }
   /**
-   * Somebody on a team's, season's or league's people list, as that level
+   * Somebody on a team's, division's or league's people list, as that level
    * sees them: the profile its administrators, coaches and assistants manage
    * their roles from.
    */
   | {
       name: 'person'
-      kind: 'league' | 'season' | 'team'
+      kind: 'league' | 'division' | 'team'
       id: string
       userId: string
       /** Their name, once the page has said it. */
@@ -487,6 +491,22 @@ function isImmersive(frame: Pushed | undefined): boolean {
     frame?.name === 'scoreGame' ||
     frame?.name === 'coachGame' ||
     frame?.name === 'gameReplay'
+  )
+}
+
+/**
+ * A screen anyone may see, signed in or not: Search, and the pages a link
+ * from it, or a public page's own links, reach. A season's is one: anybody
+ * reads it (`GET /seasons/:seasonId`), and a public division's hero opens it.
+ */
+function isPublicSurface(tab: NavTabId, top: Pushed | undefined): boolean {
+  return (
+    (tab === 'search' && top == null) ||
+    top?.name === 'discover' ||
+    top?.name === 'group' ||
+    top?.name === 'team' ||
+    top?.name === 'game' ||
+    top?.name === 'season'
   )
 }
 
@@ -735,7 +755,7 @@ function Shell(props: AppProps): React.ReactElement {
   // whatever was linked to, and every move writes the new address.
   const [tab, setTab] = useState<NavTabId>(() => tabOf(currentRoute()))
   // The toast's notices, kept out of the shell's state: a notice, such as
-  // each answered save on the venue, field and season screens, draws only
+  // each answered save on the venue, field and division screens, draws only
   // the toast, not the shell and both stack scenes.
   const [notices] = useState(noticeChannel)
   const setSuccessNotice = notices.show
@@ -1308,7 +1328,7 @@ function Shell(props: AppProps): React.ReactElement {
   }, [chatListNavigation])
   /**
    * The chat list as last read, for the Chat tab's unread dot and the links
-   * to a team's, season's or league's chats. Read once at sign-in (no keys
+   * to a team's, division's or league's chats. Read once at sign-in (no keys
    * are needed for the list) and kept current from the engine's hints.
    */
   const [chatList, setChatList] = useState<ConversationListItem[]>([])
@@ -1454,14 +1474,24 @@ function Shell(props: AppProps): React.ReactElement {
   }, [client, caching, needsSession, onToken])
 
   /**
-   * A link to a team or a season is still being turned into a screen.
+   * A link to a team or a division is still being turned into a screen.
    *
    * Until it is, this app is sitting on an empty home stack, and the effect
    * below would helpfully write `/` over the very address being resolved.
    */
   const resolvingLink = useRef(false)
+  /**
+   * The address whose division could not be looked up while the app was still
+   * asking who is signed in. With no signal that is where the phone's own
+   * list is, and it opens only once the answer is in: the address is then
+   * looked up again, once.
+   */
+  const [missedLink, setMissedLink] = useState<Route>()
+  const lookAgain = missedLink === route && signedInAs != null
+  /** The address looked up that second time: signing out and in is no third. */
+  const lookedAgain = useRef<Route>(undefined)
 
-  // A team or a season link carries only an id, and the screens want the whole
+  // A team or a division link carries only an id, and the screens want the whole
   // summary to draw a header. Resolve it on arrival, rather than landing on the
   // home screen and rewriting the address — which threw the link away.
   //
@@ -1471,28 +1501,52 @@ function Shell(props: AppProps): React.ReactElement {
   // would fetch the whole team list again to push a screen already pushed.
   //
   // It has to be every address and not just the first, because `stackFor` has
-  // no answer for a team or a season: it returns an empty stack for them, so a
+  // no answer for a team or a division: it returns an empty stack for them, so a
   // link that arrives while the app is *running* would empty the tab and stop
   // there, on Home. Cold start only worked because this ran on mount.
   useEffect(() => {
     if (props.fieldPreview === true) return
-    if (route.name !== 'season') return
-    // A remembered chat origin already contains the resolved season frame.
+    if (route.name !== 'division') return
+    // A remembered chat origin already contains the resolved division frame.
     if (chatHistory.get(scoringOriginHistory())?.path === routePath(route))
       return
-    // A history move onto a season kept in the stack: nothing to resolve.
-    if (stacks[tabOf(route)].some(heldSeason(route.seasonId))) return
+    // A history move onto a division kept in the stack: nothing to resolve.
+    if (stacks[tabOf(route)].some(heldDivision(route.divisionId))) return
+    // Looked up again only while nothing else has been opened meanwhile.
+    if (lookedAgain.current === route) return
+    if (lookAgain) lookedAgain.current = route
+    if (lookAgain && (tab !== tabOf(route) || stacks[tab].length > 0)) return
     let live = true
     resolvingLink.current = true
+    const early = signedInAs == null
     const find = async (): Promise<void> => {
-      const seasons = await client.seasons()
-      const season = seasons.find(item => item.id === route.seasonId)
-      if (live && season != null) {
-        push({ name: 'season', season, tab: route.tab, when: route.when })
+      const linked = (item: { id: string }): boolean =>
+        item.id === route.divisionId
+      // With no signal the phone may have no list of divisions, or an old one:
+      // little else reads it. Home's own rows, stored as Home is read, open it
+      // as a tap on one does.
+      const fromHome = async (): Promise<DivisionSummary | undefined> => {
+        const home = await client.cached(HOME_LISTS, asHomeLists)
+        const row = home?.divisions.find(linked)
+        return row?.source === 'member' ? row : undefined
+      }
+      let division: DivisionSummary | undefined
+      try {
+        division =
+          (await client.divisions({ offlineFirst: true })).find(linked) ??
+          (await fromHome())
+      } catch (error: unknown) {
+        division = await fromHome()
+        if (division == null) throw error
+      }
+      if (live && division != null) {
+        push({ name: 'division', division, tab: route.tab, when: route.when })
       }
     }
     find()
-      .catch(() => undefined)
+      .catch(() => {
+        if (live && early) setMissedLink(route)
+      })
       .finally(() => {
         // Whether or not it resolved. A team that has since been deleted must
         // not leave the address frozen for the rest of the launch.
@@ -1502,9 +1556,10 @@ function Shell(props: AppProps): React.ReactElement {
       live = false
       resolvingLink.current = false
     }
-    // `push` is recreated every render and would restart the fetch each time.
+    // `push` is recreated every render and would restart the fetch each time,
+    // and signing in restarts it only for an address it missed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, route, props.fieldPreview])
+  }, [client, route, props.fieldPreview, lookAgain])
 
   const stack = stacks[tab]
   const top = stack[stack.length - 1]
@@ -1779,24 +1834,20 @@ function Shell(props: AppProps): React.ReactElement {
   const inPlace = useRef(false)
   // The next address takes back the step that opened a declined chat surface
   // (`undoStep`) rather than adding one, so Back does not walk into it again:
-  // `'chat'` the chat steps under it too (a chat link's list), `'step'` one.
-  const undoing = useRef<false | 'chat' | 'step'>(false)
+  // `'chat'` the chat steps under it too (a chat link's list), `'step'` one,
+  // and a test the steps under it that the test names (a deleted season's
+  // screens).
+  const undoing = useRef<false | 'chat' | 'step' | ((path: string) => boolean)>(
+    false
+  )
   useEffect(() => {
     // Not while signed out: rewriting the address to `/` before the password
     // field has even been typed into throws away the link that brought them.
-    if (
-      session == null &&
-      !(tab === 'search' && top == null) &&
-      top?.name !== 'discover' &&
-      top?.name !== 'group' &&
-      top?.name !== 'team' &&
-      top?.name !== 'game'
-    )
-      return
+    if (session == null && !isPublicSurface(tab, top)) return
     // Nor while an invitation is open, for the same reason.
     if (joining != null) return
     if (route.name === 'oauthApprove' || route.name === 'oauthNative') return
-    // Nor between a team or season link arriving and its screen being pushed.
+    // Nor between a team or division link arriving and its screen being pushed.
     if (resolvingLink.current) return
     // Nor while a step back is landing: it writes the address it lands on.
     if (steppingBack()) {
@@ -1807,7 +1858,14 @@ function Shell(props: AppProps): React.ReactElement {
     const address = routeOf(tab, top, filters)
     const before = scoringOriginHistory()
     if (undoing.current !== false)
-      undoStep(address, undoing.current === 'chat' ? isChatPath : undefined)
+      undoStep(
+        address,
+        undoing.current === 'chat'
+          ? isChatPath
+          : undoing.current === 'step'
+            ? undefined
+            : undoing.current
+      )
     else {
       const visit = scoringVisit.current
       showRoute(
@@ -1966,12 +2024,12 @@ function Shell(props: AppProps): React.ReactElement {
             [next]: [...visit.frames, { ...visit.child, ...route }]
           }
         const held = current[next]
-        // A history move onto a season already here keeps it, with the pill
-        // the address names: `stackFor` has no answer for a season.
-        if (route.name === 'season') {
-          const at = held.findLastIndex(heldSeason(route.seasonId))
+        // A history move onto a division already here keeps it, with the pill
+        // the address names: `stackFor` has no answer for a division.
+        if (route.name === 'division') {
+          const at = held.findLastIndex(heldDivision(route.divisionId))
           const frame = held[at] as
-            Extract<Pushed, { name: 'season' }> | undefined
+            Extract<Pushed, { name: 'division' }> | undefined
           if (frame != null) {
             const { tab: pill, when } = route
             return {
@@ -2096,7 +2154,7 @@ function Shell(props: AppProps): React.ReactElement {
   }
 
   const push = (next: Pushed): void => {
-    // A team, season, league or game is made on the server: with no signal
+    // A team, division, league or game is made on the server: with no signal
     // its form does not open, and the banner says why.
     if (caching?.offline === true && createsOnServer(next)) {
       setCreateRefused(true)
@@ -2145,10 +2203,10 @@ function Shell(props: AppProps): React.ReactElement {
       const team = (await client.teams()).find(team => team.id === group.id)
       if (team != null) push({ name: 'team', team })
     } else {
-      const season = (await client.seasons()).find(
-        season => season.id === group.id
+      const division = (await client.divisions()).find(
+        division => division.id === group.id
       )
-      if (season != null) push({ name: 'season', season })
+      if (division != null) push({ name: 'division', division })
     }
   }
   /**
@@ -2235,7 +2293,7 @@ function Shell(props: AppProps): React.ReactElement {
     } else push({ name: 'game', gameId, title, ...presentation })
   }
   /**
-   * A section change on the team or season screen, into the address:
+   * A section change on the team or division screen, into the address:
    * `correcting` replaces the step, `'undo'` takes back the step that chose
    * the section being left (Not Now on Chats).
    */
@@ -2253,7 +2311,7 @@ function Shell(props: AppProps): React.ReactElement {
       const last = held[held.length - 1]
       if (
         last?.name !== 'team' &&
-        last?.name !== 'season' &&
+        last?.name !== 'division' &&
         last?.name !== 'group' &&
         last?.name !== 'player'
       ) {
@@ -2275,7 +2333,7 @@ function Shell(props: AppProps): React.ReactElement {
    * from rather than the same page with a different filter.
    */
   const setPlayerFilter = (next: {
-    seasonId?: string
+    divisionId?: string
     teamId?: string
     year?: number
   }): void => {
@@ -2291,7 +2349,7 @@ function Shell(props: AppProps): React.ReactElement {
           {
             ...last,
             tab: 'stats' as const,
-            seasonId: next.seasonId,
+            divisionId: next.divisionId,
             teamId: next.teamId,
             year: next.year
           }
@@ -2301,7 +2359,7 @@ function Shell(props: AppProps): React.ReactElement {
   }
   /** The Videos filter, on the address, put back in place as Stats' is. */
   const setPlayerVideoFilter = (next: {
-    seasonId?: string
+    divisionId?: string
     teamId?: string
     year?: number
   }): void => {
@@ -2317,7 +2375,7 @@ function Shell(props: AppProps): React.ReactElement {
           {
             ...last,
             tab: 'videos' as const,
-            videoSeasonId: next.seasonId,
+            videoDivisionId: next.divisionId,
             videoTeamId: next.teamId,
             videoYear: next.year
           }
@@ -2330,7 +2388,7 @@ function Shell(props: AppProps): React.ReactElement {
    * Leaving the invitation for the thing it was an invitation to.
    *
    * The lists are asked again rather than trusted from before: the team or
-   * season that was just granted was not in them a moment ago, which is the
+   * division that was just granted was not in them a moment ago, which is the
    * whole reason this screen was on.
    */
   const openFromInvite = (scope: InviteInfo['scope']): void => {
@@ -2343,13 +2401,13 @@ function Shell(props: AppProps): React.ReactElement {
         if (team != null) push({ name: 'team', team })
         return
       }
-      if (scope.kind === 'season') {
-        const seasons = await client.seasons()
-        const season = seasons.find(item => item.id === scope.id)
-        if (season != null) push({ name: 'season', season })
+      if (scope.kind === 'division') {
+        const divisions = await client.divisions()
+        const division = divisions.find(item => item.id === scope.id)
+        if (division != null) push({ name: 'division', division })
       }
       // A league has no screen of its own yet, so home — which now lists the
-      // seasons it brought with it — is where to land.
+      // divisions it brought with it — is where to land.
     }
     find().catch(() => undefined)
   }
@@ -2383,14 +2441,14 @@ function Shell(props: AppProps): React.ReactElement {
       })
     }
   }
-  const openSeasonParticipant = (team: TeamSummary): void => {
-    push(seasonParticipantDestination(team))
+  const openDivisionParticipant = (team: TeamSummary): void => {
+    push(divisionParticipantDestination(team))
   }
   /**
    * A name, from wherever it was tapped.
    *
    * `from` is why the Stats tab knows what to open on: a box score hands over
-   * the game's season and the side that row belongs to, a roster hands over
+   * the game's division and the side that row belongs to, a roster hands over
    * the team. It becomes part of the address at the moment of the push rather
    * than a default the screen applies later — a default applied on mount is
    * what strips a filter somebody actually asked for.
@@ -2400,18 +2458,18 @@ function Shell(props: AppProps): React.ReactElement {
       userId: string,
       title: string,
       from: {
-        seasonId?: string
+        divisionId?: string
         teamId?: string
         onTeam?: string
       } = {}
     ): void => {
-      const narrowed = from.seasonId != null || from.teamId != null
+      const narrowed = from.divisionId != null || from.teamId != null
       const next: Pushed = {
         name: 'player',
         userId: String(userId),
         title,
         tab: narrowed ? 'stats' : undefined,
-        seasonId: from.seasonId,
+        divisionId: from.divisionId,
         teamId: from.teamId,
         onTeam: from.onTeam
       }
@@ -2422,7 +2480,7 @@ function Shell(props: AppProps): React.ReactElement {
   )
   /** Somebody on a people list, as the level it was opened from sees them. */
   const openPerson = (
-    group: { kind: 'league' | 'season' | 'team'; id: string },
+    group: { kind: 'league' | 'division' | 'team'; id: string },
     userId: string,
     title: string
   ): void => {
@@ -2434,10 +2492,10 @@ function Shell(props: AppProps): React.ReactElement {
       title
     })
   }
-  const openSeason = (season: SeasonSummary): void => {
-    push({ name: 'season', season })
+  const openDivision = (division: DivisionSummary): void => {
+    push({ name: 'division', division })
   }
-  /** A chat, from the list or from a team's, season's or league's page. */
+  /** A chat, from the list or from a team's, division's or league's page. */
   const openChat = (chat: { id: string; title: string }): void => {
     notificationAsk.actions.request('messaging')
     const next: Pushed = {
@@ -2611,13 +2669,11 @@ function Shell(props: AppProps): React.ReactElement {
     )
   }
 
-  const publicSurface =
-    (tab === 'search' && top == null) ||
-    top?.name === 'discover' ||
-    top?.name === 'group' ||
-    top?.name === 'team' ||
-    top?.name === 'game'
-  if (session == null && props.fieldPreview !== true && !publicSurface) {
+  if (
+    session == null &&
+    props.fieldPreview !== true &&
+    !isPublicSurface(tab, top)
+  ) {
     // The sign-in screen must not be drawn until the question is answered: a
     // flash of it is how a link to a game becomes a link to the sign-in
     // screen. The mark and a spinner rather than a blank page, because on a
@@ -2885,6 +2941,13 @@ function Shell(props: AppProps): React.ReactElement {
     const pop = onTop(popFrame)
     const replace = onTop(replaceFrame)
     const push = onTop(pushFrame)
+    /** The record on show has said which season it is of. */
+    const standUnderSeason = (seasonId: string): void => {
+      writeTop(current => {
+        const held = underSeason(current[tab], seasonId)
+        return held === current[tab] ? current : { ...current, [tab]: held }
+      })
+    }
     return top?.name === 'conversation' || (top == null && tab === 'chat') ? (
       gated(
         <ChatWorkspace
@@ -2933,12 +2996,15 @@ function Shell(props: AppProps): React.ReactElement {
         <HomeScreen
           client={client}
           onOpenTeam={openTeam}
-          onOpenSeason={openSeason}
+          onOpenDivision={openDivision}
           onOpenGame={openGame}
           onCreateGroup={kind => {
             push({ name: 'createGroup', kind })
           }}
           onOpenGroup={openGroup}
+          onOpenSeason={seasonId => {
+            push({ name: 'season', seasonId })
+          }}
           onOpenPlayer={openPlayer}
           onOpenUmpireSchedule={
             umpireLeagues.length === 0
@@ -3006,11 +3072,97 @@ function Shell(props: AppProps): React.ReactElement {
         kind={top.kind}
         parent={top.parent}
         custodian={top.custodian}
+        seasonId={top.seasonId}
         onCreated={group => {
           refreshRoles()
-          replace({ name: 'group', ...group })
+          if (group.kind !== 'season') replace({ name: 'group', ...group })
         }}
         onCancel={pop}
+      />
+    ) : top.name === 'createSeason' ? (
+      <CreateGroupScreen
+        key={top.leagueId}
+        client={client}
+        kind="season"
+        parent={{ kind: 'league', id: top.leagueId }}
+        onCreated={created => {
+          replace({ name: 'season', seasonId: created.id })
+        }}
+        onCancel={pop}
+      />
+    ) : top.name === 'season' ? (
+      <SeasonScreen
+        key={top.seasonId}
+        client={client}
+        seasonId={top.seasonId}
+        onOpenLeague={openGroup}
+        onOpenDivision={openGroup}
+        onSettings={seasonId => {
+          push({ name: 'seasonSettings', seasonId })
+        }}
+        onPlayers={seasonId => {
+          push({ name: 'seasonPlayers', seasonId })
+        }}
+        onCreateDivision={(league, seasonId) => {
+          push({
+            name: 'createGroup',
+            kind: 'division',
+            parent: league,
+            seasonId
+          })
+        }}
+        onLink={choice => {
+          push(linkFrame(choice))
+        }}
+        onAutoScheduler={league => {
+          push({ name: 'autoScheduler', leagueId: league.id })
+        }}
+        onAssessments={(league, seasonId) => {
+          push({ name: 'leagueAssessments', leagueId: league.id, seasonId })
+        }}
+        onDrafts={(league, seasonId) => {
+          push({ name: 'leagueDrafts', leagueId: league.id, seasonId })
+        }}
+      />
+    ) : top.name === 'seasonPlayers' ? (
+      <SeasonPlayersScreen
+        key={top.seasonId}
+        client={client}
+        seasonId={top.seasonId}
+      />
+    ) : top.name === 'seasonSettings' ? (
+      <SeasonSettingsScreen
+        key={top.seasonId}
+        client={client}
+        seasonId={top.seasonId}
+        onDeleted={league => {
+          if (!live()) return
+          // The season's screens go, and its league is what is left: the
+          // page beneath them, or the league's page in their place.
+          const held = stacks[tab]
+          const kept = held.slice(
+            0,
+            held.findIndex(frame => isSeasonFrame(frame, top.seasonId))
+          )
+          const under = kept.at(-1)
+          const onLeague =
+            under?.name === 'group' &&
+            under.kind === 'league' &&
+            under.id === league.id
+          captureChatLeave(() => {
+            intend(onLeague ? 'back' : 'none')
+            // The browser's steps for its screens go too, so its Back does
+            // not walk into the deleted season.
+            const deleted = top.seasonId
+            undoing.current = path => isSeasonPath(path, deleted)
+            setStacks(current => ({
+              ...current,
+              [tab]: onLeague
+                ? kept
+                : [...kept, { name: 'group', kind: 'league', id: league.id }]
+            }))
+          })
+        }}
       />
     ) : top.name === 'groupAddPeople' || top.name === 'groupInvites' ? (
       <GroupPeoplePage
@@ -3053,11 +3205,18 @@ function Shell(props: AppProps): React.ReactElement {
       />
     ) : top.name === 'leagueAssessments' ? (
       <LeagueAssessmentsScreen
-        key={JSON.stringify([top.leagueId, top.recordId, top.page])}
+        key={JSON.stringify([
+          top.leagueId,
+          top.seasonId,
+          top.recordId,
+          top.page
+        ])}
         client={client}
         userId={signedInAs ?? ''}
         leagueId={top.leagueId}
+        seasonId={top.seasonId}
         recordId={top.recordId}
+        onSeason={standUnderSeason}
         page={top.page ?? 'overview'}
         onOpen={(recordId, page) => {
           push({
@@ -3073,7 +3232,9 @@ function Shell(props: AppProps): React.ReactElement {
       <LeagueDraftScreen
         client={client}
         leagueId={top.leagueId}
+        seasonId={top.seasonId}
         recordId={top.recordId}
+        onSeason={standUnderSeason}
         onOpen={recordId => {
           push({ name: 'leagueDrafts', leagueId: top.leagueId, recordId })
         }}
@@ -3096,16 +3257,16 @@ function Shell(props: AppProps): React.ReactElement {
         onFieldManager={() => {
           push({ name: 'fieldManager', leagueId: top.leagueId })
         }}
-        onOpenSeason={seasonId => {
-          push({ name: 'scheduleSeason', leagueId: top.leagueId, seasonId })
+        onOpenDivision={divisionId => {
+          push({ name: 'scheduleDivision', leagueId: top.leagueId, divisionId })
         }}
-        onOpenSeasonPage={seasonId => {
+        onOpenDivisionPage={divisionId => {
           // Its page, from which Back returns here.
           client
-            .seasons()
-            .then(seasons => {
-              const season = seasons.find(item => item.id === seasonId)
-              if (season != null) push({ name: 'season', season })
+            .divisions()
+            .then(divisions => {
+              const division = divisions.find(item => item.id === divisionId)
+              if (division != null) push({ name: 'division', division })
             })
             .catch(() => undefined)
         }}
@@ -3137,26 +3298,26 @@ function Shell(props: AppProps): React.ReactElement {
           })
         }}
       />
-    ) : top.name === 'seasonPractices' ? (
-      <SeasonPracticesScreen
-        key={top.seasonId}
+    ) : top.name === 'divisionPractices' ? (
+      <DivisionPracticesScreen
+        key={top.divisionId}
         client={client}
         leagueId={top.leagueId}
-        seasonId={top.seasonId}
+        divisionId={top.divisionId}
       />
-    ) : top.name === 'scheduleSeason' ? (
-      <ScheduleSeasonScreen
+    ) : top.name === 'scheduleDivision' ? (
+      <ScheduleDivisionScreen
         onOpenPractices={() => {
           push({
-            name: 'seasonPractices',
+            name: 'divisionPractices',
             leagueId: top.leagueId,
-            seasonId: top.seasonId
+            divisionId: top.divisionId
           })
         }}
-        key={top.seasonId}
+        key={top.divisionId}
         client={client}
         leagueId={top.leagueId}
-        seasonId={top.seasonId}
+        divisionId={top.divisionId}
         onNotice={notify}
       />
     ) : top.name === 'fieldManager' ? (
@@ -3272,7 +3433,7 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onOpenGame={openGame}
         onOpen={openGroup}
-        onOpenTeam={openSeasonParticipant}
+        onOpenTeam={openDivisionParticipant}
         onOpenPlayer={openPlayer}
         onOpenPerson={openPerson}
         onAddPeople={(group, role) => {
@@ -3307,8 +3468,13 @@ function Shell(props: AppProps): React.ReactElement {
             teamReturn: { id: top.id, address: 'group', tab: 'team' }
           })
         }}
-        onCreate={(kind, parent) => {
-          push({ name: 'createGroup', kind, parent })
+        onCreate={(kind, parent, locality, seasonId) => {
+          push({
+            name: 'createGroup',
+            kind,
+            parent,
+            ...(seasonId == null ? {} : { seasonId })
+          })
         }}
         onSettings={group => {
           push({
@@ -3326,14 +3492,7 @@ function Shell(props: AppProps): React.ReactElement {
           })
         }}
         onLink={choice => {
-          push({
-            name: 'groupLink',
-            kind: choice.subject.kind,
-            id: choice.subject.id,
-            targetKind: choice.targetKind,
-            relationship: choice.relationship,
-            direction: choice.direction
-          })
+          push(linkFrame(choice))
         }}
         onPrivate={group => {
           openPrivateGroup(group).catch(() => undefined)
@@ -3344,11 +3503,11 @@ function Shell(props: AppProps): React.ReactElement {
         onCreateExternal={custodian => {
           push({ name: 'createGroup', kind: 'team', custodian })
         }}
-        onAssessments={league => {
-          push({ name: 'leagueAssessments', leagueId: league.id })
+        onOpenSeason={seasonId => {
+          push({ name: 'season', seasonId })
         }}
-        onDrafts={league => {
-          push({ name: 'leagueDrafts', leagueId: league.id })
+        onCreateSeason={league => {
+          push({ name: 'createSeason', leagueId: league.id })
         }}
         onAutoScheduler={league => {
           push({ name: 'autoScheduler', leagueId: league.id })
@@ -3446,11 +3605,11 @@ function Shell(props: AppProps): React.ReactElement {
         key={`${top.name}:${top.id}`}
         client={client}
         league={top.id}
-        seasonIds={
-          top.name === 'umpireRequirementEdit' ? top.seasonIds : undefined
+        divisionIds={
+          top.name === 'umpireRequirementEdit' ? top.divisionIds : undefined
         }
-        onNext={seasonIds => {
-          push({ name: 'umpireRequirementEdit', id: top.id, seasonIds })
+        onNext={divisionIds => {
+          push({ name: 'umpireRequirementEdit', id: top.id, divisionIds })
         }}
         onApplied={pop}
       />
@@ -3474,6 +3633,7 @@ function Shell(props: AppProps): React.ReactElement {
         key={`${top.kind}:${top.id}:${sceneVisit}`}
         client={client}
         groupRef={{ kind: top.kind, id: top.id }}
+        onNotice={notify}
         onUmpires={name => {
           push(
             name === 'umpireSchedule'
@@ -3511,7 +3671,7 @@ function Shell(props: AppProps): React.ReactElement {
           push({ name: 'playingTimeRules', kind: group.kind, id: group.id })
         }}
         onLocation={group => {
-          if (group.kind !== 'season')
+          if (group.kind !== 'division')
             push({
               name: 'groupLocation',
               kind: group.kind,
@@ -3658,7 +3818,8 @@ function Shell(props: AppProps): React.ReactElement {
           subject: { kind: top.kind, id: top.id },
           targetKind: top.targetKind,
           relationship: top.relationship,
-          direction: top.direction
+          direction: top.direction,
+          ...(top.seasonId == null ? {} : { seasonId: top.seasonId })
         }}
         onSent={(id, result) => {
           if (result?.status === 'accepted') {
@@ -3669,7 +3830,7 @@ function Shell(props: AppProps): React.ReactElement {
                 name: 'group',
                 kind: top.kind,
                 id: top.id,
-                tab: top.kind === 'season' ? 'teams' : undefined
+                tab: top.kind === 'division' ? 'teams' : undefined
               })
           } else replace({ name: 'notification', id })
           refreshRoles()
@@ -3705,11 +3866,11 @@ function Shell(props: AppProps): React.ReactElement {
             })
           else if (notice.leagueId != null)
             push({ name: 'autoScheduler', leagueId: notice.leagueId })
-          else if (notice.seasonId != null)
+          else if (notice.divisionId != null)
             push({
               name: 'group',
-              kind: 'season',
-              id: notice.seasonId,
+              kind: 'division',
+              id: notice.divisionId,
               tab: 'schedule'
             })
           else if (notice.teamId != null)
@@ -3939,12 +4100,12 @@ function Shell(props: AppProps): React.ReactElement {
         title={top.title}
         initialTab={top.tab}
         initialFilter={{
-          seasonId: top.seasonId,
+          divisionId: top.divisionId,
           teamId: top.teamId,
           year: top.year
         }}
         initialVideoFilter={{
-          seasonId: top.videoSeasonId,
+          divisionId: top.videoDivisionId,
           teamId: top.videoTeamId,
           year: top.videoYear
         }}
@@ -4039,6 +4200,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         id={top.team.id}
         team={top.team}
+        onOpenGroup={openGroup}
         onLoaded={team => {
           teamNames.current.set(top.team.id, team.name)
         }}
@@ -4089,30 +4251,36 @@ function Shell(props: AppProps): React.ReactElement {
         onOpenChat={openChat}
         onLoadChatPreview={loadChatPreviews}
       />
-    ) : top.name === 'season' ? (
-      <SeasonScreen
+    ) : top.name === 'division' ? (
+      <DivisionScreen
         client={client}
-        season={top.season}
+        division={top.division}
         onOpenGame={openGame}
-        onOpenTeam={openSeasonParticipant}
+        onOpenTeam={openDivisionParticipant}
         onOpenPlayer={openPlayer}
         onOpenPerson={(userId, name) => {
-          openPerson({ kind: 'season', id: top.season.id }, userId, name)
+          openPerson({ kind: 'division', id: top.division.id }, userId, name)
         }}
         onSettings={() => {
-          push({ name: 'groupSettings', kind: 'season', id: top.season.id })
+          push({ name: 'groupSettings', kind: 'division', id: top.division.id })
+        }}
+        onOpenSeason={seasonId => {
+          push({ name: 'season', seasonId })
+        }}
+        onOpenLeague={leagueId => {
+          openGroup({ kind: 'league', id: leagueId })
         }}
         onAddPeople={role => {
           push({
             name: 'groupAddPeople',
-            kind: 'season',
-            id: top.season.id,
+            kind: 'division',
+            id: top.division.id,
             ...(role == null ? {} : { role })
           })
         }}
         initialTab={top.tab}
         onTab={topTab}
-        chats={chatsOf('season', top.season.id)}
+        chats={chatsOf('division', top.division.id)}
         onOpenChat={openChat}
         onLoadChatPreview={loadChatPreviews}
         initialWhen={top.when}
@@ -4120,7 +4288,7 @@ function Shell(props: AppProps): React.ReactElement {
           writeTop(current => {
             const held = current[tab]
             const last = held[held.length - 1]
-            if (last?.name !== 'season' || last.when === next) return current
+            if (last?.name !== 'division' || last.when === next) return current
             return {
               ...current,
               [tab]: [...held.slice(0, -1), { ...last, when: next }]
@@ -4797,12 +4965,13 @@ function reloadPage(): void {
 
 /**
  * Whether `next` is the form for something only the server makes: a team, a
- * season, a league, or a new game or event. Editing a game that exists is
+ * division, a league, or a new game or event. Editing a game that exists is
  * not one.
  */
 function createsOnServer(next: Pushed): boolean {
   return (
     next.name === 'createGroup' ||
+    next.name === 'createSeason' ||
     (next.name === 'createGame' && next.gameId == null)
   )
 }
@@ -4833,8 +5002,8 @@ export function screenScopeOf(
       return djSupported ? undefined : { scope: 'event', gameId: top.gameId }
     case 'team':
       return { scope: 'team', teamId: top.team.id }
-    case 'season':
-      return { scope: 'group', kind: 'season', id: top.season.id }
+    case 'division':
+      return { scope: 'group', kind: 'division', id: top.division.id }
     case 'group':
       return top.kind === 'team'
         ? { scope: 'team', teamId: top.id }
@@ -4851,15 +5020,82 @@ export function screenScopeOf(
  * on the line above: the two together read `TEAMSTATION / TeamStation`, which
  * tells you nothing twice.
  */
-/** Whether a frame is the season with this id. */
-function heldSeason(seasonId: string): (frame: Pushed) => boolean {
-  return frame => frame.name === 'season' && frame.season.id === seasonId
+/** Whether a frame is the division with this id. */
+function heldDivision(divisionId: string): (frame: Pushed) => boolean {
+  return frame => frame.name === 'division' && frame.division.id === divisionId
+}
+
+/** Whether a frame is one of this season's screens. */
+function isSeasonFrame(frame: Pushed, seasonId: string): boolean {
+  return (
+    (frame.name === 'season' ||
+      frame.name === 'seasonSettings' ||
+      frame.name === 'seasonPlayers') &&
+    frame.seasonId === seasonId
+  )
+}
+
+/**
+ * The stack with a record's season, and that season's list, under the record:
+ * one opened by its address stands on its league alone, since the address says
+ * no season. Any other stack is answered as it came.
+ */
+export function underSeason(held: Pushed[], seasonId: string): Pushed[] {
+  /** The record a frame is of; an assessment has several pages. */
+  const recordOf = (frame: Pushed | undefined): string | undefined =>
+    (frame?.name === 'leagueAssessments' || frame?.name === 'leagueDrafts') &&
+    frame.recordId != null
+      ? `${frame.name} ${frame.recordId}`
+      : undefined
+  const top = held.at(-1)
+  const record = recordOf(top)
+  if (
+    record == null ||
+    (top?.name !== 'leagueAssessments' && top?.name !== 'leagueDrafts')
+  )
+    return held
+  let from = held.length - 1
+  while (recordOf(held[from - 1]) === record) from--
+  const under = held[from - 1] as Pushed | undefined
+  if (
+    under?.name !== 'group' ||
+    under.kind !== 'league' ||
+    under.id !== top.leagueId
+  )
+    return held
+  return [
+    ...held.slice(0, from),
+    { name: 'season', seasonId },
+    { name: top.name, leagueId: top.leagueId, seasonId },
+    ...held.slice(from)
+  ]
+}
+
+/** Whether an address is one of this season's screens. */
+function isSeasonPath(path: string, seasonId: string): boolean {
+  const own = `/seasons/${encodeURIComponent(seasonId)}`
+  return (
+    path === own || path.startsWith(`${own}/`) || path.startsWith(`${own}?`)
+  )
+}
+
+/** The link screen's frame for a choice, its season with it. */
+function linkFrame(choice: GroupLinkChoice): Pushed {
+  return {
+    name: 'groupLink',
+    kind: choice.subject.kind,
+    id: choice.subject.id,
+    targetKind: choice.targetKind,
+    relationship: choice.relationship,
+    direction: choice.direction,
+    ...(choice.seasonId == null ? {} : { seasonId: choice.seasonId })
+  }
 }
 
 export /**
  * What a link opens on top of its tab.
  *
- * A team or a season needs more than its id to draw a header, so the screen is
+ * A team or a division needs more than its id to draw a header, so the screen is
  * pushed with what the address carries and fills the rest in itself.
  */
 function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
@@ -4889,11 +5125,14 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
       kind: 'league' as const,
       id: route.leagueId
     }
-    const list = { name: route.name, leagueId: route.leagueId }
+    // A list's address says its season. A record's does not: it stands on the
+    // league alone until it is read (`underSeason`).
     return {
       [tab]: [
         root,
-        ...(route.recordId == null ? [] : [list]),
+        ...(route.seasonId == null
+          ? []
+          : [{ name: 'season' as const, seasonId: route.seasonId }]),
         ...(route.name === 'leagueAssessments' &&
         route.recordId != null &&
         route.page != null &&
@@ -4905,16 +5144,18 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
                 recordId: route.recordId
               },
               // An Add screen opens from its list.
-              ...(route.page === 'playersAdd' || route.page === 'assessorsAdd'
+              ...(route.page === 'playersAdd' ||
+              route.page === 'playersSeason' ||
+              route.page === 'assessorsAdd'
                 ? [
                     {
                       name: 'leagueAssessments' as const,
                       leagueId: route.leagueId,
                       recordId: route.recordId,
                       page:
-                        route.page === 'playersAdd'
-                          ? ('players' as const)
-                          : ('assessors' as const)
+                        route.page === 'assessorsAdd'
+                          ? ('assessors' as const)
+                          : ('players' as const)
                     }
                   ]
                 : [])
@@ -4927,8 +5168,8 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   if (
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||
-    route.name === 'seasonPractices' ||
-    route.name === 'scheduleSeason' ||
+    route.name === 'divisionPractices' ||
+    route.name === 'scheduleDivision' ||
     route.name === 'practicePreview' ||
     route.name === 'schedulePreview'
   ) {
@@ -4941,19 +5182,19 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
       name: 'autoScheduler' as const,
       leagueId: route.leagueId
     }
-    // A season's practices open from its last step, so they sit over it.
+    // A division's practices open from its last step, so they sit over it.
     return {
       [tab]:
         route.name === 'autoScheduler'
           ? [league, scheduler]
-          : route.name === 'seasonPractices'
+          : route.name === 'divisionPractices'
             ? [
                 league,
                 scheduler,
                 {
-                  name: 'scheduleSeason' as const,
+                  name: 'scheduleDivision' as const,
                   leagueId: route.leagueId,
-                  seasonId: route.seasonId
+                  divisionId: route.divisionId
                 },
                 route
               ]
@@ -4991,6 +5232,13 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
       teamReturn: route.teamReturn
     }
     return { [tab]: [...stackFor(settings)[tab]!, route] }
+  }
+  if (route.name === 'seasonSettings' || route.name === 'seasonPlayers') {
+    // Opened by its address, its season is underneath, so the back button
+    // lands there.
+    return {
+      [tab]: [{ name: 'season' as const, seasonId: route.seasonId }, route]
+    }
   }
   if (route.name === 'playingTimeRules') {
     const settings = {
@@ -5118,10 +5366,10 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
           userId: route.userId,
           title: '',
           tab: route.tab,
-          seasonId: route.seasonId,
+          divisionId: route.divisionId,
           teamId: route.teamId,
           year: route.year,
-          videoSeasonId: route.videoSeasonId,
+          videoDivisionId: route.videoDivisionId,
           videoTeamId: route.videoTeamId,
           videoYear: route.videoYear,
           onTeam: route.onTeam
@@ -5186,10 +5434,10 @@ function routeOf(
     if (top.name === 'team') {
       return { name: 'team', teamId: top.team.id, tab: top.tab }
     }
-    if (top.name === 'season') {
+    if (top.name === 'division') {
       return {
-        name: 'season',
-        seasonId: top.season.id,
+        name: 'division',
+        divisionId: top.division.id,
         tab: top.tab,
         when: top.when
       }
@@ -5221,10 +5469,10 @@ function routeOf(
         name: 'player',
         userId: top.userId,
         tab: top.tab,
-        seasonId: top.seasonId,
+        divisionId: top.divisionId,
         teamId: top.teamId,
         year: top.year,
-        videoSeasonId: top.videoSeasonId,
+        videoDivisionId: top.videoDivisionId,
         videoTeamId: top.videoTeamId,
         videoYear: top.videoYear,
         onTeam: top.onTeam
@@ -5364,7 +5612,7 @@ export function screenTitle(
   top: Pushed | undefined,
   teamNames?: ReadonlyMap<string, string>
 ): string {
-  // A team, season or game reached by its address carries an empty name
+  // A team, division or game reached by its address carries an empty name
   // until its screen loads one: empty is no name at all.
   const named = (name: string | null | undefined): string | undefined =>
     name == null || name === '' ? undefined : name
@@ -5374,8 +5622,8 @@ export function screenTitle(
       ? TAB_TITLES[tab]
       : ((top.name === 'team'
           ? (named(top.team.name) ?? named(teamNames?.get(top.team.id)))
-          : top.name === 'season'
-            ? named(top.season.name)
+          : top.name === 'division'
+            ? named(top.division.name)
             : top.name === 'game' || top.name === 'player'
               ? named(top.title)
               : undefined) ?? top.name))
@@ -5405,7 +5653,7 @@ function titleFor(tab: NavTabId, top: Pushed | undefined): string | undefined {
       return top.name === 'notifications' || top.name === 'notification'
         ? 'Notifications'
         : undefined
-    if (top.name === 'season') return undefined
+    if (top.name === 'division') return undefined
     if (top.name === 'teamStationTv') return 'TeamStation TV'
     if (top.name === 'account') return 'Account'
     if (top.name === 'apiKeyNew') return lstrings.api_key_new_create

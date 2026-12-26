@@ -12,7 +12,7 @@ import { wordsOf } from '../../common/search/match'
  */
 export const HOME_LISTS = 'home.lists'
 export const HOME_TEAMS = 'home.teams'
-export const HOME_SEASONS = 'home.seasons'
+export const HOME_DIVISIONS = 'home.divisions'
 export const HOME_GROUPS = 'home.groups'
 export const HOME_FOLLOWS = 'home.follows'
 export const HOME_GUARDED = 'home.guarded'
@@ -107,7 +107,7 @@ export function candidatesQueryOf(path: string): string {
 const FIXED: Record<string, string> = {
   '/me/home': HOME_LISTS,
   '/teams': HOME_TEAMS,
-  '/seasons': HOME_SEASONS,
+  '/divisions': HOME_DIVISIONS,
   '/me/groups': HOME_GROUPS,
   '/me/follows': HOME_FOLLOWS,
   '/users?guardedBy=me': HOME_GUARDED,
@@ -135,6 +135,12 @@ const BY_ID: Array<[RegExp, (id: string) => string]> = [
 const NETWORK_ONLY: RegExp[] = [
   // A private league registration requires the reader's current administrative role.
   /^\/leagues\/[^/]+\/player-registrations\/[^/]+\/?$/i,
+  // A season's players, and one assessment or draft with all under it, name
+  // children on no team, some with their ratings, to whoever may read them at
+  // that moment: a phone would go on naming them once its person no longer
+  // may. The lists of assessments and drafts name no player, and are kept.
+  /^\/seasons\/[^/]+\/players\/?$/i,
+  /^\/leagues\/[^/]+\/(assessments|drafts)\/[^/]+(\/|$)/i,
   // A conversation can include private registration dates in cards, pasted text and replies.
   /^\/me\/tess\/?$/i,
   // A stored session answer would sign the phone in as whoever was stored.
@@ -178,7 +184,16 @@ export function networkOnly(path: string): boolean {
   const pathname = at < 0 ? path : path.slice(0, at)
   if (at >= 0 && /^\/users\/?$/i.test(pathname)) {
     const query = new URLSearchParams(path.slice(at + 1))
-    if (query.has('registrationFirstName') || query.has('registrationLastName'))
+    // Whom a season, an assessment or a draft may add: again children on no
+    // team, for the administrator who asks.
+    if (
+      [
+        'registrationFirstName',
+        'registrationLastName',
+        'forSeason',
+        'poolLeague'
+      ].some(name => query.has(name))
+    )
       return true
   }
   if (pathname === '/chat' || pathname.startsWith('/chat/'))
@@ -244,14 +259,31 @@ export function keepsPointThrough(body: string, outage: unknown): boolean {
   return typeof kept === 'string' && kept === resolvedFrom(outage)
 }
 
+/** A division's whole document (`/divisions/:id`), and its brief one. */
+const DIVISION = /^\/divisions\/[^/?]+$/
+const BRIEF = '?view=brief'
+
+/** The whole document a division's brief one (`view=brief`) is a part of. */
+export function wholeDivisionOf(key: string): string | undefined {
+  if (!key.endsWith(BRIEF)) return undefined
+  const whole = key.slice(0, -BRIEF.length)
+  return DIVISION.test(whole) ? whole : undefined
+}
+
+/** The brief document that is a part of a division's whole one. */
+export function briefDivisionOf(key: string): string | undefined {
+  return DIVISION.test(key) ? `${key}${BRIEF}` : undefined
+}
+
 /**
  * The document that stands in for `key` when it is missing offline: a team's
- * plain roster for its full-name one. The full names are only ever stored
- * for a team the person manages.
+ * plain roster for its full-name one, whose full names are only ever stored
+ * for a team the person manages; and a division's whole document for its
+ * brief one, which holds the same.
  */
 export function fallbackKeyOf(key: string): string | undefined {
   const prefix = 'roster.full.'
   return key.startsWith(prefix)
     ? rosterKey(key.slice(prefix.length))
-    : undefined
+    : wholeDivisionOf(key)
 }

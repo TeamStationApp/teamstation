@@ -1,8 +1,11 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { InPlaceFade } from './InPlaceFade'
+import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 export interface SectionHeaderProps {
   title: string
@@ -18,6 +21,11 @@ export interface SectionHeaderProps {
    * words on one page.
    */
   actions?: HeaderAction[]
+  /**
+   * `actions` may join once the screen has loaded: it is as tall as they are
+   * from its first draw, so nothing below it moves when they do.
+   */
+  awaitsActions?: boolean
   /**
    * Small pills drawn immediately before the `note`, the same as `actions`:
    * an add beside the count of what it adds to.
@@ -59,16 +67,43 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     onAction,
     actionPill = false,
     actions = [],
+    awaitsActions = false,
     noteActions = [],
     titleLines = 1,
     uppercase = true
   } = props
   const styles = getStyles(useTheme())
+  // The pills on the header's first draw stand there at once, so a screen
+  // looks and measures as it loads; one that joins later fades in, and one
+  // that leaves fades out where it stood.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  const hadActions = useRef(false)
+  if (actions.length > 0) hadActions.current = true
   const pill =
     (from: 'note' | 'end') =>
     (action: HeaderAction): React.ReactElement => (
-      <Pressable
+      <Animated.View
         key={`${from}:${action.label}`}
+        entering={drawn.current ? FADE_IN : undefined}
+        exiting={FADE_OUT}
+      >
+        {pillBody(from, action)}
+      </Animated.View>
+    )
+  const endPill = (action: HeaderAction): React.ReactElement => (
+    <React.Fragment key={action.label}>
+      {pillBody('end', action)}
+    </React.Fragment>
+  )
+  function pillBody(
+    from: 'note' | 'end',
+    action: HeaderAction
+  ): React.ReactElement {
+    return (
+      <Pressable
         testID={action.testID}
         accessibilityRole="button"
         accessibilityLabel={action.accessibilityLabel ?? action.label}
@@ -90,9 +125,14 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         </View>
       </Pressable>
     )
+  }
 
   return (
-    <View style={styles.row}>
+    // Once it has held pills, or while it awaits them, as tall as they are while it has none (a save
+    // under way), so the section below does not jump up and back.
+    <View
+      style={[styles.row, (awaitsActions || hadActions.current) && styles.held]}
+    >
       <Text
         style={[styles.title, !uppercase && styles.asWritten]}
         numberOfLines={titleLines}
@@ -120,7 +160,21 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
             </View>
           </Pressable>
         )}
-        {actions.map(pill('end'))}
+        {(actions.length > 0 || hadActions.current) && (
+          // The end pills as one group: a new set (Sort and Add for Cancel
+          // and Done) fades in where the old one fades out, drawn over it,
+          // so nothing beside them moves while they cross. As tall with none
+          // (a save under way), so the old ones fade where they stood.
+          <InPlaceFade
+            id={actions.map(action => action.label).join('\n')}
+            // Pills that join a header already drawn fade in too.
+            appear={drawn.current}
+            anchor="end"
+            style={styles.held}
+          >
+            <View style={styles.right}>{actions.map(endPill)}</View>
+          </InPlaceFade>
+        )}
       </View>
     </View>
   )
@@ -142,6 +196,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   },
   asWritten: { letterSpacing: 0 },
+  held: { minHeight: 48 },
   right: {
     flexDirection: 'row',
     alignItems: 'center',

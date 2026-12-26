@@ -17,7 +17,7 @@ async function wait(ms: number): Promise<void> {
   })
 }
 
-async function draw(checked: boolean): Promise<void> {
+async function draw(checked: boolean, disabled = false): Promise<void> {
   if (root == null) {
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -29,6 +29,7 @@ async function draw(checked: boolean): Promise<void> {
         <Checkbox
           label="Out at second"
           checked={checked}
+          disabled={disabled}
           onPress={() => undefined}
         />
       </ThemeProvider>
@@ -114,5 +115,13 @@ describe('checkbox motion', function () {
     expect(mark()!.style.transform).equals('scale(1)')
     await wait(220)
     expect(fill()).equals(BLUE)
+  })
+
+  it('keeps its 48-point target, 24-point square and disabled look', async function () {
+    await draw(true, true)
+    const target = document.querySelector('[role="checkbox"]')!
+    expect(getComputedStyle(target).minWidth).equals('48px')
+    expect(getComputedStyle(square()).width).equals('24px')
+    expect(getComputedStyle(target).opacity).equals('0.5')
   })
 })

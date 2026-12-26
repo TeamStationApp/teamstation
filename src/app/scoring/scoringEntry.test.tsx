@@ -289,8 +289,8 @@ describe('game actions preserve box score and videos', function () {
     // Each line opens the player on its own side: the Stats filter, and the
     // team a coach's Settings tab edits them on.
     expect(from).deep.equals([
-      { seasonId: undefined, teamId: 'away', onTeam: 'away' },
-      { seasonId: undefined, teamId: 'home', onTeam: 'home' }
+      { divisionId: undefined, teamId: 'away', onTeam: 'away' },
+      { divisionId: undefined, teamId: 'home', onTeam: 'home' }
     ])
     await act(async () => {
       button('Videos')?.click()

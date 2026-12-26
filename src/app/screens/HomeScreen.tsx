@@ -2,31 +2,34 @@ import { asArray } from 'cleaners'
 import React, {
   useCallback,
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState
 } from 'react'
 import { Text, View } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import {
+  asDivisionGame,
   asHomeLists,
-  asSeasonGame,
   asUserMatch,
+  type DivisionGame,
+  type DivisionSummary,
+  type HomeDivision,
   type HomeLeague,
   type HomeSeason,
   type HomeTeam,
   type LiveNow,
-  type SeasonGame,
-  type SeasonSummary,
   type TeamStationClient,
   type TeamSummary,
   type UserMatch
 } from '../../common/api'
 import type { GroupKind, GroupRef } from '../../common/groupCreation'
-import { windowHomeList } from '../../common/homeList'
+import { HOME_LIST_PREVIEW, windowHomeList } from '../../common/homeList'
 import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
-import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { seasonBeside } from '../../common/seasons'
 import { creationIcons } from '../assets'
 import {
   Button,
@@ -40,14 +43,25 @@ import {
   SectionHeader,
   VideoPoster
 } from '../components'
+import { Badge } from '../components/Badge'
 import { CreationCard } from '../components/CreationCard'
-import { Expanding } from '../components/Expanding'
-import { MotionListCard } from '../components/MotionListCard'
+import { InPlaceFade } from '../components/InPlaceFade'
+import {
+  FADE_IN,
+  FADE_OUT,
+  useMovedTransition,
+  useMovedTransitions,
+  useReorderedRows
+} from '../components/presenceMotion'
+import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { columnSpace } from '../components/Screen'
+import { SlideSlot } from '../components/SlideSlot'
+import { SCREENFUL, useScreenful } from '../components/useScreenful'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
+import { plural } from '../locales/strings'
 import { loggedFetch, playbackOutcome } from '../player/playbackFetchLog'
 import { HOME_GUARDED, HOME_LISTS, HOME_RECENT } from '../sync/documentKeys'
 import { OFFLINE_UNPLAYABLE, usePhoneOffline } from '../sync/useOffline'
@@ -62,6 +76,7 @@ import {
 } from './format'
 import type { GameListOpenOptions } from './gameListOptions'
 import {
+  collapsedHomeLists,
   type HomeListExpanded,
   readHomeListExpanded,
   writeHomeListExpanded
@@ -72,7 +87,7 @@ import { runPagesOpened } from './runPages'
 export interface HomeScreenProps {
   client: TeamStationClient
   onOpenTeam: (team: TeamSummary) => void
-  onOpenSeason: (season: SeasonSummary) => void
+  onOpenDivision: (division: DivisionSummary) => void
   onOpenGame: (
     gameId: string,
     title: string,
@@ -80,6 +95,8 @@ export interface HomeScreenProps {
   ) => void
   onCreateGroup?: (kind: GroupKind) => void
   onOpenGroup?: (ref: GroupRef) => void
+  /** A season on Home's Seasons list. */
+  onOpenSeason?: (seasonId: string) => void
   /**
    * A player the person is a guardian of, opened with no team: their whole
    * career rather than one team's part of it.
@@ -106,6 +123,7 @@ interface HomeRun {
   id: string
   leagueId: string
   name: string
+  seasonName: string
   leagueName: string
   leagueUri: string | null
 }
@@ -124,20 +142,20 @@ const SLOW_LIVE_LIST_MS = 2000
 
 /**
  * The first screen: the last game played, the players you are a guardian of,
- * the teams you belong to, and the seasons you may watch.
+ * the teams you belong to, and the divisions you may watch.
  *
- * Teams above seasons, on Paul's instruction. Being *on* a team is a stronger
- * thing than being allowed to watch a season, and the person opening this app
+ * Teams above divisions, on Paul's instruction. Being *on* a team is a stronger
+ * thing than being allowed to watch a division, and the person opening this app
  * is usually looking for one child's team — so the teams are the first thing
- * under the thumb, and the seasons are there for the wider wander. That
+ * under the thumb, and the divisions are there for the wider wander. That
  * child, for a guardian, is "Your Players", just above the teams.
  */
 export function HomeScreen(props: HomeScreenProps): React.ReactElement {
-  const { client, onOpenTeam, onOpenSeason, onOpenGame } = props
+  const { client, onOpenTeam, onOpenDivision, onOpenGame } = props
   const now = props.now ?? Date.now
   /** The newest played game, when it started less than three days ago. */
   const inWindow = useCallback(
-    (game: SeasonGame | null | undefined): SeasonGame | undefined =>
+    (game: DivisionGame | null | undefined): DivisionGame | undefined =>
       game != null && recentGameIsCurrent(game.startAt, now())
         ? game
         : undefined,
@@ -150,15 +168,13 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
 
   const [players, setPlayers] = useState<UserMatch[]>([])
   const [teams, setTeams] = useState<HomeTeam[]>([])
+  // Newest first, as the server sorts them.
   const [seasons, setSeasons] = useState<HomeSeason[]>([])
+  const [divisions, setDivisions] = useState<HomeDivision[]>([])
   const [leagues, setLeagues] = useState<HomeLeague[]>([])
-  const [expanded, setExpanded] = useState<HomeListExpanded>({
-    teams: false,
-    seasons: false,
-    leagues: false
-  })
+  const [expanded, setExpanded] = useState<HomeListExpanded>(collapsedHomeLists)
   const [runs, setRuns] = useState<HomeRun[]>([])
-  const [recent, setRecent] = useState<SeasonGame | undefined>(undefined)
+  const [recent, setRecent] = useState<DivisionGame | undefined>(undefined)
   const [live, setLive] = useState<LiveNow[]>([])
   const [liveUrl, setLiveUrl] = useState<string | undefined>(undefined)
   /** Which game `liveUrl` belongs to, so it is not asked for twice. */
@@ -194,7 +210,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   /** The recent game as the phone last stored it, until the read returns. */
   const paintRecent = useCallback(async (): Promise<void> => {
     const latest = beginRecent()
-    const stored = await client.cached(HOME_RECENT, asArray(asSeasonGame))
+    const stored = await client.cached(HOME_RECENT, asArray(asDivisionGame))
     if (latest() && stored != null) setRecent(inWindow(stored[0]))
   }, [client, beginRecent, inWindow])
   // Each of Home's three loads waits for the home scope's acknowledgement,
@@ -367,7 +383,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       if (!current()) return
       setPlayers(guarded)
       setTeams(home.teams)
-      setSeasons(home.seasons)
+      setSeasons(home.seasons ?? [])
+      setDivisions(home.divisions)
       setLeagues(home.leagues)
       setError(undefined)
       loaded.current?.()
@@ -392,7 +409,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     ])
     if (!current() || stored == null) return
     setTeams(stored.teams)
-    setSeasons(stored.seasons)
+    setSeasons(stored.seasons ?? [])
+    setDivisions(stored.divisions)
     setLeagues(stored.leagues)
     setPlayers(guarded ?? [])
     setLoading(false)
@@ -400,7 +418,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   // A play names its game alone: the lists show no game, so they let it
   // pass, and the recent game and what is live take it. A write that moves
   // what the lists count (a game going final, a video, a new game) names
-  // the game's teams and season too, and those the lists read.
+  // the game's teams and division too, and those the lists read.
   const refreshLists = useScreenScope(loadLists, client, paintLists, {
     passGameNotices: true
   })
@@ -409,17 +427,17 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   }, [refreshLists])
 
   /**
-   * The leagues Home knows of, from its leagues and its seasons' leagues:
+   * The leagues Home knows of, from its leagues and its divisions' leagues:
    * each is asked for its open assessments and started drafts.
    */
   const runLeagues = new Map<string, { name: string; uri: string | null }>()
   for (const league of leagues)
     runLeagues.set(league.id, { name: league.name, uri: league.imageUrl })
-  for (const season of seasons) {
-    if (season.leagueId == null || runLeagues.has(season.leagueId)) continue
-    runLeagues.set(season.leagueId, {
-      name: season.name,
-      uri: season.leaguePictureUrl ?? null
+  for (const division of divisions) {
+    if (division.leagueId == null || runLeagues.has(division.leagueId)) continue
+    runLeagues.set(division.leagueId, {
+      name: division.name,
+      uri: division.leaguePictureUrl ?? null
     })
   }
   const runKey = JSON.stringify([...runLeagues.keys()].sort())
@@ -475,7 +493,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                 ...base,
                 kind: 'assessment' as const,
                 id: a.id,
-                name: a.name
+                name: a.name,
+                seasonName: a.season.name
               }))
           )
           .catch(unread),
@@ -488,7 +507,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                 ...base,
                 kind: 'draft' as const,
                 id: d.id,
-                name: d.name
+                name: d.name,
+                seasonName: d.season.name
               }))
           )
           .catch(unread)
@@ -520,8 +540,138 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     }
   }, [client, runKey, wantsRuns, offline, runsAsked])
 
+  // What Home draws, worked out before the loading line below: the rows that
+  // come and go are kept by hooks, which every render must reach.
+  const teamWindow = useMemo(
+    () => windowHomeList(teams, expanded.teams),
+    [teams, expanded.teams]
+  )
+  // Seasons are made in their league, never from Home.
+  const seasonWindow = useMemo(
+    () => windowHomeList(seasons, expanded.seasonList),
+    [seasons, expanded.seasonList]
+  )
+  const divisionWindow = useMemo(
+    () => windowHomeList(divisions, expanded.divisions),
+    [divisions, expanded.divisions]
+  )
+  const leagueWindow = useMemo(
+    () => windowHomeList(leagues, expanded.leagues),
+    [leagues, expanded.leagues]
+  )
+  // Two games at once is rare and it does happen — a family with a child on
+  // each of two teams, on a Saturday. The first plays in the card; the rest
+  // are rows, because two streams playing at once on one screen is nobody's
+  // idea of a home page.
+  const moreLive = useMemo(() => live.slice(1), [live])
+  // Rows that come with their section come as part of it; only rows that
+  // join a section already drawn grow in on their own.
+  const sectionWas = useRef<Partial<Record<Section, boolean>>>({})
+  const playerRows = useLeaving(players, playerKey)
+  const liveRows = useLeaving(moreLive, liveKey)
+  const runRows = useLeaving(runs, runKeyOf)
+  // More can bring every team or division of a long-lived league at once: a
+  // screenful past the preview grows in, and the rows below it then stand.
+  const longList = (
+    section: 'teams' | 'seasons' | 'divisions' | 'leagues'
+  ): { size: number; stands: boolean } => ({
+    size: HOME_LIST_PREVIEW + SCREENFUL,
+    stands: sectionWas.current[section] !== true
+  })
+  const teamRows = useScreenful(teamWindow.rows, rowKey, longList('teams'))
+  const seasonRows = useScreenful(
+    seasonWindow.rows,
+    rowKey,
+    longList('seasons')
+  )
+  const divisionRows = useScreenful(
+    divisionWindow.rows,
+    rowKey,
+    longList('divisions')
+  )
+  const leagueRows = useScreenful(
+    leagueWindow.rows,
+    rowKey,
+    longList('leagues')
+  )
+
+  const counts = {
+    league: leagues.length,
+    division: divisions.length,
+    team: teams.length
+  }
+  const missingKinds = (['league', 'division', 'team'] as const).filter(
+    kind => counts[kind] === 0
+  )
+  const canCreate = props.onCreateGroup != null && error == null
+  // Nothing at all: the cards lead. Otherwise each kind still missing has
+  // its card below everything the person already has.
+  const showEmptyHero = canCreate && missingKinds.length === 3
+  const heroCards = useLeaving(
+    useKinds(showEmptyHero ? missingKinds : []),
+    kindKey
+  )
+  const trailingCards = useLeaving(
+    useKinds(canCreate && !showEmptyHero ? missingKinds : []),
+    kindKey
+  )
+
+  // Which sections Home draws below the hero, in order.
+  const showing = {
+    live: live.length > 0 && !offline,
+    recent: recent != null,
+    players: players.length > 0,
+    runs: runs.length > 0,
+    umpire: props.onOpenUmpireSchedule != null,
+    teams: counts.team > 0,
+    seasons: seasons.length > 0,
+    divisions: counts.division > 0,
+    leagues: counts.league > 0,
+    create: canCreate && !showEmptyHero && missingKinds.length > 0
+  }
+  const anySection = Object.values(showing).some(Boolean)
+  const drawn = { ...showing, hero: showEmptyHero }
+  useEffect(() => {
+    sectionWas.current = drawn
+  })
+  const joins = (section: Section, fresh: boolean): boolean =>
+    fresh && sectionWas.current[section] === true
+  // With Reduce Motion on, what is below a row or a section that comes or
+  // goes moves to its new place through a cross-fade: the rows of a section
+  // when their own list changes, and a section when anything on Home does.
+  const listed = {
+    hero: shownKeys(heroCards),
+    live: shownKeys(liveRows),
+    players: shownKeys(playerRows),
+    runs: shownKeys(runRows),
+    teams: shownKeys(teamRows),
+    seasons: shownKeys(seasonRows),
+    divisions: shownKeys(divisionRows),
+    leagues: shownKeys(leagueRows),
+    create: shownKeys(trailingCards)
+  }
+  const rowMoved = useMovedTransitions(listed)
+  // A season whose first day moved slides to its new place. Nobody drops one.
+  const dropped = useRef(false)
+  const seasonsReordered = useReorderedRows(seasonRows.entries, dropped)
+  const moved = useMovedTransition(
+    [
+      error != null,
+      recentError != null,
+      ...Object.values(drawn),
+      ...Object.values(listed)
+    ].join(' ')
+  )
+
+  // The words and the page give way to each other in place.
+  const faded = (state: string, body: React.ReactNode): React.ReactElement => (
+    <InPlaceFade id={state} fill>
+      {body}
+    </InPlaceFade>
+  )
   if (loading) {
-    return (
+    return faded(
+      'loading',
       <Screen>
         <Text style={styles.muted}>Loading…</Text>
       </Screen>
@@ -537,18 +687,6 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       recent.homeScore != null ||
       recent.awayScore != null)
 
-  const teamWindow = windowHomeList(teams, expanded.teams)
-  const seasonWindow = windowHomeList(seasons, expanded.seasons)
-  const leagueWindow = windowHomeList(leagues, expanded.leagues)
-  const counts = {
-    league: leagues.length,
-    season: seasons.length,
-    team: teams.length
-  }
-  const missingKinds = (['league', 'season', 'team'] as const).filter(
-    kind => counts[kind] === 0
-  )
-  const canCreate = props.onCreateGroup != null && error == null
   const titleOf = (kind: GroupKind): string =>
     `${kind[0].toUpperCase()}${kind.slice(1)}`
   /**
@@ -583,432 +721,656 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
         leagueUri: group.leaguePictureUrl
       }}
       subtitle={
-        group.kind === 'season'
-          ? seasonPeriodLabel(group.startsOn, group.endsOn)
+        group.kind === 'division'
+          ? seasonBeside(group.name, group.season)
           : (group.parentNames[0] ??
             (group.locality == null
               ? undefined
               : localityLabel(group.locality)))
       }
-      badgeLabel="Following"
-      badgeTone="neutral"
+      end={<FollowingBadge shown />}
       onPress={() => {
         props.onOpenGroup?.({ kind: group.kind, id: group.id })
       }}
     />
   )
-  // Nothing at all: the cards lead. Otherwise each kind still missing has
-  // its card below everything the person already has.
-  const showEmptyHero = canCreate && missingKinds.length === 3
   const descriptions: Record<GroupKind, string> = {
     league:
-      'Create an organization that runs multiple seasons or tournaments. Leagues represent a longstanding organization that runs repeated seasons with new or recurring teams.',
-    season:
-      'Create a season or tournament with a game schedule for selected teams. A season is a time-scoped duration of games such as Spring 2027, Fall 2026, or 2026 Labor Day Classic. Seasons can be standalone or managed by a league.',
-    team: 'A team is a collection of coaches, staff, and players that can stand alone, be added to a season, and be managed by staff of the team, its parent seasons, or its parent league.'
+      'Create an organization that runs multiple divisions or tournaments. Leagues represent a longstanding organization that runs repeated divisions with new or recurring teams.',
+    division:
+      'Create a division or tournament with a game schedule for selected teams. A division is a time-scoped duration of games such as Spring 2027, Fall 2026, or 2026 Labor Day Classic. Divisions can be standalone or managed by a league.',
+    team: 'A team is a collection of coaches, staff, and players that can stand alone, be added to a division, and be managed by staff of the team, its parent divisions, or its parent league.'
   }
-  // The cards keep their room from whatever Home draws after them.
-  const creationCards = (
-    kinds: readonly GroupKind[],
-    followed: boolean
+  const sectionGap = theme.rem(theme.spaceMdRem)
+  const columnGap = columnSpace(theme)
+  /**
+   * One row of a section's card in its own `Reveal`: a row that joins the
+   * section grows in, and one that leaves collapses out and then leaves the
+   * card.
+   */
+  const rowReveal = <T,>(
+    section: ListSection,
+    rows: Leaving<T>,
+    entry: LeavingEntry<T> & { near?: boolean },
+    row: React.ReactElement
   ): React.ReactElement => (
-    <View
-      style={{
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 16,
-        marginBottom: followed ? 20 : 0
+    <Reveal
+      key={entry.key}
+      shown={entry.shown}
+      // Rows that pass one another cover each other's words.
+      boxStyle={section === 'seasons' ? styles.seasonRow : undefined}
+      appear={joins(section, entry.fresh) && entry.near !== false}
+      layout={
+        (section === 'seasons' ? seasonsReordered.layout : undefined) ??
+        rowMoved[section]
+      }
+      onGone={() => {
+        rows.gone(entry.key)
       }}
     >
-      {kinds.map(kind => (
-        <CreationCard
-          key={kind}
-          title={`Create ${kind[0].toUpperCase()}${kind.slice(1)}`}
-          icon={creationIcons[kind]}
-          description={descriptions[kind]}
-          onPress={() => props.onCreateGroup?.(kind)}
-        />
+      {row}
+    </Reveal>
+  )
+  // The cards keep their room from whatever Home draws after them.
+  const creationCards = (
+    section: ListSection,
+    cards: Leaving<GroupKind>,
+    followed: boolean
+  ): React.ReactElement => (
+    <View style={[styles.creationCards, followed && styles.creationLeads]}>
+      {cards.entries.map(entry => (
+        <Reveal
+          key={entry.key}
+          shown={entry.shown}
+          appear={joins(section, entry.fresh)}
+          layout={rowMoved[section]}
+          boxStyle={styles.creationCard}
+          onGone={() => {
+            cards.gone(entry.key)
+          }}
+        >
+          <CreationCard
+            title={`Create ${titleOf(entry.item)}`}
+            icon={creationIcons[entry.item]}
+            description={descriptions[entry.item]}
+            onPress={() => props.onCreateGroup?.(entry.item)}
+          />
+        </Reveal>
       ))}
     </View>
   )
-  // What Home draws below the hero, in order. The hero keeps its room from
-  // the first of them; with none, it is the page's last card and ends it.
-  const sections = [
-    live.length > 0 && !offline && (
-      <View key="live" style={styles.section}>
-        <SectionHeader title="Live now" />
-        <Card style={styles.gameCard}>
-          <View style={styles.livePoster}>
-            <LivePill />
-            <VideoPoster
-              size="hero"
-              videoUrl={shown ? liveUrl : undefined}
-              // From where the game is now, as every live viewer plays it.
-              live
-              onVideoGone={() => {
-                // The player has given up on that address. Forgetting which
-                // game it belonged to is all it takes: the next look asks
-                // for a fresh one, which is what a server restarted mid-game
-                // leaves everybody needing.
-                playing.current = undefined
-                setLiveUrl(undefined)
+  /**
+   * A section below the hero, in its own `Reveal`: one that gets its first
+   * row grows in and pushes what is below it down, and one that empties
+   * collapses.
+   */
+  const section = (
+    name: keyof typeof showing,
+    body: () => React.ReactElement
+  ): React.ReactElement => (
+    <Reveal
+      key={name}
+      testID={`home-${name}`}
+      shown={showing[name]}
+      gapBefore={columnGap}
+      layout={moved}
+    >
+      {showing[name] && body()}
+    </Reveal>
+  )
+  return faded(
+    'page',
+    <Screen>
+      <Reveal shown={error != null} gapAfter={columnGap} layout={moved}>
+        {error != null && <Text style={styles.error}>{error}</Text>}
+      </Reveal>
+      <Reveal shown={recentError != null} gapAfter={columnGap} layout={moved}>
+        {recentError != null && <Text style={styles.error}>{recentError}</Text>}
+      </Reveal>
+      <Reveal shown={showEmptyHero} gapAfter={columnGap} layout={moved}>
+        {showEmptyHero && creationCards('hero', heroCards, anySection)}
+      </Reveal>
+      {section('live', () => (
+        <View style={styles.section}>
+          <SectionHeader title="Live now" />
+          <Card style={styles.gameCard}>
+            <View style={styles.livePoster}>
+              <LivePill />
+              <VideoPoster
+                size="hero"
+                videoUrl={shown ? liveUrl : undefined}
+                // From where the game is now, as every live viewer plays it.
+                live
+                onVideoGone={() => {
+                  // The player has given up on that address. Forgetting which
+                  // game it belonged to is all it takes: the next look asks
+                  // for a fresh one, which is what a server restarted mid-game
+                  // leaves everybody needing.
+                  playing.current = undefined
+                  setLiveUrl(undefined)
+                }}
+              />
+            </View>
+            <Text style={styles.gameMeta}>
+              {live[0].awayTeamName} at {live[0].homeTeamName}
+              {live[0].startedAt == null
+                ? ''
+                : ` · started ${startedAtLabel(live[0].startedAt)}`}
+              {live[0].angles > 1 ? ` · ${live[0].angles} cameras` : ''}
+            </Text>
+            <Button
+              label="Watch live"
+              icon="play_arrow"
+              onPress={() => {
+                onOpenGame(live[0].gameId, liveTitle(live[0]), {
+                  autoPlay: true
+                })
               }}
             />
+          </Card>
+          {liveRows.entries.map(entry => {
+            const game = entry.item
+            return (
+              <Reveal
+                key={entry.key}
+                shown={entry.shown}
+                appear={joins('live', entry.fresh)}
+                gapBefore={sectionGap}
+                layout={rowMoved.live}
+                onGone={() => {
+                  liveRows.gone(entry.key)
+                }}
+              >
+                <ListCard>
+                  <ListRow
+                    title={liveTitle(game)}
+                    subtitle={[
+                      game.startedAt == null
+                        ? undefined
+                        : `started ${startedAtLabel(game.startedAt)}`,
+                      game.angles > 1 ? `${game.angles} cameras` : undefined
+                    ]
+                      .filter(part => part != null)
+                      .join(' · ')}
+                    group={{
+                      kind: 'team',
+                      id: game.homeTeamId,
+                      name: game.homeTeamName
+                    }}
+                    badgeLabel="live"
+                    badgeTone="live"
+                    onPress={() => {
+                      onOpenGame(game.gameId, liveTitle(game), {
+                        autoPlay: true
+                      })
+                    }}
+                  />
+                </ListCard>
+              </Reveal>
+            )
+          })}
+        </View>
+      ))}
+      {section('recent', () => {
+        const game = recent!
+        return (
+          <View style={styles.section}>
+            <SectionHeader title="Recent game" />
+            <Card>
+              {/*
+                  Another game takes the card's place by fading, keyed on its
+                  id: the one before fades out as it fades in.
+                */}
+              <Animated.View
+                key={game.id}
+                testID={`recent-game-${game.id}`}
+                entering={FADE_IN}
+                exiting={FADE_OUT}
+                style={styles.gameCard}
+              >
+                {/*
+                    Over a picture the card has no line of its own for the
+                    date, so it sits above; drawn plainly, the card carries
+                    it, with the status on the same line at the right.
+                  */}
+                {game.posterUrl != null && game.posterUrl !== '' && (
+                  <Text style={styles.gameMeta}>
+                    {shortDate(game.startAt)}
+                    {game.venue == null ? '' : ` · ${game.venue}`}
+                  </Text>
+                )}
+                <GameHeroCard
+                  awayTeamId={game.awayTeamId}
+                  homeTeamId={game.homeTeamId}
+                  awayName={game.awayTeamName}
+                  homeName={game.homeTeamName}
+                  awayScore={game.awayScore}
+                  homeScore={game.homeScore}
+                  status={gameStatusLine(game)}
+                  pendingApproval={game.pendingApproval}
+                  live={game.isGameLive === true}
+                  date={shortDate(game.startAt)}
+                  venue={game.venue ?? undefined}
+                  winner={winnerOf(game)}
+                  awayLogoUrl={game.awayLogoUrl}
+                  homeLogoUrl={game.homeLogoUrl}
+                  posterUrl={game.posterUrl}
+                  videoUrl={offline || !shown ? undefined : recentUrl}
+                  videoLive={recentLive && !offline}
+                />
+                {/*
+                    Two buttons, not one. There was no way to reach a box
+                    score from this screen at all: a game that was scored and
+                    never filmed had nothing to press.
+                  */}
+                <View style={styles.actions}>
+                  {game.videoCount > 0 && offline && game.isLive && (
+                    <Text style={styles.muted}>{OFFLINE_UNPLAYABLE}</Text>
+                  )}
+                  {game.videoCount > 0 && !(offline && game.isLive) && (
+                    <Button
+                      label="Watch"
+                      icon="play_arrow"
+                      style={styles.action}
+                      onPress={() => {
+                        onOpenGame(game.id, matchup(game), { autoPlay: true })
+                      }}
+                    />
+                  )}
+                  {recentPublished && (
+                    <Button
+                      label="Box Score"
+                      icon="format_list_bulleted"
+                      kind="secondary"
+                      style={styles.action}
+                      onPress={() => {
+                        onOpenGame(game.id, matchup(game), { tab: 'boxScore' })
+                      }}
+                    />
+                  )}
+                  {game.pendingApproval && game.pendingRequestId != null && (
+                    <Button
+                      label="Open game proposal"
+                      kind="secondary"
+                      style={styles.action}
+                      onPress={() => {
+                        onOpenGame(game.id, matchup(game), {
+                          pendingRequestId: game.pendingRequestId
+                        })
+                      }}
+                    />
+                  )}
+                </View>
+              </Animated.View>
+            </Card>
           </View>
-          <Text style={styles.gameMeta}>
-            {live[0].awayTeamName} at {live[0].homeTeamName}
-            {live[0].startedAt == null
-              ? ''
-              : ` · started ${startedAtLabel(live[0].startedAt)}`}
-            {live[0].angles > 1 ? ` · ${live[0].angles} cameras` : ''}
-          </Text>
-          <Button
-            label="Watch live"
-            icon="play_arrow"
-            onPress={() => {
-              onOpenGame(live[0].gameId, liveTitle(live[0]), {
-                autoPlay: true
-              })
-            }}
-          />
-        </Card>
-
-        {/*
-            Two games at once is rare and it does happen — a family with a
-            child on each of two teams, on a Saturday. The first plays in the
-            card; the rest are rows, because two streams playing at once on one
-            screen is nobody's idea of a home page.
-          */}
-        {live.slice(1).map(game => (
-          <ListCard key={game.videoId}>
+        )
+      })}
+      {section('players', () => (
+        <View style={styles.section}>
+          <SectionHeader title="Your Players" />
+          <ListCard>
+            {playerRows.entries.map(entry => {
+              const player = entry.item
+              const name = player.shortName ?? String(player.userId)
+              return rowReveal(
+                'players',
+                playerRows,
+                entry,
+                <ListRow
+                  title={name}
+                  person={{
+                    userId: player.userId,
+                    uri: player.avatarUrl
+                  }}
+                  onPress={() => {
+                    props.onOpenPlayer?.(player.userId, name)
+                  }}
+                />
+              )
+            })}
+          </ListCard>
+        </View>
+      ))}
+      {section('runs', () => (
+        <View style={styles.section}>
+          <SectionHeader title="Assessments and Drafts" />
+          <ListCard>
+            {runRows.entries.map(entry => {
+              const run = entry.item
+              return rowReveal(
+                'runs',
+                runRows,
+                entry,
+                <ListRow
+                  title={
+                    run.kind === 'assessment' ? 'Run Assessment' : 'Run Draft'
+                  }
+                  subtitle={`${run.name} · ${run.seasonName}`}
+                  group={{
+                    kind: 'league',
+                    id: run.leagueId,
+                    name: run.leagueName,
+                    uri: run.leagueUri
+                  }}
+                  onPress={() => {
+                    if (run.kind === 'assessment')
+                      props.onOpenAssessment?.(run.leagueId, run.id)
+                    else props.onOpenDraft?.(run.leagueId, run.id)
+                  }}
+                />
+              )
+            })}
+          </ListCard>
+        </View>
+      ))}
+      {section('umpire', () => (
+        <View style={styles.section}>
+          <SectionHeader title="Help Umpire" />
+          <ListCard>
             <ListRow
-              title={liveTitle(game)}
-              subtitle={[
-                game.startedAt == null
-                  ? undefined
-                  : `started ${startedAtLabel(game.startedAt)}`,
-                game.angles > 1 ? `${game.angles} cameras` : undefined
-              ]
-                .filter(part => part != null)
-                .join(' · ')}
-              group={{
-                kind: 'team',
-                id: game.homeTeamId,
-                name: game.homeTeamName
-              }}
-              badgeLabel="live"
-              badgeTone="live"
-              onPress={() => {
-                onOpenGame(game.gameId, liveTitle(game), { autoPlay: true })
-              }}
+              title="Umpire Schedule"
+              leading={
+                <ButtonIcon>
+                  <UmpireMaskDrawing
+                    size={theme.rem(1.6)}
+                    color={theme.primaryTextColor}
+                  />
+                </ButtonIcon>
+              }
+              onPress={props.onOpenUmpireSchedule}
             />
           </ListCard>
-        ))}
-      </View>
-    ),
-
-    recent != null && (
-      <View key="recent" style={styles.section}>
-        <SectionHeader title="Recent game" />
-        <Card style={styles.gameCard}>
-          {/*
-              Over a picture the card has no line of its own for the date, so
-              it sits above; drawn plainly, the card carries it, with the
-              status on the same line at the right.
-            */}
-          {recent.posterUrl != null && recent.posterUrl !== '' && (
-            <Text style={styles.gameMeta}>
-              {shortDate(recent.startAt)}
-              {recent.venue == null ? '' : ` · ${recent.venue}`}
-            </Text>
-          )}
-          <GameHeroCard
-            awayTeamId={recent.awayTeamId}
-            homeTeamId={recent.homeTeamId}
-            awayName={recent.awayTeamName}
-            homeName={recent.homeTeamName}
-            awayScore={recent.awayScore}
-            homeScore={recent.homeScore}
-            status={gameStatusLine(recent)}
-            pendingApproval={recent.pendingApproval}
-            live={recent.isGameLive === true}
-            date={shortDate(recent.startAt)}
-            venue={recent.venue ?? undefined}
-            winner={winnerOf(recent)}
-
-            awayLogoUrl={recent.awayLogoUrl}
-            homeLogoUrl={recent.homeLogoUrl}
-            posterUrl={recent.posterUrl}
-            videoUrl={offline || !shown ? undefined : recentUrl}
-            videoLive={recentLive && !offline}
-          />
-          {/*
-              Two buttons, not one. There was no way to reach a box score from
-              this screen at all: a game that was scored and never filmed had
-              nothing to press.
-            */}
-          <View style={styles.actions}>
-            {recent.videoCount > 0 && offline && recent.isLive && (
-              <Text style={styles.muted}>{OFFLINE_UNPLAYABLE}</Text>
-            )}
-            {recent.videoCount > 0 && !(offline && recent.isLive) && (
-              <Button
-                label="Watch"
-                icon="play_arrow"
-                style={styles.action}
-                onPress={() => {
-                  onOpenGame(recent.id, matchup(recent), { autoPlay: true })
-                }}
-              />
-            )}
-            {recentPublished && (
-              <Button
-                label="Box Score"
-                icon="format_list_bulleted"
-                kind="secondary"
-                style={styles.action}
-                onPress={() => {
-                  onOpenGame(recent.id, matchup(recent), { tab: 'boxScore' })
-                }}
-              />
-            )}
-            {recent.pendingApproval && recent.pendingRequestId != null && (
-              <Button
-                label="Open game proposal"
-                kind="secondary"
-                style={styles.action}
-                onPress={() => {
-                  onOpenGame(recent.id, matchup(recent), {
-                    pendingRequestId: recent.pendingRequestId
-                  })
-                }}
-              />
-            )}
-          </View>
-        </Card>
-      </View>
-    ),
-
-    players.length > 0 && (
-      <View key="players" style={styles.section}>
-        <SectionHeader title="Your Players" />
-        <ListCard>
-          {players.map(player => {
-            const name = player.shortName ?? String(player.userId)
-            return (
-              <ListRow
-                key={player.userId}
-                title={name}
-                person={{
-                  userId: player.userId,
-                  uri: player.avatarUrl
-                }}
-                onPress={() => {
-                  props.onOpenPlayer?.(player.userId, name)
-                }}
-              />
-            )
+        </View>
+      ))}
+      {section('teams', () => (
+        <View style={styles.section}>
+          <SectionHeader title="Your teams" actions={sectionActions('team')} />
+          <ListCard>
+            {teamRows.entries.map(entry => {
+              const row = entry.item
+              return rowReveal(
+                'teams',
+                teamRows,
+                entry,
+                row.source === 'follow' ? (
+                  followedRow(row)
+                ) : (
+                  <ListRow
+                    title={row.name}
+                    subtitle={subtitleFor(row)}
+                    group={{
+                      kind: 'team',
+                      id: row.id,
+                      name: row.name,
+                      uri: row.logoUrl
+                    }}
+                    onPress={() => {
+                      onOpenTeam(row)
+                    }}
+                    end={<FollowingBadge shown={false} />}
+                  />
+                )
+              )
+            })}
+          </ListCard>
+          {listToggle('teams', teamWindow, sectionGap, rowMoved.teams, () => {
+            toggleList('teams')
           })}
-        </ListCard>
-      </View>
-    ),
-
-    // Grows open once its rows arrive and collapses with none, so the
-    // sections below slide rather than jump; gently, so its last line fades
-    // with it rather than being cut off whole.
-    <Expanding
-      key="runs"
-      testID="home-runs"
-      open={runs.length > 0}
-      appear
-      gentle
-      gap={columnSpace(theme)}
-    >
-      <View style={styles.section}>
-        <SectionHeader title="Assessments and Drafts" />
-        <MotionListCard testID="home-runs-rows">
-          {runs.map(run => (
-            <ListRow
-              key={run.kind + ':' + run.id}
-              title={run.kind === 'assessment' ? 'Run Assessment' : 'Run Draft'}
-              subtitle={run.name}
-              group={{
-                kind: 'league',
-                id: run.leagueId,
-                name: run.leagueName,
-                uri: run.leagueUri
-              }}
-              onPress={() => {
-                if (run.kind === 'assessment')
-                  props.onOpenAssessment?.(run.leagueId, run.id)
-                else props.onOpenDraft?.(run.leagueId, run.id)
-              }}
-            />
-          ))}
-        </MotionListCard>
-      </View>
-    </Expanding>,
-
-    props.onOpenUmpireSchedule != null && (
-      <View key="umpire" style={styles.section}>
-        <SectionHeader title="Help Umpire" />
-        <ListCard>
-          <ListRow
-            title="Umpire Schedule"
-            leading={
-              <ButtonIcon>
-                <UmpireMaskDrawing
-                  size={theme.rem(1.6)}
-                  color={theme.primaryTextColor}
+        </View>
+      ))}
+      {section('seasons', () => (
+        <View style={styles.section}>
+          <SectionHeader title="Seasons" />
+          <ListCard>
+            {seasonsReordered.rows.map(entry => {
+              const season = entry.item
+              return rowReveal(
+                'seasons',
+                seasonRows,
+                entry,
+                <ListRow
+                  title={season.name}
+                  subtitle={plural(
+                    season.divisions,
+                    '%s division',
+                    '%s divisions'
+                  )}
+                  // The league's emblem: a season has no picture of its own.
+                  group={{
+                    kind: 'league',
+                    id: season.leagueId,
+                    name: season.leagueName ?? season.name,
+                    uri: season.leaguePictureUrl
+                  }}
+                  onPress={() => {
+                    props.onOpenSeason?.(season.id)
+                  }}
                 />
-              </ButtonIcon>
+              )
+            })}
+          </ListCard>
+          {listToggle(
+            'seasons',
+            seasonWindow,
+            sectionGap,
+            rowMoved.seasons,
+            () => {
+              toggleList('seasonList')
             }
-            onPress={props.onOpenUmpireSchedule}
+          )}
+        </View>
+      ))}
+      {section('divisions', () => (
+        <View style={styles.section}>
+          <SectionHeader
+            title="Divisions"
+            actions={sectionActions('division')}
           />
-        </ListCard>
-      </View>
-    ),
-
-    counts.team > 0 && (
-      <View key="teams" style={styles.section}>
-        <SectionHeader title="Your teams" actions={sectionActions('team')} />
-        <ListCard>
-          {teamWindow.rows.map(row => {
-            if (row.source === 'follow') {
-              return <View key={row.id}>{followedRow(row)}</View>
+          <ListCard>
+            {divisionRows.entries.map(entry => {
+              const row = entry.item
+              return rowReveal(
+                'divisions',
+                divisionRows,
+                entry,
+                row.source === 'follow' ? (
+                  followedRow(row)
+                ) : (
+                  <ListRow
+                    title={row.name}
+                    // Its season, the way to tell its divisions apart.
+                    subtitle={seasonBeside(row.name, row.season)}
+                    group={{
+                      kind: 'division',
+                      id: row.id,
+                      leagueId: row.leagueId,
+                      name: row.name,
+                      uri: row.logoUrl,
+                      leagueUri: row.leaguePictureUrl
+                    }}
+                    onPress={() => {
+                      props.onOpenGroup == null
+                        ? onOpenDivision(row)
+                        : props.onOpenGroup({ kind: 'division', id: row.id })
+                    }}
+                    end={<FollowingBadge shown={false} />}
+                  />
+                )
+              )
+            })}
+          </ListCard>
+          {listToggle(
+            'divisions',
+            divisionWindow,
+            sectionGap,
+            rowMoved.divisions,
+            () => {
+              toggleList('divisions')
             }
-            const team = row
-            return (
-              <ListRow
-                key={team.id}
-                title={team.name}
-                subtitle={subtitleFor(team)}
-                group={{
-                  kind: 'team',
-                  id: team.id,
-                  name: team.name,
-                  uri: team.logoUrl
-                }}
-                onPress={() => {
-                  onOpenTeam(team)
-                }}
-              />
-            )
-          })}
-        </ListCard>
-        {listToggle('teams', teamWindow, () => {
-          toggleList('teams')
-        })}
-      </View>
-    ),
-
-    counts.season > 0 && (
-      <View key="seasons" style={styles.section}>
-        <SectionHeader title="Seasons" actions={sectionActions('season')} />
-        <ListCard>
-          {seasonWindow.rows.map(row => {
-            if (row.source === 'follow') {
-              return <View key={row.id}>{followedRow(row)}</View>
+          )}
+        </View>
+      ))}
+      {section('leagues', () => (
+        <View style={styles.section}>
+          <SectionHeader
+            title="Your leagues"
+            actions={sectionActions('league')}
+          />
+          <ListCard>
+            {leagueRows.entries.map(entry => {
+              const row = entry.item
+              return rowReveal(
+                'leagues',
+                leagueRows,
+                entry,
+                row.source === 'follow' ? (
+                  followedRow(row)
+                ) : (
+                  <ListRow
+                    title={row.name}
+                    group={{
+                      kind: 'league',
+                      id: row.id,
+                      name: row.name,
+                      uri: row.imageUrl
+                    }}
+                    onPress={() => {
+                      props.onOpenGroup?.({ kind: 'league', id: row.id })
+                    }}
+                    end={<FollowingBadge shown={false} />}
+                  />
+                )
+              )
+            })}
+          </ListCard>
+          {listToggle(
+            'leagues',
+            leagueWindow,
+            sectionGap,
+            rowMoved.leagues,
+            () => {
+              toggleList('leagues')
             }
-            const season = row
-            return (
-              <ListRow
-                key={season.id}
-                title={season.name}
-                subtitle={`${season.teams} teams · ${season.games} games · ${season.videos} videos`}
-                group={{
-                  kind: 'season',
-                  id: season.id,
-                  leagueId: season.leagueId,
-                  name: season.name,
-                  uri: season.logoUrl,
-                  leagueUri: season.leaguePictureUrl
-                }}
-                badgeLabel={season.term ?? undefined}
-                badgeTone="neutral"
-                onPress={() => {
-                  props.onOpenGroup == null
-                    ? onOpenSeason(season)
-                    : props.onOpenGroup({ kind: 'season', id: season.id })
-                }}
-              />
-            )
-          })}
-        </ListCard>
-        {listToggle('seasons', seasonWindow, () => {
-          toggleList('seasons')
-        })}
-      </View>
-    ),
-    counts.league > 0 && (
-      <View key="leagues" style={styles.section}>
-        <SectionHeader
-          title="Your leagues"
-          actions={sectionActions('league')}
-        />
-        <ListCard>
-          {leagueWindow.rows.map(row => {
-            if (row.source === 'follow') {
-              return <View key={row.id}>{followedRow(row)}</View>
-            }
-            return (
-              <ListRow
-                key={row.id}
-                title={row.name}
-                group={{
-                  kind: 'league',
-                  id: row.id,
-                  name: row.name,
-                  uri: row.imageUrl
-                }}
-                onPress={() => {
-                  props.onOpenGroup?.({ kind: 'league', id: row.id })
-                }}
-              />
-            )
-          })}
-        </ListCard>
-        {listToggle('leagues', leagueWindow, () => {
-          toggleList('leagues')
-        })}
-      </View>
-    ),
-    canCreate && !showEmptyHero && missingKinds.length > 0 && (
-      <React.Fragment key="create">
-        {creationCards(missingKinds, false)}
-      </React.Fragment>
-    )
-  ].filter((section): section is React.ReactElement => section !== false)
-  return (
-    <Screen>
-      {error != null && <Text style={styles.error}>{error}</Text>}
-      {recentError != null && <Text style={styles.error}>{recentError}</Text>}
-      {showEmptyHero &&
-        creationCards(
-          missingKinds,
-          // The runs section, while shut, is nothing after the hero.
-          sections.length - (runs.length > 0 ? 0 : 1) > 0
-        )}
-      {sections}
+          )}
+        </View>
+      ))}
+      {section('create', () => creationCards('create', trailingCards, false))}
     </Screen>
   )
 }
 
-/** More or Less under a section that is longer than the preview. */
+/** A part of Home below its hero, or the hero's own creation cards. */
+type Section =
+  | 'hero'
+  | 'live'
+  | 'recent'
+  | 'players'
+  | 'runs'
+  | 'umpire'
+  | 'teams'
+  | 'seasons'
+  | 'divisions'
+  | 'leagues'
+  | 'create'
+
+/** One that draws a list, whose rows come and go. */
+type ListSection = Exclude<Section, 'recent' | 'umpire'>
+
+/** What `useLeaving` gives: the rows to draw, and how one that went is let go. */
+interface Leaving<T> {
+  entries: Array<LeavingEntry<T>>
+  gone: (key: string) => void
+}
+
+const rowKey = (row: { id: string }): string => row.id
+const playerKey = (player: UserMatch): string => String(player.userId)
+const liveKey = (game: LiveNow): string => game.videoId
+const runKeyOf = (run: HomeRun): string => `${run.kind}:${run.id}`
+const kindKey = (kind: GroupKind): string => kind
+
+/**
+ * A followed row's Following badge, which slides away, giving its room back
+ * to the row's names, when the follow becomes a role (a coach's grant), and
+ * slides back should that end. One slot from its first draw, as wide as the
+ * badge until it first goes: a badge that stays put is drawn once.
+ */
+function FollowingBadge({ shown }: { shown: boolean }): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const natural = useRef<number | undefined>(undefined)
+  // Its width in pixels, taken as it first goes, to slide from: with room for
+  // the rounding that would cut its word short on Android.
+  const [width, setWidth] = useState<number>()
+  if (!shown && width == null) {
+    // Never drawn, it has nothing to slide away.
+    if (natural.current == null) return <></>
+    setWidth(Math.ceil(natural.current) + 1)
+  }
+  return (
+    <SlideSlot
+      shown={shown}
+      width={width}
+      gapBefore={theme.rem(theme.spaceMdRem)}
+      alignSelf="flex-start"
+    >
+      <View
+        style={styles.followingBadge}
+        onLayout={event => {
+          natural.current = event.nativeEvent.layout.width
+        }}
+      >
+        <Badge label="Following" tone="neutral" />
+      </View>
+    </SlideSlot>
+  )
+}
+
+/**
+ * The kinds given, as the same array for as long as they are the same kinds,
+ * so `useLeaving` sees a change only when one comes or goes.
+ */
+function useKinds(kinds: readonly GroupKind[]): readonly GroupKind[] {
+  const named = kinds.join(' ')
+  return useMemo(
+    () => (named === '' ? [] : (named.split(' ') as GroupKind[])),
+    [named]
+  )
+}
+
+/** The keys of the rows on show, in order: what a move below them goes by. */
+function shownKeys<T>(rows: Leaving<T>): string {
+  return rows.entries
+    .filter(entry => entry.shown)
+    .map(entry => entry.key)
+    .join(',')
+}
+
+/**
+ * More or Less under a section that is longer than the preview, growing in
+ * when a refresh makes it longer and collapsing when one makes it short.
+ */
 function listToggle(
   section: string,
   windowed: { toggle: boolean; expanded: boolean },
+  gap: number,
+  layout: BaseAnimationBuilder | undefined,
   onPress: () => void
-): React.ReactElement | null {
-  if (!windowed.toggle) return null
+): React.ReactElement {
   const word = windowed.expanded ? 'Less' : 'More'
   return (
-    <Button
-      label={word}
-      kind="text"
-      accessibilityLabel={`${word} ${section}`}
-      onPress={onPress}
-    />
+    <Reveal shown={windowed.toggle} gapBefore={gap} layout={layout}>
+      {windowed.toggle && (
+        // More becomes Less through a fade, not a swap of its words.
+        <Button
+          label={word}
+          kind="text"
+          fadeLabel="center"
+          accessibilityLabel={`${word} ${section}`}
+          onPress={onPress}
+        />
+      )}
+    </Reveal>
   )
 }
 
@@ -1025,7 +1387,7 @@ function startedAtLabel(startedAt: string): string {
 }
 
 /** `Alta Hawks @ Bay Stars`, the way the row in a list reads. */
-function matchup(game: SeasonGame): string {
+function matchup(game: DivisionGame): string {
   const lines = matchupLines(game)
   return matchupTitle(lines)
 }
@@ -1033,7 +1395,7 @@ function matchup(game: SeasonGame): string {
 /** `QPLL Spring 2026 · 12–3`, or whichever half of that we know. */
 function subtitleFor(team: TeamSummary): string | undefined {
   const parts: string[] = []
-  if (team.record?.seasonName != null) parts.push(team.record.seasonName)
+  if (team.record?.divisionName != null) parts.push(team.record.divisionName)
   else if (team.shortName != null) parts.push(team.shortName)
   if (team.record != null) {
     const { w, l, t } = team.record
@@ -1045,8 +1407,24 @@ function subtitleFor(team: TeamSummary): string | undefined {
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  followingBadge: { alignSelf: 'flex-start' },
   section: {
     gap: theme.rem(theme.spaceMdRem)
+  },
+  creationCards: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16
+  },
+  // The hero's cards keep their room from the sections after them.
+  creationLeads: {
+    marginBottom: 20
+  },
+  // Each card's own box shares its row with the others.
+  seasonRow: { backgroundColor: theme.cardBackgroundColor },
+  creationCard: {
+    flex: 1,
+    minWidth: 225
   },
   gameCard: {
     gap: theme.rem(theme.spaceMdRem)

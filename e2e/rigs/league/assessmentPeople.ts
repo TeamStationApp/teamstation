@@ -16,9 +16,11 @@ import { assessmentDay } from './assessmentDay'
  *   Ernie Banks, unnumbered.
  * - Willie Mays and Willie McCovey play for Demo Hawks, a team Demo League
  *   owns: league players, with no e-mail and no sign-in, so never assessors.
- * - Willie Randolph plays for Demo Eagles, Demo Visitors' team, which only
- *   plays in Demo League's seasons. Ada Lee is made an administrator of Demo
- *   Visitors too, so Ada reaches Willie: only the league filter keeps them out.
+ * - Willie Randolph plays for Demo Eagles, Demo Visitors' team, which plays in
+ *   Demo League's divisions: one of its players while it does.
+ * - Willie Keeler plays for Demo Owls, Demo Visitors' team in no division. Ada
+ *   Lee is made an administrator of Demo Visitors too, so Ada reaches this
+ *   Willie: only the league filter keeps them out.
  */
 export interface PeopleWorld {
   id: string
@@ -65,6 +67,14 @@ export async function seedPeople(
   const mays = await player(sql, 'Willie', 'Mays', hawks)
   const mccovey = await player(sql, 'Willie', 'McCovey', hawks)
   await player(sql, 'Willie', 'Randolph', eagles)
+  const owls = newId('team')
+  await insert(sql, 'teams', {
+    id: owls,
+    name: 'Demo Owls',
+    kind: 'full',
+    league_id: visitors
+  })
+  await player(sql, 'Willie', 'Keeler', owls)
   await insert(sql, 'scope_roles', {
     id: newId('scopeRole'),
     user_id: world.accounts.ada.userId,
@@ -350,7 +360,7 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
         },
         kindPill:
           pills !== null &&
-          /^(Person|Team|Season|League)/.test(String(pills.textContent)),
+          /^(Person|Team|Division|League)/.test(String(pills.textContent)),
         toggle: found.length > 1,
         remove:
           own !== null && own.checked && switchLabel.startsWith('Remove '),

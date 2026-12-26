@@ -147,14 +147,14 @@ describe('a league’s claim ending', () => {
     statements: string[]
     /** The league's added fields, when its setup row is written. */
     listed?: unknown
-    /** The parameters of each season settings read. */
-    seasonReads: unknown[][]
+    /** The parameters of each division settings read. */
+    divisionReads: unknown[][]
   }
 
   /**
    * An admin of the home league leaves its claim on the venue. `kept` are
    * the league's live claims on it once this one has ended; `games` and
-   * `practices` the venue's fields its seasons choose for each.
+   * `practices` the venue's fields its divisions choose for each.
    */
   async function leave({
     kept = [],
@@ -173,7 +173,7 @@ describe('a league’s claim ending', () => {
       isAdmin: false,
       scopes: []
     }
-    const ended: Ended = { locks: [], statements: [], seasonReads: [] }
+    const ended: Ended = { locks: [], statements: [], divisionReads: [] }
     await withQueryReplies(
       query => {
         const { sql } = query
@@ -220,17 +220,17 @@ describe('a league’s claim ending', () => {
           return FIELDS.map(id => ({ id }))
         }
         for (const [table, chosen] of [
-          ['season_schedule_settings', games],
-          ['season_practice_settings', practices]
+          ['division_schedule_settings', games],
+          ['division_practice_settings', practices]
         ] as const)
           if (sql.includes(`from "${table}"`)) {
-            // Only the league's seasons, and only those choosing one of
+            // Only the league's divisions, and only those choosing one of
             // the venue's fields.
             expect(sql).includes(
-              'season_id in (select id from seasons where league_id = $1)'
+              'division_id in (select id from divisions where league_id = $1)'
             )
             expect(sql).includes('field_ids && $2::text[]')
-            ended.seasonReads.push(query.parameters as unknown[])
+            ended.divisionReads.push(query.parameters as unknown[])
             return chosen.map(id => ({ field_id: id }))
           }
         if (sql.startsWith('select "added_field_ids", "field_ids"')) {
@@ -253,7 +253,7 @@ describe('a league’s claim ending', () => {
   const setupWrites = (ended: Ended): string[] =>
     ended.statements.filter(sql => sql.includes('"league_schedule_setups"'))
 
-  it('lists the venue’s fields the league’s seasons choose, for games or practices, keeping its list', async () => {
+  it('lists the venue’s fields the league’s divisions choose, for games or practices, keeping its list', async () => {
     const ended = await leave({
       games: ['fld_diamond'],
       practices: ['fld_pond'],
@@ -270,7 +270,7 @@ describe('a league’s claim ending', () => {
       'schedule-setup:lea_home'
     ])
     expect(ended.answer).deep.include({ id: ending.id, status: 'left' })
-    expect(ended.seasonReads).deep.equals([
+    expect(ended.divisionReads).deep.equals([
       ['lea_home', FIELDS, FIELDS],
       ['lea_home', FIELDS, FIELDS]
     ])
@@ -292,9 +292,9 @@ describe('a league’s claim ending', () => {
     for (const other of [coOwner, matured]) {
       const ended = await leave({ kept: [other], games: ['fld_diamond'] })
       expect(ended.locks).deep.equals(['venue:ven_demo'])
-      // No season of the league is read. The write's warning refresh reads
+      // No division of the league is read. The write's warning refresh reads
       // the venue's fields, which are not listed.
-      expect(ended.seasonReads).deep.equals([])
+      expect(ended.divisionReads).deep.equals([])
       expect(ended.listed).equals(undefined)
       expect(ended.answer).deep.include({ status: 'left' })
     }
@@ -305,11 +305,11 @@ describe('a league’s claim ending', () => {
     ).deep.equals(['fld_diamond'])
   })
 
-  it('writes nothing when no season of the league chooses one of the venue’s fields', async () => {
+  it('writes nothing when no division of the league chooses one of the venue’s fields', async () => {
     const ended = await leave({
       setup: { added_field_ids: ['fld_elsewhere'], field_ids: [] }
     })
-    expect(ended.seasonReads).length(2)
+    expect(ended.divisionReads).length(2)
     expect(setupWrites(ended)).deep.equals([])
     expect(ended.answer).deep.include({ status: 'left' })
   })

@@ -35,6 +35,7 @@ const results: AssessmentResults = {
   assessment: {
     id: 'assessment',
     leagueId: 'league',
+    season: { id: 'szn_spring', name: 'Spring' },
     name: 'Tryouts',
     state: 'open',
     version: 1,
@@ -195,7 +196,9 @@ describe('assessment exports', function () {
       'descending',
       'mine',
       'column',
-      'player'
+      'player',
+      'assessor',
+      'since'
     ])
     expect(endpoint.get.responses['200'].content).has.property('text/csv')
   })

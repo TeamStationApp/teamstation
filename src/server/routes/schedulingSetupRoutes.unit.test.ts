@@ -357,12 +357,12 @@ describe('opening a league’s times for a field', () => {
   })
 })
 
-describe('season practice settings HTTP routes', () => {
+describe('division practice settings HTTP routes', () => {
   afterEach(() => {
     mock.restoreAll()
   })
   it('authenticates reads and sends the submitted settings and actor to the write service', async () => {
-    const path = '/seasons/season/practice-settings'
+    const path = '/divisions/division/practice-settings'
     const settings = {
       fieldIds: [],
       practiceMinutes: 90,
@@ -383,7 +383,7 @@ describe('season practice settings HTTP routes', () => {
       async () => settings
     )
     await withQueryReplies(
-      [['from "seasons"', [{ id: 'season', league_id: 'league' }]]],
+      [['from "divisions"', [{ id: 'division', league_id: 'league' }]]],
       async db => {
         const router = schedulingSetupRoutes(db)
         expect(await request(router, 'GET', undefined, true, path)).deep.equals(
@@ -398,7 +398,7 @@ describe('season practice settings HTTP routes', () => {
         )
         expect(save.mock.calls[0].arguments.slice(1, 4)).deep.equals([
           admin,
-          'season',
+          'division',
           settings
         ])
         await assert.rejects(request(router, 'GET', undefined, false, path))
@@ -416,7 +416,7 @@ interface UseWorld {
   run: string[]
   /** Whether the league's claim on the venue counts. */
   owns?: boolean
-  seasons?: number
+  divisions?: number
   /** The league has never saved a setup. */
   unset?: boolean
 }
@@ -495,9 +495,9 @@ describe('a league’s use of a venue it does not own', () => {
         }
         if (sql.startsWith('update ')) {
           expect(sql).includes(
-            '"season_id" in (select "id" from "seasons" where "league_id" = $'
+            '"division_id" in (select "id" from "divisions" where "league_id" = $'
           )
-          // Only the seasons whose choices hold a field taken off.
+          // Only the divisions whose choices hold a field taken off.
           expect(sql).matches(/ and field_ids && \$3::text\[\]$/)
           expect(query.parameters[2]).deep.equals(query.parameters[0])
           writes.cuts.push({
@@ -508,10 +508,10 @@ describe('a league’s use of a venue it does not own', () => {
         }
         if (sql.includes('from "leagues"'))
           return [{ id: 'league', name: 'Demo League' }]
-        // Nothing reads the league's seasons, however many it has had.
-        if (sql.includes('from "seasons"'))
-          return Array.from({ length: world.seasons ?? 1 }, (_, i) => ({
-            id: `season_${i}`
+        // Nothing reads the league's divisions, however many it has had.
+        if (sql.includes('from "divisions"'))
+          return Array.from({ length: world.divisions ?? 1 }, (_, i) => ({
+            id: `division_${i}`
           }))
         throw new Error(sql)
       },
@@ -629,7 +629,7 @@ describe('a league’s use of a venue it does not own', () => {
     })
   })
 
-  it('turns fields off, taking them off the run’s choice and every season’s lists in the one upsert', async () => {
+  it('turns fields off, taking them off the run’s choice and every division’s lists in the one upsert', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     const { answer, writes } = await use(
       {
@@ -647,16 +647,16 @@ describe('a league’s use of a venue it does not own', () => {
     })
     expect(writes.cuts).deep.equals([
       {
-        table: 'season_schedule_settings',
+        table: 'division_schedule_settings',
         dropped: ['fld_diamond', 'fld_annex']
       },
       {
-        table: 'season_practice_settings',
+        table: 'division_practice_settings',
         dropped: ['fld_diamond', 'fld_annex']
       }
     ])
-    // A field neither list holds, which a season chose before the list was
-    // the league's, still leaves every season's choices.
+    // A field neither list holds, which a division chose before the list was
+    // the league's, still leaves every division's choices.
     const unlisted = await use(harbor, { removedFieldIds: ['fld_annex'] })
     expect(unlisted.writes.row?.added_field_ids).deep.equals(['fld_elsewhere'])
     expect(unlisted.writes.cuts.map(cut => cut.dropped)).deep.equals([
@@ -682,14 +682,14 @@ describe('a league’s use of a venue it does not own', () => {
     expect(unset.writes.row).equals(undefined)
   })
 
-  it('makes the same statements for a league of one season and one of ten, and never reads the whole setup', async () => {
+  it('makes the same statements for a league of one division and one of ten, and never reads the whole setup', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     const read = mock.method(setup, 'scheduleSetup')
     const save = mock.method(setup, 'saveScheduleSetup')
     const off = { ...harbor, added: ['fld_diamond', 'fld_annex'] }
     const change = { removedFieldIds: ['fld_diamond'] }
-    const one = await use({ ...off, seasons: 1 }, change)
-    const ten = await use({ ...off, seasons: 10 }, change)
+    const one = await use({ ...off, divisions: 1 }, change)
+    const ten = await use({ ...off, divisions: 10 }, change)
     expect(one.writes.cuts.map(cut => cut.dropped)).deep.equals([
       ['fld_diamond'],
       ['fld_diamond']
@@ -701,8 +701,8 @@ describe('a league’s use of a venue it does not own', () => {
       'select "venue_fields"."id" as "field_id" from "venues" left join "venue_fields" on "venue_fields"."venue_id" = "venues"."id" and "venue_fields"."deleted_at" is null',
       'select "added_field_ids", "field_ids" from "league_schedule_setups"',
       one.writes.statements[4],
-      'update "season_schedule_settings" set "field_ids" = array(select id from unnest(field_ids) as id',
-      'update "season_practice_settings" set "field_ids" = array(select id from unnest(field_ids) as id',
+      'update "division_schedule_settings" set "field_ids" = array(select id from unnest(field_ids) as id',
+      'update "division_practice_settings" set "field_ids" = array(select id from unnest(field_ids) as id',
       'select "id", "name" from "leagues"'
     ])
     expect(one.writes.statements[4]).matches(
@@ -755,7 +755,7 @@ describe('a league’s use of a venue it does not own', () => {
     expect(stranger.writes.statements).deep.equals([])
   })
 
-  it('refuses a venue whose claims count for the league, leaving its lists and its seasons’ as they were', async () => {
+  it('refuses a venue whose claims count for the league, leaving its lists and its divisions’ as they were', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     const { failure, writes } = await use(
       { ...harbor, owns: true, added: [], run: ['fld_diamond'] },

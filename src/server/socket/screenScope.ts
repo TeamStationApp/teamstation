@@ -3,6 +3,7 @@ import { asBoolean, asObject, asOptional, asString } from 'cleaners'
 import type { ChangeFeed } from '../changeFeed/feed'
 import { isConnectionUnavailable } from '../db/database'
 import {
+  MARKS,
   SCREEN_SCOPES_CHANNEL,
   type ScreenScopeIds,
   type ScreenScopePayload
@@ -11,9 +12,10 @@ import {
 export const asScreenScopePayload = asObject({
   gameId: asOptional(asString),
   teamId: asOptional(asString),
-  seasonId: asOptional(asString),
+  divisionId: asOptional(asString),
   userId: asOptional(asString),
-  byPost: asOptional(asBoolean)
+  byPost: asOptional(asBoolean),
+  ofGames: asOptional(asBoolean)
 })
 
 export interface ScreenScopeListenerOptions {
@@ -47,10 +49,10 @@ interface Held {
  * One worker's end of `screen_scopes`.
  *
  * It hears the worker's feed, as `GameFanout` does on `game_changes`.
- * Notices that name the same game, team, season and person within
- * `coalesceMs` are passed on once, at the window's end, `byPost` only when
- * every one of them was. Which sockets hear it is the socket's to decide
- * (`gameSocket.ts`).
+ * Notices that name the same game, team, division and person within
+ * `coalesceMs` are passed on once, at the window's end, `byPost` or `ofGames`
+ * only when every one of them was. Which sockets hear it is the socket's to
+ * decide (`gameSocket.ts`).
  */
 export class ScreenScopeListener {
   /** Settles once the channel is first in place, or that attempt has failed. */
@@ -103,11 +105,11 @@ export class ScreenScopeListener {
     const key = keyOf(payload)
     const waiting = this.held.get(key)
     if (waiting != null) {
-      // A post's notice merged with any other is no longer the post's alone.
-      if (waiting.payload.byPost === true && payload.byPost !== true) {
-        const { byPost: _byPost, ...ids } = waiting.payload
-        waiting.payload = ids
-      }
+      // A post's notice merged with any other is no longer the post's alone,
+      // nor one of a division's games merged with one of the division.
+      for (const mark of MARKS)
+        if (payload[mark] !== true)
+          waiting.payload = { ...waiting.payload, [mark]: undefined }
       return
     }
     const held: Held = {
@@ -163,5 +165,5 @@ export class ScreenScopeListener {
 
 /** Notices about the same ids share a window. */
 function keyOf(ids: ScreenScopeIds): string {
-  return JSON.stringify([ids.gameId, ids.teamId, ids.seasonId, ids.userId])
+  return JSON.stringify([ids.gameId, ids.teamId, ids.divisionId, ids.userId])
 }

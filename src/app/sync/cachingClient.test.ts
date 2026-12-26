@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import {
+  asDivisionGame,
   asPage,
-  asSeasonGame,
   type RosterCandidate,
   TeamStationClient
 } from '../../common/api'
@@ -39,11 +39,11 @@ import {
   rosterKey
 } from './documentKeys'
 import {
+  divisionScope,
   groupScope,
   ME_SCOPE,
   scheduleReadOf,
   scheduleWindow,
-  seasonScope,
   storedSchedule,
   teamScope
 } from './scheduleReads'
@@ -68,7 +68,7 @@ const team = (id: string, name: string): Record<string, unknown> => ({
   logoUrl: null,
   record: null,
   kind: 'full',
-  seasonCategory: 'inSeason'
+  divisionCategory: 'inSeason'
 })
 
 const rosterEntry = (gumbo: number, fullName?: string): unknown => ({
@@ -100,7 +100,7 @@ const upcomingGame = (id: string, home: string, away: string): unknown => ({
   awayTeamName: 'Owls',
   homeTeamExternal: false,
   awayTeamExternal: away === 'tem_external',
-  seasonId: null,
+  divisionId: null,
   startAt: '2026-10-22T18:00:00Z',
   venue: null,
   status: 'scheduled',
@@ -810,24 +810,24 @@ describe('CachingClient', function () {
     expect(await client.cached('game.g404', raw => raw)).equals(undefined)
   })
 
-  it('keeps a season’s games apart from the person’s whole list (Season query)', async function () {
+  it('keeps a division’s games apart from the person’s whole list (Division query)', async function () {
     const all = [upcomingGame('g1', 'tem_hawks', 'tem_owls')]
     const net = server({
-      '/events?season=sea_1': { body: [] },
+      '/events?division=sea_1': { body: [] },
       '/events': { body: all }
     })
     const client = clientOf(net.fetch)
     client.openFor('usr_1')
-    await client.seasonGames('sea_1')
+    await client.divisionGames('sea_1')
     await client.games({ when: 'all' })
     expect(await client.cached('games.all', raw => raw)).equals(undefined)
     net.offline = true
-    expect(await client.seasonGames('sea_1')).deep.equals([])
+    expect(await client.divisionGames('sea_1')).deep.equals([])
     expect(await client.games({})).length(1)
-    // A season never read has no list to answer.
+    // A division never read has no list to answer.
     let failure: unknown
     try {
-      await client.seasonGames('sea_2')
+      await client.divisionGames('sea_2')
     } catch (error) {
       failure = error
     }
@@ -1445,7 +1445,7 @@ describe('CachingClient', function () {
         scope: 'me',
         window: 'upcoming',
         cursor: 'first',
-        shape: 'SeasonGame',
+        shape: 'DivisionGame',
         paged: true,
         cursorOnly: false
       })
@@ -1456,8 +1456,8 @@ describe('CachingClient', function () {
         paged: false
       })
       expect(
-        scheduleReadOf('/events?season=sea_1&paged=1&hasVideo=1&order=desc')
-      ).deep.include({ scope: 'season:sea_1', window: 'all+videos+desc' })
+        scheduleReadOf('/events?division=sea_1&paged=1&hasVideo=1&order=desc')
+      ).deep.include({ scope: 'division:sea_1', window: 'all+videos+desc' })
       expect(
         scheduleReadOf('/teams/tem_1/games?paged=1&cursor=next%3A2')
       ).deep.include({
@@ -1471,7 +1471,7 @@ describe('CachingClient', function () {
         scheduleReadOf('/teams/tem_1/games?public=1&paged=1')
       ).deep.include({ scope: 'group:tem_1', shape: 'PublicGame' })
       expect(
-        scheduleReadOf('/seasons/sea_1/games?public=1&paged=1&when=past')
+        scheduleReadOf('/divisions/sea_1/games?public=1&paged=1&when=past')
       ).deep.include({ scope: 'group:sea_1', window: 'past' })
       for (const path of [
         '/events?played=1&limit=1',
@@ -1479,9 +1479,9 @@ describe('CachingClient', function () {
         '/events?when=recent',
         '/events?order=sideways',
         '/events?paged=1&hasVideo=true',
-        '/events?season=a&season=b',
-        '/events?season=',
-        '/seasons/sea_1/games',
+        '/events?division=a&division=b',
+        '/events?division=',
+        '/divisions/sea_1/games',
         '/teams/%E0%A4%A/games',
         '/teams/t/roster'
       ])
@@ -1492,39 +1492,45 @@ describe('CachingClient', function () {
       expect(groupScope('x')).equals('group:x')
     })
 
-    it('keeps each window of a season apart, and offline Past paints only past games', async function () {
+    it('keeps each window of a division apart, and offline Past paints only past games', async function () {
       const past = [game('p1', '2026-01-01T18:00:00Z')]
       const upcoming = [game('u1', '2026-12-01T18:00:00Z')]
       const net = server({
-        '/events?season=sea_1&paged=1&when=past&order=desc': {
+        '/events?division=sea_1&paged=1&when=past&order=desc': {
           body: pageOf(past)
         },
-        '/events?season=sea_1&paged=1&when=upcoming&order=asc': {
+        '/events?division=sea_1&paged=1&when=upcoming&order=asc': {
           body: pageOf(upcoming)
         }
       })
       const client = clientOf(net.fetch)
       client.openFor('usr_1')
-      await client.seasonGamesPage('sea_1', { when: 'past', order: 'desc' })
-      await client.seasonGamesPage('sea_1', { when: 'upcoming', order: 'asc' })
+      await client.divisionGamesPage('sea_1', { when: 'past', order: 'desc' })
+      await client.divisionGamesPage('sea_1', {
+        when: 'upcoming',
+        order: 'asc'
+      })
       net.offline = true
       expect(
         ids(
-          await client.seasonGamesPage('sea_1', { when: 'past', order: 'desc' })
+          await client.divisionGamesPage('sea_1', {
+            when: 'past',
+            order: 'desc'
+          })
         )
       ).deep.equals(['p1'])
       expect(
         ids(
           await client.scheduleGames(
-            seasonScope('sea_1'),
+            divisionScope('sea_1'),
             'past+desc',
-            asSeasonGame
+            asDivisionGame
           )
         )
       ).deep.equals(['p1'])
-      // A season's game is not the person's Upcoming.
+      // A division's game is not the person's Upcoming.
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'upcoming', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'upcoming', asDivisionGame))
       ).deep.equals([])
     })
 
@@ -1537,7 +1543,7 @@ describe('CachingClient', function () {
         upcoming: 5,
         withVideo: 0,
         videos: 0,
-        newestSeasonId: null
+        newestDivisionId: null
       }
       const first = pageOf(rows, { limit: 2 }, { counts, anchorId: 'g1' })
       const second = pageOf(rows, { cursor: 'next:2', limit: 2 })
@@ -1557,7 +1563,7 @@ describe('CachingClient', function () {
         cursor: 'next:2',
         limit: 2
       })
-      expect(later).deep.equals(asPage(asSeasonGame)(second))
+      expect(later).deep.equals(asPage(asDivisionGame)(second))
       const opened = await client.gamesPage({ when: 'upcoming', limit: 2 })
       expect(ids(opened)).deep.equals(['g1', 'g2', 'g3', 'g4'])
       expect(opened.counts).deep.equals(counts)
@@ -1707,9 +1713,9 @@ describe('CachingClient', function () {
         .all()
         .map(row => ({ ...row }))
       expect(rows).deep.equals([
+        { shape: 'DivisionGame', game_id: 'g1' },
         { shape: 'GameSummary', game_id: 'g1' },
-        { shape: 'PublicGame', game_id: 'g1' },
-        { shape: 'SeasonGame', game_id: 'g1' }
+        { shape: 'PublicGame', game_id: 'g1' }
       ])
       const upcoming = await client.scheduleGames(
         ME_SCOPE,
@@ -1742,12 +1748,12 @@ describe('CachingClient', function () {
       const client = clientOf(net.fetch)
       client.openFor('usr_1')
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame))
       ).deep.equals([])
       await client.gamesPage({ when: 'upcoming' })
       await client.gamesPage({ when: 'past' })
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame))
       ).deep.equals(['u2', 'u1', 'p2', 'p1', 'tbd'])
       net.offline = true
       expect(ids(await client.gamesPage({}))).deep.equals([
@@ -1763,7 +1769,11 @@ describe('CachingClient', function () {
       // A scope with nothing stored paints nothing.
       expect(
         ids(
-          await client.scheduleGames(seasonScope('sea_9'), 'all', asSeasonGame)
+          await client.scheduleGames(
+            divisionScope('sea_9'),
+            'all',
+            asDivisionGame
+          )
         )
       ).deep.equals([])
     })
@@ -1784,7 +1794,7 @@ describe('CachingClient', function () {
       expect(net.calls).deep.equals(['/events?paged=1&when=upcoming'])
       // All, entered with those ten stored, paints them and still reads.
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame))
       ).length(10)
       const scored = [
         { ...ten[0], homeScore: 3, awayScore: 1, status: 'final' },
@@ -1793,12 +1803,12 @@ describe('CachingClient', function () {
       routes['/events?paged=1'] = { body: pageOf(scored) }
       await client.gamesPage({})
       expect(net.calls.at(-1)).equals('/events?paged=1')
-      const all = await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame)
+      const all = await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame)
       expect(ids(all)).not.includes('g1')
       expect(all.items[0]).deep.include({ homeScore: 3, status: 'final' })
       // The same row: Upcoming's page shows the new score too.
       expect(
-        (await client.scheduleGames(ME_SCOPE, 'upcoming', asSeasonGame))
+        (await client.scheduleGames(ME_SCOPE, 'upcoming', asDivisionGame))
           .items[0]
       ).deep.include({ homeScore: 3 })
       await client.gamesPage({ when: 'past' })
@@ -1931,12 +1941,12 @@ describe('CachingClient', function () {
   describe('screen reads', function () {
     const read = rawRead
 
-    it('answers Home, a team, a season, a league, a game and its plays offline once their screens read them', async function () {
-      const home = { teams: [], seasons: [], leagues: [] }
+    it('answers Home, a team, a division, a league, a game and its plays offline once their screens read them', async function () {
+      const home = { teams: [], divisions: [], leagues: [] }
       const routes: Record<string, Answer | undefined> = {
         '/me/home': { body: home },
         '/teams/tem_hawks': { body: { id: 'tem_hawks' } },
-        '/seasons/sea_1/teams': { body: [] },
+        '/divisions/sea_1/teams': { body: [] },
         '/leagues/lea_1': { body: { id: 'lea_1' } },
         '/games/g1/events': {
           body: { plays: [], lineupsDigest: 'l1', playsDigest: 'p1' }
@@ -1955,8 +1965,8 @@ describe('CachingClient', function () {
       ).map(row => row.key)
       // A mapped read keeps its short key; the rest are their paths.
       expect(keys).deep.equals([
+        '/divisions/sea_1/teams',
         '/leagues/lea_1',
-        '/seasons/sea_1/teams',
         '/teams/tem_hawks',
         'events.g1',
         'home.lists'
@@ -2085,7 +2095,7 @@ describe('CachingClient', function () {
             teams: [
               { ...team('tem_hawks', 'Hawks'), direct: true, source: 'member' }
             ],
-            seasons: [],
+            divisions: [],
             leagues: []
           }
         }
@@ -2102,8 +2112,239 @@ describe('CachingClient', function () {
           ?.teams
       ).length(1)
       expect(
-        (await cold.scheduleGames(ME_SCOPE, 'upcoming', asSeasonGame)).items
+        (await cold.scheduleGames(ME_SCOPE, 'upcoming', asDivisionGame)).items
       ).deep.equals([])
+    })
+  })
+
+  describe('one stored copy of a division', function () {
+    const WHOLE = '/divisions/sea_1'
+    const BRIEF = `${WHOLE}?view=brief`
+    const brief = (
+      name: string,
+      canSeePeople = true
+    ): Record<string, unknown> => ({
+      group: { id: 'sea_1', name },
+      parents: [],
+      canSeePeople
+    })
+    const whole = (
+      name: string,
+      canViewPrivate = true
+    ): Record<string, unknown> => ({
+      ...brief(name, canViewPrivate),
+      games: ['g'],
+      canViewPrivate
+    })
+    const stored = async (
+      client: CachingClient,
+      key: string
+    ): Promise<unknown> => await client.cached(key, raw => raw)
+    const settle = async (): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+
+    it('reads the whole one once for a member’s page, then keeps it with each brief answer', async function () {
+      const routes = {
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { body: whole('12U') }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      // The two reads of one opening ask for it once between them.
+      await Promise.all([rawRead(client, BRIEF), rawRead(client, BRIEF)])
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(1)
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U'))
+      routes[BRIEF].body = brief('12U Gold')
+      expect(await rawRead(client, BRIEF)).deep.equals(brief('12U Gold'))
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(1)
+      // Its newest name, and the rest as it was: one copy.
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U Gold'))
+      expect(await stored(client, BRIEF)).equals(undefined)
+      net.offline = true
+      expect(await rawRead(client, WHOLE)).deep.equals(whole('12U Gold'))
+    })
+
+    it('answers a brief read offline from the whole one, newer than a brief one it had', async function () {
+      const routes: Record<string, Answer> = {
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { status: 500, body: { error: 'internal' } }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      // The whole one did not come: the brief one is what the phone has.
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, BRIEF)).deep.equals(brief('12U'))
+      routes[WHOLE] = { body: whole('12U Gold') }
+      await rawRead(client, WHOLE)
+      net.offline = true
+      const calls = net.calls.length
+      expect(await rawRead(client, BRIEF)).deep.equals(whole('12U Gold'))
+      await settle()
+      // An answer from the phone's own copy asks for nothing more.
+      expect(net.calls.length).equals(calls + 1)
+    })
+
+    it('reads again a whole one from before this person belonged to it', async function () {
+      const routes = {
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { body: whole('12U', false) }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      routes[WHOLE].body = whole('12U')
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U'))
+    })
+
+    it('reads again a whole one from before this person left it', async function () {
+      const routes = {
+        [BRIEF]: { body: brief('12U', false) },
+        [WHOLE]: { body: { ...whole('12U'), canManage: true } }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      const now = { ...whole('12U', false), canManage: false }
+      routes[WHOLE].body = now
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, WHOLE)).deep.equals(now)
+      // The two agree again: a brief answer is written in, with no read.
+      routes[BRIEF].body = brief('12U Gold', false)
+      const calls = net.calls.length
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(net.calls.length).equals(calls + 1)
+      expect(await stored(client, WHOLE)).deep.equals({
+        ...now,
+        ...brief('12U Gold', false)
+      })
+    })
+
+    it('keeps no copy that says a person who left belongs, though the whole read fails', async function () {
+      const routes: Record<string, Answer> = {
+        [BRIEF]: { body: brief('12U', false) },
+        [WHOLE]: { body: { ...whole('12U'), canManage: true } }
+      }
+      const net = server(routes)
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      routes[WHOLE] = { status: 500, body: { error: 'internal' } }
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(2)
+      expect(await stored(client, WHOLE)).equals(undefined)
+      net.offline = true
+      expect(await rawRead(client, BRIEF)).deep.equals(brief('12U', false))
+    })
+
+    for (const [name, second] of [
+      ['reads it again', { body: whole('12U', false) }],
+      [
+        'keeps the brief one when that read fails',
+        { status: 500, body: { error: 'internal' } }
+      ]
+    ] as Array<[string, Answer]>)
+      it(`keeps no whole one answered before this person left and landed after: ${name}`, async function () {
+        const routes: Record<string, Answer> = {
+          [BRIEF]: { body: brief('12U') },
+          [WHOLE]: { body: { ...whole('12U'), canManage: true } }
+        }
+        const net = server(routes)
+        let release = (): void => undefined
+        const held = new Promise<void>(resolve => {
+          release = resolve
+        })
+        let first = true
+        const client = clientOf((async (url: string, init?: RequestInit) => {
+          const answer = await net.fetch(url, init)
+          if (first && String(url).endsWith(WHOLE)) {
+            first = false
+            await held
+          }
+          return answer
+        }) as typeof fetch)
+        client.openFor('usr_1')
+        await rawRead(client, BRIEF)
+        await settle()
+        // Answered as a member; he is removed while it is on its way.
+        routes[BRIEF] = { body: brief('12U', false) }
+        routes[WHOLE] = second
+        await rawRead(client, BRIEF)
+        await settle()
+        expect(net.calls.filter(path => path === WHOLE)).lengthOf(1)
+        release()
+        await settle()
+        expect(net.calls.filter(path => path === WHOLE)).lengthOf(2)
+        const left = second.status == null
+        expect(await stored(client, WHOLE)).deep.equals(
+          left ? whole('12U', false) : undefined
+        )
+        net.offline = true
+        expect(await rawRead(client, BRIEF)).deep.equals(
+          left ? whole('12U', false) : brief('12U', false)
+        )
+      })
+
+    it('reads the whole one for a second person while the first one’s is still out', async function () {
+      const net = server({
+        [BRIEF]: { body: brief('12U') },
+        [WHOLE]: { body: whole('12U') }
+      })
+      let release = (): void => undefined
+      const held = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let first = true
+      const client = clientOf((async (url: string, init?: RequestInit) => {
+        const answer = await net.fetch(url, init)
+        if (first && String(url).endsWith(WHOLE)) {
+          first = false
+          await held
+        }
+        return answer
+      }) as typeof fetch)
+      client.openFor('usr_1')
+      await rawRead(client, BRIEF)
+      await settle()
+      client.openFor('usr_2')
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(net.calls.filter(path => path === WHOLE)).lengthOf(2)
+      expect(await stored(client, WHOLE)).deep.equals(whole('12U'))
+      release()
+      await settle()
+    })
+
+    it('forgets both once the server says the division is gone', async function () {
+      const routes: Record<string, Answer | undefined> = {
+        [WHOLE]: { body: whole('12U') }
+      }
+      const client = clientOf(server(routes).fetch)
+      client.openFor('usr_1')
+      await rawRead(client, WHOLE)
+      const refused = await rawRead(client, BRIEF).catch(
+        (error: unknown) => error
+      )
+      expect(refused).instanceOf(Error)
+      expect(await stored(client, WHOLE)).equals(undefined)
+      // The other way round: the brief one came, and the whole one is gone.
+      routes[BRIEF] = { body: brief('12U') }
+      routes[WHOLE] = undefined
+      await rawRead(client, BRIEF)
+      await settle()
+      expect(await stored(client, BRIEF)).equals(undefined)
     })
   })
 })
@@ -2140,6 +2381,17 @@ describe('document keys', function () {
       '/leagues/league/player-registrations/player',
       '/leagues/league/player-registrations/player/',
       '/LEAGUES/league/PLAYER-REGISTRATIONS/player/?view=private',
+      // Children on no team, some with their ratings.
+      '/seasons/s/players',
+      '/seasons/s/players?limit=100&forDraft=d',
+      '/users?forSeason=s&q=Aaron',
+      '/users?q=Aaron&poolLeague=league&poolRole=player',
+      '/leagues/league/assessments/a',
+      '/leagues/league/assessments/a/results?assessor=me',
+      '/leagues/league/assessments/a/people?role=player',
+      '/leagues/league/drafts/d',
+      '/leagues/league/drafts/d?since=token',
+      '/leagues/league/drafts/d/choices?kind=player',
       '/videos/v1/playback',
       '/videos/v1/wall-timeline?from=1',
       '/games/g/scoreboard-timeline',
@@ -2166,10 +2418,25 @@ describe('document keys', function () {
     expect(documentKeyOf('/chat/conversations/c1/messages?after=3')).equals(
       '/chat/conversations/c1/messages?after=3'
     )
+    // Neither a season nor its lists of assessments and drafts name a player.
+    for (const path of [
+      '/seasons/s',
+      '/seasons?league=league&limit=20&offset=0',
+      '/leagues/league/assessments?season=s',
+      '/leagues/league/drafts?season=s'
+    ])
+      expect(documentKeyOf(path), path).equals(path)
     // The whole plan is answered only to a team's coaches, and kept.
     expect(networkOnly('/games/g/plans')).equals(false)
     expect(fallbackKeyOf('roster.full.t')).equals('roster.t')
     expect(fallbackKeyOf('roster.t')).equals(undefined)
+    expect(fallbackKeyOf('/divisions/d?view=brief')).equals('/divisions/d')
+    for (const key of [
+      '/divisions/d',
+      '/leagues/l?view=brief',
+      '/divisions/d/teams?view=brief'
+    ])
+      expect(fallbackKeyOf(key), key).equals(undefined)
   })
   it('tells only an event location’s mapUnavailable answer as a map outage', function () {
     const outage = { latitude: null, longitude: null, mapUnavailable: true }

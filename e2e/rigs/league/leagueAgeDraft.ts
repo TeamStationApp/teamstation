@@ -1,3 +1,4 @@
+import { compareIds } from '../../../src/common/nameOrder'
 import { mintUserId } from '../../../src/server/users/mintUserId'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
@@ -5,6 +6,7 @@ import { hierarchyReady } from '../eventWeb'
 import { insert, newId, stackSql } from '../umpires/seed'
 import { assessmentDay } from './assessmentDay'
 import { seedRoom } from './draftRoom'
+import { inProgramSeason } from './programSeason'
 
 export async function seedAgeRoom(
   ctx: HarnessContext,
@@ -33,9 +35,9 @@ export async function seedAgeRoom(
     kind: 'full',
     league_id: league
   })
-  await insert(sql, 'season_teams', {
+  await insert(sql, 'division_teams', {
     team_id: secondTeamId,
-    season_id: regular,
+    division_id: regular,
     active: true
   })
   await insert(sql, 'draft_teams', {
@@ -45,7 +47,8 @@ export async function seedAgeRoom(
     allow_proxy: true
   })
   const year = Number(
-    (await sql('select year from seasons where id=$1', [regular])).rows[0].year
+    (await sql('select year from divisions where id=$1', [regular])).rows[0]
+      .year
   )
   const source = await assessmentDay(ctx, world, 'Age draft readings')
   // Synthetic registration days straddle the August 15 cutoff. The shared
@@ -100,7 +103,7 @@ export async function seedAgeRoom(
       day: null
     }
   ] as const
-  const ids = sample.map(() => mintUserId()).sort((a, b) => a.localeCompare(b))
+  const ids = sample.map(() => mintUserId()).sort(compareIds)
   const players = []
   for (const [
     index,
@@ -145,5 +148,6 @@ export async function seedAgeRoom(
     })
     players.push({ id, name, age, throwing })
   }
+  await inProgramSeason(ctx, world, ids)
   return { draft, path, source, year, secondTeamId, players }
 }

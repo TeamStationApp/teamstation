@@ -22,15 +22,21 @@ import {
 } from '../events/videoCollections'
 import { videoSearchDetails } from '../events/videoSearchDetails'
 import { publicNames } from '../groups/playerNamePrivacy'
+import { requireSeasonAdmin } from '../groups/rights'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { type NameCursors, nameCursors } from '../users/namePages'
 import { peopleCandidates, peopleQueryOf } from '../users/peopleCandidates'
 import { type Reader, readerOf } from '../users/readerNames'
 import { candidateQueryOf, rosterCandidates } from '../users/rosterCandidates'
+import {
+  seasonCandidateQueryOf,
+  seasonCandidates
+} from '../users/seasonCandidates'
+import { externalIdsAsked } from './divisions'
 import { teamsOf } from './players'
-import { externalIdsAsked } from './seasons'
 
 /** One person another service knows, and which of the asked ids are theirs. */
 export interface UserMatch {
@@ -66,10 +72,15 @@ export interface UserMatch {
  * `limit` is read only beside `capped=1`, which the current client sends.
  * Installed builds still ask here; the current app asks the search socket
  * in mode `people`, which carries the same card on each person row.
+ *
+ * `forSeason=<seasonId>`, with `q`, `after` and `limit`, asks for the league's
+ * people an administrator of it may add to that season (`seasonCandidates`),
+ * by name, a page at a time.
  */
 export function userRoutes(
   db: Kysely<Database>,
-  space?: SpaceSettings
+  space?: SpaceSettings,
+  cursors: NameCursors = nameCursors()
 ): Router {
   const router = Router()
 
@@ -91,7 +102,7 @@ export function userRoutes(
         req.query.poolLeague !== undefined ||
         req.query.poolRole !== undefined ||
         Object.keys(req.query).some(key =>
-          ['sourceTeam', 'sourceSeason'].includes(key)
+          ['sourceTeam', 'sourceDivision'].includes(key)
         )
       ) {
         res.json(await assessmentCandidates(db, actor, req.query))
@@ -110,6 +121,12 @@ export function userRoutes(
             await visibleScopes(db, actor.userId, actor.isAdmin)
           )
         )
+        return
+      }
+      if (req.query.forSeason !== undefined) {
+        const ask = seasonCandidateQueryOf(cursors, req.query)
+        const leagueId = await requireSeasonAdmin(db, actor, ask.seasonId)
+        res.json(await seasonCandidates(db, actor, leagueId, ask, space))
         return
       }
       if (hasVideoFilter(req.query)) {

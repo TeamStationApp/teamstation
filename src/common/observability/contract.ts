@@ -78,7 +78,7 @@ const number =
 const boolean: Rule = (value): value is boolean => typeof value === 'boolean'
 const id: Rule = (value): value is string =>
   typeof value === 'string' &&
-  /^(?:vid|gam|tem|sea|lea|dup|liv)_[A-Za-z0-9_-]{1,96}$/.test(value)
+  /^(?:vid|gam|tem|sea|szn|lea|dup|liv)_[A-Za-z0-9_-]{1,96}$/.test(value)
 const uuid: Rule = (value): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -116,6 +116,7 @@ export const PAGE_NAMES = [
   'game',
   'player',
   'team',
+  'division',
   'season',
   'league',
   'group',
@@ -132,7 +133,7 @@ const page = { pg: choice(...PAGE_NAMES), ms: number(86400000) }
 const funnel = { mt: method, sp: step, ec: error }
 const entity = {
   id,
-  ty: choice('team', 'season', 'league', 'game'),
+  ty: choice('team', 'division', 'season', 'league', 'game'),
   ok: boolean,
   ec: error
 }

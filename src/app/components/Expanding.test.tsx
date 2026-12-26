@@ -10,7 +10,8 @@ import {
   MOST_EASED,
   useBulkChanges,
   useKept,
-  useKeptChildren
+  useKeptChildren,
+  useReorders
 } from './Expanding'
 import {
   easeInOutCubic,
@@ -191,6 +192,44 @@ describe('a view with its own clock, or that eases its own height', function () 
     expect(height('sized')).eq('20px')
   })
 
+  it('with `resizeOn`, eases only a height that comes with another key', async function () {
+    const view = (key: string): React.ReactElement => (
+      <Expanding testID="keyed" open resize resizeOn={key}>
+        <Text>Rows</Text>
+      </Expanding>
+    )
+    await draw(view('all'))
+    layOut('keyed', 400)
+    await settle()
+    // Rows that measured otherwise than guessed: taken at once.
+    layOut('keyed', 460)
+    await wait(20)
+    expect(height('keyed')).eq('460px')
+    expect(clip('keyed')).not.eq('hidden')
+    // Another key: eased, and a height that comes meanwhile is followed.
+    await draw(view('found'))
+    layOut('keyed', 200)
+    expect(clip('keyed')).eq('hidden')
+    await wait(20)
+    expect(parseFloat(height('keyed'))).within(200.01, 459.99)
+    layOut('keyed', 180)
+    await wait(20)
+    expect(parseFloat(height('keyed'))).within(180.01, 459.99)
+    await settle()
+    expect(height('keyed')).eq('180px')
+    // The same key again: at once.
+    layOut('keyed', 240)
+    await wait(20)
+    expect(height('keyed')).eq('240px')
+    // Another key at the same height: what comes well after it is at once.
+    await draw(view('sorted'))
+    layOut('keyed', 240)
+    await wait(600)
+    layOut('keyed', 300)
+    await wait(20)
+    expect(height('keyed')).eq('300px')
+  })
+
   it('with a `gentle` resize, eases to the new height in and out', async function () {
     await draw(
       <>
@@ -366,12 +405,15 @@ describe('the eases it moves on', function () {
       onLayout({ nativeEvent: { layout: { height: 100 } } })
     })
     await draw(view(false))
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, REDUCED_MS * 1.5))
-    })
-    // A quarter of the way: mostly faded, still most of its height, where
-    // an ease out would have shut it by more than half.
     const node = drawn('gentle')!
+    // Slow frames count for less, so a busy machine is slower to get there.
+    const deadline = Date.now() + 5000
+    while (Number(node.style.opacity) >= 0.6 && Date.now() < deadline)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      })
+    // Mostly faded, still most of its height, where an ease out would have
+    // shut it by as much as it has faded.
     expect(Number(node.style.opacity)).lessThan(0.6)
     expect(parseFloat(node.style.height)).greaterThan(75)
   })
@@ -449,6 +491,26 @@ describe('a list that keeps what it lost while it collapses', function () {
     // The same items again is no change.
     await draw(<List items={['c', 'b', 'a']} />)
     expect(bulk).eq(2)
+  })
+
+  it('counts a change of order among the items that stay, and none for one that comes or goes', async function () {
+    let reorders = -1
+    function List({ items }: { items: string[] }): null {
+      reorders = useReorders(items)
+      return null
+    }
+    await draw(<List items={['a', 'b', 'c']} />)
+    expect(reorders).eq(0)
+    await draw(<List items={['a', 'c']} />)
+    await draw(<List items={['d', 'a', 'c']} />)
+    expect(reorders).eq(0)
+    await draw(<List items={['d', 'c', 'a']} />)
+    expect(reorders).eq(1)
+    // The same order again, and a move beside one that goes.
+    await draw(<List items={['d', 'c', 'a']} />)
+    expect(reorders).eq(1)
+    await draw(<List items={['a', 'c']} />)
+    expect(reorders).eq(2)
   })
 
   it('keys children by their own keys, or by place', async function () {

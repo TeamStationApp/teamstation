@@ -8,11 +8,13 @@ import {
   type GroupRef
 } from '../../common/groupCreation'
 import { asLocality } from '../../common/locality'
+import { compareNames } from '../../common/nameOrder'
 import {
   asPlayingTimeRules,
   type PlayingTimeRules
 } from '../../common/playingTimeRules'
 import type {
+  GroupBrief,
   GroupDetail,
   PublicGame,
   PublicGroup
@@ -26,9 +28,6 @@ import {
   seesPeopleOf,
   visibleScopes
 } from '../access'
-import { onePerson } from '../admin/people'
-import { leagueAssessmentAccess } from '../assessments/access'
-import { draftTeamEligible } from '../assessments/candidates'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
@@ -37,15 +36,39 @@ import { gameIsLive } from '../games/gameLive'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
-import { inSchedule, listCounts } from '../routes/seasons'
+import { inSchedule, listCounts } from '../routes/divisions'
 import { annotatePending, pendingSchedule } from '../schedule/pendingProjection'
 import { inListOrder, pageOfHeld } from '../schedule/scheduleCursor'
 import { visibleScheduleGame } from '../schedule/visibleGames'
+import { listedIn } from '../seasons/crossDivision'
 import { followMerges } from '../teams/followMerges'
 import { teamHeadCoach } from '../teams/teamHeadCoach'
 import { assignedUmpireGames } from '../umpires/presence'
 import { loadPlayerNamePrivacy } from './playerNamePrivacy'
-import { canAdminister, canManagePeople } from './rights'
+import { administersDivision, canAdminister, canManagePeople } from './rights'
+
+/**
+ * Parents and children come league first, then divisions, then teams: the
+ * order 1.x answered in, kept by rank rather than by the kinds' names, which
+ * no longer sort that way.
+ */
+const KIND_ORDER: Record<GroupKind, number> = {
+  league: 0,
+  division: 1,
+  team: 2
+}
+
+/**
+ * A stored locality as a public group carries it. Older installed clients
+ * bound its optional place reference to 30 characters, so a longer one is
+ * left out here; storage and the opt-in city lookup keep the full id.
+ */
+export function servedLocality(stored: unknown): PublicGroup['locality'] {
+  const locality = stored == null ? null : asLocality(stored)
+  if (locality?.placeId != null && locality.placeId.length > 30)
+    locality.placeId = null
+  return locality
+}
 
 export async function publicGroup(
   db: Kysely<Database>,
@@ -55,8 +78,8 @@ export async function publicGroup(
   const table =
     ref.kind === 'league'
       ? 'leagues'
-      : ref.kind === 'season'
-        ? 'seasons'
+      : ref.kind === 'division'
+        ? 'divisions'
         : 'teams'
   const row = await db
     .selectFrom(table)
@@ -73,31 +96,50 @@ export async function publicGroup(
   if (row == null) throw notFound()
   const parentNames: string[] = []
   let leaguePictureUrl: string | null = null
+  // A division's season, read with its league: only a league division has one.
+  let season: PublicGroup['season'] = null
   if ('league_id' in row && row.league_id != null) {
+    const seasonId = 'season_id' in row ? row.season_id : null
     const parent = await db
       .selectFrom('leagues')
-      .select(['name', 'logo_path'])
-      .where('id', '=', row.league_id)
+      .leftJoin('seasons', join =>
+        join
+          .onRef('seasons.league_id', '=', 'leagues.id')
+          .on('seasons.id', '=', seasonId ?? '')
+      )
+      .select([
+        'leagues.name',
+        'leagues.logo_path',
+        'seasons.id as seasonId',
+        'seasons.name as seasonName'
+      ])
+      .where('leagues.id', '=', row.league_id)
       .executeTakeFirst()
     if (parent != null) parentNames.push(parent.name)
-    // A season with no picture of its own is drawn with its league's.
-    if (parent != null && ref.kind === 'season')
+    if (parent?.seasonId != null && parent.seasonName != null)
+      season = { id: parent.seasonId, name: parent.seasonName }
+    // A division with no picture of its own is drawn with its league's.
+    if (parent != null && ref.kind === 'division')
       leaguePictureUrl = imageUrl(space, parent.logo_path, PROFILE_SIZE)
   }
   if (ref.kind === 'team') {
     const parents = await db
-      .selectFrom('season_team_parents')
-      .innerJoin('seasons', 'seasons.id', 'season_team_parents.season_id')
-      .select('seasons.name')
+      .selectFrom('division_team_parents')
+      .innerJoin(
+        'divisions',
+        'divisions.id',
+        'division_team_parents.division_id'
+      )
+      .select('divisions.name')
       .where('team_id', '=', ref.id)
       .orderBy('starts_on', ob => ob.desc().nullsLast())
       .orderBy('ends_on', ob => ob.desc().nullsLast())
-      .orderBy('seasons.id')
+      .orderBy('divisions.id')
       .execute()
     parentNames.push(...parents.map(parent => parent.name))
   }
   let locality: unknown = 'locality' in row ? row.locality : null
-  if (ref.kind === 'season' && 'league_id' in row && row.league_id != null)
+  if (ref.kind === 'division' && 'league_id' in row && row.league_id != null)
     locality =
       (
         await db
@@ -106,11 +148,6 @@ export async function publicGroup(
           .where('id', '=', row.league_id)
           .executeTakeFirst()
       )?.locality ?? null
-  const visibleLocality = locality == null ? null : asLocality(locality)
-  // Older installed clients bound this optional reference to 30 characters.
-  // Keep full provider IDs in storage and the opt-in city lookup response.
-  if (visibleLocality?.placeId != null && visibleLocality.placeId.length > 30)
-    visibleLocality.placeId = null
   return {
     id: row.id,
     kind: ref.kind,
@@ -118,13 +155,15 @@ export async function publicGroup(
     ...(ref.kind === 'league' ? { leagueAgeCutoff: row.cutoff ?? null } : {}),
     parentNames,
     imageUrl: imageUrl(space, row.logo_path, PROFILE_SIZE),
-    locality: visibleLocality,
+    locality: servedLocality(locality),
     startsOn: 'starts_on' in row ? calendarDateText(row.starts_on) : null,
     endsOn: 'ends_on' in row ? calendarDateText(row.ends_on) : null,
     timezone: 'timezone' in row ? row.timezone : 'UTC',
     external: 'kind' in row && row.kind === 'external',
     leagueId: 'league_id' in row ? row.league_id : null,
-    leaguePictureUrl
+    leaguePictureUrl,
+    season,
+    datesOverridden: 'dates_overridden' in row && row.dates_overridden
   }
 }
 
@@ -137,7 +176,7 @@ export async function discoverGroups(
   limit: number | null = 50
 ): Promise<PublicGroup[]> {
   const table =
-    kind === 'league' ? 'leagues' : kind === 'season' ? 'seasons' : 'teams'
+    kind === 'league' ? 'leagues' : kind === 'division' ? 'divisions' : 'teams'
   let lookup = db.selectFrom(table).select('id')
   if (allowedIds != null) {
     if (allowedIds.length === 0) return []
@@ -149,13 +188,13 @@ export async function discoverGroups(
     lookup = lookup.where(eb =>
       eb.or([
         eb('name', 'ilike', pattern),
-        ...(kind === 'season'
+        ...(kind === 'division'
           ? [
               eb.exists(
                 eb
                   .selectFrom('leagues')
                   .select('id')
-                  .whereRef('leagues.id', '=', 'seasons.league_id')
+                  .whereRef('leagues.id', '=', 'divisions.league_id')
                   .where(
                     sql<string>`concat_ws(' ', leagues.locality->>'city', leagues.locality->>'region', leagues.locality->>'country')`,
                     'ilike',
@@ -174,7 +213,7 @@ export async function discoverGroups(
     )
   }
   let ordered = (
-    kind === 'season'
+    kind === 'division'
       ? lookup
           .orderBy('starts_on', ob => ob.desc().nullsLast())
           .orderBy('ends_on', ob => ob.desc().nullsLast())
@@ -194,12 +233,12 @@ export async function discoverGroups(
     )
     .sort((a, b) => {
       const first =
-        kind === 'season'
+        kind === 'division'
           ? (b.startsOn ?? '').localeCompare(a.startsOn ?? '')
           : a.name.localeCompare(b.name)
       if (first !== 0) return first
       const second =
-        kind === 'season' ? (b.endsOn ?? '').localeCompare(a.endsOn ?? '') : 0
+        kind === 'division' ? (b.endsOn ?? '').localeCompare(a.endsOn ?? '') : 0
       return second !== 0 ? second : a.id.localeCompare(b.id)
     })
   return limit == null ? result : result.slice(0, limit)
@@ -225,7 +264,7 @@ export async function publicGames(
       'home.name as homeName',
       'games.away_team_id',
       'away.name as awayName',
-      'games.season_id',
+      'games.division_id',
       'games.start_at',
       'games.end_at',
       'games.venue',
@@ -250,13 +289,14 @@ export async function publicGames(
         eb('games.away_team_id', '=', ref.id)
       ])
     )
-  else if (ref.kind === 'season')
-    query = query.where('games.season_id', '=', ref.id)
+  // A division's, with its teams' games filed in another division that
+  // counts them in it (`listedIn`).
+  else if (ref.kind === 'division') query = query.where(listedIn([ref.id]))
   else
     query = query.where(
-      'games.season_id',
+      'games.division_id',
       'in',
-      db.selectFrom('seasons').select('id').where('league_id', '=', ref.id)
+      db.selectFrom('divisions').select('id').where('league_id', '=', ref.id)
     )
   const rows = await query
     .orderBy('games.start_at', 'asc')
@@ -289,7 +329,7 @@ export async function publicGames(
     videoCount: counts.get(row.id) ?? 0,
     homeTeam: { id: row.home_team_id, name: row.homeName },
     awayTeam: { id: row.away_team_id, name: row.awayName },
-    seasonId: row.season_id,
+    divisionId: row.division_id,
     startAt: row.start_at.toISOString(),
     endAt: row.end_at?.toISOString() ?? null,
     hasScoringEvents: row.hasScoringEvents,
@@ -311,21 +351,21 @@ export async function publicGames(
     withdrawnByTeamId: row.withdrawn_by_team_id,
     withdrawnByTeamName: row.withdrawnName
   }))
-  const seasonIds =
+  const divisionIds =
     ref.kind !== 'league'
       ? []
       : (
           await db
-            .selectFrom('seasons')
+            .selectFrom('divisions')
             .select('id')
             .where('league_id', '=', ref.id)
             .execute()
-        ).map(season => season.id)
+        ).map(division => division.id)
   const pending = await pendingSchedule(db, actor, new Date(), {
     publishedGameIds: published.map(game => game.id),
     ...(ref.kind === 'team'
       ? { teamId: ref.id }
-      : { seasonIds: ref.kind === 'season' ? [ref.id] : seasonIds })
+      : { divisionIds: ref.kind === 'division' ? [ref.id] : divisionIds })
   })
   const projected = pending
     .filter(
@@ -333,9 +373,9 @@ export async function publicGames(
         row.existingGameId == null &&
         (ref.kind === 'team'
           ? row.homeTeamId === ref.id || row.awayTeamId === ref.id
-          : ref.kind === 'season'
-            ? row.hostSeasonIds.includes(ref.id)
-            : row.hostSeasonIds.some(id => seasonIds.includes(id)))
+          : ref.kind === 'division'
+            ? row.hostDivisionIds.includes(ref.id)
+            : row.hostDivisionIds.some(id => divisionIds.includes(id)))
     )
     .map(row => ({
       id: row.id,
@@ -345,7 +385,7 @@ export async function publicGames(
       awayTeam: { id: row.awayTeamId, name: row.awayTeamName },
       homeTeamExternal: row.homeTeamExternal,
       awayTeamExternal: row.awayTeamExternal,
-      seasonId: row.seasonId,
+      divisionId: row.divisionId,
       startAt: row.startAt,
       venue: row.venue,
       exhibition: row.exhibition,
@@ -383,7 +423,7 @@ export async function publicGamesPage(
       ? { kind: 'team', id: await followMerges(db, ref.id) }
       : ref
   const found = await db
-    .selectFrom(group.kind === 'team' ? 'teams' : 'seasons')
+    .selectFrom(group.kind === 'team' ? 'teams' : 'divisions')
     .select('id')
     .where('id', '=', group.id)
     .executeTakeFirst()
@@ -408,40 +448,40 @@ export const storedPlayingTimeRules = (
   raw: unknown
 ): PlayingTimeRules | null => (raw == null ? null : asPlayingTimeRules(raw))
 
-type RulesFields = 'playingTimeRules' | 'seasonPlayingTimeRules'
+type RulesFields = 'playingTimeRules' | 'divisionPlayingTimeRules'
 
 /** Group detail as served: the rules go only to an administrator. */
 export type ServedGroupDetail = Omit<GroupDetail, RulesFields> &
   Partial<Pick<GroupDetail, RulesFields>>
 
 /**
- * The rules of the managing season a team follows: of its managing seasons
+ * The rules of the managing division a team follows: of its managing divisions
  * with rules, the one that starts last, or null when none has any.
  */
-export async function managingSeasonRules(
+export async function managingDivisionRules(
   db: Kysely<Database>,
   teamId: string
-): Promise<GroupDetail['seasonPlayingTimeRules']> {
-  const season = await db
-    .selectFrom('season_team_parents')
-    .innerJoin('seasons', 'seasons.id', 'season_team_parents.season_id')
-    .select(['seasons.id', 'seasons.name', 'seasons.playing_time_rules'])
-    .where('season_team_parents.team_id', '=', teamId)
-    .where('seasons.playing_time_rules', 'is not', null)
-    .orderBy('seasons.starts_on', 'desc')
-    .orderBy('seasons.id')
+): Promise<GroupDetail['divisionPlayingTimeRules']> {
+  const division = await db
+    .selectFrom('division_team_parents')
+    .innerJoin('divisions', 'divisions.id', 'division_team_parents.division_id')
+    .select(['divisions.id', 'divisions.name', 'divisions.playing_time_rules'])
+    .where('division_team_parents.team_id', '=', teamId)
+    .where('divisions.playing_time_rules', 'is not', null)
+    .orderBy('divisions.starts_on', 'desc')
+    .orderBy('divisions.id')
     .executeTakeFirst()
-  return season == null
+  return division == null
     ? null
     : {
-        season: { id: season.id, name: season.name },
-        rules: asPlayingTimeRules(season.playing_time_rules)
+        division: { id: division.id, name: division.name },
+        rules: asPlayingTimeRules(division.playing_time_rules)
       }
 }
 
 /**
- * A season's or team's own Playing Time Rules, and for a team the rules of
- * the managing season it follows (`managingSeasonRules`). Only its
+ * A division's or team's own Playing Time Rules, and for a team the rules of
+ * the managing division it follows (`managingDivisionRules`). Only its
  * administrators read these.
  */
 async function playingTimeRulesOf(
@@ -450,15 +490,40 @@ async function playingTimeRulesOf(
 ): Promise<Partial<Pick<GroupDetail, RulesFields>>> {
   if (ref.kind === 'league') return {}
   const own = await db
-    .selectFrom(ref.kind === 'season' ? 'seasons' : 'teams')
+    .selectFrom(ref.kind === 'division' ? 'divisions' : 'teams')
     .select('playing_time_rules')
     .where('id', '=', ref.id)
     .executeTakeFirstOrThrow()
   const playingTimeRules = storedPlayingTimeRules(own.playing_time_rules)
-  if (ref.kind === 'season') return { playingTimeRules }
+  if (ref.kind === 'division') return { playingTimeRules }
   return {
     playingTimeRules,
-    seasonPlayingTimeRules: await managingSeasonRules(db, ref.id)
+    divisionPlayingTimeRules: await managingDivisionRules(db, ref.id)
+  }
+}
+
+/**
+ * A division alone, for a page that already has the rest: its group, its
+ * league, and whether the viewer reads its people, each as `groupDetail` has
+ * it. Its teams and games are not read, so its queries do not grow with them.
+ */
+export async function divisionBrief(
+  db: Kysely<Database>,
+  id: string,
+  space: SpaceSettings,
+  actor?: Actor
+): Promise<GroupBrief> {
+  const ref: GroupRef = { kind: 'division', id }
+  const group = await publicGroup(db, ref, space)
+  return {
+    group,
+    parents:
+      group.leagueId == null
+        ? []
+        : [
+            await publicGroup(db, { kind: 'league', id: group.leagueId }, space)
+          ],
+    canSeePeople: actor != null && (await seesPeopleOf(db, actor, ref))
   }
 }
 
@@ -476,7 +541,9 @@ export async function groupDetail(
   const participationRefs: GroupRef[] = []
   const competitionRefs: GroupRef[] = []
   const keptRefs: GroupRef[] = []
-  const teamSeasons: GroupDetail['teamSeasons'] = []
+  const teamDivisions: GroupDetail['teamDivisions'] = []
+  let divisionTeams: GroupDetail['divisionTeams'] = []
+  let teamsCreated: GroupDetail['teamsCreated'] = []
   if (ref.kind === 'team') {
     const team = await db
       .selectFrom('teams')
@@ -486,95 +553,123 @@ export async function groupDetail(
     if (team.league_id != null)
       parentRefs.push({ kind: 'league', id: team.league_id })
     for (const row of await db
-      .selectFrom('season_team_parents')
-      .select('season_id')
+      .selectFrom('division_team_parents')
+      .select('division_id')
       .where('team_id', '=', ref.id)
       .execute())
-      parentRefs.push({ kind: 'season', id: row.season_id })
+      parentRefs.push({ kind: 'division', id: row.division_id })
     for (const row of await db
-      .selectFrom('season_teams')
-      .select('season_id')
+      .selectFrom('division_teams')
+      .select('division_id')
       .where('team_id', '=', ref.id)
       .where('active', '=', true)
       .execute())
-      participationRefs.push({ kind: 'season', id: row.season_id })
-  } else if (ref.kind === 'season') {
-    const season = await db
-      .selectFrom('seasons')
+      participationRefs.push({ kind: 'division', id: row.division_id })
+  } else if (ref.kind === 'division') {
+    const division = await db
+      .selectFrom('divisions')
       .select('league_id')
       .where('id', '=', ref.id)
       .executeTakeFirstOrThrow()
-    if (season.league_id != null)
-      parentRefs.push({ kind: 'league', id: season.league_id })
+    if (division.league_id != null)
+      parentRefs.push({ kind: 'league', id: division.league_id })
     for (const row of await db
-      .selectFrom('season_team_parents')
+      .selectFrom('division_team_parents')
       .select('team_id')
-      .where('season_id', '=', ref.id)
+      .where('division_id', '=', ref.id)
       .execute())
       childRefs.push({ kind: 'team', id: row.team_id })
     for (const row of await db
-      .selectFrom('season_teams')
+      .selectFrom('division_teams')
       .select('team_id')
-      .where('season_id', '=', ref.id)
+      .where('division_id', '=', ref.id)
       .where('active', '=', true)
       .execute())
       competitionRefs.push({ kind: 'team', id: row.team_id })
   } else {
     for (const row of await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('id')
       .where('league_id', '=', ref.id)
       .execute())
-      childRefs.push({ kind: 'season', id: row.id })
+      childRefs.push({ kind: 'division', id: row.id })
+    const createdOn = new Map<string, string>()
     for (const row of await db
       .selectFrom('teams')
-      .select('id')
+      .select(['id', 'created_at'])
       .where('league_id', '=', ref.id)
       .where('merged_into', 'is', null)
-      .execute())
+      .execute()) {
       childRefs.push({ kind: 'team', id: row.id })
+      createdOn.set(row.id, row.created_at.toISOString().slice(0, 10))
+    }
     for (const row of await db
       .selectFrom('teams')
-      .select('id')
+      .select(['id', 'created_at'])
       .where('custodian_type', '=', 'league')
       .where('custodian_id', '=', ref.id)
       .where('merged_into', 'is', null)
-      .execute())
+      .execute()) {
       keptRefs.push({ kind: 'team', id: row.id })
-    // The league's seasons each of its teams belongs to, as a parent or as
+      createdOn.set(row.id, row.created_at.toISOString().slice(0, 10))
+    }
+    teamsCreated = [...createdOn].map(([teamId, day]) => ({
+      teamId,
+      createdOn: day
+    }))
+    // How many teams play in each of its divisions, another league's teams
+    // too, as a season's divisions are counted (`seasonDivisions`).
+    divisionTeams = await db
+      .selectFrom('division_teams')
+      .innerJoin('divisions', 'divisions.id', 'division_teams.division_id')
+      .select('division_teams.division_id as divisionId')
+      .select(sql<number>`count(*)::int`.as('teams'))
+      .where('divisions.league_id', '=', ref.id)
+      .where('division_teams.active', '=', true)
+      .groupBy('division_teams.division_id')
+      .orderBy('division_teams.division_id')
+      .execute()
+    // The league's divisions each of its teams belongs to, as a parent or as
     // a competitor, so a team's card can link to every one of them.
     const teamIds = [...childRefs, ...keptRefs]
       .filter(child => child.kind === 'team')
       .map(child => child.id)
     if (teamIds.length > 0) {
       const memberships = await db
-        .selectFrom('season_teams')
-        .innerJoin('seasons', 'seasons.id', 'season_teams.season_id')
-        .select(['season_teams.team_id as teamId', 'seasons.id as seasonId'])
-        .where('seasons.league_id', '=', ref.id)
-        .where('season_teams.active', '=', true)
-        .where('season_teams.team_id', 'in', teamIds)
+        .selectFrom('division_teams')
+        .innerJoin('divisions', 'divisions.id', 'division_teams.division_id')
+        .select([
+          'division_teams.team_id as teamId',
+          'divisions.id as divisionId'
+        ])
+        .where('divisions.league_id', '=', ref.id)
+        .where('division_teams.active', '=', true)
+        .where('division_teams.team_id', 'in', teamIds)
         .union(
           db
-            .selectFrom('season_team_parents')
-            .innerJoin('seasons', 'seasons.id', 'season_team_parents.season_id')
+            .selectFrom('division_team_parents')
+            .innerJoin(
+              'divisions',
+              'divisions.id',
+              'division_team_parents.division_id'
+            )
             .select([
-              'season_team_parents.team_id as teamId',
-              'seasons.id as seasonId'
+              'division_team_parents.team_id as teamId',
+              'divisions.id as divisionId'
             ])
-            .where('seasons.league_id', '=', ref.id)
-            .where('season_team_parents.team_id', 'in', teamIds)
+            .where('divisions.league_id', '=', ref.id)
+            .where('division_team_parents.team_id', 'in', teamIds)
         )
         .execute()
       for (const teamId of teamIds) {
-        const seasonIds = [
+        const divisionIds = [
           ...new Set(
             memberships
               .filter(row => row.teamId === teamId)
-              .map(row => row.seasonId)
+              .map(row => row.divisionId)
           )
         ].sort()
-        if (seasonIds.length > 0) teamSeasons.push({ teamId, seasonIds })
+        if (divisionIds.length > 0) teamDivisions.push({ teamId, divisionIds })
       }
     }
   }
@@ -634,7 +729,7 @@ export async function groupDetail(
         name,
         roles,
         inheritedFrom:
-          level === 'season' || level === 'league'
+          level === 'division' || level === 'league'
             ? { level, role: placing }
             : null,
         avatarUrl: imageUrl(space, user.avatar_path, PROFILE_SIZE)
@@ -647,16 +742,18 @@ export async function groupDetail(
         refs.map(async ref => await publicGroup(db, ref, space))
       )
     ).sort((a, b) => {
-      if (a.kind !== b.kind) return a.kind.localeCompare(b.kind)
+      if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
       const range =
-        a.kind === 'season'
+        a.kind === 'division'
           ? (b.startsOn ?? '').localeCompare(a.startsOn ?? '')
           : 0
       if (range !== 0) return range
       const end =
-        a.kind === 'season' ? (b.endsOn ?? '').localeCompare(a.endsOn ?? '') : 0
+        a.kind === 'division'
+          ? (b.endsOn ?? '').localeCompare(a.endsOn ?? '')
+          : 0
       if (end !== 0) return end
-      const name = a.name.localeCompare(b.name)
+      const name = compareNames(a.name, b.name)
       return name !== 0 ? name : a.id.localeCompare(b.id)
     })
   const visible =
@@ -665,50 +762,37 @@ export async function groupDetail(
   const canViewPrivate =
     visible != null &&
     (visible.isAdmin ||
-      (ref.kind === 'team' ? visible.teamIds : visible.seasonIds).has(ref.id))
+      (ref.kind === 'team' ? visible.teamIds : visible.divisionIds).has(ref.id))
   // Anybody signed in who is not a member reads a team in the non-member
-  // view; a season or league page is the same for everybody.
+  // view; a division or league page is the same for everybody.
   const nonMemberView =
     ref.kind === 'team' &&
     visible != null &&
     (await nonMemberTeam(db, actor, visible, ref.id))
-  const canManage =
+  // Adding a league division to a season, or taking it out, is its league's
+  // administrators' (`PUT /groups/division/:id` `seasonId`), and they manage
+  // the division too: one read of the viewer's roles answers both.
+  const { canManage, canChangeSeason } =
     actor == null || actor.apiTokenId != null
-      ? false
-      : await canAdminister(db, actor, ref)
-  let programs:
-    { canOpenAssessments: boolean; canOpenDrafts: boolean } | undefined
-  if (ref.kind === 'league' && actor != null && actor.apiTokenId == null) {
-    const canOpenAssessments =
-      canManage || (await leagueAssessmentAccess(db, actor, ref.id)).view
-    const canOpenDrafts =
-      canManage ||
-      (await db
-        .selectFrom('draft_teams as dt')
-        .innerJoin('league_drafts as d', 'd.id', 'dt.draft_id')
-        .innerJoin('teams', 'teams.id', 'dt.team_id')
-        .innerJoin('scope_roles as r', 'r.scope_id', 'dt.team_id')
-        .select('d.id')
-        .where('d.league_id', '=', ref.id)
-        .where(draftTeamEligible(ref.id, sql.ref<string>('d.season_id')))
-        .where('r.scope_type', '=', 'team')
-        .where('r.is_head_coach', '=', true)
-        .where('r.user_id', 'in', (await onePerson(db, actor.userId)).userIds)
-        .executeTakeFirst()) != null
-    programs = { canOpenAssessments, canOpenDrafts }
-  }
+      ? { canManage: false, canChangeSeason: false }
+      : ref.kind === 'division'
+        ? await administersDivision(db, actor, ref.id, group.leagueId)
+        : {
+            canManage: await canAdminister(db, actor, ref),
+            canChangeSeason: false
+          }
   return {
     group,
-    canOpenAssessments: programs?.canOpenAssessments ?? false,
-    canOpenDrafts: programs?.canOpenDrafts ?? false,
     canViewPrivate,
     nonMemberView,
     parents: await load(parentRefs),
     children: await load(childRefs),
-    participatingSeasons: await load(participationRefs),
+    participatingDivisions: await load(participationRefs),
     competingTeams: await load(competitionRefs),
     keptTeams: await load(keptRefs),
-    teamSeasons,
+    teamDivisions,
+    divisionTeams,
+    teamsCreated,
     staff,
     custodian,
     games: await publicGames(db, ref, actor),
@@ -726,6 +810,10 @@ export async function groupDetail(
       ref.kind === 'team' &&
       actor != null &&
       actor.apiTokenId == null &&
-      canManageRoster(await roleScopes(db, actor.userId, actor.isAdmin), ref.id)
+      canManageRoster(
+        await roleScopes(db, actor.userId, actor.isAdmin),
+        ref.id
+      ),
+    canChangeSeason
   }
 }

@@ -9,6 +9,7 @@ import type {
   DraftMetricSource
 } from '../../common/draftRatings'
 import { conflict, notFound } from '../../common/errors'
+import type { AssessmentSummary } from '../../common/leagueAssessments'
 import {
   type DraftPlacementPreview,
   leagueDraftClient
@@ -47,6 +48,9 @@ import { DraftPublication } from './DraftPublication'
 import { sortedPlayers, sortField } from './DraftSort'
 import { LeagueDraftScreen, sameBoard, YourTurnCard } from './LeagueDraftScreen'
 
+/** A page that stands at the top of its pool. */
+const topOfPool = { past: () => 0, watch: () => () => undefined }
+
 function board(): DraftBoard {
   const example = fieldExample()
   const metric = (day: string): DraftMetricSource => ({
@@ -58,8 +62,7 @@ function board(): DraftBoard {
     id: 'draft',
     name: 'Spring draft',
     leagueId: 'league',
-    seasonId: 'season',
-    seasonName: 'Spring',
+    season: { id: 'season', name: 'Spring' },
     canAdmin: true,
     state: 'live',
     version: 3,
@@ -312,7 +315,9 @@ describe('league draft screens', () => {
       })
     )
     b.canAdmin = false
-    close = await mountAssessment(<DraftPool board={b} query="" />)
+    close = await mountAssessment(
+      <DraftPool place={topOfPool} board={b} query="" />
+    )
     const target = (id: string): HTMLElement | null =>
       document.querySelector('[data-testid="' + id + '"]')
     const press = async (id: string): Promise<void> => {
@@ -538,12 +543,12 @@ describe('league draft screens', () => {
           )
         ).eq('16px')
         expect(() => button('Rod C, Existing player')).to.throw()
-        expect(text()).includes('Find by team or season')
+        expect(text()).includes('Find by team or division')
         const choice = selectExisting
           ? 'Rod C, Existing player · Comets'
           : 'Create a different player with this name'
         if (!selectExisting) {
-          await click('Find by team or season')
+          await click('Find by team or division')
           expect(calls).length(1)
           expect(text()).includes('Add players')
           await click('Create player')
@@ -648,6 +653,7 @@ describe('league draft screens', () => {
     }
     close = await mountAssessment(
       <DraftPool
+        place={topOfPool}
         board={b}
         query=""
         onSelect={p => {
@@ -675,6 +681,319 @@ describe('league draft screens', () => {
     await click('Player details for Frank Thomas, League age unavailable')
     expect(text()).contains('Manually added · Unrated')
     await click('Done')
+  })
+  it('names the draft that took a player, in their row and in place of Select player, and offers them again after the undo', async () => {
+    const b = board()
+    b.picks = [
+      {
+        id: 'first',
+        turn: 1,
+        teamId: 'comets',
+        playerId: 'ted',
+        actorId: 'randy',
+        proxy: false,
+        at: '2031-04-01T10:00:00.000Z',
+        undoneAt: null,
+        undoneBy: null
+      }
+    ]
+    let show: (next: DraftBoard) => void = () => {}
+    function Page(): React.ReactElement {
+      const [held, setHeld] = React.useState(b)
+      show = setHeld
+      return (
+        <DraftPool
+          place={topOfPool}
+          board={held}
+          query="Frank"
+          onSelect={() => {}}
+        />
+      )
+    }
+    const wait = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1600))
+      })
+    }
+    const row = (): string =>
+      document.querySelector('[data-testid="draft-pool-row-frank"]')
+        ?.textContent ?? ''
+    close = await mountAssessment(<Page />)
+    expect(row()).contains('Available · Unrated')
+    await click('Player details for Frank Thomas, League age unavailable')
+    expect(text()).contains('Select player')
+    await act(async () => {
+      show({
+        ...b,
+        unavailablePlayerIds: ['frank'],
+        pickedElsewhere: [
+          { userId: 'frank', draft: { id: 'minors', name: 'Minors draft' } }
+        ]
+      })
+    })
+    await wait()
+    expect(row()).contains('Picked in Minors draft · Unrated')
+    expect(text()).not.contains('Select player')
+    await act(async () => {
+      show(b)
+    })
+    await wait()
+    expect(row()).contains('Available · Unrated')
+    expect(text()).contains('Select player')
+    await click('Done')
+  })
+  it('polls with the token it holds, and draws the board again only when it is sent one', async () => {
+    const asked: string[] = []
+    let answer: DraftBoard | null = null
+    const client = {
+      drafts: {
+        board: async () => {
+          asked.push('whole')
+          return { ...board(), token: 'first' }
+        },
+        boardSince: async (_league: string, _id: string, token: string) => {
+          asked.push(token)
+          return answer
+        },
+        choices: noChoices
+      }
+    } as unknown as TeamStationClient
+    // The page's poll, run by hand.
+    const polls: Array<() => void> = []
+    const { setInterval: every } = globalThis
+    globalThis.setInterval = ((run: () => void, ms: number) =>
+      ms === 4000
+        ? polls.push(run)
+        : every(run, ms)) as unknown as typeof setInterval
+    try {
+      close = await mountAssessment(
+        <LeagueDraftScreen
+          client={client}
+          leagueId="league"
+          recordId="draft"
+          userId="randy"
+          onOpen={() => {}}
+          onAssessment={() => {}}
+          onBack={() => {}}
+        />
+      )
+    } finally {
+      globalThis.setInterval = every
+    }
+    const poll = async (): Promise<void> => {
+      await act(async () => {
+        polls.at(-1)!()
+      })
+    }
+    await poll()
+    expect(text()).contains('Ted Williams')
+    // The same board under a new token: the next poll sends that one.
+    answer = { ...board(), token: 'second' }
+    await poll()
+    const changed = board()
+    changed.players[0].name = 'Theodore Williams'
+    answer = { ...changed, token: 'third' }
+    await poll()
+    expect(text()).contains('Theodore Williams')
+    answer = null
+    await poll()
+    expect(text()).contains('Theodore Williams')
+    expect(asked).deep.eq(['whole', 'first', 'first', 'second', 'third'])
+  })
+  it('reads the whole board after a league age cutoff is saved, whatever token it holds', async () => {
+    const asked: string[] = []
+    const b: DraftBoard = {
+      ...board(),
+      state: 'setup',
+      canAdmin: true,
+      seasonYear: 2027,
+      leagueAgeCutoff: null,
+      token: 'first'
+    }
+    const client = {
+      updateGroup: async (
+        _ref: unknown,
+        change: { leagueAgeCutoff: string }
+      ) => {
+        b.leagueAgeCutoff = change.leagueAgeCutoff
+        b.token = 'second'
+      },
+      drafts: {
+        board: async () => {
+          asked.push('whole')
+          return structuredClone(b)
+        },
+        boardSince: async () => {
+          asked.push('since')
+          return null
+        },
+        choices: noChoices
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        recordId="draft"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    const cutoff = (): string =>
+      document.querySelector('[data-testid="league-age-cutoff-row"]')
+        ?.textContent ?? ''
+    expect(cutoff()).contains('Not set')
+    const press = async (id: string): Promise<void> => {
+      await act(async () => {
+        document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click()
+      })
+      await faded()
+    }
+    await press('league-age-cutoff-row')
+    await press('league-age-cutoff-suggest')
+    await press('league-age-cutoff-save')
+    expect(cutoff()).contains('2027-08-31')
+    expect(asked).deep.eq(['whole', 'whole'])
+  })
+  it('adds players of its season in setup, and tries again at the version somebody else left', async () => {
+    const b = board()
+    b.state = 'setup'
+    const writes: unknown[][] = []
+    let refuse = true
+    const client = {
+      seasonPlayers: async (season: string, ask: { forDraft?: string }) => {
+        expect([season, ask.forDraft]).deep.eq(['season', 'draft'])
+        return {
+          items: [
+            {
+              userId: 'hank',
+              name: 'Hank Aaron',
+              avatarUrl: null,
+              teams: [],
+              added: true
+            }
+          ],
+          nextCursor: null,
+          prevCursor: null,
+          anchorId: null,
+          counts: null,
+          total: 1
+        }
+      },
+      drafts: {
+        board: async () => structuredClone(b),
+        choices: noChoices,
+        setup: async (...args: unknown[]) => {
+          writes.push(args)
+          if (refuse) {
+            b.version = 8
+            throw conflict('This draft changed. Try again.')
+          }
+          b.version = 9
+          b.players.push({
+            userId: 'hank',
+            name: 'Hank Aaron',
+            sources: [],
+            notes: [],
+            combined: {}
+          })
+          return { version: 9, state: 'setup' }
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        recordId="draft"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    await click('Add players from the season')
+    await faded()
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('input[aria-label="Add everybody"]')!
+        .click()
+    })
+    await faded()
+    await click('Add 1')
+    await faded()
+    expect(text()).contains('This draft changed. Try again.')
+    refuse = false
+    await click('Add 1')
+    await faded()
+    expect(writes.map(args => args.slice(2))).deep.eq([
+      [3, 'addFromSeason', { all: true, exceptIds: [] }],
+      [8, 'addFromSeason', { all: true, exceptIds: [] }]
+    ])
+    expect(text()).contains('3 distinct players')
+  })
+  it('leaves the page that adds players of the season once they are added, though the board cannot be read after', async () => {
+    const b = board()
+    b.state = 'setup'
+    let added = 0
+    const client = {
+      seasonPlayers: async () => ({
+        items: [
+          {
+            userId: 'hank',
+            name: 'Hank Aaron',
+            avatarUrl: null,
+            teams: [],
+            added: true
+          }
+        ],
+        nextCursor: null,
+        prevCursor: null,
+        anchorId: null,
+        counts: null,
+        total: 1
+      }),
+      drafts: {
+        board: async () => {
+          if (added > 0) throw new Error('The board did not answer')
+          return structuredClone(b)
+        },
+        choices: noChoices,
+        setup: async () => {
+          added++
+          return { version: 9, state: 'setup' }
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        recordId="draft"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    await click('Add players from the season')
+    await faded()
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('input[aria-label="Add everybody"]')!
+        .click()
+    })
+    await faded()
+    await click('Add 1')
+    await faded()
+    expect(added).eq(1)
+    expect(document.querySelector('[data-testid="season-pool-picker"]')).eq(
+      null
+    )
+    // The failed read is the page's own error, with its Refresh.
+    expect(text()).contains('The board did not answer')
   })
   it('selects source days, deselects duplicate matches and sends the reviewed pool with source versions', async () => {
     const b = board()
@@ -1293,6 +1612,9 @@ describe('league draft screens', () => {
   })
 })
 
+/** The season whose drafts are listed. */
+const spring = { id: 'spring', name: 'Spring' }
+
 describe('draft administration from the league', () => {
   const creator = (
     created: unknown[][],
@@ -1300,18 +1622,12 @@ describe('draft administration from the league', () => {
   ): React.ReactElement => {
     const client = {
       drafts: {
-        list: async () => ({ drafts: [], canAdmin: true }),
+        list: async () => ({ drafts: [], canAdmin: true, season: spring }),
         create: async (...args: unknown[]) => {
           created.push(args)
           return { id: 'draft-new' }
         }
-      },
-      group: async () => ({
-        children: [
-          { id: 'spring', name: 'Spring', kind: 'season' },
-          { id: 'fall', name: 'Fall', kind: 'season' }
-        ]
-      })
+      }
     } as unknown as TeamStationClient
     return (
       <LeagueDraftScreen
@@ -1324,7 +1640,7 @@ describe('draft administration from the league', () => {
       />
     )
   }
-  it('creates a new draft as snake, with no pick order in the dialog and its season list as a page inside it', async () => {
+  it('creates a new draft as snake, with no pick order in the dialog, in the listed season', async () => {
     const created: unknown[][] = []
     close = await mountAssessment(creator(created, []))
     await click('Create draft')
@@ -1333,39 +1649,77 @@ describe('draft administration from the league', () => {
     expect(text()).not.contains('Snake order')
     expect(text()).not.contains('Round robin')
     await changeField('Draft name', 'Fixed draft')
-    await click('Choose season')
-    // The season list replaces the form inside the same dialog, the form
-    // collapsing as the list grows.
-    await wait(REDUCED_MS + 80)
-    expect(text()).contains('Spring')
-    expect(document.querySelector('[aria-label="Draft name"]')).eq(null)
-    await click('Back')
-    expect((field('Draft name') as HTMLInputElement).value).eq('Fixed draft')
-    await click('Choose season')
-    await click('Spring')
-    expect(button('Spring')).not.eq(null)
+    // It is the listed season's, which the dialog names and offers no choice of.
+    const form = document.querySelector('[data-testid="draft-create-form"]')!
+    expect(form.textContent).contains('Spring')
+    expect(form.textContent).not.contains('Choose a season')
     await click('Create')
     expect(created.map(args => args.slice(2))).deep.eq([
       ['Fixed draft', 'spring', 'snake']
     ])
   })
-  it('creates a named draft in the selected season and navigates to the saved record', async () => {
+  it('lists one season’s drafts under its name, each state in the other’s place', async () => {
+    let drafts: unknown[] = [{ id: 'one', name: 'Fall draft', state: 'setup' }]
+    let answer: () => void = () => {}
+    const asked: unknown[][] = []
+    const client = {
+      drafts: {
+        list: async (...args: unknown[]) => {
+          asked.push(args)
+          await new Promise<void>(resolve => {
+            answer = resolve
+          })
+          return { drafts, canAdmin: true, season: spring }
+        }
+      }
+    } as unknown as TeamStationClient
+    const said: string[] = []
+    const list = (
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        seasonId="spring"
+        userId="admin"
+        onSeason={id => said.push(id)}
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    close = await mountAssessment(list)
+    expect(text()).contains('Loading drafts')
+    expect(text()).not.contains('Create draft')
+    const answered = async (): Promise<void> => {
+      await act(async () => {
+        answer()
+      })
+      await wait(EXIT_MS + 200)
+    }
+    await answered()
+    expect(asked).deep.eq([['league', { season: 'spring' }]])
+    const page = text()
+    expect(page).not.contains('Loading drafts')
+    expect(page.indexOf('Spring')).lessThan(page.indexOf('Fall draft'))
+    expect(page).contains('Create draft')
+    // A list is of no draft: it says no draft's season.
+    expect(said).deep.eq([])
+    await close()
+    drafts = []
+    close = await mountAssessment(list)
+    await answered()
+    expect(text()).contains('Spring').contains('No drafts yet.')
+  })
+  it('creates a named draft in the season and navigates to the saved record', async () => {
     const created: unknown[][] = []
     const opened: string[] = []
     const client = {
       drafts: {
-        list: async () => ({ drafts: [], canAdmin: true }),
+        list: async () => ({ drafts: [], canAdmin: true, season: spring }),
         create: async (...args: unknown[]) => {
           created.push(args)
           return { id: 'draft-new' }
         }
-      },
-      group: async () => ({
-        children: [
-          { id: 'spring', name: 'Spring', kind: 'season' },
-          { id: 'fall', name: 'Fall', kind: 'season' }
-        ]
-      })
+      }
     } as unknown as TeamStationClient
     close = await mountAssessment(
       <LeagueDraftScreen
@@ -1378,12 +1732,9 @@ describe('draft administration from the league', () => {
       />
     )
     await click('Create draft')
-    // A gap between the name and the season, and above Create.
-    expect(stackGap(field('Draft name'), button('Choose season'))).eq('16px')
+    // A gap above Create.
     expect(stackGap(field('Draft name'), button('Create'))).eq('16px')
     await changeField('Draft name', 'Junior draft')
-    await click('Choose season')
-    await click('Spring')
     await click('Create')
     expect(created).length(1)
     expect(created[0].slice(2)).deep.eq(['Junior draft', 'spring', 'snake'])
@@ -1738,7 +2089,7 @@ describe('live draft administration', () => {
       />
     )
     await click('Add players from assessments')
-    expect(text()).contains('No open or closed assessments.')
+    expect(text()).contains('No open or closed assessments in this season.')
     await click('Cancel')
     await click('Map rating columns')
     await click('Save mapping')
@@ -2446,7 +2797,7 @@ describe('draft setup lists', () => {
     await f.mount()
     await click('Add teams')
     await pause()
-    // Those in the draft first, then the season's teams, as Search draws them.
+    // Those in the draft first, then the division's teams, as Search draws them.
     expect(searchRows()).deep.eq(['Foxes', 'Comets', 'Owls'])
     expect(text()).contains('Demo City')
     expect(text()).contains('Spring · Demo League')
@@ -2514,7 +2865,7 @@ describe('draft setup lists', () => {
             node.querySelector('[data-testid="search-result-name"]')
               ?.textContent === name
         )!
-      // Foxes is drawn from what choices read; Comets, which the season's
+      // Foxes is drawn from what choices read; Comets, which the division's
       // team search also answers, as that answer draws it.
       expect(row('Foxes').textContent).contains('Home of Foxes')
       expect(row('Foxes').textContent).contains('Foxes Spring · Demo League')
@@ -2745,6 +3096,128 @@ describe('draft setup lists', () => {
         playerIds: ['ted']
       }
     ])
+  })
+
+  it('offers an assessment of another season that the draft has players of', async () => {
+    const b = board()
+    const named = (id: string, name: string): AssessmentSummary => ({
+      ...fieldExample().assessment,
+      id,
+      name,
+      state: 'open'
+    })
+    const known = b.players.flatMap(p => p.sources.map(a => a.assessmentId))
+    expect(known).not.deep.eq([])
+    const asked: unknown[] = []
+    const client = {
+      assessments: {
+        list: async (_league: string, filter?: { season?: string }) => {
+          asked.push(filter?.season)
+          const own = named('own', 'Own tryout')
+          return {
+            assessments:
+              filter?.season != null
+                ? [own]
+                : [
+                    own,
+                    ...[...new Set(known)].map((id, at) =>
+                      named(id, 'Shared tryout ' + at)
+                    ),
+                    named('stranger', 'Strange tryout')
+                  ]
+          }
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <DraftImports
+        client={client}
+        board={b}
+        onDone={async () => {}}
+        onCancel={() => {}}
+      />
+    )
+    expect(asked).deep.eq([b.season.id, undefined])
+    expect(text()).contains('Own tryout')
+    expect(text()).contains('Shared tryout 0')
+    expect(text()).not.contains('Strange tryout')
+  })
+
+  it('draws the players of a whole season’s assessment near the screen, and imports them all', async () => {
+    const b = board()
+    const saturday = { ...fieldExample().assessment, id: 'Saturday' }
+    let sent: { playerIds?: string[] } = {}
+    const client = {
+      assessments: { list: async () => ({ assessments: [saturday] }) },
+      drafts: {
+        importPreview: async () => ({
+          sources: [saturday],
+          metrics: b.metrics,
+          players: Array.from({ length: 1670 }, (_, at) => ({
+            ...b.players[1],
+            userId: 'babe' + at,
+            name: 'Babe Ruth ' + at,
+            inPool: false,
+            sources: [{ id: saturday.id, number: at }]
+          }))
+        }),
+        setup: async (...args: unknown[]) => {
+          sent = args[4] as typeof sent
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <DraftImports
+        client={client}
+        board={b}
+        onDone={async () => {}}
+        onCancel={() => {}}
+      />
+    )
+    await press(switchOf('Use Saturday tryouts'))
+    await click('Preview players')
+    expect(text()).contains('1670 unique players')
+    const switches = document.querySelectorAll(
+      '[aria-label^="Import Babe Ruth"]'
+    )
+    expect(switches.length).greaterThan(9).lessThan(80)
+    // Far down, the rows that stand there are drawn, their dividers counted.
+    const card = document.querySelector<HTMLElement>(
+      '[data-testid="draft-import-players"]'
+    )!
+    const [above, ...others] = card.children
+    expect(others.length).eq(switches.length + 1)
+    expect((above as HTMLElement).style.height).eq('0px')
+    expect(others[0].children.length + 1).eq(others[1].children.length)
+    // The page has passed 90,000 px of the card: the rows drawn stand there,
+    // the first of them well down the list.
+    const block = card.parentElement!
+    const passed = new window.DOMRect(0, -90_000, 390, 100_000)
+    block.getBoundingClientRect = () => passed
+    await act(async () => {
+      for (let node = block.parentElement; node != null;) {
+        node.dispatchEvent(new window.Event('scroll'))
+        node = node.parentElement
+      }
+      await new Promise(resolve => setTimeout(resolve, 40))
+    })
+    const room = parseFloat((card.children[0] as HTMLElement).style.height)
+    const first = document
+      .querySelector('[aria-label^="Import Babe Ruth"]')!
+      .getAttribute('aria-label')!
+    expect(room).within(80_000, 90_000)
+    expect(Number(first.split(' ').at(-1))).greaterThan(500)
+    // Rows and rooms add up to the whole list, wherever it stands.
+    const below = parseFloat(
+      (card.children[card.children.length - 1] as HTMLElement).style.height
+    )
+    const rowHeight = room / Number(first.split(' ').at(-1))
+    expect(room + below + (card.children.length - 2) * rowHeight).closeTo(
+      1670 * rowHeight,
+      1
+    )
+    await click('Import 1670 players')
+    expect(sent.playerIds).length(1670)
   })
 
   it('draws only the flipped player again when a switch flips', async () => {
@@ -3836,10 +4309,10 @@ describe('the draft eases each change on the UI thread (M5)', () => {
       one => one.props.testID === 'draft-sources'
     )!
     expect(card).not.eq(undefined)
-    // Two ways to add, the mapping, one assessment and the manual additions,
+    // Three ways to add, the mapping, one assessment and the manual additions,
     // each in an Expanding of its own under a divider.
     expect(expandingsIn('draft-sources').map(one => one.props.open)).deep.eq(
-      Array(5).fill(true)
+      Array(6).fill(true)
     )
     const order = expanding('draft-team-order-block').props
     expect([order.open, order.gentleClose, order.gap]).deep.eq([
@@ -4040,11 +4513,177 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     await faded()
     expect(keyOf('draft-pool-available-rows')).not.eq(before)
     expect(growing()).eq(0)
+    expect(text()).contains('Draft pool · 43')
+    // Those near the screen are drawn, and the rest keep their room.
     expect(
       document.querySelectorAll(
         '[data-testid="draft-pool-available-rows"] [data-testid^="draft-pool-row-"]'
+      ).length
+    ).greaterThan(9)
+  })
+
+  it('draws the rows of a season’s pool that are near the screen, wherever the page stands', async () => {
+    const b = board()
+    b.players = Array.from({ length: 1670 }, (_, at) => ({
+      ...b.players[1],
+      name: 'Babe Ruth ' + String(at).padStart(4, '0'),
+      userId: 'babe' + String(at).padStart(4, '0')
+    }))
+    let past = 0
+    let scroll = (): void => undefined
+    const place = {
+      past: () => past,
+      watch: (scrolled: () => void) => {
+        scroll = scrolled
+        return () => undefined
+      }
+    }
+    close = await mountAssessment(
+      <DraftPool place={place} board={b} query="" />
+    )
+    const drawn = (): string[] =>
+      [...document.querySelectorAll('[data-testid^="draft-pool-row-"]')].map(
+        row => row.getAttribute('data-testid')!.slice(-4)
       )
-    ).length(43)
+    expect(drawn()[0]).eq('0000')
+    expect(drawn().length).greaterThan(9).lessThan(80)
+    past = 50_000
+    await act(async () => {
+      scroll()
+    })
+    expect(Number(drawn()[0])).greaterThan(400)
+    expect(drawn().length).greaterThan(9).lessThan(120)
+    // Past the end, as when a search shortens the list: its last rows.
+    past = 9_000_000
+    await act(async () => {
+      scroll()
+    })
+    expect(drawn().at(-1)).eq('1669')
+    // Whatever the pool holds, the rows not drawn are a view or two.
+    const layer = document.querySelector(
+      '[data-testid="draft-pool-available-order"]'
+    )!
+    expect(layer.querySelectorAll('*').length).lessThan(80 * 40)
+  })
+
+  it('fades the pool once for a read that changes many players, their cells at once and their rows in place', async () => {
+    const b = board()
+    b.players = Array.from({ length: 14 }, (_, at) => ({
+      ...b.players[0],
+      name: 'Babe Ruth ' + String(at).padStart(2, '0'),
+      userId: 'babe' + String(at).padStart(2, '0')
+    }))
+    const poll = await mountPolled(reading(b))
+    const rate = (count: number, value: number): void => {
+      b.players = b.players.map((p, at) =>
+        at < count
+          ? {
+              ...p,
+              combined: { ...p.combined, arm: { value, contributors: 1 } }
+            }
+          : p
+      )
+      b.version++
+    }
+    const row = (): Element =>
+      document.querySelector(
+        '[data-testid="draft-pool-available-rows"] [data-testid="draft-pool-row-babe00"]'
+      )!
+    const shows = (): number =>
+      Number(
+        document.querySelector<HTMLElement>(
+          '[data-testid="draft-pool-available-order"]'
+        )!.style.opacity
+      )
+    const kept = row()
+    const key = keyOf('draft-pool-available-rows')
+    const watch = async (words: string): Promise<number> => {
+      let least = 1
+      for (let at = 0; at < 80; at++) {
+        least = Math.min(least, shows())
+        if (row().textContent!.includes(words) && shows() === 1) break
+        await wait(10)
+      }
+      expect(row().textContent).contains(words)
+      return least
+    }
+    // A few change each in its own cell, the pool standing.
+    rate(3, 3)
+    await poll()
+    expect(await watch('3')).eq(1)
+    await faded()
+    rate(14, 4)
+    await poll()
+    expect(await watch('4')).lessThan(0.3)
+    expect(row() === kept).eq(true)
+    expect(keyOf('draft-pool-available-rows')).eq(key)
+  })
+
+  it('fades the pool out and in as a rating that arrives moves a player past another, building no row again, and not as one arrives that moves nobody', async () => {
+    const b = board()
+    const rate = (userId: string, value: number): void => {
+      b.players = b.players.map(p =>
+        p.userId === userId
+          ? {
+              ...p,
+              combined: { ...p.combined, arm: { value, contributors: 1 } }
+            }
+          : p
+      )
+      b.version++
+    }
+    rate('ted', 4)
+    rate('frank', 3)
+    const poll = await mountPolled(reading(b))
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[aria-label="Sort by Throwing"]')!
+        .click()
+    })
+    await faded()
+    const order = (): Array<string | null> =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="draft-pool-available-rows"] [data-testid^="draft-pool-row-"]'
+        )
+      ].map(row => row.getAttribute('data-testid'))
+    const [first, second] = order()
+    const before = keyOf('draft-pool-available-rows')
+    rate('ted', 5)
+    await poll()
+    await faded()
+    expect(order()).deep.eq([first, second])
+    expect(keyOf('draft-pool-available-rows')).eq(before)
+    const rowOf = (id: string | null): Element =>
+      document.querySelector(
+        `[data-testid="draft-pool-available-rows"] [data-testid="${id}"]`
+      )!
+    const kept = [rowOf(first), rowOf(second)]
+    const shows = (): number =>
+      Number(
+        document.querySelector<HTMLElement>(
+          '[data-testid="draft-pool-available-order"]'
+        )!.style.opacity
+      )
+    expect(shows()).eq(1)
+    rate('ted', 1)
+    await poll()
+    // They change places only while nothing of them shows.
+    let least = 1
+    for (let at = 0; at < 60 && order()[0] === first; at++) {
+      least = Math.min(least, shows())
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+    }
+    expect(least).lessThan(0.3)
+    expect(order()).deep.eq([second, first])
+    expect(shows()).lessThan(0.3)
+    await faded()
+    await faded()
+    expect(shows()).eq(1)
+    expect(rowOf(first) === kept[0] && rowOf(second) === kept[1]).eq(true)
+    expect(keyOf('draft-pool-available-rows')).eq(before)
   })
 
   it('draws the pick history and Draft settings again for a new board, not for a letter or a dialog', async () => {
@@ -4071,6 +4710,23 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     after.forEach((rows, at) => {
       expect(rows, 'the same rows, not drawn again').eq(before[at])
     })
+  })
+
+  it('draws no team of the setup again for a letter of the player search', async () => {
+    const b = board()
+    b.state = 'setup'
+    close = await mountAssessment(screen(reading(b)))
+    const teams = (): unknown[] =>
+      mounted(MotionListCard)
+        .filter(one => one.props.testID === 'draft-team-order')
+        .map(one => one.props.children)
+    const before = teams()
+    expect(before).length(1)
+    await changeField('Find a player', 'Fr')
+    await faded()
+    const after = teams()
+    expect(after).length(1)
+    expect(after[0], 'the same rows, not drawn again').eq(before[0])
   })
 
   it('draws the pick history plain at rest but for the latest pick, a new one growing in, and an undone one collapsing at once', async () => {
@@ -4349,5 +5005,129 @@ describe('the draft eases each change on the UI thread (M5)', () => {
       unsized()
       restore()
     }
+  })
+})
+
+describe('a draft’s sources and a player’s details', () => {
+  it('eases what a read changes in a player’s open details: a rating fades, a note grows in with its heading', async () => {
+    const b = board()
+    const [ted] = b.players
+    const before: DraftBoard = { ...b, players: [{ ...ted, notes: [] }] }
+    let show: (next: DraftBoard) => void = () => {}
+    function Page(): React.ReactElement {
+      const [held, setHeld] = React.useState(before)
+      show = setHeld
+      return (
+        <DraftPool
+          place={topOfPool}
+          board={held}
+          query="Ted"
+          onSelect={() => {}}
+        />
+      )
+    }
+    const readings = (): HTMLElement =>
+      document.querySelector('[data-testid="draft-player-readings"]')!
+    const notes = (): Element[] => [
+      ...readings().querySelectorAll('[data-testid="draft-player-note"]')
+    ]
+    const leaving = (): Array<string | null> =>
+      [...readings().querySelectorAll('[aria-hidden="true"]')].map(
+        node => node.textContent
+      )
+    const wait = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1600))
+      })
+    }
+    close = await mountAssessment(<Page />)
+    await click('Player details for Ted Williams, League age unavailable')
+    expect(readings().textContent).contains('Throwing · 2 · 1 contributor')
+    expect(readings().textContent).not.contains('Shared notes')
+    expect(leaving()).deep.eq([])
+    // The first note, and a second assessor's rating.
+    await act(async () => {
+      show({
+        ...b,
+        players: [{ ...ted, combined: { arm: { value: 3, contributors: 2 } } }]
+      })
+    })
+    expect(leaving()).deep.eq(['Throwing · 2 · 1 contributor'])
+    expect(notes()).has.length(1)
+    expect(expanding('draft-player-note').props.appear).eq(true)
+    await wait()
+    expect(leaving()).deep.eq([])
+    expect(readings().textContent).contains('Throwing · 3 · 2 contributors')
+    expect(readings().textContent).contains('Shared notes')
+    expect(readings().textContent).contains('Quick throw')
+    // Taken back: it collapses, still drawn, and then is gone.
+    await act(async () => {
+      show(before)
+    })
+    expect(notes()).has.length(1)
+    await wait()
+    expect(notes()).has.length(0)
+    expect(readings().textContent).not.contains('Shared notes')
+    await click('Done')
+  })
+  it('offers the season’s players first in the sources card, above the assessments’', async () => {
+    const b = { ...board(), state: 'setup' as const }
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={
+          { drafts: { board: async () => b } } as unknown as TeamStationClient
+        }
+        leagueId="league"
+        recordId="draft"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    const at = [
+      'Add players from the season',
+      'Add players from assessments',
+      'Add player manually'
+    ].map(words => text().indexOf(words))
+    expect(at[0]).gte(0)
+    expect(at).deep.eq([...at].sort((x, y) => x - y))
+  })
+  it('fades the list’s loading words out when it cannot be read', async () => {
+    let fail = (): void => {}
+    const client = {
+      drafts: {
+        list: async () => {
+          await new Promise((_resolve, reject) => {
+            fail = () => {
+              reject(new Error('socket hang up'))
+            }
+          })
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    const leaving = (): string[] =>
+      [...document.querySelectorAll('[aria-hidden="true"]')].map(
+        node => node.textContent ?? ''
+      )
+    expect(text()).contains('Loading drafts')
+    expect(leaving()).not.include('Loading drafts…')
+    await act(async () => {
+      fail()
+    })
+    expect(text()).contains('socket hang up')
+    expect(leaving()).include('Loading drafts…')
+    await wait(EXIT_MS + 200)
+    expect(text()).not.contains('Loading drafts')
   })
 })

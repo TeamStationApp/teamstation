@@ -28,6 +28,7 @@ import { scoredInTeamStation } from '../games/opponentFixed'
 import { retargetGameTeams } from '../games/retargetTeams'
 import { maySwapSides, swapGameSides } from '../games/swapSides'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
+import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
 import { requestGameStats } from '../statsBuilder/request'
@@ -39,19 +40,19 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { materialGame, requireImmediateGameConsent } from './gameApprovals'
 
 /**
- * Who may write a team's schedule, and into which seasons.
+ * Who may write a team's schedule, and into which divisions.
  *
  * `teamAdminIds` are the teams this person administers: in their own right
  * (a `scope_roles` team row, or owning or managing it), and after the
  * ownership cutover also through a management parent. Before it a team's
- * parents are its competition seasons, whose rights are judged season by
- * season instead. `seasonIds` also permits scheduling in an administered
- * season when the team itself is not administered by this person.
+ * parents are its competition divisions, whose rights are judged division by
+ * division instead. `divisionIds` also permits scheduling in an administered
+ * division when the team itself is not administered by this person.
  */
 export interface ScheduleRights {
   siteAdmin: boolean
   teamAdminIds: Set<string>
-  seasonIds: Set<string>
+  divisionIds: Set<string>
 }
 
 export async function scheduleRights(
@@ -64,7 +65,7 @@ export async function scheduleRights(
     return {
       siteAdmin: isAdmin,
       teamAdminIds: scopes.teamIds,
-      seasonIds: scopes.seasonIds
+      divisionIds: scopes.divisionIds
     }
   const teamRoles = await db
     .selectFrom('scope_roles')
@@ -86,22 +87,22 @@ export async function scheduleRights(
       ...teamRoles.map(row => row.scope_id),
       ...owned.map(row => row.team_id)
     ]),
-    seasonIds: scopes.seasonIds
+    divisionIds: scopes.divisionIds
   }
 }
 
-/** Whether these rights may schedule `teamId`'s games in `seasonId`. */
+/** Whether these rights may schedule `teamId`'s games in `divisionId`. */
 export function mayScheduleIn(
   rights: ScheduleRights,
   teamId: string,
-  seasonId: string | null
+  divisionId: string | null
 ): boolean {
   if (rights.siteAdmin || rights.teamAdminIds.has(teamId)) return true
-  return seasonId != null && rights.seasonIds.has(seasonId)
+  return divisionId != null && rights.divisionIds.has(divisionId)
 }
 
-/** A season a team plays in, with its dates as `YYYY-MM-DD`. */
-interface TeamSeason {
+/** A division a team plays in, with its dates as `YYYY-MM-DD`. */
+interface TeamDivision {
   id: string
   name: string
   year: number
@@ -123,7 +124,7 @@ interface HeldGame {
   id: string
   home_team_id: string
   away_team_id: string
-  season_id: string | null
+  division_id: string | null
   start_at: Date
   venue: string | null
   status: GameStatus
@@ -135,7 +136,7 @@ interface HeldGame {
 interface Context {
   teamId: string
   teamName: string
-  seasons: TeamSeason[]
+  divisions: TeamDivision[]
   rights: ScheduleRights
   actor: Actor
   previous?: GameIntent
@@ -153,7 +154,7 @@ type Applied = { result: 'created' | 'updated' | 'unchanged' } & {
  * Each row runs in its own transaction and gets its own answer, in input
  * order, so one refused row neither stops the others nor half-applies. The
  * caller has already settled that `rights` may write this team's schedule at
- * all; each row is judged again against the season it lands in.
+ * all; each row is judged again against the division it lands in.
  */
 export async function scheduleGames(
   db: Kysely<Database>,
@@ -173,8 +174,12 @@ export async function scheduleGames(
   const context: Omit<Context, 'actor'> = {
     teamId,
     teamName: team.name,
-    seasons: [],
-    rights: { siteAdmin: false, teamAdminIds: new Set(), seasonIds: new Set() }
+    divisions: [],
+    rights: {
+      siteAdmin: false,
+      teamAdminIds: new Set(),
+      divisionIds: new Set()
+    }
   }
 
   // Opponent name key to team id, for the whole call. A team a row
@@ -211,35 +216,39 @@ export async function scheduleGames(
         const fresh: Context = {
           ...context,
           actor,
-          seasons: await trx
-            .selectFrom('season_teams')
-            .innerJoin('seasons', 'seasons.id', 'season_teams.season_id')
+          divisions: await trx
+            .selectFrom('division_teams')
+            .innerJoin(
+              'divisions',
+              'divisions.id',
+              'division_teams.division_id'
+            )
             .select([
-              'seasons.id as id',
-              'seasons.name as name',
-              'seasons.year as year',
-              sql<string | null>`to_char(seasons.starts_on, 'YYYY-MM-DD')`.as(
+              'divisions.id as id',
+              'divisions.name as name',
+              'divisions.year as year',
+              sql<string | null>`to_char(divisions.starts_on, 'YYYY-MM-DD')`.as(
                 'startsOn'
               ),
-              sql<string | null>`to_char(seasons.ends_on, 'YYYY-MM-DD')`.as(
+              sql<string | null>`to_char(divisions.ends_on, 'YYYY-MM-DD')`.as(
                 'endsOn'
               )
             ])
-            .where('season_teams.team_id', '=', teamId)
-            .where('season_teams.active', '=', true)
+            .where('division_teams.team_id', '=', teamId)
+            .where('division_teams.active', '=', true)
             .execute(),
           rights: {
             siteAdmin: scopes.isAdmin,
             teamAdminIds: scopes.teamIds,
-            seasonIds: scopes.seasonIds
+            divisionIds: scopes.divisionIds
           }
         }
         if (
-          row.seasonId != null &&
-          !fresh.seasons.some(s => s.id === row.seasonId)
+          row.divisionId != null &&
+          !fresh.divisions.some(s => s.id === row.divisionId)
         ) {
           const named = await trx
-            .selectFrom('seasons')
+            .selectFrom('divisions')
             .select([
               'id',
               'name',
@@ -249,9 +258,9 @@ export async function scheduleGames(
               ),
               sql<string | null>`to_char(ends_on, 'YYYY-MM-DD')`.as('endsOn')
             ])
-            .where('id', '=', row.seasonId)
+            .where('id', '=', row.divisionId)
             .executeTakeFirst()
-          if (named != null) fresh.seasons = [...fresh.seasons, named]
+          if (named != null) fresh.divisions = [...fresh.divisions, named]
         }
         const applied = await applyRow(trx, fresh, row, rowKnown)
         if (applied.result !== 'unchanged') {
@@ -364,7 +373,7 @@ async function applyRow(
         'games.id',
         'games.home_team_id',
         'games.away_team_id',
-        'games.season_id',
+        'games.division_id',
         'games.start_at',
         'games.venue',
         'games.status',
@@ -385,7 +394,7 @@ async function applyRow(
       context.previous = {
         homeTeamId: held.home_team_id,
         awayTeamId: held.away_team_id,
-        seasonId: held.season_id,
+        divisionId: held.division_id,
         startAt: held.start_at.toISOString(),
         venue: held.venue,
         outsideTournament: held.outside_tournament,
@@ -399,7 +408,7 @@ async function applyRow(
           `${externalId.system} ${externalId.id} is on a game ${context.teamName} does not play in`
         )
       }
-      mustMaySchedule(context, held.season_id)
+      mustMaySchedule(context, held.division_id)
       if (
         opponentKey != null &&
         row.opponent != null &&
@@ -419,7 +428,12 @@ async function applyRow(
           holder.free &&
           (await isExternal(trx, opponent)) &&
           ('name' in row.opponent
-            ? await nameFinds(trx, row.opponent.name, held.season_id, opponent)
+            ? await nameFinds(
+                trx,
+                row.opponent.name,
+                held.division_id,
+                opponent
+              )
             : row.opponent.teamId === opponent &&
               !(await isPlaceholderTeam(trx, opponent)))
         ) {
@@ -461,23 +475,42 @@ async function applyRow(
     }
   }
 
-  const season = resolveSeason(context, row, startAt)
-  mustMaySchedule(context, season.id, season.name)
+  const resolved = resolveDivision(context, row, startAt)
+  mustMaySchedule(context, resolved.id, resolved.name)
   const opponentId =
     row.opponent == null
       ? undefined
-      : await resolveRowOpponent(trx, context, season.id, row, known)
+      : await resolveRowOpponent(trx, context, resolved.id, row, known)
+  // The opponent's division in the same season. Every row with an id looks
+  // there for its twin whatever the caller's rights: Counts in may have moved
+  // the game there. A row that names no division also files a new away game
+  // there when the caller administers it; a row that names one files a new
+  // game in it.
+  const found =
+    opponentId == null ||
+    (externalId == null && (row.side !== 'away' || row.divisionId != null))
+      ? null
+      : await teamDivisionForGame(trx, resolved.id, opponentId)
+  const otherDivision = found != null && found !== resolved.id ? found : null
+  const divisionId =
+    row.divisionId == null &&
+    row.side === 'away' &&
+    otherDivision != null &&
+    (context.rights.siteAdmin || context.rights.divisionIds.has(otherDivision))
+      ? otherDivision
+      : resolved.id
 
   if (externalId != null && opponentId != null) {
     // The other team of the game may have scheduled it already, under its
-    // own id: the same two teams, the same season, the same moment.
+    // own id: the same two teams, the same moment, in either team's division,
+    // the only two Counts in may put it in.
     const twin = await trx
       .selectFrom('games')
       .select([
         'id',
         'home_team_id',
         'away_team_id',
-        'season_id',
+        'division_id',
         'start_at',
         'venue',
         'status',
@@ -485,7 +518,10 @@ async function applyRow(
         'exhibition',
         'timezone'
       ])
-      .where('season_id', '=', season.id)
+      .where('division_id', 'in', [
+        resolved.id,
+        ...(otherDivision == null ? [] : [otherDivision])
+      ])
       .where('start_at', '=', startAt)
       .where(eb =>
         eb.or([
@@ -499,8 +535,48 @@ async function applyRow(
           ])
         ])
       )
+      // The row's own division's game first: before Counts in, an import
+      // filed a game between two divisions' teams in each, and the row's own
+      // copy is the one its feed has kept.
+      .orderBy(sql`division_id = ${resolved.id}`, 'desc')
       .orderBy('created_at')
       .executeTakeFirst()
+    // A twin outside the row's division takes the row's id, as one in it
+    // does, when the caller administers the twin's division and the row
+    // changes nothing in it, so the game's next reschedule finds it by that
+    // id. For a caller who does not administer it, the game is theirs
+    // already when the row would change nothing: it matches, unchanged, and
+    // keeps no id of theirs. A row naming its division that would change the
+    // twin is refused: the game counts elsewhere. Otherwise the row goes on,
+    // and the hosting division's consent decides; none makes a second game.
+    // The answer names only the game's id and status, which the caller sees
+    // already: whoever may schedule this team sees its games.
+    const administersTwin =
+      context.rights.siteAdmin ||
+      context.rights.divisionIds.has(twin?.division_id ?? '')
+    if (
+      twin != null &&
+      twin.division_id !== resolved.id &&
+      (row.divisionId != null || !administersTwin)
+    ) {
+      const changes = await rowChangesGame(trx, twin, row)
+      if (!changes && !administersTwin)
+        return { result: 'unchanged', gameId: twin.id, status: twin.status }
+      if (changes && row.divisionId != null) {
+        const name =
+          (
+            await trx
+              .selectFrom('divisions')
+              .select('name')
+              .where('id', '=', twin.division_id ?? '')
+              .executeTakeFirst()
+          )?.name ?? 'another division'
+        throw new RowError(
+          'conflict',
+          `This game counts in ${name}: name ${name}, or leave the division out`
+        )
+      }
+    }
     if (twin != null) {
       const original = await trx
         .selectFrom('games')
@@ -531,7 +607,7 @@ async function applyRow(
       id: gameId,
       home_team_id: row.side === 'home' ? teamId : opponentId,
       away_team_id: row.side === 'home' ? opponentId : teamId,
-      season_id: season.id,
+      division_id: divisionId,
       start_at: startAt,
       venue: row.venue ?? null,
       status,
@@ -541,9 +617,9 @@ async function applyRow(
         row.timezone ??
         (
           await trx
-            .selectFrom('seasons')
+            .selectFrom('divisions')
             .select('timezone')
-            .where('id', '=', season.id)
+            .where('id', '=', divisionId)
             .executeTakeFirst()
         )?.timezone ??
         'UTC'
@@ -551,15 +627,46 @@ async function applyRow(
     .execute()
   if (externalId != null)
     await recordExternalId(trx, 'game', gameId, externalId)
-  // A new game on its season's row and its teams' lists.
+  // A new game on its division's row and its teams' lists.
   await noteGameFigures(trx, gameId)
   return { result: 'created', gameId, status }
 }
 
+/**
+ * Whether a row would change anything `updateHeld` writes on a twin: nothing
+ * in a begun game, and no fence on a game with plays.
+ */
+async function rowChangesGame(
+  trx: Transaction<Database>,
+  game: {
+    id: string
+    venue: string | null
+    status: string
+    fence_distance_ft: number | null
+    exhibition: boolean
+    timezone: string | null
+  },
+  row: ScheduleGameRow
+): Promise<boolean> {
+  if (game.status === 'inProgress' || game.status === 'final') return false
+  if (
+    (row.venue != null && row.venue !== game.venue) ||
+    (row.exhibition != null && row.exhibition !== game.exhibition) ||
+    (row.timezone != null && row.timezone !== game.timezone) ||
+    (row.status != null && row.status !== game.status)
+  )
+    return true
+  return (
+    row.fenceDistanceFt != null &&
+    row.fenceDistanceFt !== game.fence_distance_ft &&
+    !(await gameHasPlays(trx, game.id))
+  )
+}
+
 function mustMaySchedule(
   context: Context,
-  seasonId: string | null,
-  seasonName?: string
+  divisionId: string | null,
+  divisionName?: string
 ): void {
   if (
     context.rights.siteAdmin ||
@@ -567,9 +674,9 @@ function mustMaySchedule(
   )
     return
   const name =
-    seasonName ??
-    context.seasons.find(season => season.id === seasonId)?.name ??
-    'its season'
+    divisionName ??
+    context.divisions.find(division => division.id === divisionId)?.name ??
+    'its division'
   throw new RowError(
     'forbidden',
     `Only an admin of ${name} may add games to its schedule`
@@ -579,7 +686,7 @@ function mustMaySchedule(
 /**
  * Moves, cancels or restores a scheduled or cancelled game, or resizes its
  * field while it has no plays. A venue or fence the row does not give is
- * kept, and its season never changes.
+ * kept, and its division never changes.
  *
  * `sidesFor` is the team whose row the game's own id matched: when the row
  * puts that team on the other side, the other team is external and the game
@@ -713,64 +820,66 @@ async function updateHeld(
 }
 
 /**
- * The season a row lands in: the one it names, else the team's season whose
- * dates hold the game's day, else its season of that year. Inference requires
- * exactly one eligible season; an overlap is resolved explicitly by the caller.
+ * The division a row lands in: the one it names, else the team's division whose
+ * dates hold the game's day, else its division of that year. Inference requires
+ * exactly one eligible division; an overlap is resolved explicitly by the caller.
  */
-function resolveSeason(
+function resolveDivision(
   context: Context,
   row: ScheduleGameRow,
   startAt: Date
-): TeamSeason {
-  if (row.seasonId != null) {
-    const named = context.seasons.find(season => season.id === row.seasonId)
+): TeamDivision {
+  if (row.divisionId != null) {
+    const named = context.divisions.find(
+      division => division.id === row.divisionId
+    )
     if (named == null) {
       throw new RowError(
         'notFound',
-        `${context.teamName} plays in no season ${row.seasonId}`
+        `${context.teamName} plays in no division ${row.divisionId}`
       )
     }
     return named
   }
   // Wall-clock calendar day from the request (`YYYY-MM-DD…`), not UTC — an
-  // evening game on 2026-08-31 in -07:00 must still match a season ending that day.
+  // evening game on 2026-08-31 in -07:00 must still match a division ending that day.
   const day = row.startAt.slice(0, 10)
-  const holding = context.seasons
+  const holding = context.divisions
     .filter(
-      season =>
-        season.startsOn != null &&
-        season.endsOn != null &&
-        season.startsOn <= day &&
-        day <= season.endsOn
+      division =>
+        division.startsOn != null &&
+        division.endsOn != null &&
+        division.startsOn <= day &&
+        day <= division.endsOn
     )
     .filter(
-      season =>
+      division =>
         context.rights.siteAdmin ||
         context.rights.teamAdminIds.has(context.teamId)
     )
   if (holding.length === 1) return holding[0]
   if (holding.length > 1)
     throw new RowError(
-      'noSeason',
-      'Several seasons match this date: send seasonId'
+      'noDivision',
+      'Several divisions match this date: send divisionId'
     )
 
   const year = Number(day.slice(0, 4))
-  const ofYear = context.seasons.filter(
-    season =>
-      season.year === year &&
+  const ofYear = context.divisions.filter(
+    division =>
+      division.year === year &&
       (context.rights.siteAdmin ||
         context.rights.teamAdminIds.has(context.teamId))
   )
   if (ofYear.length === 1) return ofYear[0]
   if (ofYear.length > 1)
     throw new RowError(
-      'noSeason',
-      'Several seasons match this year: send seasonId'
+      'noDivision',
+      'Several divisions match this year: send divisionId'
     )
   throw new RowError(
-    'noSeason',
-    `${context.teamName} has no season in ${year}: send seasonId`
+    'noDivision',
+    `${context.teamName} has no division in ${year}: send divisionId`
   )
 }
 
@@ -845,7 +954,7 @@ async function changeOpponent(
       if (
         await idStandsForName(trx, opponentId, opponent.name, {
           teamId,
-          seasonId: held.season_id
+          divisionId: held.division_id
         })
       ) {
         await renameExternal(trx, opponentId, opponent.name, context.actor)
@@ -867,7 +976,7 @@ async function changeOpponent(
   const named = await resolveRowOpponent(
     trx,
     context,
-    held.season_id,
+    held.division_id,
     row,
     known,
     { byName }
@@ -876,7 +985,7 @@ async function changeOpponent(
   // This legacy identity correction is atomic and audited by the batch
   // bridge only when the actor represents every old/new team and host.
   if (!(await isExternal(trx, named))) {
-    await mustHaveNoTwin(trx, context, held.season_id, named, game.id, [
+    await mustHaveNoTwin(trx, context, held.division_id, named, game.id, [
       new Date(game.start_at),
       startAt
     ])
@@ -948,7 +1057,7 @@ async function idStandsForName(
   trx: Transaction<Database>,
   holderId: string,
   name: string,
-  scheduling: { teamId: string; seasonId: string | null }
+  scheduling: { teamId: string; divisionId: string | null }
 ): Promise<boolean> {
   const holder = await trx
     .selectFrom('teams')
@@ -959,20 +1068,20 @@ async function idStandsForName(
   if (teamNameKey(holder.name) === teamNameKey(name)) return true
   if (isUndeterminedName(holder.name)) return false
   if (await playsOthers(trx, holderId, scheduling.teamId)) return false
-  return !(await nameFindsATeam(trx, name, scheduling.seasonId))
+  return !(await nameFindsATeam(trx, name, scheduling.divisionId))
 }
 
 /**
- * Whether a name finds a team already — a team of the season, or an external
+ * Whether a name finds a team already — a team of the division, or an external
  * team: then a team renamed to it would be a second team of one name.
  */
 async function nameFindsATeam(
   trx: Transaction<Database>,
   name: string,
-  seasonId: string | null
+  divisionId: string | null
 ): Promise<boolean> {
   const resolved = await resolveOpponent(trx, name, {
-    seasonTeams: await seasonTeamsOf(trx, seasonId),
+    divisionTeams: await divisionTeamsOf(trx, divisionId),
     createdFrom: 'api',
     dryRun: true
   })
@@ -1016,14 +1125,14 @@ async function renameExternal(
 
 /**
  * Refuses to move a game onto a full team that already plays the scheduling
- * team in the same season at either moment the game has — its own, or the
+ * team in the same division at either moment the game has — its own, or the
  * row's — as the twin a new game would land on: two rows of one game would
  * both count, and a full team's game never moves back.
  */
 async function mustHaveNoTwin(
   trx: Transaction<Database>,
   context: Context,
-  seasonId: string | null,
+  divisionId: string | null,
   fullTeamId: string,
   gameId: string,
   moments: Date[]
@@ -1033,7 +1142,7 @@ async function mustHaveNoTwin(
     .selectFrom('games')
     .select('id')
     .where('id', '!=', gameId)
-    .where('season_id', seasonId == null ? 'is' : '=', seasonId)
+    .where('division_id', divisionId == null ? 'is' : '=', divisionId)
     .where('start_at', 'in', moments)
     .where(eb =>
       eb.or([
@@ -1149,7 +1258,7 @@ interface ResolveOptions {
 async function resolveRowOpponent(
   trx: Transaction<Database>,
   context: Context,
-  seasonId: string | null,
+  divisionId: string | null,
   row: ScheduleGameRow,
   known: Map<string, string>,
   options: ResolveOptions = {}
@@ -1202,13 +1311,13 @@ async function resolveRowOpponent(
         `${key.system} ${key.id} is ${context.teamName} itself`
       )
     }
-    if (await idStandsForName(trx, id, opponent.name, { teamId, seasonId })) {
+    if (await idStandsForName(trx, id, opponent.name, { teamId, divisionId })) {
       return id
     }
   }
 
   const resolved = await resolveOpponent(trx, opponent.name, {
-    seasonTeams: await seasonTeamsOf(trx, seasonId),
+    divisionTeams: await divisionTeamsOf(trx, divisionId),
     known,
     createdFrom: 'api'
   })
@@ -1217,8 +1326,8 @@ async function resolveRowOpponent(
     await trx
       .updateTable('teams')
       .set({
-        custodian_type: seasonId == null ? 'team' : 'season',
-        custodian_id: seasonId ?? teamId
+        custodian_type: divisionId == null ? 'team' : 'division',
+        custodian_id: divisionId ?? teamId
       })
       .where('id', '=', id)
       .execute()
@@ -1240,34 +1349,34 @@ async function resolveRowOpponent(
   return id
 }
 
-/** The teams of a season, by id and stored name. */
-async function seasonTeamsOf(
+/** The teams of a division, by id and stored name. */
+async function divisionTeamsOf(
   trx: Transaction<Database>,
-  seasonId: string | null
+  divisionId: string | null
 ): Promise<Array<{ id: string; name: string }>> {
-  if (seasonId == null) return []
+  if (divisionId == null) return []
   return await trx
-    .selectFrom('season_teams')
-    .innerJoin('teams', 'teams.id', 'season_teams.team_id')
+    .selectFrom('division_teams')
+    .innerJoin('teams', 'teams.id', 'division_teams.team_id')
     .select(['teams.id as id', 'teams.name as name'])
-    .where('season_teams.season_id', '=', seasonId)
-    .where('season_teams.active', '=', true)
+    .where('division_teams.division_id', '=', divisionId)
+    .where('division_teams.active', '=', true)
     .execute()
 }
 
 /**
  * Whether `name` finds `teamId` by the rule a new game's opponent is found
- * by — a team of the season, else an external team, by name — without
+ * by — a team of the division, else an external team, by name — without
  * making a team when it finds none.
  */
 async function nameFinds(
   trx: Transaction<Database>,
   name: string,
-  seasonId: string | null,
+  divisionId: string | null,
   teamId: string
 ): Promise<boolean> {
   const resolved = await resolveOpponent(trx, name, {
-    seasonTeams: await seasonTeamsOf(trx, seasonId),
+    divisionTeams: await divisionTeamsOf(trx, divisionId),
     createdFrom: 'api',
     dryRun: true
   })
@@ -1346,7 +1455,7 @@ async function isPlaceholderTeam(
   return isUndeterminedName(team.name)
 }
 
-/** Whether a team is an external one, from outside every season. */
+/** Whether a team is an external one, from outside every division. */
 async function isExternal(
   trx: Transaction<Database>,
   teamId: string

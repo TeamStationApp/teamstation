@@ -15,15 +15,16 @@ import {
 import type { TabCorrection } from '../chat/AgeGate'
 import type { ChatLink } from '../chat/ChatLinks'
 import { Button, Screen } from '../components'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { StoredFirst } from '../sync/storedFirst'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { DivisionPresentation } from './DivisionPresentation'
 import type { GameListOpenOptions } from './gameListOptions'
 import { GroupGameSchedule } from './GroupGameSchedule'
 import { LeaguePage } from './LeaguePage'
-import { SeasonPresentation } from './SeasonPresentation'
 import { TeamPage } from './TeamPage'
 import type { TeamScreenProps } from './TeamScreen'
 import type { When } from './whenFilter'
@@ -33,6 +34,8 @@ export interface GroupLinkChoice {
   targetKind: GroupKind
   relationship: 'parent' | 'participation'
   direction: 'children' | 'parents'
+  /** The league season a division joining the league goes into. */
+  seasonId?: string
 }
 export interface GroupScreenProps {
   client: TeamStationClient
@@ -42,17 +45,19 @@ export interface GroupScreenProps {
   onOpen: (group: GroupRef) => void
   onOpenTeam?: (team: TeamSummary) => void
   onOpenPlayer?: TeamScreenProps['onOpenPlayer']
-  /** Somebody on a team's, season's or league's people list, as a profile. */
+  /** Somebody on a team's, division's or league's people list, as a profile. */
   onOpenPerson?: (group: GroupRef, userId: string, name: string) => void
   /** The group's Add People screen, from a people section's Add Staff or Add Spectator. */
   onAddPeople?: (group: GroupRef, role?: 'admin') => void
   /** A team's Add Player: an existing player, or a new one. */
   onAddExistingPlayer?: (team: GroupRef) => void
   onCreatePlayer?: (team: GroupRef) => void
+  /** `seasonId`: a division made in that season of the league `parent`. */
   onCreate: (
     kind: GroupKind,
     parent: GroupRef,
-    locality?: PublicGroup['locality']
+    locality?: PublicGroup['locality'],
+    seasonId?: string
   ) => void
   onSettings: (group: GroupRef) => void
   onLink: (choice: GroupLinkChoice) => void
@@ -60,9 +65,11 @@ export interface GroupScreenProps {
   onCreateGame?: (group: GroupRef) => void
   onPromote?: (group: GroupRef) => void
   onCreateExternal?: (custodian: GroupRef) => void
+  /** A league's season, from the League page or a division's hero. */
+  onOpenSeason?: (seasonId: string) => void
+  /** A league's Create Season, for its admins. */
+  onCreateSeason?: (league: GroupRef) => void
   /** A league's Auto-Scheduler, for its admins. */
-  onAssessments?: (league: GroupRef) => void
-  onDrafts?: (league: GroupRef) => void
   onAutoScheduler?: (league: GroupRef) => void
   onOpenRequest?: (id: string) => void
   onOpenGame?: (
@@ -93,6 +100,7 @@ export function GroupScreen(props: GroupScreenProps): React.ReactElement {
         initialTab={props.initialTab}
         onTab={props.onTab}
         onOpenGame={props.onOpenGame ?? (() => undefined)}
+        onOpenGroup={props.onOpen}
         onOpenPlayer={props.onOpenPlayer}
         onCreateGame={
           props.onCreateGame == null
@@ -157,8 +165,8 @@ function GroupContent({
   onCreateGame,
   onPromote,
   onCreateExternal,
-  onAssessments,
-  onDrafts,
+  onOpenSeason,
+  onCreateSeason,
   onAutoScheduler,
   onOpenRequest,
   onOpenGame,
@@ -214,8 +222,15 @@ function GroupContent({
     }
   }, [client, kind, id, begin])
   useNoticedRead(useScreenScope(load, client))
+  // The words, a failure and the page give way to each other in place.
+  const faded = (state: string, body: React.ReactNode): React.ReactElement => (
+    <InPlaceFade id={state} fill>
+      {body}
+    </InPlaceFade>
+  )
   if (detail == null)
-    return (
+    return faded(
+      error === '' ? 'loading' : 'failed',
       <Screen>
         {error === '' ? (
           <Text style={styles.hint}>Loading…</Text>
@@ -248,11 +263,12 @@ function GroupContent({
       direction: 'children'
     })
   }
-  if (group.kind === 'season') {
-    return (
-      <SeasonPresentation
+  if (group.kind === 'division') {
+    return faded(
+      'page',
+      <DivisionPresentation
         client={client}
-        season={{
+        division={{
           id: group.id,
           name: group.name,
           leagueId:
@@ -264,9 +280,14 @@ function GroupContent({
           leaguePictureUrl: group.leaguePictureUrl,
           teams: detail.competingTeams.length,
           games: detail.games.length,
-          videos: 0
+          videos: 0,
+          season: group.season ?? null
         }}
         publicDetail={detail}
+        onOpenSeason={onOpenSeason}
+        onOpenLeague={leagueId => {
+          onOpen({ kind: 'league', id: leagueId })
+        }}
         onOpenPlayer={
           onOpenPlayer == null
             ? undefined
@@ -353,7 +374,8 @@ function GroupContent({
       />
     )
   }
-  return (
+  return faded(
+    'page',
     <LeaguePage
       client={client}
       detail={detail}
@@ -362,8 +384,8 @@ function GroupContent({
       onSettings={onSettings}
       onLink={onLink}
       onCreateExternal={onCreateExternal}
-      onAssessments={onAssessments}
-      onDrafts={onDrafts}
+      onOpenSeason={onOpenSeason}
+      onCreateSeason={onCreateSeason}
       onAutoScheduler={onAutoScheduler}
       onOpenPlayer={
         onOpenPlayer == null

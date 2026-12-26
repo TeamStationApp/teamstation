@@ -107,7 +107,7 @@ describe('094 notifications rendered from ids', function () {
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           venue: 'Demo Park',
           status: 'scheduled'
@@ -145,9 +145,9 @@ describe('094 notifications rendered from ids', function () {
     // Renamed between sending and 094: the request reads the name at 094.
     await renameTeam(f.teamB, 'Demo Night Eagles')
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ timezone: 'America/Chicago' })
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .execute()
 
     await migrate()
@@ -157,9 +157,9 @@ describe('094 notifications rendered from ids', function () {
         groups: {
           [`team:${f.teamA}`]: 'Demo Hawks',
           [`team:${f.teamB}`]: 'Demo Night Eagles',
-          [`season:${f.seasonA}`]: 'Demo Regular'
+          [`division:${f.divisionA}`]: 'Demo Regular'
         },
-        zones: { [f.seasonA]: 'America/Chicago' }
+        zones: { [f.divisionA]: 'America/Chicago' }
       }
     })
     const shown = await read(requestId, 102)
@@ -167,15 +167,15 @@ describe('094 notifications rendered from ids', function () {
       'Demo Night Eagles invited to game vs. Demo Hawks'
     )
     expect(shown.description).equals(
-      'Babe Ruth from Demo Hawks proposed Demo Night Eagles at Demo Hawks in Demo Regular, Apr 1, 2027, 2:00 PM (America/Chicago) at Demo Park, scheduled, Exhibition: Off. This changes neither management parents nor season participation.'
+      'Babe Ruth from Demo Hawks proposed Demo Night Eagles at Demo Hawks in Demo Regular, Apr 1, 2027, 2:00 PM (America/Chicago) at Demo Park, scheduled, Exhibition: Off. This changes neither management parents nor division participation.'
     )
 
     // A later rename of a group or a zone changes nothing; a person's does.
     await renameTeam(f.teamB, 'Demo Day Eagles')
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ name: 'Demo Renamed Regular', timezone: 'America/New_York' })
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .execute()
     expect(await read(requestId, 102)).deep.equals(shown)
     await renamePerson(101, 'Ken Griffey')

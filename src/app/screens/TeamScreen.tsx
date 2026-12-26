@@ -30,6 +30,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { eventName, type PlayerRsvpCounts } from '../../common/eventInfo'
+import type { GroupRef } from '../../common/groupCreation'
 import type { GroupDetail } from '../../common/publicGroups'
 import type { Role } from '../../common/roles'
 import type { SponsoredRow } from '../../common/sponsors/types'
@@ -63,6 +64,7 @@ import {
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
@@ -111,11 +113,13 @@ import {
 } from './format'
 import { type GameListOpenOptions, gameListOptions } from './gameListOptions'
 import { MembershipAccess } from './MembershipAccess'
+import { TeamOrgs } from './OrgsTab'
 import { PublicTeamContent } from './PublicTeamContent'
 import { hasScheduleRsvpLine, ScheduleRsvpControl } from './ScheduleRsvpControl'
 import { battingColumns, pitchingColumns } from './statColumns'
 import { StatsKey } from './StatsKey'
 import { nameGoesBelowControls } from './teamCardLayout'
+import { teamOrgs } from './teamOrgs'
 import { rowWindow } from './whenFilter'
 
 /** The first read of each list, which the screen makes as it opens. */
@@ -141,6 +145,10 @@ export interface TeamScreenProps {
    * reads anything else of a team.
    */
   publicDetail?: GroupDetail
+  /** The team's group read, whose league and divisions the Orgs tab lists. */
+  orgsDetail?: GroupDetail
+  /** A league or division on the Orgs tab. */
+  onOpenGroup?: (ref: GroupRef) => void
   /**
    * Somebody signed in who is not a member, following the team or not: the
    * members' page less what is kept for members. No batting or pitching and no player pages, which answer them `404`.
@@ -167,7 +175,7 @@ export interface TeamScreenProps {
     userId: string,
     name: string,
     from?: {
-      seasonId?: string
+      divisionId?: string
       teamId?: string
       onTeam?: string
     }
@@ -209,7 +217,7 @@ export interface TeamScreenProps {
   onLoadChatPreview?: (ids: string[]) => void
 }
 
-type TabId = 'videos' | 'schedule' | 'team' | 'stats' | 'chats'
+type TabId = 'videos' | 'schedule' | 'team' | 'stats' | 'chats' | 'orgs'
 
 /**
  * The section a `?tab=` names, or the one this screen opens on.
@@ -228,7 +236,9 @@ const TABS = [
   { id: 'schedule' as const, label: 'Schedule' },
   { id: 'team' as const, label: 'Team' },
   { id: 'stats' as const, label: 'Stats' },
-  { id: 'chats' as const, label: 'Chats' }
+  { id: 'chats' as const, label: 'Chats' },
+  // The league it reports to and the divisions it is in.
+  { id: 'orgs' as const, label: 'Orgs' }
 ]
 
 /**
@@ -313,7 +323,15 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     )
   )
 
-  const [tab, setTab] = useState<TabId>(tabOf(initialTab))
+  // Built once per read, so the Orgs rows keep their identity between renders.
+  const orgs = useMemo(() => teamOrgs(props.orgsDetail), [props.orgsDetail])
+  const hasOrgs = orgs.league != null || orgs.divisions.length > 0
+  /** The section an address names; Orgs only with something to list. */
+  const allowedTab = (id: string | undefined): TabId => {
+    const next = tabOf(id)
+    return next === 'orgs' && !hasOrgs ? 'videos' : next
+  }
+  const [tab, setTab] = useState<TabId>(allowedTab(initialTab))
   const schedule = usePagedList<GameSummary>({
     listKey: `${team.id}:schedule`,
     auto: false,
@@ -356,7 +374,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   const [batting, setBatting] = useState<BattingRow[]>([])
   const [pitching, setPitching] = useState<PitchingRow[]>([])
   const [standing, setStanding] = useState<StandingsRow | undefined>(undefined)
-  /** Where this team sits in its season, 1 for first. */
+  /** Where this team sits in its division, 1 for first. */
   const [place, setPlace] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -382,7 +400,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
   // Browser/native Back can change the address while this team stays mounted.
   useEffect(() => {
-    const next = tabOf(initialTab)
+    const next = allowedTab(initialTab)
     setTab(next)
     if (initialTab != null && initialTab !== next) onTab?.(next, true)
     // React to the address, not the shell's freshly created callback.
@@ -429,7 +447,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       await Promise.all([applySchedule(firstGames), applyVideos(firstVideos)])
       if (cancelled) return
 
-      const seasonId = firstGames.counts?.newestSeasonId
+      const divisionId = firstGames.counts?.newestDivisionId
       // A non-member is refused the figures, so they are not asked for.
       const noRows = Promise.resolve([])
       const [loadedRoster, loadedBatting, loadedPitching, standings] =
@@ -437,15 +455,15 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
           client.roster(team.id),
           nonMemberView
             ? noRows
-            : client.teamStats(team.id, seasonId ?? undefined),
+            : client.teamStats(team.id, divisionId ?? undefined),
           nonMemberView
             ? noRows
-            : client.teamPitchingStats(team.id, seasonId ?? undefined),
-          seasonId == null
+            : client.teamPitchingStats(team.id, divisionId ?? undefined),
+          divisionId == null
             ? Promise.resolve<StandingsRow[]>([])
-            : client.standings(seasonId).catch((error: unknown) => {
+            : client.standings(divisionId).catch((error: unknown) => {
                 // A team's own roster and stats do not require access to an
-                // unrelated host season or a season with no enrolled teams.
+                // unrelated host division or a division with no enrolled teams.
                 if (
                   error instanceof HttpError &&
                   ['forbidden', 'notFound'].includes(error.code)
@@ -549,10 +567,26 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   }
   // Not Now on the age sheet returns to the tab chosen before Chats.
   useChatsTabGate(tab, 'videos', chooseTab)
+  // A read that takes the team's last league or division takes Orgs with it.
+  const orgsGone = tab === 'orgs' && !hasOrgs
+  useEffect(() => {
+    if (orgsGone) chooseTab('videos', true)
+    // chooseTab is made afresh each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgsGone])
 
   // Which way a pill change slides the content.
-  const tabIndex = TABS.findIndex(item => item.id === tab)
-  // The latest handler under one identity: a season's cards, kept built
+  const tabs = hasOrgs ? TABS : TABS.filter(item => item.id !== 'orgs')
+  const tabIndex = tabs.findIndex(item => item.id === tab)
+  const orgsTab = (
+    <TeamOrgs
+      league={orgs.league}
+      divisions={orgs.divisions}
+      onOpenLeague={id => props.onOpenGroup?.({ kind: 'league', id })}
+      onOpenDivision={id => props.onOpenGroup?.({ kind: 'division', id })}
+    />
+  )
+  // The latest handler under one identity: a division's cards, kept built
   // across pill changes, are drawn again only when their games change.
   const openGame = useStableCallback(onOpenGame)
 
@@ -593,40 +627,40 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             {place != null && onManage != null && (
               <Badge label={placeLabel(place)} tone="honour" />
             )}
-            {(place != null || follows || onManage != null) && (
-              <View
-                testID="team-card-end"
-                style={[
-                  styles.identityEnd,
-                  place == null && onManage == null && styles.identityEndLevel
-                ]}
-              >
-                {place != null && onManage == null && (
-                  <Badge label={placeLabel(place)} tone="honour" />
-                )}
-                {follows && (
-                  <FollowButton
-                    client={client}
-                    group={{ kind: 'team', id: team.id }}
-                    name={team.name}
-                  />
-                )}
-                {onManage != null && (
-                  <View testID="team-card-gear" style={styles.gear}>
-                    {publicDetail == null ? (
-                      <ManageGear
-                        client={client}
-                        scopeType="team"
-                        scopeId={team.id}
-                        onPress={onManage}
-                      />
-                    ) : (
-                      <SettingsGear label="Team settings" onPress={onManage} />
-                    )}
-                  </View>
-                )}
-              </View>
-            )}
+            <View
+              testID="team-card-end"
+              style={[
+                styles.identityEnd,
+                place == null && onManage == null && styles.identityEndLevel,
+                onManage != null && styles.identityEndRow
+              ]}
+            >
+              <KindPill label="Team" />
+              {place != null && onManage == null && (
+                <Badge label={placeLabel(place)} tone="honour" />
+              )}
+              {follows && (
+                <FollowButton
+                  client={client}
+                  group={{ kind: 'team', id: team.id }}
+                  name={team.name}
+                />
+              )}
+              {onManage != null && (
+                <View testID="team-card-gear" style={styles.gear}>
+                  {publicDetail == null ? (
+                    <ManageGear
+                      client={client}
+                      scopeType="team"
+                      scopeId={team.id}
+                      onPress={onManage}
+                    />
+                  ) : (
+                    <SettingsGear label="Team settings" onPress={onManage} />
+                  )}
+                </View>
+              )}
+            </View>
           </View>
           {nameBelowControls && identityWords}
         </Card>
@@ -634,7 +668,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
       <PillBand part={pinned.pillBand}>
         <PillTabs
-          tabs={TABS}
+          tabs={tabs}
           selected={tab}
           onSelect={selected => {
             chooseTab(selected)
@@ -664,7 +698,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       {error != null && <Text style={styles.error}>{error}</Text>}
       {loading && <Text style={styles.muted}>Loading…</Text>}
 
-      {/* Kept built: a team's schedule runs the length of its season. */}
+      {/* Kept built: a team's schedule runs the length of its division. */}
       {publicDetail != null && (
         <TabPages keep page={tab} index={tabIndex}>
           <PinnedContent
@@ -672,7 +706,9 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             part={pinned.content}
             testID="teamTabContent"
           >
-            {tab === 'chats' ? (
+            {tab === 'orgs' ? (
+              orgsTab
+            ) : tab === 'chats' ? (
               <ChatLinks
                 chats={props.chats ?? []}
                 onOpen={props.onOpenChat}
@@ -698,6 +734,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             part={pinned.content}
             testID="teamTabContent"
           >
+            {tab === 'orgs' && orgsTab}
             {tab === 'chats' && (
               <ChatLinks
                 chats={props.chats ?? []}
@@ -806,9 +843,9 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
             {tab === 'stats' && (
               <View style={styles.section}>
-                <SectionHeader title="Season performance" />
+                <SectionHeader title="Division performance" />
                 <Card>
-                  <StatGrid stats={seasonStats(standing)} columns={2} />
+                  <StatGrid stats={divisionStats(standing)} columns={2} />
                 </Card>
 
                 {/*
@@ -859,8 +896,10 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
         </TabPages>
       )}
       <PinnedSpacer part={pinned.spacer} />
-      {choosingPlayer && onAddPlayer != null && (
+      {/* Kept while hidden, so it leaves along the path it came by. */}
+      {onAddPlayer != null && (
         <ChoiceSheet
+          visible={choosingPlayer}
           title={lstrings.people_add_player_title}
           choices={[
             {
@@ -1281,7 +1320,7 @@ function rate(value: number | undefined): string {
   return value.toFixed(3).replace(/^0/, '')
 }
 
-function seasonStats(standing: StandingsRow | undefined): Stat[] {
+function divisionStats(standing: StandingsRow | undefined): Stat[] {
   if (standing == null) {
     return [{ label: 'Record', value: '—', note: 'No standings yet' }]
   }
@@ -1372,6 +1411,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   identityEndLevel: {
     alignSelf: 'center'
+  },
+  // The kind pill to the left of the gear.
+  identityEndRow: {
+    flexDirection: 'row',
+    alignItems: 'center'
   },
   // The bottom corner, with or without a place above it.
   gear: {

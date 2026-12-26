@@ -9,14 +9,14 @@ import { literal, script, until, type Web } from '../umpires/web'
 
 /**
  * A drag list that scrolls with its page, as draft setup's Team order and
- * the umpire season priorities do (E7, E10): a swipe on a row scrolls the
+ * the umpire division priorities do (E7, E10): a swipe on a row scrolls the
  * page, a long press or the grip lifts the row, the page stands still while
  * it is held, and scrolls slowly under it at or past the page's top or
  * bottom edge, the lifted row staying under the finger. Each step's drop is
  * read back from the database.
  */
 export interface EdgeList {
-  /** What the steps call the rows: "team", "season". */
+  /** What the steps call the rows: "team", "division". */
   noun: string
   /** The ids in their saved order. */
   saved: () => Promise<string[]>

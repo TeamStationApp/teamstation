@@ -29,7 +29,7 @@ describe('explicit external custody and verified promotion', function () {
       {
         name: 'Demo Invitation Placeholder',
         external: true,
-        custodian: { kind: 'season', id: f.seasonB },
+        custodian: { kind: 'division', id: f.divisionB },
         locality: demoLocality,
         idempotencyKey: 'placeholder-invitation-guard'
       },
@@ -129,7 +129,7 @@ describe('explicit external custody and verified promotion', function () {
     const body = {
       name: 'Demo External',
       external: true,
-      custodian: { kind: 'season', id: f.seasonB },
+      custodian: { kind: 'division', id: f.divisionB },
       locality: demoLocality,
       idempotencyKey: 'external-opponent'
     }
@@ -159,8 +159,8 @@ describe('explicit external custody and verified promotion', function () {
     expect(row).deep.equals({
       kind: 'external',
       league_id: null,
-      custodian_type: 'season',
-      custodian_id: f.seasonB
+      custodian_type: 'division',
+      custodian_id: f.divisionB
     })
     expect(
       await f.h.db
@@ -177,7 +177,7 @@ describe('explicit external custody and verified promotion', function () {
       group: { external: boolean }
     }
     expect(publicDetail.group.external).equals(true)
-    expect(publicDetail.custodian.id).equals(f.seasonB)
+    expect(publicDetail.custodian.id).equals(f.divisionB)
     expect(publicDetail.parents).length(0)
     expect(
       (
@@ -215,7 +215,7 @@ describe('explicit external custody and verified promotion', function () {
         id: 'externalHistory',
         home_team_id: f.teamB,
         away_team_id: externalId,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date(),
         status: 'final',
         home_score: 4,
@@ -277,7 +277,7 @@ describe('explicit external custody and verified promotion', function () {
     ).property('away_team_id', externalId)
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('team_id')
         .where('team_id', '=', externalId)
         .execute()

@@ -107,7 +107,7 @@ describe('the team-schedule world', function () {
     for (const { ids } of seeds) {
       for (const state of STATES) {
         expect(ids[`${state}Team`]).matches(/^tem_/)
-        expect(ids[`${state}Season`]).matches(/^sea_/)
+        expect(ids[`${state}Division`]).matches(/^sea_/)
       }
       expect(ids.player).is.a('string')
       expect(ids.nextGame).matches(/^gam_/)
@@ -115,7 +115,7 @@ describe('the team-schedule world', function () {
     }
   })
 
-  it('opens the season on the next game, eight behind and six ahead a week apart', async function () {
+  it('opens the division on the next game, eight behind and six ahead a week apart', async function () {
     for (const { ids } of seeds) {
       const rows = await rowsOf(ids.normalTeam)
       expect(rows).has.length(14)
@@ -138,7 +138,7 @@ describe('the team-schedule world', function () {
     }
   })
 
-  it('scores the live season’s last game behind now, a pitch thrown', async function () {
+  it('scores the live division’s last game behind now, a pitch thrown', async function () {
     for (const { ids } of seeds) {
       const rows = await rowsOf(ids.liveTeam)
       expect(rows[7]).to.deep.include({
@@ -155,7 +155,7 @@ describe('the team-schedule world', function () {
     }
   })
 
-  it('puts the finished season all behind, ending on its last game, and the empty one has none', async function () {
+  it('puts the finished division all behind, ending on its last game, and the empty one has none', async function () {
     for (const { ids } of seeds) {
       const over = await rowsOf(ids.overTeam)
       expect(over).has.length(14)
@@ -166,13 +166,13 @@ describe('the team-schedule world', function () {
       for (const state of STATES) {
         const team = await the()
           .selectFrom('teams')
-          .innerJoin('season_teams', 'season_teams.team_id', 'teams.id')
-          .select(['teams.name', 'season_teams.season_id'])
+          .innerJoin('division_teams', 'division_teams.team_id', 'teams.id')
+          .select(['teams.name', 'division_teams.division_id'])
           .where('teams.id', '=', ids[`${state}Team`])
           .executeTakeFirstOrThrow()
         expect(team).deep.equals({
           name: TEAM_NAME,
-          season_id: ids[`${state}Season`]
+          division_id: ids[`${state}Division`]
         })
       }
     }
@@ -245,16 +245,16 @@ describe('the team-schedule world', function () {
           'game_player_stats.gumbo_id'
         )
         .innerJoin('games', 'games.id', 'game_player_stats.game_id')
-        .innerJoin('seasons', 'seasons.id', 'games.season_id')
+        .innerJoin('divisions', 'divisions.id', 'games.division_id')
         .select([
-          'seasons.name as season',
+          'divisions.name as division',
           'game_player_stats.pa as pa',
           'game_player_stats.pitch_bf as bf'
         ])
         .where('gumbo_ids.user_id', '=', ids.player)
         .execute()
-      const spring = lines.filter(line => line.season === 'Spring')
-      const fall = lines.filter(line => line.season === 'Fall')
+      const spring = lines.filter(line => line.division === 'Spring')
+      const fall = lines.filter(line => line.division === 'Fall')
       expect(spring).has.length(8)
       expect(spring.every(line => line.pa > 0 && line.bf === 0)).equals(true)
       expect(fall).has.length(14)

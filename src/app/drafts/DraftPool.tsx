@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
@@ -6,11 +6,23 @@ import type { DraftPlayerRatings } from '../../common/draftRatings'
 import { assessmentReadingText } from '../../common/leagueAssessments'
 import type { DraftBoard } from '../../common/leagueDrafts'
 import { Button, ListRow } from '../components'
+import { ChangingText } from '../components/ChangingText'
 import { EasingRow } from '../components/EasingRow'
-import { Expanding, useBulkChanges, useKept } from '../components/Expanding'
+import {
+  Expanding,
+  useBulkChanges,
+  useKept,
+  useReorders
+} from '../components/Expanding'
 import { useModalMayOpen } from '../components/modalPresence'
 import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
+import {
+  type PagePlace,
+  RowHeights,
+  useRowsNear,
+  useWatchedPlace
+} from '../components/rowWindow'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { FadeTogether, StateCrossFade } from '../components/StateCrossFade'
 import {
@@ -19,12 +31,16 @@ import {
   useHeld,
   useStateMotion
 } from '../components/stateMotion'
+import { useManyChanged } from '../components/useManyChanged'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { ageField, DraftSort, sortedPlayers, sortField } from './DraftSort'
 
 const contributors = (count = 0): string =>
   count + ' ' + (count === 1 ? 'contributor' : 'contributors')
+
+/** A pool row's height in rem, until one like it has been laid out. */
+const ROW_REM = 4.5
 
 const unrated = (player: DraftPlayerRatings): boolean =>
   Object.values(player.combined).every(cell => cell.value == null)
@@ -97,14 +113,136 @@ export function DraftSourceSummary({
   )
 }
 
+/**
+ * A player's ratings, readings and notes, in their open details. A read may
+ * change any of them: a line whose words change cross-fades, and a note that
+ * comes or goes grows in or collapses, the first with its heading.
+ */
+function PlayerReadings({
+  player,
+  metrics
+}: {
+  player: DraftPlayerRatings
+  metrics: DraftBoard['metrics']
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  const heading = [s.text, s.tableHeading]
+  const fields = metrics.flatMap(metric => metric.sources)
+  const notes = useKept(player.notes, n =>
+    JSON.stringify([n.assessmentId, n.sourcePlayerId, n.assessorId])
+  )
+  const dayOf = (id: string): string =>
+    player.sources.find(a => a.assessmentId === id)?.assessmentName ?? ''
+  return (
+    <>
+      {player.sources.length === 0 && (
+        <Text style={s.hint}>Manually added · Unrated</Text>
+      )}
+      {metrics.length > 0 && <Text style={heading}>Combined ratings</Text>}
+      {metrics.map(m => {
+        const combined = player.combined[m.id]
+        const value =
+          combined?.value == null ? 'N/A' : Number(combined.value.toFixed(3))
+        return (
+          <ChangingText
+            key={m.id}
+            style={s.text}
+            text={`${m.name} · ${value} · ${contributors(combined?.contributors)}`}
+          />
+        )
+      })}
+      {player.sources.map(source => (
+        <View
+          key={JSON.stringify([source.assessmentId, source.sourcePlayerId])}
+          style={{ gap: 4 }}
+        >
+          <Text style={heading}>
+            {source.assessmentName}
+            {source.number == null ? '' : ' · #' + source.number} · Original
+            readings
+          </Text>
+          {source.observations.map(o => (
+            <View key={o.assessorId}>
+              <ChangingText
+                style={s.text}
+                text={`${o.author} · ${o.included ? 'Included' : 'Excluded from combined ratings'}`}
+              />
+              {fields
+                .filter(field => field.assessmentId === source.assessmentId)
+                .map(({ rating }) => (
+                  <ChangingText
+                    key={rating.id}
+                    style={s.hint}
+                    text={`${rating.name} · ${assessmentReadingText(o.scores[rating.id])}`}
+                  />
+                ))}
+            </View>
+          ))}
+        </View>
+      ))}
+      <Expanding open={player.notes.length > 0}>
+        <Text style={heading}>Shared notes</Text>
+      </Expanding>
+      {notes.map(({ key, item: n, open, appear }) => (
+        <Expanding
+          key={key}
+          testID="draft-player-note"
+          open={open}
+          appear={appear}
+        >
+          <ChangingText
+            style={heading}
+            text={`${n.author} · ${dayOf(n.assessmentId)}${n.included ? '' : ' · Excluded from combined ratings'}`}
+          />
+          <ChangingText style={s.text} text={n.text} />
+        </Expanding>
+      ))}
+    </>
+  )
+}
+
+/** Where the pool's players stand on `board`. */
+function standingsOf(board: DraftBoard): {
+  /** Those picked in this draft, and the name of the team. */
+  picked: ReadonlyMap<string, string | undefined>
+  unavailable: ReadonlySet<string>
+  standingOf: (userId: string) => string
+} {
+  const teamNames = new Map(board.teams.map(t => [t.teamId, t.name]))
+  const picked = new Map(
+    board.picks
+      .filter(p => p.undoneAt == null)
+      .map(p => [p.playerId, teamNames.get(p.teamId)])
+  )
+  const unavailable = new Set(board.unavailablePlayerIds)
+  const elsewhere = new Map(
+    (board.pickedElsewhere ?? []).map(p => [p.userId, p.draft.name])
+  )
+  return {
+    picked,
+    unavailable,
+    standingOf: userId =>
+      picked.has(userId)
+        ? 'Picked by ' + picked.get(userId)
+        : elsewhere.has(userId)
+          ? 'Picked in ' + elsewhere.get(userId)
+          : unavailable.has(userId)
+            ? 'Unavailable'
+            : 'Available'
+  }
+}
+
 /** Pick confirmation binds the player and version that the person actually selected. */
 export function DraftPool({
   board,
+  place,
   query,
   onSelect,
   onRemove
 }: {
   board: DraftBoard
+  /** Where the page stands over the pool. */
+  place: PagePlace
   query: string
   onRemove?: (player: DraftPlayerRatings) => void
   onSelect?: (player: DraftPlayerRatings) => void
@@ -126,15 +264,11 @@ export function DraftPool({
   const currentSort = savedSort.filter(field => currentFields.has(field.id))
   const sort = currentSort.length === 0 ? [sortField(ageField)] : currentSort
   const [detail, setDetail] = useState<string | null>(null)
-  const picked = new Map(
-    board.picks
-      .filter(p => p.undoneAt == null)
-      .map(p => [
-        p.playerId,
-        board.teams.find(t => t.teamId === p.teamId)?.name
-      ])
+  /** Who is picked, and why nobody can pick a player, or that somebody can. */
+  const { picked, unavailable, standingOf } = useMemo(
+    () => standingsOf(board),
+    [board]
   )
-  const unavailable = new Set(board.unavailablePlayerIds)
   // The slide shows only once a player is picked or out; without it, as
   // after the only pick is undone, the pool lists who is available.
   const sliding =
@@ -167,6 +301,28 @@ export function DraftPool({
   const rows = available ? availableRows : pickedRows
   // An import brings many players at once: the body cross-fades to them.
   const bulk = useBulkChanges(board.players.map(p => p.userId))
+  // And a read that moves a player past another, as a new rating does: the
+  // rows fade out, change places unseen and fade in, never built again.
+  const availableMoves = useReorders(availableRows.map(p => p.userId))
+  const pickedMoves = useReorders(pickedRows.map(p => p.userId))
+  // So does a read that changes many players at once, as the first one after
+  // a while away: their cells change unseen, where each would start a fade of
+  // its own.
+  const many = useManyChanged(
+    useMemo(
+      () =>
+        new Map(
+          board.players.map(p => [
+            p.userId,
+            JSON.stringify([standingOf(p.userId), ratingsOf(board, p)])
+          ])
+        ),
+      [board, standingOf]
+    )
+  )
+  const availableKey = JSON.stringify([availableMoves, many])
+  const pickedKey = JSON.stringify([pickedMoves, many])
+  const [heights] = useState(() => new RowHeights(theme.rem(ROW_REM)))
   // The League age column, or a rating's column coming or going with its
   // assessment, cross-fades the heading and the shown body together, as one
   // view each, whatever the pool's size. A sort fades the body and, in
@@ -210,27 +366,17 @@ export function DraftPool({
     setAfter(null)
     after()
   }, [after, mayOpen, selected])
-  const fields = board.metrics.flatMap(metric => metric.sources)
   /** What `p`'s row draws. */
   const factsOf = (p: DraftPlayerRatings): PoolFacts => ({
     userId: p.userId,
     name: p.name,
     showAge,
     age: showAge ? (p.leagueAge ?? null) : null,
-    status:
-      (picked.has(p.userId)
-        ? 'Picked by ' + picked.get(p.userId)
-        : unavailable.has(p.userId)
-          ? 'Unavailable'
-          : 'Available') + (unrated(p) ? ' · Unrated' : ''),
+    status: standingOf(p.userId) + (unrated(p) ? ' · Unrated' : ''),
     sources: p.sources
       .map(a => (a.number == null ? a.assessmentName : '#' + a.number))
       .join(' · '),
-    ratings: board.metrics.map(m => ({
-      id: m.id,
-      value: p.combined[m.id]?.value ?? null,
-      contributors: p.combined[m.id]?.contributors ?? 0
-    }))
+    ratings: ratingsOf(board, p)
   })
   return (
     <View style={{ gap: 6 }}>
@@ -296,17 +442,27 @@ export function DraftPool({
               open={available}
               ms={swapMs}
               resize
+              resizeOn={bodyKey + availableKey}
               gentle
             >
               <StateCrossFade
                 id={bodyKey}
                 layerTestID={() => 'draft-pool-available-rows'}
               >
-                <PoolRows
-                  rows={availableRows}
-                  factsOf={factsOf}
-                  onOpen={openDetails}
-                />
+                <StateCrossFade
+                  id={availableKey}
+                  layerTestID={() => 'draft-pool-available-order'}
+                  sequential
+                >
+                  <PoolRows
+                    rows={availableRows}
+                    scope={availableKey}
+                    factsOf={factsOf}
+                    place={place}
+                    heights={heights}
+                    onOpen={openDetails}
+                  />
+                </StateCrossFade>
               </StateCrossFade>
             </Expanding>
             <Expanding
@@ -314,17 +470,27 @@ export function DraftPool({
               open={!available}
               ms={swapMs}
               resize
+              resizeOn={bodyKey + pickedKey}
               gentle
             >
               <StateCrossFade
                 id={bodyKey}
                 layerTestID={() => 'draft-pool-picked-rows'}
               >
-                <PoolRows
-                  rows={pickedRows}
-                  factsOf={factsOf}
-                  onOpen={openDetails}
-                />
+                <StateCrossFade
+                  id={pickedKey}
+                  layerTestID={() => 'draft-pool-picked-order'}
+                  sequential
+                >
+                  <PoolRows
+                    rows={pickedRows}
+                    scope={pickedKey}
+                    factsOf={factsOf}
+                    place={place}
+                    heights={heights}
+                    onOpen={openDetails}
+                  />
+                </StateCrossFade>
               </StateCrossFade>
             </Expanding>
           </FadeTogether>
@@ -357,79 +523,11 @@ export function DraftPool({
               style={{ flexShrink: 1 }}
               keyboardShouldPersistTaps="handled"
             >
-              {selected.sources.length === 0 && (
-                <Text style={s.hint}>Manually added · Unrated</Text>
-              )}
-              {board.metrics.length > 0 && (
-                <Text style={[s.text, s.tableHeading]}>Combined ratings</Text>
-              )}
-              {board.metrics.map(m => (
-                <Text key={m.id} style={s.text}>
-                  {m.name} ·{' '}
-                  {selected.combined[m.id]?.value == null
-                    ? 'N/A'
-                    : Number(selected.combined[m.id].value!.toFixed(3))}{' '}
-                  · {contributors(selected.combined[m.id]?.contributors)}
-                </Text>
-              ))}
-              {selected.sources.map(source => (
-                <View
-                  key={JSON.stringify([
-                    source.assessmentId,
-                    source.sourcePlayerId
-                  ])}
-                  style={{ gap: 4 }}
-                >
-                  <Text style={[s.text, s.tableHeading]}>
-                    {source.assessmentName}
-                    {source.number == null ? '' : ' · #' + source.number} ·
-                    Original readings
-                  </Text>
-                  {source.observations.map(o => (
-                    <View key={o.assessorId}>
-                      <Text style={s.text}>
-                        {o.author} ·{' '}
-                        {o.included
-                          ? 'Included'
-                          : 'Excluded from combined ratings'}
-                      </Text>
-                      {fields
-                        .filter(
-                          field => field.assessmentId === source.assessmentId
-                        )
-                        .map(({ rating }) => (
-                          <Text key={rating.id} style={s.hint}>
-                            {rating.name} ·{' '}
-                            {assessmentReadingText(o.scores[rating.id])}
-                          </Text>
-                        ))}
-                    </View>
-                  ))}
-                </View>
-              ))}
-              {selected.notes.length > 0 && (
-                <Text style={[s.text, s.tableHeading]}>Shared notes</Text>
-              )}
-              {selected.notes.map(n => (
-                <View
-                  key={JSON.stringify([
-                    n.assessmentId,
-                    n.sourcePlayerId,
-                    n.assessorId
-                  ])}
-                >
-                  <Text style={[s.text, s.tableHeading]}>
-                    {n.author} ·{' '}
-                    {
-                      selected.sources.find(
-                        a => a.assessmentId === n.assessmentId
-                      )?.assessmentName
-                    }
-                    {n.included ? '' : ' · Excluded from combined ratings'}
-                  </Text>
-                  <Text style={s.text}>{n.text}</Text>
-                </View>
-              ))}
+              <PlayerReadings
+                key={selected.userId}
+                player={selected}
+                metrics={board.metrics}
+              />
             </ScrollView>
             {onRemove != null && (
               <Button
@@ -444,19 +542,29 @@ export function DraftPool({
                 }}
               />
             )}
-            {onSelect != null &&
-              !picked.has(selected.userId) &&
-              !unavailable.has(selected.userId) && (
-                <Button
-                  label="Select player"
-                  onPress={() => {
-                    setAfter(() => () => {
-                      onSelect(selected)
-                    })
-                    setDetail(null)
-                  }}
-                />
-              )}
+            {/* Picked, here or in another draft of the season, while this is
+                open: the button gives way to who has them. */}
+            {onSelect != null && (
+              <Expanding testID="draft-player-select" open resize>
+                <StateCrossFade id={standingOf(selected.userId)}>
+                  {standingOf(selected.userId) === 'Available' ? (
+                    <Button
+                      label="Select player"
+                      onPress={() => {
+                        setAfter(() => () => {
+                          onSelect(selected)
+                        })
+                        setDetail(null)
+                      }}
+                    />
+                  ) : (
+                    <Text style={[s.hint, { textAlign: 'center' }]}>
+                      {standingOf(selected.userId)}
+                    </Text>
+                  )}
+                </StateCrossFade>
+              </Expanding>
+            )}
             <Button
               label="Done"
               kind="text"
@@ -489,6 +597,17 @@ function useOpenDetails(
   )
 }
 
+/** What each rating's cell of the player's row says. */
+const ratingsOf = (
+  board: DraftBoard,
+  player: DraftPlayerRatings
+): PoolFacts['ratings'] =>
+  board.metrics.map(m => ({
+    id: m.id,
+    value: player.combined[m.id]?.value ?? null,
+    contributors: player.combined[m.id]?.contributors ?? 0
+  }))
+
 /** What a pool row draws, all of it. */
 interface PoolFacts {
   userId: string
@@ -508,31 +627,74 @@ interface PoolFacts {
  * `MotionListCard` builds its rows; at rest no row animates. Its holder is
  * keyed by the sort, the age column and the query, so a new one keeps no
  * row the query left out.
+ *
+ * Only the rows near the screen are drawn: a season's draft can hold every
+ * player of the season. The rest are blank: one view, as high as
+ * they will be, for each run of them.
  */
 function PoolRows({
   rows,
+  scope,
   factsOf,
+  place,
+  heights,
   onOpen
 }: {
   rows: DraftPlayerRatings[]
+  /** Changed, the rows fade as one and no cell on its own. */
+  scope: string
   factsOf: (player: DraftPlayerRatings) => PoolFacts
+  place: PagePlace
+  heights: RowHeights
   /** Opens a player's details; the same function on every render. */
   onOpen: (userId: string) => void
 }): React.ReactElement {
   const kept = useKept(rows, p => p.userId)
-  return (
-    <>
-      {kept.map(row => (
-        <PoolRow
-          key={row.key}
-          open={row.open}
-          appear={row.appear}
-          drawn={JSON.stringify(factsOf(row.item))}
-          onOpen={onOpen}
-        />
-      ))}
-    </>
+  const { near, scrolled } = useRowsNear(
+    rows.map(p => heights.of(p.userId, p.sources.length > 0)),
+    heights,
+    place.past
   )
+  useWatchedPlace(place, scrolled)
+  /** How many of `rows` stand above: one that is leaving is not of them. */
+  let above = 0
+  /** The room of the rows since the last one drawn, which one view keeps. */
+  let room = 0
+  const drawn: React.ReactNode[] = []
+  const keepRoom = (): void => {
+    if (room > 0)
+      drawn.push(<View key={'room ' + drawn.length} style={{ height: room }} />)
+    room = 0
+  }
+  for (const { key, item, open, appear } of kept) {
+    const shows = above >= near.from && above < near.to
+    if (open) above++
+    const lined = item.sources.length > 0
+    const height = heights.of(key, lined)
+    // One that comes or goes far from the screen still eases, blank, so the
+    // page under the reader does not jump by its height.
+    if (!shows && open && !appear) {
+      room += height
+      continue
+    }
+    keepRoom()
+    drawn.push(
+      <PoolRow
+        key={key}
+        userId={key}
+        open={open}
+        appear={appear}
+        drawn={shows ? JSON.stringify(factsOf(item)) : null}
+        blank={shows ? 0 : height}
+        lined={lined}
+        scope={shows ? scope : ''}
+        heights={heights}
+        onOpen={onOpen}
+      />
+    )
+  }
+  keepRoom()
+  return <>{drawn}</>
 }
 
 /**
@@ -542,64 +704,111 @@ function PoolRows({
  * nothing else of the board, so a row not drawn again keeps no old board.
  */
 const PoolRow = React.memo(function PoolRow({
+  userId,
   open,
   appear,
   drawn,
+  blank,
+  lined,
+  scope,
+  heights,
   onOpen
 }: {
+  userId: string
   open: boolean
   appear: boolean
-  /** Its `PoolFacts` as text: equal, the row is not drawn again. */
+  /**
+   * Its `PoolFacts` as text: equal, the row is not drawn again. Null far from
+   * the screen, where it is `blank` high and draws nothing.
+   */
+  drawn: string | null
+  blank: number
+  /** Whether it names a number or an assessment. */
+  lined: boolean
+  scope: string
+  heights: RowHeights
+  onOpen: (userId: string) => void
+}): React.ReactElement {
+  // Taken away, it goes on showing what it last showed.
+  const shown = useRef(drawn)
+  if (open || shown.current == null) shown.current = drawn
+  return (
+    <EasingRow open={open} appear={appear}>
+      {drawn == null || shown.current == null ? (
+        <View style={{ height: blank }} />
+      ) : (
+        <View
+          onLayout={event => {
+            heights.set(userId, lined, event.nativeEvent.layout.height)
+          }}
+        >
+          <PoolCells drawn={shown.current} scope={scope} onOpen={onOpen} />
+        </View>
+      )}
+    </EasingRow>
+  )
+})
+
+/** The cells of one pool row, from the text of its `PoolFacts`. */
+function PoolCells({
+  drawn,
+  scope,
+  onOpen
+}: {
   drawn: string
+  scope: string
   onOpen: (userId: string) => void
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  // Taken away, it goes on showing what it last showed.
-  const shown = useRef(drawn)
-  if (open) shown.current = drawn
-  const facts = JSON.parse(shown.current) as PoolFacts
+  const facts = JSON.parse(drawn) as PoolFacts
   return (
-    <EasingRow open={open} appear={appear}>
-      <Pressable
-        testID={'draft-pool-row-' + facts.userId}
-        accessibilityRole="button"
-        accessibilityLabel={
-          'Player details for ' +
-          facts.name +
-          (facts.showAge ? ', League age ' + (facts.age ?? 'unavailable') : '')
-        }
-        onPress={() => {
-          onOpen(facts.userId)
-        }}
-        style={s.tableRow}
-      >
-        <UmpireCell compact divided width={175}>
-          {/* As far from the rules as the one-value cells' words. */}
-          <View style={{ paddingVertical: theme.rem(0.5) }}>
-            <Text style={s.text}>{facts.name}</Text>
-            <Text style={s.tableHint}>{facts.status}</Text>
-            <Text style={s.tableHint}>{facts.sources}</Text>
-          </View>
+    <Pressable
+      testID={'draft-pool-row-' + facts.userId}
+      accessibilityRole="button"
+      accessibilityLabel={
+        'Player details for ' +
+        facts.name +
+        (facts.showAge ? ', League age ' + (facts.age ?? 'unavailable') : '')
+      }
+      onPress={() => {
+        onOpen(facts.userId)
+      }}
+      style={s.tableRow}
+    >
+      <UmpireCell compact divided width={175}>
+        {/* As far from the rules as the one-value cells' words. */}
+        <View style={{ paddingVertical: theme.rem(0.5) }}>
+          <Text style={s.text}>{facts.name}</Text>
+          <ChangingText scope={scope} style={s.tableHint} text={facts.status} />
+          <Text style={s.tableHint}>{facts.sources}</Text>
+        </View>
+      </UmpireCell>
+      {facts.showAge && (
+        <UmpireCell compact divided width={98}>
+          <Text testID={'draft-age-' + facts.userId} style={s.text}>
+            {facts.age ?? ''}
+          </Text>
         </UmpireCell>
-        {facts.showAge && (
-          <UmpireCell compact divided width={98}>
-            <Text testID={'draft-age-' + facts.userId} style={s.text}>
-              {facts.age ?? ''}
-            </Text>
-          </UmpireCell>
-        )}
-        {facts.ratings.map(rating => (
-          <UmpireCell compact divided key={rating.id} width={120}>
-            <Text style={s.text}>
-              {rating.value == null
+      )}
+      {facts.ratings.map(rating => (
+        <UmpireCell compact divided key={rating.id} width={120}>
+          <ChangingText
+            scope={scope}
+            style={s.text}
+            text={
+              rating.value == null
                 ? 'N/A'
-                : String(Number(rating.value.toFixed(3)))}
-            </Text>
-            <Text style={s.tableHint}>{contributors(rating.contributors)}</Text>
-          </UmpireCell>
-        ))}
-      </Pressable>
-    </EasingRow>
+                : String(Number(rating.value.toFixed(3)))
+            }
+          />
+          <ChangingText
+            scope={scope}
+            style={s.tableHint}
+            text={contributors(rating.contributors)}
+          />
+        </UmpireCell>
+      ))}
+    </Pressable>
   )
-})
+}

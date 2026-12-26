@@ -12,7 +12,11 @@ import type {
   RegistrationRow
 } from '../../common/assessmentEnrollment'
 import { conflict, forbidden, notFound } from '../../common/errors'
-import type { AssessmentDetail } from '../../common/leagueAssessments'
+import type { ReadResults } from '../../common/leagueAssessmentClient'
+import type {
+  AssessmentDetail,
+  AssessmentList
+} from '../../common/leagueAssessments'
 import type { SearchPersonResult } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import { fieldExample } from '../../test/assessmentExamples'
@@ -28,13 +32,13 @@ import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { fill } from '../../test/gameFormDom'
 import { fakeWindowSize } from '../../test/windowSize'
 import type { ListGap } from '../components/listGap'
+import { rowsNear, rowTops } from '../components/rowWindow'
 import { SceneShownProvider } from '../components/sceneShown'
 import { SEARCH_FIELD_HEIGHT } from '../components/SearchField'
 import { EXIT_MS } from '../components/stateMotion'
 import { SearchSocketFactoryContext } from '../hooks/searchSocketFactory'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { getTheme } from '../theme/ThemeContext'
-import { rowsNear } from './AssessmentPeople'
 import {
   type AssessmentPage,
   LeagueAssessmentsScreen,
@@ -77,6 +81,8 @@ function setup() {
   const example = fieldExample()
   const detail = example.assessment
   const calls: Array<[string, unknown[]]> = []
+  /** The season's list, as the server answers it. */
+  const listed = { season: detail.season, assessments: [detail] }
   // Each participant write answers the assessment's next version.
   let written = detail.version
   const numbering = { numbered: 3 }
@@ -105,10 +111,29 @@ function setup() {
       calls.push(['enroll', rows])
       return { version: 4 }
     },
-    list: async () => ({ canAdmin: detail.canAdmin, assessments: [detail] }),
+    list: async (...args: unknown[]): Promise<AssessmentList> => {
+      calls.push(['list', args])
+      return { ...listed, canAdmin: detail.canAdmin }
+    },
     detail: async () => detail,
     // Narrowed to `players`, as the server's `player` filter answers.
-    results: async (_league?: string, _id?: string, players?: string[]) => {
+    myResults: async () => {
+      calls.push(['myResults', []])
+      return example
+    },
+    resultsSince: async (
+      _league: string,
+      _id: string,
+      token: string
+    ): Promise<ReadResults | null> => {
+      calls.push(['since', [token]])
+      return null
+    },
+    results: async (
+      _league?: string,
+      _id?: string,
+      players?: string[]
+    ): Promise<ReadResults> => {
       if (players == null) return example
       calls.push(['results', players])
       return {
@@ -193,7 +218,7 @@ function setup() {
     // Draft setup's Add teams reads the draft team search.
     drafts: { teams: async () => await api.teams() },
     group: async () => ({
-      children: [{ id: '2025', name: 'Fall', kind: 'season' }]
+      children: [{ id: '2025', name: 'Fall', kind: 'division' }]
     }),
     leaguePlayerRegistration: async (league: string, userId: string) => {
       calls.push(['registration', [league, userId]])
@@ -213,6 +238,7 @@ function setup() {
   } as unknown as TeamStationClient
   const opens: Array<[string, AssessmentPage]> = []
   const backs: string[] = []
+  const seasons: string[] = []
   const mount = async (
     page: AssessmentPage,
     id: string | undefined = 'sat',
@@ -223,7 +249,9 @@ function setup() {
         client={client}
         userId="cal"
         leagueId="league"
+        seasonId={id === 'list' ? 'season' : undefined}
         recordId={id === 'list' ? undefined : id}
+        onSeason={season => seasons.push(season)}
         page={page}
         onOpen={(r, p) => opens.push([r, p])}
         onBack={() => backs.push(page)}
@@ -250,6 +278,8 @@ function setup() {
     client,
     opens,
     backs,
+    seasons,
+    listed,
     mount,
     writes,
     numbering,
@@ -314,6 +344,15 @@ function columnOf(action: Element, heading: string): HTMLElement {
   if (column == null) throw Error('Missing column for ' + heading)
   return column
 }
+/** The nearest box round `action` that holds more than it. */
+function bodyOf(action: Element): HTMLElement {
+  let body = action.parentElement
+  while (body != null && body.children.length < 2) body = body.parentElement
+  if (body == null) throw Error('Nothing beside the action')
+  return body
+}
+const partsOf = (box: Element): Array<string | null> =>
+  [...box.children].map(child => child.textContent)
 const rowNames = (): string[] =>
   [...document.querySelectorAll('[data-testid="search-result-row"]')].map(
     row =>
@@ -521,15 +560,94 @@ describe('league assessment management', () => {
     expect(text()).includes('Combined ratings')
   })
 
+  it('polls with the token of the results it draws, keeps them while nothing changed, and reads whole after its own write and on coming back', async () => {
+    const f = setup()
+    let read = 0
+    f.api.results = async () => {
+      f.calls.push(['whole', []])
+      return { ...structuredClone(f.example), token: `t${++read}` }
+    }
+    const reads = (): unknown[] =>
+      f.calls
+        .filter(([op]) => op === 'whole' || op === 'since')
+        .map(([op, args]) => args[0] ?? op)
+    await f.mount('results')
+    expect(reads()).deep.eq(['whole'])
+    const table = document.querySelector(
+      '[data-testid="assessment-table-scroller"]'
+    )!
+    const drawn = (): unknown =>
+      fiberPath(table).find(fiber => fiber.memoizedProps?.data != null)!
+        .memoizedProps!.data
+    const first = drawn()
+    await pause(4100)
+    expect(reads()).deep.eq(['whole', 't1'])
+    // The same data: nothing was filtered, sorted or drawn again.
+    expect(drawn()).eq(first)
+    // A change comes with a token of its own, which the next poll sends.
+    f.api.resultsSince = async (_league, _id, token) => {
+      f.calls.push(['since', [token]])
+      if (token !== 't1') return null
+      const next = structuredClone(f.example)
+      next.players[0].observations[0].note = 'Updated field note'
+      return { ...next, token: 'poll' }
+    }
+    await pause(4000)
+    expect(text()).includes('Updated field note')
+    await pause(4000)
+    expect(reads()).deep.eq(['whole', 't1', 't1', 'poll'])
+    await click('Assessor ratings for Ted Williams')
+    await act(async () => {
+      nativeProp<(v: boolean) => void>(
+        document.querySelector(
+          '[aria-label="Included rating for Cal Ripken"]'
+        )!,
+        'onValueChange'
+      )(false)
+    })
+    expect(reads().slice(4)).deep.eq(['whole'])
+    await act(async () => {
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    })
+    expect(reads().slice(4)).deep.eq(['whole', 'whole'])
+  }).timeout(30000)
+
+  it('goes on reading whole from a server that sends no token, and drops what it drew when a poll is refused', async () => {
+    const f = setup()
+    const sent: { token?: string } = {}
+    let whole = 0
+    f.api.results = async () => {
+      whole++
+      return { ...f.example, ...sent }
+    }
+    await f.mount('results')
+    sent.token = 'held'
+    await pause(4100)
+    expect([whole, f.writes('since').length]).deep.eq([2, 0])
+    f.api.resultsSince = async () => {
+      throw notFound()
+    }
+    await pause(4000)
+    await pause(600)
+    expect(whole).eq(2)
+    expect(text()).not.contains('Ted Williams')
+  }).timeout(20000)
+
   it('creates and duplicates setup through the administrator forms, a gap between the field and its button', async () => {
     const f = setup()
     await f.mount('overview', 'list')
     await click('Create assessment')
     expect(stackGap('Assessment name', 'Create')).eq('16px')
     await changeField('Assessment name', 'Sunday skills')
+    // It is the listed season's, which the dialog names and offers no choice of.
+    const form = button('Create').closest('[role="dialog"]')
+    expect(form?.textContent).contains('Spring')
+    expect(form?.textContent).not.contains('Choose a season')
     await click('Create')
-    expect(f.calls[0][0]).eq('create')
-    expect(f.calls[0][1][1]).deep.include({ name: 'Sunday skills' })
+    expect(f.writes('create')[0][1]).deep.include({
+      name: 'Sunday skills',
+      seasonId: 'season'
+    })
     expect(f.opens).deep.eq([['new', 'overview']])
     await close!()
     await f.mount('overview')
@@ -537,8 +655,58 @@ describe('league assessment management', () => {
     await click('Create')
     expect(f.calls.at(-1)?.[1][1]).deep.include({
       name: 'Saturday tryouts copy',
-      copyFrom: 'sat'
+      copyFrom: 'sat',
+      // Its own season.
+      seasonId: 'season'
     })
+  })
+
+  it('lists one season’s assessments under its name, each state in the other’s place', async () => {
+    const f = setup()
+    let answer: () => void = () => {}
+    const list = f.api.list
+    f.api.list = async (...args: unknown[]) => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return await list(...args)
+    }
+    await f.mount('overview', 'list')
+    expect(text())
+      .contains('Player Assessments')
+      .contains('Loading assessments')
+    expect(text()).not.contains('Create assessment')
+    await act(async () => {
+      answer()
+    })
+    await pause(EXIT_MS + 200)
+    expect(text()).not.contains('Loading assessments')
+    expect(f.writes('list')).deep.eq([['league', { season: 'season' }]])
+    const page = text()
+    expect(page.indexOf('Player Assessments')).lessThan(page.indexOf('Spring'))
+    expect(page.indexOf('Spring')).lessThan(page.indexOf('Saturday tryouts'))
+    expect(page).contains('Create assessment')
+    // A list is read for no season of its own.
+    expect(f.seasons).deep.eq([])
+    await close!()
+    f.listed.assessments = []
+    f.api.list = list
+    await f.mount('overview', 'list')
+    expect(text()).contains('Spring').contains('No assessments yet.')
+  })
+  it('says which season the assessment on show is of, once it is read', async () => {
+    const f = setup()
+    for (const page of ['overview', 'players', 'results'] as const) {
+      await f.mount(page)
+      expect(f.seasons.splice(0), page).deep.eq(['season'])
+      await close!()
+    }
+    f.api.detail = async () => {
+      throw new Error('No signal')
+    }
+    await f.mount('overview')
+    expect(text()).contains('No signal')
+    expect(f.seasons).deep.eq([])
   })
 
   it('shows Players and Assessors rows on the overview in place of the lists and the numbering action', async () => {
@@ -586,7 +754,73 @@ describe('league assessment management', () => {
     expect(f.writes('number')).deep.eq(Array(3).fill(['league', 'sat', 3]))
     expect(numberedMessage(2)).eq('Numbered 2 players')
     await click('Add players')
-    expect(f.opens).deep.eq([['sat', 'playersAdd']])
+    await click('Add players from the season')
+    expect(f.opens).deep.eq([
+      ['sat', 'playersAdd'],
+      ['sat', 'playersSeason']
+    ])
+  })
+
+  it('adds players of its season at the version it read, and reads it again when somebody changed it first', async () => {
+    const f = setup()
+    const adds: unknown[][] = []
+    let refuse = true
+    Object.assign(f.api, {
+      addFromSeason: async (...args: unknown[]) => {
+        adds.push(args)
+        if (refuse) {
+          f.example.assessment.version = 9
+          throw conflict('This assessment changed. Try again.')
+        }
+        return { version: 10, added: 1 }
+      }
+    })
+    const asks: unknown[][] = []
+    Object.assign(f.client, {
+      seasonPlayers: async (...args: unknown[]) => {
+        asks.push(args)
+        return {
+          items: [
+            {
+              userId: 'hank',
+              name: 'Hank Aaron',
+              avatarUrl: null,
+              teams: [],
+              added: true
+            }
+          ],
+          nextCursor: null,
+          prevCursor: null,
+          anchorId: null,
+          counts: null,
+          total: 1
+        }
+      }
+    })
+    const version = f.example.assessment.version
+    await f.mount('playersSeason')
+    await pause(300)
+    expect(asks[0][0]).eq('season')
+    expect(asks[0][1]).deep.include({ forAssessment: 'sat' })
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('input[aria-label="Add Hank Aaron"]')!
+        .click()
+    })
+    await pause(300)
+    await click('Add 1')
+    await pause(300)
+    expect(text()).contains('This assessment changed. Try again.')
+    expect(f.backs).deep.eq([])
+    refuse = false
+    await click('Add 1')
+    await pause()
+    const body = { playerIds: ['hank'] }
+    expect(adds).deep.eq([
+      ['league', 'sat', { version, ...body }],
+      ['league', 'sat', { version: 9, ...body }]
+    ])
+    expect(f.backs).deep.eq(['playersSeason'])
   })
 
   it('opens a player for the tryout number and birth date, saves each, and removes them only after a red confirmation', async () => {
@@ -832,7 +1066,12 @@ describe('league assessment management', () => {
   it('shows read-only viewers, and a closed assessment, the lists with no numbering, Add buttons or tap actions', async () => {
     const f = setup()
     f.example.assessment.canAdmin = false
-    for (const page of ['players', 'assessors', 'playersAdd'] as const) {
+    for (const page of [
+      'players',
+      'assessors',
+      'playersAdd',
+      'playersSeason'
+    ] as const) {
       await f.mount(page)
       await pause()
       expect(text()).contains(page === 'assessors' ? 'Ozzie Smith' : 'Frank')
@@ -955,8 +1194,13 @@ describe('league assessment management', () => {
     await f.mount('overview', 'list')
     const create = button('Create assessment')
     const column = columnOf(create, 'Player Assessments')
-    // L1: the page's 0.7rem gap between the heading, the list and its action.
-    expect(getComputedStyle(column).gap).eq(getTheme().rem(0.7) + 'px')
+    // L1: the page's 0.7rem gap between the heading and what the list's fade
+    // holds, and inside it between the list and its action.
+    const gap = getTheme().rem(0.7) + 'px'
+    expect(getComputedStyle(column).gap).eq(gap)
+    const body = bodyOf(create)
+    expect(getComputedStyle(body).gap).eq(gap)
+    expect(body).not.eq(column)
     // L2: a content-width pill after the last row, opening the create dialog.
     expect(
       create.querySelector('[data-testid="text-width-button-pill"]')
@@ -965,18 +1209,23 @@ describe('league assessment management', () => {
     expect(
       lastRow.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.eq(0)
-    expect([...column.children].map(child => child.textContent)).length(3)
+    expect(partsOf(column)).length(2)
+    expect(partsOf(body).at(-1)).eq('Create assessment')
     await click('Create assessment')
     expect(document.querySelector('[aria-label="Assessment name"]')).not.eq(
       null
     )
     await close!()
-    f.api.list = async () => ({ canAdmin: true, assessments: [] })
+    f.api.list = async () => ({
+      season: f.listed.season,
+      canAdmin: true,
+      assessments: []
+    })
     await f.mount('overview', 'list')
     const empty = columnOf(button('Create assessment'), 'Player Assessments')
     // No empty card: the heading, the hint, then the action.
-    expect([...empty.children].map(child => child.textContent)).deep.eq([
-      'Player Assessments',
+    expect(partsOf(empty)[0]).eq('Player Assessments')
+    expect(partsOf(bodyOf(button('Create assessment'))).slice(-2)).deep.eq([
       'No assessments yet.',
       'Create assessment'
     ])
@@ -1258,7 +1507,7 @@ describe('adding league players and assessors', () => {
     for (const gone of [
       'Done',
       'Prior team',
-      'Prior season',
+      'Prior division',
       'Division',
       'Review all matching players',
       'Edit player registration',
@@ -2360,7 +2609,7 @@ describe('reviewed enrollment in the league player pool', () => {
         await click('Add to pool')
         expect(text()).contains('Choose the player to enroll')
         expect(text()).contains('Already enrolled')
-        expect(text()).contains('Find by team or season')
+        expect(text()).contains('Find by team or division')
         expect(() => button('Ted W, Existing player')).to.throw()
         expect(f.calls.filter(c => c[0] === 'enroll')).length(0)
         await click(
@@ -2444,6 +2693,8 @@ describe('reviewed enrollment in the league player pool', () => {
       show(true)
     })
     expect(text()).contains('Access removed')
+    // What it showed fades out, and is then gone.
+    await pause(600)
     expect(text()).not.contains('Ted Williams')
     expect(text()).not.contains('Clean throw')
   })
@@ -2855,19 +3106,19 @@ describe('league assessment actions and recovery', () => {
     expect(text()).contains('Line of Babe Ruth')
     expect(f.writes('people')).length(2)
   })
-  it('says which rows are near: those on the screen and one more each way, by tens', () => {
-    const heights = Array.from({ length: 100 }, () => 50)
-    expect(rowsNear(heights, 0, 500)).deep.eq({ from: 0, to: 20 })
-    expect(rowsNear(heights, 2000, 500)).deep.eq({ from: 30, to: 60 })
+  it('says which rows are near: those on the screen and two more each way, by tens', () => {
+    const heights = rowTops(Array.from({ length: 100 }, () => 50))
+    expect(rowsNear(heights, 0, 500)).deep.eq({ from: 0, to: 30 })
+    expect(rowsNear(heights, 2000, 500)).deep.eq({ from: 20, to: 70 })
     // Past the end: the last of them.
-    expect(rowsNear(heights, 4900, 500)).deep.eq({ from: 80, to: 100 })
+    expect(rowsNear(heights, 4900, 500)).deep.eq({ from: 70, to: 100 })
     // Scrolled past an end that has come up, as when people go.
-    expect(rowsNear(heights, 20000, 500)).deep.eq({ from: 80, to: 100 })
-    expect(rowsNear(heights.slice(0, 5), 4900, 500)).deep.eq({
+    expect(rowsNear(heights, 20000, 500)).deep.eq({ from: 70, to: 100 })
+    expect(rowsNear(heights.slice(0, 6), 4900, 500)).deep.eq({
       from: 0,
       to: 10
     })
-    expect(rowsNear([], 0, 500)).deep.eq({ from: 0, to: 0 })
+    expect(rowsNear(rowTops([]), 0, 500)).deep.eq({ from: 0, to: 0 })
   })
   it('collapses the page’s error on Refresh', async () => {
     const f = setup()
@@ -2958,6 +3209,8 @@ describe('league assessment actions and recovery', () => {
   it('routes assessor writes and admin inclusion changes through the selected league and assessment', async () => {
     const f = setup()
     await f.mount('entry')
+    // Entry reads the assessor's own readings, not everybody's.
+    expect(f.calls.map(([op]) => op)).contains('myResults')
     const wheel = document.querySelector(
       '[aria-label="Throwing for Ted Williams"]'
     )!
@@ -3122,5 +3375,30 @@ describe('the Draft3 Players, Assessors and Add pages', () => {
       ['league', 'sat', 'players', FRANK, true]
     ])
     expect(f.backs).deep.eq(['playersAdd'])
+  })
+
+  it('fades the list’s loading words out when it cannot be read', async () => {
+    const f = setup()
+    let fail = (): void => {}
+    f.api.list = async () =>
+      await new Promise((_resolve, reject) => {
+        fail = () => {
+          reject(new Error('socket hang up'))
+        }
+      })
+    await f.mount('overview', 'list')
+    const leaving = (): string[] =>
+      [...document.querySelectorAll('[aria-hidden="true"]')].map(
+        node => node.textContent ?? ''
+      )
+    expect(text()).contains('Loading assessments')
+    expect(leaving()).not.include('Loading assessments…')
+    await act(async () => {
+      fail()
+    })
+    expect(text()).contains('socket hang up')
+    expect(leaving()).include('Loading assessments…')
+    await pause(EXIT_MS + 200)
+    expect(text()).not.contains('Loading assessments')
   })
 })

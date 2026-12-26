@@ -6,7 +6,7 @@ import type { BattingLine } from './BoxScore'
  * A side's batting table, added up: the line under its batters.
  *
  * Each counting column is the sum of the lines above it. The average column
- * reads `seasonAvg`, which on a batter's line is their season so far; on this
+ * reads `divisionAvg`, which on a batter's line is their division so far; on this
  * line it is the table's own hits over its at-bats, the counts just summed and
  * never the mean of the averages above, and null with no at-bats, which the
  * column draws as it draws a batter with none. A batter in the order who has
@@ -23,6 +23,7 @@ export function battingTotals(lines: readonly BattingLine[]): BattingLine {
     openable: false,
     gumboIds: [],
     teamId: lines[0]?.teamId ?? null,
+    countedDivisionId: null,
     g: 0,
     pa: sum('pa'),
     ab,
@@ -51,7 +52,7 @@ export function battingTotals(lines: readonly BattingLine[]): BattingLine {
       ops: undefined,
       sbPct: undefined
     },
-    seasonAvg: ab > 0 ? h / ab : null,
+    divisionAvg: ab > 0 ? h / ab : null,
     standsFor: null
   }
 }
@@ -88,6 +89,7 @@ export function pitchingTotals(rows: readonly PitchingRow[]): PitchingRow {
     openable: false,
     gumboIds: [],
     teamId: rows[0]?.teamId ?? null,
+    countedDivisionId: null,
     ip: inningsPitched(outs),
     g: 0,
     outs,

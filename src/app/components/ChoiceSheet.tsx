@@ -1,24 +1,16 @@
-import React from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import React, { useId, useRef } from 'react'
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CancelAction } from './CancelAction'
+import { InPlaceFade } from './InPlaceFade'
 import { RadioMark } from './RadioMark'
+import { Reveal, useLeaving } from './Reveal'
 import { Sheet } from './Sheet'
 
 export interface ChoiceSheetProps {
   title: string
-  choices: Array<{
-    label: string
-    detail?: string
-    /** Takes something away: its label in the danger colour. */
-    destructive?: boolean
-    /** Label in the link colour, in the same outline as the other choices. */
-    link?: boolean
-    /** The one a setting holds now: a mark at its right. */
-    selected?: boolean
-    onPress: () => void
-  }>
+  choices: Choice[]
   /** Cancel stays in the link colour, as it does under a destructive choice. */
   linkCancel?: boolean
   scrollable?: boolean
@@ -30,7 +22,39 @@ export interface ChoiceSheetProps {
   onClose: () => void
 }
 
-/** A short list of choices that slides up, e.g. what `Create` should make. */
+interface Choice {
+  label: string
+  /**
+   * What tells it from a choice with the same label, such as the id of the
+   * group it names; its label when none is given.
+   */
+  id?: string
+  /** A line under the label, which a screen reader says after it. */
+  detail?: string
+  /** Takes something away: its label in the danger colour. */
+  destructive?: boolean
+  /** Label in the link colour, in the same outline as the other choices. */
+  link?: boolean
+  /** The one a setting holds now: a mark at its right. */
+  selected?: boolean
+  /**
+   * It opens another modal. iOS drops one presented while this sheet is still
+   * being dismissed, so there `onPress` waits until the sheet has gone;
+   * elsewhere it runs at once. Only for a host that hides the sheet with
+   * `visible` and keeps it drawn: one unmounted never says it has gone.
+   */
+  opensModal?: boolean
+  onPress: () => void
+}
+
+const choiceKey = (choice: Choice): string => choice.id ?? choice.label
+
+/**
+ * A short list of choices that slides up, e.g. what `Create` should make.
+ * Choices that arrive after it is drawn (read once it is up) grow in, those
+ * taken away collapse out, and a new title takes the old one's place through
+ * a fade.
+ */
 export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   const {
     title,
@@ -42,51 +66,48 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const rows = choices.map(choice => (
-    <Pressable
-      key={choice.label}
-      accessibilityRole="button"
-      accessibilityLabel={choice.label}
-      accessibilityState={
-        choice.selected == null ? undefined : { selected: choice.selected }
-      }
-      aria-selected={choice.selected}
-      onPress={() => {
-        onClose()
-        choice.onPress()
+  const gap = theme.rem(theme.spaceSmRem)
+  const entries = useLeaving(choices, choiceKey)
+  /** What a choice pressed waits to do until the sheet has gone. */
+  const afterGone = useRef<(() => void) | undefined>(undefined)
+  const choose = (choice: Choice): void => {
+    onClose()
+    if (choice.opensModal === true && Platform.OS === 'ios')
+      afterGone.current = choice.onPress
+    else choice.onPress()
+  }
+  const rows = entries.entries.map(({ key, item, shown, fresh }, index) => (
+    <Reveal
+      key={key}
+      shown={shown}
+      appear={fresh}
+      // In the sheet, the title comes before every choice; in the scroller,
+      // the first choice has nothing before it.
+      gapBefore={scrollable && index === 0 ? 0 : gap}
+      onGone={() => {
+        entries.gone(key)
       }}
-      style={({ pressed }) => [
-        styles.choice,
-        choice.selected != null && styles.marked,
-        pressed && styles.pressed
-      ]}
     >
-      <View style={styles.words}>
-        <Text
-          style={[
-            styles.label,
-            choice.link === true && styles.link,
-            choice.destructive === true && styles.destructive
-          ]}
-        >
-          {choice.label}
-        </Text>
-        {choice.detail != null && (
-          <Text style={styles.detail}>{choice.detail}</Text>
-        )}
-      </View>
-      {choice.selected != null && <RadioMark on={choice.selected} />}
-    </Pressable>
+      <ChoiceRow choice={item} onChoose={choose} />
+    </Reveal>
   ))
   return (
     <Sheet
       visible={visible}
       onClose={onClose}
+      onDismiss={() => {
+        const next = afterGone.current
+        afterGone.current = undefined
+        next?.()
+      }}
       closeLabel="Close"
       bottom={theme.rem(2)}
       style={[styles.sheet, scrollable && styles.limited]}
     >
-      <Text style={styles.title}>{title}</Text>
+      {/* The title drawn first stands; a later one fades in in its place. */}
+      <InPlaceFade id={title} hold>
+        <Text style={styles.title}>{title}</Text>
+      </InPlaceFade>
       {scrollable ? (
         <ScrollView
           style={styles.scroll}
@@ -106,6 +127,60 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
         onPress={onClose}
       />
     </Sheet>
+  )
+}
+
+/**
+ * One choice, named by its label alone. Its detail may be all that tells it
+ * from a choice named alike, so a screen reader says it too: as a hint on a
+ * phone, and on the web, where a label replaces the row's text, tied on by
+ * its id, as `HeaderMenu` does.
+ */
+function ChoiceRow(props: {
+  choice: Choice
+  onChoose: (choice: Choice) => void
+}): React.ReactElement {
+  const { choice, onChoose } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const describedBy = useId()
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={choice.label}
+      accessibilityHint={choice.detail}
+      accessibilityState={
+        choice.selected == null ? undefined : { selected: choice.selected }
+      }
+      aria-selected={choice.selected}
+      aria-describedby={choice.detail == null ? undefined : describedBy}
+      onPress={() => {
+        onChoose(choice)
+      }}
+      style={({ pressed }) => [
+        styles.choice,
+        choice.selected != null && styles.marked,
+        pressed && styles.pressed
+      ]}
+    >
+      <View style={styles.words}>
+        <Text
+          style={[
+            styles.label,
+            choice.link === true && styles.link,
+            choice.destructive === true && styles.destructive
+          ]}
+        >
+          {choice.label}
+        </Text>
+        {choice.detail != null && (
+          <Text id={describedBy} style={styles.detail}>
+            {choice.detail}
+          </Text>
+        )}
+      </View>
+      {choice.selected != null && <RadioMark on={choice.selected} />}
+    </Pressable>
   )
 }
 

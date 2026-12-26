@@ -64,7 +64,7 @@ describe('the schedule build log', () => {
         kind: 'phase',
         phase: 'cause',
         ms: 500,
-        detail: { seasonName: 'Spring 12U' }
+        detail: { divisionName: 'Spring 12U' }
       })
     ).equals('Shortfall explained: Spring 12U (0.5 s)')
     expect(eventText({ kind: 'phase', phase: 'cause', ms: 0 })).equals(
@@ -157,7 +157,7 @@ describe('the schedule build log', () => {
       eventText({
         kind: 'phase-start',
         phase: 'cause',
-        detail: { seasonName: 'S5' }
+        detail: { divisionName: 'S5' }
       })
     ).equals('Explaining S5’s shortfall…')
   })
@@ -218,29 +218,29 @@ describe('the schedule build log', () => {
       ])
     })
 
-    it('keeps each season’s cause apart, and a step of no time still gets its line', () => {
+    it('keeps each division’s cause apart, and a step of no time still gets its line', () => {
       const log = logAfter(
         event(100, {
           kind: 'phase-start',
           phase: 'cause',
-          detail: { seasonName: 'S5' }
+          detail: { divisionName: 'S5' }
         }),
         event(5100, {
           kind: 'phase',
           phase: 'cause',
           ms: 5000,
-          detail: { seasonName: 'S5' }
+          detail: { divisionName: 'S5' }
         }),
         event(5100, {
           kind: 'phase-start',
           phase: 'cause',
-          detail: { seasonName: 'S6' }
+          detail: { divisionName: 'S6' }
         }),
         event(5100, {
           kind: 'phase',
           phase: 'cause',
           ms: 0,
-          detail: { seasonName: 'S6' }
+          detail: { divisionName: 'S6' }
         })
       )
       expect(shown(log)).deep.equals([
@@ -292,19 +292,19 @@ describe('the schedule build log', () => {
         '0:01  Finding a schedule…',
         '0:01  Model (1.6 s)'
       ])
-      // After the build stops, too; a cause by its season.
+      // After the build stops, too; a cause by its division.
       const stopped = logAfter(
         event(0, {
           kind: 'phase-start',
           phase: 'cause',
-          detail: { seasonName: 'S5' }
+          detail: { divisionName: 'S5' }
         }),
         { type: 'stop', at: T0 + 2000 },
         event(2100, {
           kind: 'phase',
           phase: 'cause',
           ms: 2100,
-          detail: { seasonName: 'S5' }
+          detail: { divisionName: 'S5' }
         })
       )
       expect(shown(stopped)).deep.equals([
@@ -421,14 +421,14 @@ describe('the schedule build log', () => {
         '0:14  Finding a schedule — stopped (12.0 s)'
       ])
       expect(failed.lines.every(line => line.fromMs == null)).equals(true)
-      // A cause by its season.
+      // A cause by its division.
       expect(
         shown(
           logAfter(
             event(0, {
               kind: 'phase-start',
               phase: 'cause',
-              detail: { seasonName: 'S5' }
+              detail: { divisionName: 'S5' }
             }),
             { type: 'stop', at: T0 + 3000 }
           )

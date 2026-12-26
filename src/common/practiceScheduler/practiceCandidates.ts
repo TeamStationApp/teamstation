@@ -19,11 +19,11 @@ export interface Slot extends Interval {
   fieldId: string
 }
 
-/** Local dates, fields and starts to validate for one season. */
+/** Local dates, fields and starts to validate for one division. */
 export type SubmittedPracticeDates = Map<string, Map<string, Set<number>>>
 
 export interface PracticeWeek {
-  season: PracticeInput['seasons'][number]
+  division: PracticeInput['divisions'][number]
   block: PracticeBlock
   weekOf: string
   part: PracticeShortfall['part']
@@ -80,7 +80,7 @@ export class BusyTimes {
 
 /** One practice slot the build holds: whose it is and how many teams are in it. */
 export interface HeldSlot {
-  seasonId: string
+  divisionId: string
   fieldId: string
   end: number
   teams: number
@@ -88,8 +88,8 @@ export interface HeldSlot {
 
 /**
  * Times held for each key (a field, or a head coach): those that close it
- * whole, and the practice slots of the seasons a build places, which teams of
- * that season may share. The slots on one key never overlap one another
+ * whole, and the practice slots of the divisions a build places, which teams of
+ * that division may share. The slots on one key never overlap one another
  * except as the same slot, so the one interval a time meets, found by binary
  * search, says whether it is that very slot.
  */
@@ -105,15 +105,15 @@ export class SlotHolds {
   }
 
   /**
-   * Counts one more team of `seasonId` in the slot on `fieldId`. A time that
-   * meets another slot, or the same one of another season or field, closes
+   * Counts one more team of `divisionId` in the slot on `fieldId`. A time that
+   * meets another slot, or the same one of another division or field, closes
    * the key whole instead.
    */
   hold(
     key: string,
     start: number,
     end: number,
-    seasonId: string,
+    divisionId: string,
     fieldId: string
   ): void {
     const met = this.slots.meeting(key, start, end)
@@ -124,14 +124,14 @@ export class SlotHolds {
         starts = new Map()
         this.held.set(key, starts)
       }
-      starts.set(start, { seasonId, fieldId, end, teams: 1 })
+      starts.set(start, { divisionId, fieldId, end, teams: 1 })
       return
     }
     const slot = this.held.get(key)?.get(start)
     if (
       met.start === start &&
       met.end === end &&
-      slot?.seasonId === seasonId &&
+      slot?.divisionId === divisionId &&
       slot.fieldId === fieldId
     )
       slot.teams++
@@ -152,29 +152,30 @@ export class SlotHolds {
   }
 }
 
-/** Whether a team of `season` may join a slot its season's teams hold. */
+/** Whether a team of `division` may join a slot its division's teams hold. */
 export function joinable(
   slot: HeldSlot,
-  season: PracticeInput['seasons'][number]
+  division: PracticeInput['divisions'][number]
 ): boolean {
   return (
-    slot.seasonId === season.id && slot.teams < 1 + season.settings.shareTeams
+    slot.divisionId === division.id &&
+    slot.teams < 1 + division.settings.shareTeams
   )
 }
 
 /**
- * Whether a team of `season` may practice on this field at this time:
- * nothing holds it, or it is a slot of the season with room for one more.
+ * Whether a team of `division` may practice on this field at this time:
+ * nothing holds it, or it is a slot of the division with room for one more.
  */
 export function fieldFree(
   fields: SlotHolds,
-  season: PracticeInput['seasons'][number],
+  division: PracticeInput['divisions'][number],
   fieldId: string,
   start: number,
   end: number
 ): boolean {
   const slot = fields.meets(fieldId, start, end)
-  return slot === undefined || (slot !== null && joinable(slot, season))
+  return slot === undefined || (slot !== null && joinable(slot, division))
 }
 
 const STEP = 30 * 60_000
@@ -233,10 +234,10 @@ export function* practiceWeekSteps(
     }
     return open
   }
-  for (const season of input.seasons) {
-    const requestedDates = submitted?.get(season.id)
+  for (const division of input.divisions) {
+    const requestedDates = submitted?.get(division.id)
     if (submitted != null && requestedDates == null) continue
-    if (submitted == null) checkPracticeHorizon(season.settings.blocks)
+    if (submitted == null) checkPracticeHorizon(division.settings.blocks)
     const mondays =
       requestedDates == null
         ? undefined
@@ -249,17 +250,17 @@ export function* practiceWeekSteps(
           ].sort()
     const today = gameCalendarDay(
       new Date(input.notBefore).toISOString(),
-      season.timezone
+      division.timezone
     )
-    const selected = [...new Set(season.settings.fieldIds)]
+    const selected = [...new Set(division.settings.fieldIds)]
       .sort()
       .flatMap(id => {
         const field = fields.get(id)
         return field === undefined ? [] : [field]
       })
-    const duration = season.settings.practiceMinutes * 60_000
-    const closed = new Set(season.settings.blackouts)
-    for (const block of season.settings.blocks) {
+    const duration = division.settings.practiceMinutes * 60_000
+    const closed = new Set(division.settings.blackouts)
+    for (const block of division.settings.blocks) {
       const hours = new Map(block.hours.map(h => [h.weekday, h]))
       const firstMonday = addDays(
         block.from,
@@ -295,7 +296,7 @@ export function* practiceWeekSteps(
           }
           const scheduled = new Map<string, number>()
           for (const [teamId, dates] of Object.entries(
-            season.practiceDates ?? {}
+            division.practiceDates ?? {}
           )) {
             scheduled.set(
               teamId,
@@ -309,7 +310,7 @@ export function* practiceWeekSteps(
             )
           }
           const week: PracticeWeek = {
-            season,
+            division,
             block,
             weekOf,
             part,
@@ -341,7 +342,7 @@ export function* practiceWeekSteps(
               date,
               day.start,
               day.end,
-              season.timezone
+              division.timezone
             )
             if (open.length === 0) continue
             const startOfHours = open[0].start
@@ -349,8 +350,8 @@ export function* practiceWeekSteps(
             const allowed = subtractIntervals(
               open,
               timedBlackoutIntervals(
-                season.settings.timedBlackouts,
-                season.timezone,
+                division.settings.timedBlackouts,
+                division.timezone,
                 date
               )
             )
@@ -382,7 +383,7 @@ export function* practiceWeekSteps(
                 !allowed.some(span => span.start <= start && end <= span.end)
               )
                 continue
-              const minute = localMinute(start, season.timezone)
+              const minute = localMinute(start, division.timezone)
               for (let index = 0; index < dayFields.length; index++) {
                 if (index % 128 === 0) yield
                 const fieldId = dayFields[index].id
@@ -395,14 +396,14 @@ export function* practiceWeekSteps(
                   near[index].some(
                     span => span.start <= start && end <= span.end
                   ) &&
-                  fieldFree(fieldsBusy, season, fieldId, start, end)
+                  fieldFree(fieldsBusy, division, fieldId, start, end)
                 ) {
                   week.slots.push({
                     fieldId,
                     start,
                     end,
                     date,
-                    timezone: season.timezone,
+                    timezone: division.timezone,
                     weekday,
                     minute
                   })
@@ -416,7 +417,8 @@ export function* practiceWeekSteps(
   }
   return weeks.sort((a, b) => {
     if (a.weekOf !== b.weekOf) return a.weekOf < b.weekOf ? -1 : 1
-    if (a.season.id !== b.season.id) return a.season.id < b.season.id ? -1 : 1
+    if (a.division.id !== b.division.id)
+      return a.division.id < b.division.id ? -1 : 1
     if (a.block.from !== b.block.from)
       return a.block.from < b.block.from ? -1 : 1
     return a.part.localeCompare(b.part, 'en')

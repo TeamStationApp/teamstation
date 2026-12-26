@@ -1,3 +1,4 @@
+import { LegendList } from '@legendapp/list/react-native'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
@@ -17,7 +18,9 @@ import {
   page
 } from '../../test/fakeCandidateClient'
 import { heldTimers } from '../../test/fakeScreenScope'
+import { propsOf } from '../../test/fiberProps'
 import { measureBoxes } from '../../test/measureBoxes'
+import { Modal } from '../components/Modal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AddPlayerScene } from './AddPlayerScene'
 
@@ -34,6 +37,15 @@ async function click(label: string): Promise<void> {
     found!.click()
   })
 }
+/** The scene has slid away, as its modal says; until then nothing is told. */
+async function slidAway(told: unknown[]): Promise<void> {
+  expect(told).deep.equals([])
+  const [modal] = propsOf<{ visible: boolean; onDismiss: () => void }>(Modal)
+  expect(modal.visible).equals(false)
+  await act(async () => {
+    modal.onDismiss()
+  })
+}
 async function input(label: string, value: string): Promise<void> {
   await act(async () => {
     Object.getOwnPropertyDescriptor(
@@ -48,7 +60,7 @@ const burnes = candidate('Corbin Burnes', {
   userId: 'usr_burnes',
   bats: 'right',
   throws: 'right',
-  tier: 'season',
+  tier: 'division',
   teams: [{ teamId: 'tem_bears', name: 'Valley Bears' }],
   affiliations: 'Valley Bears'
 })
@@ -193,6 +205,7 @@ describe('team settings Add Player', function () {
     expect(lines.map(line => line.textContent)).deep.equals(['Valley Bears'])
     expect(node('Choose Corbin B')!.contains(lines[0])).equals(true)
     await click('Cancel')
+    await slidAway(cancelled)
     expect(cancelled).has.length(1)
     expect(sent).has.length(0)
   })
@@ -208,6 +221,7 @@ describe('team settings Add Player', function () {
       expect(width).greaterThan(390)
       expect(width).lessThan(1600)
       await click('Dismiss Add Player')
+      await slidAway(cancelled)
       expect(cancelled).has.length(1)
     } finally {
       await act(async () => {
@@ -253,6 +267,7 @@ describe('team settings Add Player', function () {
         body: { userId: 'usr_burnes', jersey: '39', positions: ['P'] }
       }
     ])
+    await slidAway(added)
     expect(added).deep.equals([
       'Added Corbin B to the roster. Their guardians were notified.'
     ])
@@ -279,6 +294,7 @@ describe('team settings Add Player', function () {
       })
       await click('Choose Corbin B')
       await click('Add to Roster')
+      await slidAway(added)
       expect(added).deep.equals([line])
     })
   }
@@ -319,10 +335,15 @@ describe('team settings Add Player', function () {
     })
     await click('Choose Corbin B')
     await click('Cancel')
+    // The form fades out as the list comes back.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
     expect(node('First name')).equals(null)
     expect(node('Choose Corbin B')).not.equals(null)
     await click('Choose Corbin B')
     await click('Add to Roster')
+    await slidAway(added)
     expect(added).deep.equals(['Added Corbin B to the roster'])
   })
 
@@ -419,26 +440,8 @@ describe('team settings Add Player', function () {
     await act(async () => {
       fake.last().resolve(page(30))
     })
-    const host = document.querySelector('[data-testid="Candidate list"]')!
-    const key = Object.keys(host).find(one => one.startsWith('__reactFiber'))!
-    interface Fiber {
-      child: Fiber | null
-      sibling: Fiber | null
-      memoizedProps?: Record<string, any>
-    }
-    const found: Fiber[] = []
-    const visit = (one: Fiber | null): void => {
-      for (let child = one; child != null; child = child.sibling) {
-        if (child.memoizedProps?.estimatedItemSize != null) found.push(child)
-        visit(child.child)
-      }
-    }
-    visit((host as unknown as Record<string, Fiber>)[key].child)
-    const list = (): Record<string, any> => {
-      found.length = 0
-      visit((host as unknown as Record<string, Fiber>)[key].child)
-      return found[0].memoizedProps!
-    }
+    const list = (): Record<string, any> =>
+      propsOf<Record<string, any>>(LegendList)[0]
     expect(list().keyExtractor(burnes)).equals('usr_burnes')
     expect(list().onEndReached).equals(undefined)
     expect(text()).not.includes('Showing the first')

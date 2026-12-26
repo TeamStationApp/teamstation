@@ -1,13 +1,16 @@
-import type { Kysely, Selectable, Transaction } from 'kysely'
+import { createHash } from 'node:crypto'
+
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import {
   makePlayerRater,
   numericRating,
   type RatingDefinition
 } from '../../common/assessmentRubric'
-import { notFound } from '../../common/errors'
+import { badRequest, notFound } from '../../common/errors'
 import type {
   AssessmentDetail,
+  AssessmentList,
   AssessmentPlayer,
   AssessmentResult,
   AssessmentResults,
@@ -20,12 +23,15 @@ import { shortParts } from '../../common/names'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { sentToken, stands } from '../drafts/boardToken'
+import { adminReadsInFull } from '../seasons/players'
+import { leagueSeason } from '../seasons/seasons'
 import { shortNamesOf } from '../users/nameBook'
 import { isSpoken, readerOf } from '../users/readerNames'
 import {
   eligibleAssessorOne,
-  leagueAssessmentAccess,
-  lockedAssessment
+  lockedAssessment,
+  seasonAssessmentAccess
 } from './access'
 
 type AssessmentRow = Selectable<Database['league_assessments']>
@@ -43,6 +49,7 @@ function storedRating(
 
 function summary(
   a: AssessmentRow,
+  seasonName: string,
   playerCount: number,
   assessorCount: number,
   closedBy: string | null
@@ -50,6 +57,7 @@ function summary(
   return {
     id: a.id,
     leagueId: a.league_id,
+    season: { id: a.season_id, name: seasonName },
     name: a.name,
     state: a.state,
     version: a.version,
@@ -62,20 +70,25 @@ function summary(
 }
 
 /**
- * The league's assessments the actor may see, newest first; with `states`,
- * only those in one of them. Each says whether the actor is one of its
- * assessors and may still rate (`assigned`, the detail's rule): one
- * eligibility read for the list and one correlated `exists` per row, never a
- * read per assessment.
+ * The league's assessments the actor may see, all of them for its
+ * administrators and their own for an assessor, newest first; with `states`,
+ * only those in one of them, and with `seasonId` only that season's, which
+ * the answer then names. Each
+ * says whether the actor is one of its assessors and may still rate
+ * (`assigned`, the detail's rule): one eligibility read for the list and one
+ * correlated `exists` per row, never a read per assessment.
  */
 export async function listAssessments(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  states?: readonly AssessmentState[]
-): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> {
-  const access = await leagueAssessmentAccess(db, actor, leagueId)
+  states?: readonly AssessmentState[],
+  seasonId?: string
+): Promise<AssessmentList> {
+  const access = await seasonAssessmentAccess(db, actor, { leagueId, seasonId })
   if (!access.view) throw notFound()
+  const season =
+    seasonId == null ? undefined : await leagueSeason(db, leagueId, seasonId)
   const eligible =
     (await db
       .selectFrom('users')
@@ -85,6 +98,7 @@ export async function listAssessments(
       .executeTakeFirst()) != null
   const records = await db
     .selectFrom('league_assessments as a')
+    .innerJoin('seasons', 'seasons.id', 'a.season_id')
     .leftJoin('users as closer', 'closer.id', 'a.closed_by')
     .selectAll('a')
     .select(eb => [
@@ -107,9 +121,22 @@ export async function listAssessments(
             .where('m.user_id', '=', actor.userId)
         )
         .as('mine'),
-      'closer.display_name as closedBy'
+      'closer.display_name as closedBy',
+      'seasons.name as seasonName'
     ])
     .where('a.league_id', '=', leagueId)
+    .$if(!access.admin, query =>
+      query.where(eb =>
+        eb.exists(
+          eb
+            .selectFrom('assessment_assessors as own')
+            .select('own.user_id')
+            .whereRef('own.assessment_id', '=', 'a.id')
+            .where('own.user_id', '=', actor.userId)
+        )
+      )
+    )
+    .$if(seasonId != null, query => query.where('a.season_id', '=', seasonId!))
     .$if(states != null && states.length > 0, query =>
       query.where('a.state', 'in', states ?? [])
     )
@@ -124,9 +151,11 @@ export async function listAssessments(
     : undefined
   return {
     canAdmin: access.admin,
+    ...(season == null ? {} : { season }),
     assessments: records.map(a => ({
       ...summary(
         a,
+        a.seasonName,
         Number(a.playerCount),
         Number(a.assessorCount),
         a.closed_by == null ? null : (safeNames?.get(a.closed_by) ?? a.closedBy)
@@ -165,7 +194,10 @@ async function detail(
   const names = await shortNamesOf(
     trx,
     players.map(p => p.userId),
-    { reader: readerOf(actor) }
+    {
+      reader: readerOf(actor),
+      ...(admin && { readsFull: adminReadsInFull })
+    }
   )
   const playersShown: AssessmentPlayer[] = players.map(p => {
     const name = names.get(p.userId) ?? ''
@@ -234,6 +266,11 @@ async function detail(
               .executeTakeFirstOrThrow()
           ).n
         )
+  const season = await trx
+    .selectFrom('seasons')
+    .select('name')
+    .where('id', '=', a.season_id)
+    .executeTakeFirstOrThrow()
   const closer =
     a.closed_by == null
       ? null
@@ -245,6 +282,7 @@ async function detail(
   return {
     ...summary(
       a,
+      season.name,
       playerCount,
       assessors.length,
       isSpoken() && a.closed_by != null
@@ -346,7 +384,11 @@ export async function readAssessment(
 ): Promise<AssessmentDetail> {
   return await atomic(db, async trx => {
     const a = await lockedAssessment(trx, leagueId, id, false)
-    const access = await leagueAssessmentAccess(trx, actor, leagueId)
+    const access = await seasonAssessmentAccess(trx, actor, {
+      leagueId,
+      seasonId: a.season_id,
+      assessmentId: id
+    })
     if (!access.view) throw notFound()
     return await detail(trx, actor, a, access.admin, playerIds)
   })
@@ -355,14 +397,17 @@ export async function readAssessment(
 /**
  * The assessment's results. With `playerIds` (never empty), only those
  * players' rows are read and answered: Add players asks about the few it is
- * removing, not the whole pool's ratings.
+ * removing, not the whole pool's ratings. With `assessorId`, only that
+ * assessor's readings are, and `combined` is made of them alone: Entry draws
+ * nobody else's.
  */
 export async function readAssessmentResults(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
   id: string,
-  playerIds?: readonly string[]
+  playerIds?: readonly string[],
+  assessorId?: string
 ): Promise<AssessmentResults> {
   return await atomic(db, async trx => {
     const assessment = await readAssessment(trx, actor, leagueId, id, playerIds)
@@ -373,6 +418,9 @@ export async function readAssessmentResults(
       .$if(playerIds != null, query =>
         query.where('player_id', 'in', playerIds ?? [])
       )
+      .$if(assessorId != null, query =>
+        query.where('assessor_id', '=', assessorId ?? '')
+      )
       .execute()
     const switches = await trx
       .selectFrom('assessment_inclusions')
@@ -381,11 +429,122 @@ export async function readAssessmentResults(
       .$if(playerIds != null, query =>
         query.where('player_id', 'in', playerIds ?? [])
       )
+      .$if(assessorId != null, query =>
+        query.where('assessor_id', '=', assessorId ?? '')
+      )
       .execute()
+    const assessors =
+      assessorId == null
+        ? assessment.assessors
+        : assessment.assessors.filter(who => who.userId === assessorId)
     return {
       assessment,
-      players: assessmentResultRows(assessment, entries, switches)
+      players: assessmentResultRows(
+        { ...assessment, assessors },
+        entries,
+        switches
+      )
     }
+  })
+}
+
+/**
+ * What a write to the assessment moves: its own version, which its setup, its
+ * people and their numbers, a removal and a merge of accounts raise, and those
+ * of its readings and inclusions, which only go up.
+ */
+async function resultVersions(
+  db: Kysely<Database>,
+  id: string
+): Promise<string | undefined> {
+  const { rows } = await sql<{ held: string }>`
+    select concat_ws('.', a.version,
+      (select coalesce(sum(e.version), 0) from assessment_entries e
+        where e.assessment_id = a.id),
+      (select coalesce(sum(i.version), 0) from assessment_inclusions i
+        where i.assessment_id = a.id)
+    ) as held
+    from league_assessments a
+    where a.id = ${id}`.execute(db)
+  return rows[0]?.held
+}
+
+/** Those versions, for this reader, as what they are, and what they asked. */
+function resultsToken(
+  actor: Actor,
+  admin: boolean,
+  id: string,
+  versions: string | undefined,
+  playerIds?: readonly string[],
+  assessorId?: string
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        id,
+        // Who names are written for, which a machine and a model change.
+        actor.userId,
+        readerOf(actor) ?? null,
+        isSpoken(),
+        admin,
+        playerIds == null ? null : [...playerIds].sort(),
+        assessorId ?? null,
+        versions
+      ])
+    )
+    .digest('base64url')
+}
+
+/**
+ * The results with their token, or that nothing changed since the ones their
+ * reader holds, whose token `since` is. Saying so reads no rows and takes no
+ * lock, and only after checking that the reader may still see the assessment.
+ * What the token does not cover (a name, a closed account) reaches an open
+ * page within `WHOLE_AFTER_MS`, as it does an open draft board.
+ */
+export async function pollAssessmentResults(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  since: unknown,
+  playerIds?: readonly string[],
+  assessorId?: string
+): Promise<(AssessmentResults & { token: string }) | { unchanged: true }> {
+  const tokenOf = (admin: boolean, versions: string | undefined): string =>
+    resultsToken(actor, admin, id, versions, playerIds, assessorId)
+  if (since !== undefined) {
+    if (typeof since !== 'string' || since === '')
+      throw badRequest('Send the token of the results you hold')
+    const asked = await db
+      .selectFrom('league_assessments')
+      .select('season_id')
+      .where('id', '=', id)
+      .where('league_id', '=', leagueId)
+      .executeTakeFirst()
+    if (asked == null) throw notFound()
+    const access = await seasonAssessmentAccess(db, actor, {
+      leagueId,
+      seasonId: asked.season_id,
+      assessmentId: id
+    })
+    if (!access.view) throw notFound()
+    if (stands(since, tokenOf(access.admin, await resultVersions(db, id))))
+      return { unchanged: true }
+  }
+  return await atomic(db, async trx => {
+    // Before what they stand for: a change in between is read twice, not missed.
+    const versions = await resultVersions(trx, id)
+    const results = await readAssessmentResults(
+      trx,
+      actor,
+      leagueId,
+      id,
+      playerIds,
+      assessorId
+    )
+    const token = tokenOf(results.assessment.canAdmin, versions)
+    return { ...results, token: sentToken(token) }
   })
 }
 
@@ -395,7 +554,9 @@ export async function readDraftSource(
   actor: Actor,
   leagueId: string,
   id: string,
-  importedPlayerIds: readonly string[]
+  importedPlayerIds: readonly string[],
+  /** For a league administrator choosing whom to import, by their full names. */
+  admin = false
 ): Promise<AssessmentResults> {
   if (importedPlayerIds.length === 0) throw notFound()
   const a = await lockedAssessment(trx, leagueId, id, false)
@@ -403,7 +564,7 @@ export async function readDraftSource(
     trx,
     actor,
     a,
-    false,
+    admin,
     importedPlayerIds,
     false
   )

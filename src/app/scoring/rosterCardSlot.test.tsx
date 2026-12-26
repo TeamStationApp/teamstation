@@ -111,6 +111,52 @@ describe('roster card slot', function () {
     ).equals(0)
   })
 
+  it('opens one row on the division row under the pointer, its rows abutting, and none on the roster', function () {
+    const before = layout(lifted({ target: 'division-2', edge: 'before' }), {
+      target: 'division-2',
+      player: 3
+    })
+    expect(before).deep.equals({
+      animated: true,
+      outOfFlow: false,
+      height: 'auto',
+      marginTop: card.height,
+      marginBottom: 0,
+      opacity: 1,
+      duration: 160
+    })
+    const after = layout(lifted({ target: 'division-2', edge: 'after' }), {
+      target: 'division-2',
+      player: 3
+    })
+    expect(after).includes({
+      marginTop: 0,
+      marginBottom: card.height,
+      duration: 160
+    })
+    // Another division row, not under the pointer, stays closed.
+    expect(
+      layout(lifted({ target: 'division-2' }), {
+        target: 'division-0',
+        player: 1
+      })
+    ).includes({ marginTop: 0, marginBottom: 0 })
+    // The roster opens no gap.
+    expect(layout(lifted({ target: 'roster' }), { target: 'roster' })).includes(
+      { animated: false, marginTop: 0, marginBottom: 0 }
+    )
+    // The drop: no drag, so every division slot settles at once.
+    expect(layout(null, { target: 'division-2', player: 3 })).includes({
+      marginTop: 0,
+      marginBottom: 0,
+      duration: 0
+    })
+    expect(
+      layout(lifted({ target: 'division-2' }), { target: 'division-2' }, true)
+        .duration
+    ).equals(0)
+  })
+
   it('settles every slot at once at its measured height when there is no drag', function () {
     for (const slot of [
       { source: 'held', player: 7 },
@@ -119,6 +165,7 @@ describe('roster card slot', function () {
     ])
       expect(layout(null, slot)).deep.equals({
         animated: true,
+        outOfFlow: true,
         height: 49,
         marginTop: 0,
         marginBottom: 0,
@@ -177,6 +224,73 @@ describe('roster card slot', function () {
       for (const listen of engine.listeners) listen(null)
     })
     expect(cardView('lineup').style.opacity).equals('1')
+  })
+
+  it('keeps a division row in the flow at its own height, closing only the row lifted', async function () {
+    // At rest, whether or not its list is sorted, nothing is measured.
+    for (const player of [undefined, 3])
+      expect(layout(null, { target: 'division-2', player })).deep.equals({
+        animated: true,
+        outOfFlow: false,
+        height: 'auto',
+        marginTop: 0,
+        marginBottom: 0,
+        opacity: 1,
+        duration: 0
+      })
+    expect(
+      layout(lifted(), { source: 'held', target: 'division-2', player: 3 })
+    ).includes({ outOfFlow: false, height: 0, opacity: 0, duration: 160 })
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    let draws = 0
+    function Row(): React.ReactElement {
+      draws++
+      return <span>10U</span>
+    }
+    await act(async () => {
+      root!.render(
+        <RosterContext.Provider value={engine}>
+          <RosterCardSlot source="a" target="division-0" player={1}>
+            <Row />
+          </RosterCardSlot>
+        </RosterContext.Provider>
+      )
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+    const slot = host.firstElementChild as HTMLElement
+    const view = slot.firstElementChild as HTMLElement
+    expect(slot.style.height).equals('auto')
+    expect(view.style.position).not.equals('absolute')
+    // Drawn once: no measure comes back to draw it again.
+    expect(draws).equals(1)
+    // Lifted, it closes from the height it was lifted at.
+    await act(async () => {
+      engine.preview = lifted({ source: 'a' })
+      for (const listen of engine.listeners) listen(engine.preview)
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+    const closing = parseFloat(slot.style.height)
+    expect(closing).within(0, card.height)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 300))
+    })
+    expect(slot.style.height).equals('0px')
+    // Dropped, it stands at its card's own height at once.
+    await act(async () => {
+      engine.preview = null
+      for (const listen of engine.listeners) listen(null)
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+    expect(host.firstElementChild).equals(slot)
+    expect(slot.style.height).equals('auto')
+    expect(view.style.opacity).equals('1')
   })
 
   it('opens at a height of its own where none can be measured: a lineup row taller than a roster card', async function () {

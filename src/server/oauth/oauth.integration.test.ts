@@ -200,10 +200,13 @@ describe('OAuth provider and native approval over HTTPS', function () {
     )
     const app = express()
     const ui = express()
-    ui.use(express.static(path.resolve('dist')))
-    ui.get('/{*path}', (_req, res) => {
-      res.sendFile(path.resolve('dist/index.html'))
-    })
+    const dist = express.static(path.resolve('dist'))
+    ui.use(dist)
+    // Any other address is one of the app's own, which index.html answers.
+    ui.use((req, _res, next) => {
+      req.url = '/'
+      next()
+    }, dist)
     server = createServer(
       {
         key: await readFile(path.join(dir, 'tls.key')),
@@ -940,7 +943,14 @@ describe('OAuth provider and native approval over HTTPS', function () {
   it('authorizes through source and compiled server entrypoints and survives a restart', async () => {
     const repo = process.cwd()
     // Compilation is part of the entrypoint contract, not an alternate server fixture.
-    execFileSync('npm', ['run', 'build'], { cwd: repo, stdio: 'pipe' })
+    // Not under a coverage run's profiler, which makes the build outlast this
+    // suite's time limit. Node hands NODE_V8_COVERAGE to a child whose env
+    // leaves it out, so it is named here with no value.
+    execFileSync('npm', ['run', 'build'], {
+      cwd: repo,
+      stdio: 'pipe',
+      env: { ...process.env, NODE_V8_COVERAGE: undefined }
+    })
     const { createServer: createHttpServer } = await import('node:http')
     const reservation = createHttpServer().listen(0, '127.0.0.1')
     await once(reservation, 'listening')

@@ -32,12 +32,12 @@ describe('Private API analytics', () => {
       { name: 'private-name' }
     ])
     await call('GET', '/teams/tem_example')
-    await call('GET', '/seasons/sea_example')
+    await call('GET', '/divisions/sea_example')
     await call('GET', '/leagues/lea_example')
     await call('PUT', '/me/follows/team/tem_example')
     await call('DELETE', '/me/follows/team/tem_example')
     await call('POST', '/teams', { id: 'tem_example', name: 'private-name' })
-    await call('POST', '/seasons', { id: 'private-name' })
+    await call('POST', '/divisions', { id: 'private-name' })
     await call('POST', '/join/secret-canary/email-code')
     await call('POST', '/join/secret-canary/redeem')
     await call('POST', '/events', { id: 'gam_example' })
@@ -70,6 +70,45 @@ describe('Private API analytics', () => {
     expect(rows[0].properties).deep.equals({ n: 1 })
     expect(rows[5].properties.ok).equals(false)
     expect(JSON.stringify(rows)).not.matches(/canary|private-name/)
+  })
+
+  it('records a season as a season', async () => {
+    const rows: Array<{
+      event: EventName
+      properties: Record<string, Property>
+    }> = []
+    const sink: AnalyticsSink = (event, properties) => {
+      rows.push({ event, properties })
+    }
+    await observeApi(
+      'GET',
+      '/seasons/szn_example',
+      async () => ({}),
+      () => sink
+    )
+    await observeApi(
+      'POST',
+      '/seasons',
+      async () => ({ id: 'szn_example', name: 'private-name' }),
+      () => sink
+    )
+    // A league's list names no season.
+    await observeApi(
+      'GET',
+      '/seasons?league=lea_example',
+      async () => ({}),
+      () => sink
+    )
+    expect(rows).deep.equals([
+      {
+        event: 'group_viewed',
+        properties: { id: 'szn_example', ty: 'season' }
+      },
+      {
+        event: 'group_created',
+        properties: { ty: 'season', id: 'szn_example', ok: true }
+      }
+    ])
   })
 
   it('preserves failures and results even when observers fail, excluding chat entirely', async () => {

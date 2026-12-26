@@ -1,6 +1,8 @@
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 
+import type { HomeSeason } from '../../common/api'
 import type { GroupKind } from '../../common/groupCreation'
+import { compareIds, compareNames } from '../../common/nameOrder'
 import type { PublicGroup } from '../../common/publicGroups'
 import { ROLE_FLAGS } from '../../common/roles'
 import { guardedRows, teamsPlayedOnNow, visibleScopes } from '../access'
@@ -12,16 +14,16 @@ import { publicGroup } from '../groups/publicSummary'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { visibleScheduleGame } from '../schedule/visibleGames'
+import { divisionParticipantCounts } from '../stats/divisionTeams'
 import { teamRecords } from '../stats/records'
-import { seasonParticipantCounts } from '../stats/seasonTeams'
 import { followMerges } from '../teams/followMerges'
 
 /**
- * Home's three lists for one person.
+ * Home's lists for one person: teams, seasons, divisions and leagues.
  *
  * A direct tie is a staff flag, a real membership, a follow, or a team a
  * guarded player plays on now, on that row itself. A row reached only because
- * a league or season flows downward, or only because the person is its admin,
+ * a league or division flows downward, or only because the person is its admin,
  * comes after. The site-admin flag adds nothing: `visibleScopes` is asked
  * with `false`, and its `isAdmin` bit is never read.
  *
@@ -40,11 +42,13 @@ const STAFF = new Set<string>(ROLE_FLAGS)
 
 export interface HomeLists {
   teams: HomeRow[]
-  seasons: HomeRow[]
+  /** The seasons of the divisions the person is in, newest first. */
+  seasons: HomeSeason[]
+  divisions: HomeRow[]
   leagues: HomeRow[]
 }
 
-/** A list row. Member teams and seasons carry their summary; the rest a public group. */
+/** A list row. Member teams and divisions carry their summary; the rest a public group. */
 export type HomeRow = Record<string, unknown> & {
   id: string
   name: string
@@ -74,7 +78,7 @@ interface TeamRow {
   kind: 'full' | 'external'
 }
 
-interface SeasonRow {
+interface DivisionRow {
   id: string
   league_id: string | null
   name: string
@@ -82,9 +86,22 @@ interface SeasonRow {
   term: string | null
   age_group: string | null
   logo_path: string | null
+  /** The end that applies to it, `YYYY-MM-DD`. */
+  endsOn: string | null
+  seasonId: string | null
+  seasonName: string | null
+  /** Its season's first day, `YYYY-MM-DD`. */
+  seasonStartsOn: string | null
+  /** Its league's name; null without a league. */
+  leagueName: string | null
 }
 
-const empty = (): HomeLists => ({ teams: [], seasons: [], leagues: [] })
+const empty = (): HomeLists => ({
+  teams: [],
+  seasons: [],
+  divisions: [],
+  leagues: []
+})
 
 function when(value: Date | string | null | undefined): Date | null {
   if (value == null) return null
@@ -100,7 +117,7 @@ function byRecency(
     return b.at.getTime() - a.at.getTime()
   if (a.at != null && b.at == null) return -1
   if (a.at == null && b.at != null) return 1
-  const name = a.name.localeCompare(b.name)
+  const name = compareNames(a.name, b.name)
   if (name !== 0) return name
   return a.id.localeCompare(b.id)
 }
@@ -161,24 +178,77 @@ async function fullTeams(
   return new Map(rows.map(row => [row.id, row]))
 }
 
-async function seasonRows(
+async function divisionRows(
   db: Kysely<Database>,
   ids: string[]
-): Promise<SeasonRow[]> {
+): Promise<DivisionRow[]> {
   if (ids.length === 0) return []
+  // Its season and its league's name by joins in the same read: Home takes
+  // no transaction.
   return await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
+    .leftJoin('seasons', 'seasons.id', 'divisions.season_id')
+    .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
     .select([
-      'id',
-      'league_id',
-      'name',
-      'year',
-      'term',
-      'age_group',
-      'logo_path'
+      'divisions.id',
+      'divisions.league_id',
+      'divisions.name',
+      'divisions.year',
+      'divisions.term',
+      'divisions.age_group',
+      'divisions.logo_path',
+      'seasons.id as seasonId',
+      'seasons.name as seasonName',
+      'leagues.name as leagueName'
     ])
-    .where('id', 'in', ids)
+    .select(
+      sql<string | null>`to_char(divisions.ends_on, 'YYYY-MM-DD')`.as('endsOn')
+    )
+    .select(
+      sql<string | null>`to_char(seasons.starts_on, 'YYYY-MM-DD')`.as(
+        'seasonStartsOn'
+      )
+    )
+    .where('divisions.id', 'in', ids)
     .execute()
+}
+
+/**
+ * The seasons that hold `divisions`, each once: the one that starts last
+ * first, and those that start the same day by name.
+ */
+function seasonsOf(
+  divisions: DivisionRow[],
+  leagueLogos: Map<string, string | null>
+): HomeSeason[] {
+  const seasons = new Map<string, HomeSeason & { startsOn: string }>()
+  for (const division of divisions) {
+    const { seasonId: id, seasonName: name, league_id: leagueId } = division
+    const startsOn = division.seasonStartsOn
+    if (id == null || name == null || startsOn == null) continue
+    const held = seasons.get(id)
+    if (held != null) {
+      held.divisions += 1
+      continue
+    }
+    seasons.set(id, {
+      id,
+      name,
+      leagueId,
+      leagueName: division.leagueName,
+      leaguePictureUrl:
+        leagueId == null ? null : (leagueLogos.get(leagueId) ?? null),
+      divisions: 1,
+      startsOn
+    })
+  }
+  return [...seasons.values()]
+    .sort((a, b) => {
+      if (a.startsOn !== b.startsOn) return compareIds(b.startsOn, a.startsOn)
+      const name = compareNames(a.name, b.name)
+      return name !== 0 ? name : compareIds(a.id, b.id)
+    })
+    .map(({ startsOn, ...season }) => season)
 }
 
 async function latestByTeam(
@@ -206,25 +276,6 @@ async function latestByTeam(
   return out
 }
 
-async function latestBySeason(
-  db: Kysely<Database>,
-  ids: string[]
-): Promise<Map<string, Date | null>> {
-  const out = new Map<string, Date | null>()
-  if (ids.length === 0) return out
-  const rows = await db
-    .selectFrom('games')
-    .select(['season_id as id'])
-    .select(eb => eb.fn.max('start_at').as('at'))
-    .where('season_id', 'in', ids)
-    .groupBy('season_id')
-    .execute()
-  for (const row of rows) {
-    if (row.id != null) out.set(row.id, when(row.at))
-  }
-  return out
-}
-
 async function latestByLeague(
   db: Kysely<Database>,
   ids: string[]
@@ -232,12 +283,12 @@ async function latestByLeague(
   const out = new Map<string, Date | null>()
   if (ids.length === 0) return out
   const rows = await db
-    .selectFrom('seasons')
-    .innerJoin('games', 'games.season_id', 'seasons.id')
-    .select(['seasons.league_id as id'])
+    .selectFrom('divisions')
+    .innerJoin('games', 'games.division_id', 'divisions.id')
+    .select(['divisions.league_id as id'])
     .select(eb => eb.fn.max('games.start_at').as('at'))
-    .where('seasons.league_id', 'in', ids)
-    .groupBy('seasons.league_id')
+    .where('divisions.league_id', 'in', ids)
+    .groupBy('divisions.league_id')
     .execute()
   for (const row of rows) {
     if (row.id != null) out.set(row.id, when(row.at))
@@ -266,7 +317,7 @@ async function externalIdsOf(
   return out
 }
 
-async function seasonCounts(
+async function divisionCounts(
   db: Kysely<Database>,
   ids: string[]
 ): Promise<Map<string, { teams: number; games: number; videos: number }>> {
@@ -276,7 +327,7 @@ async function seasonCounts(
   >()
   for (const id of ids) counts.set(id, { teams: 0, games: 0, videos: 0 })
   if (ids.length === 0) return counts
-  const teamCounts = await seasonParticipantCounts(db, ids)
+  const teamCounts = await divisionParticipantCounts(db, ids)
   for (const [id, total] of teamCounts) {
     const held = counts.get(id)
     if (held != null) held.teams = total
@@ -286,14 +337,14 @@ async function seasonCounts(
     .leftJoin('videos', join =>
       join.onRef('videos.game_id', '=', 'games.id').on(isRealVideo)
     )
-    .select(['games.season_id as seasonId', 'games.id as gameId'])
+    .select(['games.division_id as divisionId', 'games.id as gameId'])
     .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
-    .where('games.season_id', 'in', ids)
+    .where('games.division_id', 'in', ids)
     .where(visibleScheduleGame())
-    .groupBy(['games.season_id', 'games.id'])
+    .groupBy(['games.division_id', 'games.id'])
     .execute()
   for (const row of gameRows) {
-    const held = row.seasonId == null ? undefined : counts.get(row.seasonId)
+    const held = row.divisionId == null ? undefined : counts.get(row.divisionId)
     if (held == null) continue
     held.games += 1
     held.videos += Number(row.videoCount)
@@ -306,7 +357,7 @@ function indexFollows(
 ): Record<GroupKind, Map<string, PublicGroup>> {
   const out: Record<GroupKind, Map<string, PublicGroup>> = {
     team: new Map(),
-    season: new Map(),
+    division: new Map(),
     league: new Map()
   }
   for (const row of rows) out[row.kind].set(row.id, row.group)
@@ -331,7 +382,7 @@ export async function homeLists(
     scopes,
     roles,
     memberships,
-    seasonMembers,
+    divisionMembers,
     leagueMembers,
     follows,
     guardedTeams
@@ -348,8 +399,8 @@ export async function homeLists(
       .where('user_id', '=', userId)
       .execute(),
     db
-      .selectFrom('season_members')
-      .select(['season_id'])
+      .selectFrom('division_members')
+      .select(['division_id'])
       .where('user_id', 'in', actor.userIds)
       .execute(),
     db
@@ -363,14 +414,15 @@ export async function homeLists(
 
   const followed = indexFollows(follows)
   const directTeam = new Set<string>()
-  const directSeason = new Set<string>()
+  const directDivision = new Set<string>()
   const directLeague = new Set<string>()
   const visibleLeague = new Set<string>()
 
   for (const row of roles) {
     const flagged = STAFF.has(row.role)
     if (row.scope_type === 'team' && flagged) directTeam.add(row.scope_id)
-    if (row.scope_type === 'season' && flagged) directSeason.add(row.scope_id)
+    if (row.scope_type === 'division' && flagged)
+      directDivision.add(row.scope_id)
     if (row.scope_type === 'league') {
       visibleLeague.add(row.scope_id)
       if (flagged) directLeague.add(row.scope_id)
@@ -379,78 +431,81 @@ export async function homeLists(
   for (const row of memberships) {
     if (row.role === 'member' || row.is_player) directTeam.add(row.team_id)
   }
-  for (const row of seasonMembers) directSeason.add(row.season_id)
+  for (const row of divisionMembers) directDivision.add(row.division_id)
   for (const row of leagueMembers) {
     directLeague.add(row.league_id)
     visibleLeague.add(row.league_id)
   }
   for (const id of guardedTeams) directTeam.add(id)
   for (const id of followed.team.keys()) directTeam.add(id)
-  for (const id of followed.season.keys()) directSeason.add(id)
+  for (const id of followed.division.keys()) directDivision.add(id)
   for (const id of followed.league.keys()) directLeague.add(id)
 
   const full = await fullTeams(db, [
     ...new Set([...directTeam, ...scopes.teamIds])
   ])
-  const seasons = await seasonRows(db, [
-    ...new Set([...directSeason, ...scopes.seasonIds])
+  const divisions = await divisionRows(db, [
+    ...new Set([...directDivision, ...scopes.divisionIds])
   ])
   const leagueIds = [...new Set([...directLeague, ...visibleLeague])]
 
   const teamSource = (id: string): 'member' | 'follow' =>
     followed.team.has(id) && !scopes.teamIds.has(id) ? 'follow' : 'member'
-  const seasonSource = (id: string): 'member' | 'follow' =>
-    followed.season.has(id) && !scopes.seasonIds.has(id) ? 'follow' : 'member'
+  const divisionSource = (id: string): 'member' | 'follow' =>
+    followed.division.has(id) && !scopes.divisionIds.has(id)
+      ? 'follow'
+      : 'member'
   const leagueSource = (id: string): 'member' | 'follow' =>
     followed.league.has(id) && !visibleLeague.has(id) ? 'follow' : 'member'
 
   const listedTeamIds = [...full.keys()]
   const memberTeamIds = listedTeamIds.filter(id => teamSource(id) === 'member')
-  const memberSeasonIds = seasons
-    .filter(season => seasonSource(season.id) === 'member')
-    .map(season => season.id)
+  const memberDivisions = divisions.filter(
+    division => divisionSource(division.id) === 'member'
+  )
+  const memberDivisionIds = memberDivisions.map(division => division.id)
 
-  const [teamAt, seasonAt, leagueAt, records, counts, externalIds] =
-    await Promise.all([
-      latestByTeam(db, listedTeamIds),
-      latestBySeason(
-        db,
-        seasons.map(season => season.id)
-      ),
-      latestByLeague(db, leagueIds),
-      memberTeamIds.length === 0
-        ? Promise.resolve([])
-        : teamRecords(db, { teamIds: memberTeamIds }),
-      seasonCounts(db, memberSeasonIds),
-      externalIdsOf(db, memberTeamIds)
-    ])
+  const [teamAt, leagueAt, records, counts, externalIds] = await Promise.all([
+    latestByTeam(db, listedTeamIds),
+    latestByLeague(db, leagueIds),
+    memberTeamIds.length === 0
+      ? Promise.resolve([])
+      : teamRecords(db, { teamIds: memberTeamIds }),
+    divisionCounts(db, memberDivisionIds),
+    externalIdsOf(db, memberTeamIds)
+  ])
 
-  const seasonNames = new Map<string, { name: string; year: number }>()
+  const divisionNames = new Map<string, { name: string; year: number }>()
   const heldYear = new Map<string, number>()
-  const recordSeasonIds = [
+  const recordDivisionIds = [
     ...new Set(
       records
-        .map(record => record.seasonId)
+        .map(record => record.divisionId)
         .filter((id): id is string => id != null)
     )
   ]
-  if (recordSeasonIds.length > 0) {
+  if (recordDivisionIds.length > 0) {
     const named = await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select(['id', 'name', 'year'])
-      .where('id', 'in', recordSeasonIds)
+      .where('id', 'in', recordDivisionIds)
       .execute()
-    for (const season of named)
-      seasonNames.set(season.id, { name: season.name, year: season.year })
+    for (const division of named)
+      divisionNames.set(division.id, {
+        name: division.name,
+        year: division.year
+      })
   }
   const newest = new Map<
     string,
-    { w: number; l: number; t: number; seasonName: string | null }
+    { w: number; l: number; t: number; divisionName: string | null }
   >()
   for (const record of records) {
-    const season =
-      record.seasonId == null ? undefined : seasonNames.get(record.seasonId)
-    const year = season?.year ?? 0
+    const division =
+      record.divisionId == null
+        ? undefined
+        : divisionNames.get(record.divisionId)
+    const year = division?.year ?? 0
     const held = newest.get(record.teamId)
     if (held == null || year > (heldYear.get(record.teamId) ?? 0)) {
       heldYear.set(record.teamId, year)
@@ -458,7 +513,7 @@ export async function homeLists(
         w: record.w,
         l: record.l,
         t: record.t,
-        seasonName: season?.name ?? null
+        divisionName: division?.name ?? null
       })
     }
   }
@@ -486,7 +541,7 @@ export async function homeLists(
                       w: record.w,
                       l: record.l,
                       t: record.t,
-                      seasonName: record.seasonName
+                      divisionName: record.divisionName
                     },
               externalIds: externalIds.get(id) ?? [],
               kind: row.kind,
@@ -506,39 +561,46 @@ export async function homeLists(
   const leagueLogos = await leaguePictures(
     db,
     space,
-    seasons.map(season => season.league_id)
+    divisions.map(division => division.league_id)
   )
-  const seasonEntries = ordered(
-    seasons.map(season => {
-      const direct = directSeason.has(season.id)
-      const source = seasonSource(season.id)
-      const group = followed.season.get(season.id)
-      const count = counts.get(season.id) ?? { teams: 0, games: 0, videos: 0 }
+  const divisionEntries = ordered(
+    divisions.map(division => {
+      const direct = directDivision.has(division.id)
+      const source = divisionSource(division.id)
+      const group = followed.division.get(division.id)
+      const count = counts.get(division.id) ?? { teams: 0, games: 0, videos: 0 }
       const entry: HomeRow =
         source === 'follow' && group != null
           ? { ...group, direct, source }
           : {
-              id: season.id,
-              leagueId: season.league_id,
-              name: season.name,
-              year: season.year,
-              term: season.term,
-              ageGroup: season.age_group,
+              id: division.id,
+              leagueId: division.league_id,
+              leagueName: division.leagueName,
+              name: division.name,
+              year: division.year,
+              term: division.term,
+              ageGroup: division.age_group,
               teams: count.teams,
               games: count.games,
               videos: count.videos,
-              logoUrl: imageUrl(space, season.logo_path),
+              logoUrl: imageUrl(space, division.logo_path),
               leaguePictureUrl:
-                season.league_id == null
+                division.league_id == null
                   ? null
-                  : (leagueLogos.get(season.league_id) ?? null),
+                  : (leagueLogos.get(division.league_id) ?? null),
+              season:
+                division.seasonId == null || division.seasonName == null
+                  ? null
+                  : { id: division.seasonId, name: division.seasonName },
+              endsOn: division.endsOn,
               direct,
               source: 'member'
             }
+      // The latest-ending first: the season playing now or next.
       return {
-        id: season.id,
-        name: season.name,
-        at: seasonAt.get(season.id) ?? null,
+        id: division.id,
+        name: division.name,
+        at: when(division.endsOn),
         direct,
         entry
       }
@@ -572,5 +634,10 @@ export async function homeLists(
     })
   )
 
-  return { teams, seasons: seasonEntries, leagues }
+  return {
+    teams,
+    seasons: seasonsOf(memberDivisions, leagueLogos),
+    divisions: divisionEntries,
+    leagues
+  }
 }

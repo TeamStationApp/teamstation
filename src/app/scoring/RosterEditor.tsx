@@ -60,7 +60,7 @@ import type { Unrostered } from '../../common/unroster'
 import { userIdOfGumbo } from '../../common/userId'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { FadeLayers, KeptLayer } from '../components/FadeLayers'
-import { EASE_OUT } from '../components/presenceMotion'
+import { SIZE_EASE } from '../components/presenceMotion'
 import { Reveal, type ToLose } from '../components/Reveal'
 import { CrossFade, Swapped } from '../components/Swapped'
 import { useEasedPill } from '../components/useEased'
@@ -1890,7 +1890,7 @@ function useEasedInset(
 /** As `useEasedNumber` eases, beside which it moves. */
 const INSET = {
   duration: 220,
-  easing: EASE_OUT,
+  easing: SIZE_EASE,
   reduceMotion: ReduceMotion.Never
 }
 

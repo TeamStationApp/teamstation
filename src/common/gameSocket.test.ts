@@ -117,8 +117,8 @@ const last = (): FakeSocket => FakeSocket.made[FakeSocket.made.length - 1]
 
 /** U16: the shared client, against a fake WebSocket. */
 describe('the protocol floors', function () {
-  it('names protocol 7, which every save and every replay needs', function () {
-    expect(GAME_SOCKET_PROTOCOL).equals(7)
+  it('names protocol 8, and every save and every replay needs 7', function () {
+    expect(GAME_SOCKET_PROTOCOL).equals(8)
     expect(MINIMUM_SAVE_PROTOCOL).equals(7)
     expect(MINIMUM_OVERRIDE_REPLAY_PROTOCOL).equals(7)
     // Following a game or a screen still takes only 3.
@@ -1370,6 +1370,24 @@ describe('GameSocket (U16)', function () {
         { type: 'changed', gameId: 'g1' },
         { type: 'changed' },
         { type: 'changed', gameId: 'g1', byPost: true }
+      ])
+      socket.close()
+    })
+
+    it('passes on that a division notice is of its games alone', function () {
+      const { socket } = makeSocket()
+      const heard: ScreenScopeEvent[] = []
+      socket.subscribeScope(
+        { scope: 'group', kind: 'division', id: 'd1' },
+        event => heard.push(event)
+      )
+      last().open()
+      const frame = { type: 'changed', scope: 'group', groupId: 'd1' }
+      last().receive({ ...frame, ofGames: true })
+      last().receive(frame)
+      expect(heard).deep.equals([
+        { type: 'changed', ofGames: true },
+        { type: 'changed' }
       ])
       socket.close()
     })

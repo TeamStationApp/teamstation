@@ -258,13 +258,15 @@ export default defineHarness({
         await settle(session, 'Discover')
         await fill(
           session,
-          'Search leagues, seasons, teams and people',
+          'Search leagues, divisions, teams and people',
           ids.leagueAName
         )
         await tapText(session, `Open ${ids.leagueAName}`)
         await settle(session, ids.leagueAName)
-        await tapText(session, `Open ${ids.seasonAName}`)
-        await settle(session, ids.seasonAName)
+        // A league page opens on its first tab; its divisions have a tab of their own.
+        await tapText(session, 'Divisions', 'tab')
+        await tapText(session, `Open ${ids.divisionAName}`)
+        await settle(session, ids.divisionAName)
         await popped(tour, 'search', '/discover', 'Discover')
       } finally {
         await session.close()

@@ -2,14 +2,19 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  DEMO_SEASON,
+  type GroupFixture,
+  groupFixture,
+  seasonOfLeagueA
+} from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import {
   eligibleAssessor,
   eligibleAssessorOne,
-  leagueAssessmentAccess,
   leagueAssociated,
-  leagueAssociatedOne
+  leagueAssociatedOne,
+  seasonAssessmentAccess
 } from './access'
 
 const people = [
@@ -31,6 +36,7 @@ describe('league association asked about one user', function () {
   let f: GroupFixture
   beforeEach(async () => {
     f = await groupFixture()
+    await seasonOfLeagueA(f)
     for (const [gumbo, name] of people)
       await insertFixtureUsers(f.h.db, {
         id: gumbo,
@@ -43,14 +49,19 @@ describe('league association asked about one user', function () {
     const db = f.h.db
     await db
       .insertInto('league_assessments')
-      .values({ id: 'access-assessment', league_id: f.leagueA, name: 'Spring' })
+      .values({
+        id: 'access-assessment',
+        league_id: f.leagueA,
+        season_id: DEMO_SEASON,
+        name: 'Spring'
+      })
       .execute()
     await db
       .insertInto('league_drafts')
       .values({
         id: 'access-draft',
         league_id: f.leagueA,
-        season_id: f.seasonA,
+        season_id: DEMO_SEASON,
         name: 'Spring draft'
       })
       .execute()
@@ -136,11 +147,15 @@ describe('league association asked about one user', function () {
       .values({ assessment_id: 'access-assessment', user_id: id(203) })
       .execute()
     const actor = { userId: id(203), isAdmin: false, scopes: [] }
-    expect(await leagueAssessmentAccess(f.h.db, actor, f.leagueA)).deep.eq({
+    expect(
+      await seasonAssessmentAccess(f.h.db, actor, { leagueId: f.leagueA })
+    ).deep.eq({
       admin: false,
       view: true
     })
-    expect(await leagueAssessmentAccess(f.h.db, actor, f.leagueB)).deep.eq({
+    expect(
+      await seasonAssessmentAccess(f.h.db, actor, { leagueId: f.leagueB })
+    ).deep.eq({
       admin: false,
       view: false
     })

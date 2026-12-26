@@ -6,6 +6,7 @@ import { eventually } from '../../core/readback'
 import type { HarnessContext } from '../../core/spec'
 import { insert, newId, stackSql } from '../umpires/seed'
 import { until, type Web } from '../umpires/web'
+import { programSeason } from './programSeason'
 
 /**
  * Field entry's motion: the rating wheel, the save status beside it and the
@@ -32,6 +33,7 @@ export async function motionDay(
   await insert(sql, 'league_assessments', {
     id,
     league_id: world.ids.league,
+    season_id: await programSeason(ctx, world),
     name,
     state: 'open',
     rubric: JSON.stringify([

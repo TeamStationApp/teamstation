@@ -102,7 +102,7 @@ export interface SeededAccount {
 export interface SeededGame {
   id: string
   sides: GameSides
-  seasonId: string
+  divisionId: string
   /** The account that scores it. */
   scorekeeper: string
 }
@@ -144,7 +144,7 @@ export interface BrowserPlaces {
   finishedTeamId: string
   /** The long game, which has the largest box score. */
   largeGameId: string
-  seasonId: string
+  divisionId: string
   leagueId: string
   /** A player merged after his games were built, and the games he played. */
   mergedPlayerId: string
@@ -234,7 +234,7 @@ export async function inTurn<T, R>(
 /** A membership row, written as an invitation accepted writes it. */
 async function joinScope(
   db: Kysely<Database>,
-  scopeType: 'team' | 'season' | 'league',
+  scopeType: 'team' | 'division' | 'league',
   scopeId: string,
   userId: string
 ): Promise<void> {
@@ -271,15 +271,15 @@ interface ChatKeys {
   pukPublic: Uint8Array
 }
 
-/** A season of the run, and how full it is. */
-interface HeldSeason {
-  /** The label of the first season of its run of seasons. */
+/** A division of the run, and how full it is. */
+interface HeldDivision {
+  /** The label of the first division of its run of divisions. */
   label: string
-  /** Which of that run of seasons it is: the first is 0. */
+  /** Which of that run of divisions it is: the first is 0. */
   index: number
   leagueId: string
   games: number
-  /** The season it goes on in once full. */
+  /** The division it goes on in once full. */
   next?: string
 }
 
@@ -300,7 +300,7 @@ class Seeder {
 
   private readonly chatKeys = new Map<string, ChatKeys>()
   private readonly sessions = new Map<string, string>()
-  private readonly seasons = new Map<string, HeldSeason>()
+  private readonly divisions = new Map<string, HeldDivision>()
   readonly now: Date
 
   constructor(
@@ -451,15 +451,15 @@ class Seeder {
     return id
   }
 
-  /** A season, empty, or the next of a run of them after `continuing`. */
-  async season(
+  /** A division, empty, or the next of a run of them after `continuing`. */
+  async division(
     label: string,
     leagueId: string,
-    continuing?: HeldSeason
+    continuing?: HeldDivision
   ): Promise<string> {
-    const id = makeId('season')
+    const id = makeId('division')
     await this.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         league_id: leagueId,
@@ -470,8 +470,8 @@ class Seeder {
         ends_on: '2026-05-31'
       })
       .execute()
-    await this.tag('season', label, id)
-    this.seasons.set(id, {
+    await this.tag('division', label, id)
+    this.divisions.set(id, {
       label: continuing?.label ?? label,
       index: (continuing?.index ?? -1) + 1,
       leagueId,
@@ -481,49 +481,49 @@ class Seeder {
   }
 
   /**
-   * The season of each of `count` games between `teams`, from `seasonId` on:
-   * as many as it has room for, then the season it goes on in, made in the
-   * same league once it fills, and so on. So no season holds more than
-   * `seasonGames`, and the history is all there however many seasons it takes.
-   * Each team joins a season it plays in.
+   * The division of each of `count` games between `teams`, from `divisionId` on:
+   * as many as it has room for, then the division it goes on in, made in the
+   * same league once it fills, and so on. So no division holds more than
+   * `divisionGames`, and the history is all there however many divisions it takes.
+   * Each team joins a division it plays in.
    */
   async placeGames(
-    seasonId: string,
+    divisionId: string,
     teams: string[],
     count: number
   ): Promise<string[]> {
     const placed: string[] = []
-    let id = seasonId
+    let id = divisionId
     for (;;) {
-      const season = this.seasons.get(id)
-      if (season == null) throw new Error(`${id} is not a season of this run`)
+      const division = this.divisions.get(id)
+      if (division == null) throw new Error(`${id} is not a division of this run`)
       const taken = Math.min(
         count - placed.length,
-        this.amounts.seasonGames - season.games
+        this.amounts.divisionGames - division.games
       )
       if (taken > 0) {
-        season.games += taken
+        division.games += taken
         placed.push(...new Array<string>(taken).fill(id))
-        if (id !== seasonId)
+        if (id !== divisionId)
           await this.db
-            .insertInto('season_teams')
-            .values(teams.map(team => ({ season_id: id, team_id: team })))
+            .insertInto('division_teams')
+            .values(teams.map(team => ({ division_id: id, team_id: team })))
             .onConflict(oc => oc.doNothing())
             .execute()
       }
       if (placed.length === count) return placed
-      season.next ??= await this.season(
-        `${season.label}.after${pad(season.index + 1)}`,
-        season.leagueId,
-        season
+      division.next ??= await this.division(
+        `${division.label}.after${pad(division.index + 1)}`,
+        division.leagueId,
+        division
       )
-      id = season.next
+      id = division.next
     }
   }
 
   async team(
     label: string,
-    seasonId?: string,
+    divisionId?: string,
     kind: 'full' | 'external' = 'full'
   ): Promise<string> {
     const id = makeId('team')
@@ -531,10 +531,10 @@ class Seeder {
       .insertInto('teams')
       .values({ id, name: `Load ${label}`, kind })
       .execute()
-    if (seasonId != null)
+    if (divisionId != null)
       await this.db
-        .insertInto('season_teams')
-        .values({ season_id: seasonId, team_id: id })
+        .insertInto('division_teams')
+        .values({ division_id: divisionId, team_id: id })
         .execute()
     await this.tag('team', label, id)
     return id
@@ -569,41 +569,41 @@ class Seeder {
     return players
   }
 
-  /** A game, in `seasonId` or the season it goes on in (`placeGames`). */
-  async game<Season extends string | null>(
+  /** A game, in `divisionId` or the division it goes on in (`placeGames`). */
+  async game<Division extends string | null>(
     label: string,
     home: string,
     away: string,
-    seasonId: Season,
+    divisionId: Division,
     status: 'scheduled' | 'inProgress' | 'final',
     startAt: Date
-  ): Promise<{ id: string; seasonId: Season }> {
+  ): Promise<{ id: string; divisionId: Division }> {
     const id = makeId('game')
     const placed = (
-      seasonId == null
+      divisionId == null
         ? null
-        : (await this.placeGames(seasonId, [home, away], 1))[0]
-    ) as Season
+        : (await this.placeGames(divisionId, [home, away], 1))[0]
+    ) as Division
     await this.db
       .insertInto('games')
       .values({
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: placed,
+        division_id: placed,
         start_at: startAt,
         venue: 'Load Field',
         status
       })
       .execute()
     await this.tag('game', label, id)
-    return { id, seasonId: placed }
+    return { id, divisionId: placed }
   }
 
   /** A team role, through the row the role screens write. */
   async grant(
     userId: string,
-    scopeType: 'team' | 'season' | 'league',
+    scopeType: 'team' | 'division' | 'league',
     scopeId: string,
     role: 'admin' | 'coach' | 'scorekeeper' | 'videographer'
   ): Promise<void> {
@@ -668,7 +668,7 @@ class Seeder {
 
   /**
    * Copies of a written game, under the same teams at earlier dates: only the
-   * ids, dates and, once the source's season fills, seasons differ
+   * ids, dates and, once the source's division fills, divisions differ
    * (`placeGames`). What the plays' triggers wrote for the source is
    * copied with them, row for row, because running those triggers again for
    * every play of thousands of games is most of a full seed's time. Their table
@@ -687,21 +687,21 @@ class Seeder {
     )
     const from = await this.db
       .selectFrom('games')
-      .select(['home_team_id', 'away_team_id', 'season_id'])
+      .select(['home_team_id', 'away_team_id', 'division_id'])
       .where('id', '=', source)
       .executeTakeFirstOrThrow()
-    const seasons =
-      from.season_id == null
+    const divisions =
+      from.division_id == null
         ? ids.map(() => null)
         : await this.placeGames(
-            from.season_id,
+            from.division_id,
             [from.home_team_id, from.away_team_id],
             count
           )
     const columns = await columnsOf(this.db, 'games', [
       'id',
       'start_at',
-      'season_id'
+      'division_id'
     ])
     const eventColumns = await columnsOf(this.db, 'events', ['id', 'gameId'])
     const playerColumns = await columnsOf(this.db, 'event_players', [
@@ -715,14 +715,14 @@ class Seeder {
     await this.db.transaction().execute(async trx => {
       await sql`alter table events disable trigger user`.execute(trx)
       await sql`
-        insert into games (id, start_at, season_id, ${listOf(columns)})
-        select copy.id, copy.start_at, copy.season_id, ${listOf(columns, 'g')}
+        insert into games (id, start_at, division_id, ${listOf(columns)})
+        select copy.id, copy.start_at, copy.division_id, ${listOf(columns, 'g')}
         from games g,
           unnest(
             ${ids}::text[],
             ${dates.map(date => date.toISOString())}::timestamptz[],
-            ${seasons}::text[]
-          ) as copy(id, start_at, season_id)
+            ${divisions}::text[]
+          ) as copy(id, start_at, division_id)
         where g.id = ${source}
       `.execute(trx)
       await sql`
@@ -941,30 +941,30 @@ function listOf(columns: string[], table?: string): RawBuilder<unknown> {
 }
 
 interface Groups {
-  seasons: string[]
+  divisions: string[]
   teams: string[]
   sides: GameSides[]
 }
 
-/** Leagues, seasons, teams with rosters, and the live games between them. */
+/** Leagues, divisions, teams with rosters, and the live games between them. */
 async function seedGroups(seeder: Seeder): Promise<Groups> {
   const { amounts } = seeder
   const leagues: string[] = []
   for (let i = 0; i < amounts.leagues; i++)
     leagues.push(await seeder.league(`league${pad(i)}`))
-  const seasons: string[] = []
-  for (let i = 0; i < amounts.seasons; i++)
-    seasons.push(
-      await seeder.season(`season${pad(i)}`, leagues[i % leagues.length])
+  const divisions: string[] = []
+  for (let i = 0; i < amounts.divisions; i++)
+    divisions.push(
+      await seeder.division(`division${pad(i)}`, leagues[i % leagues.length])
     )
-  // Pairs stay together, so a pair's game is within one season.
+  // Pairs stay together, so a pair's game is within one division.
   const teamIndexes = Array.from({ length: amounts.teams }, (_, i) => i)
   const players = new Map<number, RosterPlayer[]>()
   const teams = await inTurn(teamIndexes, CONCURRENCY, async i => {
     const label = `team${pad(i)}`
     const id = await seeder.team(
       label,
-      seasons[Math.floor(i / 2) % seasons.length]
+      divisions[Math.floor(i / 2) % divisions.length]
     )
     players.set(i, await seeder.roster(label, id))
     return id
@@ -983,7 +983,7 @@ async function seedGroups(seeder: Seeder): Promise<Groups> {
         players: players.get(i)!
       }
     })
-  return { seasons, teams, sides }
+  return { divisions, teams, sides }
 }
 
 /**
@@ -999,11 +999,11 @@ async function seedLiveGames(seeder: Seeder, groups: Groups): Promise<void> {
     )
   for (let i = 0; i < amounts.liveGames; i++) {
     const sides = groups.sides[i]
-    const { id, seasonId } = await seeder.game(
+    const { id, divisionId } = await seeder.game(
       `live${pad(i)}`,
       sides.home.id,
       sides.away.id,
-      groups.seasons[i % groups.seasons.length],
+      groups.divisions[i % groups.divisions.length],
       'inProgress',
       seeder.now
     )
@@ -1016,7 +1016,7 @@ async function seedLiveGames(seeder: Seeder, groups: Groups): Promise<void> {
       }
     )
     await seeder.grant(scorekeeper.userId, 'team', sides.home.id, 'scorekeeper')
-    seeder.games.push({ id, sides, seasonId, scorekeeper: scorekeeper.label })
+    seeder.games.push({ id, sides, divisionId, scorekeeper: scorekeeper.label })
     if (i === amounts.liveGames - 1) {
       const written = await scriptedGame(id, sides, {
         innings: amounts.longGameInnings,
@@ -1097,11 +1097,11 @@ async function seedViewers(seeder: Seeder): Promise<void> {
 async function seedKinds(seeder: Seeder, groups: Groups): Promise<void> {
   const { db } = seeder
   const teamId = groups.teams[0]
-  const seasonId = groups.seasons[0]
+  const divisionId = groups.divisions[0]
   const league = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select('league_id')
-    .where('id', '=', seasonId)
+    .where('id', '=', divisionId)
     .executeTakeFirstOrThrow()
   const leagueId = league.league_id as string
 
@@ -1112,12 +1112,12 @@ async function seedKinds(seeder: Seeder, groups: Groups): Promise<void> {
   const scorer = await seeder.account('person.scorekeeper', 'person')
   await seeder.grant(scorer.userId, 'team', teamId, 'scorekeeper')
   await seeder.account('person.teamMember', 'person', { teamId })
-  const seasonMember = await seeder.account('person.seasonMember', 'person')
-  await joinScope(db, 'season', seasonId, seasonMember.userId)
+  const divisionMember = await seeder.account('person.divisionMember', 'person')
+  await joinScope(db, 'division', divisionId, divisionMember.userId)
   const leagueMember = await seeder.account('person.leagueMember', 'person')
   await joinScope(db, 'league', leagueId, leagueMember.userId)
-  const seasonRole = await seeder.account('person.seasonRole', 'person')
-  await seeder.grant(seasonRole.userId, 'season', seasonId, 'coach')
+  const divisionRole = await seeder.account('person.divisionRole', 'person')
+  await seeder.grant(divisionRole.userId, 'division', divisionId, 'coach')
   const leagueRole = await seeder.account('person.leagueRole', 'person')
   await seeder.grant(leagueRole.userId, 'league', leagueId, 'coach')
 
@@ -1214,7 +1214,7 @@ async function seedWorstPeople(seeder: Seeder, groups: Groups): Promise<void> {
   await seeder.signIn('worst.chain', 'worstCase', chain[chain.length - 1])
 
   const guardian = await seeder.account('worst.guardian', 'worstCase')
-  const guardedTeam = await seeder.team('worst.guardedTeam', groups.seasons[0])
+  const guardedTeam = await seeder.team('worst.guardedTeam', groups.divisions[0])
   for (let i = 0; i < amounts.guardianChildren; i++) {
     const rows = await seeder.chain(
       `worst.child${pad(i)}`,
@@ -1237,9 +1237,9 @@ async function seedWorstPeople(seeder: Seeder, groups: Groups): Promise<void> {
     const league = await seeder.league(`worst.roleLeague${pad(i)}`)
     await seeder.grant(rolePerson.userId, 'league', league, 'coach')
     if (i === 0) {
-      for (let s = 0; s < amounts.roleSeasons; s++) {
-        const season = await seeder.season(`worst.roleSeason${pad(s)}`, league)
-        await seeder.grant(rolePerson.userId, 'season', season, 'coach')
+      for (let s = 0; s < amounts.roleDivisions; s++) {
+        const division = await seeder.division(`worst.roleDivision${pad(s)}`, league)
+        await seeder.grant(rolePerson.userId, 'division', division, 'coach')
       }
     }
   }
@@ -1258,10 +1258,10 @@ async function seedWorstPeople(seeder: Seeder, groups: Groups): Promise<void> {
   }
 
   const largeLeague = await seeder.league('worst.largeLeague')
-  const largeSeasons: string[] = []
-  for (let i = 0; i < amounts.largeLeagueSeasons; i++)
-    largeSeasons.push(
-      await seeder.season(`worst.largeSeason${pad(i)}`, largeLeague)
+  const largeDivisions: string[] = []
+  for (let i = 0; i < amounts.largeLeagueDivisions; i++)
+    largeDivisions.push(
+      await seeder.division(`worst.largeDivision${pad(i)}`, largeLeague)
     )
   const teamIndexes = Array.from(
     { length: amounts.largeLeagueTeams },
@@ -1270,7 +1270,7 @@ async function seedWorstPeople(seeder: Seeder, groups: Groups): Promise<void> {
   await inTurn(teamIndexes, CONCURRENCY, async i => {
     await seeder.team(
       `worst.largeTeam${pad(i)}`,
-      largeSeasons[i % largeSeasons.length]
+      largeDivisions[i % largeDivisions.length]
     )
   })
   const leagueMember = await seeder.account('worst.largeMember', 'worstCase')
@@ -1284,20 +1284,20 @@ async function seedWorstPeople(seeder: Seeder, groups: Groups): Promise<void> {
 /** Teams typed in again and again, then merged, and a chain of those merges. */
 async function seedWorstTeams(seeder: Seeder, groups: Groups): Promise<void> {
   const { amounts, db } = seeder
-  const season = groups.seasons[0]
-  const kept = await seeder.team('worst.teamKept', season)
-  const opponent = await seeder.team('worst.teamOpponent', season)
+  const division = groups.divisions[0]
+  const kept = await seeder.team('worst.teamKept', division)
+  const opponent = await seeder.team('worst.teamOpponent', division)
   for (let i = 0; i < amounts.duplicateTeams; i++) {
     const copy = await seeder.team(
       `worst.teamCopy${pad(i)}`,
-      season,
+      division,
       'external'
     )
     await seeder.game(
       `worst.teamCopy${pad(i)}.game`,
       copy,
       opponent,
-      season,
+      division,
       'scheduled',
       new Date(seeder.now.getTime() + (i + 1) * 3_600_000)
     )
@@ -1305,7 +1305,7 @@ async function seedWorstTeams(seeder: Seeder, groups: Groups): Promise<void> {
   }
   const chain: string[] = []
   for (let i = 0; i <= amounts.teamChainDepth; i++)
-    chain.push(await seeder.team(`worst.teamChain${pad(i)}`, season))
+    chain.push(await seeder.team(`worst.teamChain${pad(i)}`, division))
   for (let i = 0; i < amounts.teamChainDepth; i++)
     await mergeTeams(db, {
       fromTeamId: chain[i],
@@ -1319,7 +1319,7 @@ async function writtenGame(
   seeder: Seeder,
   label: string,
   sides: GameSides,
-  seasonId: string | null,
+  divisionId: string | null,
   daysAgo: number,
   innings = 9
 ): Promise<string> {
@@ -1327,7 +1327,7 @@ async function writtenGame(
     label,
     sides.home.id,
     sides.away.id,
-    seasonId,
+    divisionId,
     'scheduled',
     new Date(seeder.now.getTime() - daysAgo * 86_400_000)
   )
@@ -1349,9 +1349,9 @@ async function writtenGame(
  */
 async function seedFinished(seeder: Seeder, groups: Groups): Promise<void> {
   const { amounts, db } = seeder
-  const season = groups.seasons[0]
-  const home = await seeder.team('finished.home', season)
-  const away = await seeder.team('finished.away', season)
+  const division = groups.divisions[0]
+  const home = await seeder.team('finished.home', division)
+  const away = await seeder.team('finished.away', division)
   const sides: GameSides = {
     home: {
       id: home,
@@ -1367,7 +1367,7 @@ async function seedFinished(seeder: Seeder, groups: Groups): Promise<void> {
   const written: string[] = []
   for (let i = 0; i < amounts.writtenFinishedGames; i++)
     written.push(
-      await writtenGame(seeder, `finished${pad(i)}`, sides, season, i + 1)
+      await writtenGame(seeder, `finished${pad(i)}`, sides, division, i + 1)
     )
   const clones = Math.max(0, amounts.finishedGames - written.length)
   const finished = [...written]
@@ -1394,7 +1394,7 @@ async function seedFinished(seeder: Seeder, groups: Groups): Promise<void> {
       seeder,
       'history.source',
       sides,
-      season,
+      division,
       9_000,
       amounts.historyInnings
     )
@@ -1431,11 +1431,11 @@ async function mergeFinishedPlayer(
 /** The fresh copies of each shape an event uses up, one for each use. */
 async function seedConsumables(seeder: Seeder, groups: Groups): Promise<void> {
   const { amounts, db } = seeder
-  const season = groups.seasons[0]
+  const division = groups.divisions[0]
   for (let c = 0; c < amounts.consumableCopies; c++) {
-    const home = await seeder.team(`teamMerge.${c}.from`, season)
-    const away = await seeder.team(`teamMerge.${c}.opponent`, season)
-    await seeder.team(`teamMerge.${c}.into`, season)
+    const home = await seeder.team(`teamMerge.${c}.from`, division)
+    const away = await seeder.team(`teamMerge.${c}.opponent`, division)
+    await seeder.team(`teamMerge.${c}.into`, division)
     const sides: GameSides = {
       home: {
         id: home,
@@ -1452,7 +1452,7 @@ async function seedConsumables(seeder: Seeder, groups: Groups): Promise<void> {
       seeder,
       `teamMerge.${c}.game`,
       sides,
-      season,
+      division,
       1
     )
     await seeder.cloneGames(
@@ -1498,7 +1498,7 @@ async function seedChats(seeder: Seeder, groups: Groups): Promise<void> {
   const { amounts, db } = seeder
   const viewers = viewersByLabel(seeder.accounts)
 
-  const largeTeam = await seeder.team('chat.largeTeam', groups.seasons[0])
+  const largeTeam = await seeder.team('chat.largeTeam', groups.divisions[0])
   const largeMembers = viewers.slice(0, amounts.largeChatMembers)
   await inTurn(largeMembers, CONCURRENCY, async member => {
     await joinScope(db, 'team', largeTeam, member.userId)
@@ -1515,7 +1515,7 @@ async function seedChats(seeder: Seeder, groups: Groups): Promise<void> {
 
   const inMany = await seeder.account('worst.manyChats', 'worstCase')
   for (let i = 0; i < amounts.manyChats; i++) {
-    const team = await seeder.team(`chat.manyTeam${pad(i)}`, groups.seasons[0])
+    const team = await seeder.team(`chat.manyTeam${pad(i)}`, groups.divisions[0])
     await joinScope(db, 'team', team, inMany.userId)
     const chat = await reconcileScope(db, 'teamMembers', team, seeder.now)
     if (chat.conversationId != null)
@@ -1592,7 +1592,7 @@ async function seedBrowserPeople(
   await seeder.grant(videographer.userId, 'team', teamId, 'videographer')
 
   // Nothing is said in these chats yet, because whoever says it holds the keys.
-  const talkTeam = await seeder.team('browser.talkTeam', groups.seasons[0])
+  const talkTeam = await seeder.team('browser.talkTeam', groups.divisions[0])
   for (const label of [
     'browser.viewer',
     'browser.viewerAway',
@@ -1602,11 +1602,11 @@ async function seedBrowserPeople(
   const talk = await reconcileScope(db, 'teamMembers', talkTeam, seeder.now)
   if (talk.conversationId == null) throw new Error('The talk has no members')
 
-  const chatTeam = await seeder.team('browser.chatTeam', groups.seasons[0])
+  const chatTeam = await seeder.team('browser.chatTeam', groups.divisions[0])
   const league = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select('league_id')
-    .where('id', '=', game.seasonId)
+    .where('id', '=', game.divisionId)
     .executeTakeFirstOrThrow()
   const kept = await seeder.account('browser.chatKept', 'person')
   const friend = await seeder.account('browser.chatFriend', 'person', {
@@ -1629,7 +1629,7 @@ async function seedBrowserPeople(
     liveGameId: game.id,
     liveTeamId: teamId,
     largeGameId: games[games.length - 1].id,
-    seasonId: game.seasonId,
+    divisionId: game.divisionId,
     leagueId: league.league_id,
     teamChatTeamId: talkTeam,
     mergedChatTeamId: chatTeam
@@ -1651,7 +1651,7 @@ async function finishOrganizationSetup(seeder: Seeder): Promise<void> {
     .execute()
   const has = new Set(held.map(row => `${row.scope_type}:${row.scope_id}`))
   const leagues = await db.selectFrom('leagues').select('id').execute()
-  const seasons = await db.selectFrom('seasons').select('id').execute()
+  const divisions = await db.selectFrom('divisions').select('id').execute()
   const teams = await db
     .selectFrom('teams')
     .select('id')
@@ -1663,8 +1663,8 @@ async function finishOrganizationSetup(seeder: Seeder): Promise<void> {
       scope_type: 'league' as const,
       scope_id: row.id
     })),
-    ...seasons.map(row => ({
-      scope_type: 'season' as const,
+    ...divisions.map(row => ({
+      scope_type: 'division' as const,
       scope_id: row.id
     })),
     ...teams.map(row => ({ scope_type: 'team' as const, scope_id: row.id }))
@@ -1767,8 +1767,8 @@ export async function seedFixture(
     log(`seeded ${name} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
   }
   try {
-    let groups: Groups = { seasons: [], teams: [], sides: [] }
-    await step('leagues, seasons and teams', async () => {
+    let groups: Groups = { divisions: [], teams: [], sides: [] }
+    await step('leagues, divisions and teams', async () => {
       groups = await seedGroups(seeder)
     })
     await step('live games', async () => {
@@ -1962,7 +1962,7 @@ async function cleanupStep(
 
 /**
  * Removes exactly the rows of one run: the games of its teams, its teams,
- * seasons and leagues, its conversations, its people, and its tags. Cascades
+ * divisions and leagues, its conversations, its people, and its tags. Cascades
  * take what hangs off them.
  *
  * A server may still be running, and its writers lock these rows in their own
@@ -1973,7 +1973,7 @@ async function cleanupStep(
  *   key then shares the `games` row, while the game's delete cascades into
  *   those same rows; without the lock each waits on the other. The builder
  *   only tries the lock, so it skips a game being removed.
- * - Teams, seasons and leagues go before the chats, since every membership
+ * - Teams, divisions and leagues go before the chats, since every membership
  *   they cascade into marks its chats for the reconciler, which recreates a
  *   scope chat whose audience is not yet empty and joins the run's people to
  *   it. Once the scopes are gone their audiences are, and the chats are
@@ -2001,7 +2001,7 @@ export async function cleanupRun(
   const conversations = await ids('conversation')
   const users = await ids('user')
   const teams = await ids('team')
-  const seasons = await ids('season')
+  const divisions = await ids('division')
   const leagues = await ids('league')
   const runTeams = sql.join(teams.length > 0 ? teams : [''])
   const games = await sql<{ id: string }>`
@@ -2036,9 +2036,9 @@ export async function cleanupRun(
   )
   await cleanupStep(
     db,
-    ['seasons', 'season_teams', 'season_members'],
+    ['divisions', 'division_teams', 'division_members'],
     async trx => {
-      await deleteRows(trx, 'seasons', 'id', seasons)
+      await deleteRows(trx, 'divisions', 'id', divisions)
     }
   )
   await cleanupStep(db, ['leagues', 'league_members'], async trx => {
@@ -2054,7 +2054,7 @@ export async function cleanupRun(
       async trx => {
         const held = await sql<{ id: string }>`
           select id from chat_conversations
-          where scope_id in (${sql.join([...teams, ...seasons, ...leagues, ''])})
+          where scope_id in (${sql.join([...teams, ...divisions, ...leagues, ''])})
             or created_by = any(${users}::text[])
         `.execute(trx)
         const chats = [
@@ -2086,7 +2086,7 @@ export async function cleanupRun(
     removed: {
       users: users.length,
       teams: teams.length,
-      seasons: seasons.length,
+      divisions: divisions.length,
       leagues: leagues.length,
       games: gameIds.length,
       conversations: removedChats.size
@@ -2120,9 +2120,9 @@ export interface Shapes {
   guardianChildren: number
   guardianChildDepths: number[]
   roleTeams: number
-  roleSeasons: number
+  roleDivisions: number
   roleLeagues: number
-  largeLeagueSeasons: number
+  largeLeagueDivisions: number
   largeLeagueTeams: number
   duplicateTeams: number
   teamChainDepth: number
@@ -2141,8 +2141,8 @@ export interface Shapes {
   finishedGames: number
   statsBuilt: number
   historyGames: number
-  /** The most games any season of the run holds. */
-  largestSeason: number
+  /** The most games any division of the run holds. */
+  largestDivision: number
   kinds: string[]
   copies: Record<string, number>
 }
@@ -2160,7 +2160,7 @@ export async function describeShapes(
   const teams = await taggedIn(db, runId, 'team')
   const games = await taggedIn(db, runId, 'game')
   const leagues = await taggedIn(db, runId, 'league')
-  const seasons = await taggedIn(db, runId, 'season')
+  const divisions = await taggedIn(db, runId, 'division')
   const copies = await taggedIn(db, runId, 'copy')
   const labelled = (labels: Map<string, string>, prefix: string): string[] =>
     [...labels.entries()]
@@ -2203,15 +2203,15 @@ export async function describeShapes(
   const roleCount = (kind: string): number =>
     roleRows.filter(row => row.scope_type === kind).length
 
-  const largeSeasons = labelled(seasons, 'worst.largeSeason')
+  const largeDivisions = labelled(divisions, 'worst.largeDivision')
   const largeLeagueTeams =
-    largeSeasons.length === 0
+    largeDivisions.length === 0
       ? 0
       : await count(
           db
-            .selectFrom('season_teams')
+            .selectFrom('division_teams')
             .select(eb => eb.fn.countAll().as('n'))
-            .where('season_id', 'in', largeSeasons)
+            .where('division_id', 'in', largeDivisions)
         )
 
   const kept = teams.get('worst.teamKept') ?? ''
@@ -2313,17 +2313,17 @@ export async function describeShapes(
             .where('status', '=', 'built')
         )
 
-  const seasonIds = [...seasons.values()]
-  const largestSeason =
-    seasonIds.length === 0
+  const divisionIds = [...divisions.values()]
+  const largestDivision =
+    divisionIds.length === 0
       ? 0
       : Number(
           (
             await db
               .selectFrom('games')
               .select(eb => eb.fn.countAll().as('n'))
-              .where('season_id', 'in', seasonIds)
-              .groupBy('season_id')
+              .where('division_id', 'in', divisionIds)
+              .groupBy('division_id')
               .orderBy('n', 'desc')
               .limit(1)
               .executeTakeFirst()
@@ -2346,9 +2346,9 @@ export async function describeShapes(
     guardianChildren: guarded.length,
     guardianChildDepths,
     roleTeams: roleCount('team'),
-    roleSeasons: roleCount('season'),
+    roleDivisions: roleCount('division'),
     roleLeagues: roleCount('league'),
-    largeLeagueSeasons: largeSeasons.length,
+    largeLeagueDivisions: largeDivisions.length,
     largeLeagueTeams,
     duplicateTeams,
     teamChainDepth: await depthOf(
@@ -2371,7 +2371,7 @@ export async function describeShapes(
     finishedGames: finishedIds.length,
     statsBuilt,
     historyGames: labelled(games, 'history.').length - 1,
-    largestSeason,
+    largestDivision,
     kinds: [...users.keys()]
       .filter(label => label.startsWith('person.'))
       .filter(label => !label.includes('.row'))
@@ -2401,12 +2401,12 @@ export function verifyShapes(shapes: Shapes, amounts: Amounts): void {
     )
   )
   expect('role teams', shapes.roleTeams, amounts.roleTeams)
-  expect('role seasons', shapes.roleSeasons, amounts.roleSeasons)
+  expect('role divisions', shapes.roleDivisions, amounts.roleDivisions)
   expect('role leagues', shapes.roleLeagues, amounts.roleLeagues)
   expect(
-    'large league seasons',
-    shapes.largeLeagueSeasons,
-    amounts.largeLeagueSeasons
+    'large league divisions',
+    shapes.largeLeagueDivisions,
+    amounts.largeLeagueDivisions
   )
   expect(
     'large league teams',
@@ -2438,9 +2438,9 @@ export function verifyShapes(shapes: Shapes, amounts: Amounts): void {
   expect('many chats', shapes.manyChats, amounts.manyChats)
   expect('many sessions', shapes.manySessions, amounts.manySessions)
   expect('history', shapes.historyGames, amounts.historyGames)
-  if (shapes.largestSeason > amounts.seasonGames)
+  if (shapes.largestDivision > amounts.divisionGames)
     wrong.push(
-      `largest season: ${shapes.largestSeason} games, above ${amounts.seasonGames}`
+      `largest division: ${shapes.largestDivision} games, above ${amounts.divisionGames}`
     )
   if (shapes.crowdedViewers < amounts.crowdedViewers)
     wrong.push(`crowded game: ${shapes.crowdedViewers} viewers`)

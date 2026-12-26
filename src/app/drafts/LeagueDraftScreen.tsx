@@ -28,15 +28,16 @@ import type { TeamStationClient } from '../../common/api'
 import { editableRatingsMessage } from '../../common/draftRatings'
 import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import { asDraftList, draftsPath } from '../../common/leagueDraftClient'
 import {
   type DraftBoard,
+  type DraftList,
   type DraftPickOrder,
-  type DraftSummary,
   type DraftTeam,
   mayPickOnTurn,
   teamOnTurn
 } from '../../common/leagueDrafts'
-import type { PublicGroup } from '../../common/publicGroups'
+import type { SeasonRef } from '../../common/seasons'
 import {
   type NewLeaguePlayer,
   RegistrationMatchRows
@@ -57,7 +58,7 @@ import type { IconName } from '../components/Icon'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
-import { RadioMark } from '../components/RadioMark'
+import { usePagePlace } from '../components/rowWindow'
 import { useSceneShown } from '../components/sceneShown'
 import { anchorShare, holdScrollAnchor } from '../components/scrollAnchor'
 import { SearchField } from '../components/SearchField'
@@ -82,7 +83,9 @@ import {
 import { inWindow } from '../scoring/UndoTicker'
 import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
+import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
 import { randomUuid } from '../stream/randomUuid'
+import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { DraftImports } from './DraftImports'
@@ -140,13 +143,19 @@ function draftPlayerMatches(error: unknown): DraftPlayerMatch[] | undefined {
  * the payload costs far less than drawing the page and its pool again.
  */
 export const sameBoard = (a: DraftBoard | null, b: DraftBoard): boolean =>
-  a != null && JSON.stringify(a) === JSON.stringify(b)
+  a != null &&
+  JSON.stringify({ ...a, token: null }) ===
+    JSON.stringify({ ...b, token: null })
 
 export interface LeagueDraftProps {
   client: TeamStationClient
   leagueId: string
+  /** The season whose drafts are listed, with no `recordId`. */
+  seasonId?: string
   recordId?: string
   userId: string
+  /** The season of the draft, once its board is read. */
+  onSeason?: (seasonId: string) => void
   onOpen: (id: string) => void
   onAssessment: (id: string) => void
   onBack: () => void
@@ -156,8 +165,10 @@ export interface LeagueDraftProps {
 export function LeagueDraftScreen({
   client,
   leagueId,
+  seasonId,
   recordId,
   userId,
+  onSeason,
   onOpen,
   onAssessment,
   onBack,
@@ -185,10 +196,7 @@ export function LeagueDraftScreen({
       onChangeText={setQuery}
     />
   )
-  const [list, setList] = useState<{
-    canAdmin: boolean
-    drafts: DraftSummary[]
-  } | null>(null)
+  const [list, setList] = useState<DraftList | null>(null)
   const [board, setBoard] = useState<DraftBoard | null>(null)
   const removal = useConfirmedAction(
     client,
@@ -196,16 +204,21 @@ export function LeagueDraftScreen({
     { keepDrawn: true }
   )
   const [manual, setManual] = useState<ManualRegistration | null>(null)
-  const [seasons, setSeasons] = useState<PublicGroup[]>([])
-  const [season, setSeason] = useState<PublicGroup | null>(null)
   const [create, setCreate] = useState<{
     id: string
     name: string
     pickOrder: DraftPickOrder
+    season: SeasonRef
   } | null>(null)
-  const [chooseSeason, setChooseSeason] = useState(false)
   const [section, setSection] = useState<
-    'teams' | 'players' | 'import' | 'metrics' | 'publish' | 'announce' | null
+    | 'teams'
+    | 'players'
+    | 'season'
+    | 'import'
+    | 'metrics'
+    | 'publish'
+    | 'announce'
+    | null
   >(null)
   const [pick, setPick] = useState<{
     pickId: string
@@ -224,8 +237,7 @@ export function LeagueDraftScreen({
   // Each dialog's subject, kept while the dialog scales away after it
   // closes. Every dialog stays mounted and closes by its `visible`: iOS
   // leaves a modal unmounted while still up on the screen, invisible, and
-  // every touch under it is lost. The season list is a page of the create
-  // dialog, not a modal of its own, so no modal opens over another.
+  // every touch under it is lost.
   const createOpen = create != null
   const shownCreate = useHeld(createOpen ? create : null)
   const manualOpen =
@@ -243,46 +255,82 @@ export function LeagueDraftScreen({
   const active = useRef(true)
   const seq = useRef(0)
   const saving = useRef(false)
+  // The token of the board last read, and whose it is. Kept beside the board:
+  // the board drawn stays when a whole read finds it the same.
+  const held = useRef<{ id: string; token: string } | null>(null)
   const fail = (e: unknown): void => {
     if (active.current)
       setError(e instanceof Error ? e.message : 'Could not refresh the draft.')
   }
-  const load = useCallback(async () => {
-    const revision = ++seq.current
-    try {
-      if (recordId == null) {
-        const r = await api.list(leagueId)
-        if (active.current && revision === seq.current) setList(r)
-      } else {
-        const r = await api.board(leagueId, recordId)
-        // A poll mostly reads the board unchanged: the board drawn is kept,
-        // so the page and its pool are not drawn again for the same data.
-        if (active.current && revision === seq.current)
+  // Only the page's own poll may be told that nothing changed: after a change
+  // made here, and on coming back to the page, the board is read whole.
+  const load = useCallback(
+    async (poll = false) => {
+      const revision = ++seq.current
+      try {
+        if (recordId == null) {
+          // What the phone stored of the list paints while the read is out.
+          const stored = new StoredFirst()
+          stored
+            .paint(
+              client,
+              draftsPath(leagueId, { season: seasonId }),
+              asDraftList,
+              value => {
+                setList(shown => shown ?? value)
+              },
+              () => active.current && revision === seq.current
+            )
+            .catch(() => undefined)
+          const r = await api
+            .list(leagueId, { season: seasonId })
+            .finally(() => {
+              stored.answered()
+            })
+          if (active.current && revision === seq.current) setList(r)
+        } else {
+          const r =
+            poll && held.current?.id === recordId
+              ? await api.boardSince(leagueId, recordId, held.current.token)
+              : await api.board(leagueId, recordId)
+          if (!active.current || revision !== seq.current || r == null) return
+          held.current =
+            r.token == null ? null : { id: recordId, token: r.token }
+          // A poll mostly reads the board unchanged: the board drawn is kept,
+          // so the page and its pool are not drawn again for the same data.
           setBoard(previous => (sameBoard(previous, r) ? previous : r))
+        }
+      } catch (e) {
+        if (!active.current || revision !== seq.current) return
+        if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
+          held.current = null
+          setBoard(null)
+          setManual(null)
+          setQuery('')
+          setList(null)
+          setCreate(null)
+          setPick(null)
+          setControl(null)
+          setSection(null)
+        }
+        throw e
       }
-    } catch (e) {
-      if (!active.current || revision !== seq.current) return
-      if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
-        setBoard(null)
-        setManual(null)
-        setQuery('')
-        setList(null)
-        setCreate(null)
-        setPick(null)
-        setControl(null)
-        setSection(null)
-        setChooseSeason(false)
-      }
-      throw e
-    }
-  }, [api, leagueId, recordId])
+    },
+    [client, api, leagueId, seasonId, recordId]
+  )
+  const readSeason = board?.season.id
+  useEffect(() => {
+    if (readSeason != null) onSeason?.(readSeason)
+    // Told once for each season read, not for each new callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readSeason])
   // Read when a poll is due, not held in the page's state: a lift does not
   // render the page.
   const rowHeld = page.isHeld
   useEffect(() => {
     active.current = true
     let refreshing = false
-    const refresh = (): void => {
+    const refresh = (poll = false): void => {
       if (
         !shown ||
         saving.current ||
@@ -293,7 +341,7 @@ export function LeagueDraftScreen({
       )
         return
       refreshing = true
-      load()
+      load(poll)
         .catch(fail)
         .finally(() => {
           refreshing = false
@@ -301,7 +349,11 @@ export function LeagueDraftScreen({
     }
     refresh()
     const timer =
-      recordId != null && shown ? setInterval(refresh, 4000) : undefined
+      recordId != null && shown
+        ? setInterval(() => {
+            refresh(true)
+          }, 4000)
+        : undefined
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') refresh()
     })
@@ -451,6 +503,8 @@ export function LeagueDraftScreen({
   // a busy page draws a swap's last frames late.
   const poolAnchor = useRef<React.ComponentRef<typeof View>>(null)
   const swapHoldMs = MOVE_MS * 2
+  // Where the page stands over the pool, which draws the rows near the screen.
+  const poolPlace = usePagePlace(page.scrollProps.ref, poolAnchor)
   useSwapAnchor(
     page,
     poolAnchor,
@@ -491,7 +545,7 @@ export function LeagueDraftScreen({
       }}
     />
   )
-  // A team on the turn: its picture and its season and division, as a team
+  // A team on the turn: its picture and its division, as a team
   // row draws them; a tap opens the team, with no chevron.
   const turnRow = (team: DraftTeam, turnNumber: number): React.ReactElement => {
     const detail = teamDetails?.get(team.teamId)
@@ -544,35 +598,59 @@ export function LeagueDraftScreen({
     content = (
       <ScrollView contentContainerStyle={{ gap: 12 }}>
         <UmpireHeading>Draft</UmpireHeading>
-        {list?.canAdmin === true && (
-          <Button
-            label="Create draft"
-            onPress={() => {
-              run(async () => {
-                const g = await client.group({ kind: 'league', id: leagueId })
-                const choices = g.children.filter(c => c.kind === 'season')
-                setSeasons(choices)
-                setSeason(choices.length === 1 ? choices[0] : null)
-                setCreate({ id: randomUuid(), name: '', pickOrder: 'snake' })
-              })
-            }}
-          />
-        )}
-        <ListCard>
-          {list?.drafts.map(d => (
-            <ListRow
-              key={d.id}
-              title={d.name}
-              badgeLabel={d.state}
-              onPress={() => {
-                onOpen(d.id)
-              }}
-            />
-          ))}
-        </ListCard>
-        {list?.drafts.length === 0 && (
-          <Text style={s.hint}>No drafts yet.</Text>
-        )}
+        <StateCrossFade
+          id={
+            list == null
+              ? 'loading' + error
+              : list.drafts.length === 0
+                ? 'none'
+                : 'list'
+          }
+        >
+          <View style={{ gap: 12 }}>
+            {list == null ? (
+              <Text style={s.hint}>
+                {error === '' ? 'Loading drafts…' : ''}
+              </Text>
+            ) : (
+              <>
+                {list.season != null && (
+                  <Text style={s.hint}>{list.season.name}</Text>
+                )}
+                {list.canAdmin && list.season != null && (
+                  <Button
+                    label="Create draft"
+                    onPress={() => {
+                      setError('')
+                      setCreate({
+                        id: randomUuid(),
+                        name: '',
+                        pickOrder: 'snake',
+                        season: list.season!
+                      })
+                    }}
+                  />
+                )}
+                {list.drafts.length === 0 ? (
+                  <Text style={s.hint}>No drafts yet.</Text>
+                ) : (
+                  <ListCard>
+                    {list.drafts.map(d => (
+                      <ListRow
+                        key={d.id}
+                        title={d.name}
+                        badgeLabel={d.state}
+                        onPress={() => {
+                          onOpen(d.id)
+                        }}
+                      />
+                    ))}
+                  </ListCard>
+                )}
+              </>
+            )}
+          </View>
+        </StateCrossFade>
       </ScrollView>
     )
   } else if (board == null) {
@@ -591,7 +669,7 @@ export function LeagueDraftScreen({
         key={JSON.stringify([userId, leagueId, recordId, section])}
         client={client}
         leagueId={leagueId}
-        seasonId={board.seasonId}
+        seasonId={board.season.id}
         role={team ? 'team' : 'player'}
         selected={
           team
@@ -699,6 +777,42 @@ export function LeagueDraftScreen({
           }
         }}
         onCreate={team ? undefined : addManualPlayer}
+      />
+    )
+  } else if (
+    section === 'season' &&
+    board.canAdmin &&
+    board.state === 'setup'
+  ) {
+    body = section
+    content = (
+      <SeasonPoolPicker
+        key={JSON.stringify([userId, leagueId, recordId])}
+        client={client}
+        seasonId={board.season.id}
+        offer={{ forDraft: board.id }}
+        onAdd={async choice => {
+          try {
+            await api.setup(
+              leagueId,
+              board.id,
+              board.version,
+              'addFromSeason',
+              {
+                ...choice
+              }
+            )
+          } catch (e) {
+            // Somebody else changed it: the next try has its new version.
+            await load().catch(() => undefined)
+            throw e
+          }
+          // They are added: a read that fails now is the page's own error.
+          await load().catch(fail)
+        }}
+        onBack={() => {
+          setSection(null)
+        }}
       />
     )
   } else if (
@@ -847,6 +961,7 @@ export function LeagueDraftScreen({
         <RosterPageScrollView
           page={page}
           testID="draft-page"
+          onScroll={poolPlace.handleScroll}
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ gap: theme.rem(0.7) }}
@@ -854,7 +969,7 @@ export function LeagueDraftScreen({
           <UmpireHeading>{board.name}</UmpireHeading>
           <StateCrossFade id={board.state}>
             <Text style={s.hint}>
-              {board.seasonName} · {board.state}
+              {board.season.name} · {board.state}
             </Text>
           </StateCrossFade>
           {/* Each line fades with its height, so its last words, or the
@@ -955,8 +1070,17 @@ export function LeagueDraftScreen({
                   // A list, not a fragment: the card divides its rows.
                   board.canAdmin && [
                     <ListRow
+                      key="season"
+                      title="Add players from the season"
+                      titleNumberOfLines={2}
+                      onPress={() => {
+                        setSection('season')
+                      }}
+                    />,
+                    <ListRow
                       key="import"
                       title="Add players from assessments"
+                      titleNumberOfLines={2}
                       onPress={() => {
                         setSection('import')
                       }}
@@ -964,6 +1088,7 @@ export function LeagueDraftScreen({
                     <ListRow
                       key="players"
                       title="Add player manually"
+                      titleNumberOfLines={2}
                       onPress={() => {
                         setSection('players')
                       }}
@@ -972,6 +1097,7 @@ export function LeagueDraftScreen({
                       <ListRow
                         key="metrics"
                         title="Map rating columns"
+                        titleNumberOfLines={2}
                         onPress={() => {
                           setSection('metrics')
                         }}
@@ -1213,10 +1339,11 @@ export function LeagueDraftScreen({
           </Expanding>
           {search.inline}
           {/* The pool stays where it is while the swap above it eases. */}
-          <View ref={poolAnchor}>
+          <View ref={poolAnchor} onLayout={poolPlace.handleLayout}>
             <DraftPool
               key={JSON.stringify([board.id, userId])}
               board={board}
+              place={poolPlace.place}
               query={query}
               onRemove={
                 board.canAdmin && board.state === 'setup'
@@ -1315,7 +1442,9 @@ export function LeagueDraftScreen({
             label="Refresh"
             kind="text"
             onPress={() => {
-              run(load)
+              run(async () => {
+                await load()
+              })
             }}
           />
         </View>
@@ -1329,108 +1458,58 @@ export function LeagueDraftScreen({
           visible={createOpen}
           onClose={() => {
             if (saving.current) return
-            if (chooseSeason) setChooseSeason(false)
-            else setCreate(null)
+            setCreate(null)
           }}
         >
-          {/* The form and its season page cross-fade, and the dialog's
-              height eases from one to the other. It always clips, so the
-              taller page never spills into the dialog's scroller and
-              flashes its scroll bar while the height eases. */}
-          <Expanding open resize ms={swapMs} style={{ overflow: 'hidden' }}>
-            <StateCrossFade
-              id={chooseSeason ? 'seasons' : 'form'}
-              layerTestID={id => 'draft-create-' + id}
-            >
-              {chooseSeason ? (
-                <DialogStack>
-                  <UmpireHeading>Choose season</UmpireHeading>
-                  <ListCard>
-                    {seasons.map(g => (
-                      <ListRow
-                        key={g.id}
-                        title={g.name}
-                        selected={g.id === season?.id}
-                        end={<RadioMark on={g.id === season?.id} />}
-                        onPress={() => {
-                          setSeason(g)
-                          setChooseSeason(false)
-                        }}
-                      />
-                    ))}
-                  </ListCard>
-                  <CancelAction
-                    label="Back"
-                    testID="draft-create-season-back"
-                    onPress={() => {
-                      setChooseSeason(false)
-                    }}
-                  />
-                </DialogStack>
-              ) : (
-                shownCreate != null && (
-                  <DialogStack>
-                    <UmpireHeading>Create draft</UmpireHeading>
-                    <TextField
-                      label="Draft name"
-                      value={shownCreate.name}
-                      onChangeText={name => {
-                        if (create != null) setCreate({ ...create, name })
-                      }}
-                    />
-                    <Button
-                      label={season?.name ?? 'Choose season'}
-                      kind="secondary"
-                      disabled={seasons.length === 0}
-                      onPress={() => {
-                        setChooseSeason(true)
-                      }}
-                    />
-                    {seasons.length === 0 && (
-                      <Text style={s.hint}>
-                        Add a season to this league first.
-                      </Text>
-                    )}
-                    <Expanding
-                      testID="draft-dialog-error"
-                      open={error !== ''}
-                      gap={theme.rem(1)}
-                    >
-                      <Text accessibilityRole="alert" style={s.error}>
-                        {error}
-                      </Text>
-                    </Expanding>
-                    <Button
-                      label="Create"
-                      disabled={
-                        season == null || shownCreate.name.trim() === ''
-                      }
-                      busy={busy}
-                      onPress={() => {
-                        run(async () => {
-                          const r = await api.create(
-                            leagueId,
-                            shownCreate.id,
-                            shownCreate.name,
-                            season!.id,
-                            shownCreate.pickOrder
-                          )
-                          setCreate(null)
-                          onOpen(r.id)
-                        })
-                      }}
-                    />
-                    <CancelAction
-                      disabled={busy}
-                      onPress={() => {
-                        setCreate(null)
-                      }}
-                    />
-                  </DialogStack>
-                )
-              )}
-            </StateCrossFade>
-          </Expanding>
+          {shownCreate != null && (
+            <View testID="draft-create-form">
+              <DialogStack>
+                <UmpireHeading>Create draft</UmpireHeading>
+                <Text style={s.hint}>{shownCreate.season.name}</Text>
+                <TextField
+                  label="Draft name"
+                  value={shownCreate.name}
+                  onChangeText={name => {
+                    if (create != null) setCreate({ ...create, name })
+                  }}
+                />
+                <Expanding
+                  testID="draft-dialog-error"
+                  open={error !== ''}
+                  gap={theme.rem(1)}
+                >
+                  <Text accessibilityRole="alert" style={s.error}>
+                    {error}
+                  </Text>
+                </Expanding>
+                <Button
+                  label="Create"
+                  disabled={shownCreate.name.trim() === ''}
+                  busy={busy}
+                  onPress={() => {
+                    const { id, name, season, pickOrder } = shownCreate
+                    run(async () => {
+                      const r = await api.create(
+                        leagueId,
+                        id,
+                        name,
+                        season.id,
+                        pickOrder
+                      )
+                      setCreate(null)
+                      onOpen(r.id)
+                    })
+                  }}
+                />
+                <CancelAction
+                  disabled={busy}
+                  onPress={() => {
+                    setCreate(null)
+                  }}
+                />
+              </DialogStack>
+            </View>
+          )}
         </PickerDialog>
       )}
       {recordId != null && (

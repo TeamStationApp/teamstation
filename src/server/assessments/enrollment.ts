@@ -17,6 +17,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { answerOnce, type IdempotentCall } from '../db/syncIdempotency'
 import { requireGroupAdmin } from '../groups/rights'
+import { adminReadsInFull, enrollInSeason } from '../seasons/players'
 import { createPlayerIdentity } from '../teams/addPlayers'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
@@ -147,7 +148,7 @@ async function reviewRows(
   const names = await shortNamesOf(
     trx,
     searched.flatMap(s => s.people.map(p => p.id)),
-    { reader: readerOf(actor) }
+    { reader: readerOf(actor), readsFull: adminReadsInFull }
   )
   const found: Array<{ row: RegistrationRow; ids: string[] }> = []
   for (const { row, people } of searched) {
@@ -347,6 +348,16 @@ export async function commitEnrollment(
                   : 'added'
           })
         }
+        // Whoever joins an assessment joins its season.
+        await enrollInSeason(
+          trx,
+          assessment.season_id,
+          output.flatMap(({ userId, outcome }) =>
+            userId != null && (outcome === 'added' || outcome === 'created')
+              ? [userId]
+              : []
+          )
+        )
         // Every row's registration in one read and one write, not per row.
         await savePlayerRegistrations(trx, leagueId, dated)
         const changed = output.some(
