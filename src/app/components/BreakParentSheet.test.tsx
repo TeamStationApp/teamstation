@@ -1,10 +1,23 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 
-import { find, mount, press, unmount } from '../../test/gameFormDom'
+import {
+  find,
+  mount,
+  preferMotion,
+  press,
+  redraw,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { endModalAnimations } from '../../test/heldSheets'
+import { HeldSheet } from '../scoring/useHeldSheet'
 import { tsBallpark } from '../theme/tsBallpark'
 import { BreakParentSheet } from './BreakParentSheet'
+import { createModalPresence, ModalPresenceProvider } from './modalPresence'
+import { EXIT_MS } from './stateMotion'
 
 const preview = { effects: [], expected: {}, explanation: [], actions: [] }
 describe('parent review cancellation', () => {
@@ -55,4 +68,60 @@ describe('parent review cancellation', () => {
     ).equals('true')
     expect(kept).equals(0)
   })
+  it('opens its error line with its height, and closes it as it is tried again', async () => {
+    const restore = preferMotion(false)
+    try {
+      const draw = (error?: string): React.ReactElement => (
+        <BreakParentSheet
+          preview={preview}
+          error={error}
+          onKeep={() => {}}
+          onBreak={() => {}}
+        />
+      )
+      const line = (): Element | null =>
+        document.querySelector('[data-testid="break-parent-error"]')
+      await mount(draw())
+      expect(line()).equals(null)
+      await redraw(draw('Relationship changed. Retry.'))
+      expect(line()?.textContent).equals('Relationship changed. Retry.')
+      await redraw(draw(''))
+      // Still drawn, with its words, while it closes.
+      expect(line()?.textContent).equals('Relationship changed. Retry.')
+      await settle(EXIT_MS + 150)
+      expect(line()).equals(null)
+    } finally {
+      restore()
+    }
+  })
+  for (const reduced of [false, true])
+    it(`is drawn until it has left${reduced ? ', fading with Reduce Motion' : ''}`, async () => {
+      const restore = preferMotion(reduced)
+      const presence = createModalPresence(1000)
+      try {
+        const draw = (shown: boolean): React.ReactElement => (
+          <ModalPresenceProvider presence={presence}>
+            <HeldSheet>
+              {shown && (
+                <BreakParentSheet
+                  preview={preview}
+                  onKeep={() => {}}
+                  onBreak={() => {}}
+                />
+              )}
+            </HeldSheet>
+          </ModalPresenceProvider>
+        )
+        await mount(draw(true))
+        expect(text()).includes('Break relationship')
+        await redraw(draw(false))
+        expect(text()).includes('Break relationship')
+        await act(async () => {
+          endModalAnimations()
+        })
+        expect(text()).equals('')
+      } finally {
+        restore()
+      }
+    })
 })

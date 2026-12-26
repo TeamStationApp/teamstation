@@ -1095,11 +1095,14 @@ export function DivisionPresentation(
           )}
           {tab === 'teams' && !loading && (
             <View style={styles.section}>
-              {breaker.error !== '' && (
+              <Reveal
+                shown={breaker.error !== ''}
+                gapAfter={theme.rem(theme.spaceMdRem)}
+              >
                 <Text accessibilityRole="alert" style={styles.error}>
                   {breaker.error}
                 </Text>
-              )}
+              </Reveal>
               {mayView ? (
                 <>
                   {(teamActions != null ||

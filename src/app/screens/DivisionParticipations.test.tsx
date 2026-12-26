@@ -4,11 +4,23 @@ import React, { act } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import { asPublicGroup } from '../../common/publicGroups'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import {
+  find,
+  layOutAll,
+  mount,
+  preferMotion,
+  press,
+  redraw,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { EXIT_MS } from '../components/stateMotion'
 import {
   DivisionParticipations,
   participationExplanation
 } from './DivisionParticipations'
+import { managedParticipationHint } from './participationExplanation'
 
 const divisions = ['Winter Weekends', 'Spring Playoffs'].map((name, i) =>
   asPublicGroup({
@@ -19,6 +31,13 @@ const divisions = ['Winter Weekends', 'Spring Playoffs'].map((name, i) =>
     locality: null
   })
 )
+const NONE: ReadonlySet<string> = new Set()
+const SHEET = '[aria-label="Leave division"]'
+/** Waits for the sheet to slide away, as it does once answered. */
+const sheetLeaves = async (): Promise<void> => {
+  await settle(EXIT_MS + 150)
+  expect(document.querySelector(SHEET)).equals(null)
+}
 describe('confirmed division participation departure', () => {
   afterEach(unmount)
   const client = (): TeamStationClient =>
@@ -29,6 +48,8 @@ describe('confirmed division participation departure', () => {
       <DivisionParticipations
         client={api}
         teamId="canonical"
+        teamName="Bluebirds"
+        managedIds={NONE}
         divisions={[]}
         onLeft={() => {}}
       />
@@ -39,6 +60,8 @@ describe('confirmed division participation departure', () => {
       <DivisionParticipations
         client={api}
         teamId="canonical"
+        teamName="Bluebirds"
+        managedIds={NONE}
         divisions={divisions}
         disabled
         onLeft={() => {}}
@@ -60,6 +83,8 @@ describe('confirmed division participation departure', () => {
       <DivisionParticipations
         client={api}
         teamId="canonical"
+        teamName="Bluebirds"
+        managedIds={NONE}
         divisions={divisions}
         onLeft={() => {}}
       />
@@ -75,7 +100,7 @@ describe('confirmed division participation departure', () => {
     await press('Leave division Winter Weekends')
     expect(text()).includes('Leave Winter Weekends?')
     await press('Cancel')
-    expect(document.querySelector('[aria-label="Leave division"]')).equals(null)
+    await sheetLeaves()
     await press('Leave division Spring Playoffs')
     await press('Cancel division departure')
     expect(writes).equals(0)
@@ -92,6 +117,8 @@ describe('confirmed division participation departure', () => {
       <DivisionParticipations
         client={api}
         teamId="canonical"
+        teamName="Bluebirds"
+        managedIds={NONE}
         divisions={divisions}
         onLeft={() => {
           refreshed++
@@ -104,7 +131,7 @@ describe('confirmed division participation departure', () => {
     expect(refreshed).equals(0)
     await press('Leave Spring Playoffs')
     expect(refreshed).equals(1)
-    expect(document.querySelector('[aria-label="Leave division"]')).equals(null)
+    await sheetLeaves()
   })
   it('guards duplicate taps, busy dismissal and a completion after unmount', async () => {
     const api = client()
@@ -121,6 +148,8 @@ describe('confirmed division participation departure', () => {
       <DivisionParticipations
         client={api}
         teamId="canonical"
+        teamName="Bluebirds"
+        managedIds={NONE}
         divisions={divisions}
         onLeft={() => {
           refreshed++
@@ -155,6 +184,8 @@ describe('confirmed division participation departure', () => {
       <DivisionParticipations
         client={api}
         teamId="canonical"
+        teamName="Bluebirds"
+        managedIds={NONE}
         divisions={divisions}
         onLeft={() => {}}
       />
@@ -163,5 +194,103 @@ describe('confirmed division participation departure', () => {
     await press('Leave Winter Weekends')
     expect(text()).includes('Participation could not end. Retry.')
     await press('Cancel')
+  })
+  describe('of a division that manages the team', () => {
+    let restore: (() => void) | undefined
+    afterEach(() => {
+      restore?.()
+      restore = undefined
+    })
+    const draw = (
+      api: TeamStationClient,
+      shown = divisions,
+      managed: ReadonlySet<string> = new Set(['division-0'])
+    ): React.ReactElement => (
+      <DivisionParticipations
+        client={api}
+        teamId="canonical"
+        teamName="Bluebirds"
+        divisions={shown}
+        managedIds={managed}
+        onLeft={() => {}}
+      />
+    )
+    const row = (name: string): HTMLElement | undefined =>
+      find(`Leave division ${name}`)
+
+    it('says that its management ends too, and says nothing of one that manages nothing', async () => {
+      await mount(draw(client()))
+      expect(text()).includes(managedParticipationHint)
+      expect(text()).not.includes(participationExplanation)
+      await press('Leave division Winter Weekends')
+      expect(document.querySelector(SHEET)?.textContent).includes(
+        'Winter Weekends also stops managing Bluebirds, and its administrators lose their access to the team. Scheduled games stay as they are.'
+      )
+      await press('Cancel')
+      await sheetLeaves()
+      await press('Leave division Spring Playoffs')
+      expect(document.querySelector(SHEET)?.textContent)
+        .includes(participationExplanation)
+        .and.not.includes('managing')
+    })
+
+    it('closes the row that left with its height, and cross-fades the hint', async () => {
+      restore = preferMotion(false)
+      const api = client()
+      await mount(draw(api))
+      await redraw(draw(api, divisions.slice(1), NONE))
+      // Both are drawn as they give way.
+      expect(row('Winter Weekends')).not.equals(undefined)
+      expect(text())
+        .includes(managedParticipationHint)
+        .and.includes(participationExplanation)
+      await settle(EXIT_MS + 150)
+      expect(row('Winter Weekends')).equals(undefined)
+      expect(row('Spring Playoffs')).not.equals(undefined)
+      expect(text()).not.includes(managedParticipationHint)
+    })
+
+    it('shows a refusal in the sheet, over rows that stay', async () => {
+      const api = client()
+      api.endParticipation = async () => {
+        throw new Error('This change leaves the team with no administrator.')
+      }
+      await mount(draw(api))
+      await press('Leave division Winter Weekends')
+      expect(
+        document.querySelector('[data-testid="confirmed-action-error"]')
+      ).equals(null)
+      await press('Leave Winter Weekends')
+      expect(
+        document.querySelector(
+          `${SHEET} [data-testid="confirmed-action-error"]`
+        )?.textContent
+      ).equals('This change leaves the team with no administrator.')
+      expect(row('Winter Weekends')).not.equals(undefined)
+    })
+
+    it('closes its section with the last row while the sheet still slides down', async () => {
+      restore = preferMotion(false)
+      const api = client()
+      api.endParticipation = async () => {}
+      const section = (): Element | null =>
+        document.querySelector('[data-testid="division-participations"]')
+      await mount(draw(api, divisions.slice(0, 1)))
+      await layOutAll()
+      await press('Leave division Winter Weekends')
+      await press('Leave Winter Weekends')
+      await redraw(draw(api, [], NONE))
+      expect(section()?.textContent)
+        .includes('DIVISION PARTICIPATIONS')
+        .and.includes(managedParticipationHint)
+        .and.includes('Winter Weekends')
+      expect(document.querySelector(SHEET)).not.equals(null)
+      await settle(400)
+      expect(section()).equals(null)
+      expect(document.querySelector(SHEET)).equals(null)
+      // One added is a section again.
+      await redraw(draw(api, divisions.slice(1), NONE))
+      expect(section()?.textContent).includes('Spring Playoffs')
+    })
   })
 })

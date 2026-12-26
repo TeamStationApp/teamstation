@@ -32,6 +32,7 @@ import { AppHeader } from './AppHeader'
 import { Button } from './Button'
 import { DangerText } from './DangerText'
 import { PeopleList, peopleSubtitle, PersonRow } from './PeopleList'
+import { EXIT_MS } from './stateMotion'
 import { leagueTint, personTint, teamTint } from './teamTile'
 import { useConfirmedAction } from './useConfirmedAction'
 
@@ -56,6 +57,8 @@ const group = (kind: 'team' | 'division' | 'league', id = 'one'): PublicGroup =>
     locality: null
   })
 const api = new TeamStationClient({ baseUrl: '/api/v1' })
+/** The teams the division manages. */
+const MANAGED: ReadonlySet<string> = new Set(['two'])
 function rgb(hex: string): string {
   return `rgb(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`
 }
@@ -66,6 +69,11 @@ function tileColour(letters: string): string {
   )
   if (leaf?.parentElement == null) throw new Error(`no tile ${letters}`)
   return getComputedStyle(leaf.parentElement).backgroundColor
+}
+/** Waits for the confirmation to slide away. */
+const sheetLeaves = async (): Promise<void> => {
+  await settle(EXIT_MS + 150)
+  expect(find('Confirm end participation')).equals(undefined)
 }
 describe('relationship list presentation and confirmation', () => {
   afterEach(async () => {
@@ -205,6 +213,7 @@ describe('relationship list presentation and confirmation', () => {
       <ScopedThemeProvider theme={{ ...tsBallpark, rem: value => value * 24 }}>
         <ParticipationList
           client={api}
+          managedIds={MANAGED}
           owner={{ kind: 'division', id: 'division', name: 'Demo Division' }}
           groups={[
             { ...group('team'), name: 'Willow Woods Westward Wanderers' }
@@ -229,7 +238,7 @@ describe('relationship list presentation and confirmation', () => {
     expect(card.contains(name)).equals(true)
     await press('End participation for Willow Woods Westward Wanderers')
     await press('Cancel')
-    expect(find('Confirm end participation')).equals(undefined)
+    await sheetLeaves()
     expect(writes).equals(0)
   })
   it('uses the team id’s tint and facts, without inventing absent details', async () => {
@@ -298,6 +307,7 @@ describe('relationship list presentation and confirmation', () => {
     await render(
       <ParticipationList
         client={api}
+        managedIds={MANAGED}
         owner={{ kind: 'division', id: 'division', name: 'Demo Division' }}
         groups={[group('team'), group('team', 'two')]}
         onLeft={() => changed++}
@@ -305,9 +315,19 @@ describe('relationship list presentation and confirmation', () => {
     )
     await press('End participation for Demo two')
     expect(text()).includes('End participation for Demo two in Demo Division?')
+    expect(text()).includes(
+      'Demo Division also stops managing Demo two, and its administrators lose their access to the team. Scheduled games stay as they are.'
+    )
     expect(calls).length(0)
     await press('Cancel participation end')
     expect(calls).length(0)
+    await sheetLeaves()
+    await press('End participation for Demo one')
+    expect(text()).includes(
+      'Ending participation leaves all scheduled games and management parents unchanged.'
+    )
+    await press('Cancel participation end')
+    await sheetLeaves()
     await press('End participation for Demo two')
     await press('Confirm end participation')
     expect(text()).includes('Try this again')
@@ -331,6 +351,7 @@ describe('relationship list presentation and confirmation', () => {
     ): React.ReactElement => (
       <ParticipationList
         client={api}
+        managedIds={MANAGED}
         owner={{ kind: 'division', id: 'division', name: 'Demo Division' }}
         groups={groups}
         disabled={disabled}
@@ -340,11 +361,11 @@ describe('relationship list presentation and confirmation', () => {
     await render(draw(false))
     await press('End participation for Demo one')
     await render(draw(true))
-    expect(find('Confirm end participation')).equals(undefined)
+    await sheetLeaves()
     await render(draw(false))
     await press('End participation for Demo one')
     await render(draw(false, []))
-    expect(find('Confirm end participation')).equals(undefined)
+    await sheetLeaves()
     expect(writes).equals(0)
   })
   it('ignores old writes across a new group or client and permits the new visit', async () => {
@@ -361,6 +382,7 @@ describe('relationship list presentation and confirmation', () => {
     ): React.ReactElement => (
       <ParticipationList
         client={client}
+        managedIds={MANAGED}
         owner={{ kind: 'division', id, name: 'Demo Division' }}
         groups={[group('team')]}
         onLeft={() => refreshed++}

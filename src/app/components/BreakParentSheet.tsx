@@ -4,7 +4,9 @@ import { Pressable, Text, View } from 'react-native'
 import type { ParentPreview } from '../../common/groupLinks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { Expanding } from './Expanding'
 import { Modal } from './Modal'
+import { useMotionPreference } from './useMotionPreference'
 
 export interface BreakParentSheetProps {
   preview: ParentPreview
@@ -24,7 +26,8 @@ export interface BreakParentSheetProps {
  *
  * The preview's first lines are the links that will go, one per effect, and
  * those lead in bold: they are what the person is deciding. What stays the
- * same and the divisions' time frames follow in the quieter style.
+ * same and the divisions' time frames follow in the quieter style. In a
+ * `HeldSheet` it slides back down as it leaves.
  */
 export function BreakParentSheet(
   props: BreakParentSheetProps
@@ -43,12 +46,13 @@ export function BreakParentSheet(
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const reduced = useMotionPreference(true)
   const changes = preview.explanation.slice(0, preview.effects.length)
   const notes = preview.explanation.slice(preview.effects.length)
   return (
     <Modal
       transparent
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       visible
       onRequestClose={() => {
         if (!busy) onKeep()
@@ -79,11 +83,15 @@ export function BreakParentSheet(
               {line}
             </Text>
           ))}
-          {error != null && error !== '' && (
+          <Expanding
+            testID="break-parent-error"
+            open={error != null && error !== ''}
+            gap={theme.rem(theme.spaceSmRem)}
+          >
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
-          )}
+          </Expanding>
           <Button
             label={confirmLabel}
             color={danger ? theme.dangerColor : undefined}

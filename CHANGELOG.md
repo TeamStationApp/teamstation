@@ -96,6 +96,9 @@
 - added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
 - changed: A team a division manages always plays in that division: creating a team in a division, linking one to it, accepting such a link or merging two teams also adds the team to the division, so it is listed there and can be drafted for. A team that plays in another division of the season is refused by name, and nothing changes; moving it from one to the other is one change
 - changed: The review of a change of parents says in which divisions a team starts and stops playing
+- changed: Ending a team's participation in a division that manages it, from the team's or the division's settings, also ends that management, and the confirmation says so. It is refused when the team would be left with no administrator, and the administrators of both are told
+- changed: Settings: a team's divisions and parent organizations, and a division's participating teams, close up smoothly as one leaves, and the review of leaving a parent slides away as it came
+- changed: API: `DELETE /divisions/{divisionId}/memberships/{teamId}` also removes the division as the team's parent, and answers 409 when that would leave the team with no administrator
 - fixed: Adding to a draft a team that cannot be drafted for names the team and says what it needs
 - changed: API: `POST /teams` with a division as its parent, and `PUT /parent-links` and accepted parent requests that attach a team to a division, also add the team to the division, and answer 409 naming the team and both divisions when it plays in another of the season; `POST /parent-previews` says in `explanation` where each team starts and stops playing
 - added: Home has a Seasons section above Divisions, listing the seasons your divisions are in, newest first

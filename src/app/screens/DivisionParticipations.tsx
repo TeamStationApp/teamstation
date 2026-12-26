@@ -1,50 +1,51 @@
 import React from 'react'
-import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
-import { SectionHeader } from '../components'
-import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { participationExplanation } from './participationExplanation'
+import {
+  managedParticipationHint,
+  participationExplanation
+} from './participationExplanation'
 import { ParticipationList } from './ParticipationList'
 
 export { participationExplanation } from './participationExplanation'
 
-/** Competition membership is independent of the team's management parents. */
+/** The divisions a team plays in, and what leaving one of them ends. */
 export function DivisionParticipations({
   client,
   teamId,
+  teamName,
   divisions,
+  managedIds,
+  gapBefore,
   disabled = false,
   onLeft
 }: {
   client: TeamStationClient
   teamId: string
+  teamName: string
   divisions: PublicGroup[]
+  /** The divisions that manage the team. */
+  managedIds: ReadonlySet<string>
+  /** The gap its parent leaves before it. */
+  gapBefore?: number
   disabled?: boolean
   onLeft: () => void
-}): React.ReactElement | null {
-  const styles = getStyles(useTheme())
-  if (divisions.length === 0) return null
+}): React.ReactElement {
   return (
-    <View style={styles.section} testID="division-participations">
-      <SectionHeader title="Division Participations" />
-      <Text style={styles.hint}>{participationExplanation}</Text>
-      <ParticipationList
-        client={client}
-        owner={{ kind: 'team', id: teamId, name: '' }}
-        groups={divisions}
-        disabled={disabled}
-        onLeft={onLeft}
-      />
-    </View>
+    <ParticipationList
+      client={client}
+      owner={{ kind: 'team', id: teamId, name: teamName }}
+      groups={divisions}
+      managedIds={managedIds}
+      hint={
+        divisions.some(division => managedIds.has(division.id))
+          ? managedParticipationHint
+          : participationExplanation
+      }
+      gapBefore={gapBefore}
+      disabled={disabled}
+      onLeft={onLeft}
+    />
   )
 }
-const getStyles = cacheStyles((theme: Theme) => ({
-  section: { gap: theme.rem(0.75) },
-  hint: {
-    fontSize: theme.rem(0.875),
-    lineHeight: theme.rem(1.35),
-    color: theme.secondaryTextColor
-  }
-}))

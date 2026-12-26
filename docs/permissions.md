@@ -457,7 +457,7 @@ A team can never be a parent, so links can't form a loop.
 - **Breaking** a link immediately takes those inherited roles away. Roles given directly on the child stay. A change that would leave a previously administered group without an active administrator is refused; a complete move to another administered parent is allowed.
 - A team's chats are moderated, and their history approved, by the team's admins and coaches, including those inherited through its parent links. Admins and staff of a division the team only competes in, without a parent link, don't moderate them.
 - A team a division is parent of **always plays in that division**. Adding the link, however it is added, also adds the team's participation ([section 8](#8-competing-in-a-division-is-not-having-a-parent)), and the preview says "Tigers also plays in 12U." It is refused when the team plays in another division of the same season: "Tigers already plays in 10U this season". Moving the team from that division to the other in one batch is allowed: the team stops playing in the one it leaves.
-- Breaking a link leaves the team's participation as it is.
+- Breaking a link leaves the team's participation as it is. Ending the participation of a team the division is parent of breaks the link too ([section 8](#8-competing-in-a-division-is-not-having-a-parent)).
 - A parent link **never touches** rosters, games or results. A change that starts or ends no participation says: "Only management permissions change. Competition memberships, rosters, games and results are preserved." The parent's admins and staff do appear on the child team's roster, with a pill naming where their role comes from ([section 13](#13-the-team-roster)).
 
 A few links follow automatically:
@@ -501,6 +501,8 @@ A team **competes in** a division when it is on that division's schedule and sta
 | How to end it                                           | **Break parent relationship** (either side) | **End participation** (either side). Games are kept.                    |
 
 The rule goes one way. A team with a parent division always competes in it, but a team can compete in a division it has no parent link to (the Falcons in [section 1](#1-leagues-divisions-and-teams)), and competing alone never makes the division its parent.
+
+**Ending the participation of a team the division manages ends both.** An admin of either side does it, and the confirmation says so: "10U also stops managing Tigers, and its administrators lose their access to the team. Scheduled games stay as they are." It is refused when the team would be left with no administrator. Otherwise the admins of both get a notice, "Parent relationships updated". Rosters, games and results stay, and the Auto-Scheduler no longer schedules the team in that division.
 
 **Participation grants bounded scheduling consent.** A division's administrators,
 whether appointed directly or inherited from a management parent, can schedule
@@ -693,7 +695,7 @@ Other game rules:
 - **A name lives in the person's account, and nowhere else.** Plays, highlights, lineups, default lineups, the scoreboard, the announcer and notifications all read a person's name from their account when they are shown, so a rename, or an account deletion (which renames it "Deleted user"), shows on every one of them at once. Nothing keeps a copy that could go on showing an old name. The one exception is a player typed into a game with no account, whose typed name is all there is of them.
 - **A game-only player's name is corrected on their account.** A game-only player (added for one game, who does not sign in) is renamed from the scoring roster editor by whoever may save their side's lineup: that team's coach or an assistant, or anyone who may score the game. The correction renames their account, so it shows wherever they appear. A player who signs in keeps their own name, and a deleted account cannot be renamed.
 - **Non-members see no faces.** In the non-member view, the roster has no photos and its rows don't open player pages.
-- **Every group keeps at least one active admin.** Direct admin roles, team owner or manager memberships, and admin roles inherited from a league or division count. The account must be able to sign in, not suspended, and not closed into another account. Site-administrator status alone does not count. Removing a role, deleting an account or changing parent links is refused if it would leave a previously administered group without an administrator. Placeholder teams are the exception, since they use a custodian instead.
+- **Every group keeps at least one active admin.** Direct admin roles, team owner or manager memberships, and admin roles inherited from a league or division count. The account must be able to sign in, not suspended, and not closed into another account. Site-administrator status alone does not count. Removing a role, deleting an account, changing parent links or ending a managed team's participation is refused if it would leave a previously administered group without an administrator. Placeholder teams are the exception, since they use a custodian instead.
 - **Inherited administration needs no duplicate grant.** Creating a division or team skips an explicit admin grant when the creator already administers it through an active league or division role. Existing covered grants are cleaned up; owner and manager memberships stay. A standalone creator, or a site admin without a qualifying parent role, still receives an explicit grant. Until the ownership cutover fixes each team's parents, the cutover may still choose another parent or league for a team, so inheritance doesn't stand in for a team's direct admins: a site admin's new team still gets their grant (any other creator owns it), cleanup leaves team grants alone, a team's last direct admin can't leave on inherited coverage, and scheduling a team's games in a division still takes a direct admin of the team or an admin of that division. Cleanup runs once, when the migration does: on a node that cuts over later, team grants that the cutover makes covered stay in place.
 - **New admins must be real, verified accounts.** They must have signed in and verified their email.
 - **Leaving.** Anybody can leave a group or step down from one of their roles, an admin as long as an active administrator remains, directly or through a parent.
@@ -868,6 +870,9 @@ Yes, for example a regular-season division and its playoffs, but both must be in
 
 **Does a team our division manages play in the division?**
 Yes. Making a team in a division, or linking one to it as a team the division manages, also puts the team in the division, so it can be scheduled and drafted for there. A team that already plays in another division of that season has to leave it first.
+
+**A team our division manages left the division. Do we still manage it?**
+No. Leaving a division, or being taken out of it, also ends that division's management of the team. The team keeps its league, its other divisions, its roster and its games.
 
 **What's the difference between a team with a parent division and a placeholder team kept by a division?**
 A team with a parent has its own admins, and the division's admins manage it _alongside_ them. A placeholder has no admins of its own: the custodian is its only management, and only until a real admin takes it over.
