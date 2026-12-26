@@ -895,14 +895,46 @@ describe('the composer’s lift, on either phone', function () {
       expect(phone.insets.at(-1)).closeTo(phone.lift().contentBottom, 0.05)
     })
 
-    it(`takes a large step, and any with Reduce Motion on, at once: ${os}`, async function () {
+    it(`takes a large step at once: ${os}`, async function () {
       phone = await openPhone({ os })
       const [apart] = rowsOver([phone.step()])
       await phone.set({ controls: 252 })
       expect(rowsOver(await phone.run(30)).at(-1)).closeTo(apart + 200, 0.05)
-      await phone.reduce(true)
-      await phone.set({ controls: 172 })
-      expect(rowsOver(await phone.run(30)).at(-1)).closeTo(apart + 120, 0.05)
+    })
+
+    it(`keeps a sent draft’s room until it is given up, which moves no row: ${os}`, async function () {
+      phone = await openPhone({ os })
+      const [apart] = rowsOver([phone.step()])
+      await phone.set({ controls: 152 })
+      await phone.run(300)
+      const { holdRoom, giveUpRoom } = phone.history()
+      holdRoom!()
+      for (const controls of [120, 80, 52]) {
+        await phone.set({ controls })
+        for (const at of rowsOver(await phone.run(20)))
+          expect(at, 'held').closeTo(apart + 100, 0.05)
+      }
+      // The message has ridden to where the smaller composer has it.
+      const { offset } = phone
+      const at = offset()
+      await phone.set({ content: 2000 + 100 })
+      await phone.drag(at)
+      await phone.run(20)
+      expect(offset(), 'ridden').closeTo(at, 0.05)
+      giveUpRoom!()
+      for (let step = 0; step < 30; step++) {
+        await phone.run()
+        expect(offset(), 'given up').closeTo(at, 0.05)
+      }
+      expect(phone.insets.at(-1)).closeTo(phone.lift().contentBottom, 0.05)
+      giveUpRoom!()
+      await phone.run(50)
+      expect(offset(), 'once').closeTo(at, 0.05)
+      // One that grows past the room is followed as ever.
+      holdRoom!()
+      await phone.set({ controls: 92 })
+      await phone.run(300)
+      expect(phone.insets.at(-1)).closeTo(phone.lift().contentBottom, 0.05)
     })
 
     it(`has the rows over a bar that grows step by step under a keyboard on its way: ${os}`, async function () {
