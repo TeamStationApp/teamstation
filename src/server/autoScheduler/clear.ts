@@ -38,8 +38,12 @@ interface Left {
 /**
  * The chosen divisions' games in the range, and their proposals still waiting,
  * a crossover filed in another division for its away team here included, and
- * what the person may clear of them. A crossover with a league they do not
- * administer is left.
+ * what the person may clear of them. A crossover on the schedule with a league
+ * they do not administer is left, and so is one still waiting that such a
+ * league filed. A waiting request their own side sent or already accepted is
+ * withdrawn, whichever league it is with: anyone may take their side's word
+ * back without approval (`canWithdrawGameRequest`), and it would otherwise put
+ * a game on the schedule just cleared.
  */
 async function selectedGames(
   trx: Db,

@@ -270,6 +270,12 @@ describe('the sheet that clears games and practices', function () {
         ({ title }) => title === 'Pending game requests to withdraw'
       )?.titleNumberOfLines
     ).equals(2)
+    const whose = 'Requests your side sent or already accepted'
+    expect(standingText()).includes(whose)
+    await unmount()
+    await open()
+    await press('Review clearing')
+    expect(text()).not.includes(whose)
   })
 
   it('says how many interleague games it leaves, and with whose league', async function () {

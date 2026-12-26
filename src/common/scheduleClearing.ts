@@ -16,11 +16,12 @@ export interface ClearCounts {
 }
 
 export interface ClearReview extends ClearCounts {
+  /** The waiting game requests the person's side sent or already accepted. */
   pendingRequests: number
   /**
-   * Games between two divisions, on the schedule or waiting for approval,
-   * left because the other team's league is not the person's to clear, and
-   * those leagues' names.
+   * Games between two divisions left because the other team's league is not
+   * the person's to clear: those on the schedule, and those waiting for
+   * approval that such a league filed. And those leagues' names.
    */
   interleagueLeft: { games: number; leagueNames: string[] }
   reviewToken: string
