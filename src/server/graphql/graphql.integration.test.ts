@@ -130,6 +130,32 @@ describe('the GraphQL API', function () {
       })
       .where('id', '=', f.games[0].id)
       .execute()
+    // The Hawks' other game kept its innings, and the home side made no play
+    // in the bottom of the second: its runs skip that half.
+    await f.h.db
+      .updateTable('games')
+      .set({
+        linescore: JSON.stringify({
+          away: {
+            runs: [1, 0, 2],
+            r: 3,
+            h: 5,
+            e: 0,
+            bb: 1,
+            k: 2,
+            hr: 0,
+            hbp: 0
+          },
+          home: { runs: [0, 1], r: 1, h: 3, e: 1, bb: 0, k: 4, hr: 0, hbp: 0 },
+          innings: [
+            { num: 1, away: { runs: 1 }, home: { runs: 0 } },
+            { num: 2, away: { runs: 0 }, home: {} },
+            { num: 3, away: { runs: 2 }, home: { runs: 1 } }
+          ]
+        })
+      })
+      .where('id', '=', f.games[1].id)
+      .execute()
   })
 
   after(async function () {
@@ -346,6 +372,45 @@ describe('the GraphQL API', function () {
       expect(game.boxScore.pitching).deep.equals([
         { player: { name: 'Ben Chapman' }, ip: '6.0', era: 2 }
       ])
+    })
+
+    const INNINGS = `query ($game: ID!) {
+      game(id: $game) {
+        nonMemberView
+        lineScore {
+          home { runs r h }
+          innings { num away { runs } home { runs } }
+        }
+      }
+    }`
+    const PLACED = [
+      { num: 1, away: { runs: 1 }, home: { runs: 0 } },
+      { num: 2, away: { runs: 0 }, home: { runs: null } },
+      { num: 3, away: { runs: 2 }, home: { runs: 1 } }
+    ]
+
+    it('places each run in its inning, a half with no plays as null', async function () {
+      const answer = await ask(104, INNINGS, { game: f.games[1].id })
+      expect(answer.body.errors).equals(undefined)
+      const line = answer.body.data.game.lineScore
+      // runs alone would put the home side's run in the second.
+      expect(line.home.runs).deep.equals([0, 1])
+      expect(line.innings).deep.equals(PLACED)
+    })
+
+    it('gives a non-member the innings’ numbers and runs, and no other totals', async function () {
+      const answer = await ask(207, INNINGS, { game: f.games[1].id })
+      const game = answer.body.data.game
+      expect(game.nonMemberView).equals(true)
+      expect(game.lineScore.innings).deep.equals(PLACED)
+      expect(game.lineScore.home).deep.equals({ runs: [0, 1], r: 1, h: null })
+    })
+
+    it('answers null innings for a line score stored without them', async function () {
+      const answer = await ask(104, INNINGS, { game: f.games[0].id })
+      expect(answer.body.errors).equals(undefined)
+      expect(answer.body.data.game.lineScore.innings).equals(null)
+      expect(answer.body.data.game.lineScore.home.runs).deep.equals([2, 0, 4])
     })
 
     it('reads a team’s games, each as the game route gives it', async function () {
