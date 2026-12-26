@@ -57,17 +57,12 @@ export interface SeasonScreenProps {
   onCreateDivision: (league: GroupRef, seasonId: string) => void
   /** A division with no league, linked into the league and this season. */
   onLink: (choice: GroupLinkChoice) => void
-<<<<<<< origin/develop
-  /** The league's Auto-Scheduler, for its admins. */
-  onAutoScheduler?: (league: GroupRef) => void
+  /** The league's Auto-Scheduler on this season, for its admins. */
+  onAutoScheduler?: (league: GroupRef, seasonId: string) => void
   /** The season's assessments, for its admins and its assessors. */
   onAssessments?: (league: GroupRef, seasonId: string) => void
   /** The season's drafts, for its admins and head coaches of a team in one. */
   onDrafts?: (league: GroupRef, seasonId: string) => void
-=======
-  /** The league's Auto-Scheduler on this season, for its admins. */
-  onAutoScheduler?: (league: GroupRef, seasonId: string) => void
->>>>>>> paul/schedulingImprovements
 }
 
 const NO_DIVISIONS: SeasonDivision[] = []
@@ -385,7 +380,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
         <View style={styles.page}>
           <Card style={styles.identity}>
             <CardThemeScope>
-<<<<<<< origin/develop
               <View style={styles.identityTop}>
                 <GroupEmblem {...leagueEmblem} size={2.25} />
                 <View
@@ -408,18 +402,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               <Text style={styles.meta}>
                 {seasonPeriodLabel(season.startsOn, season.endsOn)}
               </Text>
-=======
-              <ListCard>
-                <ListRow
-                  title="Auto-Scheduler"
-                  subtitle="Fields, division settings and schedules"
-                  emblemIcon="event"
-                  onPress={() => {
-                    props.onAutoScheduler?.(league, seasonId)
-                  }}
-                />
-              </ListCard>
->>>>>>> paul/schedulingImprovements
             </CardThemeScope>
           </Card>
           <View style={styles.section}>
@@ -534,7 +516,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                     subtitle="Fields, division settings and schedules"
                     emblemIcon="event"
                     onPress={() => {
-                      props.onAutoScheduler?.(league)
+                      props.onAutoScheduler?.(league, seasonId)
                     }}
                   />
                 </ListCard>

@@ -2,7 +2,7 @@ import React from 'react'
 import type { ViewProps } from 'react-native'
 import Animated from 'react-native-reanimated'
 
-import { useEasedOpacity } from '../EasedHolds'
+import { useHeldOpacity } from '../EasedHolds'
 import { GATED_OPACITY } from './settingRowStyles'
 
 /**
@@ -17,7 +17,7 @@ export function GatedView({
 }: Omit<ViewProps, 'accessibilityState' | 'aria-disabled'> & {
   gated: boolean
 }): React.ReactElement {
-  const held = useEasedOpacity(gated ? GATED_OPACITY : 1)
+  const held = useHeldOpacity(gated ? GATED_OPACITY : 1)
   return (
     <Animated.View
       {...props}

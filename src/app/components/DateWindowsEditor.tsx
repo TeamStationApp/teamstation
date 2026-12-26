@@ -23,13 +23,13 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionRow, CardThemeScope } from './ActionRow'
 import { dateLabel } from './BlackoutDatesEditor'
 import { BluePillButton } from './BluePillButton'
-import { CrossFade } from './CrossFade'
 import {
   DateRangeDialog,
   DateRangeRow,
   type DateRangeRowProps,
   dateRangeText
 } from './DateRangeRow'
+import { InPlaceFade } from './InPlaceFade'
 import { ListCard } from './ListCard'
 import {
   CarriedFade,
@@ -41,7 +41,7 @@ import {
   useTakenBack
 } from './Moved'
 import { useKeptDialog } from './PickerDialog'
-import { useReorderedTransition } from './presenceMotion'
+import { useReorderedRows } from './presenceMotion'
 import { ControlsBusy, LIT, RemoveText } from './RemoveText'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import {
@@ -742,7 +742,10 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
   const shifted = useShifted(keys)
   // Nothing here is dragged.
   const dropped = useRef(false)
-  const reordered = useReorderedTransition(keys.join(' '), dropped)
+  const { rows: ordered, layout: reordered } = useReorderedRows(
+    cards.entries,
+    dropped
+  )
   useTakenBack(reordered != null)
   const { moved, resized } = useMovedAround(
     // A card's dates and its note may each take another number of lines, and
@@ -768,7 +771,7 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
       </Reveal>
       <WindowsSaving.Provider value={saving}>
         <ControlsBusy.Provider value={busy}>
-          {cards.entries.map(({ key, item, shown, fresh }) => {
+          {ordered.map(({ key, item, shown, fresh }) => {
             const index = places.get(key)
             const own = resized.has(key)
             return (
@@ -803,11 +806,11 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
         gapAfter={gap}
         layout={error === '' || resized.has(ERROR) ? undefined : moved}
       >
-        <CrossFade id={error} hold>
+        <InPlaceFade id={error} hold>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
-        </CrossFade>
+        </InPlaceFade>
       </Reveal>
       <Reveal shown={full} gapAfter={gap} layout={full ? moved : undefined}>
         <Text style={styles.empty}>{`At most ${max} date windows.`}</Text>

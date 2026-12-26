@@ -12,7 +12,7 @@ import type {
 } from '../../common/practicePreviews'
 import { Button, ListCard, ListRow, Screen, SectionHeader } from '../components'
 import { CardSwap } from '../components/CardSwap'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { NameLine } from '../components/NameLine'
 import { Reveal } from '../components/Reveal'
 import { usePaneWidth } from '../components/useBreakpoint'
@@ -199,7 +199,7 @@ export function PracticePreviewScreen({
             style={styles.secondary}
           />
         </View>
-        <CrossFade
+        <InPlaceFade
           id={preview != null ? 'loaded' : error === '' ? 'loading' : 'error'}
         >
           {preview == null ? (
@@ -328,7 +328,7 @@ export function PracticePreviewScreen({
               </View>
             </CardSwap>
           )}
-        </CrossFade>
+        </InPlaceFade>
       </View>
     </Screen>
   )

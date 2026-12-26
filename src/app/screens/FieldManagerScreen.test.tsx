@@ -17,7 +17,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { NameLine } from '../components/NameLine'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { openSchedulerRun, schedulerRun } from '../scheduling/schedulerRun'
@@ -313,7 +313,7 @@ describe('one league’s Field Manager', () => {
         [...document.querySelectorAll('[role="heading"]')].find(
           node => node.textContent === words
         )!,
-        CrossFade
+        InPlaceFade
       )[0].id
     expect(named()).deep.equals([''])
     expect(titled('The league’s venues')).equals('The league’s venues')
@@ -383,7 +383,7 @@ describe('one league’s Field Manager', () => {
         [...document.querySelectorAll('[dir="auto"]')].find(node =>
           /^No (claimed )?venues/.test(node.textContent ?? '')
         )!,
-        CrossFade
+        InPlaceFade
       )[0].id
     expect(said()).includes('No claimed venues yet.')
     await fill('Search venues', 'zzz')

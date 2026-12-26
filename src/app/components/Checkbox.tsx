@@ -1,8 +1,4 @@
-<<<<<<< origin/develop
 import React, { useEffect, useRef, useState } from 'react'
-=======
-import React from 'react'
->>>>>>> paul/schedulingImprovements
 import {
   type NativeSyntheticEvent,
   Platform,
@@ -12,22 +8,17 @@ import {
 } from 'react-native'
 import Animated, {
   interpolateColor,
-  useAnimatedStyle
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
 } from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
-<<<<<<< origin/develop
 import { EASE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
-=======
-import { useTick } from './useTick'
-
-/** The fill and border of a ticked box. */
-const TICKED = '#1565C0'
-/** The same blue with no alpha: the fill passes through no grey. */
-const UNTICKED_FILL = 'rgba(21, 101, 192, 0)'
->>>>>>> paul/schedulingImprovements
 
 export interface CheckboxModifiers {
   shiftKey?: boolean
@@ -52,22 +43,6 @@ export function Checkbox({
 }: CheckboxProps): React.ReactElement {
   const theme = useTheme()
   const s = getStyles(theme)
-<<<<<<< origin/develop
-=======
-  // Its first draw stands; a tick fades the fill, border and mark in, an
-  // untick out.
-  const { progress, marked } = useTick(checked)
-  const unticked = theme.secondaryTextColor
-  const boxStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      progress.value,
-      [0, 1],
-      [UNTICKED_FILL, TICKED]
-    ),
-    borderColor: interpolateColor(progress.value, [0, 1], [unticked, TICKED])
-  }))
-  const markStyle = useAnimatedStyle(() => ({ opacity: progress.value }))
->>>>>>> paul/schedulingImprovements
   return (
     <Pressable
       accessibilityRole="checkbox"

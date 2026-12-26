@@ -5,7 +5,7 @@ import type { TeamStationClient } from '../../common/api'
 import type { VenueSummary } from '../../common/venues'
 import { Badge, Button, Card, Screen, TextField } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { NameLine } from '../components/NameLine'
@@ -242,9 +242,9 @@ export function FieldManagerScreen({
           size={none}
           gapBefore={gap}
         >
-          <CrossFade id={none}>
+          <InPlaceFade id={none}>
             <Text style={styles.note}>{none}</Text>
-          </CrossFade>
+          </InPlaceFade>
         </MovedReveal>
         <View style={styles.groups}>
           {groups.map(({ group, rows }) => (
@@ -284,11 +284,11 @@ const VenueGroup = React.memo(function VenueGroup({
         size={title}
         style={styles.groupHead}
       >
-        <CrossFade id={title} stays>
+        <InPlaceFade id={title} stays>
           <Text accessibilityRole="header" style={styles.groupTitle}>
             {title}
           </Text>
-        </CrossFade>
+        </InPlaceFade>
       </MovedReveal>
       {entries.map(({ key, item, shown, fresh }) => (
         <MovedReveal

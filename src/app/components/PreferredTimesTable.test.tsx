@@ -10,7 +10,7 @@ import { mount, press, settle, unmount } from '../../test/gameFormDom'
 import { changeTextSize } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { getTheme } from '../theme/ThemeContext'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { PREF_COLUMN_REM, PreferredTimesTable } from './PreferredTimesTable'
 
 const TEAMS = [
@@ -142,7 +142,7 @@ describe('the preferred practice times', () => {
     await show()
     /** The id of the first swap of the hawks' Tuesday, the row's second cell. */
     const swaps = (): string[] =>
-      propsOf<{ id: string }>(CrossFade)
+      propsOf<{ id: string }>(InPlaceFade)
         .map(({ id }) => id)
         .filter(id => id === 'empty' || id === 'filled')
     expect(swaps()).deep.equals(Array(14).fill('empty'))
@@ -337,7 +337,7 @@ describe('the preferred practice times', () => {
       ['1 pasted value is not a time and was left out.', 'error']
     ])
     expect(
-      propsOf<{ id: string }>(CrossFade).filter(({ id }) => id === 'filled')
+      propsOf<{ id: string }>(InPlaceFade).filter(({ id }) => id === 'filled')
     ).length(4)
     cell('hawks', 1).focus()
     await clipboard('paste', 'x\ty')

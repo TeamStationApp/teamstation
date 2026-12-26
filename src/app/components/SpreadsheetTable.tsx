@@ -35,18 +35,14 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { copyChatText } from '../chat/chatClipboard'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardThemeScope } from './ActionRow'
-import { CrossFade } from './CrossFade'
 import {
   revealAboveKeyboard,
   selectAllAfterFocus,
   useHeldOpenCell
 } from './GridNumberCell'
+import { InPlaceFade } from './InPlaceFade'
 import { useMovedAround, useNudge } from './Moved'
-import {
-  EASE_OUT,
-  useReorderedTransition,
-  withPacedTiming
-} from './presenceMotion'
+import { EASE_OUT, useReorderedRows, withPacedTiming } from './presenceMotion'
 import { Reveal, useLeaving } from './Reveal'
 import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
@@ -234,7 +230,7 @@ export function SpreadsheetCells({
 
 /**
  * Focuses what has just been drawn, on the web: while a view fades in
- * (`CrossFade`), the browser hides it until its first frame and it takes no
+ * (`InPlaceFade`), the browser hides it until its first frame and it takes no
  * focus. It stops trying once it is no longer `wanted`, or by the function
  * returned.
  */
@@ -302,7 +298,7 @@ export interface SpreadsheetCellProps {
 }
 
 /**
- * The `CrossFade` id of a cell's open field. Each opening has a field of its
+ * The `InPlaceFade` id of a cell's open field. Each opening has a field of its
  * own: one that is still fading out as the cell opens again has given its
  * text, and takes no more.
  */
@@ -385,7 +381,7 @@ export function SpreadsheetCell(
       style={[openStyle, align === 'left' && styles.cell, box]}
       onLayout={onLayout}
     >
-      <CrossFade id={open ? opening : `value:${text}`}>
+      <InPlaceFade id={open ? opening : `value:${text}`}>
         {open ? (
           <OpenField
             {...props}
@@ -421,7 +417,7 @@ export function SpreadsheetCell(
             </Animated.Text>
           </Pressable>
         )}
-      </CrossFade>
+      </InPlaceFade>
     </View>
   )
 }
@@ -690,6 +686,7 @@ type ColumnShare = SharedValue<number>
  * reads.
  */
 function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
+  key: string
   column: SpreadsheetColumn
   shown: boolean
   share: ColumnShare
@@ -706,7 +703,7 @@ function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
       at = { share: makeMutable(to), to }
       shares.set(key, at)
     }
-    return { column: item, shown, share: at.share }
+    return { key, column: item, shown, share: at.share }
   })
   // After the cells' own effects, by which a new one follows its share.
   useEffect(() => {
@@ -946,11 +943,13 @@ function TableFrame<R extends SpreadsheetRow>({
   const drawn = useLeaving(rows, rowKey)
   // Nothing here is dragged.
   const dropped = useRef(false)
-  const reordered = useReorderedTransition(rows.map(rowKey).join(' '), dropped)
+  const { rows: drawnRows, layout: reordered } = useReorderedRows(
+    drawn.entries,
+    dropped
+  )
   const reduced = useMotionPreference(true)
-  const drawnColumns = useColumns(columns)
-  const columnsReordered = useReorderedTransition(
-    columns.map(rowKey).join(' '),
+  const { rows: drawnColumns, layout: columnsReordered } = useReorderedRows(
+    useColumns(columns),
     dropped
   )
   // With Reduce Motion on, what moves the table cross-fades it whole, except
@@ -968,7 +967,7 @@ function TableFrame<R extends SpreadsheetRow>({
     draw: (row: R) => React.ReactNode,
     onGone?: (key: string) => void
   ): React.ReactElement[] =>
-    drawn.entries.map(({ key, item, shown, fresh }) => (
+    drawnRows.map(({ key, item, shown, fresh }) => (
       <Reveal
         key={key}
         shown={shown}
@@ -1126,11 +1125,11 @@ function TableFrame<R extends SpreadsheetRow>({
     >
       {table}
       <Reveal resizes shown={why !== ''}>
-        <CrossFade id={why} hold>
+        <InPlaceFade id={why} hold>
           <Text accessibilityRole="alert" style={styles.error}>
             {why}
           </Text>
-        </CrossFade>
+        </InPlaceFade>
       </Reveal>
     </Animated.View>
   )
@@ -1139,7 +1138,7 @@ function TableFrame<R extends SpreadsheetRow>({
       {view == null ? (
         card
       ) : (
-        <CrossFade id={reduced ? view : 'moving'}>{card}</CrossFade>
+        <InPlaceFade id={reduced ? view : 'moving'}>{card}</InPlaceFade>
       )}
     </TableContext.Provider>
   )

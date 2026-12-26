@@ -12,8 +12,8 @@ import type {
   SetupDivision
 } from '../../common/divisionScheduling'
 import { Button, Screen, StepHeader } from '../components'
-import { CrossFade } from '../components/CrossFade'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope } from '../components/Moved'
 import { NameLine } from '../components/NameLine'
 import {
@@ -264,7 +264,7 @@ export function FieldRanksScreen({
         </Reveal>
         {divisions != null && (
           <Reveal still appear style={styles.page}>
-            <CrossFade id={heading}>
+            <InPlaceFade id={heading}>
               <View style={styles.heading}>
                 <StepHeader
                   title={heading}
@@ -284,7 +284,7 @@ export function FieldRanksScreen({
                   }
                 />
               </View>
-            </CrossFade>
+            </InPlaceFade>
             <Text style={styles.meta}>
               Tap on the cell for a division or field to edit its priority
               ranking. The higher the number, the higher priority a division has

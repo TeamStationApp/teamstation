@@ -8,11 +8,8 @@ import { useContentInset } from './contentInset'
 import { handbackStyle, useKept } from './glassHandback'
 import { GlassView } from './GlassView'
 import { useHeaderSlot } from './headerSlot'
-<<<<<<< origin/develop
-import { isHandback, usePinned } from './pinnedGlass'
-=======
 import { useMovedBy } from './Moved'
->>>>>>> paul/schedulingImprovements
+import { isHandback, usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import {

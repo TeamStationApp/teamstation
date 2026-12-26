@@ -13,8 +13,8 @@ import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, SectionHeader } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
-import { CrossFade } from '../components/CrossFade'
 import { DateRangeCalendar, DateRangeRow } from '../components/DateRangeRow'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { PickerDialog } from '../components/PickerDialog'
 import { Reveal } from '../components/Reveal'
 import { useOpening } from '../components/SpreadsheetTable'
@@ -140,7 +140,7 @@ export function ScheduleClearSheet({
     >
       <View style={styles.layout}>
         <Reveal resizes>
-          <CrossFade id={page}>
+          <InPlaceFade id={page}>
             {dates ? (
               <DateRangeCalendar {...range} onClose={closeDates} />
             ) : counts === undefined ? (
@@ -264,7 +264,7 @@ export function ScheduleClearSheet({
                 />
               </View>
             )}
-          </CrossFade>
+          </InPlaceFade>
         </Reveal>
         <Reveal shown={failed} gapBefore={gap}>
           <Text accessibilityRole="alert" style={styles.error}>

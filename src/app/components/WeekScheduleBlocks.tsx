@@ -15,19 +15,10 @@ import {
   View
 } from 'react-native'
 import Animated, {
-<<<<<<< origin/develop
-  interpolateColor,
   useAnimatedReaction,
   useAnimatedStyle
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
-=======
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming
-} from 'react-native-reanimated'
->>>>>>> paul/schedulingImprovements
 
 import { clockLabel, compactClockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/weeklyHours'
@@ -37,7 +28,6 @@ import { CardContent } from './Card'
 import { CrossFade } from './CrossFade'
 import { START_FRAMES } from './drawnStart'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
-<<<<<<< origin/develop
 import { FIELD_HEIGHT_REM } from './keyboardGap'
 import { useEasedValue } from './presenceMotion'
 import { Reveal } from './Reveal'
@@ -46,9 +36,6 @@ import {
   useMotionPreference
 } from './useMotionPreference'
 import { WeekDayDim } from './WeekDayDim'
-=======
-import { EASE_OUT } from './presenceMotion'
->>>>>>> paul/schedulingImprovements
 import {
   WEEK_COLUMNS,
   type WeekColumnDay,
@@ -81,6 +68,7 @@ import {
   WeekScheduleTrack,
   type WeekScheduleTrackProps
 } from './WeekScheduleTrack'
+import { OFF_OPACITY } from './weekScheduleTrackParts'
 import { useWideTableHold, type WideTableSpan } from './WideTable'
 
 type Input = React.ComponentRef<typeof TextInput>
@@ -693,15 +681,10 @@ const WeekMessage = React.memo(function WeekMessage({
 })
 
 /**
-<<<<<<< origin/develop
- * A day's button: `Mon` … `Sun` in `Button`'s compact pill shell, a switch
- * that turns the day on or off, its colours easing with the day. On the web Space toggles it here, and Enter
-=======
  * A day's button: `Mon` … `Sun` in `Button`'s compact pill shell, in the
  * blocks' blue, a switch that turns the day on or off. Off, the pill is
- * greyed as the day's column is. On the web Space toggles it here, and Enter
->>>>>>> paul/schedulingImprovements
- * through react-native-web's press responder.
+ * greyed as the day's column is, and eases there and back. On the web Space
+ * toggles it here, and Enter through react-native-web's press responder.
  */
 export interface WeekDayButtonProps {
   day: WeekColumnDay
@@ -720,41 +703,15 @@ export const WeekDayButton = React.memo(function WeekDayButton({
   buttonRef,
   onToggle
 }: WeekDayButtonProps): React.ReactElement {
-<<<<<<< origin/develop
-  const theme = useTheme()
-  const styles = getStyles(theme)
-  const lit = useEasedValue(on ? 1 : 0, startFrames())
+  const styles = getStyles(useTheme())
+  // Its first draw stands; a toggle eases the pill to the day's new state.
+  const lit = useEasedValue(on ? 1 : OFF_OPACITY, startFrames())
+  const fade = useAnimatedStyle(() => ({ opacity: lit.value }))
   // `Button`'s `inert`, for a week turned read-only.
   const shade = useEasedValue(readOnly ? 0.5 : 1, startFrames())
   const dim = useAnimatedStyle(() => ({ opacity: shade.value }))
-  // Android dims each view by itself, so an eased fill over the pill's own
-  // would show both, as one less dim: there the view that dims is the pill,
-  // with the one eased fill and the shadow cast from it.
-  const flat = Platform.OS === 'android'
-  const [down, setDown] = useState(false)
-  const {
-    inputBackgroundColor: onFill,
-    tertiaryTextColor: offFill,
-    scoreActionColor: onText,
-    dayOffTextColor: offText
-  } = theme
-  const fill = useAnimatedStyle(
-    () => ({
-      backgroundColor: interpolateColor(lit.value, [0, 1], [offFill, onFill])
-    }),
-    [offFill, onFill]
-  )
-  const ink = useAnimatedStyle(
-    () => ({ color: interpolateColor(lit.value, [0, 1], [offText, onText]) }),
-    [offText, onText]
-  )
   return (
-    <Animated.View
-      style={[
-        flat && [styles.dayLift, down && !readOnly && styles.lowered, fill],
-        dim
-      ]}
-    >
+    <Animated.View style={dim}>
       <Pressable
         ref={buttonRef}
         testID={`week-day-${day.key}`}
@@ -767,16 +724,6 @@ export const WeekDayButton = React.memo(function WeekDayButton({
         disabled={readOnly}
         hitSlop={DAY_HIT_SLOP}
         onPress={onToggle}
-        {...(flat
-          ? {
-              onPressIn: () => {
-                setDown(true)
-              },
-              onPressOut: () => {
-                setDown(false)
-              }
-            }
-          : {})}
         {...(Platform.OS === 'web'
           ? {
               onKeyDown: (event: NativeSyntheticEvent<unknown>) => {
@@ -787,24 +734,18 @@ export const WeekDayButton = React.memo(function WeekDayButton({
               }
             }
           : {})}
-        style={({ pressed }) => [
-          styles.day,
-          !flat && [
-            styles.dayLift,
-            on ? styles.dayOn : styles.dayOff,
-            pressed && !readOnly && styles.lowered
-          ]
-        ]}
+        style={styles.dayTarget}
       >
-        {/* Over the pill's own fill, which its shadow is cast from. */}
-        {flat ? null : <Animated.View style={[styles.dayFill, fill]} />}
-        <Animated.Text
-          numberOfLines={1}
-          selectable={false}
-          style={[styles.dayLabel, ink]}
-        >
-          {day.short}
-        </Animated.Text>
+        {({ pressed }) => (
+          <Animated.View
+            testID={`week-pill-${day.key}`}
+            style={[styles.day, pressed && !readOnly && styles.lowered, fade]}
+          >
+            <Text numberOfLines={1} selectable={false} style={styles.dayLabel}>
+              {day.short}
+            </Text>
+          </Animated.View>
+        )}
       </Pressable>
     </Animated.View>
   )
@@ -812,65 +753,6 @@ export const WeekDayButton = React.memo(function WeekDayButton({
 
 /** Frames a change here waits before it eases: none on the web. */
 const startFrames = (): number => (Platform.OS === 'web' ? 0 : START_FRAMES)
-=======
-  const styles = getStyles(useTheme())
-  // Its first draw stands; a toggle fades the pill to the day's new state.
-  const opacity = useSharedValue(on ? 1 : DAY_OFF_OPACITY)
-  useEffect(() => {
-    opacity.value = on
-      ? withTiming(1, DAY_ON)
-      : withTiming(DAY_OFF_OPACITY, DAY_OFF)
-  }, [on, opacity])
-  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
-  return (
-    <Pressable
-      ref={buttonRef}
-      testID={`week-day-${day.key}`}
-      accessibilityRole="switch"
-      accessibilityLabel={`${label}: ${day.name}`}
-      accessibilityState={{ checked: on, disabled: readOnly }}
-      // react-native-web does not render `aria-checked` from the state above.
-      aria-checked={on}
-      aria-disabled={readOnly}
-      disabled={readOnly}
-      hitSlop={DAY_HIT_SLOP}
-      onPress={onToggle}
-      {...(Platform.OS === 'web'
-        ? {
-            onKeyDown: (event: NativeSyntheticEvent<unknown>) => {
-              const key = (event.nativeEvent as { key?: string }).key
-              if (key !== ' ') return
-              event.preventDefault()
-              if (!readOnly) onToggle()
-            }
-          }
-        : {})}
-      style={[styles.dayTarget, readOnly && styles.inert]}
-    >
-      {({ pressed }) => (
-        <Animated.View
-          testID={`week-pill-${day.key}`}
-          style={[styles.day, pressed && !readOnly && styles.lowered, fade]}
-        >
-          <Text numberOfLines={1} selectable={false} style={styles.dayLabel}>
-            {day.short}
-          </Text>
-        </Animated.View>
-      )}
-    </Pressable>
-  )
-})
-
-/** An off day's pill, as greyed as its column. */
-const DAY_OFF_OPACITY = 0.5
-/** Opacity only, so Reduce Motion keeps it. */
-const DAY_ON = {
-  duration: 160,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never
-}
-const DAY_OFF = { ...DAY_ON, duration: 120 }
->>>>>>> paul/schedulingImprovements
 
 /** A 48-point target around the 36-point pill. */
 const DAY_HIT_SLOP = { top: 6, bottom: 6 }
@@ -968,27 +850,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderRadius: 18,
     paddingHorizontal: pillPadding(36),
     alignItems: 'center' as const,
-<<<<<<< origin/develop
-    justifyContent: 'center' as const
-  },
-  dayLift: { borderRadius: 18, ...pillShadow(theme) },
-  dayOn: { backgroundColor: theme.inputBackgroundColor },
-  dayOff: { backgroundColor: theme.tertiaryTextColor },
-  dayFill: {
-    position: 'absolute' as const,
-    pointerEvents: 'none' as const,
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    borderRadius: 18
-  },
-=======
     justifyContent: 'center' as const,
     backgroundColor: theme.scoreActionColor,
     ...pillShadow(theme)
   },
->>>>>>> paul/schedulingImprovements
   /** Pressed, it settles, as `Button`'s `lowered`. */
   lowered: {
     shadowRadius: 4,

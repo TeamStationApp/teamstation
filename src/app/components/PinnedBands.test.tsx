@@ -9,17 +9,12 @@ import {
   Text
 } from 'react-native'
 
-<<<<<<< origin/develop
-import { transitionOf } from '../../test/handbackTransition'
-import { ThemeProvider } from '../theme/ThemeContext'
-import { PillBand, PinnedContent } from './PinnedBands'
-import { markPinned } from './pinnedGlass'
-=======
 import { mount, preferMotion, unmount } from '../../test/gameFormDom'
+import { transitionOf } from '../../test/handbackTransition'
 import { movedViews, movingEverything } from '../../test/movedViews'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PillBand, PinnedContent } from './PinnedBands'
->>>>>>> paul/schedulingImprovements
+import { markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
 
@@ -164,7 +159,6 @@ describe('pinned content in pill pages', function () {
   })
 })
 
-<<<<<<< origin/develop
 describe('pinned content in pill pages: the pill band’s glass', function () {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
   const query = AccessibilityInfo.isReduceMotionEnabled
@@ -335,8 +329,17 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(pane('team').children.length).equals(2)
     expect(shown(pane('team'))).equals('1')
     expect(panes.at(-1)).equals(pane('team'))
-=======
+  })
+})
+
 describe('the band of pills under a card', function () {
+  const part: PinnedHead['pillBand'] = {
+    style: {},
+    glassKey: {},
+    glassRef: () => undefined,
+    floorStyle: {},
+    setTop: () => undefined
+  }
   afterEach(unmount)
 
   it('fades to where the card’s new height puts it with Reduce Motion on, only as what is above it changes, and goes along with motion', async function () {
@@ -350,7 +353,7 @@ describe('the band of pills under a card', function () {
           draw(count => count + 1)
         }
         return (
-          <PillBand part={{ style: {} }} above={above}>
+          <PillBand part={part} above={above}>
             <Text>Schedule</Text>
           </PillBand>
         )
@@ -373,6 +376,5 @@ describe('the band of pills under a card', function () {
         await unmount()
       }
     }
->>>>>>> paul/schedulingImprovements
   })
 })

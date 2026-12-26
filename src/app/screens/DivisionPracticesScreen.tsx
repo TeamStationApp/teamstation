@@ -18,7 +18,6 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { BluePillButton } from '../components/BluePillButton'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { CrossFade } from '../components/CrossFade'
 import {
   allDay,
   type DateWindowRange,
@@ -27,6 +26,7 @@ import {
 } from '../components/DateWindowsEditor'
 import { FieldRowsCard } from '../components/FieldRowsCard'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
   Moved,
@@ -424,11 +424,11 @@ export function DivisionPracticesScreen({
           <NameLine name={division?.name ?? ''} style={styles.meta} />
         </View>
         <Reveal resizes shown={errorLine !== ''} gapBefore={gap}>
-          <CrossFade id={errorLine} hold>
+          <InPlaceFade id={errorLine} hold>
             <Text accessibilityRole="alert" style={styles.error}>
               {errorLine}
             </Text>
-          </CrossFade>
+          </InPlaceFade>
         </Reveal>
         {/* Over the spinner, which its press brings and must not move it. */}
         <Reveal shown={settings == null && error !== ''} gapBefore={gap}>

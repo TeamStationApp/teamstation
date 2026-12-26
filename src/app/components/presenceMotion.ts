@@ -16,12 +16,9 @@ import {
   FadingTransition,
   LinearTransition,
   ReduceMotion,
-<<<<<<< origin/develop
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
-=======
->>>>>>> paul/schedulingImprovements
   withTiming
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
@@ -455,19 +452,7 @@ export function useMovedTransition(
   arrangement: string,
   webFade: BaseAnimationBuilder = CROSS_FADE
 ): BaseAnimationBuilder | undefined {
-<<<<<<< origin/develop
-  return useMovedTransitions({ only: arrangement }).only
-=======
-  const reduced = useMotionPreference(true)
-  const last = useRef(arrangement)
-  const changed = last.current !== arrangement
-  useEffect(() => {
-    last.current = arrangement
-  }, [arrangement])
-  if (!reduced) return undefined
-  if (Platform.OS !== 'web') return CROSS_FADE
-  return changed ? webFade : undefined
->>>>>>> paul/schedulingImprovements
+  return useMovedTransitions({ only: arrangement }, webFade).only
 }
 
 /**
@@ -477,7 +462,8 @@ export function useMovedTransition(
  * more on top of it, so it is given one only when its own list changed.
  */
 export function useMovedTransitions<K extends string>(
-  arrangements: Record<K, string>
+  arrangements: Record<K, string>,
+  webFade: BaseAnimationBuilder = CROSS_FADE
 ): Record<K, BaseAnimationBuilder | undefined> {
   const reduced = useMotionPreference(true)
   const last = useRef(arrangements)
@@ -487,10 +473,13 @@ export function useMovedTransitions<K extends string>(
   })
   const moves: Partial<Record<K, BaseAnimationBuilder>> = {}
   for (const key of Object.keys(arrangements) as K[])
-    moves[key] =
-      reduced && (Platform.OS !== 'web' || was[key] !== arrangements[key])
+    moves[key] = !reduced
+      ? undefined
+      : Platform.OS !== 'web'
         ? CROSS_FADE
-        : undefined
+        : was[key] !== arrangements[key]
+          ? webFade
+          : undefined
   return moves as Record<K, BaseAnimationBuilder | undefined>
 }
 

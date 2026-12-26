@@ -29,13 +29,9 @@ export function SearchField({
   place,
   disabled = false,
   autoCapitalize = 'none',
-<<<<<<< origin/develop
   onKeyPress,
+  onKey,
   inputRef
-=======
-  inputRef,
-  onKey
->>>>>>> paul/schedulingImprovements
 }: {
   testID: string
   /** Also the input's accessibility label. */
@@ -46,23 +42,18 @@ export function SearchField({
   place?: { label: string; onRemove: () => void } | null
   disabled?: boolean
   autoCapitalize?: 'none' | 'words'
-<<<<<<< origin/develop
   /**
    * Each key, before the field's own: Backspace's place removal runs after
    * it unless it calls `preventDefault`.
    */
   onKeyPress?: (event: TextInputKeyPressEvent) => void
-  /** The input, so a caller can focus it again. */
-  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>
-=======
-  /** The input itself, to put the cursor in it. */
-  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>
   /**
    * A key pressed in the field; true when it was taken, and the field then
    * does nothing with it: Enter neither submits nor drops the cursor.
    */
   onKey?: (key: string) => boolean
->>>>>>> paul/schedulingImprovements
+  /** The input, so a caller can focus it again. */
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)

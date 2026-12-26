@@ -33,7 +33,7 @@ const FREE = { ...HOLD, duration: 120 }
  * The style of what is faint while it is held: `to` is its opacity now, 1
  * once it is free, and a new one is eased to. First drawn, it stands there.
  */
-export function useEasedOpacity(
+export function useHeldOpacity(
   to: number
 ): ReturnType<typeof useAnimatedStyle<{ opacity: number }>> {
   const opacity = useSharedValue(to)
@@ -88,7 +88,7 @@ function EasedPressable({
     StyleSheet.flatten(
       typeof style === 'function' ? style({ pressed }) : style
     ) ?? {}
-  const eased = useEasedOpacity(typeof opacity === 'number' ? opacity : 1)
+  const eased = useHeldOpacity(typeof opacity === 'number' ? opacity : 1)
   return (
     <AnimatedPressable
       {...props}

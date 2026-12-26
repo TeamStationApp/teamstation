@@ -32,8 +32,8 @@ import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionList, ActionRow } from './ActionRow'
 import { Button } from './Button'
-import { CrossFade } from './CrossFade'
 import { DateRangePicker } from './DateRangePicker'
+import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
 import {
   Moved,
@@ -44,7 +44,7 @@ import {
   useTakenBack
 } from './Moved'
 import { PickerDialog, useKeptDialog } from './PickerDialog'
-import { EASE_OUT, useReorderedTransition } from './presenceMotion'
+import { EASE_OUT, useReorderedRows } from './presenceMotion'
 import { RadioMark } from './RadioMark'
 import { ControlsBusy, LIT, RemoveText } from './RemoveText'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
@@ -297,7 +297,7 @@ const BlackoutCards = React.memo(function BlackoutCards({
   // Nothing here is dragged.
   const dropped = useRef(false)
   const keys = items.map(itemKey)
-  const reordered = useReorderedTransition(keys.join(' '), dropped)
+  const { rows, layout: reordered } = useReorderedRows(cards.entries, dropped)
   useTakenBack(reordered != null)
   // A card whose own words change may change its height with them: its parts
   // move, not the card.
@@ -307,7 +307,7 @@ const BlackoutCards = React.memo(function BlackoutCards({
   )
   return (
     <>
-      {cards.entries.map(({ key, item, shown, fresh }) => (
+      {rows.map(({ key, item, shown, fresh }) => (
         <Reveal
           key={key}
           shown={shown}
@@ -421,11 +421,11 @@ function BlackoutTimeRow({
         }}
       >
         <Text style={[row.title, row.text]}>{which} time</Text>
-        <CrossFade id={time} anchor="end">
+        <InPlaceFade id={time} anchor="end">
           <Text style={styles.time} numberOfLines={1}>
             {clockLabel(time)}
           </Text>
-        </CrossFade>
+        </InPlaceFade>
       </Pressable>
       {list.opening > 0 && (
         <Modal
@@ -711,11 +711,11 @@ export function BlackoutDatesEditor({
         gapAfter={gap}
         layout={error === '' || resized.has(ERROR) ? undefined : moved}
       >
-        <CrossFade id={error} hold>
+        <InPlaceFade id={error} hold>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
-        </CrossFade>
+        </InPlaceFade>
       </Reveal>
       <Moved style={styles.add}>
         <Button

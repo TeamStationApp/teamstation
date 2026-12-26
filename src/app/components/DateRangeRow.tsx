@@ -73,8 +73,8 @@ function RangeValue({
   if (Platform.OS === 'web')
     // One run of text, so the page reads the range as written, with each half
     // a box of its own that the line breaks around. As it leaves it keeps its
-    // width in whole points (`CrossFade`), which may be a fraction less than
-    // the line needs: the spare point beside it gives way first.
+    // width in whole points (`InPlaceFade`), which may be a fraction less
+    // than the line needs: the spare point beside it gives way first.
     return (
       <View style={styles.webLine}>
         <View style={styles.webSpare} />

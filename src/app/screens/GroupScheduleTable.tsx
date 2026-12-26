@@ -11,7 +11,7 @@ import {
 } from '../../common/divisionScheduling'
 import { fieldSizeLabel } from '../../common/venues'
 import { Checkbox } from '../components/Checkbox'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { MovedReveal } from '../components/MovedReveal'
 import { Reveal } from '../components/Reveal'
 import {
@@ -178,7 +178,7 @@ export function GroupScheduleTable({
             const { id } = column
             // What can't be changed yet fades into what can.
             const fading = (cell: React.ReactElement): React.ReactElement => (
-              <CrossFade id={ready ? 'ready' : 'unread'}>{cell}</CrossFade>
+              <InPlaceFade id={ready ? 'ready' : 'unread'}>{cell}</InPlaceFade>
             )
             if (id === 'exhibition')
               return fading(

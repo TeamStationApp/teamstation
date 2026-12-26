@@ -17,8 +17,8 @@ import {
   useDockBottom,
   useScreenBottom
 } from '../components'
-import { CrossFade } from '../components/CrossFade'
 import { GroupSearchCard } from '../components/GroupSearchCard'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { MoveScope } from '../components/Moved'
 import { MOVE_FADE, useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -390,11 +390,11 @@ export function LeagueSearchScreen({
                   action={
                     joins && (
                       <View style={styles.action}>
-                        <CrossFade id={added ? 'added' : 'add'} anchor="end">
+                        <InPlaceFade id={added ? 'added' : 'add'} anchor="end">
                           <Text style={added ? styles.added : styles.add}>
                             {added ? 'Added' : 'Add'}
                           </Text>
-                        </CrossFade>
+                        </InPlaceFade>
                       </View>
                     )
                   }

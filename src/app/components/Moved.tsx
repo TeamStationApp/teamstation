@@ -15,7 +15,7 @@ import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import type { TimedBlackout } from '../../common/blackouts'
 import type { WindowPeriod } from '../../common/windowPeriods'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { useLeavingCopy } from './leavingCopy'
 import { CROSS_FADE, FADE_OUT, MOVE_FADE, MOVE_FADE_MS } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
@@ -444,22 +444,22 @@ export function Moved({
   )
 }
 
-type CarriedFadeProps = React.ComponentProps<typeof CrossFade>
+type CarriedFadeProps = React.ComponentProps<typeof InPlaceFade>
 
 /**
- * A `CrossFade` in a view that a change elsewhere on the page may move
+ * A `InPlaceFade` in a view that a change elsewhere on the page may move
  * (`useMoved`). On the web with Reduce Motion on, words that change as their
  * card moves have no fade of their own, which would play at the card's new
  * place while the card still fades out at its old one: the card's fade
  * carries them. The old words stand over the new until the card can't be
  * seen, then go. The new ones are laid out, pressed and read from the start.
- * In a card that stays where it is, and anywhere else, it is a `CrossFade`.
+ * In a card that stays where it is, and anywhere else, it is a `InPlaceFade`.
  */
 export function CarriedFade(props: CarriedFadeProps): React.ReactElement {
   return Platform.OS === 'web' ? (
     <WebCarriedFade {...props} />
   ) : (
-    <CrossFade {...props} />
+    <InPlaceFade {...props} />
   )
 }
 
@@ -604,9 +604,9 @@ function WebCarriedFade({
   // One list, so the old words keep their view as others take their place.
   const views = [
     <Animated.View key={drawn.view} style={covered && UNSEEN}>
-      <CrossFade {...props} id={id} anchor={anchor} appear={drawn.appear}>
+      <InPlaceFade {...props} id={id} anchor={anchor} appear={drawn.appear}>
         {children}
-      </CrossFade>
+      </InPlaceFade>
     </Animated.View>
   ]
   if (old != null)
@@ -619,9 +619,9 @@ function WebCarriedFade({
         pointerEvents="none"
         style={anchor === 'end' ? [OVER_END, { width: old.width }] : OVER}
       >
-        <CrossFade {...props} id={old.id} anchor={anchor}>
+        <InPlaceFade {...props} id={old.id} anchor={anchor}>
           {old.node}
-        </CrossFade>
+        </InPlaceFade>
       </Animated.View>
     )
   return (

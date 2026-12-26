@@ -12,11 +12,7 @@ import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ArrivingText } from './ArrivingText'
 import { ButtonIcon } from './ButtonIcon'
-<<<<<<< origin/develop
-=======
-import { CrossFade } from './CrossFade'
 import { useHoldPressable } from './EasedHolds'
->>>>>>> paul/schedulingImprovements
 import { useFittedText } from './fittedText'
 import type { IconName } from './Icon'
 import { InPlaceFade } from './InPlaceFade'

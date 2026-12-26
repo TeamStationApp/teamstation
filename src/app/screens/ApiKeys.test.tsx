@@ -4,17 +4,13 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { TeamStationClient } from '../../common/api'
-<<<<<<< origin/develop
 import {
   API_KEY_AREA_LABELS,
   API_KEY_AREAS,
   type ApiKey
 } from '../../common/apiKeys'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
-=======
-import type { ApiKey } from '../../common/apiKeys'
 import { endLeavingDialogs } from '../../test/gameFormDom'
->>>>>>> paul/schedulingImprovements
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ApiKeysSection } from './ApiKeysSection'

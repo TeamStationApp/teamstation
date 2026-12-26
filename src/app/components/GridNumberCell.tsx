@@ -25,13 +25,10 @@ import {
   GAME_MINUTES,
   MAX_GAMES
 } from '../../common/divisionScheduling'
-<<<<<<< origin/develop
-import { KEYBOARD_GAP } from './keyboardGap'
-=======
-import { CrossFade } from './CrossFade'
 import { useHoldPressable } from './EasedHolds'
+import { InPlaceFade } from './InPlaceFade'
+import { KEYBOARD_GAP } from './keyboardGap'
 import { ValueText } from './ValueText'
->>>>>>> paul/schedulingImprovements
 import { useWideTableHold, type WideTableSpan } from './WideTable'
 
 /** A division setting the grid edits in place, as a bare number. */
@@ -348,7 +345,7 @@ export function GridNumberCell({
   )
   if (steady)
     return (
-      <CrossFade id={open ? 'open' : String(value)}>
+      <InPlaceFade id={open ? 'open' : String(value)}>
         {editing != null ? (
           <View style={[style, styles.open]} onLayout={onLayout}>
             {field(editing, [textStyle, styles.filling])}
@@ -356,7 +353,7 @@ export function GridNumberCell({
         ) : (
           shut(Hold)
         )}
-      </CrossFade>
+      </InPlaceFade>
     )
   if (editing != null)
     return (

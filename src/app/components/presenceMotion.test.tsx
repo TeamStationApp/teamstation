@@ -1,11 +1,13 @@
 import { expect } from 'chai'
-<<<<<<< origin/develop
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { Pressable, View } from 'react-native'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
-import { useEasedValue } from './presenceMotion'
+import { MoveScope } from './Moved'
+import { CROSS_FADE, useEasedValue } from './presenceMotion'
 
 describe('a shade that eases where it stands', () => {
   let reached: Array<[number, number]> = []
@@ -98,15 +100,8 @@ describe('a shade that eases where it stands', () => {
     await wait(800)
     expect(reached.map(([end]) => end)).deep.equals([0])
     expect(shade()).equals(0)
-=======
-import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
-import { Pressable, View } from 'react-native'
-import Animated from 'react-native-reanimated'
-
-import { MoveScope } from './Moved'
-import { CROSS_FADE } from './presenceMotion'
+  })
+})
 
 /** A move as the browser plays it, for as long as `progress` says. */
 interface Move {
@@ -429,6 +424,5 @@ describe('a view a move has out of sight, anywhere in the app', () => {
       return view.hasAttribute('data-unseen')
     })
     expect(unseen).deep.equals([false, true, true, false])
->>>>>>> paul/schedulingImprovements
   })
 })

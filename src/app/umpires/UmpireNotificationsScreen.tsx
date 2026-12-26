@@ -16,9 +16,9 @@ import {
   type UmpireNotificationSettings
 } from '../../common/umpires'
 import { Button, ListCard, ListRow, Screen } from '../components'
-import { CrossFade } from '../components/CrossFade'
 import { EasedHolds } from '../components/EasedHolds'
 import { GridNumberCell, selectAll } from '../components/GridNumberCell'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { PickerDialog } from '../components/PickerDialog'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
@@ -342,7 +342,7 @@ function DaysWheel({
   }
   return (
     <GatedView gated={disabled}>
-      <CrossFade id={String(value)}>
+      <InPlaceFade id={String(value)}>
         <ListRow
           title={lstrings.umpire_notifications_days}
           titleNumberOfLines={0}
@@ -361,7 +361,7 @@ function DaysWheel({
             })
           }}
         />
-      </CrossFade>
+      </InPlaceFade>
       {wheel != null && (
         <PickerDialog visible={wheel.open} onClose={close}>
           <Wheel

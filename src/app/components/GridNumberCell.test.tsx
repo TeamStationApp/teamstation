@@ -7,11 +7,7 @@ import { Keyboard, Platform, View } from 'react-native'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EasedHolds } from './EasedHolds'
 import {
-<<<<<<< origin/develop
-=======
   GridNumberCell,
-  KEYBOARD_GAP,
->>>>>>> paul/schedulingImprovements
   nextGridCell,
   NUMBER_COLUMNS,
   type NumberColumn,

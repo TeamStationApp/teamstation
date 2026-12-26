@@ -3,7 +3,7 @@ import { Text } from 'react-native'
 
 import { useTheme } from '../../theme/ThemeContext'
 import { ChoiceSheet } from '../ChoiceSheet'
-import { CrossFade } from '../CrossFade'
+import { InPlaceFade } from '../InPlaceFade'
 import { getListRowStyles, ListRow } from '../ListRow'
 import { Reveal } from '../Reveal'
 import { GatedView } from './GatedView'
@@ -41,9 +41,9 @@ export function SettingChoiceRow<Id extends string | number>({
         accessibilityLabel={chosen == null ? label : `${label}, ${chosen}`}
         detailContent={
           chosen != null && (
-            <CrossFade id={chosen}>
+            <InPlaceFade id={chosen}>
               <Text style={styles.subtitle}>{chosen}</Text>
-            </CrossFade>
+            </InPlaceFade>
           )
         }
         disabled={disabled}

@@ -52,7 +52,7 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import type { AppModalProps } from '../components/Modal'
 import {
   createModalPresence,
@@ -3217,7 +3217,7 @@ describe('the Auto-Scheduler setup', () => {
         })
         if (reduced)
           // Each in a place of its own, so that the note fades where it stood.
-          expect(propsOf(CrossFade)).length(0)
+          expect(propsOf(InPlaceFade)).length(0)
         else {
           // In one box, which grows once: the note goes over the card, taking no
           // room of its own.
@@ -3263,7 +3263,7 @@ describe('the Auto-Scheduler setup', () => {
       const boxes = (): RevealProps[] => propsOf<RevealProps>(Reveal)
       // None of them learns its height from the line in it.
       expect(boxes().some(({ resizes }) => resizes === true)).equals(false)
-      expect(propsOf(CrossFade)).length(0)
+      expect(propsOf(InPlaceFade)).length(0)
       expect(text()).equals('One.')
       await act(async () => {
         draw([])

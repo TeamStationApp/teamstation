@@ -365,18 +365,8 @@ export function LeagueFieldTimesScreen({
         >
           <Text style={styles.sentence}>{leagueWindowsEmpty(null)}</Text>
         </Reveal>
-<<<<<<< origin/develop
-        <Reveal
-          shown={record!.windows != null}
-          gapBefore={gap}
-          layout={moved}
-          resizes
-          gentle
-        >
-=======
         {/* The editor's own cards and pill move and ease their heights. */}
-        <Reveal shown={record!.windows != null} gapBefore={gap}>
->>>>>>> paul/schedulingImprovements
+        <Reveal shown={record!.windows != null} gapBefore={gap} gentle>
           {record!.windows != null && (
             <DateWindowsEditor
               replaced={redrawn}

@@ -8,7 +8,7 @@ import { installFrameClock, runFrames } from '../../test/frameClock'
 import { layOutAll, mount, settle, unmount } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { SectionHeader, type SectionHeaderProps } from './SectionHeader'
 
 const title = (text: string): HTMLElement =>
@@ -30,9 +30,9 @@ async function replaced(
       setOf(3)
     }
     return (
-      <CrossFade id={String(of)}>
+      <InPlaceFade id={String(of)}>
         <SectionHeader title="Standings" {...props(of)} />
-      </CrossFade>
+      </InPlaceFade>
     )
   }
   // Reanimated has a view that goes with an `exiting` stand again, in a copy

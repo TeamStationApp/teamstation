@@ -516,11 +516,12 @@ describe('a Dates row', function () {
     await pressed('2027-03-05')
     await pressed('Use this range')
     expect(saved).length(1)
-    // Still drawn, on its way out.
+    // The calendar leaves at once, over a scrim that is still fading.
     expect(visibleOf(DateRangeDialog)).deep.equals([false])
-    expect(find('Use this range')).not.equals(undefined)
-    await endLeavingDialogs()
     expect(find('Use this range')).equals(undefined)
+    expect(document.querySelector('[aria-modal]')).not.equals(null)
+    await endLeavingDialogs()
+    expect(document.querySelector('[aria-modal]')).equals(null)
     const now = formatDateRange('2027-03-02', '2027-03-05')
     await pressed(`Dates: ${now}`)
     await pressed('2027-03-20')
@@ -534,7 +535,7 @@ describe('a Dates row', function () {
     expect(saved).length(1)
   })
 
-  it('leaves its closing calendar as it was when the first range brings a way to clear it', async function () {
+  it('offers to clear in the next calendar, not the closing one, when the first range brings a way to clear it', async function () {
     function First(): React.ReactElement {
       const [range, setRange] = useState<StoredDateRange>({
         startsOn: null,
@@ -560,7 +561,7 @@ describe('a Dates row', function () {
     const before = buttons()
     await pressed('Use this range')
     expect(visibleOf(DateRangeDialog)).deep.equals([false])
-    expect(buttons()).equals(before)
+    expect(buttons()).equals(0)
     await endLeavingDialogs()
     await pressed(`Dates: ${marchText}`)
     expect(buttons()).equals(before + 1)

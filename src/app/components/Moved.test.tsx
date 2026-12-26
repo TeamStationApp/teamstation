@@ -9,8 +9,8 @@ import { propsOf } from '../../test/fiberProps'
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { onPhone } from '../../test/revealDom'
 import { ActionRow } from './ActionRow'
-import { CrossFade } from './CrossFade'
 import { DateRangePicker } from './DateRangePicker'
+import { InPlaceFade } from './InPlaceFade'
 import {
   CarriedFade,
   Moved,
@@ -151,10 +151,10 @@ describe('what moves with a page', () => {
         return look(selector)
       }
       const drawn = draws
-      const [words] = propsOf(CrossFade)
+      const [words] = propsOf(InPlaceFade)
       await change('a')
       expect(draws > drawn, `reduced: ${reduced}`).equals(reduced)
-      expect(propsOf(CrossFade)[0] !== words).equals(reduced)
+      expect(propsOf(InPlaceFade)[0] !== words).equals(reduced)
       expect(looks).equals(reduced ? 1 : 0)
       await unmount()
     }

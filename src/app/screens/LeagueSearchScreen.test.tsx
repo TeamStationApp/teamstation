@@ -17,8 +17,8 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { CrossFade } from '../components/CrossFade'
 import { GroupSearchCard } from '../components/GroupSearchCard'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import {
   type SearchSocketFactory,
@@ -194,7 +194,7 @@ describe('the search for leagues to schedule with', () => {
       'true'
     )
     expect(
-      propsOf<{ id: string }>(CrossFade)
+      propsOf<{ id: string }>(InPlaceFade)
         .map(({ id }) => id)
         .filter(id => id.startsWith('add'))
     ).deep.equals(['add', 'added'])

@@ -303,7 +303,6 @@ export function isCreationRoute(route: {
 function groupKind(value: string | null | undefined): value is GroupKind {
   return value === 'league' || value === 'division' || value === 'team'
 }
-<<<<<<< origin/develop
 /** A record's id in its address, or a list's season. */
 function programSuffix(route: {
   recordId?: string
@@ -317,7 +316,8 @@ function programSuffix(route: {
 /** A league's season's id (`szn_`), the only id a season address takes. */
 function isSeasonId(value: string | null | undefined): value is string {
   return value != null && /^szn_[A-Za-z0-9_-]+$/.test(value)
-=======
+}
+
 /**
  * The run a screen of the Auto-Scheduler was opened from, for its address and
  * what is under it. `leagueId` is the league the screen acts for;
@@ -327,7 +327,6 @@ function isSeasonId(value: string | null | undefined): value is string {
 export interface RunContext {
   runLeagueId?: string
   runSeasonId?: string
->>>>>>> paul/schedulingImprovements
 }
 
 export type Route =

@@ -66,11 +66,11 @@ import { CachedPicture } from '../components/CachedPicture'
 import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { CrossFade } from '../components/CrossFade'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { EasedHolds } from '../components/EasedHolds'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
   Moved,
@@ -87,7 +87,7 @@ import {
   FADE_IN,
   FADE_OUT,
   useMovedTransition,
-  useReorderedTransition
+  useReorderedRows
 } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
@@ -309,15 +309,11 @@ function useCardRows<Row>(
   resizes = false
 ): React.ReactElement[] {
   const { entries, gone } = useLeaving(items, keyOf)
-  const order = entries
-    .filter(entry => entry.shown)
-    .map(entry => entry.key)
-    .join(' ')
   const moved = useContext(PartsMove)
   // Nothing is dragged here: every new order is the venue's own.
   const dropped = useRef(false)
-  const reordered = useReorderedTransition(order, dropped)
-  return entries.map(({ key, item, shown, fresh }) => (
+  const { rows, layout: reordered } = useReorderedRows(entries, dropped)
+  return rows.map(({ key, item, shown, fresh }) => (
     <Reveal
       key={key}
       shown={shown}
@@ -385,7 +381,7 @@ function RowsCard<Row>({
   const rows = useCardRows(
     items,
     keyOf,
-    item => <CrossFade id={look(item)}>{draw(item)}</CrossFade>,
+    item => <InPlaceFade id={look(item)}>{draw(item)}</InPlaceFade>,
     true
   )
   return <ActionList bounded>{rows}</ActionList>
@@ -511,7 +507,7 @@ function FieldUses({
 }
 
 /**
- * A field's use switch. Its row hands new children to its `CrossFade` a
+ * A field's use switch. Its row hands new children to its `InPlaceFade` a
  * commit late, and a phone's switch still given its old value in the commit
  * its press makes is sent back before it goes on: so it reads its value from
  * a context, which reaches it in that first commit. One whose field or
@@ -584,11 +580,11 @@ function HeroPhoto({
   }, [fresh, uri])
   return (
     <View>
-      <CrossFade
+      <InPlaceFade
         id={`${shown.uri ?? ''} ${shown.drawn} ${props.onChangePhoto != null}`}
       >
         <PlacePhoto {...props} uri={shown.uri} broken={!shown.drawn} />
-      </CrossFade>
+      </InPlaceFade>
       {next != null && (
         <View
           testID="next-photo"
@@ -767,7 +763,7 @@ function AskingSheet({
 /**
  * A dialog's button that sends its write, crossing to its busy look. It is the
  * same element while it looks the same, so typing in the dialog, which makes
- * its `onPress` anew, gives the `CrossFade` nothing to draw.
+ * its `onPress` anew, gives the `InPlaceFade` nothing to draw.
  */
 function SendButton({
   label,
@@ -795,7 +791,7 @@ function SendButton({
     ),
     [label, busy, disabled]
   )
-  return <CrossFade id={busy ? 'busy' : 'ready'}>{button}</CrossFade>
+  return <InPlaceFade id={busy ? 'busy' : 'ready'}>{button}</InPlaceFade>
 }
 
 /** The venue (`Venue`), the buttons its writes hold eased as they are. */
@@ -1395,29 +1391,29 @@ function Venue({
               </Pressable>
             )}
             <Reveal resizes>
-              <CrossFade id={hero}>
+              <InPlaceFade id={hero}>
                 <View style={styles.pills}>
                   {badges.map(({ key, ...badge }) => (
                     <Badge key={key} {...badge} />
                   ))}
                 </View>
-              </CrossFade>
+              </InPlaceFade>
             </Reveal>
           </Card>
           <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
-            <CrossFade id={errorLine} hold>
+            <InPlaceFade id={errorLine} hold>
               <Text accessibilityRole="alert" style={styles.error}>
                 {errorLine}
               </Text>
-            </CrossFade>
+            </InPlaceFade>
           </Reveal>
           <Section shown={loadError !== ''} size={loadError}>
             <View style={styles.errorRow}>
-              <CrossFade id={loadError} style={styles.errorText}>
+              <InPlaceFade id={loadError} style={styles.errorText}>
                 <Text accessibilityRole="alert" style={styles.error}>
                   {loadError}
                 </Text>
-              </CrossFade>
+              </InPlaceFade>
               <Button label="Retry" kind="secondary" small onPress={reload} />
             </View>
           </Section>
@@ -1461,14 +1457,14 @@ function Venue({
           </ResizedSection>
           <ResizedSection shown={claimable} version={claimKind}>
             <Reveal resizes>
-              <CrossFade id={claimKind}>
+              <InPlaceFade id={claimKind}>
                 <View style={styles.section}>
                   <Text style={styles.sentence}>
                     {rights.canClaim
                       ? 'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
                       : 'Other leagues own this venue. Ask to co-own it: its owners or a site administrator decide, and the request is approved after 7 days otherwise.'}
                   </Text>
-                  <CrossFade id={busy ? 'busy' : 'ready'}>
+                  <InPlaceFade id={busy ? 'busy' : 'ready'}>
                     <Button
                       label={rights.canClaim ? 'Claim' : 'Request to co-own'}
                       busy={busy}
@@ -1476,9 +1472,9 @@ function Venue({
                         startClaim(rights.canClaim ? 'claim' : 'request')
                       }}
                     />
-                  </CrossFade>
+                  </InPlaceFade>
                 </View>
-              </CrossFade>
+              </InPlaceFade>
             </Reveal>
           </ResizedSection>
           <Section
@@ -1621,14 +1617,14 @@ function Venue({
               <CardThemeScope>
                 <ListCard>
                   <Reveal resizes>
-                    <CrossFade id={String(detail.sizeSwitchMinutes)}>
+                    <InPlaceFade id={String(detail.sizeSwitchMinutes)}>
                       <ActionRow
                         title="Size switch time"
                         detail={`${detail.sizeSwitchMinutes} minutes to change a field from one size to another`}
                         onOpen={openSwitchTime}
                         openLabel="Change size switch time"
                       />
-                    </CrossFade>
+                    </InPlaceFade>
                   </Reveal>
                 </ListCard>
               </CardThemeScope>

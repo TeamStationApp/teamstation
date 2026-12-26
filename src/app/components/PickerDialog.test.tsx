@@ -5,13 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
-<<<<<<< origin/develop
-import { PickerDialog } from './PickerDialog'
-import { EXIT_MS, stateMotion } from './stateMotion'
-=======
-import { Modal } from './Modal'
 import { type KeptDialog, PickerDialog, useKeptDialog } from './PickerDialog'
->>>>>>> paul/schedulingImprovements
+import { EXIT_MS, stateMotion } from './stateMotion'
 
 let root: Root | undefined
 

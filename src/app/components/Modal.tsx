@@ -1,8 +1,10 @@
-<<<<<<< origin/develop
-import React, { createContext, useContext, useEffect, useRef } from 'react'
-=======
-import React, { useEffect, useLayoutEffect, useRef } from 'react'
->>>>>>> paul/schedulingImprovements
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef
+} from 'react'
 import { Modal as NativeModal, type ModalProps, Platform } from 'react-native'
 
 import {

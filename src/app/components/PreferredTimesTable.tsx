@@ -13,7 +13,7 @@ import type {
 import { WEEKDAYS } from '../../common/weeklyHours'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Checkbox } from './Checkbox'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import {
   type CellMove,
   type CellPosition,
@@ -130,7 +130,7 @@ const PreferredCell = React.memo(function PreferredCell({
   const allDay = preference != null && isAllDay(preference)
   return (
     <View style={styles.slot}>
-      <CrossFade id={preference == null ? 'empty' : 'filled'}>
+      <InPlaceFade id={preference == null ? 'empty' : 'filled'}>
         {preference == null ? (
           <Pressable
             testID={`preferred-${team.id}-${weekday}`}
@@ -216,7 +216,7 @@ const PreferredCell = React.memo(function PreferredCell({
             />
           </View>
         )}
-      </CrossFade>
+      </InPlaceFade>
     </View>
   )
 })

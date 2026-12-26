@@ -3,7 +3,7 @@ import { ActivityIndicator, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button, Screen } from '../components'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { schedulerRun } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -70,7 +70,7 @@ export function SeasonGate({
   if (!asks) return children
   // What it finds takes the spinner's place as that fades out.
   return (
-    <CrossFade
+    <InPlaceFade
       id={open == null ? 'asking' : open ? 'screen' : 'needsSeason'}
       fill
       style={styles.fill}
@@ -93,7 +93,7 @@ export function SeasonGate({
           </View>
         </Screen>
       )}
-    </CrossFade>
+    </InPlaceFade>
   )
 }
 

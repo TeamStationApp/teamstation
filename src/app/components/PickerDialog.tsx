@@ -1,12 +1,4 @@
-<<<<<<< origin/develop
-import React, { useEffect, useRef } from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue
-} from 'react-native-reanimated'
-=======
-import React, { useCallback, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   KeyboardAvoidingView,
   Platform,
@@ -15,8 +7,11 @@ import {
   View,
   type ViewStyle
 } from 'react-native'
-import Animated, { type AnimatedStyle } from 'react-native-reanimated'
->>>>>>> paul/schedulingImprovements
+import Animated, {
+  type AnimatedStyle,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardSwap } from './CardSwap'
@@ -45,6 +40,17 @@ export interface PickerDialogProps {
    * `onClose` closes it; the dialog stays under it as it was.
    */
   cover?: React.ReactNode
+  /** With `visible`, the panel's own look while it changes, over the scrim. */
+  panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
+  /** The dialog's own scroll view, for a host that scrolls it to a place. */
+  scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>
+  /**
+   * Without `visible`, what a dialog whose size changes while it is open now
+   * holds. With motion on its parts move; with Reduce Motion on, each change
+   * of this fades a new dialog in over the last (`CardSwap`), so what is in
+   * it starts afresh.
+   */
+  holds?: string
   children: React.ReactNode
 }
 
@@ -90,7 +96,6 @@ export function useKeptDialog(): KeptDialog {
  * so the day grid and its buttons stay in reach, and a tap on them while the
  * keyboard is up reaches them rather than only putting the keyboard away.
  */
-<<<<<<< origin/develop
 export function PickerDialog({
   visible,
   ...props
@@ -106,48 +111,14 @@ export function PickerDialog({
 function FadingPickerDialog(
   props: Omit<PickerDialogProps, 'visible'>
 ): React.ReactElement {
-  const { onClose, maxWidthRem = 28, scrollable = true, children } = props
-=======
-export function PickerDialog(props: {
-  onClose: () => void
-  /** The widest the dialog is drawn, in rem. */
-  maxWidthRem?: number
-  /** Compact wheel dialogs scroll only their wheel, not the whole dialog. */
-  scrollable?: boolean
-  /**
-   * On show (the default). Kept drawn with this off, it fades out on close
-   * as it faded in.
-   */
-  visible?: boolean
-  /** The panel's own look while it changes, over the dimmed screen. */
-  panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
-  /** The dialog's own scroll view, for a host that scrolls it to a place. */
-  scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>
-  /**
-   * What a dialog whose size changes while it is open now holds. With motion
-   * on its parts move; with Reduce Motion on, each change of this fades a new
-   * dialog in over the last (`CardSwap`), so what is in it starts afresh.
-   */
-  holds?: string
-  children: React.ReactNode
-}): React.ReactElement {
-  const {
-    onClose,
-    maxWidthRem = 28,
-    scrollable = true,
-    visible = true,
-    panelStyle,
-    scrollRef,
-    holds,
-    children
-  } = props
->>>>>>> paul/schedulingImprovements
+  const { onClose, maxWidthRem = 28, scrollable = true } = props
+  const { scrollRef, holds, children } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const dialog = (
-    <Animated.View
+    <View
       accessibilityViewIsModal
-      style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }, panelStyle]}
+      style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
     >
       {scrollable ? (
         <ScrollView
@@ -160,7 +131,7 @@ export function PickerDialog(props: {
       ) : (
         children
       )}
-    </Animated.View>
+    </View>
   )
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
@@ -194,6 +165,8 @@ function ScalingPickerDialog(
     maxWidthRem = 28,
     scrollable = true,
     cover,
+    panelStyle,
+    scrollRef,
     children
   } = props
   const theme = useTheme()
@@ -214,6 +187,17 @@ function ScalingPickerDialog(
     if (Platform.OS !== 'web' || body.current == null) return
     ;(body.current as unknown as HTMLElement).inert = covered
   }, [covered, visible])
+  const content = scrollable ? (
+    <ScrollView
+      ref={scrollRef}
+      style={styles.scroll}
+      keyboardShouldPersistTaps="handled"
+    >
+      {children}
+    </ScrollView>
+  ) : (
+    children
+  )
   return (
     <Modal
       transparent
@@ -235,17 +219,19 @@ function ScalingPickerDialog(
             importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
             entering={motion.zoomIn}
             exiting={motion.zoomOut}
-            style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
+            style={[
+              panelStyle == null ? styles.dialog : styles.place,
+              { maxWidth: theme.rem(maxWidthRem) }
+            ]}
           >
-            {scrollable ? (
-              <ScrollView
-                style={styles.scroll}
-                keyboardShouldPersistTaps="handled"
-              >
-                {children}
-              </ScrollView>
+            {panelStyle == null ? (
+              content
             ) : (
-              children
+              // In a view of its own: with Reduce Motion on, the way in and
+              // out of the one around it is a fade too.
+              <Animated.View style={[styles.panel, styles.scroll, panelStyle]}>
+                {content}
+              </Animated.View>
             )}
           </Animated.View>
         )}
@@ -298,6 +284,16 @@ export function DialogStack({
   return <View style={[styles.stack, shrink && styles.shrink]}>{children}</View>
 }
 
+/** The dialog's own surface. */
+const panel = (theme: Theme): ViewStyle => ({
+  backgroundColor: theme.backgroundColor,
+  padding: theme.rem(1),
+  borderRadius: theme.rem(theme.radiusRem)
+})
+
+/** Where it stands: as wide as it may be, and no taller than the window. */
+const PLACE = { width: '100%', maxHeight: '95%' } as const
+
 const getStyles = cacheStyles((theme: Theme) => ({
   cover: {
     position: 'absolute' as const,
@@ -328,26 +324,20 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center' as const,
     padding: theme.rem(1)
   },
-<<<<<<< origin/develop
   clearBackdrop: {
     flex: 1,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     padding: theme.rem(1)
-=======
+  },
   dialogs: { flex: 1, alignSelf: 'stretch' as const },
   middle: {
     flex: 1,
     alignItems: 'center' as const,
     justifyContent: 'center' as const
->>>>>>> paul/schedulingImprovements
   },
-  dialog: {
-    backgroundColor: theme.backgroundColor,
-    padding: theme.rem(1),
-    borderRadius: theme.rem(theme.radiusRem),
-    width: '100%' as const,
-    maxHeight: '95%' as const
-  },
+  dialog: { ...panel(theme), ...PLACE },
+  panel: panel(theme),
+  place: PLACE,
   scroll: { flexShrink: 1 }
 }))

@@ -3969,7 +3969,7 @@ describe('the venue’s rows, dialogs and first load', () => {
     }
   })
 
-  it('fades Add field out with what it held, adding nothing more, and opens it empty', async () => {
+  it('takes Add field away at a Cancel, adding nothing, and opens it empty', async () => {
     const venue = venueDetail({ rights: owner() })
     const rig = await show(venue)
     await press('Add field')
@@ -3982,10 +3982,7 @@ describe('the venue’s rows, dialogs and first load', () => {
         .querySelector('[role="checkbox"][aria-label="50/70"]')!
         .getAttribute('aria-checked')
     ]
-    expect(modalOf(input('Field name')).visible).equals(false)
-    expect(held()).deep.equals(['North diamond', 'true'])
-    // Pressed as it goes, it adds nothing.
-    await tapGoing('Add field')
+    expect(input('Field name')).equals(null)
     expect(rig.writes).length(0)
     // Opened again before it had gone, it starts afresh.
     await press('Add field')
@@ -3994,23 +3991,18 @@ describe('the venue’s rows, dialogs and first load', () => {
     await fill('Field name', 'South diamond')
     await tapGoing('Add field')
     await rig.writes[0].answer({ ...venue, fields: [venueField()] })
-    expect(modalOf(input('Field name')).visible).equals(false)
-    expect(held()[0]).equals('South diamond')
-    await animationsEnd()
     expect(input('Field name')).equals(null)
     await press('Add field')
     expect(held()).deep.equals(['', 'false'])
   })
 
-  it('fades Size switch time out with its minutes, saving nothing more, as its row crosses to them', async () => {
+  it('takes Size switch time away at a Cancel, saving nothing, and as its row crosses to what it saved', async () => {
     const venue = venueDetail({ rights: owner() })
     const rig = await show(venue)
     await press('Change size switch time')
     await fill('Minutes', '45')
     await tapGoing('Cancel')
-    expect(modalOf(input('Minutes')).visible).equals(false)
-    expect(input('Minutes').value).equals('45')
-    await tapGoing('Save')
+    expect(input('Minutes')).equals(null)
     expect(rig.writes).length(0)
     // Opened again before it had gone: the venue's own minutes.
     await press('Change size switch time')
@@ -4029,9 +4021,6 @@ describe('the venue’s rows, dialogs and first load', () => {
         reads(line(30))
       )
     ).equals(true)
-    expect(modalOf(input('Minutes')).visible).equals(false)
-    expect(input('Minutes').value).equals('30')
-    await animationsEnd()
     expect(input('Minutes')).equals(null)
   })
 

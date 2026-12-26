@@ -35,11 +35,11 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { BluePillButton } from '../components/BluePillButton'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet, type ChoiceSheetProps } from '../components/ChoiceSheet'
-import { CrossFade } from '../components/CrossFade'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { FieldRowsCard } from '../components/FieldRowsCard'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
   Moved,
@@ -148,9 +148,9 @@ function PracticesStep({
                 shown={summary !== ''}
                 gapBefore={theme.rem(0.125)}
               >
-                <CrossFade id={summary} hold>
+                <InPlaceFade id={summary} hold>
                   <Text style={styles.summary}>{summary}</Text>
-                </CrossFade>
+                </InPlaceFade>
               </Reveal>
             }
             onPress={onOpen}
@@ -387,7 +387,7 @@ export function ScheduleDivisionScreen({
     sheets?: React.ReactNode
   ): React.ReactElement => (
     <Screen scrollRef={page} onScroll={handoff.handleScroll}>
-      <CrossFade id={state}>{body}</CrossFade>
+      <InPlaceFade id={state}>{body}</InPlaceFade>
       {sheets}
     </Screen>
   )
@@ -538,11 +538,11 @@ export function ScheduleDivisionScreen({
       </View>
       <Text style={styles.meta}>Times are local to each field.</Text>
       <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
-        <CrossFade id={errorLine} hold>
+        <InPlaceFade id={errorLine} hold>
           <Text accessibilityRole="alert" style={styles.error}>
             {errorLine}
           </Text>
-        </CrossFade>
+        </InPlaceFade>
       </Reveal>
       <Moved style={styles.group}>
         <StepHeader

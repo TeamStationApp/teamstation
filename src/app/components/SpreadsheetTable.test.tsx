@@ -13,7 +13,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import {
   SpreadsheetCell,
   SpreadsheetTable,
@@ -270,7 +270,7 @@ describe('a table typed in place', () => {
   it('swaps a value and its field through a cross-fade, neither changing the cell’s size', async () => {
     await mount(<Numbers />)
     const fade = (): string =>
-      propsOf<{ id: string }>(CrossFade).map(({ id }) => id)[0]
+      propsOf<{ id: string }>(InPlaceFade).map(({ id }) => id)[0]
     const size = (): string[] => {
       const box = cell('hawks/f1-input') ?? cell('hawks/f1')
       let outer: HTMLElement = box

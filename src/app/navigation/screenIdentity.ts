@@ -51,7 +51,6 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   seasonPlayers: frame => [frame.seasonId],
   createSeason: frame => [frame.leagueId],
   notifications: () => [],
-<<<<<<< origin/develop
   leagueAssessments: frame => [
     frame.leagueId,
     frame.seasonId,
@@ -59,10 +58,7 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
     frame.page ?? 'overview'
   ],
   leagueDrafts: frame => [frame.leagueId, frame.seasonId, frame.recordId],
-  autoScheduler: frame => [frame.leagueId],
-=======
   autoScheduler: frame => [frame.leagueId, frame.seasonId ?? ''],
->>>>>>> paul/schedulingImprovements
   fieldManager: frame => [frame.leagueId],
   schedulerLeagues: frame => [frame.leagueId],
   schedulerSeasons: frame => [frame.leagueId, frame.seasonLeagueId],

@@ -8,7 +8,7 @@ import type { SeasonSummary } from '../../common/seasons'
 import { propsOf } from '../../test/fiberProps'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import { movedViews, movingEverything } from '../../test/movedViews'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { ListRow } from '../components/ListRow'
 import { NameLine } from '../components/NameLine'
 import { RadioMark } from '../components/RadioMark'
@@ -118,11 +118,9 @@ describe('the season of an added league', () => {
       'szn_26'
     )
     // Each mark crosses to the other as it changes.
-    expect(propsOf<{ id: string }>(CrossFade).map(({ id }) => id)).deep.equals([
-      'Eastside',
-      'off',
-      'on'
-    ])
+    expect(
+      propsOf<{ id: string }>(InPlaceFade).map(({ id }) => id)
+    ).deep.equals(['Eastside', 'off', 'on'])
   })
 
   it('stands a spinner in the list’s place until it is read', async () => {

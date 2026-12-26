@@ -11,10 +11,8 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import { crossed, reads } from '../../test/crossFadeDom'
-import { propsAbove } from '../../test/fiberProps'
-import { animationsEnd, layOutAll, preferMotion } from '../../test/gameFormDom'
+import { layOutAll, preferMotion } from '../../test/gameFormDom'
 import { App } from '../App'
-import { type AppModalProps, Modal } from '../components/Modal'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
 import type { AskReason } from '../push/notificationAsk'
@@ -410,8 +408,7 @@ describe('notificationsScreen.test.tsx', () => {
       [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
         node => node.textContent === 'Done'
       )!
-    const showing = (): boolean =>
-      propsAbove<AppModalProps>(done(), Modal)[0].visible === true
+    const showing = (): boolean => done() != null
     expect(showing()).equals(true)
     // Done on the day it opened at saves nothing.
     await act(async () => {
@@ -419,21 +416,9 @@ describe('notificationsScreen.test.tsx', () => {
     })
     await wait()
     expect(f.saved).deep.equals([])
-    // It fades out as it was, and turned and pressed as it goes, saves nothing.
+    // Its wheel leaves at once, over a scrim still fading.
     expect(showing()).equals(false)
-    expect(chosen()).equals('Number of days prior to send notification: 7')
-    await act(async () => {
-      document
-        .querySelector<HTMLElement>(
-          '[data-testid="umpire-notifications-days-wheel-9"]'
-        )!
-        .click()
-    })
-    await act(async () => {
-      done().click()
-    })
-    await wait()
-    expect(f.saved).deep.equals([])
+    expect(chosen()).equals(null)
     // Opened again before it had gone, it starts at the day held.
     await act(async () => {
       days().click()
@@ -455,8 +440,6 @@ describe('notificationsScreen.test.tsx', () => {
     expect(f.saved).deep.equals([{ daysBefore: 3 }])
     expect(days().getAttribute('aria-label')).equals('Number of days prior: 3')
     expect(showing()).equals(false)
-    expect(chosen()).equals('Number of days prior to send notification: 3')
-    await animationsEnd()
     expect(
       document.querySelector('[data-testid^="umpire-notifications-days-wheel"]')
     ).equals(null)

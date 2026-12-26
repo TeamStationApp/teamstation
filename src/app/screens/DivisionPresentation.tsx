@@ -311,13 +311,13 @@ function GamesTable({
         size={String(shownExhibitions)}
         gapBefore={gap}
       >
-        <CrossFade id={String(shownExhibitions ?? 'loading')}>
+        <InPlaceFade id={String(shownExhibitions ?? 'loading')}>
           {shownExhibitions == null ? (
             <Text style={styles.muted}>{loading}</Text>
           ) : (
             <View style={styles.section}>{children}</View>
           )}
-        </CrossFade>
+        </InPlaceFade>
       </MovedReveal>
     </>
   )

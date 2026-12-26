@@ -3,19 +3,12 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useLayoutEffect } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
-<<<<<<< origin/develop:src/app/components/InPlaceFade.test.tsx
-import { Platform, Text } from 'react-native'
-
-import { copyOf } from '../../test/fadingCopy'
-import { InPlaceFade } from './InPlaceFade'
-=======
-import { Text, View } from 'react-native'
+import { Platform, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { copyOf } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
-import { CrossFade } from './CrossFade'
->>>>>>> paul/schedulingImprovements:src/app/components/CrossFade.test.tsx
+import { InPlaceFade } from './InPlaceFade'
 
 describe('a cross-fade', function () {
   let root: Root | undefined
@@ -251,9 +244,9 @@ describe('a cross-fade', function () {
       // swap put off runs.
       flushSync(() => {
         root!.render(
-          <CrossFade id="b">
+          <InPlaceFade id="b">
             <Text>Beta</Text>
-          </CrossFade>
+          </InPlaceFade>
         )
       })
       top = 154
@@ -279,9 +272,9 @@ describe('a cross-fade', function () {
       await act(async () => {
         root!.render(
           <View testID="page">
-            <CrossFade id={id} stays={stays}>
+            <InPlaceFade id={id} stays={stays}>
               <Text>{id}</Text>
-            </CrossFade>
+            </InPlaceFade>
           </View>
         )
       })
@@ -339,9 +332,9 @@ describe('a cross-fade', function () {
     const draw = async (id: string): Promise<void> => {
       await act(async () => {
         root!.render(
-          <CrossFade id={id} stays>
+          <InPlaceFade id={id} stays>
             <Text>{id}</Text>
-          </CrossFade>
+          </InPlaceFade>
         )
       })
     }
@@ -410,9 +403,9 @@ describe('a cross-fade', function () {
       const draw = async (id: string): Promise<void> => {
         await act(async () => {
           root!.render(
-            <CrossFade id={id} stays>
+            <InPlaceFade id={id} stays>
               <Text>{id}</Text>
-            </CrossFade>
+            </InPlaceFade>
           )
         })
       }

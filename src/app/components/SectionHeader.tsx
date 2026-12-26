@@ -3,13 +3,8 @@ import { Pressable, Text, View } from 'react-native'
 
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-<<<<<<< origin/develop
 import { InPlaceFade } from './InPlaceFade'
-import { FADE_IN, FADE_OUT } from './presenceMotion'
-=======
-import { CrossFade } from './CrossFade'
 import { CarriedFade } from './Moved'
->>>>>>> paul/schedulingImprovements
 
 export interface SectionHeaderProps {
   title: string
@@ -103,7 +98,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     from: 'note' | 'end',
     set: HeaderAction[]
   ): React.ReactElement => (
-    <CrossFade
+    <InPlaceFade
       id={set.map(action => action.label).join('\n')}
       // Pills that join a header already drawn fade in too.
       appear={drawn.current}
@@ -117,7 +112,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
           </React.Fragment>
         ))}
       </View>
-    </CrossFade>
+    </InPlaceFade>
   )
   function pillBody(
     from: 'note' | 'end',
@@ -148,19 +143,10 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     )
   }
 
-<<<<<<< origin/develop
-  return (
-    // Once it has held pills, or while it awaits them, as tall as they are while it has none (a save
-    // under way), so the section below does not jump up and back.
-    <View
-      style={[styles.row, (awaitsActions || hadActions.current) && styles.held]}
-    >
-=======
-  // The same elements while they read the same, so a `CrossFade` has nothing
+  // The same elements while they read the same, so an `InPlaceFade` has nothing
   // new to draw as the header's host draws again.
   const words = useMemo(
     () => (
->>>>>>> paul/schedulingImprovements
       <Text
         style={[
           styles.title,
@@ -187,15 +173,21 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   )
 
   return (
-    // Once it has held pills, as tall as they are while it has none (a save
-    // under way), so the section below does not jump up and back.
-    <View style={[styles.row, had.current.actions && styles.held]}>
+    // Once it has held pills, or while it awaits them, as tall as they are
+    // while it has none (a save under way), so the section below does not jump
+    // up and back.
+    <View
+      style={[
+        styles.row,
+        (awaitsActions || had.current.actions) && styles.held
+      ]}
+    >
       {crosses ? (
         // As wide as the header leaves it, so an old title longer than the
         // new one keeps its line as it fades out.
-        <CrossFade id={title} style={styles.words}>
+        <InPlaceFade id={title} style={styles.words}>
           {words}
-        </CrossFade>
+        </InPlaceFade>
       ) : (
         words
       )}
@@ -228,25 +220,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
             </View>
           </Pressable>
         )}
-<<<<<<< origin/develop
-        {(actions.length > 0 || hadActions.current) && (
-          // The end pills as one group: a new set (Sort and Add for Cancel
-          // and Done) fades in where the old one fades out, drawn over it,
-          // so nothing beside them moves while they cross. As tall with none
-          // (a save under way), so the old ones fade where they stood.
-          <InPlaceFade
-            id={actions.map(action => action.label).join('\n')}
-            // Pills that join a header already drawn fade in too.
-            appear={drawn.current}
-            anchor="end"
-            style={styles.held}
-          >
-            <View style={styles.right}>{actions.map(endPill)}</View>
-          </InPlaceFade>
-        )}
-=======
         {had.current.actions && pills('end', actions)}
->>>>>>> paul/schedulingImprovements
       </View>
     </View>
   )

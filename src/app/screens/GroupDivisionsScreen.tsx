@@ -37,14 +37,14 @@ import {
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { BluePillButton } from '../components/BluePillButton'
-import { CrossFade } from '../components/CrossFade'
 import { DangerText } from '../components/DangerText'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { GroupEmblem } from '../components/GroupEmblem'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope, useNudge } from '../components/Moved'
 import {
   EASE_OUT,
-  useReorderedTransition,
+  useReorderedRows,
   withFirstFrameTiming
 } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -318,7 +318,7 @@ export function GroupDivisionsScreen({
             Tap one division of each league to group them for scheduling.
           </Text>
           {/* As wide with nothing in it, so the words beside it stand still. */}
-          <CrossFade id={action} anchor="end" style={styles.action}>
+          <InPlaceFade id={action} anchor="end" style={styles.action}>
             {action === 'group' ? (
               <View style={styles.slot}>
                 <BluePillButton
@@ -342,7 +342,7 @@ export function GroupDivisionsScreen({
             ) : (
               <View style={styles.slot} />
             )}
-          </CrossFade>
+          </InPlaceFade>
         </View>
         <Reveal shown={unread} gapBefore={gap} style={styles.failure}>
           <Text accessibilityRole="alert" style={styles.error}>
@@ -541,11 +541,11 @@ function GroupGrid({
           </View>
         </View>
         <Reveal resizes shown={refused !== ''}>
-          <CrossFade id={refused} hold>
+          <InPlaceFade id={refused} hold>
             <Text accessibilityRole="alert" style={styles.refusal}>
               {refused}
             </Text>
-          </CrossFade>
+          </InPlaceFade>
         </Reveal>
       </Animated.View>
     </SpreadsheetCells>
@@ -657,7 +657,7 @@ function GroupName({
         style={({ pressed }) => [styles.box, pressed && styles.pressed]}
         onPress={onOpen}
       >
-        <CrossFade id={open ? opening : `name:${name}`}>
+        <InPlaceFade id={open ? opening : `name:${name}`}>
           {open ? (
             <SpreadsheetCell
               testID={`group-name-cell-${id}`}
@@ -690,7 +690,7 @@ function GroupName({
               </Text>
             </View>
           )}
-        </CrossFade>
+        </InPlaceFade>
       </Pressable>
     </Animated.View>
   )
@@ -718,7 +718,7 @@ function LeagueColumn({
   const { entries, gone } = useLeaving(list, keyOf)
   // Nothing here is dragged.
   const dropped = useRef(false)
-  const reordered = useReorderedTransition(list.map(keyOf).join(' '), dropped)
+  const { rows, layout: reordered } = useReorderedRows(entries, dropped)
   const reduced = useMotionPreference(true)
   return (
     <View
@@ -749,7 +749,7 @@ function LeagueColumn({
           {column.name}
         </Text>
       </View>
-      {entries.map(({ key, item, shown, fresh }) => (
+      {rows.map(({ key, item, shown, fresh }) => (
         <Reveal
           key={key}
           shown={shown}

@@ -11,7 +11,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { PillButton } from './PillTabs'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
@@ -197,7 +197,7 @@ export function DateRangePicker({
           </View>
         </View>
       )}
-      <CrossFade id={String(titled.current.swaps)}>
+      <InPlaceFade id={String(titled.current.swaps)}>
         <Text style={styles.title}>
           {singleDayLayout
             ? 'Choose the day'
@@ -207,7 +207,7 @@ export function DateRangePicker({
                 : 'Choose the last day'
               : formatDateRange(start!, shownEnd)}
         </Text>
-      </CrossFade>
+      </InPlaceFade>
       <View style={styles.controls}>
         <Button
           label="Previous"

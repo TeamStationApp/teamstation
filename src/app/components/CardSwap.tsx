@@ -1,7 +1,7 @@
 import React, { useRef } from 'react'
 import type { StyleProp, ViewStyle } from 'react-native'
 
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { useMotionPreference } from './useMotionPreference'
 
 /**
@@ -21,9 +21,9 @@ export function CardSwap({
 }: {
   /** Names all of what is in it that can change its size. */
   holds: string
-  /** It is as tall as the box `style` gives it (`CrossFade`). */
+  /** It is as tall as the box `style` gives it (`InPlaceFade`). */
   fill?: boolean
-  /** What is above it can move it in the same render (`CrossFade`). */
+  /** What is above it can move it in the same render (`InPlaceFade`). */
   stays?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
@@ -33,13 +33,13 @@ export function CardSwap({
   if (card.current.holds !== holds)
     card.current = { holds, swaps: card.current.swaps + (reduced ? 1 : 0) }
   return (
-    <CrossFade
+    <InPlaceFade
       id={String(card.current.swaps)}
       fill={fill}
       stays={stays}
       style={style}
     >
       {children}
-    </CrossFade>
+    </InPlaceFade>
   )
 }

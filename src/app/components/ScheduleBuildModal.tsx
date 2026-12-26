@@ -50,7 +50,7 @@ import {
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CardSwap } from './CardSwap'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
 import { Reveal } from './Reveal'
 
@@ -265,17 +265,17 @@ function BuildCard({
       testID="schedule-build-modal"
     >
       <Reveal resizes fadesOut={false}>
-        <CrossFade id={title} hold>
+        <InPlaceFade id={title} hold>
           <Text accessibilityRole="header" style={styles.heading}>
             {title}
           </Text>
-        </CrossFade>
+        </InPlaceFade>
       </Reveal>
       <Reveal shown={message != null} resizes fadesOut={false} gapBefore={gap}>
         {message != null && (
-          <CrossFade id={message} hold>
+          <InPlaceFade id={message} hold>
             <Text style={styles.text}>{message}</Text>
-          </CrossFade>
+          </InPlaceFade>
         )}
       </Reveal>
       <ScrollView
@@ -322,13 +322,13 @@ function BuildCard({
         <Button label="Continue processing" onPress={onContinue} />
         <Button label="Use this schedule" kind="secondary" onPress={onUse} />
       </Reveal>
-      <CrossFade id={ended ? 'close' : 'cancel'}>
+      <InPlaceFade id={ended ? 'close' : 'cancel'}>
         <Button
           label={ended ? 'Close' : 'Cancel'}
           kind="secondary"
           onPress={ended ? onClose : onCancel}
         />
-      </CrossFade>
+      </InPlaceFade>
     </View>
   )
 }
@@ -388,11 +388,11 @@ const LogLineText = memo(function LogLineText({
   style: ReturnType<typeof getStyles>['line']
 }): React.ReactElement {
   return (
-    <CrossFade id={words}>
+    <InPlaceFade id={words}>
       <Text selectable style={style}>
         {text}
       </Text>
-    </CrossFade>
+    </InPlaceFade>
   )
 })
 

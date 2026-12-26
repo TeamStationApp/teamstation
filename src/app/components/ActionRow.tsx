@@ -10,7 +10,7 @@ import {
 } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 import { CardDivider } from './Card'
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { ListCard } from './ListCard'
 import { CarriedFade } from './Moved'
 import { Reveal } from './Reveal'
@@ -59,14 +59,14 @@ export function ActionRow({
     fades && !reduced ? (
       <>
         <Reveal resizes>
-          <CrossFade id={title} hold>
+          <InPlaceFade id={title} hold>
             <Text style={styles.name}>{title}</Text>
-          </CrossFade>
+          </InPlaceFade>
         </Reveal>
         <Reveal resizes shown={detailed} gapBefore={theme.rem(0.25)}>
-          <CrossFade id={detail ?? ''} hold>
+          <InPlaceFade id={detail ?? ''} hold>
             <Text style={styles.detail}>{detail}</Text>
-          </CrossFade>
+          </InPlaceFade>
         </Reveal>
       </>
     ) : (

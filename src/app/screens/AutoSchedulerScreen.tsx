@@ -53,12 +53,12 @@ import {
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { CrossFade } from '../components/CrossFade'
 import { FieldRowsCard } from '../components/FieldRowsCard'
 import {
   type NumberColumn,
   scrollPageToKeyboard
 } from '../components/GridNumberCell'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { ControlsBusy } from '../components/RemoveText'
@@ -943,7 +943,7 @@ export function AutoSchedulerScreen({
             Auto-Scheduler
           </Text>
         </View>
-        <CrossFade id={state}>{body}</CrossFade>
+        <InPlaceFade id={state}>{body}</InPlaceFade>
       </View>
       {sheets}
     </Screen>
@@ -1675,7 +1675,7 @@ function RowLine({ words }: { words: string }): React.ReactElement {
   const styles = getStyles(useTheme())
   const empty = words === ''
   return (
-    <CrossFade id={words}>
+    <InPlaceFade id={words}>
       <Text
         style={styles.rowDetail}
         numberOfLines={1}
@@ -1683,7 +1683,7 @@ function RowLine({ words }: { words: string }): React.ReactElement {
       >
         {empty ? '\u00a0' : words}
       </Text>
-    </CrossFade>
+    </InPlaceFade>
   )
 }
 
@@ -1773,9 +1773,9 @@ export function EarlyWarnings({
     </>
   ) : (
     <Reveal shown={known} resizes gapBefore={gap}>
-      <CrossFade id={none ? 'none' : 'card'}>
+      <InPlaceFade id={none ? 'none' : 'card'}>
         {none ? note : <WarningCard testID="early-warnings" lines={lines} />}
-      </CrossFade>
+      </InPlaceFade>
     </Reveal>
   )
 }

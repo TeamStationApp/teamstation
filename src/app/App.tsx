@@ -250,11 +250,8 @@ import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { ScheduleDivisionScreen } from './screens/ScheduleDivisionScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
-<<<<<<< origin/develop
-import { SeasonPlayersScreen } from './screens/SeasonPlayersScreen'
-=======
 import { SeasonPickScreen } from './screens/SeasonPickScreen'
->>>>>>> paul/schedulingImprovements
+import { SeasonPlayersScreen } from './screens/SeasonPlayersScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
 import { SeasonSettingsScreen } from './screens/SeasonSettingsScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'

@@ -17,13 +17,13 @@ import { fieldSizeLabel } from '../../common/venues'
 import { useBreakpoint, WideTable } from '../components'
 import { BluePillButton } from '../components/BluePillButton'
 import { CheckBox } from '../components/CheckRow'
-import { CrossFade } from '../components/CrossFade'
 import {
   isNumberColumn,
   type NumberColumn,
   useGridNumberEditor
 } from '../components/GridNumberCell'
 import { GroupEmblem } from '../components/GroupEmblem'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { EASE_OUT } from '../components/presenceMotion'
 import { ControlsBusy } from '../components/RemoveText'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -422,11 +422,11 @@ export function DivisionScheduleGrid({
                           testID={`grid-interleague-${division.id}`}
                           style={[styles.cell, width]}
                         >
-                          <CrossFade id={value}>
+                          <InPlaceFade id={value}>
                             <Text style={[styles.value, styles.fixed]}>
                               {value}
                             </Text>
-                          </CrossFade>
+                          </InPlaceFade>
                         </View>
                       )
                     if (id === 'preferGameOn') {

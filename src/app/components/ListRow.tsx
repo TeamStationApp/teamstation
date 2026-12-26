@@ -84,10 +84,8 @@ export interface ListRowProps {
   /** Sits where a badge would, ahead of the chevron. */
   end?: React.ReactNode
   onPress?: () => void
-<<<<<<< origin/develop
   /** False for a row that opens on a tap but draws no chevron. */
   chevron?: boolean
-=======
   /**
    * The row flips the switch in `end` rather than opening something: the
    * whole row is the switch, with no chevron, and `end` only shows its state.
@@ -96,7 +94,6 @@ export interface ListRowProps {
   toggle?: boolean
   /** Whether a `toggle` row's switch is on. */
   checked?: boolean
->>>>>>> paul/schedulingImprovements
 }
 
 /**
@@ -185,10 +182,6 @@ export function ListRow(props: ListRowProps): React.ReactElement {
         </Text>
       )}
       {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
-<<<<<<< origin/develop
-      {end}
-      {onPress != null && props.chevron !== false && (
-=======
       {toggle ? (
         <View
           style={styles.passive}
@@ -201,8 +194,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       ) : (
         end
       )}
-      {onPress != null && !toggle && !radio && (
->>>>>>> paul/schedulingImprovements
+      {onPress != null && props.chevron !== false && !toggle && !radio && (
         <ButtonIcon
           name="chevron_right"
           color={

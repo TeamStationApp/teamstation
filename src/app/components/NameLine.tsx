@@ -1,7 +1,7 @@
 import React from 'react'
 import { type StyleProp, Text, type TextStyle } from 'react-native'
 
-import { CrossFade } from './CrossFade'
+import { InPlaceFade } from './InPlaceFade'
 import { Reveal } from './Reveal'
 
 /** Holds the line open: the web draws an empty `Text` at no height. */
@@ -22,11 +22,11 @@ export function NameLine({
 }): React.ReactElement {
   return (
     <Reveal resizes>
-      <CrossFade id={name}>
+      <InPlaceFade id={name}>
         <Text aria-hidden={name === '' ? true : undefined} style={style}>
           {name === '' ? NO_NAME : name}
         </Text>
-      </CrossFade>
+      </InPlaceFade>
     </Reveal>
   )
 }

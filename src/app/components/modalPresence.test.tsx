@@ -2,18 +2,12 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-<<<<<<< origin/develop
-import { Platform, View } from 'react-native'
+import { Platform, TextInput, View } from 'react-native'
 
 import { endModalAnimations } from '../../test/heldSheets'
-import { Modal, ModalHoldContext, useHoldVisible } from './Modal'
-=======
-import { TextInput, View } from 'react-native'
-
 import { weekField } from '../../test/weekDom'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { Modal } from './Modal'
->>>>>>> paul/schedulingImprovements
+import { Modal, ModalHoldContext, useHoldVisible } from './Modal'
 import {
   createModalPresence,
   ModalPresenceProvider,

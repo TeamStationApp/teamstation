@@ -6,7 +6,7 @@ import { readEverySeason, type SeasonSummary } from '../../common/seasons'
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, Screen } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
-import { CrossFade } from '../components/CrossFade'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
 import { NameLine } from '../components/NameLine'
@@ -130,9 +130,9 @@ export function SeasonPickScreen({
                     subtitleNumberOfLines={3}
                     emblemIcon="event"
                     end={
-                      <CrossFade id={on ? 'on' : 'off'}>
+                      <InPlaceFade id={on ? 'on' : 'off'}>
                         <RadioMark on={on} testID="season-mark" />
-                      </CrossFade>
+                      </InPlaceFade>
                     }
                     onPress={() => {
                       chooseRunSeason(

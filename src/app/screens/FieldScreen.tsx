@@ -33,10 +33,10 @@ import {
   BlackoutRangeList
 } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
-import { CrossFade } from '../components/CrossFade'
 import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
   Moved,
@@ -393,11 +393,11 @@ export function FieldScreen({
           <Text style={styles.sentence}>{venue.name}</Text>
         </Card>
         <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
-          <CrossFade id={errorLine} hold>
+          <InPlaceFade id={errorLine} hold>
             <Text accessibilityRole="alert" style={styles.error}>
               {errorLine}
             </Text>
-          </CrossFade>
+          </InPlaceFade>
         </Reveal>
         {acting != null && (
           // The venue's use card, for this field: no header, not a step.

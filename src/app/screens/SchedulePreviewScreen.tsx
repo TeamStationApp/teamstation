@@ -66,8 +66,8 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { CardSwap } from '../components/CardSwap'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { CrossFade } from '../components/CrossFade'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { NameLine } from '../components/NameLine'
 import { PickerDialog, useKeptDialog } from '../components/PickerDialog'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -215,12 +215,12 @@ function Line({
   return (
     <Reveal
       resizes
-      waits={waits}
+      waitsForSwap={waits}
       shown={text !== ''}
       gapBefore={below ? gap : undefined}
       gapAfter={below ? undefined : gap}
     >
-      <CrossFade id={text} hold>
+      <InPlaceFade id={text} hold>
         <Text
           accessibilityRole={role}
           accessibilityLiveRegion={role == null ? 'polite' : undefined}
@@ -228,7 +228,7 @@ function Line({
         >
           {text}
         </Text>
-      </CrossFade>
+      </InPlaceFade>
     </Reveal>
   )
 }
@@ -463,7 +463,7 @@ const PreviewWeek = memo(
     const styles = getStyles(useTheme())
     return (
       <Reveal resizes swaps appear={fresh}>
-        <CrossFade
+        <InPlaceFade
           id={shown ? 'shown' : 'gone'}
           style={shown && !last && styles.weekGap}
         >
@@ -473,11 +473,11 @@ const PreviewWeek = memo(
                 style={[styles.weekHead, headPin]}
                 testID="preview-week-head"
               >
-                <CrossFade id={week.title}>
+                <InPlaceFade id={week.title}>
                   <Text style={styles.weekTitle} testID="preview-week-title">
                     {week.title}
                   </Text>
-                </CrossFade>
+                </InPlaceFade>
                 <Sideways together={together}>
                   <View
                     style={[styles.weekRow, { width }]}
@@ -491,17 +491,17 @@ const PreviewWeek = memo(
                   </View>
                 </Sideways>
               </View>
-              <CrossFade id={week.mark}>
+              <InPlaceFade id={week.mark}>
                 <WeekRows
                   rows={week.rows}
                   width={width}
                   together={together}
                   onReject={onReject}
                 />
-              </CrossFade>
+              </InPlaceFade>
             </View>
           )}
-        </CrossFade>
+        </InPlaceFade>
       </Reveal>
     )
   },
@@ -797,7 +797,7 @@ export function SchedulePreviewScreen({
       shown={preview == null || view == null}
       boxStyle={styles.waiting}
     >
-      <CrossFade id={error === '' ? 'loading' : 'error'}>
+      <InPlaceFade id={error === '' ? 'loading' : 'error'}>
         {error === '' ? (
           <ActivityIndicator accessibilityLabel="Loading the preview" />
         ) : (
@@ -813,7 +813,7 @@ export function SchedulePreviewScreen({
             />
           </View>
         )}
-      </CrossFade>
+      </InPlaceFade>
     </Reveal>
   )
   if (preview == null || view == null)
@@ -938,11 +938,11 @@ export function SchedulePreviewScreen({
         <Reveal still appear>
           <View style={styles.titleRow}>
             <Reveal resizes boxStyle={styles.titleBox}>
-              <CrossFade id={title} hold>
+              <InPlaceFade id={title} hold>
                 <Text accessibilityRole="header" style={styles.title}>
                   {title}
                 </Text>
-              </CrossFade>
+              </InPlaceFade>
             </Reveal>
             <Button
               label="Recalculate"
@@ -982,7 +982,7 @@ export function SchedulePreviewScreen({
                 onSelect={choose}
                 size="compact"
               />
-              <CrossFade id={tab}>
+              <InPlaceFade id={tab}>
                 <View style={styles.filterStack}>
                   {tab === 'schedule' ? (
                     <>
@@ -1049,7 +1049,7 @@ export function SchedulePreviewScreen({
                     />
                   )}
                 </View>
-              </CrossFade>
+              </InPlaceFade>
             </View>
           </Reveal>
         </Reveal>
@@ -1110,7 +1110,7 @@ export function SchedulePreviewScreen({
                           gapAfter={gap}
                           testID="preview-reasons"
                         >
-                          <CrossFade id={String(option)}>
+                          <InPlaceFade id={String(option)}>
                             <View style={styles.section}>
                               <SectionHeader title="Why not Option 1" />
                               {shownOption?.reasons.map(reason => (
@@ -1119,7 +1119,7 @@ export function SchedulePreviewScreen({
                                 </Text>
                               ))}
                             </View>
-                          </CrossFade>
+                          </InPlaceFade>
                         </Reveal>
                         <Reveal
                           resizes
@@ -1128,7 +1128,7 @@ export function SchedulePreviewScreen({
                           }
                           gapAfter={gap}
                         >
-                          <CrossFade id={String(option)}>
+                          <InPlaceFade id={String(option)}>
                             <View style={styles.section}>
                               <SectionHeader title="What couldn’t be met" />
                               <View style={warning.card} testID="preview-unmet">
@@ -1150,7 +1150,7 @@ export function SchedulePreviewScreen({
                                 ))}
                               </View>
                             </View>
-                          </CrossFade>
+                          </InPlaceFade>
                         </Reveal>
                         {tab === 'schedule' ? (
                           <View
@@ -1161,7 +1161,7 @@ export function SchedulePreviewScreen({
                           >
                             {paneWidth != null && (
                               <Reveal resizes swaps>
-                                <CrossFade id={chart}>
+                                <InPlaceFade id={chart}>
                                   {weeks.length === 0 ? (
                                     <Text style={styles.meta}>
                                       No games match these filters.
@@ -1177,14 +1177,14 @@ export function SchedulePreviewScreen({
                                       />
                                     </Busy.Provider>
                                   )}
-                                </CrossFade>
+                                </InPlaceFade>
                               </Reveal>
                             )}
                           </View>
                         ) : (
                           shownOption != null && (
                             <Reveal resizes swaps>
-                              <CrossFade
+                              <InPlaceFade
                                 id={`${option}|${fairnessDivisionId ?? ''}`}
                               >
                                 <ListCard>
@@ -1208,7 +1208,7 @@ export function SchedulePreviewScreen({
                                       </View>
                                     ))}
                                 </ListCard>
-                              </CrossFade>
+                              </InPlaceFade>
                             </Reveal>
                           )
                         )}
