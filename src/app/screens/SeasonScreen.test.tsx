@@ -18,6 +18,7 @@ import { onAndroid } from '../../test/androidFrames'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
+import { heroRow } from '../../test/heroRow'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { EXIT_MS } from '../components/stateMotion'
@@ -991,13 +992,19 @@ describe('the Season screen', () => {
     const add = button('Add Division')!
     expect(add.getAttribute('aria-label')).equals('Add Division')
     expect(add.textContent).equals('Add Division')
-    const pill = document.querySelector('[data-testid="hero-kind-pill"]')
-    expect(pill?.textContent).equals('Season')
-    // Left of the gear.
-    expect(
-      pill!.compareDocumentPosition(button('Season settings')!) &
-        window.Node.DOCUMENT_POSITION_FOLLOWING
-    ).not.equals(0)
+    const { kind, slot } = heroRow()
+    expect(kind).equals('Season')
+    // Left of the gear, in one row.
+    expect(slot.contains(button('Season settings')!)).equals(true)
+    expect(parseFloat(slot.style.width)).equals(48)
+  })
+
+  it('has no gear, and no room for one, for whoever may not manage it', async () => {
+    await mount(fake(spring([division('sea_c', 'C')], false)))
+    const { kind, slot } = heroRow()
+    expect(kind).equals('Season')
+    expect(parseFloat(slot.style.width)).equals(0)
+    expect(button('Season settings')).equals(undefined)
   })
 
   it('keeps each row as it is drawn through Sort: one drag wrapper, its grip shown only in Sort', async () => {

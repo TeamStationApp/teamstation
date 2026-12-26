@@ -41,11 +41,9 @@ import {
   GameRow,
   GroupEmblem,
   HandoffView,
-  ManageGear,
   PillTabs,
   ScheduleRow,
   SectionHeader,
-  SettingsGear,
   StatGrid,
   useHandoff,
   useHeaderHandoff,
@@ -54,9 +52,9 @@ import {
 } from '../components'
 import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { FollowButton } from '../components/FollowButton'
+import { useFollowing } from '../components/FollowButton'
+import { HeroControls } from '../components/HeroControls'
 import { InPlaceFade } from '../components/InPlaceFade'
-import { KindOverFollow, KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
@@ -66,6 +64,7 @@ import { SegmentedPill } from '../components/SegmentedPill'
 import { StatisticsTable } from '../components/StatisticsTable'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TabPages } from '../components/TabPages'
+import { useMayManage } from '../components/useMayManage'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
@@ -285,6 +284,22 @@ export function DivisionPresentation(
   const styles = getStyles(theme)
   const width = usePaneWidth()
   const mayView = publicDetail?.canViewPrivate ?? true
+  // A visitor who neither runs this division nor belongs to it can follow it
+  // where an administrator has the gear.
+  const follow = useFollowing(
+    client,
+    { kind: 'division', id: division.id },
+    division.name,
+    props.onSettings == null &&
+      publicDetail != null &&
+      !publicDetail.canViewPrivate
+  )
+  const mayManage = useMayManage(
+    client,
+    'division',
+    division.id,
+    props.onSettings != null && publicDetail == null
+  )
   const management = props.management
   // Its members and role holders read the division's people, as the server
   // says on the group's page. Opened from anywhere else, such as Home, the
@@ -817,36 +832,17 @@ export function DivisionPresentation(
                 size={2.25}
               />
               <Text style={styles.divisionName}>{division.name}</Text>
-              {props.onSettings == null &&
-              publicDetail != null &&
-              !publicDetail.canViewPrivate ? (
-                // A visitor who neither runs this division nor belongs to it can
-                // follow it where an administrator has the gear.
-                <KindOverFollow label="Division">
-                  <FollowButton
-                    client={client}
-                    group={{ kind: 'division', id: division.id }}
-                    name={division.name}
-                  />
-                </KindOverFollow>
-              ) : (
-                <KindPill label="Division" />
-              )}
-              {props.onSettings != null &&
-                (publicDetail == null ? (
-                  <ManageGear
-                    client={client}
-                    scopeType="division"
-                    scopeId={division.id}
-                    onPress={props.onSettings}
-                    accessibilityLabel="Division settings"
-                  />
-                ) : (
-                  <SettingsGear
-                    label="Division settings"
-                    onPress={props.onSettings}
-                  />
-                ))}
+              <HeroControls
+                kind="Division"
+                follow={follow}
+                gear={{
+                  shown:
+                    props.onSettings != null &&
+                    (publicDetail != null || mayManage),
+                  label: 'Division settings',
+                  onPress: props.onSettings
+                }}
+              />
             </View>
             {/* A re-read that gives or takes the season grows it in or
               collapses it, the card's lines below moving with it. */}
@@ -1556,6 +1552,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   divisionName: {
     flex: 1,
+    minWidth: 0,
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
     fontWeight: '700',

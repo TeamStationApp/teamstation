@@ -29,16 +29,15 @@ import {
   ListRow,
   PillTabs,
   SectionHeader,
-  SettingsGear,
   useHandoff,
   useHeaderHandoff,
   useHeaderSlot
 } from '../components'
 import { ActionList, CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { FollowButton } from '../components/FollowButton'
+import { useFollowing } from '../components/FollowButton'
+import { HeroControls } from '../components/HeroControls'
 import { InPlaceFade } from '../components/InPlaceFade'
-import { KindOverFollow, KindPill } from '../components/KindPill'
 import { PillButton } from '../components/PillTabs'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
@@ -1031,7 +1030,14 @@ function LeagueHeroContent({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const { group } = detail
-  const league: GroupRef = { kind: 'league', id: group.id }
+  // A visitor who neither runs this league nor belongs to it follows it where
+  // an administrator has the gear.
+  const follow = useFollowing(
+    client,
+    { kind: 'league', id: group.id },
+    group.name,
+    !detail.canManage && detail.canSeePeople !== true
+  )
   return (
     <>
       <View style={styles.identityTop}>
@@ -1043,23 +1049,15 @@ function LeagueHeroContent({
           size={2.25}
         />
         <Text style={styles.name}>{group.name}</Text>
-        {!detail.canManage && detail.canSeePeople !== true ? (
-          // A visitor who neither runs this league nor belongs to it
-          // follows it where an administrator has the gear.
-          <KindOverFollow label="League">
-            <FollowButton client={client} group={league} name={group.name} />
-          </KindOverFollow>
-        ) : (
-          <KindPill label="League" />
-        )}
-        {detail.canManage && (
-          <SettingsGear
-            label="League settings"
-            onPress={() => {
-              onSettings()
-            }}
-          />
-        )}
+        <HeroControls
+          kind="League"
+          follow={follow}
+          gear={{
+            shown: detail.canManage,
+            label: 'League settings',
+            onPress: onSettings
+          }}
+        />
       </View>
       <Text style={styles.meta}>
         {group.locality == null
@@ -1094,6 +1092,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   name: {
     flex: 1,
+    minWidth: 0,
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
     fontWeight: '700',

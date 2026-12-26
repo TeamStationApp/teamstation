@@ -1708,6 +1708,7 @@ export default defineHarness({
     'League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web',
   kind: 'e2e',
   covers: [
+    'src/app/components/HeroControls.tsx',
     'src/app/screens/LeaguePage.tsx',
     'src/app/screens/leagueDivisionRows.ts',
     'src/app/screens/leagueTeamRows.ts',
