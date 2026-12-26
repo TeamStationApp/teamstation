@@ -67,7 +67,8 @@ const SPARE_PIXEL = Platform.OS === 'web' ? 0 : 1 / PixelRatio.get()
  * even once that parent is opaque, so there the new page is never
  * transparent: it stands at once, and the old one fades out over it.
  */
-const standsAtOnce = (fill: boolean): boolean => fill && Platform.OS === 'ios'
+export const standsAtOnce = (glass: boolean): boolean =>
+  glass && Platform.OS === 'ios'
 
 type Anchor = 'stretch' | 'start' | 'end' | 'center'
 
@@ -148,7 +149,7 @@ const FadingCopy = React.memo(function FadingCopy({
  * old one, drawn over it out of the flow (`position: 'absolute'`), fades out.
  * `id` names what is drawn; a new `id` starts the swap. The first draw stands
  * at once unless it `appear`s, and so on iOS does every copy that fills the
- * box (`standsAtOnce`).
+ * box or holds `glass` (`standsAtOnce`).
  */
 export function InPlaceFade({
   id,
@@ -156,6 +157,7 @@ export function InPlaceFade({
   anchor = 'stretch',
   hold = false,
   fill = false,
+  glass = false,
   style,
   children
 }: {
@@ -181,12 +183,14 @@ export function InPlaceFade({
    * the old one fading out.
    */
   fill?: boolean
+  /** Glass is in it, such as a tab strip's pill: as with `fill` on iOS. */
+  glass?: boolean
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
   const now = Date.now()
   const drawn = (joins: boolean): Copy => {
-    const enters = joins && !standsAtOnce(fill)
+    const enters = joins && !standsAtOnce(fill || glass)
     return {
       id,
       node: children,

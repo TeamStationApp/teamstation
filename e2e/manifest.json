@@ -37355,7 +37355,7 @@
     },
     {
       "id": "people/slugs/find#add-player",
-      "title": "A whole slug finds its one team or person in every field that looks for one",
+      "title": "A whole slug finds its one group, season or person in every field that looks for one",
       "kind": "e2e",
       "covers": [
         "src/server/slugs/**",
@@ -37376,6 +37376,7 @@
         "src/app/components/SearchResultRow.tsx",
         "src/app/hooks/useRosterCandidates.ts",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/SearchScreen.tsx",
         "src/app/scoring/ExistingPlayerSheet.tsx"
@@ -37386,7 +37387,8 @@
         "existing-player",
         "game-form",
         "umpire-chat",
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": true,
       "surfaces": {
@@ -37427,8 +37429,8 @@
       "file": "e2e/tests/people/slugs/find.e2e.ts"
     },
     {
-      "id": "people/slugs/find#limited-fields",
-      "title": "A whole slug finds its one team or person in every field that looks for one",
+      "id": "people/slugs/find#groups",
+      "title": "A whole slug finds its one group, season or person in every field that looks for one",
       "kind": "e2e",
       "covers": [
         "src/server/slugs/**",
@@ -37449,6 +37451,7 @@
         "src/app/components/SearchResultRow.tsx",
         "src/app/hooks/useRosterCandidates.ts",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/SearchScreen.tsx",
         "src/app/scoring/ExistingPlayerSheet.tsx"
@@ -37459,7 +37462,71 @@
         "existing-player",
         "game-form",
         "umpire-chat",
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "people/slugs/find",
+      "file": "e2e/tests/people/slugs/find.e2e.ts"
+    },
+    {
+      "id": "people/slugs/find#limited-fields",
+      "title": "A whole slug finds its one group, season or person in every field that looks for one",
+      "kind": "e2e",
+      "covers": [
+        "src/server/slugs/**",
+        "src/server/search/**",
+        "src/server/users/rosterCandidates.ts",
+        "src/server/assessments/candidates.ts",
+        "src/server/routes/groups.ts",
+        "src/server/routes/follows.ts",
+        "src/server/routes/chat.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/routes/users.ts",
+        "src/server/umpires/admin.ts",
+        "src/server/users/peopleCandidates.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/admin/nodeAdministration.ts",
+        "src/app/chat/MentionPicker.tsx",
+        "src/app/components/KeptRows.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/hooks/useRosterCandidates.ts",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/scoring/ExistingPlayerSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "search",
+        "existing-player",
+        "game-form",
+        "umpire-chat",
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": true,
       "surfaces": {
@@ -37489,7 +37556,7 @@
     },
     {
       "id": "people/slugs/find#opposing-team",
-      "title": "A whole slug finds its one team or person in every field that looks for one",
+      "title": "A whole slug finds its one group, season or person in every field that looks for one",
       "kind": "e2e",
       "covers": [
         "src/server/slugs/**",
@@ -37510,6 +37577,7 @@
         "src/app/components/SearchResultRow.tsx",
         "src/app/hooks/useRosterCandidates.ts",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/SearchScreen.tsx",
         "src/app/scoring/ExistingPlayerSheet.tsx"
@@ -37520,7 +37588,8 @@
         "existing-player",
         "game-form",
         "umpire-chat",
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": true,
       "surfaces": {
@@ -37550,7 +37619,7 @@
     },
     {
       "id": "people/slugs/find#search-tab",
-      "title": "A whole slug finds its one team or person in every field that looks for one",
+      "title": "A whole slug finds its one group, season or person in every field that looks for one",
       "kind": "e2e",
       "covers": [
         "src/server/slugs/**",
@@ -37571,6 +37640,7 @@
         "src/app/components/SearchResultRow.tsx",
         "src/app/hooks/useRosterCandidates.ts",
         "src/app/screens/AddPlayerScene.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/SearchFieldDock.tsx",
         "src/app/screens/SearchScreen.tsx",
         "src/app/scoring/ExistingPlayerSheet.tsx"
@@ -37581,7 +37651,8 @@
         "existing-player",
         "game-form",
         "umpire-chat",
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": true,
       "surfaces": {
@@ -37610,8 +37681,8 @@
       "file": "e2e/tests/people/slugs/find.e2e.ts"
     },
     {
-      "id": "people/slugs/show#layout",
-      "title": "Every hero card of a team or a person shows its slug and copies it",
+      "id": "people/slugs/show#group-motion",
+      "title": "Every hero card shows its slug and copies it",
       "kind": "e2e",
       "covers": [
         "src/app/components/HeroSlug.tsx",
@@ -37624,6 +37695,12 @@
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/PersonProfileScreen.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/AccountScreen.tsx",
         "src/app/screens/UserManagementScreen.tsx",
         "src/app/screens/MembershipAccess.tsx",
@@ -37635,6 +37712,7 @@
         "src/app/components/StateCrossFade.tsx",
         "src/app/components/SteadyButton.tsx",
         "src/server/groups/publicSummary.ts",
+        "src/server/seasons/seasons.ts",
         "src/server/routes/players.ts",
         "src/server/routes/account.ts",
         "src/server/teams/personProfile.ts",
@@ -37643,7 +37721,166 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "people/slugs/show",
+      "file": "e2e/tests/people/slugs/show.e2e.ts"
+    },
+    {
+      "id": "people/slugs/show#groups",
+      "title": "Every hero card shows its slug and copies it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroSlug.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/chat/PersonMessageButton.tsx",
+        "src/app/chat/chatClipboard.ts",
+        "src/app/chat/chatClipboard.native.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/PersonProfileScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/screens/EventRsvpModal.tsx",
+        "src/app/components/RoleRows.tsx",
+        "src/app/screens/PlayerNamePrivacyRow.tsx",
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/Expanding.tsx",
+        "src/app/components/StateCrossFade.tsx",
+        "src/app/components/SteadyButton.tsx",
+        "src/server/groups/publicSummary.ts",
+        "src/server/seasons/seasons.ts",
+        "src/server/routes/players.ts",
+        "src/server/routes/account.ts",
+        "src/server/teams/personProfile.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/slugs/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "people/slugs/show",
+      "file": "e2e/tests/people/slugs/show.e2e.ts"
+    },
+    {
+      "id": "people/slugs/show#layout",
+      "title": "Every hero card shows its slug and copies it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroSlug.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/chat/PersonMessageButton.tsx",
+        "src/app/chat/chatClipboard.ts",
+        "src/app/chat/chatClipboard.native.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/PlayerScreen.tsx",
+        "src/app/screens/PersonProfileScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/screens/EventRsvpModal.tsx",
+        "src/app/components/RoleRows.tsx",
+        "src/app/screens/PlayerNamePrivacyRow.tsx",
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/Expanding.tsx",
+        "src/app/components/StateCrossFade.tsx",
+        "src/app/components/SteadyButton.tsx",
+        "src/server/groups/publicSummary.ts",
+        "src/server/seasons/seasons.ts",
+        "src/server/routes/players.ts",
+        "src/server/routes/account.ts",
+        "src/server/teams/personProfile.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/slugs/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -37693,7 +37930,7 @@
     },
     {
       "id": "people/slugs/show#motion",
-      "title": "Every hero card of a team or a person shows its slug and copies it",
+      "title": "Every hero card shows its slug and copies it",
       "kind": "e2e",
       "covers": [
         "src/app/components/HeroSlug.tsx",
@@ -37706,6 +37943,12 @@
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/PersonProfileScreen.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/AccountScreen.tsx",
         "src/app/screens/UserManagementScreen.tsx",
         "src/app/screens/MembershipAccess.tsx",
@@ -37717,6 +37960,7 @@
         "src/app/components/StateCrossFade.tsx",
         "src/app/components/SteadyButton.tsx",
         "src/server/groups/publicSummary.ts",
+        "src/server/seasons/seasons.ts",
         "src/server/routes/players.ts",
         "src/server/routes/account.ts",
         "src/server/teams/personProfile.ts",
@@ -37725,7 +37969,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -37753,7 +37998,7 @@
     },
     {
       "id": "people/slugs/show#public-team",
-      "title": "Every hero card of a team or a person shows its slug and copies it",
+      "title": "Every hero card shows its slug and copies it",
       "kind": "e2e",
       "covers": [
         "src/app/components/HeroSlug.tsx",
@@ -37766,6 +38011,12 @@
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/PersonProfileScreen.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/AccountScreen.tsx",
         "src/app/screens/UserManagementScreen.tsx",
         "src/app/screens/MembershipAccess.tsx",
@@ -37777,6 +38028,7 @@
         "src/app/components/StateCrossFade.tsx",
         "src/app/components/SteadyButton.tsx",
         "src/server/groups/publicSummary.ts",
+        "src/server/seasons/seasons.ts",
         "src/server/routes/players.ts",
         "src/server/routes/account.ts",
         "src/server/teams/personProfile.ts",
@@ -37785,7 +38037,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": false,
       "surfaces": {
@@ -37813,7 +38066,7 @@
     },
     {
       "id": "people/slugs/show#see-and-copy",
-      "title": "Every hero card of a team or a person shows its slug and copies it",
+      "title": "Every hero card shows its slug and copies it",
       "kind": "e2e",
       "covers": [
         "src/app/components/HeroSlug.tsx",
@@ -37826,6 +38079,12 @@
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/PersonProfileScreen.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
         "src/app/screens/AccountScreen.tsx",
         "src/app/screens/UserManagementScreen.tsx",
         "src/app/screens/MembershipAccess.tsx",
@@ -37837,6 +38096,7 @@
         "src/app/components/StateCrossFade.tsx",
         "src/app/components/SteadyButton.tsx",
         "src/server/groups/publicSummary.ts",
+        "src/server/seasons/seasons.ts",
         "src/server/routes/players.ts",
         "src/server/routes/account.ts",
         "src/server/teams/personProfile.ts",
@@ -37845,7 +38105,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "settings-league"
+        "settings-league",
+        "seasonless-league"
       ],
       "exclusive": false,
       "surfaces": {

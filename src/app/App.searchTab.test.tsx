@@ -12,12 +12,14 @@ import type {
   Location,
   SearchFrame,
   SearchGroupResult,
-  SearchPersonResult
+  SearchPersonResult,
+  SearchSeasonResult
 } from '../common/search/types'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { heldTimers } from '../test/fakeScreenScope'
 import { FakeSearchServer } from '../test/fakeSearchSocket'
+import { motionSettled } from '../test/motionTesting'
 import { pageOfGames } from '../test/pageOf'
 import { eventually } from '../test/testTime'
 import { App, stackFor } from './App'
@@ -57,6 +59,14 @@ const person: SearchPersonResult = {
   name: 'Mike Trout',
   avatarUrl: null,
   associations: 'Demo Hawks'
+}
+const spring: SearchSeasonResult = {
+  kind: 'season',
+  id: 'szn_spring',
+  name: 'Spring 2027',
+  league: { id: 'league_demo', name: 'Demo League' },
+  imageUrl: null,
+  associations: 'Demo League'
 }
 const sanDiego: Location = {
   kind: 'city',
@@ -844,20 +854,23 @@ describe('the Search tab', () => {
       expect(top.contains(line)).equals(false)
       expect(line.parentElement!.parentElement).equals(top.parentElement)
     }
+    const button = control('Follow Demo Hawks')
     await press('Follow Demo Hawks')
-    // Following before the server has said so.
-    expect(control('Unfollow Demo Hawks')).not.equals(undefined)
+    // Following before the server has said so, on the same button.
+    await motionSettled()
+    expect(control('Unfollow Demo Hawks')).equals(button)
     expect(followed).deep.equals(['follow:tem_hawks'])
     await act(async () => {
       finish!()
     })
-    await settle()
+    await motionSettled()
     expect(control('Unfollow Demo Hawks')).not.equals(undefined)
     // A later answer agrees.
     await type('demo ')
     expect(control('Unfollow Demo Hawks')).not.equals(undefined)
 
     await press('Unfollow Demo Hawks')
+    await motionSettled()
     expect(followed).deep.equals(['follow:tem_hawks', 'unfollow:tem_hawks'])
     expect(control('Follow Demo Hawks')).not.equals(undefined)
 
@@ -867,7 +880,7 @@ describe('the Search tab', () => {
     follows = 'follow'
     await type('demo h')
     await press('Follow Demo Hawks')
-    await settle()
+    await motionSettled()
     expect(control('Follow Demo Hawks')).not.equals(undefined)
     expect(text()).includes('Demo Hawks could not be followed. Retry.')
   })
@@ -907,13 +920,14 @@ describe('the Search tab', () => {
 
   it('opens each kind on its own page', async () => {
     const server = new FakeSearchServer(() => ({
-      results: [league, division, hawks, person]
+      results: [league, division, spring, hawks, person]
     }))
     await openSearch(server)
     await type('demo')
     for (const [label, path] of [
       ['Open Demo League', '/groups/league/league_demo'],
       ['Open Demo Spring', '/groups/division/division_demo'],
+      ['Open Spring 2027', '/seasons/szn_spring'],
       ['Open Demo Hawks', '/groups/team/tem_hawks'],
       ['Open Mike Trout', `/players/${person.userId}`]
     ] as const) {
@@ -1128,6 +1142,21 @@ describe('the Search tab', () => {
       host.remove()
       host = undefined
     }
+  })
+
+  it('opens a season its slug finds on a follow address too', async () => {
+    const server = new FakeSearchServer(() => ({ results: [spring] }))
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    window.history.replaceState(null, '', '/discover?follow=1')
+    await act(async () => {
+      root!.render(<App searchSocketFactory={server.factory} />)
+    })
+    await settle(350)
+    await type('spring2027-4k7m2')
+    await press('Open Spring 2027')
+    expect(window.location.pathname).equals('/seasons/szn_spring')
   })
 
   it('opens a discovery address on the Search tab, and following on Home', () => {
