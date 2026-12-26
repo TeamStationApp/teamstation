@@ -1024,8 +1024,10 @@ async function tallField(ctx: HarnessContext): Promise<void> {
     await pause(600)
     const entered = await field()
     stage.log.push(`after Enter: ${JSON.stringify(entered)}`)
+    // By the shape of its lines: a phone's keyboard can put a word it has
+    // learned, "demo19", for the one typed.
     const text = (await nodesOf(m)).find(node =>
-      (node.text ?? '').includes('demo1\n')
+      /^(demo\d+\n){2}/.test(node.text ?? '')
     )?.text
     const typedIn = text?.split('\n').findIndex(one => /^demo\d+z/.test(one))
     // A line is 20 to 24 dp tall, by the phone's font.
