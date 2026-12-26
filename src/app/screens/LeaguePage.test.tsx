@@ -29,9 +29,14 @@ import {
   TestChatAge
 } from '../../test/chatAgeTesting'
 import { copyOf } from '../../test/fadingCopy'
-import { propsAbove } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import { rowLeaf, rowTextColor } from '../../test/gameFormDom'
+import { heroSlugLines } from '../../test/heroSlugTesting'
+import { motionSettled } from '../../test/motionTesting'
 import type { ChatAccess } from '../chat/AgeGate'
+import { EasedHeader } from '../components/EasedHeader'
+import { Expanding } from '../components/Expanding'
+import { FollowButton } from '../components/FollowButton'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { divisionTint } from '../components/teamTile'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
@@ -1951,6 +1956,152 @@ describe('the league page', () => {
   })
 })
 
+describe('the league page’s card, and what changes under it', () => {
+  const render = async (
+    api: TeamStationClient,
+    shown: GroupDetail,
+    props: Partial<LeaguePageProps> = {}
+  ): Promise<void> => {
+    await act(async () => {
+      root!.render(<ThemeProvider>{page(api, shown, props)}</ThemeProvider>)
+    })
+    await settle()
+  }
+
+  it('has its slug at the right, and no line for an older server', async () => {
+    const api = leagueClient()
+    await mount(page(api, detail))
+    await settle()
+    expect(heroSlugLines()).deep.equals([])
+    await render(api, { ...detail, slug: 'demo-7k2q9xwd' })
+    expect(heroSlugLines()).deep.equals([
+      {
+        slug: 'demo-7k2q9xwd',
+        copy: 'Copy the slug of Demo League',
+        first: 'slug'
+      }
+    ])
+  })
+
+  it('keeps Follow’s room for a visitor signed in, and none signed out', async () => {
+    const api = leagueClient()
+    api.follows = async () => []
+    const visited = {
+      ...detail,
+      canManage: false,
+      canSeePeople: false,
+      nonMemberView: true
+    }
+    await mount(page(api, visited, { signedIn: true }))
+    await settle()
+    const room = (): boolean | undefined =>
+      propsOf<{ room?: boolean }>(FollowButton)[0].room
+    expect(room()).equals(true)
+    await render(api, visited)
+    expect(room()).equals(false)
+  })
+
+  it('eases the counts of Divisions and Teams', async () => {
+    const api = leagueClient()
+    const headed = (): string[] =>
+      propsOf<{ title: string; note?: string }>(EasedHeader).map(
+        ({ title, note }) => `${title} ${note}`
+      )
+    await mount(page(api, detail, { initialTab: 'divisions' }))
+    await settle()
+    expect(headed()).includes('Divisions 3')
+    await press('Teams')
+    expect(headed()).includes('Teams 2')
+  })
+
+  it('keeps See more the same button while the next seasons are read', async () => {
+    let letGo = (): void => {}
+    const read = paged(numbered(1, 25))
+    const api = leagueClient(async asked => {
+      if ((asked.offset ?? 0) > 0 || (asked.limit ?? 20) > 20)
+        await new Promise<void>(resolve => {
+          letGo = resolve
+        })
+      return await read(asked)
+    })
+    await mount(page(api, detail))
+    await settle()
+    const more = button('See more seasons')
+    await press('See more seasons')
+    await motionSettled()
+    expect(button('See more seasons')).equals(more)
+    await act(async () => {
+      letGo()
+    })
+    await settle()
+    expect(labels(label => label.startsWith('Season '))).has.length(25)
+  })
+
+  it('opens "No divisions in this league yet." as the last leaves, and closes it as one comes', async () => {
+    const api = leagueClient(async () => ({ seasons: [], more: false }))
+    const none = { ...detail, children: [] }
+    const loose = {
+      ...detail,
+      children: [
+        division('division_loose', 'Demo Open', '2026-01-01', '2026-02-01')
+      ]
+    }
+    const empty = (): boolean =>
+      propsOf<RevealProps>(Reveal).some(
+        props =>
+          props.shown === true &&
+          JSON.stringify(props.children, (key, value: unknown) =>
+            key === '_owner' || key === '_store' ? undefined : value
+          ).includes('No divisions in this league yet.')
+      )
+    await mount(page(api, loose, { initialTab: 'divisions' }))
+    await settle()
+    expect(empty()).equals(false)
+    expect(text()).includes('Demo Open')
+    await render(api, none, { initialTab: 'divisions' })
+    expect(empty()).equals(true)
+    await motionSettled()
+    expect(text()).not.includes('Demo Open')
+    await render(api, loose, { initialTab: 'divisions' })
+    expect(empty()).equals(false)
+    await motionSettled()
+    expect(text())
+      .includes('Demo Open')
+      .and.not.includes('No divisions in this league yet.')
+  })
+
+  it('closes the row of a division that leaves its season, and the card with the last', async () => {
+    let held = [
+      season('szn_one', 'Season One', '2026-03-01', '2026-05-31', [
+        seasonDivision('division_a', 'Alpha'),
+        seasonDivision('division_b', 'Bravo')
+      ])
+    ]
+    const api = leagueClient(async () => ({ seasons: held, more: false }))
+    const bare = (): GroupDetail => ({ ...detail, children: [] })
+    const props = { initialTab: 'divisions' }
+    await mount(page(api, bare(), props))
+    await settle()
+    const alpha = button('Open Alpha')!
+    held = [{ ...held[0], divisions: held[0].divisions.slice(0, 1) }]
+    await render(api, bare(), props)
+    await motionSettled()
+    expect(button('Open Alpha'), 'the other row stands').equals(alpha)
+    expect(button('Open Bravo')).equals(undefined)
+    held = [{ ...held[0], divisions: [] }]
+    await render(api, bare(), props)
+    expect(
+      propsAbove<{ open?: boolean }>(alpha, Expanding).some(
+        one => one.open === false
+      ),
+      'the card closes'
+    ).equals(true)
+    await motionSettled()
+    expect(button('Open Alpha')).equals(undefined)
+    expect(text()).includes('No divisions yet')
+  })
+})
+
 describe('a league’s People tab', () => {
   it('lists only its admins and staff, and opens a player’s page and anybody else’s profile', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -2028,6 +2179,7 @@ describe('a league’s People tab', () => {
         }}
       />
     )
+    await motionSettled()
     for (const name of ['Alfonso S', 'Leo G']) {
       const row = [
         ...document.querySelectorAll<HTMLElement>('[role="button"]')
