@@ -5,6 +5,7 @@ import { ChatOverlayHost } from '../../src/app/chat/ChatOverlayHost'
 import { chat, member } from '../../src/app/chat/chatViews.test.helpers'
 import { MentionPicker } from '../../src/app/chat/MentionPicker'
 import { lstrings } from '../../src/app/locales/strings'
+import { DivisionScreen } from '../../src/app/screens/DivisionScreen'
 import { PlayerScreen } from '../../src/app/screens/PlayerScreen'
 import { SearchScreen } from '../../src/app/screens/SearchScreen'
 import { TeamScreen } from '../../src/app/screens/TeamScreen'
@@ -15,7 +16,12 @@ import type {
   TeamStationClient,
   TeamSummary
 } from '../../src/common/api'
-import { asChatConversation, asPlayerDetail } from '../../src/common/api'
+import {
+  asChatConversation,
+  asDivisionSummary,
+  asPlayerDetail
+} from '../../src/common/api'
+import { asGroupDetail, asPublicGroup } from '../../src/common/publicGroups'
 import type {
   Location,
   SearchGroupResult,
@@ -56,6 +62,8 @@ declare global {
     mayCopy: (on: boolean) => void
     /** The team's detail is read again, with its slug or, as an older server's, without. */
     teamHasSlug: (on: boolean) => void
+    /** Answers the member's own read of the division, with this slug. */
+    divisionAnswers: (slug: string) => void
     /** Answers the read of the team's figures. */
     figuresAnswer: () => void
   }
@@ -334,7 +342,71 @@ const storedClient: Partial<TeamStationClient> = {
     })
 }
 
+const league = asPublicGroup({
+  id: 'lea_motion1',
+  kind: 'league',
+  name: 'Demo League',
+  imageUrl: null,
+  locality: null
+})
+/**
+ * A member's division page, whose card is drawn before the read that brings
+ * its slug and says that they see its people.
+ */
+const divisionClient: Partial<TeamStationClient> = {
+  divisionBrief: async () =>
+    await new Promise(resolve => {
+      window.divisionAnswers = slug => {
+        resolve({
+          ...asGroupDetail({
+            group: asPublicGroup({
+              id: 'div_motion1',
+              kind: 'division',
+              name: 'Spring Weekends',
+              imageUrl: null,
+              locality: null,
+              leagueId: league.id
+            }),
+            slug,
+            parents: [league],
+            children: [],
+            participatingDivisions: [],
+            competingTeams: [],
+            staff: [],
+            games: [],
+            nonMemberView: false,
+            canManage: false,
+            canViewPrivate: true,
+            canSeePeople: true
+          }),
+          canSeePeople: true
+        })
+      }
+    }),
+  divisionTeams: async () => [],
+  divisionGamesPage: async (_id, query) => pageOfGames([], query),
+  standings: async () => []
+}
+
 const SCREENS: Record<string, () => React.ReactElement> = {
+  division: () => (
+    <DivisionScreen
+      client={divisionClient as TeamStationClient}
+      division={asDivisionSummary({
+        id: 'div_motion1',
+        leagueId: league.id,
+        name: 'Spring Weekends',
+        year: 2027,
+        term: null,
+        ageGroup: null,
+        teams: 0,
+        games: 0,
+        videos: 0
+      })}
+      onOpenGame={ignore}
+      onOpenTeam={ignore}
+    />
+  ),
   player: () => (
     <PlayerScreen
       client={playerClient as TeamStationClient}
@@ -358,6 +430,7 @@ const SCREENS: Record<string, () => React.ReactElement> = {
       signedIn
       onOpenGroup={ignore}
       onOpenPerson={ignore}
+      onOpenSeason={ignore}
       searchSocketFactory={server.factory}
     />
   ),

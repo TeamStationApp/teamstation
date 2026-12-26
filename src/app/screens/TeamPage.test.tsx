@@ -171,6 +171,33 @@ describe('restored access-aware team presentation', () => {
       if (refused)
         expect(document.body.textContent).not.includes('Demo Visitors')
     })
+  it('starts afresh, with only the refusal, once the open team is refused', async () => {
+    const api = new TeamStationClient({ baseUrl: '/api/v1' })
+    let refused = false
+    api.group = async () => {
+      if (refused)
+        throw new HttpError('forbidden', 'This team is closed to you')
+      return detail({ canViewPrivate: true })
+    }
+    api.teamGamesPage = async (_id, query) => pageOfGames([], query)
+    api.roster = async () => []
+    api.teamStats = async () => []
+    api.teamPitchingStats = async () => []
+    await mount(
+      <TeamPage client={api} id="canonical" onOpenGame={() => undefined} />
+    )
+    const sections = (): Element | null =>
+      document.querySelector('[aria-label="Team sections"]')
+    expect(sections()).not.equals(null)
+    refused = true
+    await act(async () => {
+      notices.notifyNow()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    // At once: what they may no longer see does not fade out.
+    expect(sections()).equals(null)
+    expect(document.body.textContent).includes('This team is closed to you')
+  })
   for (const fails of [false, true])
     it(`hides the previous team's controls during a delayed identity ${fails ? 'failure' : 'change'}`, async () => {
       const api = new TeamStationClient({ baseUrl: '/api/v1' })

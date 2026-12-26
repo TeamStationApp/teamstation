@@ -22,7 +22,6 @@ import {
 } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge } from './Badge'
-import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
 import { GroupEmblem } from './GroupEmblem'
@@ -30,6 +29,7 @@ import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { PersonEmblem } from './PersonEmblem'
 import { RemoveBadge } from './RemoveBadge'
 import { useStateMotion } from './stateMotion'
+import { SteadyButton } from './SteadyButton'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
@@ -57,6 +57,7 @@ const KIND_LABELS = {
   league: 'League',
   division: 'Division',
   team: 'Team',
+  season: 'Season',
   person: 'Person'
 } as const
 
@@ -67,14 +68,15 @@ export function kindLabel(result: SearchResult): string {
 
 /**
  * The lines under a result's name: a team's or division's city, then its
- * associations (a team's divisions and leagues, a division's league, a league's
- * city, a person's guardian links and teams). Missing ones are left out.
+ * associations (a team's divisions and leagues, a division's or season's league,
+ * a league's city, a person's guardian links and teams). Missing ones are left
+ * out.
  */
 export function resultLines(result: SearchResult): string[] {
   return [
-    ...(result.kind === 'person' || result.cityLine == null
-      ? []
-      : [result.cityLine]),
+    ...('cityLine' in result && result.cityLine != null
+      ? [result.cityLine]
+      : []),
     result.associations
   ].filter(line => line !== '')
 }
@@ -199,11 +201,7 @@ export const SearchResultRow = memo(function SearchResultRow({
   const theme = useTheme()
   const styles = getStyles(theme)
   const cityLine =
-    result.kind === 'person' ||
-    result.cityLine == null ||
-    result.cityLine === ''
-      ? null
-      : result.cityLine
+    'cityLine' in result && result.cityLine !== '' ? result.cityLine : null
   const choosing = onAdd != null || remove != null
   const press = onAdd ?? onPress
   const plain = !choosing && result.kind === 'person' && result.opens === false
@@ -270,6 +268,13 @@ export const SearchResultRow = memo(function SearchResultRow({
               userId={result.userId}
               uri={result.avatarUrl}
             />
+          ) : result.kind === 'season' ? (
+            <GroupEmblem
+              kind="league"
+              id={result.league.id}
+              name={result.league.name}
+              uri={result.imageUrl}
+            />
           ) : (
             <GroupEmblem
               kind={result.kind}
@@ -307,8 +312,9 @@ export const SearchResultRow = memo(function SearchResultRow({
                   </View>
                 )}
                 {follow != null && result.kind !== 'person' && (
-                  <Button
+                  <SteadyButton
                     label={following ? 'Following' : 'Follow'}
+                    labels={FOLLOW_LABELS}
                     accessibilityLabel={`${following ? 'Unfollow' : 'Follow'} ${result.name}`}
                     compact
                     kind={following ? 'secondary' : 'primary'}
@@ -484,6 +490,9 @@ function FadingTarget({
 
 /** The Follow pill's height, in rem: the compact kind pill's 20 points. */
 export const FOLLOW_HEIGHT_REM = COMPACT_PILL_REM
+
+/** Every word its Follow shows, which keeps the width of the widest. */
+const FOLLOW_LABELS = ['Follow', 'Following']
 
 /** Reaches the Follow pill's target out to 44 points tall at the base size. */
 export const FOLLOW_SLOP = 12

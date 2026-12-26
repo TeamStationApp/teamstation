@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Keyboard } from 'react-native'
 
+import type { AccountSettings } from '../common/accountSettings'
 import {
   asPersonProfile,
   asRosterEntry,
@@ -24,6 +25,7 @@ import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { candidate, FakeCandidateSearch } from '../test/fakeCandidateClient'
 import { measureBoxes } from '../test/measureBoxes'
 import { mintedRosterEntry } from '../test/mintedRosterEntry'
+import { motionSettled } from '../test/motionTesting'
 import { pageOfGames } from '../test/pageOf'
 import { App, stackFor } from './App'
 import type { Route } from './navigation/routes'
@@ -1032,7 +1034,7 @@ describe('a division’s and a league’s People tab, however the page is opened
       root.render(<App />)
     })
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 80))
+      await new Promise(resolve => setTimeout(resolve, 500))
     })
     const tabs = [
       ...document.querySelectorAll<HTMLElement>('[role="tab"]')
@@ -1320,5 +1322,88 @@ describe('a people section’s adds, through the app', () => {
           teamReturn
         })
       }
+  })
+})
+
+describe('another person’s account, through the app', () => {
+  // The Shell reads the account's chat age on mount: confirmed here.
+  confirmedChatAgeHooks()
+  it('says in a toast that a node administrator saved their name', async () => {
+    const proto = TeamStationClient.prototype
+    const originals = Object.getOwnPropertyDescriptors(proto)
+    const target = userIdOfGumbo(2)
+    const settings = (displayName: string): AccountSettings => ({
+      user: {
+        id: target,
+        gumboId: null,
+        displayName,
+        email: 'raines@example.com',
+        isAdmin: false,
+        avatarUrl: null
+      },
+      slug: undefined,
+      hasPassword: false,
+      passwordNeedsUpgrade: false,
+      passwordParameters: null,
+      newPasswordSalt: undefined,
+      emails: []
+    })
+    proto.whoAmI = async () =>
+      asSessionUser({
+        id: userIdOfGumbo(1),
+        displayName: 'Demo Admin',
+        isAdmin: true
+      })
+    proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
+    proto.hasNotifications = async () => false
+    proto.accountOf = () => ({
+      accountSettings: async () => settings('Tim Raines'),
+      setAccountName: async name => settings(name),
+      setAccountPhoto: async () => settings('Tim Raines'),
+      clearAccountPhoto: async () => settings('Tim Raines'),
+      chooseCatalogPicture: async () => undefined
+    })
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+      await motionSettled()
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      window.history.replaceState(null, '', `/node/users/${target}/account`)
+      await act(async () => {
+        root.render(<App />)
+      })
+      await settle()
+      const field = document.querySelector<HTMLInputElement>(
+        'input[aria-label="Name"]'
+      )
+      expect(field?.value).equals('Tim Raines')
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value'
+        )!.set!.call(field, 'Timothy Raines')
+        field!.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      expect(document.body.textContent).not.includes('Name saved')
+      await act(async () => {
+        ;[...document.querySelectorAll<HTMLElement>('[role="button"]')]
+          .find(node => node.textContent === 'Save name')!
+          .click()
+      })
+      await settle()
+      expect(document.body.textContent).includes('Name saved')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+      Object.defineProperties(proto, originals)
+      window.history.replaceState(null, '', '/')
+    }
   })
 })

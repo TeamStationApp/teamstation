@@ -36,7 +36,12 @@ import {
   shownMatchWords
 } from '../users/rosterCandidates'
 import { cityCoordinates, countrySpellings, regionSpellings } from './locations'
-import { reachTeamsSql, type SearchReach, searchReach } from './reach'
+import {
+  emptyReach,
+  reachTeamsSql,
+  type SearchReach,
+  searchReach
+} from './reach'
 import type { ReaderReads } from './readerCache'
 
 /**
@@ -65,9 +70,10 @@ import type { ReaderReads } from './readerCache'
  * instead of the reach, and nobody for a reader who may not administer the
  * league.
  *
- * Text that is a whole slug (`findSlug`) finds the one team or person it
- * names, whatever the pill, and is then the whole answer: any full team, and
- * for a signed-in reader any person, in reach or not. Add Existing Player
+ * Text that is a whole slug (`findSlug`) finds the one group or person it
+ * names, whatever the pill, and is then the whole answer: any league,
+ * division, season or full team, and for a signed-in reader any person, in
+ * reach or not. Nothing else finds a season. Add Existing Player
  * finds only whom its add accepts (`addablePlayer`), and a league search only
  * whom it finds by name. A slug nobody may be offered by searches as words.
  */
@@ -158,8 +164,19 @@ export interface Gathered {
   naming: ReaderNaming | null
   /** Mode `people` with `forTeam`: where the person would be added. */
   target: CandidateTarget | null
-  /** The text was a slug, and the one candidate is what it names. */
+  /** The text was a slug, and the one candidate, or `season`, is what it names. */
   bySlug: boolean
+  /** The season a slug named; there is then no candidate. */
+  season?: SlugSeason
+}
+
+/** A season its slug found, with the league it is drawn with. */
+export interface SlugSeason {
+  id: string
+  name: string
+  leagueId: string
+  leagueName: string
+  leagueLogoPath: string | null
 }
 
 const NO_MATCH: MatchScore = { matched: 0, points: 0, coverage: 0, words: [] }
@@ -324,10 +341,11 @@ function groupCandidate(kind: SearchGroupKind, row: GroupRow): GroupCandidate {
   }
 }
 
-/** The full team a slug named; none for a placeholder. */
-async function teamBySlug(
+/** The group a slug named; none for a placeholder team. */
+async function groupBySlug(
   db: Kysely<Database>,
-  teamId: string
+  kind: SearchGroupKind,
+  id: string
 ): Promise<GroupCandidate | undefined> {
   const { rows } = await sql<GroupRow>`
     select src.id, src.name, src.locality->>'city' as city,
@@ -335,9 +353,28 @@ async function teamBySlug(
         src.logo_path, src.league_logo_path, src.league_id, src.starts_on,
         src.ends_on, src.season_id, src.season_name, true as inside, null::float8 as miles,
         null::timestamptz as last_activity
-      from (${sourceOf('team')}) src
-      where src.id = ${teamId}`.execute(db)
-  return rows[0] == null ? undefined : groupCandidate('team', rows[0])
+      from (${sourceOf(kind)}) src
+      where src.id = ${id}`.execute(db)
+  return rows[0] == null ? undefined : groupCandidate(kind, rows[0])
+}
+
+/** The season a slug named, or none when it has just been deleted. */
+async function seasonBySlug(
+  db: Kysely<Database>,
+  id: string
+): Promise<SlugSeason | undefined> {
+  return await db
+    .selectFrom('seasons')
+    .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
+    .select([
+      'seasons.id',
+      'seasons.name',
+      'leagues.id as leagueId',
+      'leagues.name as leagueName',
+      'leagues.logo_path as leagueLogoPath'
+    ])
+    .where('seasons.id', '=', id)
+    .executeTakeFirst()
 }
 
 /** One kind's organizations for this search: at most `PER_KIND`. */
@@ -1015,7 +1052,8 @@ async function leaguePeople(
  * players, leaving out who is on the team or in the game already. In mode
  * `people` with `forLeague`, people only among the league's players or
  * assessors (`leaguePeople`), and none for a reader who may not administer
- * it. A whole slug this search may answer is its one candidate (`bySlug`).
+ * it. A whole slug this search may answer is its one candidate, or its
+ * `season` (`bySlug`).
  *
  * A slug that names nothing is a write (`findSlug`): `db` is the pool, never
  * a read transaction.
@@ -1103,19 +1141,33 @@ export async function gather(
     db,
     actor,
     ask.text,
-    ask.mode === 'all' ? ['team', 'user'] : ['user']
+    ask.mode === 'all'
+      ? ['league', 'division', 'season', 'team', 'user']
+      : ['user']
   )
-  if (slug?.kind === 'team') {
-    const [team, reach] = await Promise.all([
-      teamBySlug(db, slug.id),
+  if (slug?.kind === 'season') {
+    const season = await seasonBySlug(db, slug.id)
+    if (season != null)
+      return {
+        typed,
+        reach: emptyReach(),
+        candidates: [],
+        naming: null,
+        target: null,
+        bySlug: true,
+        season
+      }
+  } else if (slug != null && slug.kind !== 'user') {
+    const [group, reach] = await Promise.all([
+      groupBySlug(db, slug.kind, slug.id),
       options.reader?.reach() ?? searchReach(db, actor)
     ])
-    if (team != null) {
-      options.onGroups?.([team])
+    if (group != null) {
+      options.onGroups?.([group])
       return {
         typed,
         reach,
-        candidates: [{ candidate: team, score: NO_MATCH }],
+        candidates: [{ candidate: group, score: NO_MATCH }],
         naming: null,
         target: null,
         bySlug: true
