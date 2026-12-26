@@ -30,13 +30,6 @@ describe('games between divisions migration', function () {
            order by column_name`
       )
     ).rows.map(row => row.column_name)
-  const index = async (): Promise<string[]> =>
-    (
-      await pool.query<{ indexdef: string }>(
-        `select indexdef from pg_indexes
-           where indexname = 'games_cross_division_id_idx'`
-      )
-    ).rows.map(row => row.indexdef)
   const games = async (): Promise<unknown> =>
     (
       await pool.query(
@@ -75,7 +68,6 @@ describe('games between divisions migration', function () {
       migration.name
     ])
     expect(await columns()).deep.equals(['counts_in_both', 'cross_division_id'])
-    expect((await index())[0]).includes('WHERE (cross_division_id IS NOT NULL)')
     const alone = {
       division_id: 'div_a',
       cross_division_id: null,
@@ -89,10 +81,9 @@ describe('games between divisions migration', function () {
     expect(await games()).deep.equals([{ ...alone, counts_in_both: true }])
   })
 
-  it('takes both columns and their index away again, and keeps the game', async () => {
+  it('takes both columns away again, and keeps the game', async () => {
     expect(await migrateDown(pool, catalog)).deep.equals([migration.name])
     expect(await columns()).deep.equals([])
-    expect(await index()).deep.equals([])
     expect(
       (await pool.query('select id, division_id from games')).rows
     ).deep.equals([{ id: 'gam_a', division_id: 'div_a' }])
