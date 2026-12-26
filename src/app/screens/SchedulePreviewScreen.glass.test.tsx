@@ -194,3 +194,20 @@ describe('what stands under a schedule preview’s weeks', () => {
     }
   })
 })
+
+describe('the pinned rows of a schedule preview', () => {
+  afterEach(unmount)
+
+  it('change height by the frames drawn, on both tabs', async () => {
+    await show([option()])
+    const band = (): RevealProps | undefined =>
+      propsAbove<RevealProps>(
+        firstStanding('[aria-label="Preview sections"]')!,
+        Reveal
+      ).find(({ resizes }) => resizes === true)
+    expect(band()?.waits).equals(true)
+    await tapText('Fairness')
+    await settle(500)
+    expect(band()?.waits).equals(true)
+  })
+})

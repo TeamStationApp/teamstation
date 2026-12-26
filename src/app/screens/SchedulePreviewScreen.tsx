@@ -991,8 +991,9 @@ export function SchedulePreviewScreen({
       >
         <Reveal still appear glass>
           {/* Fairness has fewer rows: the band, and all under it, ease to them.
-            The rows are measured at once, for the weeks' headers. */}
-          <Reveal resizes>
+            The rows are measured at once, for the weeks' headers. Drawing the
+            new rows can hold a phone for most of the ease: it waits for them. */}
+          <Reveal resizes waits>
             <View
               testID="previewPinnedRows"
               onLayout={event => {
