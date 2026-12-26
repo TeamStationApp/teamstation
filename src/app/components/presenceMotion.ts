@@ -158,17 +158,20 @@ const PACE_MS = 24
  * that render, so by the first frame drawn after it a short ease timed by the
  * clock is over, and is seen as a jump. This one plays no more than a short
  * step in each frame, taking longer on a page that is slow to draw. The phones
- * ease on a thread of their own, by the clock.
+ * ease on a thread of their own, by the clock. `firstSteps` are the most its
+ * first frames may play, where they may play less.
  */
 export function withPacedTiming(
   to: number,
   config: TimingConfig,
-  callback?: (finished?: boolean) => void
+  callback?: (finished?: boolean) => void,
+  firstSteps: readonly number[] = []
 ): number {
   if (Platform.OS !== 'web') return withTiming(to, config, callback)
   let from = 0
   let last = 0
   let played = 0
+  let steps = 0
   const paced: AnimationObject<number> = {
     current: to,
     reduceMotion: false,
@@ -177,10 +180,14 @@ export function withPacedTiming(
       from = value
       last = now
       played = 0
+      steps = 0
       animation.current = value
     },
     onFrame: (animation, now) => {
-      played += Math.min(Math.max(0, now - last), PACE_MS)
+      const passed = Math.max(0, now - last)
+      played += Math.min(passed, firstSteps[steps] ?? PACE_MS)
+      // The frame it is given in, and one drawn again at once, play nothing.
+      if (passed > 0) steps++
       last = now
       const done = played >= config.duration
       animation.current = done
@@ -192,6 +199,16 @@ export function withPacedTiming(
   // Given to a shared value as `withTiming`'s own animation is, typed as the
   // value it ends at.
   return defineAnimation(paced, () => paced) as unknown as number
+}
+
+/**
+ * `withPacedTiming` that also starts as short as `fromFirstFrame` does: for
+ * what is steep where it starts, as a tab strip's pill, which would be off one
+ * label and over the next in the first frame drawn. Values given together keep
+ * together, frame by frame.
+ */
+export function withGentleTiming(to: number, config: TimingConfig): number {
+  return withPacedTiming(to, config, undefined, FIRST_STEPS_MS)
 }
 
 // Each builder here is the motion the viewer's Reduce Motion setting already

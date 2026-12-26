@@ -4,6 +4,7 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform, StyleSheet } from 'react-native'
 
+import { installFrameClock } from '../../test/frameClock'
 import { pillPadding } from '../theme/pill'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -297,10 +298,24 @@ function holdClock(): {
   }
 }
 
-async function settle(ms = 700): Promise<void> {
+/**
+ * Waits `ms`; with none given, until the pill rests: a page slow to draw
+ * takes longer over its travel.
+ */
+async function settle(ms?: number): Promise<void> {
   await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms))
+    await new Promise(resolve => setTimeout(resolve, ms ?? 700))
   })
+  if (ms != null) return
+  const drawn = (): string =>
+    [...document.querySelectorAll('[data-testid="glass-tab-pill"]')]
+      .map(node => node.getAttribute('style') ?? '')
+      .join()
+  let was: string | undefined
+  for (let look = 0; look < 30 && was !== drawn(); look++) {
+    was = drawn()
+    await settle(100)
+  }
 }
 
 const side = tsBallpark.rem(0.875)
@@ -826,7 +841,7 @@ describe('the glass tab strip', function () {
     await settle()
     // Upcoming leaves the strip while it is still selected.
     await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
-    await settle(300)
+    await settle()
     expect(opacity(pill())).equals(0)
     // The tab the pill left before shows its idle face.
     expect(opacity(face('Past', 'active'))).equals(0)
@@ -834,7 +849,7 @@ describe('the glass tab strip', function () {
     await act(async () => {
       tab('All').click()
     })
-    await settle(300)
+    await settle()
     expect(opacity(pill())).equals(1)
     // All moved up to where Upcoming was, though it reported no layout.
     expect(xs[1]).equals(WIDTHS[0])
@@ -1054,6 +1069,7 @@ describe('the glass tab strip', function () {
     expect(Math.max(...rights)).at.most(endLeft + fromWidth)
     expect(widths.some(w => w > endWidth && w < fromWidth)).equals(true)
     expect(Math.max(...scales)).greaterThan(1)
+    await settle()
     expect(placed()).deep.equals(under(0, 50))
     expect(opacity(pill())).equals(1)
   })
@@ -1199,6 +1215,60 @@ describe('the glass tab strip', function () {
     expect(opacity(face('Past', 'idle'))).equals(1)
   })
 
+  it('shows both labels part way, never whole in one frame, though the page a tap changes is slow to draw', async function () {
+    for (const reduced of [false, true]) {
+      if (reduced) reduceMotion()
+      await render(<Harness />)
+      await layOut()
+      await settle()
+      const clock = installFrameClock(performance.now())
+      restore.push(clock.restore)
+      await act(async () => {
+        tab('All').click()
+      })
+      const seen: Array<{ arriving: number; leaving: number }> = []
+      const look = (): void => {
+        seen.push({
+          arriving: opacity(face('All', 'active')),
+          leaving: opacity(face('Past', 'active'))
+        })
+      }
+      look()
+      // What the tap changes takes longer to lay out than the whole ease, and
+      // every frame after it is late.
+      for (const late of [250, ...Array<number>(40).fill(80)]) {
+        await act(async () => {
+          clock.frame(late)
+          await Promise.resolve()
+        })
+        look()
+      }
+      expect(seen[0]).deep.equals({ arriving: 0, leaving: 1 })
+      expect(seen.at(-1)).deep.equals({ arriving: 1, leaving: 0 })
+      const part = (value: number): boolean => value > 0.02 && value < 0.95
+      const what = `reduced ${String(reduced)}: ${JSON.stringify(seen)}`
+      expect(
+        seen.some(({ arriving }) => part(arriving)),
+        `arriving, ${what}`
+      ).equals(true)
+      expect(
+        seen.some(({ leaving }) => part(leaving)),
+        `leaving, ${what}`
+      ).equals(true)
+      // Under Reduce Motion the pill is unseen as it goes across.
+      if (reduced)
+        expect(
+          seen.every(({ arriving, leaving }) => arriving === 0 || leaving === 0)
+        ).equals(true)
+      clock.restore()
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      host?.remove()
+    }
+  })
+
   it('eases the pill to the new tab and its lift back to 1, never past either', async function () {
     await render(<Harness />)
     const xs = await layOut()
@@ -1208,12 +1278,17 @@ describe('the glass tab strip', function () {
     })
     const lefts: number[] = []
     const scales: number[] = []
-    for (let i = 0; i < 30; i++) {
-      await settle(20)
+    const look = (): void => {
       lefts.push(parseFloat(pill().style.left))
       const scale = /scale\(([\d.]+)\)/.exec(pill().style.transform)
       scales.push(scale == null ? 1 : parseFloat(scale[1]))
     }
+    for (let i = 0; i < 30; i++) {
+      await settle(20)
+      look()
+    }
+    await settle()
+    look()
     // Left only grows toward its end, and stops on it.
     for (let i = 1; i < lefts.length; i++)
       expect(lefts[i]).at.least(lefts[i - 1])
@@ -1397,14 +1472,16 @@ describe('the glass tab strip', function () {
       tab('All').click()
     })
     // The pill, on its way to All, is over Upcoming when Upcoming is tapped.
-    await settle(60)
     const from = xs[1] + side
     const to = xs[1] + WIDTHS[1] - side
-    const pillLeft = parseFloat(pill().style.left)
-    const pillRight = pillLeft + parseFloat(pill().style.width)
-    const covered =
-      (Math.min(pillRight, to) - Math.max(pillLeft, from)) / (to - from)
-    expect(covered, 'Upcoming covered at the second tap').greaterThan(0.3)
+    const over = (): number => {
+      const pillLeft = parseFloat(pill().style.left)
+      const pillRight = pillLeft + parseFloat(pill().style.width)
+      return (Math.min(pillRight, to) - Math.max(pillLeft, from)) / (to - from)
+    }
+    for (let look = 0; look < 100 && over() < 0.6; look++) await settle(10)
+    const covered = over()
+    expect(covered, 'Upcoming covered at the second tap').at.least(0.6)
     expect(opacity(face('Upcoming', 'active'))).equals(0)
     const pastBefore = opacity(face('Past', 'active'))
     await act(async () => {
