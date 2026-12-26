@@ -4,6 +4,7 @@ import React, { act } from 'react'
 
 import { asTeamSummary, type GamesPageQuery } from '../../common/api'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import {
   HELD_TEAM_CONSEQUENCE,
@@ -105,6 +106,7 @@ describe("a held team's page", () => {
     await press(USE_SERVER_COPY)
     await settle(50)
     expect(calls).includes('discard tem_home')
+    await motionSettled()
     expect(notice()).equals(null)
     expect(
       calls.filter(call => call === 'roster').length,
@@ -130,6 +132,7 @@ describe("a held team's page", () => {
       set(held({}))
     })
     await settle(50)
+    await motionSettled()
     expect(notice()).equals(null)
     expect(
       calls.filter(call => call === 'roster').length,
@@ -139,6 +142,7 @@ describe("a held team's page", () => {
     await act(async () => {
       set(held({ tem_other: { state: 'dead', message: null } }))
     })
+    await motionSettled()
     expect(notice()).equals(null)
   })
 
@@ -172,6 +176,7 @@ describe("a held team's page", () => {
       show(other)
     })
     await settle(50)
+    await motionSettled()
     expect(notice()).equals(null)
     // The other team's own read, and no reload for the hold left behind.
     expect(
