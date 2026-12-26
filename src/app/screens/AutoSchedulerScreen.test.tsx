@@ -42,6 +42,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { gridDraws } from '../../test/gridDraws'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import {
   hasLabel,
@@ -72,6 +73,8 @@ import {
   ranksLabel
 } from './AutoSchedulerScreen'
 import { DivisionPracticesScreen } from './DivisionPracticesScreen'
+import { DivisionScheduleGrid } from './DivisionScheduleGrid'
+import { GroupScheduleTable } from './GroupScheduleTable'
 
 /** In the root the app has, which a phone's gestures need. */
 const mount = async (screen: React.ReactElement): Promise<void> => {
@@ -1447,6 +1450,74 @@ describe('the Auto-Scheduler setup', () => {
       await tapLabel('Auto-schedule East Regular')
       await settle(20)
       expect(text()).includes('Choose divisions of this league')
+    })
+
+    it('draws the one grid that a tap, a save or a read changes, and none for a write that changes no grid', async () => {
+      const { fake } = run()
+      await open(fake.client, 'szn_now')
+      const grids = (): unknown[] => propsOf(DivisionScheduleGrid)
+      const before = grids()
+      const { scrollToKeyboard } = propsOf<{ scrollToKeyboard: unknown }>(
+        GroupScheduleTable
+      )[0]
+      const { drawn, stop } = gridDraws()
+      try {
+        let land: () => void = () => undefined
+        fake.client.saveScheduleSetup = async (id, choice) => {
+          await new Promise<void>(resolve => {
+            land = resolve
+          })
+          return setupOf({
+            leagueId: id,
+            divisionIds: choice.divisionIds ?? []
+          })
+        }
+        await tapLabel('Auto-schedule East Fall')
+        // Each league's boxes and toggles wait for it, and no grid is drawn.
+        const waits = (label: string): string | null =>
+          find(label)!.getAttribute('aria-disabled')
+        expect(waits('Auto-schedule Demo Regular')).equals('true')
+        expect(waits('Demo Regular Preferred days: Weekend')).equals('true')
+        expect(drawn).deep.equals([])
+        await act(async () => {
+          land()
+          await settle(20)
+        })
+        expect(waits('Auto-schedule Demo Regular')).not.equals('true')
+        expect(drawn).deep.equals(['sea_e', 'sea_f'])
+        drawn.length = 0
+        // A number saved in the run's own league.
+        await tapLabel('Demo Regular Total games: 4')
+        await fill('Edit Demo Regular Total games', '6')
+        await act(async () => {
+          document.querySelector('input')!.blur()
+        })
+        await settle(20)
+        expect(hasLabel('Demo Regular Total games: 6')).equals(true)
+        expect(drawn).not.includes('sea_e')
+        drawn.length = 0
+        // An alert, and a mark that another screen left while over this one.
+        fake.client.saveScheduleSetup = async () => {
+          throw new Error('Choose divisions of this league')
+        }
+        await tapLabel('Auto-schedule East Regular')
+        await settle(20)
+        expect(text()).includes('Choose divisions of this league')
+        await coverAndReveal(async () => {
+          await act(async () => {
+            markLeagueChanged(fake.client, EAST)
+          })
+          expect(drawn).deep.equals([])
+        })
+        expect(before).length(2)
+        // Nor does the group table's open cell begin to listen anew.
+        expect(
+          propsOf<{ scrollToKeyboard: unknown }>(GroupScheduleTable)[0]
+            .scrollToKeyboard
+        ).equals(scrollToKeyboard)
+      } finally {
+        stop()
+      }
     })
 
     it('sends the notifications of every league its run scheduled, or changed since', async () => {

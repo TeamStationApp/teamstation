@@ -13,9 +13,11 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { gridDraws } from '../../test/gridDraws'
 import { changeTextSize, rowHeights } from '../../test/textSize'
 import { hasLabel, tapLabel } from '../../test/venueDom'
 import { fakeWindowSize } from '../../test/windowSize'
+import { ControlsBusy } from '../components/RemoveText'
 import { DivisionScheduleGrid, type GridColumn } from './DivisionScheduleGrid'
 
 const DIVISION: SetupDivision = {
@@ -280,6 +282,46 @@ describe('the division schedule grid', () => {
         '[data-testid="division-schedule-grid"] [role="alert"]'
       )?.textContent
     ).equals('Choose a division of this league')
+  })
+
+  it('locks its boxes and its toggles while the screen saves, without a draw of its rows', async () => {
+    let setBusy: (busy: boolean) => void = () => undefined
+    const grid = (
+      <DivisionScheduleGrid
+        divisions={[DIVISION]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => null}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+    function Host(): React.ReactElement {
+      const [busy, set] = React.useState(false)
+      setBusy = set
+      return <ControlsBusy.Provider value={busy}>{grid}</ControlsBusy.Provider>
+    }
+    await mount(<Host />)
+    const locked = (): boolean[] =>
+      [
+        'Auto-schedule Demo Regular',
+        'Demo Regular Preferred days: Weekend'
+      ].map(label => find(label)!.getAttribute('aria-disabled') === 'true')
+    expect(locked()).deep.equals([false, false])
+    const { drawn, stop } = gridDraws()
+    try {
+      await act(async () => {
+        setBusy(true)
+      })
+      expect(locked()).deep.equals([true, true])
+      await act(async () => {
+        setBusy(false)
+      })
+      expect(locked()).deep.equals([false, false])
+      expect(drawn).deep.equals([])
+    } finally {
+      stop()
+    }
   })
 
   it('lets a tap on another cell through while one has the keyboard', async () => {

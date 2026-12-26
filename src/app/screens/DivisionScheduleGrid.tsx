@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle } from 'react'
+import React, { useContext, useEffect, useImperativeHandle } from 'react'
 import { Pressable, Text, type TextInput, View } from 'react-native'
 import Animated, {
   ReduceMotion,
@@ -25,6 +25,7 @@ import {
 } from '../components/GridNumberCell'
 import { GroupEmblem } from '../components/GroupEmblem'
 import { EASE_OUT } from '../components/presenceMotion'
+import { ControlsBusy } from '../components/RemoveText'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { PHONE_NAMES_REM, WIDE_NAMES_REM } from '../components/SpreadsheetTable'
 import type { GroupTileSource } from '../components/teamTile'
@@ -199,7 +200,8 @@ export interface DivisionScheduleGridHandle {
  * Set opens the division's constraints. The number columns are edited in
  * place, like a spreadsheet's cells; tapping any other cell opens that
  * value's editor, and tapping a name opens the division's page. A division in
- * a group is always scheduled, and plays at what its group plays at.
+ * a group is always scheduled, and plays at what its group plays at. While
+ * `ControlsBusy`, no division is chosen or left out and no days are.
  */
 export function DivisionScheduleGrid({
   leagueEmblem,
@@ -207,7 +209,6 @@ export function DivisionScheduleGrid({
   divisions,
   selectedIds,
   onToggle,
-  disabled = false,
   onEdit,
   onSaveNumber,
   onOpenDivision,
@@ -223,7 +224,6 @@ export function DivisionScheduleGrid({
   divisions: SetupDivision[]
   selectedIds?: string[]
   onToggle?: (divisionId: string) => void
-  disabled?: boolean
   onEdit: (divisionId: string, column: GridColumn) => void
   /** Resolves null once saved, or the message saying why it wasn't. */
   onSaveNumber: (
@@ -320,14 +320,14 @@ export function DivisionScheduleGrid({
           {half(division => (
             <View style={[row, styles.nameRow]}>
               <Dimmed on={groupOf(division.id) != null}>
-                <CheckBox
+                <ScheduleBox
                   label={`Auto-schedule ${division.name}`}
                   // Its group schedules it, whatever was chosen here.
                   checked={
                     groupOf(division.id) != null ||
                     (selectedIds?.includes(division.id) ?? true)
                   }
-                  disabled={disabled || groupOf(division.id) != null}
+                  locked={groupOf(division.id) != null}
                   onToggle={() => onToggle?.(division.id)}
                 />
               </Dimmed>
@@ -434,14 +434,11 @@ export function DivisionScheduleGrid({
                       const weekend = division.settings.maxGamesOnWeekend ?? 1
                       return (
                         <View key={id} style={[styles.cell, width]}>
-                          <VerticalToggle
+                          <DaysToggle
                             label={`${division.name} ${column.title}`}
-                            options={PREFERRED}
                             value={preferredDays(division.settings)}
                             locked={lockedDays(division.settings)}
-                            disabled={
-                              disabled || (weekdays === 0 && weekend === 0)
-                            }
+                            disabled={weekdays === 0 && weekend === 0}
                             onChange={async next =>
                               await onChooseDays(division.id, next)
                             }
@@ -503,6 +500,45 @@ export function DivisionScheduleGrid({
 }
 
 const idOf = ({ id }: { id: string }): string => id
+
+/**
+ * A division's check box. It reads `ControlsBusy` itself, so that a write that
+ * goes out or answers draws the boxes and not the grid.
+ */
+function ScheduleBox({
+  locked,
+  ...box
+}: {
+  label: string
+  checked: boolean
+  /** Its group schedules it. */
+  locked: boolean
+  onToggle: () => void
+}): React.ReactElement {
+  const busy = useContext(ControlsBusy)
+  return <CheckBox {...box} disabled={busy || locked} />
+}
+
+/** The days a division prefers, which reads `ControlsBusy` as its box does. */
+function DaysToggle({
+  disabled,
+  ...toggle
+}: {
+  label: string
+  value: GameWeekPart
+  locked: GameWeekPart | undefined
+  disabled: boolean
+  onChange: (value: GameWeekPart) => unknown
+}): React.ReactElement {
+  const busy = useContext(ControlsBusy)
+  return (
+    <VerticalToggle
+      {...toggle}
+      options={PREFERRED}
+      disabled={busy || disabled}
+    />
+  )
+}
 
 /** Opacity only, so Reduce Motion keeps it. */
 const DIM = {

@@ -60,6 +60,7 @@ import {
 } from '../components/GridNumberCell'
 import { Moved, MoveScope } from '../components/Moved'
 import { MovedReveal } from '../components/MovedReveal'
+import { ControlsBusy } from '../components/RemoveText'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
@@ -404,6 +405,28 @@ export function AutoSchedulerScreen({
   // The screen's own scroll view, which lifts an open grid cell above the
   // keyboard.
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(page), [])
+  // The grids call the screen's latest steps through one set kept for its
+  // life, so that a draw of the screen draws no grid that has not changed.
+  const steps = useRef<GridSteps>(undefined)
+  const [gridSteps] = useState<GridSteps>(() => ({
+    toggle: (...args) => {
+      steps.current!.toggle(...args)
+    },
+    edit: (...args) => {
+      steps.current!.edit(...args)
+    },
+    saveNumber: async (...args) => await steps.current!.saveNumber(...args),
+    chooseDays: async (...args) => {
+      await steps.current!.chooseDays(...args)
+    },
+    openDivision: (...args) => {
+      steps.current!.openDivision(...args)
+    },
+    openDivisionPage: (...args) => {
+      steps.current!.openDivisionPage(...args)
+    }
+  }))
   /**
    * Saves the grid's open cell, if any. A tap on a native button leaves the
    * cell focused, with no blur to save it, so a build or a move to another
@@ -1020,8 +1043,9 @@ export function AutoSchedulerScreen({
     })
   }
   /** Chooses a division of a league of the run, or leaves it out. */
-  const toggleDivision = (row: RunRow, divisionId: string): void => {
-    const setup = row.setup!
+  const toggleDivision = (ownerId: string, divisionId: string): void => {
+    const setup = rows.find(row => row.id === ownerId)?.setup
+    if (setup == null) return
     const choice = {
       fieldIds: liveFieldIds(setup),
       // Adds and removes nothing, whatever this screen last read.
@@ -1031,7 +1055,7 @@ export function AutoSchedulerScreen({
         ? setup.divisionIds.filter(id => id !== divisionId)
         : [...setup.divisionIds, divisionId]
     }
-    const league = run.leagues.find(item => item.leagueId === row.id)
+    const league = run.leagues.find(item => item.leagueId === ownerId)
     if (league == null) {
       choose(choice).catch(() => undefined)
       return
@@ -1057,10 +1081,12 @@ export function AutoSchedulerScreen({
    * days it leaves no games for, in the same save.
    */
   const saveNumber = async (
-    division: SetupDivision,
+    divisionId: string,
     column: NumberColumn,
     value: number
   ): Promise<string | null> => {
+    // The grids show only the run's own divisions.
+    const { division } = inRunDivisions.get(divisionId)!
     const changes: Partial<ScheduleSettings> = { [column]: value }
     const preferred = division.settings.preferGameOn ?? 'weekend'
     if (
@@ -1087,6 +1113,14 @@ export function AutoSchedulerScreen({
       { preferGameOn }
     )
     if (message != null) setError(message)
+  }
+  steps.current = {
+    toggle: toggleDivision,
+    edit,
+    saveNumber,
+    chooseDays,
+    openDivision,
+    openDivisionPage
   }
   const close = (): void => {
     setEditing(undefined)
@@ -1252,7 +1286,7 @@ export function AutoSchedulerScreen({
           onExhibition={(groupId, exhibition) => {
             changeRunGroup(client, leagueId, groupId, { exhibition })
           }}
-          scrollToKeyboard={scrollPageToKeyboard(page)}
+          scrollToKeyboard={scrollToKeyboard}
         />
       </View>
       {/* The division tables alone grow past the column, to the margins a
@@ -1272,53 +1306,34 @@ export function AutoSchedulerScreen({
             titleLines={2}
           />
         </Moved>
-        <LeagueGrids
-          rows={rows}
-          gap={gap}
-          draw={row => (
-            <DivisionScheduleGrid
-              ref={handle => {
-                if (handle == null) grids.current.delete(row.id)
-                else grids.current.set(row.id, handle)
-              }}
-              leagueEmblem={{
-                kind: 'league',
-                id: row.id,
-                name: row.name,
-                uri: row.imageUrl
-              }}
-              groupOf={divisionId => {
-                const group = groupOf(divisionId)
-                return group == null
-                  ? undefined
-                  : { interleague: group.interleagueGames }
-              }}
-              divisions={row.setup!.divisions}
-              selectedIds={row.setup!.divisionIds}
-              disabled={busy}
-              onToggle={divisionId => {
-                toggleDivision(row, divisionId)
-              }}
-              onEdit={edit}
-              onSaveNumber={async (divisionId, column, value) =>
-                await saveNumber(
-                  // The grid shows only the run's own divisions.
-                  inRunDivisions.get(divisionId)!.division,
-                  column,
-                  value
-                )
-              }
-              onChooseDays={async (divisionId, preferGameOn) => {
-                await chooseDays(divisionId, preferGameOn)
-              }}
-              onOpenDivision={divisionId => {
-                openDivision(row.id, divisionId)
-              }}
-              onOpenDivisionPage={openDivisionPage}
-              scrollToKeyboard={scrollPageToKeyboard(page)}
-            />
-          )}
-        />
+        <ControlsBusy.Provider value={busy}>
+          <LeagueGrids
+            rows={rows}
+            gap={gap}
+            draw={({ id, name, imageUrl, setup }) => (
+              <LeagueGrid
+                id={id}
+                name={name}
+                imageUrl={imageUrl}
+                divisions={setup!.divisions}
+                chosen={setup!.divisionIds.join(' ')}
+                grouped={JSON.stringify(
+                  Object.fromEntries(
+                    setup!.divisions.flatMap(division => {
+                      const group = groupOf(division.id)
+                      return group == null
+                        ? []
+                        : [[division.id, group.interleagueGames]]
+                    })
+                  )
+                )}
+                grids={grids}
+                steps={gridSteps}
+                scrollToKeyboard={scrollToKeyboard}
+              />
+            )}
+          />
+        </ControlsBusy.Provider>
       </View>
       {[
         {
@@ -1794,6 +1809,79 @@ function LeagueGrids({
 }
 
 const rowId = ({ id }: RunRow): string => id
+
+/** What the grids ask of the screen; `leagueId` is the grid's own league. */
+interface GridSteps {
+  /** Chooses a division, or leaves it out. */
+  toggle: (leagueId: string, divisionId: string) => void
+  edit: (divisionId: string, column: GridColumn) => void
+  saveNumber: (
+    divisionId: string,
+    column: NumberColumn,
+    value: number
+  ) => Promise<string | null>
+  chooseDays: (divisionId: string, preferGameOn: GameWeekPart) => Promise<void>
+  openDivision: (leagueId: string, divisionId: string) => void
+  openDivisionPage: (divisionId: string) => void
+}
+
+/**
+ * One league's grid. Memoized, on what it shows: a tap, a save or a read of
+ * one league draws no other league's.
+ */
+const LeagueGrid = React.memo(function LeagueGrid({
+  id,
+  name,
+  imageUrl,
+  divisions,
+  chosen,
+  grouped,
+  grids,
+  steps,
+  scrollToKeyboard
+}: {
+  id: string
+  name: string
+  imageUrl: string | null
+  divisions: SetupDivision[]
+  /** The ids of the divisions chosen, a space between them. */
+  chosen: string
+  /** As JSON, the games between divisions of each one that is in a group. */
+  grouped: string
+  /** Where the screen finds each grid, by its league. */
+  grids: React.RefObject<Map<string, DivisionScheduleGridHandle>>
+  steps: GridSteps
+  scrollToKeyboard: ReturnType<typeof scrollPageToKeyboard>
+}): React.ReactElement {
+  const games = JSON.parse(grouped) as Record<string, number | undefined>
+  const { edit, saveNumber, chooseDays, openDivisionPage } = steps
+  return (
+    <DivisionScheduleGrid
+      ref={handle => {
+        if (handle == null) grids.current.delete(id)
+        else grids.current.set(id, handle)
+      }}
+      leagueEmblem={{ kind: 'league', id, name, uri: imageUrl }}
+      groupOf={divisionId => {
+        const interleague = games[divisionId]
+        return interleague == null ? undefined : { interleague }
+      }}
+      divisions={divisions}
+      selectedIds={chosen.split(' ')}
+      onToggle={divisionId => {
+        steps.toggle(id, divisionId)
+      }}
+      onEdit={edit}
+      onSaveNumber={saveNumber}
+      onChooseDays={chooseDays}
+      onOpenDivision={divisionId => {
+        steps.openDivision(id, divisionId)
+      }}
+      onOpenDivisionPage={openDivisionPage}
+      scrollToKeyboard={scrollToKeyboard}
+    />
+  )
+})
 
 /** What a group plays at alike, in each of its divisions. */
 const GROUP_SETTINGS = ['fieldSize', 'gameMinutes', 'bufferMinutes'] as const
