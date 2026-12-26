@@ -1085,7 +1085,7 @@ describe('a search of the registry and of Google', () => {
     expect(items[2].distanceKm).within(111, 112)
   })
 
-  it('lists a registered place that Google alone matched in a search of some leagues’ venues only when it is theirs', async () => {
+  it('lists a registered place that Google alone matched in a search of some leagues’ venues, first when it is theirs', async () => {
     const { items } = await run(
       { query: 'park', leagueIds: ['lea_mine'] },
       [
@@ -1108,6 +1108,7 @@ describe('a search of the registry and of Google', () => {
     expect(items.map(item => [item.id, item.league])).deep.equals([
       ['ven_mine', true],
       ['ven_used', true],
+      ['ven_other', false],
       [null, false]
     ])
   })
