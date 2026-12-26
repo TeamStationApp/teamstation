@@ -466,6 +466,13 @@ function easeHeight(eased: EasedHeight, value: number): void {
 }
 
 /**
+ * How a box cuts off what it is too short for. The phones measure what stands
+ * in a box of no height as nothing, and it would never open; in one that
+ * scrolls, which cuts just the same, they measure it at its own height.
+ */
+const CUTS = Platform.OS === 'web' ? 'hidden' : 'scroll'
+
+/**
  * Content whose height eases to each size it takes, so what is below it
  * moves down or up rather than jumping: a line that is stored, corrected or
  * inserted above the at-bat in progress. Drawn with the stream, it is simply
@@ -511,7 +518,7 @@ function Smooth(props: {
       ? { height: 'auto', overflow: 'visible', opacity: unit(fade.value) }
       : {
           height: heightOf(height),
-          overflow: 'hidden',
+          overflow: CUTS,
           opacity: unit(fade.value)
         }
   )
