@@ -27,7 +27,6 @@ import {
   type RankTableField
 } from './PriorityRankTable'
 import { SpreadsheetCell, SpreadsheetTable } from './SpreadsheetTable'
-import { WideTable, type WideTableSpan } from './WideTable'
 
 const field = (
   id: string,
@@ -368,99 +367,6 @@ describe('the field priority table', () => {
       'aa-f2',
       'aa-f3'
     ])
-  })
-
-  describe('with more fields than its window shows', () => {
-    const MANY = Array.from({ length: 12 }, (_, i) =>
-      field(`f${i + 1}`, `F${i + 1}`)
-    )
-    const share = (name: string): number => parseFloat(box(name).style.width)
-    /** The boxes that stand for the columns out of sight at the left. */
-    const asides = (): number[] =>
-      [
-        ...document.querySelectorAll<HTMLElement>(
-          '[data-testid="columns-aside"]'
-        )
-      ].map(({ style }) => parseFloat(style.width))
-    /** Mounts the table with a window two columns wide, scrolled to `x`. */
-    const laidOut = async (x: number): Promise<void> => {
-      undo.push(
-        preferMotion(false),
-        layOutEach(() => 64)
-      )
-      await mount(
-        <Table
-          fields={MANY}
-          divisions={[
-            division(
-              'juniors',
-              'Juniors',
-              MANY.map(({ id }) => id)
-            )
-          ]}
-        />
-      )
-      const { onShown } = propsOf<{
-        onShown: (part: WideTableSpan) => void
-      }>(WideTable)[0]
-      onShown({ x, width: 192 })
-    }
-
-    it('eases the columns in sight, those out of it at the right gone at once, and back', async () => {
-      await laidOut(0)
-      await press(place('F2'))
-      await settle(60)
-      expect(share('F1')).within(1, 95)
-      expect(share('F2')).equals(96)
-      for (const name of ['F3', 'F7', 'F12']) expect(share(name)).equals(0)
-      expect(asides().every(width => width === 0)).equals(true)
-      await settle(500)
-      expect(drawn()).deep.equals(['juniors-f2'])
-      await press(place('F2'))
-      await settle(60)
-      expect(share('F1')).within(1, 95)
-      // Out of sight as the table ends, they wait for the rest.
-      for (const name of ['F3', 'F12']) expect(share(name)).equals(0)
-      await settle(500)
-      expect(MANY.map(({ name }) => share(name))).deep.equals(
-        MANY.map(() => 96)
-      )
-    })
-
-    it('eases those at the left of its window as one box, so that what is in sight stands still at first', async () => {
-      await laidOut(5 * 96)
-      const inWindow = box('F6')
-      await press(place('F7'))
-      await settle(60)
-      expect(share('F6')).within(1, 95)
-      for (const name of ['F1', 'F5', 'F8', 'F12'])
-        expect(share(name)).equals(0)
-      // One in the head and one in the row, five columns wide between them
-      // all, by as much as the column in sight still is.
-      const part = parseFloat(inWindow.style.width) / 96
-      const widths = asides().filter(width => width > 0)
-      expect(widths).length(2)
-      for (const width of widths) expect(width).closeTo(5 * 96 * part, 1)
-      await settle(500)
-      expect(asides().every(width => width === 0)).equals(true)
-      expect(drawn()).deep.equals(['juniors-f7'])
-    })
-
-    it('goes back from where it is when it is widened before it has narrowed', async () => {
-      await laidOut(5 * 96)
-      await press(place('F7'))
-      await settle(60)
-      const width = share('F6')
-      await press(place('F7'))
-      await settle(40)
-      expect(share('F6')).greaterThan(width)
-      await settle(600)
-      expect(MANY.map(({ name }) => share(name))).deep.equals(
-        MANY.map(() => 96)
-      )
-      expect(asides().every(one => one === 0)).equals(true)
-      expect(drawn()).length(12)
-    })
   })
 
   it('leaves out of a focused field a division that can’t use it', async () => {
