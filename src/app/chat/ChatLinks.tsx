@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react'
 import { Text, View } from 'react-native'
 
-import { ListCard, ListRow, SectionHeader } from '../components'
+import { ListRow, SectionHeader } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
+import { MotionListCard } from '../components/MotionListCard'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useChatAge } from './AgeGate'
@@ -29,26 +31,29 @@ export function ChatLinks(props: ChatLinksProps): React.ReactElement | null {
   return (
     <View style={styles.section} testID="entity-chats">
       <SectionHeader title={lstrings.chat_chats} />
-      {chats.length === 0 ? (
-        <Text style={styles.empty}>No chats available.</Text>
-      ) : (
-        <ListCard testID="entity-chat-list">
-          {chats.map(chat => (
-            <ListRow
-              key={chat.id}
-              testID={`entity-chat-${chat.id}`}
-              title={chat.label ?? chat.title}
-              subtitle={chat.preview}
-              emblemIcon="chat"
-              accessibilityLabel={sprintf(
-                lstrings.chat_open_chat,
-                chat.label ?? chat.title
-              )}
-              onPress={() => onOpen?.(chat)}
-            />
-          ))}
-        </ListCard>
-      )}
+      <EasedSwap id={chats.length === 0 ? 'none' : 'listed'}>
+        {chats.length === 0 ? (
+          <Text style={styles.empty}>No chats available.</Text>
+        ) : (
+          <MotionListCard testID="entity-chat-list">
+            {chats.map(chat => (
+              <EasedSwap key={chat.id} id={chat.preview ?? ''} sequential>
+                <ListRow
+                  testID={`entity-chat-${chat.id}`}
+                  title={chat.label ?? chat.title}
+                  subtitle={chat.preview}
+                  emblemIcon="chat"
+                  accessibilityLabel={sprintf(
+                    lstrings.chat_open_chat,
+                    chat.label ?? chat.title
+                  )}
+                  onPress={() => onOpen?.(chat)}
+                />
+              </EasedSwap>
+            ))}
+          </MotionListCard>
+        )}
+      </EasedSwap>
     </View>
   )
 }

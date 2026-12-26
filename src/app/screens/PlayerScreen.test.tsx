@@ -30,6 +30,7 @@ import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { heroSlugLines } from '../../test/heroSlugTesting'
 import { expectSpacedRows } from '../../test/listGaps'
+import { motionSettled } from '../../test/motionTesting'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
 import {
@@ -513,6 +514,7 @@ describe('a player’s tabs', function () {
         roles={roles({}, [7])}
       />
     )
+    await motionSettled()
     expect(tabNames()).deep.equals(['Videos', 'Stats', 'Walk-up', 'Teams'])
   })
 })
@@ -551,6 +553,7 @@ describe('a player’s profile the viewer may not see', function () {
       expect(text()).includes(
         'You don\u2019t have access to this player\u2019s profile, or it no longer exists.'
       )
+      await motionSettled()
       expect(tabNames(), 'no tabs').deep.equals([])
       expect(text()).not.includes('Not found')
       await press('Back')
@@ -623,8 +626,10 @@ describe('a player’s filters', function () {
     expect(asked.highlights).deep.equals([{ before: undefined, teamId: 't1' }])
     expect(asked.stats).deep.equals([{ teamId: 't1' }])
     // The pill says what the list is narrowed to.
+    await motionSettled()
     expect(find('Filter videos')?.textContent).equals('filter_altHawks')
     await press('Stats')
+    await motionSettled()
     expect(find('Filter stats')?.textContent).equals('filter_altHawks')
   })
 
@@ -640,8 +645,10 @@ describe('a player’s filters', function () {
     )
     expect(asked.highlights).deep.equals([{ before: undefined }])
     expect(asked.stats).deep.equals([{}])
+    await motionSettled()
     expect(find('Filter videos')?.textContent).equals('filter_altCareer')
     await press('Stats')
+    await motionSettled()
     expect(find('Filter stats')?.textContent).equals('filter_altCareer')
   })
 
@@ -703,11 +710,13 @@ describe('a player’s filters', function () {
         }}
       />
     )
+    await motionSettled()
     expect(text()).includes('No highlights under this filter.')
     await press('Filter videos')
     await press('Spring 2026')
     await press('Show these')
     expect(chosen).deep.equals([{ divisionId: 's1' }])
+    await motionSettled()
     expect(find('Filter videos')?.textContent).equals('filter_altSpring 2026')
     expect(text()).includes('Single e1')
     await act(async () => {
@@ -742,12 +751,14 @@ describe('a player’s filters', function () {
         }}
       />
     )
+    await motionSettled()
     await press('Show every game')
     expect(chosen).deep.equals([{}])
     expect(asked.highlights).deep.equals([
       { before: undefined, teamId: 't1' },
       { before: undefined }
     ])
+    await motionSettled()
     expect(text()).includes('No highlights of this player yet.')
   })
 })
@@ -783,10 +794,9 @@ describe('a player’s highlights (U25)', function () {
     (table: Record<string, PlayerHighlights | Promise<PlayerHighlights>>) =>
     async (request: Record<string, unknown>) =>
       await table[(request.before as string | undefined) ?? 'first']
+  // The list fades out what it showed, then in what it shows now.
   const settled = async (): Promise<void> => {
-    await act(async () => {
-      await delay(20)
-    })
+    await motionSettled()
   }
 
   it('reads on across short pages to the last highlight, with no Show more', async function () {
@@ -856,6 +866,7 @@ describe('a player’s highlights (U25)', function () {
       last(pageOf([], null))
       await delay(20)
     })
+    await motionSettled()
     expect(text()).not.includes(lstrings.player_loading)
     expect(text()).includes(lstrings.player_videos_empty)
   })
@@ -880,8 +891,8 @@ describe('a player’s highlights (U25)', function () {
     await press('Show these')
     await act(async () => {
       late(pageOf(['e1'], null, 3))
-      await delay(20)
     })
+    await settled()
     expect(text()).includes(lstrings.player_videos_filter_empty)
     expect(text()).not.includes('Single e1')
   })
@@ -906,6 +917,7 @@ describe('a player’s highlights (U25)', function () {
     expect(text()).includes('Single e1')
     failing = false
     await press(lstrings.paged_list_retry)
+    await settled()
     expect(text()).includes('Single e1')
     expect(text()).includes('Single e2')
     // Retry fades out in its place.
@@ -968,6 +980,7 @@ describe('a player’s highlights (U25)', function () {
     await act(async () => {
       root!.render(page('second'))
     })
+    await settled()
     await press('Hawks')
     expect(opened).deep.equals(['second'])
   })
@@ -1089,8 +1102,10 @@ describe('a player’s Settings tab', function () {
       await press('Videos')
       // The saved entry's name until the page is read again; then the
       // server's, never one shortened here.
-      if (!delayed)
+      if (!delayed) {
+        await motionSettled()
         expect(text()).includes('Paul G').and.not.includes('Goldschmidt')
+      }
       await act(async () => {
         release(
           asPlayerDetail({
@@ -1101,6 +1116,7 @@ describe('a player’s Settings tab', function () {
         )
         await delay(20)
       })
+      await motionSettled()
       expect(text()).includes('Paul G').and.not.includes('Goldschmidt')
       await press('Stats')
       expect(text()).not.includes('Goldschmidt')
@@ -1151,7 +1167,10 @@ describe('a player’s Settings tab', function () {
         await delay(20)
       })
       if (viewer === coach) expect(text()).includes('Paul Goldschmidt')
-      else expect(text()).includes('Paul G').and.not.includes('Goldschmidt')
+      else {
+        await motionSettled()
+        expect(text()).includes('Paul G').and.not.includes('Goldschmidt')
+      }
     }
   })
   it('recovers the full header name after a failed independent header lookup and successful Save', async function () {
@@ -1272,6 +1291,7 @@ describe('a player’s Settings tab', function () {
     await typeName('Last name', 'Goldschmidt')
     await press('Save')
     await press('Videos')
+    await motionSettled()
     expect(text()).includes('Paul G').and.not.includes('Goldschmidt')
     await act(async () => {
       release?.(
@@ -1352,8 +1372,10 @@ describe('a player’s Settings tab', function () {
       release?.([entry])
       await delay(20)
     })
+    await motionSettled()
     expect(text()).includes('Paul Goldschmidt').and.not.includes('Mookie Betts')
     await press('Videos')
+    await motionSettled()
     expect(text()).includes('Paul G').and.not.includes('Goldschmidt')
   })
   it('falls back to its own short name when the read after a save fails', async function () {
@@ -1404,6 +1426,7 @@ describe('a player’s Settings tab', function () {
       })
       await press('Videos')
       expect(refused, `with details ${details}`).greaterThan(0)
+      await motionSettled()
       expect(text(), `with details ${details}`)
         .includes('Jordan P')
         .and.not.includes('Jordan Pa')
@@ -1481,6 +1504,7 @@ describe('a player’s Settings tab', function () {
     await press('Save')
     expect(saved).equals(true)
     await press('Videos')
+    await motionSettled()
     expect(text()).includes('Jordan P').and.not.includes('Mookie Betts')
   })
   it('edits the jersey and positions on the team the page was opened for', async function () {
@@ -1593,6 +1617,7 @@ describe('a player’s Settings tab', function () {
     await press('Owls')
     await press('Show these')
     expect(tabNames()).deep.equals(['Videos', 'Stats', 'Teams'])
+    await motionSettled()
     await press('Show every game')
     expect(filters).deep.equals([{ teamId: 'tem_other' }, {}])
     expect(tabNames()).deep.equals(['Videos', 'Stats', 'Teams'])
@@ -1942,6 +1967,7 @@ describe('a player’s Teams and Videos addresses, through the app', function ()
     ).deep.equals([
       '/api/v1/players/usr_1111111111111111111118/highlights?divisionId=s1'
     ])
+    await motionSettled()
     expect(find('Filter videos')?.textContent).equals('filter_altSpring 2026')
     await press('Filter videos')
     await press('2026')
@@ -1972,6 +1998,7 @@ describe('a player’s Walk-up tab', function () {
         }}
       />
     )
+    await motionSettled()
     expect(tabNames()).deep.equals(['Videos', 'Stats', 'Walk-up', 'Teams'])
     await press('Walk-up')
     expect(tabs).deep.equals(['walkup'])
@@ -2086,6 +2113,7 @@ describe('a player’s Walk-up address, through the app', function () {
     fixtureFetch({ t1: ['songkeeper'] })
     await open('/players/usr_1111111111111111111118', 'tab=walkup&onTeam=t1')
     expect(selectedTab()).equals('Walk-up')
+    await motionSettled()
     expect(tabNames()).deep.equals(['Videos', 'Stats', 'Walk-up', 'Teams'])
     expect(routePath(currentRoute())).equals(
       '/players/usr_1111111111111111111118?tab=walkup&onTeam=t1'
@@ -2217,6 +2245,7 @@ describe('inviting a guardian from a player’s Settings', function () {
     expect(text()).includes(
       'An invitation is on its way to Parent@Example.com.'
     )
+    await motionSettled()
     expect(text()).not.includes('Network request failed')
     // The next invitation is a new send, with a key of its own.
     await typeInto('E-mail address', 'other@example.com')
@@ -2369,6 +2398,7 @@ describe('asking to be a player’s guardian', function () {
     expect(sent[0]).not.has.property('sender')
     expect(sent[0].idempotencyKey).a('string')
     const button = requestButton()
+    await motionSettled()
     expect(button?.textContent).equals('Guardian request sent')
     expect(button?.getAttribute('aria-disabled')).equals('true')
   })
@@ -2400,9 +2430,11 @@ describe('asking to be a player’s guardian', function () {
     await press('Request to be a guardian')
     await press('Send request')
     expect(text()).includes('You can ask again on October 13, 2026.')
+    await motionSettled()
     expect(text()).not.includes('You have 5 guardian requests waiting')
     await press('Request to be a guardian')
     await press('Send request')
+    await motionSettled()
     expect(requestButton()?.textContent).equals('Guardian request sent')
     expect(text()).not.includes('You can ask again')
     expect(new Set(sent.map(body => body.idempotencyKey)).size).equals(1)
@@ -3329,7 +3361,11 @@ describe('a player’s page when the viewer’s roles are not known', function (
           {page(client, { initialTab: 'videos', roles: coach })}
         </CoverableScene>
       )
-      await play(400)
+      // Until everything the page opened with has faded in.
+      for (let round = 0; round < 4; round++) {
+        await motionSettled(250)
+        await play(400)
+      }
       // Only the phones' head listens, and this page has the browser's.
       const told: Array<[change: number, ms: number]> = []
       headContent().ease = (change, ms) => {
@@ -3713,6 +3749,7 @@ describe('a player’s stats tables', function () {
         initialFilter={{}}
       />
     )
+    await motionSettled()
   }
 
   /** The names column and the figures beside it, of the `index`th table. */

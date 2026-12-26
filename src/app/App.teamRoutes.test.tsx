@@ -863,7 +863,7 @@ describe('a person’s profile, through the app', () => {
     }
     const settle = async (): Promise<void> => {
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60))
+        await new Promise(resolve => setTimeout(resolve, 500))
       })
     }
     const host = document.createElement('div')
@@ -1296,7 +1296,7 @@ describe('a people section’s adds, through the app', () => {
     proto.rosterCandidates = async () => []
     const settle = async (): Promise<void> => {
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60))
+        await new Promise(resolve => setTimeout(resolve, 500))
       })
     }
     window.history.replaceState(null, '', address)

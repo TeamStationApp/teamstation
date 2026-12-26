@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -99,16 +100,24 @@ describe('AppleMusicSetup', function () {
   it('pages through the settings, with Go to Settings, Back and Done', async function () {
     const seen = await render()
     await press('Next')
+    // One page fades into the next, and one bar of buttons into the next.
+    expect(text()).includes('enable the following')
+    expect(text()).includes('Settings › Apps › Music')
+    await motionSettled()
+    expect(text()).not.includes('enable the following')
     expect(text()).includes('Settings › Apps › Music')
     expect(text()).not.includes('don’t download by themselves')
     expect(button('Back')).equals(undefined)
     await press('Go to Settings')
     expect(seen.settings).equals(1)
     await press('Next')
+    await motionSettled()
     expect(text()).includes('Open the TeamStation walkup songs playlist')
     await press('Back')
+    await motionSettled()
     expect(text()).not.includes('don’t download by themselves')
     await press('Next')
+    await motionSettled()
     await press('Go to Settings')
     expect(seen.settings).equals(2)
     expect(seen.closed).equals(0)
@@ -132,7 +141,9 @@ describe('AppleMusicSetup', function () {
     }
     await show(true)
     await press('Next')
+    await motionSettled()
     await press('Next')
+    await motionSettled()
     expect(text()).includes('don’t download by themselves')
     await show(false)
     await show(true)
@@ -143,8 +154,10 @@ describe('AppleMusicSetup', function () {
     const seen = await render()
     await press('Close')
     await press('Next')
+    await motionSettled()
     await press('Close')
     await press('Next')
+    await motionSettled()
     await press('Close')
     expect(seen.closed).equals(3)
   })
@@ -171,7 +184,9 @@ describe('AppleMusicSetup', function () {
   it('writes every page’s words in a colour that shows on the page', async function () {
     await render()
     await press('Next')
+    await motionSettled()
     await press('Next')
+    await motionSettled()
     const note = [...document.querySelectorAll<HTMLElement>('div')].find(
       node =>
         node.childElementCount === 0 &&
