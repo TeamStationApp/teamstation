@@ -12,7 +12,9 @@ import {
   asPublicGroup,
   type PublicGroup
 } from '../../common/publicGroups'
-import { motionAbove, propsOf } from '../../test/fiberProps'
+import { motionAbove, propsAbove, propsOf } from '../../test/fiberProps'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
+import { EasedSwap } from '../components/EasedSwap'
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { FADE_IN } from '../components/presenceMotion'
@@ -53,6 +55,7 @@ const group = (
 const league = group('league', 'lea_demo', 'Demo League')
 const standalone = group('division', 'sea_standalone', 'Demo Standalone')
 const other = group('division', 'sea_other', 'Demo Other')
+const hawks = group('team', 'tem_hawks', 'Demo Hawks')
 
 /** What reached the server: each request's method, path and body. */
 interface Sent {
@@ -178,6 +181,7 @@ describe('linking a division into a league season', () => {
       ['POST', '/parent-previews']
     ])
     expect(sent[0].body).deep.equals({ actions: [withSeason] })
+    await motionSettled()
     await press('Save')
     expect(sent[1].method).equals('POST')
     expect(sent[1].path).equals('/relationship-requests')
@@ -233,6 +237,7 @@ describe('linking a division into a league season', () => {
     const sent: Sent[] = []
     await mount(linkClient(sent), linking())
     await press('Choose Demo Standalone')
+    await motionSettled()
     await press('Save')
     expect(sent[0].body).deep.equals({ actions: [attach] })
     expect(sent[1].body.actions).deep.equals([attach])
@@ -263,6 +268,151 @@ describe('linking a division into a league season', () => {
         }
       ]
     })
+  })
+})
+
+describe('another parent change', () => {
+  const button = (label: string): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      node =>
+        !isLeaving(node) &&
+        (node.getAttribute('aria-label') ?? node.textContent) === label
+    )
+  const field = (): HTMLInputElement =>
+    document.querySelector<HTMLInputElement>('input')!
+  async function batch(): Promise<void> {
+    const api = linkClient([])
+    api.ownGroups = async () => [league, standalone, other, hawks]
+    api.discoverGroups = async (kind, query) =>
+      [league, standalone, other, hawks].filter(
+        one =>
+          one.kind === kind &&
+          one.name.toLowerCase().includes((query ?? '').toLowerCase())
+      )
+    await mount(api, linking())
+    await press('Choose Demo Standalone')
+    await press('Add another parent change')
+    await press('Find a division')
+    await settle(300)
+  }
+
+  it('closes the cards an answer leaves out, and keeps the one it holds', async () => {
+    await batch()
+    const kept = button('Choose change Demo Other')
+    expect(kept).not.equals(undefined)
+    expect(button('Choose change Demo Standalone')).not.equals(undefined)
+    await type('other')
+    expect(button('Choose change Demo Standalone')).equals(undefined)
+    expect(button('Choose change Demo Other')).equals(kept)
+    await settle(400)
+    expect(
+      document.querySelector('[aria-label="Choose change Demo Standalone"]')
+    ).equals(null)
+    await type('')
+    const back = button('Choose change Demo Standalone')!
+    expect(propsAbove<RevealProps>(back, Reveal)[0]).deep.include({
+      shown: true,
+      appear: true
+    })
+  })
+
+  it('fades the child’s step into the parent’s, the field outside it and empty', async () => {
+    await batch()
+    await type('other')
+    const step = (): string =>
+      propsOf<{ id: string }>(EasedSwap).find(({ id }) =>
+        ['child', 'parent'].includes(id)
+      )!.id
+    expect(step()).equals('child')
+    await press('Choose change Demo Other')
+    expect(step()).equals('parent')
+    expect(field().value).equals('')
+    expect(propsAbove(field(), EasedSwap)).deep.equals([])
+    await motionSettled()
+    expect(shownText()).includes('Choose the parent for Demo Other.')
+    expect(document.body.textContent).not.includes('Choose the child group.')
+  })
+
+  it('looks for the kind asked for: a team, then a division or a league for it', async () => {
+    await batch()
+    const offered = (): string[] =>
+      [...document.querySelectorAll('[aria-label^="Choose change "]')]
+        .filter(node => !isLeaving(node))
+        .map(node => node.getAttribute('aria-label')!.slice(14))
+    expect(offered()).deep.equals(['Demo Standalone', 'Demo Other'])
+    await press('Find a team')
+    await settle(700)
+    expect(offered()).deep.equals(['Demo Hawks'])
+    await press('Choose change Demo Hawks')
+    await settle(700)
+    await press('Find a division parent')
+    await settle(700)
+    expect(offered()).deep.equals(['Demo Standalone', 'Demo Other'])
+    await press('Find a league parent')
+    await settle(700)
+    expect(offered()).deep.equals(['Demo League'])
+  })
+
+  it('keeps one button for each of the two choices', async () => {
+    await batch()
+    const attach = button('Attach parent selected')
+    const detach = button('Remove parent')
+    expect(attach).not.equals(undefined)
+    expect(detach).not.equals(undefined)
+    await press('Remove parent')
+    await motionSettled()
+    expect(button('Attach parent')).equals(attach)
+    expect(button('Remove parent selected')).equals(detach)
+  })
+})
+
+describe('the review card', () => {
+  it('changes its sentence in one swap and keeps its button as the preview answers and as it is saved', async () => {
+    const api = linkClient([])
+    const waiting: Array<() => void> = []
+    const hold = async (): Promise<void> => {
+      await new Promise<void>(resolve => waiting.push(resolve))
+    }
+    const go = async (): Promise<void> => {
+      await act(async () => {
+        for (const one of waiting.splice(0)) one()
+      })
+      await motionSettled()
+    }
+    const preview = api.parentPreview.bind(api)
+    api.parentPreview = async actions => {
+      await hold()
+      return await preview(actions)
+    }
+    const button = (label: string): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => (node.getAttribute('aria-label') ?? node.textContent) === label
+      )
+    const swap = (): string | undefined =>
+      propsOf<{ id: string }>(EasedSwap).find(({ id }) =>
+        ['save', 'send'].includes(id)
+      )?.id
+    await mount(api, linking())
+    await press('Choose Demo Standalone')
+    const send = button('Send invitation')
+    expect(send).not.equals(undefined)
+    expect(swap()).equals('send')
+    await go()
+    expect(swap()).equals('save')
+    expect(button('Save')).equals(send)
+    expect(document.body.textContent)
+      .includes('You can approve every affected group.')
+      .and.not.includes('Sending approves for the group you represent.')
+    api.inviteRelationship = async () => {
+      await hold()
+      throw new Error('The link was refused')
+    }
+    await press('Save')
+    await motionSettled()
+    expect(button('Save'), 'while it is saved').equals(send)
+    await go()
+    expect(button('Save')).equals(send)
+    expect(document.body.textContent).includes('The link was refused')
   })
 })
 
@@ -528,6 +678,28 @@ describe('Add existing division, from a season', () => {
     await settle(300)
     expect(shownLabels('Add ')).deep.equals(['Add Minors'])
     expect(shownText()).includes('Choose the group to invite.')
+  })
+
+  it('lists the league’s own division its slug finds alone, and another league’s alone as one to invite', async () => {
+    const { api } = seasonClient([])
+    api.discoverGroups = async (_kind, query) =>
+      query === 'minors-7k2q9x'
+        ? [minors]
+        : query === 'other-0a1b2c3'
+          ? [other]
+          : []
+    await mount(api, linking('szn_spring'))
+    await type('minors-7k2q9x')
+    expect(shownLabels('Add ')).deep.equals(['Add Minors'])
+    expect(shownLabels('Choose ')).deep.equals([])
+    expect(shownText()).includes('In Demo League')
+    await type('other-0a1b2c3')
+    expect(shownLabels('Add ')).deep.equals([])
+    expect(shownLabels('Choose ')).deep.equals(['Choose Demo Other'])
+    expect(shownText()).not.includes('In Demo League')
+    // Cleared, the league's divisions are listed as before.
+    await type('')
+    expect(shownLabels('Add ')).has.length(3)
   })
 
   it('filters the league’s divisions though the search fails', async () => {

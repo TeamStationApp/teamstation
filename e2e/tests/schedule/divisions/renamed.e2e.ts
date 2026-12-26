@@ -86,6 +86,8 @@ const NO_OLD_WORD = { text: holding('season'), absent: true }
 
 /** The world's names, which carry its nonce: marked by `markNames`. */
 const NAMES = [{ css: '[data-e2e-mask="name"]', every: true }]
+/** The random slug on a hero card, as `stableGolden` masks it. */
+const SLUGS = [{ css: '[data-testid="hero-slug"]', every: true }]
 
 /** `path` and nothing else, as a pattern for `pathMatches`. */
 function exactly(path: string): RegExp {
@@ -481,7 +483,7 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
         { text: 'Division settings' },
         { text: 'Standings' }
       ],
-      golden: { mask: [...EMBLEMS, ...NAMES] }
+      golden: { mask: [...EMBLEMS, ...NAMES, ...SLUGS] }
     })
     await web.m.takeScreenshot(ctx.artifact('division-screen-after.png'))
   } finally {

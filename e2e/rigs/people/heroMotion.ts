@@ -29,7 +29,25 @@ export interface HeroWorld {
   team: Group
   opponent: Group
   division: Group
+  /** It has one season more than its page shows at first. */
   league: Group
+  /**
+   * Another league the manager runs, whose one season holds two divisions,
+   * the first with two teams under it, and the coach and the assistant on its
+   * staff; and one
+   * with a division and no season.
+   */
+  groups: Record<
+    | 'harbor'
+    | 'season'
+    | 'morning'
+    | 'evening'
+    | 'gulls'
+    | 'terns'
+    | 'cove'
+    | 'lone',
+    { id: string; name: string }
+  >
   comingGame: string
   /** A game that has been played, with a video. */
   finishedGame: string
@@ -43,7 +61,11 @@ export interface HeroWorld {
     teammate: Person
     /** A guardian of the player. */
     relative: Person
+    /** Coaches the division named first in `groups`, and nothing else. */
+    assistant: Person
   }
+  /** The one its league's page shows last, after See more. */
+  firstSeason: string
   /** Who has been invited to the team and has not answered. */
   invited: string
   /** A division in which the player has no game. */
@@ -57,7 +79,7 @@ export interface HeroWorld {
   /** An address the manager has yet to add. */
   newAddress: string
 }
-export type HeroReader = keyof HeroWorld['people']
+export type HeroReader = Exclude<keyof HeroWorld['people'], 'assistant'>
 
 /** How a step drives a page, whichever server is behind it. */
 export interface HeroStage {
@@ -75,6 +97,8 @@ export interface HeroStage {
   release: (kind: string) => Promise<void>
   /** Presses the control that says `label`. */
   tap: (label: string, role?: string) => Promise<void>
+  /** The same, unless `text` comes first with no press. */
+  tapUnless: (label: string, text: string) => Promise<void>
   /** Puts text in place of what a field holds. */
   fill: (label: string, text: string) => Promise<void>
   /** Brings what says `label` to the middle of the screen, at once. */
@@ -104,6 +128,11 @@ export interface HeroChange {
    * of a field that is first typed in.
    */
   known?: true
+  /**
+   * Two changes, one after the other: what is below follows a line or a step
+   * that closes up, and then goes down as the rows its read answers open.
+   */
+  dips?: true
   /**
    * A line too long for its row goes on scrolling sideways on the page it
    * starts or ends on, so that page may never rest.
@@ -161,7 +190,8 @@ export const answered = (
   label: string,
   kind: string,
   text: string,
-  before?: HeroChange['before']
+  before?: HeroChange['before'],
+  gone?: string
 ): HeroChange => ({
   label,
   before: async on => {
@@ -170,6 +200,7 @@ export const answered = (
   },
   act: async on => {
     await on.release(kind)
+    if (gone !== undefined) await on.gone(gone)
     await on.sees(text)
   }
 })

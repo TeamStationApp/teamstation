@@ -270,6 +270,18 @@ describe('analyzeMotion', () => {
         })
       )
     ).to.deep.equal([])
+    // Hidden once small, a frame before it is unmounted; hidden while still
+    // large, or small all along, it is flagged.
+    const out = (box: Box): Box => [box[0], box[1], box[2], box[3], 0, 1]
+    const leaves = (...sizes: number[]): string[] =>
+      analyzeMotion(
+        samples({
+          menu: [...sizes.map(scaled), out(scaled(sizes.at(-1)! / 2)), null]
+        })
+      ).map(f => f.kind)
+    expect(leaves(1, 0.9, 0.6, 0.2)).to.deep.equal([])
+    expect(leaves(1, 0.95, 0.9)).to.include('pop-out')
+    expect(leaves(0.2, 0.2, 0.2)).to.include('pop-out')
     // A container whose height grows from zero, its first frames drawn at no size.
     const tall = (h: number): Box => [10, 100, 100, h, 1, 1]
     expect(

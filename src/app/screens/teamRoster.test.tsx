@@ -457,6 +457,7 @@ describe('a division’s and a league’s People tab', function () {
       )
       await delay(10)
     })
+    await motionSettled()
     return { players, people }
   }
 
