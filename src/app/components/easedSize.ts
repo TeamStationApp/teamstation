@@ -10,6 +10,7 @@ import {
 
 import { fromFirstFrame } from './fromFirstFrame'
 import { EASE_OUT } from './presenceMotion'
+import type { WebElement } from './webElement'
 
 /** How a box takes a new size: the time `Reveal` takes to grow. */
 export const SIZE = {
@@ -27,7 +28,7 @@ export const SIZE = {
 export function widthNow(
   view: React.ComponentRef<typeof View> | null | undefined
 ): number | undefined {
-  const node = view as unknown as HTMLElement | null | undefined
+  const node = view as unknown as WebElement | null | undefined
   if (node?.offsetParent == null) return undefined
   return Platform.OS === 'web'
     ? node.offsetWidth
@@ -79,7 +80,7 @@ export function useEasedSize(initial?: BoxSize): EasedSize {
         return
       target.current = next
       if (was == null) setFirst(next)
-      const node = box.current as unknown as HTMLElement | null
+      const node = box.current as unknown as WebElement | null
       for (const [side, value] of [
         ['width', width],
         ['height', height]

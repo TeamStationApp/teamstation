@@ -25,6 +25,7 @@ import Animated, {
 import { fromFirstFrame } from './fromFirstFrame'
 import { JUMP, MOVE_IN, MOVE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
+import type { WebElement, WebRect } from './webElement'
 
 type Node = React.ComponentRef<typeof View>
 
@@ -32,14 +33,14 @@ type Node = React.ComponentRef<typeof View>
 interface Place {
   node: RefObject<Node | null>
   /** Where it was drawn before the render now being committed moves it. */
-  was: RefObject<DOMRect | undefined>
+  was: RefObject<WebRect | undefined>
   around: Place | null
 }
 
 const Around = createContext<Place | null>(null)
 
-const rectOf = (node: RefObject<Node | null>): DOMRect | undefined =>
-  (node.current as unknown as HTMLElement | null)?.getBoundingClientRect()
+const rectOf = (node: RefObject<Node | null>): WebRect | undefined =>
+  (node.current as unknown as WebElement | null)?.getBoundingClientRect()
 
 interface Move {
   node: RefObject<Node | null>
@@ -65,7 +66,7 @@ export function useMoved(arrangement: string, held?: () => boolean): Move {
   const reduced = useMotionPreference(true)
   const around = useContext(Around)
   const node = useRef<Node>(null)
-  const was = useRef<DOMRect | undefined>(undefined)
+  const was = useRef<WebRect | undefined>(undefined)
   const place = useMemo(() => ({ node, was, around }), [around])
   const last = useRef(arrangement)
   const opacity = useSharedValue(1)
@@ -80,7 +81,7 @@ export function useMoved(arrangement: string, held?: () => boolean): Move {
     if (last.current === arrangement) return
     last.current = arrangement
     if (!reduced || !web) return
-    const element = node.current as unknown as HTMLElement | null
+    const element = node.current as unknown as WebElement | null
     if (from == null || element == null) return
     // Its place now, without what was left of an earlier move.
     element.style.transform = ''

@@ -13,6 +13,7 @@ import Animated, {
 import { fromFirstFrame } from './fromFirstFrame'
 import { JUMP, MOVE_IN, MOVE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
+import type { WebElement, WebPress } from './webElement'
 
 type Node = React.ComponentRef<typeof View>
 
@@ -104,7 +105,7 @@ function OnWeb({
   // As it is drawn before the render now being committed.
   was.current = reduced ? heightOf(box.current) : undefined
   useLayoutEffect(() => {
-    const node = box.current as unknown as HTMLElement | null
+    const node = box.current as unknown as WebElement | null
     const before = was.current
     was.current = undefined
     if (node == null || before == null || onHold == null) return
@@ -134,13 +135,13 @@ function OnWeb({
   })
   // A press that began or ended while it was held is no click.
   useEffect(() => {
-    const node = box.current as unknown as HTMLElement | null
+    const node = box.current as unknown as WebElement | null
     if (node == null) return
     let pressed = false
     const down = (): void => {
       pressed = height.value !== AUTO
     }
-    const click = (event: MouseEvent): void => {
+    const click = (event: WebPress): void => {
       // One from a keyboard or a screen reader counts no presses.
       if (!(pressed && event.detail > 0) && height.value === AUTO) return
       event.preventDefault()
@@ -164,6 +165,6 @@ function OnWeb({
 }
 
 function heightOf(view: Node | null): number | undefined {
-  const node = view as unknown as HTMLElement | null
+  const node = view as unknown as WebElement | null
   return node?.offsetParent == null ? undefined : node.offsetHeight
 }

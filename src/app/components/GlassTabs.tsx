@@ -32,6 +32,7 @@ import { useMoved } from './MovedView'
 import type { PillTabsProps } from './PillTabs'
 import { MOVE_IN, MOVE_OUT, useSnaps } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
+import type { WebElement } from './webElement'
 
 /**
  * The glass tab strip: bare labels, and one pill that slides to the selected
@@ -264,7 +265,7 @@ export function GlassTabs<Id extends string = string>(
       }
       moved = true
       // What Reanimated is given now, the web draws only in its next frame.
-      const node = mover.node.current as unknown as HTMLElement | null
+      const node = mover.node.current as unknown as WebElement | null
       if (Platform.OS === 'web' && node != null) {
         node.style.transform = `translateX(${shift}px)`
       }

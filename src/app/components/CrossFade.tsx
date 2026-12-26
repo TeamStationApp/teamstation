@@ -23,6 +23,7 @@ import { fromFirstFrame } from './fromFirstFrame'
 import { EASE_OUT, MOVE_OUT, useSnaps } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
+import type { WebElement } from './webElement'
 
 type Node = React.ComponentRef<typeof View>
 
@@ -155,7 +156,7 @@ function useTurns(
   })
   const last = useRef(children)
   if (turns.id !== id) {
-    const node = shown.current as unknown as HTMLElement | null
+    const node = shown.current as unknown as WebElement | null
     setTurns({
       id,
       count: turns.count + 1,
@@ -405,7 +406,7 @@ function Pinned({
       fit(sizeOf(id, size))
       return
     }
-    const node = shown.current as unknown as HTMLElement | null
+    const node = shown.current as unknown as WebElement | null
     if (node?.offsetParent == null) return
     const { width, height } = node.getBoundingClientRect()
     fit({ width, height })

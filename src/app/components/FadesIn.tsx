@@ -17,6 +17,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { fromFirstFrame } from './fromFirstFrame'
 import { EASE_OUT, MOVE_IN, MOVE_OUT } from './presenceMotion'
+import type { WebElement } from './webElement'
 
 const ARRIVE = {
   duration: 160,
@@ -98,7 +99,7 @@ export function useArrival(): {
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   const arrive = useCallback(
     (view: React.ComponentRef<typeof View> | null): void => {
-      const node = view as unknown as HTMLElement | null
+      const node = view as unknown as WebElement | null
       // What Reanimated is given now, the web draws only in its next frame.
       if (node != null) node.style.opacity = '0'
       opacity.value = 0

@@ -21,6 +21,7 @@ import { useArrival } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
 import { EASE_OUT, FADE_IN, FADE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
+import type { WebElement } from './webElement'
 
 /** The height of a view that stands at its children's own. */
 const AUTO = -1
@@ -71,7 +72,7 @@ const HIDE = {
 function heightNow(
   view: React.ComponentRef<typeof View> | null
 ): number | undefined {
-  const node = view as unknown as HTMLElement | null
+  const node = view as unknown as WebElement | null
   if (node?.offsetParent == null) return undefined
   return Platform.OS === 'web'
     ? node.offsetHeight
@@ -81,14 +82,17 @@ function heightNow(
 /** On the web, the box around a view. */
 function boxOf(
   view: React.ComponentRef<typeof View> | null
-): HTMLElement | null | undefined {
-  return (view as unknown as HTMLElement | null)?.parentElement
+): WebElement | null | undefined {
+  return (view as unknown as WebElement | null)?.parentElement
 }
+
+/** The browser's; the phone's program does not know its name. */
+declare function getComputedStyle(element: WebElement): { position: string }
 
 /** On the web, whether a view is laid out, and so can be seen to fade. */
 function laidOut(view: React.ComponentRef<typeof View> | null): boolean {
   if (Platform.OS !== 'web') return false
-  const node = view as unknown as HTMLElement | null
+  const node = view as unknown as WebElement | null
   return (
     node != null &&
     (node.offsetParent != null || getComputedStyle(node).position === 'fixed')
@@ -100,7 +104,7 @@ function laidOut(view: React.ComponentRef<typeof View> | null): boolean {
  * where it was last painted, its parent's own animations since included. None
  * for a box not laid out, and elsewhere.
  */
-function placeNow(box: HTMLElement | null | undefined): ViewStyle | undefined {
+function placeNow(box: WebElement | null | undefined): ViewStyle | undefined {
   if (Platform.OS !== 'web') return undefined
   if (box?.offsetParent == null) return undefined
   return {
@@ -291,7 +295,7 @@ function Still({
         style,
         web && arrival.style,
         !shown && { pointerEvents: 'none' },
-        !shown && placeNow(box.current as unknown as HTMLElement | null)
+        !shown && placeNow(box.current as unknown as WebElement | null)
       ]}
     >
       {shown ? children : kept.current}
