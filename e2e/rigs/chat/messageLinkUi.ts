@@ -147,7 +147,8 @@ async function waitForComposer(
 ): Promise<void> {
   let approved = false
   let readySince: number | undefined
-  const deadline = Date.now() + 60000
+  // A phone takes seconds over each look at its tree, and links itself first.
+  const deadline = Date.now() + (web == null ? 180000 : 60000)
   while (Date.now() < deadline) {
     const nodes = flattenPublicHierarchy(await m.hierarchy())
     const labels = nodes.map(node => node.text ?? '')

@@ -120,6 +120,13 @@ export interface ChatHistoryKeyboard {
    */
   holdRoom?: () => void
   giveUpRoom?: () => void
+  /**
+   * On Android: keeps the list at its very end, frame by frame, as the composer
+   * band moves it, until let go. Else the list answers each step of the band by
+   * a scroll of its own, which it loses or overshoots.
+   */
+  holdAtEnd?: (list: React.ComponentRef<typeof View>) => void
+  letGoOfEnd?: () => void
 
   composerRef: React.RefObject<React.ComponentRef<typeof View> | null>
   onComposerLayout: (event: LayoutChangeEvent) => void

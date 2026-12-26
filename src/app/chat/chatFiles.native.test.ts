@@ -225,6 +225,24 @@ describe('attachments on a phone', function () {
     }
   })
 
+  it('names what the picker made a name up for by what it is', async () => {
+    const id = '0B8F3E52-97C1-4A53-8E0D-2C1F9A7B6D4E'
+    for (const [fileName, type, name] of [
+      [`${id}.jpg`, 'image/jpg', 'Photo.jpg'],
+      [`${id.toLowerCase()}.heic`, 'image/heic', 'Photo.heic'],
+      [`${id}.mov`, 'video/quicktime', 'Video.mov'],
+      [id, 'image/jpg', 'Photo'],
+      ['IMG_1234.mov', 'video/quicktime', 'IMG_1234.mov'],
+      [`Team ${id}.jpg`, 'image/jpg', `Team ${id}.jpg`]
+    ]) {
+      files.set('/tmp/picked', b64([1]))
+      library = { assets: [{ uri: 'file:///tmp/picked', type, fileName }] }
+      const [picked] = await twin.pickFiles('photos')
+      expect(picked.fileName).equals(name)
+      expect(picked.contentType).equals(type)
+    }
+  })
+
   it('reads photos and videos from the library as bytes', async function () {
     log.length = 0
     files.set('/tmp/IMG 1.jpg', b64([1, 2, 3]))
@@ -254,12 +272,19 @@ describe('attachments on a phone', function () {
       {
         bytes: new Uint8Array([4]),
         contentType: 'application/octet-stream',
-        fileName: 'photo',
+        fileName: 'Video',
         durationMs: 12500
       }
     ])
     expect(log[0]).equals('library {"mediaType":"mixed","selectionLimit":1}')
     expect(log).includes('read /tmp/IMG 1.jpg base64')
+
+    log.length = 0
+    expect(
+      await twin.pickFiles('photos', 10, AbortSignal.abort()),
+      'stopped, it reads nothing more'
+    ).deep.equals([])
+    expect(log.some(line => line.startsWith('read'))).equals(false)
 
     library = { didCancel: true }
     expect(await twin.pickFiles('photos')).deep.equals([])

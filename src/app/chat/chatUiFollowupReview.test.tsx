@@ -19,6 +19,7 @@ import {
   chat,
   member,
   message,
+  PHONE_ROOM,
   settleChatMessageActions,
   untilGone,
   view
@@ -2270,6 +2271,7 @@ async function nativeGesture(kind: NativeTarget): Promise<{
         }
       }}
       maxWidth={320}
+      media={PHONE_ROOM}
       swipe={false}
       gestureGeneration={generation}
       onLongPress={selected => opens.push(selected.id)}
@@ -2935,6 +2937,7 @@ describe('review4 selected clone controls', function () {
           saveFile: async () => {}
         }}
         maxWidth={300}
+        media={PHONE_ROOM}
         swipe={false}
         actions={[]}
         userId={userIdOfGumbo(1)}

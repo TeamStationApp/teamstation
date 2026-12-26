@@ -172,27 +172,6 @@ describe('chat attachment motion', () => {
       expect(all('chat-attachment-chip')).has.length(2)
     })
 
-    it('eases the row’s height on a phone when a chip wraps it onto a second line', async () => {
-      platform('ios')
-      sizes['chat-attachment-chip'] = 30
-      const proto = window.HTMLElement.prototype
-      put(proto, 'getBoundingClientRect', {
-        value(this: HTMLElement) {
-          return new window.DOMRect(0, 0, 300, this.offsetHeight)
-        }
-      })
-      await render(composer({ attachments: [staged('one.pdf')] }))
-      const box = reveal(get('chat-attachment-chip'))
-      expect(box.style.height).equals('30px')
-      sizes['chat-attachment-chip'] = 60
-      await render(
-        composer({ attachments: [staged('one.pdf'), staged('two.pdf')] })
-      )
-      const heights = partWay(await watch(() => box.style.height))
-      expect(heights.some(at => at > 31 && at < 59)).equals(true)
-      expect(heights.at(-1)).closeTo(60, 0.5)
-    })
-
     it('crossfades a reply into another and into an edit as the chip’s height eases', async () => {
       sizes['chat-context-lines'] = 40
       await render(composer({ context: replying('Mookie Betts') }))
@@ -312,7 +291,7 @@ describe('chat attachment motion', () => {
       expect(find('chat-composer-former-words')).equals(undefined)
     })
 
-    it('keeps a photo chip’s size as its picture comes', async () => {
+    it('keeps a photo tile’s size as its picture comes', async () => {
       let answer: ((uri: string) => void) | undefined
       const files = {
         bytesUri: async () =>
@@ -324,7 +303,7 @@ describe('chat attachment motion', () => {
       await render(composer({ files, attachments: [staged('field.png')] }))
       const box = get('chat-attachment-chip').firstElementChild as HTMLElement
       const size = getComputedStyle(box).width
-      expect(parseFloat(size)).equals(48)
+      expect(parseFloat(size)).equals(120)
       await act(async () => {
         answer!('blob:photo')
       })

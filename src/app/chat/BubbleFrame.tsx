@@ -224,8 +224,6 @@ interface FrameProps {
   maxWidth: number
   /** The lifted copy in a message's menu: as wide as it is given. */
   fixed: boolean
-  /** The width it came to rest at. */
-  onWidth: (width: number) => void
   children: React.ReactNode
 }
 
@@ -254,7 +252,7 @@ function StillFrame(
 }
 
 function EasingFrame(props: FrameProps): React.ReactElement {
-  const { content, mine, muted, maxWidth, fixed, onWidth } = props
+  const { content, mine, muted, maxWidth, fixed } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const reduced = useMotionPreference(true)
@@ -301,9 +299,6 @@ function EasingFrame(props: FrameProps): React.ReactElement {
   const run = useRef(0)
   // The same, where its motions run.
   const turn = useSharedValue(0)
-  const easing = useRef(false)
-  const report = useRef(onWidth)
-  report.current = onWidth
   // On a phone, whether it eases there, cutting off what is beyond it. At rest
   // nothing is, and a rounded cut is drawn apart from the list, row by row.
   const [cuts, setCuts] = useState(false)
@@ -311,7 +306,6 @@ function EasingFrame(props: FrameProps): React.ReactElement {
     if (at === run.current) setCuts(false)
   }, [])
   const letGo = useCallback((): void => {
-    easing.current = false
     const box = node.current as unknown as HTMLElement | null
     if (box != null) {
       box.style.width = ''
@@ -320,11 +314,10 @@ function EasingFrame(props: FrameProps): React.ReactElement {
     for (const lane of all) pinLane(lane, undefined)
   }, [all])
   const released = useCallback(
-    (at: number, to: number): void => {
+    (at: number): void => {
       if (at !== run.current) return
       width.value = AUTO
       letGo()
-      report.current(to)
     },
     [letGo, width]
   )
@@ -349,7 +342,6 @@ function EasingFrame(props: FrameProps): React.ReactElement {
         width.value = AUTO
         return
       }
-      easing.current = true
       for (const lane of all) pinLane(lane, to - sides)
       // What the shared value holds is drawn only in the next frame.
       const box = node.current as unknown as HTMLElement
@@ -357,7 +349,7 @@ function EasingFrame(props: FrameProps): React.ReactElement {
       box.style.overflow = 'hidden'
       width.value = from.current
       width.value = withTiming(to, eased(220), done => {
-        if (done === true) scheduleOnRN(released, at, to)
+        if (done === true) scheduleOnRN(released, at)
       })
       return
     }
@@ -451,10 +443,6 @@ function EasingFrame(props: FrameProps): React.ReactElement {
   const onLayout = (event: LayoutChangeEvent): void => {
     const next = event.nativeEvent.layout.width
     if (!(next > 0) || !Number.isFinite(next)) return
-    if (web) {
-      if (!easing.current) onWidth(next)
-      return
-    }
     if (fixed || base != null) return
     target.current = next
     laid.current = { max: maxWidth, width: next }
@@ -471,7 +459,7 @@ function EasingFrame(props: FrameProps): React.ReactElement {
       <Animated.View
         ref={node}
         collapsable={false}
-        onLayout={onLayout}
+        onLayout={web ? undefined : onLayout}
         style={[
           styles.bubble,
           !mine && styles.theirs,

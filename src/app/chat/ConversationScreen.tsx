@@ -8,6 +8,7 @@ import React, {
   useSyncExternalStore
 } from 'react'
 import {
+  AppState,
   Keyboard,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -18,7 +19,6 @@ import {
 } from 'react-native'
 import Animated from 'react-native-reanimated'
 
-import { MAX_ATTACHMENTS } from '../../common/chatContent'
 import { Button, Icon, Screen } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { Card } from '../components/Card'
@@ -38,6 +38,7 @@ import {
 } from '../push/activeConversation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import type { ChatFileOps } from './AttachmentView'
+import { bubbleSides } from './BubbleFrame'
 import { ChatAttentionControl } from './ChatAttentionControl'
 import {
   AttentionCancelled,
@@ -62,13 +63,14 @@ import {
 import { chatLinkOrigins } from './chatBrowser'
 import { chatBrowserVisible, watchChatBrowser } from './chatBrowserVisibility'
 import { copyChatText } from './chatClipboard'
-import { attachmentProblem, sendAllowed } from './chatComposeModel'
+import { sendAllowed } from './chatComposeModel'
 import { ChatConversationIdentity } from './ChatConversationIdentity'
 import { ChatCrossfade } from './ChatCrossfade'
 import { ChatDropTarget } from './ChatDropTarget'
 import * as platformFiles from './chatFiles'
 import type { PickedFile, PickSource, StagedFile } from './chatFileTypes'
 import {
+  closesTiles,
   type DrawnHistory,
   type HistoryChange,
   historyChange,
@@ -116,9 +118,7 @@ import {
   type ChatDraft,
   ChatDraftOwner,
   emptyChatDraft,
-  newChatWorkspaceState,
-  nextPreparation,
-  stageFiles
+  newChatWorkspaceState
 } from './chatWorkspaceModel'
 import { Composer, type ComposerPicker } from './Composer'
 import { EmojiPicker } from './EmojiPicker'
@@ -135,19 +135,29 @@ import {
   RestingRow
 } from './HistoryPieces'
 import { historyStatusText, sendStatusText } from './historyStatus'
+import {
+  mediaAvailable,
+  type MediaRoom,
+  mediaTileSide
+} from './mediaTileLayout'
 import { MentionPicker } from './MentionPicker'
-import { MessageBubble } from './MessageBubble'
+import { besideBubble, MessageBubble } from './MessageBubble'
 import { MessageMenu } from './MessageMenu'
 import { PinnedMessages } from './PinnedMessages'
 import { PinnedMessageSummary } from './PinnedMessageSummary'
 import type { ChatScreenEngine } from './screenEngine'
 import { useChatLinkPreview } from './useChatLinkPreview'
 import { useHistoryMotion } from './useHistoryMotion'
+import { usePreparations } from './usePreparations'
 
 /** What the screen needs of the platform's file twin. */
 export interface ConversationFiles extends ChatFileOps {
   PICK_SOURCES: PickSource[]
-  pickFiles: (source: PickSource, remaining?: number) => Promise<PickedFile[]>
+  pickFiles: (
+    source: PickSource,
+    remaining?: number,
+    signal?: AbortSignal
+  ) => Promise<PickedFile[]>
 }
 
 export interface ConversationScreenProps {
@@ -379,6 +389,32 @@ export function ConversationScreen(
   const insets = useInsets()
   const breakpoint = useBreakpoint()
   const margin = theme.rem(edgeMarginRem(theme, breakpoint))
+  // The history is as wide as the window until it says otherwise, in a pane.
+  const [paneWidth, setPaneWidth] = useState<number>()
+  const rowWidth =
+    Math.min(paneWidth ?? window.width, window.width) -
+    Math.max(margin, insets.left) -
+    Math.max(margin, insets.right)
+  const tileSide = mediaTileSide({
+    windowWidth: window.width,
+    finePointer: isFinePointer()
+  })
+  const [sentRoom, receivedRoom] = [true, false].map(mine =>
+    mediaAvailable({
+      maxWidth: bubbleWidth,
+      rowWidth,
+      beside: besideBubble(theme, mine, window.fontScale),
+      inset: bubbleSides(theme, mine)
+    })
+  )
+  const mediaRoom = useMemo(
+    (): MediaRoom => ({
+      side: tileSide,
+      sent: sentRoom,
+      received: receivedRoom
+    }),
+    [tileSide, sentRoom, receivedRoom]
+  )
   const [paneHeaderHeight, setPaneHeaderHeight] = useState(theme.rem(3.5))
   const [composerSize, setComposerSize] = useState({
     height: theme.rem(3.25),
@@ -716,7 +752,13 @@ export function ConversationScreen(
       answered: answered.current,
       settled: settledHistory.current,
       follows: followsNewest(),
-      short: height > 0 && content > 0 && content - height < 1
+      short: height > 0 && content > 0 && content - height < 1,
+      closes:
+        Platform.OS === 'android' &&
+        current != null &&
+        closesTiles(current.messages, next.messages, id =>
+          messageRefs.current.has(id)
+        )
     })
   }
   /**
@@ -784,6 +826,7 @@ export function ConversationScreen(
       if (change.how !== 'arrive') return
       const until = Date.now() + ARRIVAL_MS
       ridesUntil.current = until
+      letGo.current?.()
       // One's own comes a moment before its draft clears.
       if (
         draftOwner.isSending(conversationId) &&
@@ -936,21 +979,29 @@ export function ConversationScreen(
     linkOrigin
   )
   const sendingNow = useRef(sending)
-  const preparingNow = useRef(0)
-  const [preparing, setPreparing] = useState(0)
-  const preparationGeneration = useRef(0)
-  const preparationQueue = useRef<Promise<unknown>>(Promise.resolve())
   const pickedNow = useRef(picked)
   pickedNow.current = picked
-  useEffect(() => {
-    preparationGeneration.current += 1
-    preparingNow.current = 0
-    setPreparing(0)
-    preparationQueue.current = Promise.resolve()
-    return () => {
-      preparationGeneration.current += 1
-    }
-  }, [conversationId])
+  const {
+    list: preparations,
+    running: preparing,
+    prepare: prepareFiles,
+    drop: dropPreparations,
+    sent: preparationsSent
+  } = usePreparations({
+    conversationId,
+    staged: () => pickedNow.current,
+    takes: () =>
+      latestView.current?.composer === 'enabled' &&
+      editingNow.current == null &&
+      !sendingNow.current &&
+      props.active !== false,
+    stillTakes: () => latestView.current?.composer === 'enabled',
+    onStaged: next => {
+      pickedNow.current = next
+      setPicked(next)
+    },
+    onProblem: setError
+  })
   const [reported, setReported] = useState(false)
   const [safetyAction, setSafetyAction] = useState<{
     message: MessageView
@@ -1155,6 +1206,7 @@ export function ConversationScreen(
       Math.max(0, composerHeight() - least) +
       (previewNode.current?.getBoundingClientRect().height ?? 0)
     if (goes < 1) return
+    letGo.current?.()
     room.current = { to: contentBottom - goes, there: false }
     setHeldEnd(contentBottom)
     keyboard.holdRoom?.()
@@ -1418,9 +1470,13 @@ export function ConversationScreen(
   // last seen says nothing about whether they follow. Theirs to end: a drag, a
   // wheel, a key or a jump clears it at once.
   const growing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const { letGoOfEnd } = keyboard
+  const letGo = useRef(letGoOfEnd)
+  letGo.current = letGoOfEnd
   const endGrowth = useCallback((): void => {
     clearTimeout(growing.current)
     growing.current = undefined
+    letGo.current?.()
   }, [])
   useEffect(() => endGrowth, [conversationId, endGrowth])
   /** Holds a following reader at the end of the history: its one owner. */
@@ -1498,6 +1554,7 @@ export function ConversationScreen(
       return
     }
     if (readerEase.current?.to === to) return
+    letGo.current?.()
     readerEase.current = {
       at: from,
       to,
@@ -1549,6 +1606,41 @@ export function ConversationScreen(
     setAtLiveEdge(next)
   }, [])
   useLayoutEffect(syncLiveEdge)
+  const readsAtEndNow = useRef<() => boolean>(() => false)
+  // Before each step of the band: Android's list then goes with it by its own
+  // end, not by the step. A message on its way is ridden to instead.
+  const holdForBand = useRef<() => void>(() => {})
+  holdForBand.current = () => {
+    if (
+      keyboard.holdAtEnd == null ||
+      !paneActive.current ||
+      room.current != null ||
+      readerEase.current != null ||
+      Date.now() < ridesUntil.current ||
+      restoreAnchor.current != null ||
+      measuringJump.current != null ||
+      prepend.current != null ||
+      !readsAtEndNow.current()
+    )
+      return
+    const list = scroller.current?.getNativeScrollRef()
+    if (list != null) keyboard.holdAtEnd(list)
+  }
+  // Steps that come while another app, such as the photo picker, is over this
+  // one can be lost all the same: whom they have left short is taken the rest
+  // of the way once they are over.
+  const landFollower = useRef<() => void>(() => {})
+  landFollower.current = () => {
+    if (
+      Platform.OS !== 'android' ||
+      !paneActive.current ||
+      menuReading.current != null ||
+      readerEase.current != null ||
+      room.current != null
+    )
+      return
+    followGrowth.current(true)
+  }
   /**
    * A step of the end's growth, for a reader who follows. A menu, a jump, a
    * restoration or an older page landing keeps its own hold instead; growth
@@ -1568,9 +1660,27 @@ export function ConversationScreen(
     clearTimeout(growing.current)
     growing.current = setTimeout(() => {
       growing.current = undefined
-      if (mounted.current) syncLiveEdge()
+      letGo.current?.()
+      if (!mounted.current) return
+      landFollower.current()
+      syncLiveEdge()
     }, GROWTH_QUIET_MS)
   }, [syncLiveEdge])
+  useEffect(() => {
+    if (Platform.OS !== 'android') return
+    let followed = false
+    const listening = AppState.addEventListener('change', state => {
+      if (state !== 'active') {
+        followed ||= readsAtEndNow.current()
+        return
+      }
+      if (followed) holdGrowth()
+      followed = false
+    })
+    return () => {
+      listening.remove()
+    }
+  }, [holdGrowth])
   const acknowledgeInitialFollow = (): boolean => {
     if (!initialFollow.current || !widthLayoutReady()) return false
     const current = latestView.current
@@ -1687,83 +1797,6 @@ export function ConversationScreen(
     },
     []
   )
-  const prepareFiles = (
-    work: (remaining: number) => Promise<PickedFile[]>,
-    mode: 'queue' | 'picker' = 'queue'
-  ): void => {
-    if (mode === 'picker' && preparingNow.current > 0) return
-    const current = latestView.current
-    if (
-      current?.composer !== 'enabled' ||
-      editingNow.current != null ||
-      sendingNow.current ||
-      props.active === false
-    ) {
-      setError(lstrings.chat_attachment_blocked)
-      return
-    }
-    const generation = preparationGeneration.current
-    const preparation = nextPreparation()
-    preparingNow.current += 1
-    setPreparing(preparingNow.current)
-    setError(undefined)
-    // The system picker must open in its trusted activation turn. Drops
-    // still start in queue order with the current remaining capacity.
-    const started =
-      mode === 'picker'
-        ? new Promise<PickedFile[]>(resolve => {
-            resolve(work(MAX_ATTACHMENTS - pickedNow.current.length))
-          }).then(
-            chosen => ({ ok: true as const, chosen }),
-            (error: unknown) => ({ ok: false as const, error })
-          )
-        : undefined
-    preparationQueue.current = preparationQueue.current
-      .catch(() => undefined)
-      .then(async () => {
-        if (generation !== preparationGeneration.current) return
-        const outcome = started == null ? undefined : await started
-        if (outcome?.ok === false) throw outcome.error
-        const chosen =
-          outcome == null
-            ? await work(MAX_ATTACHMENTS - pickedNow.current.length)
-            : outcome.chosen
-        if (
-          generation !== preparationGeneration.current ||
-          latestView.current?.composer !== 'enabled'
-        )
-          return
-        const problem = attachmentProblem(
-          chosen.map(file => ({
-            fileName: file.fileName,
-            size: file.bytes.length
-          })),
-          MAX_ATTACHMENTS - pickedNow.current.length
-        )
-        if (problem != null) throw new Error(problem)
-        const next = [...pickedNow.current, ...stageFiles(preparation, chosen)]
-        pickedNow.current = next
-        setPicked(next)
-      })
-      .catch((error: unknown) => {
-        if (generation === preparationGeneration.current)
-          setError(
-            error instanceof Error &&
-              (error.message === lstrings.chat_attachment_limit ||
-                error.message === lstrings.chat_camera_permission ||
-                error.message === lstrings.chat_camera_unavailable ||
-                error.message.includes('too large'))
-              ? error.message
-              : lstrings.chat_attachment_failed
-          )
-      })
-      .finally(() => {
-        if (generation === preparationGeneration.current) {
-          preparingNow.current -= 1
-          setPreparing(preparingNow.current)
-        }
-      })
-  }
   const explicitRead = useCallback(() => {
     const current = latestView.current
     if (
@@ -2901,6 +2934,7 @@ export function ConversationScreen(
     (growing.current != null ||
       scrolled.current.followNewest ||
       atBottom.current)
+  readsAtEndNow.current = readsAtEnd
   /**
    * The row a band newly covers, and how far it must ease to clear it: the
    * first one read under the overlays as they were, each `lower` points below
@@ -3078,7 +3112,10 @@ export function ConversationScreen(
           Math.max(0, contentBottom - previous.bottom) -
           actual.geometry.height -
           actual.offset
-    if (previous.bottom !== contentBottom && readsAtEnd()) holdGrowth()
+    if (previous.bottom !== contentBottom && readsAtEnd()) {
+      holdForBand.current()
+      holdGrowth()
+    }
     if (
       previous.top === viewport.readableTop &&
       (previous.bottom === contentBottom || managesEndInset)
@@ -3778,6 +3815,7 @@ export function ConversationScreen(
       highlight,
       resting,
       bubbleWidth,
+      mediaRoom,
       swipe,
       savingEdit,
       userId,
@@ -3791,6 +3829,7 @@ export function ConversationScreen(
       highlight,
       resting,
       bubbleWidth,
+      mediaRoom,
       swipe,
       savingEdit,
       userId,
@@ -3862,7 +3901,7 @@ export function ConversationScreen(
       !sendAllowed({
         enabled: view.composer === 'enabled' && props.active !== false,
         sending: draftOwner.isSending(conversationId),
-        preparing: preparingNow.current > 0,
+        preparing: preparing(),
         text: textNow.current,
         attachments: pickedNow.current,
         editingCaption: (editingNow.current?.attachments.length ?? 0) > 0
@@ -3955,7 +3994,10 @@ export function ConversationScreen(
       return await engine.sendText(conversationId, body, quote)
     }
     const finish = (success: boolean, error?: unknown): void => {
-      if (success && submitted.editing == null) draftSent.current()
+      if (success && submitted.editing == null) {
+        draftSent.current()
+        preparationsSent()
+      }
       const next = draftOwner.finish(conversationId, submission, success, error)
       if (
         success &&
@@ -4085,10 +4127,7 @@ export function ConversationScreen(
     const previous = editingNow.current
     if (previous?.id !== id) {
       if (previous != null) draftPreview.discardEdit(previous.id)
-      preparationGeneration.current++
-      preparingNow.current = 0
-      setPreparing(0)
-      preparationQueue.current = Promise.resolve()
+      dropPreparations()
       draftOwner.startEdit(conversationId, target)
     }
     shortcutRevision.current++
@@ -4110,7 +4149,7 @@ export function ConversationScreen(
       editingNow.current != null ||
       replyNow.current != null ||
       sendingNow.current ||
-      preparingNow.current > 0 ||
+      preparing() ||
       heldView()?.composer !== 'enabled'
     const select = (page: ConversationView): boolean => {
       if (cancelled()) return false
@@ -4333,8 +4372,11 @@ export function ConversationScreen(
       height: scrolled.current.height,
       content: scrolled.current.content
     }
+    // On Android a report can be of a step the end has already gone past, so
+    // there only their own drag or wheel says so, which ends it by itself.
     if (
       growing.current != null &&
+      Platform.OS !== 'android' &&
       scrolled.current.offset < previousOffset - 1 &&
       scrolled.current.offset + extent.height <
         extent.content - FOLLOW_THRESHOLD
@@ -4753,6 +4795,7 @@ export function ConversationScreen(
               engine={engine}
               files={files}
               maxWidth={bubbleWidth}
+              media={mediaRoom}
               swipes={swipe}
               swipe={swipe && !savingEdit && view.composer === 'enabled'}
               actions={actionsFor(message, view).filter(
@@ -5038,10 +5081,13 @@ export function ConversationScreen(
                   Platform.OS === 'android' &&
                   !nativeMomentumFromDrag.current &&
                   movedUp.current &&
-                  !scrolled.current.followNewest
+                  scrolled.current.offset + scrolled.current.height <
+                    scrolled.current.content - FOLLOW_THRESHOLD
                 ) {
                   endGrowth()
+                  scrolled.current.followNewest = false
                   atBottom.current = false
+                  onDraftChange?.(currentDraft())
                   syncLiveEdge()
                 }
                 if (
@@ -5072,6 +5118,8 @@ export function ConversationScreen(
                 }
               }}
               onLayout={event => {
+                const { width } = event.nativeEvent.layout
+                if (width > 0) setPaneWidth(width)
                 if (!mounted.current || !paneActive.current) return
                 if (scrolled.current.width !== event.nativeEvent.layout.width) {
                   widthRevision.current += 1
@@ -5401,6 +5449,7 @@ export function ConversationScreen(
                 ? previous
                 : { height, drawer }
             )
+            holdForBand.current()
             keyboard.onComposerLayout(event)
             const written =
               text !== '' ||
@@ -5520,7 +5569,8 @@ export function ConversationScreen(
                 enabled={view.composer === 'enabled'}
                 asleep={props.active === false}
                 sending={sending}
-                preparing={preparing > 0}
+                preparations={preparations}
+                onPrepare={prepareFiles}
                 context={
                   editing != null
                     ? {
@@ -5568,8 +5618,9 @@ export function ConversationScreen(
                 sources={files.PICK_SOURCES}
                 onAttach={source => {
                   prepareFiles(
-                    async remaining => await files.pickFiles(source, remaining),
-                    'picker'
+                    async (remaining, signal) =>
+                      await files.pickFiles(source, remaining, signal),
+                    { picker: true }
                   )
                 }}
                 onSend={send}
@@ -5629,6 +5680,7 @@ export function ConversationScreen(
                 members={drawnMenu.view.members}
                 engine={engine}
                 files={files}
+                media={mediaRoom}
                 maxWidth={Math.min(
                   bubbleWidth,
                   menuSource?.bounds.width ?? bubbleWidth

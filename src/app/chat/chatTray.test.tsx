@@ -1,0 +1,637 @@
+import { expect } from 'chai'
+import React, { act } from 'react'
+import { AppState } from 'react-native'
+
+import { MAX_ATTACHMENTS } from '../../common/chatContent'
+import { lstrings, sprintf } from '../locales/strings'
+import { trayItems } from './AttachmentTray'
+import type { PickedFile, PrepareFiles, StagedFile } from './chatFileTypes'
+import {
+  all,
+  conversation,
+  find,
+  get,
+  labelled,
+  motionPage,
+  open,
+  platform,
+  posts,
+  prefer,
+  press,
+  put,
+  render,
+  reveal,
+  step,
+  unmount,
+  VIEWPORT,
+  watch
+} from './chatMotion.test.helpers'
+import { Composer, type ComposerPicker, type ComposerProps } from './Composer'
+import {
+  placeStaged,
+  type Preparation,
+  type Preparations,
+  usePreparations
+} from './usePreparations'
+
+const staged = (fileName: string, stagedId = fileName): StagedFile => ({
+  stagedId,
+  fileName,
+  contentType: fileName.endsWith('.png')
+    ? 'image/png'
+    : fileName.endsWith('.mp4')
+      ? 'video/mp4'
+      : 'application/pdf',
+  bytes: new Uint8Array(2048)
+})
+const picked = (fileName: string): PickedFile => staged(fileName)
+const preparing = (over: Partial<Preparation> = {}): Preparation => ({
+  id: 7,
+  status: 'running',
+  retry: () => {},
+  cancel: () => {},
+  ...over
+})
+const TILE = 'chat-attachment-chip'
+
+function Drafting(props: Partial<ComposerProps>): React.ReactElement {
+  const [picker, setPicker] = React.useState<ComposerPicker>()
+  return (
+    <Composer
+      text=""
+      onText={() => {}}
+      enabled
+      sending={false}
+      context={undefined}
+      onCancelContext={() => {}}
+      attachments={[]}
+      onRemoveAttachment={() => {}}
+      sources={['photos', 'files']}
+      onAttach={() => {}}
+      onSend={() => {}}
+      picker={picker}
+      onPickerChange={setPicker}
+      files={{
+        bytesUri: async (_bytes, _type, name) => `blob:${name}`,
+        releaseUri: async () => {}
+      }}
+      {...props}
+    />
+  )
+}
+
+describe('the tray of a draft', () => {
+  motionPage()
+  beforeEach(() => {
+    // A finger, on a phone 390 points wide.
+    put(globalThis, 'matchMedia', { value: () => ({ matches: false }) })
+  })
+
+  /** Reads what a horizontal list was told to scroll to. */
+  function watchTray(): number[] {
+    const asked: number[] = []
+    put(window.HTMLElement.prototype, 'scroll', {
+      value(this: HTMLElement, to: ScrollToOptions) {
+        if (this.dataset.testid === 'chat-attachment-tray')
+          asked.push(to.left ?? 0)
+      }
+    })
+    return asked
+  }
+  async function wide(node: HTMLElement, width: number): Promise<void> {
+    await act(async () => {
+      ;(
+        node as HTMLElement & {
+          __reactLayoutHandler?: (event: unknown) => void
+        }
+      ).__reactLayoutHandler!({
+        nativeEvent: { layout: { x: 0, y: 0, width, height: 150 } }
+      })
+    })
+  }
+  async function scrolledTo(x: number): Promise<void> {
+    const tray = get('chat-attachment-tray')
+    await act(async () => {
+      tray.scrollLeft = x
+      tray.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+    })
+    await step(40)
+  }
+
+  it('holds photos, videos and documents in the order they were picked, and an add tile', async () => {
+    await render(
+      <Drafting
+        attachments={[
+          staged('field.png', '1:0'),
+          staged('clip.mp4', '1:1'),
+          staged('lineup.pdf', '2:0')
+        ]}
+      />
+    )
+    expect(
+      all(TILE).map(tile => tile.lastElementChild?.textContent)
+    ).deep.equals(['field.png', 'clip.mp4', 'lineup.pdf'])
+    expect(all(TILE)[0].style.width).equals('130px')
+    expect(all('chat-draft-photo')).has.length(1)
+    expect(get('chat-add-tile').getAttribute('aria-label')).equals(
+      lstrings.chat_add_attachment
+    )
+    expect(getComputedStyle(get('chat-add-tile')).borderTopWidth).equals('2px')
+  })
+
+  it('removes the one asked for, though another has its name', async () => {
+    const removed: number[] = []
+    await render(
+      <Drafting
+        attachments={[staged('same.pdf', '1:0'), staged('same.pdf', '1:1')]}
+        onRemoveAttachment={index => removed.push(index)}
+      />
+    )
+    await press(
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          `[aria-label="${sprintf(lstrings.chat_remove_attachment, 'same.pdf')}"]`
+        )
+      ][1]
+    )
+    expect(removed).deep.equals([1])
+  })
+
+  it('has the first file of a pick take over the tile it was prepared in', async () => {
+    await render(<Drafting preparations={[preparing()]} />)
+    const tile = get('chat-preparing-tile')
+    expect(tile.querySelector('[role="progressbar"]')).not.equals(null)
+    const box = reveal(tile)
+    await watch(() => undefined, 300)
+    await render(
+      <Drafting
+        attachments={[staged('field.png', '7:0'), staged('lineup.pdf', '7:1')]}
+      />
+    )
+    expect(get(TILE), 'the same view').equals(tile)
+    expect(find('chat-preparing-tile')).equals(undefined)
+    expect(all(TILE)).has.length(2)
+    expect(box.isConnected, 'the tray stands').equals(true)
+  })
+
+  it('puts what is being prepared where its pick was made', () => {
+    const items = trayItems(
+      [staged('a.pdf', '1:0'), staged('c.pdf', '3:0')],
+      [preparing({ id: 2 }), preparing({ id: 9 })]
+    )
+    expect(items.map(item => item.key)).deep.equals([
+      '1:0',
+      '2:0',
+      '3:0',
+      '9:0'
+    ])
+    expect(
+      placeStaged([staged('a.pdf', '1:0'), staged('c.pdf', '3:0')], 2, [
+        picked('b.pdf')
+      ]).map(file => file.stagedId)
+    ).deep.equals(['1:0', '2:0', '3:0'])
+  })
+
+  it('stops or puts away a preparation, and asks for a failed one again', async () => {
+    const calls: string[] = []
+    const one = {
+      cancel: () => calls.push('cancel'),
+      retry: () => calls.push('retry')
+    }
+    await render(<Drafting preparations={[preparing(one)]} />)
+    await press(labelled(lstrings.chat_cancel_attachment))
+    await render(
+      <Drafting
+        preparations={[
+          preparing({ ...one, status: 'failed', name: 'field.png' })
+        ]}
+      />
+    )
+    await press(labelled(lstrings.common_retry))
+    await press(labelled(sprintf(lstrings.chat_remove_attachment, 'field.png')))
+    expect(calls).deep.equals(['cancel', 'retry', 'cancel'])
+  })
+
+  it('adds no more while a file is prepared or a message is sent', async () => {
+    const file = staged('field.png', '1:0')
+    const able = (): boolean =>
+      get('chat-add-tile').getAttribute('aria-disabled') !== 'true'
+    await render(<Drafting attachments={[file]} />)
+    expect(able()).equals(true)
+    await render(<Drafting attachments={[file]} preparations={[preparing()]} />)
+    expect(able()).equals(false)
+    await render(<Drafting attachments={[file]} sending />)
+    expect(able()).equals(false)
+    await render(
+      <Drafting
+        attachments={[file]}
+        preparations={[preparing({ status: 'failed' })]}
+      />
+    )
+    expect(able(), 'a failed one holds nothing up').equals(true)
+    expect(
+      get('chat-send').getAttribute('aria-disabled'),
+      'nor Send'
+    ).not.equals('true')
+  })
+
+  it('takes the add tile away at the tenth file, and brings it back at nine', async () => {
+    const files = Array.from({ length: MAX_ATTACHMENTS }, (_, at) =>
+      staged(`${at}.pdf`, `${at}:0`)
+    )
+    await render(<Drafting attachments={files.slice(1)} />)
+    expect(find('chat-add-tile')).not.equals(undefined)
+    await render(<Drafting attachments={files} />)
+    await watch(() => undefined, 300)
+    expect(find('chat-add-tile')).equals(undefined)
+    await render(<Drafting attachments={files.slice(1)} />)
+    expect(find('chat-add-tile')).not.equals(undefined)
+  })
+
+  it('opens the same menu over the add tile, and the phone’s panel', async () => {
+    const asked: string[] = []
+    await render(
+      <Drafting
+        attachments={[staged('field.png', '1:0')]}
+        onAttach={source => asked.push(source)}
+      />
+    )
+    const add = get('chat-add-tile')
+    add.getBoundingClientRect = () => new window.DOMRect(134, 100, 130, 130)
+    get(
+      'chat-composer-field'
+    ).parentElement!.parentElement!.getBoundingClientRect = () =>
+      new window.DOMRect(0, 250, 358, 44)
+    await press(add)
+    const menu = get('chat-attachment-panel')
+    expect([menu.style.left, menu.style.bottom]).deep.equals(['134px', '194px'])
+    await press(labelled(lstrings.chat_photo_library))
+    expect(asked).deep.equals(['photos'])
+    await press(get('chat-attachment-toggle'))
+    expect(
+      get('chat-attachment-panel').style.left,
+      'back over Attach'
+    ).not.equals('134px')
+    await press(get('chat-attachment-toggle'))
+    platform('ios')
+    let opened = 0
+    await render(
+      <Drafting
+        attachments={[staged('field.png', '1:0')]}
+        onOpenAttachments={() => {
+          opened += 1
+        }}
+      />
+    )
+    await press(get('chat-add-tile'))
+    expect(opened).equals(1)
+  })
+
+  it('brings an added tile into sight, and eases the end back to a shorter tray', async () => {
+    const asked = watchTray()
+    const files = ['a', 'b', 'c', 'd'].map((name, at) =>
+      staged(`${name}.pdf`, `${at}:0`)
+    )
+    await render(<Drafting attachments={files.slice(0, 3)} />)
+    const tray = get('chat-attachment-tray')
+    await wide(tray, 358)
+    expect(asked, 'a restored draft stands at its start').deep.equals([])
+    await render(<Drafting attachments={files} />)
+    await watch(() => undefined, 350)
+    expect(asked.length, 'a step a frame').greaterThan(3)
+    expect(asked).deep.equals([...asked].sort((a, b) => a - b))
+    expect(asked.at(-1)).equals(682 - 358)
+    // Five tiles of 130 and four gaps of 8, seen to their end.
+    await scrolledTo(682 - 358)
+    asked.length = 0
+    await render(<Drafting attachments={files.slice(0, 3)} />)
+    const content = tray.firstElementChild as HTMLElement
+    expect(content.style.minWidth, 'as wide as it was').equals('682px')
+    await watch(() => undefined, 350)
+    expect(asked.length).greaterThan(3)
+    expect(asked).deep.equals([...asked].sort((a, b) => b - a))
+    expect(asked.at(-1)).equals(544 - 358)
+    await scrolledTo(544 - 358)
+    expect(content.style.minWidth).equals('')
+  })
+
+  it('does not scroll for a removal that leaves the tray filled', async () => {
+    const asked = watchTray()
+    const files = ['a', 'b', 'c', 'd'].map((name, at) =>
+      staged(`${name}.pdf`, `${at}:0`)
+    )
+    await render(<Drafting attachments={files} />)
+    await wide(get('chat-attachment-tray'), 358)
+    await render(<Drafting attachments={files.slice(1)} />)
+    expect(asked).deep.equals([])
+  })
+
+  it('fades the tiles out and in at their new place with Reduce Motion on', async () => {
+    await prefer(true)
+    const asked = watchTray()
+    const files = ['a', 'b', 'c', 'd'].map((name, at) =>
+      staged(`${name}.pdf`, `${at}:0`)
+    )
+    await render(<Drafting attachments={files.slice(0, 3)} />)
+    const tray = get('chat-attachment-tray')
+    await wide(tray, 358)
+    const content = tray.firstElementChild as HTMLElement
+    const tiles = content.firstElementChild as HTMLElement
+    const placed = async (): Promise<number[]> => {
+      const count = asked.length
+      const seen: number[] = []
+      await watch(() => {
+        if (asked.length > count) seen.push(Number(tiles.style.opacity))
+      }, 350)
+      return seen
+    }
+    await render(<Drafting attachments={files} />)
+    expect((await placed())[0], 'out of sight').lessThan(0.2)
+    await scrolledTo(682 - 358)
+    await render(<Drafting attachments={files.slice(0, 3)} />)
+    expect(content.style.minWidth, 'not cut short meanwhile').equals('682px')
+    const seen = await placed()
+    expect(seen[0]).lessThan(0.2)
+    expect(seen.at(-1)).equals(1)
+    expect(content.style.minWidth).equals('')
+    expect(asked, 'one step each').deep.equals([682 - 358, 544 - 358])
+  })
+})
+
+describe('the preparations of a draft', () => {
+  motionPage()
+
+  interface Held {
+    now: Preparations
+    staged: StagedFile[]
+    problems: string[]
+    takes: boolean
+  }
+  function Hook(props: { held: Held; id: string }): null {
+    const { held } = props
+    held.now = usePreparations({
+      conversationId: props.id,
+      staged: () => held.staged,
+      takes: () => held.takes,
+      stillTakes: () => true,
+      onStaged: next => {
+        held.staged = next
+      },
+      onProblem: message => {
+        if (message != null) held.problems.push(message)
+      }
+    })
+    return null
+  }
+  async function start(id = 'cnv_1'): Promise<Held> {
+    const held = { staged: [], problems: [], takes: true } as unknown as Held
+    await render(<Hook held={held} id={id} />)
+    return held
+  }
+  /** Work that waits to be answered. */
+  function waiting(): {
+    work: Parameters<PrepareFiles>[0]
+    answer: (files: PickedFile[]) => void
+    refuse: (error: Error) => void
+    signals: AbortSignal[]
+  } {
+    const signals: AbortSignal[] = []
+    const held: Array<(files: PickedFile[]) => void> = []
+    const refusals: Array<(error: Error) => void> = []
+    return {
+      signals,
+      work: async (_remaining, signal) => {
+        signals.push(signal)
+        return await new Promise((resolve, reject) => {
+          held.push(resolve)
+          refusals.push(reject)
+        })
+      },
+      answer: files => {
+        held.at(-1)!(files)
+      },
+      refuse: error => {
+        refusals.at(-1)!(error)
+      }
+    }
+  }
+  const settled = async (run: () => void): Promise<void> => {
+    await act(async () => {
+      run()
+    })
+    await step(20)
+  }
+
+  it('stops one, drops its late answer and begins the next at once', async () => {
+    const held = await start()
+    const slow = waiting()
+    const next = waiting()
+    await settled(() => {
+      held.now.prepare(slow.work)
+      held.now.prepare(next.work, { name: 'b.pdf' })
+    })
+    expect([slow.signals.length, next.signals.length]).deep.equals([1, 0])
+    expect(held.now.running()).equals(true)
+    await settled(() => {
+      held.now.list[0].cancel()
+    })
+    expect(slow.signals[0].aborted).equals(true)
+    expect(next.signals).has.length(1)
+    expect(held.now.list.map(one => one.name)).deep.equals(['b.pdf'])
+    await settled(() => {
+      slow.answer([picked('a.pdf')])
+      next.answer([picked('b.pdf')])
+    })
+    expect(held.staged.map(file => file.fileName)).deep.equals(['b.pdf'])
+    expect(held.now.list).deep.equals([])
+  })
+
+  it('opens a second system picker only once the first is done', async () => {
+    const held = await start()
+    const first = waiting()
+    const second = waiting()
+    await settled(() => {
+      held.now.prepare(first.work, { picker: true })
+      held.now.prepare(second.work, { picker: true })
+    })
+    expect(second.signals).has.length(0)
+    await settled(() => {
+      held.now.list[0].cancel()
+      held.now.prepare(second.work, { picker: true })
+    })
+    expect(second.signals).has.length(1)
+  })
+
+  it('keeps one that could not be read, and reads the same files again in its place', async () => {
+    const held = await start()
+    const read = waiting()
+    await settled(() => {
+      held.now.prepare(read.work, { name: 'a.pdf' })
+    })
+    await settled(() => {
+      read.refuse(new Error('Read unavailable'))
+    })
+    const [failed] = held.now.list
+    expect([failed.status, failed.name]).deep.equals(['failed', 'a.pdf'])
+    expect([held.now.running(), held.problems]).deep.equals([false, []])
+    held.staged = [staged('later.pdf', `${failed.id + 1}:0`)]
+    await settled(() => {
+      failed.retry()
+    })
+    expect(held.now.list.map(one => [one.id, one.status])).deep.equals([
+      [failed.id, 'running']
+    ])
+    await settled(() => {
+      read.answer([picked('a.pdf')])
+    })
+    expect(held.staged.map(file => file.fileName)).deep.equals([
+      'a.pdf',
+      'later.pdf'
+    ])
+  })
+
+  it('says why it refuses, and leaves no tile for it', async () => {
+    const held = await start()
+    for (const said of [
+      lstrings.chat_attachment_limit,
+      lstrings.chat_camera_permission,
+      lstrings.chat_camera_unavailable,
+      sprintf(lstrings.chat_too_large, 'big.mov')
+    ]) {
+      const read = waiting()
+      await settled(() => {
+        held.now.prepare(read.work)
+      })
+      await settled(() => {
+        read.refuse(new Error(said))
+      })
+      expect(held.problems.at(-1)).equals(said)
+      expect(held.now.list).deep.equals([])
+    }
+    held.staged = Array.from({ length: 9 }, (_, at) =>
+      staged(`${at}.pdf`, `${at}:0`)
+    )
+    const two = waiting()
+    await settled(() => {
+      held.now.prepare(two.work)
+    })
+    await settled(() => {
+      two.answer([picked('a.pdf'), picked('b.pdf')])
+    })
+    expect(held.problems.at(-1)).equals(lstrings.chat_attachment_limit)
+    expect(held.staged).has.length(9)
+    held.takes = false
+    await settled(() => {
+      held.now.prepare(two.work)
+    })
+    expect(held.problems.at(-1)).equals(lstrings.chat_attachment_blocked)
+    expect(held.now.list).deep.equals([])
+  })
+
+  it('forgets them with a sent draft, and stops them with the conversation', async () => {
+    const held = await start()
+    const read = waiting()
+    await settled(() => {
+      held.now.prepare(read.work)
+    })
+    await settled(() => {
+      read.refuse(new Error('Read unavailable'))
+    })
+    await settled(() => {
+      held.now.sent()
+    })
+    expect(held.now.list).deep.equals([])
+    await settled(() => {
+      held.now.prepare(read.work)
+    })
+    await render(<Hook held={held} id="cnv_2" />)
+    await step(20)
+    expect(read.signals.at(-1)?.aborted).equals(true)
+    expect(held.now.list).deep.equals([])
+  })
+})
+
+describe('a conversation’s tray', () => {
+  motionPage()
+
+  it('takes Android’s follower the rest of the way once the photo picker has gone', async () => {
+    const heard: Array<(state: string) => void> = []
+    put(AppState, 'addEventListener', {
+      value: (_type: string, listener: (state: string) => void) => {
+        heard.push(listener)
+        return { remove: () => heard.splice(heard.indexOf(listener), 1) }
+      }
+    })
+    platform('android')
+    const chat = conversation({ messages: posts(40) })
+    await open(chat)
+    const app = async (state: string): Promise<void> => {
+      await act(async () => {
+        for (const listener of [...heard]) listener(state)
+      })
+    }
+    const short = (): number =>
+      chat.history().scrollHeight - VIEWPORT - chat.history().scrollTop
+    chat.history().scrollTop = chat.history().scrollHeight
+    await step(50)
+    expect(short()).equals(0)
+    // The tray grew at the end behind the picker, and the list missed it.
+    await app('background')
+    chat.extent.more = 170
+    expect(short()).equals(170)
+    await app('active')
+    await watch(() => undefined, 600)
+    expect(short()).closeTo(0, 1)
+    // A reader further up is left there.
+    await chat.scrollTo(900)
+    await app('background')
+    chat.extent.more = 340
+    await app('active')
+    await watch(() => undefined, 600)
+    expect(chat.history().scrollTop).equals(900)
+    await unmount()
+    expect(heard).deep.equals([])
+  })
+
+  it('keeps a failed file while a message fails to send, and lets it go with a sent one', async () => {
+    const chat = conversation({ messages: posts(3) })
+    let fails = true
+    chat.engine.attach = async () => {
+      if (fails) throw new Error('offline')
+      return undefined
+    }
+    let reads = 0
+    chat.props = {
+      draft: { text: '', picked: [staged('a.pdf', '1:0')], scrollOffset: 0 },
+      files: {
+        PICK_SOURCES: ['files'],
+        pickFiles: async () => {
+          reads += 1
+          throw new Error('Read unavailable')
+        },
+        bytesUri: async () => 'blob:photo',
+        releaseUri: async () => {},
+        saveFile: async () => {}
+      }
+    }
+    await open(chat)
+    await press(labelled(lstrings.chat_attach))
+    await press(labelled(lstrings.chat_file))
+    await step(40)
+    expect(get('chat-preparing-tile').textContent).contains(
+      lstrings.chat_attachment_failed
+    )
+    await press(labelled(lstrings.common_retry))
+    await step(40)
+    expect(reads).equals(2)
+    await press(get('chat-send'))
+    await step(40)
+    expect([all(TILE).length, all('chat-preparing-tile').length]).deep.equals([
+      1, 1
+    ])
+    fails = false
+    await press(get('chat-send'))
+    await watch(() => undefined, 400)
+    expect(find('chat-attachment-tray')).equals(undefined)
+  })
+})

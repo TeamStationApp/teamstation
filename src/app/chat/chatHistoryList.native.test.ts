@@ -37,6 +37,8 @@ describe('native virtualized chat history', function () {
     event.nativeEvent = { layout: { height } }
     return event
   }
+  let heldList: unknown
+  let frameCallback: { isActive: boolean; frame: () => void } | undefined
   const listeners: Array<() => void> = []
   const endListeners = new Set<(atEnd: boolean) => void>()
   let atEnd = false
@@ -100,6 +102,24 @@ describe('native virtualized chat history', function () {
           return derive()
         }
       }),
+      useAnimatedRef: () =>
+        React.useRef((view: unknown) => {
+          heldList = view
+        }).current,
+      useFrameCallback: (frame: () => void, active: boolean) => {
+        const callback = React.useRef({
+          isActive: active,
+          frame,
+          setActive(on: boolean) {
+            this.isActive = on
+          }
+        }).current
+        frameCallback = callback
+        return callback
+      },
+      scrollTo: (_ref: unknown, _x: number, y: number, animated: boolean) => {
+        calls.push(`held ${y} ${String(animated)}`)
+      },
       // What is given back is drawn step by step: seen here as it begins.
       withTiming: (to: number, { duration }: { duration: number }) => {
         eased.push({ from: endInset(), to, duration })
@@ -343,6 +363,43 @@ describe('native virtualized chat history', function () {
       expect(endInset()).equals(160)
     } finally {
       globalThis.requestAnimationFrame = real
+    }
+  })
+
+  it('holds Android’s list at its end by its own frames until it is let go, and an iPhone’s not', async function () {
+    const { element, state } = harness({})
+    await mount(element)
+    const frozen = (): boolean => (listProps.freeze as { value: boolean }).value
+    const keyboard = state.keyboard.current!
+    const list = { list: true } as unknown as Parameters<
+      NonNullable<ChatHistoryKeyboard['holdAtEnd']>
+    >[0]
+    calls.length = 0
+    keyboard.letGoOfEnd!()
+    frameCallback!.frame()
+    expect([frozen(), frameCallback!.isActive]).deep.equals([false, false])
+    keyboard.holdAtEnd!(list)
+    expect(heldList).equals(list)
+    // The list scrolls by no step of its inset meanwhile, but takes the inset.
+    expect([frozen(), frameCallback!.isActive]).deep.equals([true, true])
+    const before = endInset()
+    keyboard.onComposerLayout(layoutOf(56))
+    keyboard.onComposerLayout(layoutOf(156))
+    expect(endInset()).not.equals(before)
+    frameCallback!.frame()
+    expect(calls.filter(call => call.startsWith('held'))).deep.equals([
+      'held 1000000 false'
+    ])
+    keyboard.letGoOfEnd!()
+    frameCallback!.frame()
+    expect([frozen(), frameCallback!.isActive]).deep.equals([false, false])
+    expect(calls.filter(call => call.startsWith('held'))).has.length(1)
+    platform.OS = 'ios'
+    try {
+      keyboard.holdAtEnd!(list)
+      expect(frozen()).equals(false)
+    } finally {
+      platform.OS = 'android'
     }
   })
 
