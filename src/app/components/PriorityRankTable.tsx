@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Text, type TextInput, View } from 'react-native'
 
 import {
@@ -21,6 +21,8 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Moved } from './Moved'
 import { Reveal } from './Reveal'
 import {
+  type CellMove,
+  type CellPosition,
   SPREADSHEET_ROW_REM,
   SpreadsheetCell,
   type SpreadsheetColumn,
@@ -87,6 +89,75 @@ export interface PriorityRankTableProps {
   ) => void
 }
 
+/** What the cells ask of their table, the same for its whole life. */
+interface RankSteps {
+  open: (at: CellPosition) => void
+  /** Takes the text and moves on, or says why it can't. */
+  commit: (at: CellPosition, text: string, move: CellMove) => string | undefined
+  cancel: () => void
+}
+
+/**
+ * A division's number on a field, or a dash where it can't use it. Memoized:
+ * a move from one cell to another draws those two, and a number those it
+ * changes.
+ */
+const RankCell = React.memo(function RankCell({
+  divisionId,
+  fieldId,
+  label,
+  rank,
+  open,
+  takesFocus,
+  steps
+}: {
+  divisionId: string
+  fieldId: string
+  label: string
+  /** None where the division can't use the field. */
+  rank: number | undefined
+  open: boolean
+  takesFocus: boolean
+  steps: RankSteps
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const textRem = useTextRem()
+  const width = textRem(RANK_COLUMN_REM)
+  if (rank == null)
+    return (
+      <View
+        style={[
+          styles.none,
+          { width, height: textRem(SPREADSHEET_ROW_REM) - 1 }
+        ]}
+      >
+        <Text accessibilityLabel={`${label}: not used`} style={styles.dash}>
+          –
+        </Text>
+      </View>
+    )
+  const at = { rowId: divisionId, columnId: fieldId }
+  const { open: openCell, commit, cancel } = steps
+  return (
+    <SpreadsheetCell
+      testID={`rank-${divisionId}-${fieldId}`}
+      label={label}
+      text={String(rank)}
+      open={open}
+      width={width}
+      align="center"
+      keyboardType="decimal-pad"
+      accepts={acceptsRank}
+      takesFocus={takesFocus}
+      onOpen={() => {
+        openCell(at)
+      }}
+      onCommit={(text, move) => commit(at, text, move)}
+      onCancel={cancel}
+    />
+  )
+})
+
 /**
  * A league's divisions against its fields, a number in each cell a division
  * can use, typed as a spreadsheet's are. A number typed over another
@@ -134,16 +205,18 @@ export function PriorityRankTable({
       column
     )
   }, [divisions, focus, usable])
+  // The numbers of a division in focus, which alone order the columns: without
+  // one, a new number leaves them as they are.
+  const inFocus = focus?.line === 'division' ? usable.get(focus.id) : undefined
   const columns = useMemo(() => {
-    const row = focus?.line === 'division' ? usable.get(focus.id) : undefined
     const drawn =
       focus == null
         ? fields
-        : row == null
+        : inFocus == null
           ? fields.filter(field => field.id === focus.id)
           : focusOrder(
-              fields.filter(field => field.id in row),
-              row
+              fields.filter(field => field.id in inFocus),
+              inFocus
             )
     return drawn.map((field): SpreadsheetColumn => ({
       id: field.id,
@@ -154,7 +227,7 @@ export function PriorityRankTable({
         onFocus({ line: 'field', id: field.id })
       }
     }))
-  }, [fields, focus, onFocus, titles, usable])
+  }, [fields, focus, inFocus, onFocus, titles])
   const cursor = useCellCursor(
     rows.map(row => row.id),
     columns.map(column => column.id),
@@ -167,10 +240,40 @@ export function PriorityRankTable({
     committed.current = undefined
   })
   const merged = (priorityLevels(usable.values()).at(-1)?.length ?? 0) > 1
-  const box = {
-    width: textRem(RANK_COLUMN_REM),
-    height: textRem(SPREADSHEET_ROW_REM) - 1
-  }
+  // Each cell calls the latest of these through steps kept for the table's
+  // life, so that a change draws only the cells it changes.
+  const latest = useRef({ cursor, divisions, onRank, titles, usable })
+  latest.current = { cursor, divisions, onRank, titles, usable }
+  const [steps] = useState<RankSteps>(() => ({
+    open: at => {
+      latest.current.cursor.open(at)
+    },
+    commit: (at, text, move) => {
+      const { cursor, divisions, onRank, titles, usable } = latest.current
+      const { rowId, columnId } = at
+      const typed = parseRank(text)
+      if (typed == null) return `${RANK_REFUSED}.`
+      committed.current = `${rowId} ${columnId}`
+      if (typed !== usable.get(rowId)?.[columnId]) {
+        const placed = breakTies(
+          {
+            fieldName: titles.get(columnId)!,
+            divisions: divisions.flatMap(({ id, name }) => {
+              const number = usable.get(id)?.[columnId]
+              return number == null ? [] : [{ id, name, rank: number }]
+            })
+          },
+          { id: rowId, rank: typed }
+        )
+        onRank(columnId, placed.ranks, placed.notice)
+      }
+      cursor.move(at, move)
+      return undefined
+    },
+    cancel: () => {
+      latest.current.cursor.close()
+    }
+  }))
   return (
     <View>
       <SpreadsheetTable
@@ -190,63 +293,17 @@ export function PriorityRankTable({
         onPressRow={division => {
           onFocus({ line: 'division', id: division.id })
         }}
-        cell={(division, column) => {
-          const at = { rowId: division.id, columnId: column.id }
-          const label = `${division.name} on ${column.spoken}`
-          const rank = usable.get(division.id)?.[column.id]
-          if (rank == null)
-            return (
-              <View style={[styles.none, box]}>
-                <Text
-                  accessibilityLabel={`${label}: not used`}
-                  style={styles.dash}
-                >
-                  –
-                </Text>
-              </View>
-            )
-          return (
-            <SpreadsheetCell
-              testID={`rank-${division.id}-${column.id}`}
-              label={label}
-              text={String(rank)}
-              open={cursor.isOpen(division.id, column.id)}
-              width={box.width}
-              align="center"
-              keyboardType="decimal-pad"
-              accepts={acceptsRank}
-              takesFocus={committed.current === `${division.id} ${column.id}`}
-              onOpen={() => {
-                cursor.open(at)
-              }}
-              onCommit={(text, move) => {
-                const typed = parseRank(text)
-                if (typed == null) return `${RANK_REFUSED}.`
-                committed.current = `${division.id} ${column.id}`
-                if (typed !== rank) {
-                  const placed = breakTies(
-                    {
-                      fieldName: column.title,
-                      divisions: divisions.flatMap(({ id, name }) => {
-                        const number = usable.get(id)?.[column.id]
-                        return number == null
-                          ? []
-                          : [{ id, name, rank: number }]
-                      })
-                    },
-                    { id: division.id, rank: typed }
-                  )
-                  onRank(column.id, placed.ranks, placed.notice)
-                }
-                cursor.move(at, move)
-                return undefined
-              }}
-              onCancel={() => {
-                cursor.close()
-              }}
-            />
-          )
-        }}
+        cell={(division, column) => (
+          <RankCell
+            divisionId={division.id}
+            fieldId={column.id}
+            label={`${division.name} on ${column.spoken}`}
+            rank={usable.get(division.id)?.[column.id]}
+            open={cursor.isOpen(division.id, column.id)}
+            takesFocus={committed.current === `${division.id} ${column.id}`}
+            steps={steps}
+          />
+        )}
       />
       <Reveal shown={merged} gapBefore={theme.rem(0.5)}>
         <Moved>

@@ -7,6 +7,7 @@ import type {
   RankKind
 } from '../../common/autoScheduler/fieldRanks'
 import { firstStanding } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
 import {
   endLeavingDialogs,
   find,
@@ -25,6 +26,7 @@ import {
   type RankTableDivision,
   type RankTableField
 } from './PriorityRankTable'
+import { SpreadsheetCell, SpreadsheetTable } from './SpreadsheetTable'
 
 const field = (
   id: string,
@@ -284,6 +286,34 @@ describe('the field priority table', () => {
     expect(cell('juniors-f1').textContent).equals('1')
     // A number typed as it was changes nothing.
     expect(placed).deep.equals([])
+  })
+
+  it('draws the two cells a key moves between and the numbers a number changes, and keeps its columns', async () => {
+    await mount(<Table first={{ juniors: { f1: 5 } }} />)
+    await open('juniors-f2')
+    const cells = (): Array<{ testID: string }> => propsOf(SpreadsheetCell)
+    const columns = (): unknown =>
+      propsOf<{ columns: unknown }>(SpreadsheetTable)[0].columns
+    const first = columns()
+    let before = cells()
+    /** Each cell drawn since the last ask. */
+    const drawn = (): string[] => {
+      const now = cells()
+      const changed = now.filter(props => !before.includes(props))
+      before = now
+      return changed.map(({ testID }) => testID).sort()
+    }
+    await key('Enter')
+    expect(drawn()).deep.equals(['rank-juniors-f2', 'rank-majors-f2'])
+    await key('Escape')
+    expect(drawn()).deep.equals(['rank-majors-f2'])
+    await open('aa-f1')
+    drawn()
+    await type('5')
+    expect(drawn()).deep.equals([])
+    await key('Enter')
+    expect(drawn()).deep.equals(['rank-aa-f1', 'rank-juniors-f1'])
+    expect(columns()).equals(first)
   })
 
   it('moves the division a number ties just below it, and names it', async () => {
