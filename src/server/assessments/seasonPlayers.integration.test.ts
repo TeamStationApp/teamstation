@@ -1,15 +1,12 @@
 import { expect } from 'chai'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
+import { SEASON_CHOICE_MAX } from '../../common/seasons'
 import {
   type SeasonPlayersWorld,
   seasonPlayersWorld
 } from '../../test/seasonPlayersWorld'
-import {
-  inSeason,
-  removeFromSeason,
-  SEASON_CHOICE_MAX
-} from '../seasons/players'
+import { inSeason, removeFromSeason } from '../seasons/players'
 import { commitEnrollment, previewEnrollment } from './enrollment'
 import { readAssessmentResults } from './results'
 import {
@@ -263,7 +260,7 @@ describe('an assessment’s players and its season', function () {
     // A new number puts nobody back in a season they were taken out of.
     await w.db
       .transaction()
-      .execute(async trx => await removeFromSeason(trx, w.spring, known))
+      .execute(async trx => await removeFromSeason(trx, w.spring, [known]))
     await put(known, 12)
     expect(await direct()).deep.equals([matched, cal].sort())
   })
@@ -274,7 +271,7 @@ describe('an assessment’s players and its season', function () {
     await add({ playerIds: [hank] })
     await w.db
       .transaction()
-      .execute(async trx => await removeFromSeason(trx, w.spring, hank))
+      .execute(async trx => await removeFromSeason(trx, w.spring, [hank]))
     expect((await inSeason(w.db, w.spring, [hank])).size).equals(0)
     const results = await readAssessmentResults(w.db, w.admin, w.league, day)
     expect(results.players.map(p => p.userId)).deep.equals([hank])

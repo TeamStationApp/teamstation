@@ -4,7 +4,11 @@ import { badRequest } from '../../common/errors'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import type { SpaceSettings } from '../media/spacesHls'
-import { adminReadsInFull, seasonAccountIds } from '../seasons/players'
+import {
+  accountsOf,
+  adminReadsInFull,
+  seasonAccountIds
+} from '../seasons/players'
 import {
   LIVE_USER,
   type NameAsk,
@@ -138,40 +142,30 @@ export async function seasonCandidates(
 }
 
 /**
- * Whether somebody is one of the league's people, by any id of theirs: the
- * test `seasonCandidates` lists by, asked about one person from their own
- * rows. Whoever has no open account is not.
+ * Which of these are the league's people, by the ids they were asked by: the
+ * test `seasonCandidates` lists by, asked about them from their own rows.
+ * Whoever has no open account is not.
  */
-export async function isLeaguePerson(
+export async function leaguePeopleAmong(
   db: Kysely<Database>,
   leagueId: string,
-  userId: string
-): Promise<boolean> {
-  const { rows } = await sql`
-    with recursive risen(id) as (
-      select ${userId}::text
-      union
-      select u.merged_into from risen r join users u on u.id = r.id
-        where u.merged_into is not null
-    ),
-    accounts(id) as (
-      select u.id from risen r join users u on u.id = r.id where ${LIVE_USER}
-      union
-      select u.id from accounts a join users u on u.merged_into = a.id
-    )
-    select 1 from accounts a
+  userIds: readonly string[]
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set()
+  const { rows } = await sql<{ asked: string }>`
+    with recursive ${accountsOf(userIds)}
+    select a.asked from accounts a
       join memberships m on m.user_id = a.id and m.is_player
       join teams t on t.id = m.team_id
       where ${owned(leagueId)}
-    union all
-    select 1 from accounts a
+    union
+    select a.asked from accounts a
       join season_players sp on sp.user_id = a.id
       join seasons s on s.id = sp.season_id
       where s.league_id = ${leagueId}
-    union all
-    select 1 from accounts a
+    union
+    select a.asked from accounts a
       join league_pool_identities i on i.user_id = a.id
-      where i.league_id = ${leagueId}
-    limit 1`.execute(db)
-  return rows.length > 0
+      where i.league_id = ${leagueId}`.execute(db)
+  return new Set(rows.map(row => row.asked))
 }

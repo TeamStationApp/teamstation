@@ -174,7 +174,7 @@ describe('the drafts of a season share its players', function () {
     ])
     // Taken out again: adding who is there already puts nobody back.
     await atomic(w.db, async trx => {
-      await removeFromSeason(trx, w.spring, people[0])
+      await removeFromSeason(trx, w.spring, [people[0]])
     })
     await edit(id, 'addPlayer', { userId: people[0] })
     expect((await inSeason(w.db, w.spring, people)).size).equals(0)
@@ -325,7 +325,7 @@ describe('the drafts of a season share its players', function () {
     const majors = await draft('Majors', [hank, willie])
     await change(majors, 'start')
     await atomic(w.db, async trx => {
-      await removeFromSeason(trx, w.spring, hank)
+      await removeFromSeason(trx, w.spring, [hank])
     })
     const seen = await board(majors)
     expect(seen.unavailablePlayerIds).deep.equals([hank])
@@ -339,7 +339,7 @@ describe('the drafts of a season share its players', function () {
     expect(
       await refusal(
         atomic(w.db, async trx => {
-          await takeOutOfSeason(trx, w.spring, willie)
+          await takeOutOfSeason(trx, w.spring, [willie])
         })
       )
     ).equals('409 Picked in Majors. Undo that pick first')
@@ -369,7 +369,7 @@ describe('the drafts of a season share its players', function () {
     expect(
       await refusal(
         atomic(w.db, async trx => {
-          await takeOutOfSeason(trx, w.spring, hank)
+          await takeOutOfSeason(trx, w.spring, [hank])
         })
       )
     ).equals('409 Picked in Majors, which is published')

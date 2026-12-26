@@ -12,6 +12,7 @@ import { badRequest, conflict, HttpError, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import { adminScopes } from '../access'
 import { skipWhileRunning } from '../backgroundJobs'
+import { anyOf } from '../db/anyOf'
 import type { Database, TessChangesTable } from '../db/database'
 import { canAdminister, currentActor } from '../groups/rights'
 import { CONFIRM_REFILL_SECONDS } from '../middleware/apiRateLimits'
@@ -341,20 +342,39 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
 
 const registrationTitle = 'Review player registration'
 
+/** What a registration belongs to: a league, or a season of one. */
+export type RegistrationPlace = { leagueId: string } | { seasonId: string }
+
+/** Whether a stored body adds a player by name with a birth date. */
+function namesBirthDate(body: unknown): boolean {
+  return (
+    isRecord(body) &&
+    isRecord(body.name) &&
+    Object.hasOwn(body.name, 'birthDate')
+  )
+}
+
 /**
- * The league whose registration details this stored request may reveal. A
- * request whose body is no longer kept is known by its summary, which every
- * proposed registration has: its details still name the birth date.
+ * The league or the season whose registration details this stored request may
+ * reveal, by its route and its body alone. A request whose body is no longer
+ * kept is known by its summary, which every proposed registration has: its
+ * details still name the birth date.
  */
-function registrationLeague(row: ChangeRow): string | undefined {
+function registrationPlace(row: ChangeRow): RegistrationPlace | undefined {
   const path = row.path.split('?')[0]
+  const cleared = row.body == null && row.summary === registrationTitle
+  const season = /^\/seasons\/([^/]+)\/players\/?$/i.exec(path)
+  if (season != null)
+    return row.method === 'POST' && (cleared || namesBirthDate(row.body))
+      ? { seasonId: decodeURIComponent(season[1]) }
+      : undefined
   const match =
     /^\/leagues\/([^/]+)\/(player-registrations\/[^/]+|assessments\/[^/]+\/enrollment\/commit|drafts\/[^/]+)\/?$/i.exec(
       path
     )
   if (match == null) return
-  if (row.body == null && row.summary === registrationTitle)
-    return decodeURIComponent(match[1])
+  const place = { leagueId: decodeURIComponent(match[1]) }
+  if (cleared) return place
   if (
     match[2].toLowerCase().startsWith('assessments/') &&
     !(
@@ -371,31 +391,79 @@ function registrationLeague(row: ChangeRow): string | undefined {
     !(
       isRecord(row.body) &&
       row.body.action === 'addPlayer' &&
-      isRecord(row.body.name) &&
-      Object.hasOwn(row.body.name, 'birthDate')
+      namesBirthDate(row.body)
     )
   )
     return
-  return decodeURIComponent(match[1])
+  return place
+}
+
+/**
+ * The league of each place, a season's from one read however many seasons
+ * there are, and no read for none. A season that is not found, such as one
+ * deleted since, has none, and nobody administers it.
+ */
+export async function leaguesOf(
+  db: Kysely<Database>,
+  places: readonly RegistrationPlace[]
+): Promise<(place: RegistrationPlace) => string | undefined> {
+  const seasons = new Set(
+    places.flatMap(place => ('seasonId' in place ? [place.seasonId] : []))
+  )
+  const rows =
+    seasons.size === 0
+      ? []
+      : await db
+          .selectFrom('seasons')
+          .select(['id', 'league_id'])
+          .where('id', '=', anyOf([...seasons]))
+          .execute()
+  const held = new Map(rows.map(row => [row.id, row.league_id]))
+  return place =>
+    'leagueId' in place ? place.leagueId : held.get(place.seasonId)
+}
+
+/**
+ * Changes as the app shows them at `now`, in order: a registration's details
+ * only to somebody who administers its league.
+ */
+async function currentViews(
+  db: Kysely<Database>,
+  rows: readonly ChangeRow[],
+  now = new Date()
+): Promise<TessChange[]> {
+  const places = rows.map(registrationPlace)
+  const leagueOf = await leaguesOf(
+    db,
+    places.flatMap(place => place ?? [])
+  )
+  const permissions = new Map<string, Promise<boolean>>()
+  return await Promise.all(
+    rows.map(async (row, i) => {
+      const place = places[i]
+      if (place === undefined) return changeView(row, now, true)
+      const league = leagueOf(place)
+      if (league === undefined) return changeView(row, now, false)
+      const allowed =
+        permissions.get(league) ??
+        canAdminister(
+          db,
+          { userId: row.user_id, isAdmin: false, scopes: [] },
+          { kind: 'league', id: league }
+        )
+      permissions.set(league, allowed)
+      return changeView(row, now, await allowed)
+    })
+  )
 }
 
 async function currentView(
   db: Kysely<Database>,
   row: ChangeRow,
-  now = new Date(),
-  permissions = new Map<string, Promise<boolean>>()
+  now?: Date
 ): Promise<TessChange> {
-  const league = registrationLeague(row)
-  if (league === undefined) return changeView(row, now, true)
-  const allowed =
-    permissions.get(league) ??
-    canAdminister(
-      db,
-      { userId: row.user_id, isAdmin: false, scopes: [] },
-      { kind: 'league', id: league }
-    )
-  permissions.set(league, allowed)
-  return changeView(row, now, await allowed)
+  const [view] = await currentViews(db, [row], now)
+  return view
 }
 
 /**
@@ -443,7 +511,7 @@ export function changeView(
   now = new Date(),
   allowed = false
 ): TessChange {
-  const redacted = !allowed && registrationLeague(row) !== undefined
+  const redacted = !allowed && registrationPlace(row) !== undefined
   const details = redacted ? undefined : storedDetails(row.details)
   const retryAt = (row.result as { retryAt?: number } | null)?.retryAt
   const status = lost(row, now) ? 'unknown' : row.status
@@ -511,15 +579,8 @@ export async function changesById(
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
-  const permissions = new Map<string, Promise<boolean>>()
-  return new Map(
-    await Promise.all(
-      rows.map(
-        async row =>
-          [row.id, await currentView(db, row, now, permissions)] as const
-      )
-    )
-  )
+  const views = await currentViews(db, rows, now)
+  return new Map(views.map(view => [view.id, view]))
 }
 
 export interface ConfirmDeps {
@@ -544,7 +605,7 @@ export const STOPPED_BEFORE_SENT =
  * whose private birth date it sets.
  */
 function named(row: ChangeRow): string {
-  if (registrationLeague(row) !== undefined)
+  if (registrationPlace(row) !== undefined)
     return `the change ${registrationTitle}`
   return row.after_chat
     ? `the change "${row.summary}"`
@@ -674,7 +735,7 @@ export async function runChange(
     ? null
     : superseded
       ? { superseded }
-      : registrationLeague(running) !== undefined
+      : registrationPlace(running) !== undefined
         ? undefined
         : resultOf(
             safeAnswer(

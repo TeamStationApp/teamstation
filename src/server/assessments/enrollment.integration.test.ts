@@ -16,6 +16,7 @@ import {
   seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { closeInto } from '../admin/people'
+import { seasonRoutes } from '../routes/seasons'
 import { runChange } from '../tess/changes'
 import { runTool, type ToolContext } from '../tess/tools'
 import { readPlayerRegistrations } from './playerRegistrations'
@@ -72,7 +73,9 @@ describe('reviewing and committing league registrations', function () {
         .execute()
     ).map(p => p.user_id)
   beforeEach(async () => {
-    f = await groupFixture()
+    f = await groupFixture(undefined, undefined, (app, { db, media }) => {
+      app.use('/api/v1', seasonRoutes(db, media))
+    })
     await seasonOfLeagueA(f)
     path = '/leagues/' + f.leagueA + '/assessments'
     expect(
@@ -819,6 +822,14 @@ describe('reviewing and committing league registrations', function () {
       matchUserId: player,
       registrationVersion: 0
     }
+    const seasonPath = `/seasons/${DEMO_SEASON}/players`
+    const inSeason = (
+      body: Record<string, unknown>
+    ): Record<string, unknown> => ({
+      ...body,
+      action: undefined,
+      version: undefined
+    })
     const second = userIdOfGumbo(104)
     await f.h.db
       .insertInto('memberships')
@@ -878,6 +889,30 @@ describe('reviewing and committing league registrations', function () {
         'Clear saved birth date',
         'Tim Raines',
         'Create a different player and add to draft pool'
+      ],
+      [
+        'POST',
+        seasonPath,
+        inSeason(manual),
+        '2014-08-16',
+        'Hank Aaron',
+        'Create player and add to season'
+      ],
+      [
+        'POST',
+        seasonPath + '/',
+        inSeason(selected),
+        'Clear saved birth date',
+        'Tim R',
+        'Add existing player to season'
+      ],
+      [
+        'POST',
+        seasonPath,
+        inSeason({ ...returning, createDistinct: true }),
+        'Clear saved birth date',
+        'Tim Raines',
+        'Create a different player and add to season'
       ],
       [
         'POST',
@@ -969,6 +1004,15 @@ describe('reviewing and committing league registrations', function () {
       [101, 'PATCH', draftPath, { ...selected, registrationVersion: 3 }],
       [101, 'PATCH', draftPath, { ...selected, createDistinct: true }],
       [102, 'PATCH', draftPath, manual],
+      [101, 'POST', seasonPath, inSeason(returning)],
+      [
+        101,
+        'POST',
+        seasonPath,
+        inSeason({ ...selected, registrationVersion: 3 })
+      ],
+      [102, 'POST', seasonPath, inSeason(manual)],
+      [101, 'POST', '/seasons/szn_none/players', inSeason(manual)],
       [101, 'PATCH', draftPath, { ...manual, version: 8 }],
       [102, 'POST', enroll, batch(commitRow(known, 'match', player))],
       [

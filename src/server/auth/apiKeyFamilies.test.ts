@@ -327,6 +327,7 @@ describe('what an API key may call', function () {
       expect(keyNeeds(method, path), `${method} ${path}`).equals('league:read')
     for (const [method, path] of [
       ['POST', '/seasons'],
+      ['PATCH', '/seasons/szn_1/players'],
       ['PUT', '/seasons/szn_1'],
       ['DELETE', '/seasons/szn_1'],
       ['POST', '/seasons/szn_1/copy-divisions'],
@@ -337,7 +338,7 @@ describe('what an API key may call', function () {
       expect(keyNeeds(method, path), `${method} ${path}`).equals('league:write')
     // Every season route the server mounts is listed, and only in league.
     const seasonRoutes = routes.filter(route => / \/seasons(\/|$)/.test(route))
-    expect(seasonRoutes).length(10)
+    expect(seasonRoutes).length(11)
     for (const route of seasonRoutes) {
       const [method, path] = route.split(' ')
       expect(API_KEY_FAMILIES.league, route).includes(route)

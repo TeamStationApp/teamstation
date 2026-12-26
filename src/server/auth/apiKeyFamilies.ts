@@ -81,6 +81,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /seasons/{seasonId}/division-order',
     'GET /seasons/{seasonId}/players',
     'POST /seasons/{seasonId}/players',
+    'PATCH /seasons/{seasonId}/players',
     'DELETE /seasons/{seasonId}/players/{userId}'
   ],
   division: [

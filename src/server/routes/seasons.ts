@@ -6,10 +6,10 @@ import { asRetryKey } from '../../common/groupCreation'
 import {
   asAddSeasonPlayer,
   asCreateSeason,
+  asSeasonPlayerChanges,
   asUpdateSeason,
   MOST_SEASONS
 } from '../../common/seasons'
-import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -19,15 +19,15 @@ import { requireGroupAdmin, requireSeasonAdmin } from '../groups/rights'
 import type { MediaContext } from '../media/mediaContext'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { addSeasonPlayer } from '../seasons/createPlayer'
 import {
-  enrollInSeason,
-  inSeason,
   requireInSeason,
   seasonOfferOf,
   seasonPlayer,
   seasonPlayerPage,
   takeOutOfSeason
 } from '../seasons/players'
+import { saveSeasonPlayers } from '../seasons/savePlayers'
 import {
   copyDivisions,
   createSeason,
@@ -40,7 +40,6 @@ import {
   updateSeason
 } from '../seasons/seasons'
 import { nameAskOf, type NameCursors, nameCursors } from '../users/namePages'
-import { isLeaguePerson } from '../users/seasonCandidates'
 
 function clean<T>(fn: (raw: unknown) => T, raw: unknown): T {
   try {
@@ -276,19 +275,12 @@ export function seasonRoutes(
     withAsync(async (req, res) => {
       const actor = actorOf(req)
       const seasonId = String(req.params.seasonId)
-      const { userId } = clean(asAddSeasonPlayer, req.body)
-      const added = await atomic(db, async trx => {
-        await lockKeysShared(trx, ['creation:parent-graph'])
-        await lockPlayerEdits(trx)
-        const leagueId = await requireSeasonAdmin(trx, actor, seasonId)
-        // Nobody the league does not know is brought in by an id alone.
-        if (
-          !(await isLeaguePerson(trx, leagueId, userId)) &&
-          !(await inSeason(trx, seasonId, [userId])).has(userId)
-        )
-          throw notFound('Choose a player of this league')
-        return await enrollInSeason(trx, seasonId, [userId])
-      })
+      const { userId, added } = await addSeasonPlayer(
+        db,
+        actor,
+        seasonId,
+        clean(asAddSeasonPlayer, req.body)
+      )
       const player = await seasonPlayer(
         db,
         actor,
@@ -297,7 +289,23 @@ export function seasonRoutes(
         userId
       )
       if (player == null) throw notFound()
-      res.status(added.length > 0 ? 201 : 200).json(player)
+      res.status(added ? 201 : 200).json(player)
+    })
+  )
+
+  // A season's Save: everybody it adds and removes, or nobody.
+  router.patch(
+    '/seasons/:seasonId/players',
+    requireActor,
+    withAsync(async (req, res) => {
+      res.json(
+        await saveSeasonPlayers(
+          db,
+          actorOf(req),
+          String(req.params.seasonId),
+          clean(asSeasonPlayerChanges, req.body)
+        )
+      )
     })
   )
 
@@ -311,7 +319,7 @@ export function seasonRoutes(
       await atomic(db, async trx => {
         await lockKeysShared(trx, ['creation:parent-graph'])
         await requireSeasonAdmin(trx, actor, seasonId)
-        await takeOutOfSeason(trx, seasonId, userId)
+        await takeOutOfSeason(trx, seasonId, [userId])
       })
       res.status(204).end()
     })

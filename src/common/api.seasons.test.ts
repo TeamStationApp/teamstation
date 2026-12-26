@@ -106,6 +106,40 @@ describe('api client seasons', () => {
     ])
   })
 
+  it('makes a season’s player by name, and saves many changes in one request', async () => {
+    const player = {
+      userId: 'usr_hank',
+      name: 'Hank Aaron',
+      avatarUrl: null,
+      teams: [],
+      added: true
+    }
+    const made = client(player)
+    const body = {
+      name: { firstName: 'Hank', lastName: 'Aaron', birthDate: '2014-08-16' },
+      operationId: 'form-1',
+      createDistinct: true as const
+    }
+    expect(await made.api.createSeasonPlayer('szn spring', body)).deep.equals(
+      player
+    )
+    expect(made.calls).deep.equals([
+      { url: '/api/v1/seasons/szn%20spring/players', method: 'POST', body }
+    ])
+    const changes = { add: ['usr_hank'], remove: ['usr_babe', 'usr_lou'] }
+    const saved = client({ added: changes.add, removed: changes.remove })
+    expect(
+      await saved.api.saveSeasonPlayers('szn_spring', changes)
+    ).deep.equals({ added: changes.add, removed: changes.remove })
+    expect(saved.calls).deep.equals([
+      {
+        url: '/api/v1/seasons/szn_spring/players',
+        method: 'PATCH',
+        body: changes
+      }
+    ])
+  })
+
   it('deletes a season, whatever the answer holds', async () => {
     const { api, calls } = client({})
     await api.deleteSeason('szn_spring')

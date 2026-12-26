@@ -7,6 +7,7 @@ import { isRecord } from '../../common/groupCreation'
 import { asRegistrationBirthDate } from '../../common/leagueAge'
 import type { DraftSummary } from '../../common/leagueDrafts'
 import { asPlayerSettingsName } from '../../common/playerSettings'
+import { asSeasonDetail } from '../../common/seasons'
 import type { ApiMethod } from './denyList'
 import { apiCall, type Credentials } from './loopback'
 
@@ -35,6 +36,70 @@ function newPlayerName(input: unknown): string {
   return [firstName, lastName].filter(Boolean).join(' ')
 }
 
+/** What confirming does to a player given by name. */
+interface NamedActions {
+  create: string
+  distinct: string
+  match: string
+}
+
+/**
+ * The details of a player added by name with a birth date: the league's
+ * players of that name are read again, so what is confirmed is what the
+ * server will take.
+ */
+async function namedPlayerDetails(
+  caller: Caller,
+  leagueId: string,
+  body: Record<string, unknown>,
+  actions: NamedActions
+): Promise<TessChangeDetail[]> {
+  const name = asPlayerSettingsName(body.name)
+  const { birthDate } = body.name as Record<string, unknown>
+  const lookup = await apiCall(
+    caller.origin,
+    caller.credentials,
+    'GET',
+    '/users',
+    {
+      poolLeague: leagueId,
+      poolRole: 'player',
+      registrationFirstName: name.firstName,
+      registrationLastName: name.lastName
+    }
+  )
+  if (lookup.status !== 200)
+    throw Error('Review the eligible player matches before confirming.')
+  const { matches } = JSON.parse(lookup.body) as {
+    matches: Array<{
+      userId: string
+      name: string
+      registrationVersion: number
+    }>
+  }
+  if (body.matchUserId !== undefined) {
+    const match = matches.find(m => m.userId === body.matchUserId)
+    if (
+      match === undefined ||
+      body.createDistinct === true ||
+      match.registrationVersion !== body.registrationVersion
+    )
+      throw Error(
+        'The selected player or registration changed. Review the eligible matches again.'
+      )
+    return dated(match.name, actions.match, birthDate)
+  }
+  if (matches.length > 0 && body.createDistinct !== true)
+    throw Error(
+      'An eligible player already matches. Ask the organizer to select one or to create a distinct player.'
+    )
+  return dated(
+    newPlayerName(name),
+    body.createDistinct === true ? actions.distinct : actions.create,
+    birthDate
+  )
+}
+
 /** Use the same authenticated API and name policy as the organizer's Tess session. */
 export async function registrationConfirmation(
   caller: Caller,
@@ -47,6 +112,7 @@ export async function registrationConfirmation(
   const enrollment =
     /^\/leagues\/[^/]+\/assessments\/[^/]+\/enrollment\/commit\/?$/i
   const draft = /^(\/leagues\/[^/]+\/drafts)\/([^/]+)\/?$/i.exec(path)
+  const season = /^(\/seasons\/[^/]+)\/players\/?$/i.exec(path)
   if (
     method === 'PUT' &&
     registration.test(path) &&
@@ -108,55 +174,38 @@ export async function registrationConfirmation(
       throw Error(
         'Read the current editable draft as a league administrator before confirming.'
       )
-    const name = asPlayerSettingsName(body.name)
-    const lookup = await apiCall(
+    return await namedPlayerDetails(caller, selected.leagueId, body, {
+      create: 'Create player and add to draft pool',
+      distinct: 'Create a different player and add to draft pool',
+      match: 'Add existing player to draft pool'
+    })
+  }
+  if (
+    method === 'POST' &&
+    season != null &&
+    isRecord(body.name) &&
+    body.name.birthDate !== undefined
+  ) {
+    const response = await apiCall(
       caller.origin,
       caller.credentials,
       'GET',
-      '/users',
-      {
-        poolLeague: selected.leagueId,
-        poolRole: 'player',
-        registrationFirstName: name.firstName,
-        registrationLastName: name.lastName
-      }
+      season[1],
+      undefined,
+      undefined,
+      { completeResponse: true }
     )
-    if (lookup.status !== 200)
-      throw Error('Review the eligible player matches before confirming.')
-    const { matches } = JSON.parse(lookup.body) as {
-      matches: Array<{
-        userId: string
-        name: string
-        registrationVersion: number
-      }>
-    }
-    if (body.matchUserId !== undefined) {
-      const match = matches.find(m => m.userId === body.matchUserId)
-      if (
-        match === undefined ||
-        body.createDistinct === true ||
-        match.registrationVersion !== body.registrationVersion
-      )
-        throw Error(
-          'The selected player or registration changed. Review the eligible matches again.'
-        )
-      return dated(
-        match.name,
-        'Add existing player to draft pool',
-        body.name.birthDate
-      )
-    }
-    if (matches.length > 0 && body.createDistinct !== true)
-      throw Error(
-        'An eligible player already matches. Ask the organizer to select one or to create a distinct player.'
-      )
-    return dated(
-      newPlayerName(name),
-      body.createDistinct === true
-        ? 'Create a different player and add to draft pool'
-        : 'Create player and add to draft pool',
-      body.name.birthDate
-    )
+    const current =
+      response.status === 200
+        ? asSeasonDetail(JSON.parse(response.body))
+        : undefined
+    if (current?.canManage !== true)
+      throw Error('You cannot review that season’s players.')
+    return await namedPlayerDetails(caller, current.league.id, body, {
+      create: 'Create player and add to season',
+      distinct: 'Create a different player and add to season',
+      match: 'Add existing player to season'
+    })
   }
   if (method !== 'POST' || !enrollment.test(path)) return
   if (!Array.isArray(body.rows) || body.rows.length !== 1)

@@ -2,7 +2,15 @@ import { expect } from 'chai'
 import { sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
-import { asSeasonPlayerPage, type SeasonPlayer } from '../../common/seasons'
+import { HttpError } from '../../common/errors'
+import {
+  asSeasonPlayerPage,
+  type SeasonPlayer,
+  type SeasonPlayerChanges,
+  type SeasonPlayersSaved
+} from '../../common/seasons'
+import { userIdOfGumbo } from '../../common/userId'
+import { recordStatements } from '../../test/pgStatements'
 import {
   everyPage,
   type SeasonPlayersWorld,
@@ -18,6 +26,7 @@ import {
   seasonPlayer,
   seasonPlayerPage
 } from './players'
+import { saveSeasonPlayers } from './savePlayers'
 
 describe('a season’s players', function () {
   this.timeout(120000)
@@ -55,10 +64,10 @@ describe('a season’s players', function () {
     await w.db
       .transaction()
       .execute(async trx => await enrollInSeason(trx, seasonId, userIds))
-  const remove = async (userId: string): Promise<boolean> =>
+  const remove = async (userId: string): Promise<Set<string>> =>
     await w.db
       .transaction()
-      .execute(async trx => await removeFromSeason(trx, w.spring, userId))
+      .execute(async trx => await removeFromSeason(trx, w.spring, [userId]))
 
   before(async function () {
     w = await seasonPlayersWorld()
@@ -234,10 +243,10 @@ describe('a season’s players', function () {
     expect(await add([])).deep.equals([])
     // Rows from before the merge, under both accounts.
     await w.add(w.spring, [closed])
-    expect(await remove(closed)).equals(true)
+    expect([...(await remove(closed))]).deep.equals([closed])
     expect(ids(await listed())).deep.equals([plain])
-    expect(await remove(open)).equals(false)
-    expect(await remove(plain)).equals(true)
+    expect((await remove(open)).size).equals(0)
+    expect([...(await remove(plain))]).deep.equals([plain])
     // Nobody with an open account is nobody to add, or to show.
     const deleted = await w.person('Ronald Acuna', {
       disabled_at: new Date(),
@@ -248,6 +257,142 @@ describe('a season’s players', function () {
       undefined
     )
     expect((await inSeason(w.db, w.spring, [])).size).equals(0)
+  })
+
+  it('saves many adds and removals in the statements of one of each, all or none, removals first', async function () {
+    const added = await w.people(
+      Array.from({ length: 101 }, (_, i) => `Player${i} Demo`)
+    )
+    await w.add(w.fall, added)
+    const gone = await w.people(
+      Array.from({ length: 21 }, (_, i) => `Leaver${i} Demo`)
+    )
+    await w.add(w.spring, gone)
+    const sent = async (
+      changes: SeasonPlayerChanges
+    ): Promise<{ saved: SeasonPlayersSaved; texts: string[] }> => {
+      const { result, sent } = await recordStatements(
+        async () => await saveSeasonPlayers(w.db, w.admin, w.spring, changes)
+      )
+      return { saved: result, texts: sent.map(statement => statement.text) }
+    }
+    const one = await sent({ add: added.slice(0, 1), remove: gone.slice(0, 1) })
+    expect(one.saved).deep.equals({ added: [added[0]], removed: [gone[0]] })
+    const many = { add: added.slice(1), remove: gone.slice(1) }
+    const all = await sent(many)
+    expect(all.saved.added.sort()).deep.equals(many.add.sort())
+    expect(all.saved.removed.sort()).deep.equals(many.remove.sort())
+    expect(all.texts).deep.equals(one.texts)
+    const removal = all.texts.findIndex(text =>
+      text.includes('delete from season_players')
+    )
+    const insert = all.texts.findIndex(text =>
+      text.includes('insert into season_players')
+    )
+    expect(removal).greaterThan(-1).and.lessThan(insert)
+    expect(ids(await listed()).sort()).deep.equals([...added].sort())
+    // The same Save again writes nothing more.
+    expect((await sent(many)).saved).deep.equals({ added: [], removed: [] })
+    expect(
+      await saveSeasonPlayers(w.db, w.admin, w.spring, { add: [], remove: [] })
+    ).deep.equals({ added: [], removed: [] })
+    expect(ids(await listed()).sort()).deep.equals([...added].sort())
+  })
+
+  it('names whom a Save is refused for, and writes nothing of it', async function () {
+    const [ken, frank, lou, ernie, stranger] = await w.people([
+      'Ken Griffey',
+      'Frank Robinson',
+      'Lou Gehrig',
+      'Ernie Banks',
+      'Mike Trout'
+    ])
+    await w.play(await w.team('Demo Hawks', w.league, w.springDivision), [
+      ken,
+      frank
+    ])
+    await w.add(w.spring, [ken, lou])
+    await w.add(w.fall, [ernie])
+    await w.add(w.otherSeason, [stranger])
+    const refusal = async (changes: SeasonPlayerChanges): Promise<string> =>
+      await saveSeasonPlayers(w.db, w.admin, w.spring, changes).then(
+        () => 'saved',
+        (error: unknown) =>
+          error instanceof HttpError ? `${error.status} ${error.message}` : 'x'
+      )
+    const before = ids(await listed()).sort()
+    expect(await refusal({ add: [ernie], remove: [ken, lou, frank] })).equals(
+      '409 Frank Robinson: Remove them from their team instead'
+    )
+    expect(await refusal({ add: [ernie, stranger], remove: [lou] })).match(
+      /^404 (Mike [^:]+: )Choose a player of this league$/
+    )
+    expect(
+      await refusal({ add: [userIdOfGumbo(999999)], remove: [lou] })
+    ).equals('404 Choose a player of this league')
+    expect(ids(await listed()).sort()).deep.equals(before)
+    expect((await listed({ q: 'ken' }))[0].added).equals(true)
+
+    // A pick of a draft of the season holds its player there.
+    await w.db
+      .insertInto('league_drafts')
+      .values({
+        id: 'save-draft',
+        name: 'Spring draft',
+        league_id: w.league,
+        season_id: w.spring,
+        state: 'live'
+      })
+      .execute()
+    const owls = await w.team('Demo Owls', w.league, w.springDivision)
+    await w.db
+      .insertInto('draft_teams')
+      .values({ draft_id: 'save-draft', team_id: owls, position: 0 })
+      .execute()
+    await w.db
+      .insertInto('draft_players')
+      .values({ draft_id: 'save-draft', user_id: lou })
+      .execute()
+    await w.db
+      .insertInto('draft_picks')
+      .values({
+        draft_id: 'save-draft',
+        id: 'pick',
+        team_id: owls,
+        player_id: lou,
+        season_id: w.spring,
+        turn: 1,
+        actor_id: w.admin.userId,
+        proxy: false
+      })
+      .execute()
+    expect(await refusal({ add: [ernie], remove: [ken, lou] })).equals(
+      '409 Lou Gehrig: Picked in Spring draft. Undo that pick first'
+    )
+    await w.db
+      .updateTable('league_drafts')
+      .set({ state: 'published' })
+      .where('id', '=', 'save-draft')
+      .execute()
+    expect(await refusal({ add: [], remove: [lou] })).equals(
+      '409 Lou Gehrig: Picked in Spring draft, which is published'
+    )
+    expect(ids(await listed()).sort()).deep.equals(before)
+    for (const table of [
+      'draft_picks',
+      'draft_players',
+      'draft_teams',
+      'league_drafts'
+    ] as const)
+      await w.db.deleteFrom(table).execute()
+    // Whoever a team has too stays in the season by that.
+    expect(
+      await saveSeasonPlayers(w.db, w.admin, w.spring, {
+        add: [frank],
+        remove: [ken]
+      })
+    ).deep.equals({ added: [frank], removed: [ken] })
+    expect((await listed({ q: 'ken' }))[0].added).equals(false)
   })
 
   it('finds a player by first name, surname or half of a hyphenated one, and a model by no surname it hides', async function () {

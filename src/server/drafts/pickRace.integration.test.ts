@@ -177,7 +177,7 @@ describe('drafts of a season picking at the same moment', function () {
       const [picked, removed] = await outcomes([
         pick(minors, taken),
         atomic(w.db, async trx => {
-          await takeOutOfSeason(trx, w.spring, taken)
+          await takeOutOfSeason(trx, w.spring, [taken])
         })
       ])
       expect([picked, removed].filter(end => end === 'accepted')).length(1)

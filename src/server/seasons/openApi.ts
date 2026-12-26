@@ -359,13 +359,56 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       post: {
         summary: 'Put a player in a season without a team',
         description:
-          'For its league’s administrators. The player must be one `GET /users?forSeason=` lists, or be in the season already (404 otherwise). Somebody there only by playing on one of its teams is added too, and stays when they leave the team. 200 when they had been added before, which changes nothing. An id merged into another is that person.',
+          'For its league’s administrators. With `userId`, the player must be one `GET /users?forSeason=` lists, or be in the season already (404 otherwise). Somebody there only by playing on one of its teams is added too, and stays when they leave the team. 200 when they had been added before, which changes nothing. An id merged into another is that person. With `name` and `operationId`, a player the league may not have yet: when it has somebody of that name, 409 with `details.matches`, to be sent again with `matchUserId` or `createDistinct`. The birth date is kept in the league’s private registration, and a match’s `registrationVersion` is sent with it. The same `operationId` and body again answer the same player with 200, and another body under it is 409.',
         security: [{ bearer: [] }],
         parameters: [seasonId],
         requestBody: body({
-          type: 'object',
-          required: ['userId'],
-          properties: { userId: { type: 'string' } }
+          oneOf: [
+            {
+              type: 'object',
+              required: ['userId'],
+              properties: { userId: { type: 'string' } }
+            },
+            {
+              type: 'object',
+              required: ['name', 'operationId'],
+              properties: {
+                name: {
+                  type: 'object',
+                  required: ['firstName', 'lastName'],
+                  description: 'One of the two names may be empty',
+                  properties: {
+                    firstName: { type: 'string', maxLength: 100 },
+                    lastName: { type: 'string', maxLength: 100 },
+                    birthDate: {
+                      type: ['string', 'null'],
+                      format: 'date',
+                      description: 'null clears the one a match has'
+                    }
+                  }
+                },
+                operationId: {
+                  type: 'string',
+                  pattern: '^[a-zA-Z0-9_-]{1,100}$'
+                },
+                matchUserId: {
+                  type: 'string',
+                  description: 'One of the `matches`; not with `createDistinct`'
+                },
+                registrationVersion: {
+                  type: 'integer',
+                  minimum: 0,
+                  description:
+                    'That match’s version, required with a birth date'
+                },
+                createDistinct: {
+                  type: 'boolean',
+                  const: true,
+                  description: 'Somebody else of the same name'
+                }
+              }
+            }
+          ]
         }),
         responses: {
           200: {
@@ -379,7 +422,45 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
           400: errorResponse,
           401: errorResponse,
           403: errorResponse,
-          404: errorResponse
+          404: errorResponse,
+          409: errorResponse
+        }
+      },
+      patch: {
+        summary: 'Add and remove a season’s players at once',
+        description:
+          'For its league’s administrators. Takes `remove` out of the season and then puts `add` in, all of them or none, with the checks of `DELETE` and `POST`; a refusal begins with the name of the player it is about. At most 5,000 ids together, and an id in both lists is 400. Somebody in the season already, or out of it, is left as they are.',
+        security: [{ bearer: [] }],
+        parameters: [seasonId],
+        requestBody: body({
+          type: 'object',
+          required: ['add', 'remove'],
+          properties: {
+            add: { type: 'array', items: { type: 'string' } },
+            remove: { type: 'array', items: { type: 'string' } }
+          }
+        }),
+        responses: {
+          200: {
+            description: 'The ids written',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['added', 'removed'],
+                  properties: {
+                    added: { type: 'array', items: { type: 'string' } },
+                    removed: { type: 'array', items: { type: 'string' } }
+                  }
+                }
+              }
+            }
+          },
+          400: errorResponse,
+          401: errorResponse,
+          403: errorResponse,
+          404: errorResponse,
+          409: errorResponse
         }
       }
     },

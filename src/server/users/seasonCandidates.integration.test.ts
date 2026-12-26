@@ -10,7 +10,7 @@ import {
 import { nameCursors } from './namePages'
 import { runSpoken } from './readerNames'
 import {
-  isLeaguePerson,
+  leaguePeopleAmong,
   seasonCandidateQueryOf,
   seasonCandidates
 } from './seasonCandidates'
@@ -88,10 +88,9 @@ describe('who may be added to a season', function () {
 
     expect(await found()).deep.equals([past, added, parented, now])
     const everybody = [now, past, parented, added, stranger, visitor, staff]
-    const known = []
-    for (const id of everybody)
-      if (await isLeaguePerson(w.db, w.league, id)) known.push(id)
-    expect(known).deep.equals([now, past, parented, added])
+    const known = await leaguePeopleAmong(w.db, w.league, everybody)
+    expect([...known].sort()).deep.equals([now, past, parented, added].sort())
+    expect((await leaguePeopleAmong(w.db, w.league, [])).size).equals(0)
 
     // The card Add Player draws, with what was typed when something was.
     const [card] = (await read({ q: 'mook' })).items
@@ -143,10 +142,13 @@ describe('who may be added to a season', function () {
     expect(await found()).deep.equals([kept])
     await w.db.deleteFrom('season_players').execute()
     expect(await found()).deep.equals([kept, made])
-    const known = []
-    for (const id of [made, old, kept, theirs])
-      if (await isLeaguePerson(w.db, w.league, id)) known.push(id)
-    expect(known).deep.equals([made, old, kept])
+    const known = await leaguePeopleAmong(w.db, w.league, [
+      made,
+      old,
+      kept,
+      theirs
+    ])
+    expect([...known].sort()).deep.equals([made, old, kept].sort())
   })
 
   it('leaves out whoever is in the season, under any account of theirs, and closed accounts', async function () {
@@ -168,13 +170,16 @@ describe('who may be added to a season', function () {
     await w.add(w.spring, [direct, closed])
     await w.merge(closed, open)
     expect(await found()).deep.equals([back])
-    expect(await isLeaguePerson(w.db, w.league, deleted)).equals(false)
-    expect(await isLeaguePerson(w.db, w.league, closed)).equals(true)
+    expect([
+      ...(await leaguePeopleAmong(w.db, w.league, [deleted, closed]))
+    ]).deep.equals([closed])
     // Known by a place a closed account holds, and offered as who they are.
     await w.db.deleteFrom('season_players').execute()
     await w.db.deleteFrom('memberships').where('user_id', '=', open).execute()
     expect(await found({ q: 'juan' })).deep.equals([open])
-    expect(await isLeaguePerson(w.db, w.league, open)).equals(true)
+    expect(
+      [...(await leaguePeopleAmong(w.db, w.league, [open, closed]))].sort()
+    ).deep.equals([open, closed].sort())
   })
 
   it('refuses a query it does not take', function () {

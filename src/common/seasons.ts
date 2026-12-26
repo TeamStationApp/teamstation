@@ -17,6 +17,13 @@ import {
   asTimezone,
   isRecord
 } from './groupCreation'
+import {
+  asNamedPlayer,
+  asNamedPlayerChoice,
+  isOperationId,
+  type NamedPlayer,
+  type NamedPlayerChoice
+} from './namedPlayer'
 import { asUserId } from './userId'
 
 /**
@@ -174,11 +181,85 @@ export type SeasonPlayerPage = ReturnType<typeof asSeasonPlayerPage>
 export type SeasonPlayerChoice =
   { playerIds: string[] } | { all: true; exceptIds: string[] }
 
-/** The body of `POST /seasons/:seasonId/players`: the person's user id. */
-export function asAddSeasonPlayer(raw: unknown): { userId: string } {
-  if (!isRecord(raw)) throw new TypeError('Choose a player')
-  return { userId: asUserId(raw.userId) }
+/** The most people one request adds to a season or takes from its list. */
+export const SEASON_CHOICE_MAX = 5000
+export const TOO_MANY_CHOSEN = `Choose at most ${SEASON_CHOICE_MAX.toLocaleString('en-US')} players at a time`
+
+/**
+ * A player to put in a season by name. The league's players of that name are
+ * answered first (409, `details.matches`), and the same request goes again
+ * with the choice made among them. One operation id makes one player.
+ */
+export interface CreateSeasonPlayer extends NamedPlayerChoice {
+  name: NamedPlayer
+  operationId: string
 }
+
+/**
+ * The body of `POST /seasons/:seasonId/players`: a person's user id, or the
+ * name of one the league may not have yet.
+ */
+export function asAddSeasonPlayer(
+  raw: unknown
+): { userId: string } | CreateSeasonPlayer {
+  if (!isRecord(raw)) throw new TypeError('Choose a player')
+  if (raw.name === undefined) return { userId: asUserId(raw.userId) }
+  if (raw.userId !== undefined)
+    throw new TypeError('Choose a player or name one, not both')
+  const { operationId } = raw
+  if (!isOperationId(operationId))
+    throw new TypeError('Supply a creation key for this new player.')
+  return {
+    name: asNamedPlayer(raw.name),
+    operationId,
+    ...asNamedPlayerChoice(raw)
+  }
+}
+
+/** A player of the league with the name a season's create was given. */
+export const asSeasonPlayerMatch = asObject({
+  userId: asString,
+  name: asString,
+  /** What a birth date for this player is sent with. */
+  registrationVersion: asNumber,
+  /** The teams they have played on, when several players match. */
+  sources: asOptional(asArray(asString)),
+  /** Whether they are in the season already. */
+  enrolled: asBoolean
+})
+export type SeasonPlayerMatch = ReturnType<typeof asSeasonPlayerMatch>
+
+/** Whom one Save puts in a season and takes out of it, by user id. */
+export interface SeasonPlayerChanges {
+  add: string[]
+  remove: string[]
+}
+
+/** The body of `PATCH /seasons/:seasonId/players`, each id once. */
+export function asSeasonPlayerChanges(raw: unknown): SeasonPlayerChanges {
+  if (!isRecord(raw)) throw new TypeError('Choose players to add or remove')
+  const idsOf = (value: unknown): string[] => {
+    if (!Array.isArray(value)) throw new TypeError('Choose each player by id')
+    return value as string[]
+  }
+  const add = idsOf(raw.add)
+  const remove = idsOf(raw.remove)
+  if (add.length + remove.length > SEASON_CHOICE_MAX)
+    throw new TypeError(TOO_MANY_CHOSEN)
+  const added = new Set(add.map(asUserId))
+  const removed = new Set(remove.map(asUserId))
+  for (const userId of removed)
+    if (added.has(userId))
+      throw new TypeError('Add a player or remove them, not both')
+  return { add: [...added], remove: [...removed] }
+}
+
+/** Whom a Save wrote: the accounts now added, and whom it took out. */
+export const asSeasonPlayersSaved = asObject({
+  added: asArray(asString),
+  removed: asArray(asString)
+})
+export type SeasonPlayersSaved = ReturnType<typeof asSeasonPlayersSaved>
 
 /** The body of `POST /seasons`. */
 export interface CreateSeason {

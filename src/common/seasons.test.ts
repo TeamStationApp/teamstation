@@ -6,11 +6,13 @@ import {
   asCreateSeason,
   asSeasonDetail,
   asSeasonPage,
+  asSeasonPlayerChanges,
   asSeasonPlayerPage,
   asSeasonRef,
   asUpdateSeason,
   MOST_SEASONS,
   readEverySeason,
+  SEASON_CHOICE_MAX,
   seasonBeside,
   type SeasonPage,
   seasonTeamsLine
@@ -239,11 +241,102 @@ describe('season cleaners', () => {
       asSeasonPlayerPage({ ...page, items: [{ ...player, teams: null }] })
     ).throws(TypeError)
     const userId = userIdOfGumbo(7)
-    expect(asAddSeasonPlayer({ userId, name: 'ignored' })).deep.equals({
+    expect(asAddSeasonPlayer({ userId, note: 'ignored' })).deep.equals({
       userId
     })
     for (const raw of [null, 'x', {}, { userId: '' }, { userId: 7 }])
       expect(() => asAddSeasonPlayer(raw)).throws(TypeError)
+  })
+
+  it('reads a player to make by name, with the choice among the matches', () => {
+    const userId = userIdOfGumbo(7)
+    const name = { firstName: ' Hank ', lastName: 'Aaron' }
+    const body = { name, operationId: 'form-1' }
+    const read = { firstName: 'Hank', lastName: 'Aaron' }
+    expect(asAddSeasonPlayer(body)).deep.equals({
+      name: read,
+      operationId: 'form-1'
+    })
+    expect(
+      asAddSeasonPlayer({
+        ...body,
+        name: { ...name, birthDate: '2014-08-16' },
+        matchUserId: userId,
+        registrationVersion: 0,
+        note: 'ignored'
+      })
+    ).deep.equals({
+      name: { ...read, birthDate: '2014-08-16' },
+      operationId: 'form-1',
+      matchUserId: userId,
+      registrationVersion: 0
+    })
+    expect(
+      asAddSeasonPlayer({
+        ...body,
+        name: { ...name, birthDate: null },
+        createDistinct: true
+      })
+    ).deep.equals({
+      name: { ...read, birthDate: null },
+      operationId: 'form-1',
+      createDistinct: true
+    })
+    for (const wrong of [
+      { userId },
+      { operationId: undefined },
+      { operationId: 'a b' },
+      { operationId: 'x'.repeat(101) },
+      { name: null },
+      { name: 'Hank Aaron' },
+      { name: { firstName: '', lastName: ' ' } },
+      { name: { ...name, birthDate: '9999-01-01' } },
+      { createDistinct: false },
+      { matchUserId: '' },
+      { matchUserId: 7 },
+      { matchUserId: userId, createDistinct: true },
+      { registrationVersion: 0 },
+      { matchUserId: userId, registrationVersion: -1 },
+      { matchUserId: userId, registrationVersion: '0' }
+    ])
+      expect(
+        () => asAddSeasonPlayer({ ...body, ...wrong }),
+        JSON.stringify(wrong)
+      ).throws()
+  })
+
+  it('reads whom a Save adds and removes, each once, 5,000 together at most', () => {
+    const [one, two] = [userIdOfGumbo(7), userIdOfGumbo(8)]
+    expect(
+      asSeasonPlayerChanges({ add: [one, one], remove: [two] })
+    ).deep.equals({ add: [one], remove: [two] })
+    expect(asSeasonPlayerChanges({ add: [], remove: [] })).deep.equals({
+      add: [],
+      remove: []
+    })
+    const many = Array.from({ length: SEASON_CHOICE_MAX }, (_, i) =>
+      userIdOfGumbo(i + 1)
+    )
+    expect(asSeasonPlayerChanges({ add: many, remove: [] }).add).length(5000)
+    expect(() =>
+      asSeasonPlayerChanges({
+        add: many,
+        remove: [userIdOfGumbo(SEASON_CHOICE_MAX + 1)]
+      })
+    ).throws(TypeError, 'Choose at most 5,000 players at a time')
+    expect(() => asSeasonPlayerChanges({ add: [one], remove: [one] })).throws(
+      TypeError,
+      'not both'
+    )
+    for (const raw of [
+      null,
+      {},
+      { add: [one] },
+      { add: one, remove: [] },
+      { add: [7], remove: [] },
+      { add: [], remove: ['usr_nobody'] }
+    ])
+      expect(() => asSeasonPlayerChanges(raw)).throws(TypeError)
   })
 })
 

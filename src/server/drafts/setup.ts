@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
 
 import {
@@ -8,26 +6,32 @@ import {
 } from '../../common/draftRatings'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
-import { asRegistrationBirthDate } from '../../common/leagueAge'
 import {
   type DraftPickOrder,
   draftPickOrders,
   type DraftState,
   type ImportPreview
 } from '../../common/leagueDrafts'
+import {
+  asNamedPlayer,
+  asNamedPlayerChoice,
+  isOperationId
+} from '../../common/namedPlayer'
 import { nameList } from '../../common/names'
-import { asPlayerSettingsName } from '../../common/playerSettings'
 import { lockPlayerEdits } from '../admin/people'
 import {
   eligiblePoolPlayer,
   expectedVersion,
   lockedAssessment
 } from '../assessments/access'
+import { draftTeamEligible } from '../assessments/candidates'
 import {
-  draftTeamEligible,
-  registrationMatches
-} from '../assessments/candidates'
-import { savePlayerRegistration } from '../assessments/playerRegistrations'
+  type CreationReceipt,
+  creationReceipt,
+  heldCreation,
+  keepCreation,
+  namedPlayer
+} from '../assessments/namedPlayer'
 import { readDraftSource } from '../assessments/results'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
@@ -41,7 +45,6 @@ import {
   seasonChoiceOf
 } from '../seasons/players'
 import { leagueSeason } from '../seasons/seasons'
-import { createPlayerIdentity } from '../teams/addPlayers'
 import { survivorsOf } from '../users/survivors'
 import { projectPool } from './board'
 import {
@@ -466,20 +469,6 @@ async function mapMetrics(
     .execute()
 }
 
-function playerName(
-  value: unknown
-): ReturnType<typeof asPlayerSettingsName> & { birthDate?: string | null } {
-  let name
-  try {
-    name = asPlayerSettingsName(value)
-  } catch {
-    throw badRequest('Enter a player name')
-  }
-  return isRecord(value) && value.birthDate !== undefined
-    ? { ...name, birthDate: asRegistrationBirthDate(value.birthDate) }
-    : name
-}
-
 async function removePlayer(
   trx: Transaction<Database>,
   draft: DraftRow,
@@ -532,63 +521,34 @@ export async function editDraftSetup(
 }> {
   return await atomic(db, async trx => {
     const draft = await adminSetup(trx, actor, leagueId, id, false)
-    let receipt: { key: string; hash: string } | undefined
+    let receipt: CreationReceipt | undefined
     let created: string | undefined
     let added: number | undefined
     const { matchUserId, createDistinct, registrationVersion } = data
     const hasChoice = matchUserId !== undefined || createDistinct !== undefined
-    if (
-      hasChoice &&
-      (data.operationId == null ||
-        (createDistinct !== undefined && createDistinct !== true) ||
-        (matchUserId !== undefined &&
-          (typeof matchUserId !== 'string' ||
-            matchUserId.length === 0 ||
-            createDistinct === true)))
-    )
+    if (hasChoice && data.operationId == null)
       throw badRequest(
         'Choose one matching player or create a distinct player with an operation key.'
       )
-    if (
-      registrationVersion !== undefined &&
-      (typeof matchUserId !== 'string' ||
-        !Number.isSafeInteger(registrationVersion) ||
-        Number(registrationVersion) < 0)
-    )
-      throw badRequest('Supply a valid version for a selected registration.')
+    const choice = asNamedPlayerChoice(data)
     if (data.operationId != null) {
       if (
         data.action !== 'addPlayer' ||
         data.userId != null ||
-        typeof data.operationId !== 'string' ||
-        !/^[a-zA-Z0-9_-]{1,100}$/.test(data.operationId)
+        !isOperationId(data.operationId)
       )
         throw badRequest('Supply a creation key for this new player.')
-      const key = JSON.stringify(['draft-player', id, data.operationId])
-      const name = playerName(data.name)
+      const name = asNamedPlayer(data.name)
       // Preserve receipts from clients that registered a player before match review.
-      const reviewed = hasChoice
-        ? { name, matchUserId, createDistinct, registrationVersion }
-        : name
-      const hash = createHash('sha256')
-        .update(JSON.stringify(reviewed))
-        .digest('hex')
-      const held = await trx
-        .selectFrom('creation_idempotency')
-        .select(['body_hash', 'response'])
-        .where('user_id', '=', actor.userId)
-        .where('key', '=', key)
-        .executeTakeFirst()
-      if (held != null) {
-        if (held.body_hash !== hash)
-          throw conflict('This creation key belongs to another player name.')
-        return {
-          version: draft.version,
-          state: draft.state,
-          userId: (held.response as { userId: string }).userId
-        }
-      }
-      receipt = { key, hash }
+      receipt = creationReceipt(
+        ['draft-player', id, data.operationId],
+        hasChoice
+          ? { name, matchUserId, createDistinct, registrationVersion }
+          : name
+      )
+      const userId = await heldCreation(trx, actor, receipt)
+      if (userId != null)
+        return { version: draft.version, state: draft.state, userId }
     }
     if (draft.state !== 'setup') throw conflict('Draft setup is complete')
     expectedVersion(data.version, draft.version)
@@ -624,49 +584,23 @@ export async function editDraftSetup(
             .executeTakeFirst()
           if (player == null) throw notFound()
         } else {
-          const name = playerName(data.name)
+          const name = asNamedPlayer(data.name)
           await lockPlayerEdits(trx)
           await lockKeys(trx, ['assessment-enrollment:' + leagueId])
-          const matches = await registrationMatches(trx, actor, leagueId, name)
-          if (typeof matchUserId === 'string') {
-            const selected = matches.find(row => row.userId === matchUserId)
-            if (selected == null)
-              throw conflict('Review the current matching players.', {
-                matches
-              })
-            if (
-              name.birthDate !== undefined ||
-              registrationVersion !== undefined
-            )
-              expectedVersion(
-                registrationVersion,
-                selected.registrationVersion,
-                { matches }
-              )
-            created = selected.userId
-          } else {
-            if (matches.length > 0 && createDistinct !== true)
-              throw conflict(
-                'Choose a matching player or create a distinct player.',
-                { matches }
-              )
-            created = await createPlayerIdentity(trx, name, leagueId)
-          }
-          if (name.birthDate !== undefined)
-            await savePlayerRegistration(trx, leagueId, created, name.birthDate)
+          created = await namedPlayer(trx, actor, leagueId, name, choice)
           userId = created
         }
         await addToPool(trx, draft, sql`select ${userId}::text`)
         break
       }
       case 'addFromSeason': {
-        const choice = seasonChoiceOf(data)
+        const chosen = seasonChoiceOf(data)
         await lockPlayerEdits(trx)
-        await requireChosenInSeason(trx, draft.season_id, choice)
+        await requireChosenInSeason(trx, draft.season_id, chosen)
         added = await addToPool(
           trx,
           draft,
-          chosenPeople(draft.season_id, { kind: 'draft', id }, choice)
+          chosenPeople(draft.season_id, { kind: 'draft', id }, chosen)
         )
         break
       }
@@ -676,16 +610,8 @@ export async function editDraftSetup(
       default:
         throw badRequest('Unknown setup action')
     }
-    if (receipt != null)
-      await trx
-        .insertInto('creation_idempotency')
-        .values({
-          user_id: actor.userId,
-          key: receipt.key,
-          body_hash: receipt.hash,
-          response: JSON.stringify({ userId: created })
-        })
-        .execute()
+    if (receipt != null && created != null)
+      await keepCreation(trx, actor, receipt, created)
     return {
       ...(await advanceDraft(trx, draft, 'setup')),
       ...(created != null && { userId: created }),

@@ -11,9 +11,12 @@ import {
   asSeasonDetail,
   asSeasonPage,
   asSeasonPlayer,
+  asSeasonPlayerMatch,
   asSeasonPlayerPage,
+  SEASON_CHOICE_MAX,
   type SeasonDetail,
-  type SeasonPlayer
+  type SeasonPlayer,
+  type SeasonPlayerMatch
 } from '../../common/seasons'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
@@ -1536,6 +1539,248 @@ describe('a league’s seasons', function () {
         ).equals(404)
     })
 
+    describe('made by name', () => {
+      let next = 0
+      const operation = (): string => `season-form-${++next}`
+      const make = async (
+        player: Record<string, unknown>,
+        user: number | null = 101
+      ): Promise<Response> => await call('POST', players(), player, user)
+      const made = async (
+        player: Record<string, unknown>,
+        expected = 201
+      ): Promise<SeasonPlayer> => {
+        const response = await make(player)
+        expect(response.status, await response.clone().text()).equals(expected)
+        return asSeasonPlayer(await response.json())
+      }
+      const matchesOf = async (
+        response: Response
+      ): Promise<SeasonPlayerMatch[]> => {
+        expect(response.status).equals(409)
+        const { details } = (await response.json()) as {
+          details: { matches: unknown }
+        }
+        return asArray(asSeasonPlayerMatch)(details.matches)
+      }
+      const birthDate = async (
+        userId: string
+      ): Promise<Record<string, unknown>> => {
+        const response = await call(
+          'GET',
+          `/leagues/${f.leagueA}/player-registrations/${userId}`
+        )
+        expect(response.status).equals(200)
+        return (await response.json()) as Record<string, unknown>
+      }
+
+      it('makes one player for each operation id, with the birth date in the league’s registration', async function () {
+        const name = { firstName: 'Roberto', lastName: 'Clemente' }
+        const plain = { name, operationId: operation() }
+        const first = await made(plain)
+        expect(first).deep.include({
+          name: 'Roberto Clemente',
+          teams: [],
+          added: true
+        })
+        expect(await birthDate(first.userId)).deep.equals({
+          birthDate: null,
+          version: 0
+        })
+        expect(await made(plain, 200)).deep.equals(first)
+        const reused = await make({
+          ...plain,
+          name: { ...name, lastName: 'Alomar' }
+        })
+        expect(reused.status).equals(409)
+        expect(await message(reused)).includes('another player name')
+
+        const dated = {
+          name: {
+            firstName: 'Honus',
+            lastName: 'Wagner',
+            birthDate: '2014-08-16'
+          },
+          operationId: operation()
+        }
+        // Pressed twice at the same moment.
+        const both = await Promise.all([make(dated), make(dated)])
+        expect(
+          both.map(answer => answer.status).sort((a, b) => a - b)
+        ).deep.equals([200, 201])
+        const [one, two] = await Promise.all(
+          both.map(async answer => asSeasonPlayer(await answer.json()))
+        )
+        expect(one).deep.equals(two)
+        expect(await birthDate(one.userId)).deep.equals({
+          birthDate: '2014-08-16',
+          version: 1
+        })
+        expect(await rows()).deep.equals([first.userId, one.userId].sort())
+        // Taken back since, a retry still answers them and adds nobody.
+        await client.removeSeasonPlayer(spring, one.userId)
+        expect((await made(dated, 200)).added).equals(false)
+        expect(await rows()).deep.equals([first.userId])
+      })
+
+      it('answers the league’s players of that name first, and takes the one chosen or makes another', async function () {
+        const outside = await person(3301, 'Walter Johnson')
+        const inside = await person(3302, 'walter johnson')
+        await person(3303, 'Walter Johnson')
+        await inFall([outside, inside])
+        expect(await post(inside)).equals(201)
+        const name = { firstName: 'Walter', lastName: 'Johnson' }
+        const operationId = operation()
+        const dated = { ...name, birthDate: '2013-07-04' }
+        const matches = await matchesOf(
+          await make({ name: dated, operationId })
+        )
+        expect(
+          matches.map(({ userId, registrationVersion, enrolled }) => ({
+            userId,
+            registrationVersion,
+            enrolled
+          }))
+        ).to.have.deep.members([
+          { userId: outside, registrationVersion: 0, enrolled: false },
+          { userId: inside, registrationVersion: 0, enrolled: true }
+        ])
+        expect(matches.every(match => match.sources != null)).equals(true)
+        // Nobody was made or enrolled by the question.
+        expect(await rows()).deep.equals([inside])
+
+        // A version read before somebody saved a date asks again.
+        const chosen = {
+          name: dated,
+          operationId,
+          matchUserId: outside,
+          registrationVersion: 0
+        }
+        expect(
+          (await make({ ...chosen, registrationVersion: undefined })).status
+        ).equals(400)
+        await call(
+          'PUT',
+          `/leagues/${f.leagueA}/player-registrations/${outside}`,
+          { birthDate: '2013-01-01', version: 0 }
+        )
+        const stale = await matchesOf(await make(chosen))
+        expect(stale.find(match => match.userId === outside)).deep.include({
+          registrationVersion: 1,
+          enrolled: false
+        })
+        expect((await birthDate(outside)).birthDate).equals('2013-01-01')
+        expect(
+          (await made({ ...chosen, registrationVersion: 1 })).userId
+        ).equals(outside)
+        expect(await birthDate(outside)).deep.equals({
+          birthDate: '2013-07-04',
+          version: 2
+        })
+
+        // One in the season already is answered, not added twice.
+        expect(
+          (
+            await made(
+              { name, operationId: operation(), matchUserId: inside },
+              200
+            )
+          ).userId
+        ).equals(inside)
+        expect(await rows()).deep.equals([inside, outside].sort())
+        expect(
+          (
+            await matchesOf(
+              await make({
+                name,
+                operationId: operation(),
+                matchUserId: id(3303)
+              })
+            )
+          ).map(match => match.userId)
+        ).not.includes(id(3303))
+
+        const other = await made({
+          name,
+          operationId: operation(),
+          createDistinct: true
+        })
+        expect([outside, inside]).not.includes(other.userId)
+        expect(await rows()).deep.equals([inside, outside, other.userId].sort())
+      })
+
+      it('writes no name or birth date to a log', async function () {
+        const name = {
+          firstName: 'Cristobal',
+          lastName: 'Torriente',
+          birthDate: '2012-02-29'
+        }
+        const body = { name, operationId: operation() }
+        const logged: string[] = []
+        const methods = ['log', 'info', 'warn', 'error', 'debug'] as const
+        const originals = { ...console }
+        for (const method of methods)
+          console[method] = (...line: unknown[]) => {
+            logged.push(line.map(String).join(' '))
+          }
+        try {
+          expect((await make({ ...body, userId: id(101) })).status).equals(400)
+          expect((await make({ name })).status).equals(400)
+          const child = await made(body)
+          await made(body, 200)
+          await matchesOf(await make({ ...body, operationId: operation() }))
+          expect((await make(body, 102)).status).equals(403)
+          expect(await birthDate(child.userId)).deep.include({
+            birthDate: name.birthDate
+          })
+        } finally {
+          Object.assign(console, originals)
+        }
+        const audit = JSON.stringify(
+          await f.h.db.selectFrom('audit_log').selectAll().execute()
+        )
+        for (const secret of ['Cristobal', 'Torriente', '2012-02-29']) {
+          expect(logged.join('\n')).not.includes(secret)
+          expect(audit).not.includes(secret)
+        }
+      })
+    })
+
+    it('saves adds and removals through the client, and refuses too many or an id in both', async function () {
+      const [stays, comes, goes] = [
+        await person(3401, 'Sandy Koufax'),
+        await person(3402, 'Bob Gibson'),
+        await person(3403, 'Whitey Ford')
+      ]
+      await inFall([stays, comes, goes])
+      for (const userId of [stays, goes]) expect(await post(userId)).equals(201)
+      const changes = { add: [comes, stays], remove: [goes] }
+      expect(await client.saveSeasonPlayers(spring, changes)).deep.equals({
+        added: [comes],
+        removed: [goes]
+      })
+      expect(await client.saveSeasonPlayers(spring, changes)).deep.equals({
+        added: [],
+        removed: []
+      })
+      const save = async (body: unknown): Promise<Response> =>
+        await call('PATCH', players(), body)
+      const many = await save({
+        add: Array.from({ length: SEASON_CHOICE_MAX + 1 }, (_, i) => id(i + 1)),
+        remove: []
+      })
+      expect(many.status).equals(400)
+      expect(await message(many)).equals(
+        'Choose at most 5,000 players at a time'
+      )
+      expect((await save({ add: [comes], remove: [comes] })).status).equals(400)
+      expect((await save({ add: [comes] })).status).equals(400)
+      expect(
+        (await call('PATCH', '/seasons/szn_none/players', changes)).status
+      ).equals(404)
+      expect(await rows()).deep.equals([stays, comes].sort())
+    })
+
     it('leaves no row and no error when the season goes beside an add', async function () {
       const added = await person(3141, 'Gerrit Cole')
       await inFall([added])
@@ -1664,6 +1909,15 @@ describe('a league’s seasons', function () {
         for (const [method, path, body] of [
           ['GET', players(), undefined],
           ['POST', players(), { userId: only }],
+          [
+            'POST',
+            players(),
+            {
+              name: { firstName: 'Rickey', lastName: 'Henderson' },
+              operationId: 'not-theirs'
+            }
+          ],
+          ['PATCH', players(), { add: [], remove: [only] }],
           ['DELETE', players(only), undefined],
           ['GET', `/users?forSeason=${spring}`, undefined]
         ] as const) {
