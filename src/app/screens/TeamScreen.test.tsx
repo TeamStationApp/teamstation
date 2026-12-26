@@ -27,6 +27,7 @@ import {
   TestChatAge
 } from '../../test/chatAgeTesting'
 import { heroSlugLines } from '../../test/heroSlugTesting'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import type { TabCorrection } from '../chat/AgeGate'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -53,9 +54,8 @@ async function render(element: React.ReactElement): Promise<void> {
     root!.render(<ThemeProvider>{element}</ThemeProvider>)
     await delay(10)
   })
-  await act(async () => {
-    await delay(10)
-  })
+  // The tab's content comes once "Loading…" has faded out.
+  await motionSettled(250)
 }
 
 function controls(): HTMLElement[] {
@@ -386,7 +386,7 @@ describe('TeamScreen for a fan', function () {
     expect(opened).deep.equals(['cnv_fans'])
   })
 
-  it('shows its chats while the team is still loading', async function () {
+  it('shows its chats while the team is still loading, with no loading line for the rest', async function () {
     const { client } = fakeClient({
       teamGamesPage: async () => await new Promise(() => undefined)
     })
@@ -401,7 +401,7 @@ describe('TeamScreen for a fan', function () {
         onOpenChat={() => undefined}
       />
     )
-    expect(text()).contains('Loading…')
+    expect(text()).not.contains('Loading…')
     expect(control('Open Fans')).not.equals(undefined)
   })
 
@@ -417,9 +417,11 @@ describe('TeamScreen for a fan', function () {
     )
     await press('Unfollow Hawks')
     expect(calls.unfollows).deep.equals([{ kind: 'team', id: 'tem_hawks' }])
+    await motionSettled()
     expect(control('Follow Hawks')).not.equals(undefined)
     await press('Follow Hawks')
     expect(calls.follows).deep.equals([{ kind: 'team', id: 'tem_hawks' }])
+    await motionSettled()
     expect(control('Unfollow Hawks')).not.equals(undefined)
   })
 
@@ -854,6 +856,7 @@ describe('a team’s page, from the first page of its lists', function () {
       />
     )
     expect(text()).contains('Something went wrong')
+    await motionSettled()
     expect(document.querySelector('[aria-label="Loading games"]')).equals(null)
     expect(text()).not.contains('No games scheduled.')
     expect(control('Retry')).not.equals(undefined)
@@ -862,6 +865,7 @@ describe('a team’s page, from the first page of its lists', function () {
         control(tab)!.click()
         await delay(10)
       })
+      await motionSettled()
       expect(document.querySelector('[aria-label="Loading games"]')).equals(
         null
       )
@@ -880,6 +884,7 @@ describe('a team’s page, from the first page of its lists', function () {
       { around: 'next', order: 'asc' },
       { hasVideo: true }
     ])
+    await motionSettled()
     expect(text()).not.contains('Something went wrong')
     expect(text()).contains('345 games, 120 to play')
     // A page kept out of sight is drawn again as it comes on show.
@@ -887,6 +892,7 @@ describe('a team’s page, from the first page of its lists', function () {
       control('Videos')!.click()
       await delay(10)
     })
+    await motionSettled()
     expect(text()).contains('65 with video')
     expect(
       document.querySelector('[data-testid="paged-list-empty-failed"]')
