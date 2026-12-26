@@ -95,6 +95,8 @@ interface RankSteps {
   /** Takes the text and moves on, or says why it can't. */
   commit: (at: CellPosition, text: string, move: CellMove) => string | undefined
   cancel: () => void
+  /** Whether a cell drawn anew takes the focus: the one just committed. */
+  takesFocus: (at: CellPosition) => boolean
 }
 
 /**
@@ -108,7 +110,6 @@ const RankCell = React.memo(function RankCell({
   label,
   rank,
   open,
-  takesFocus,
   steps
 }: {
   divisionId: string
@@ -117,7 +118,6 @@ const RankCell = React.memo(function RankCell({
   /** None where the division can't use the field. */
   rank: number | undefined
   open: boolean
-  takesFocus: boolean
   steps: RankSteps
 }): React.ReactElement {
   const styles = getStyles(useTheme())
@@ -137,7 +137,7 @@ const RankCell = React.memo(function RankCell({
       </View>
     )
   const at = { rowId: divisionId, columnId: fieldId }
-  const { open: openCell, commit, cancel } = steps
+  const { open: openCell, commit, cancel, takesFocus } = steps
   return (
     <SpreadsheetCell
       testID={`rank-${divisionId}-${fieldId}`}
@@ -148,7 +148,8 @@ const RankCell = React.memo(function RankCell({
       align="center"
       keyboardType="decimal-pad"
       accepts={acceptsRank}
-      takesFocus={takesFocus}
+      // Asked here, not given: that it no longer does draws no cell.
+      takesFocus={takesFocus(at)}
       onOpen={() => {
         openCell(at)
       }}
@@ -272,7 +273,9 @@ export function PriorityRankTable({
     },
     cancel: () => {
       latest.current.cursor.close()
-    }
+    },
+    takesFocus: ({ rowId, columnId }) =>
+      committed.current === `${rowId} ${columnId}`
   }))
   return (
     <View>
@@ -300,7 +303,6 @@ export function PriorityRankTable({
             label={`${division.name} on ${column.spoken}`}
             rank={usable.get(division.id)?.[column.id]}
             open={cursor.isOpen(division.id, column.id)}
-            takesFocus={committed.current === `${division.id} ${column.id}`}
             steps={steps}
           />
         )}

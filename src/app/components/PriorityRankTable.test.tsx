@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, useCallback, useState } from 'react'
 
 import type {
   FieldRanks,
@@ -77,6 +77,12 @@ function Table({
 }): React.ReactElement {
   const [ranks, setRanks] = useState(new Map(Object.entries(first)))
   const [focus, setFocus] = useState<RankFocus>()
+  // The same one from draw to draw, as the screen's.
+  const handleFocus = useCallback((next: RankFocus) => {
+    setFocus(was =>
+      was?.line === next.line && was.id === next.id ? undefined : next
+    )
+  }, [])
   return (
     <PriorityRankTable
       kind={kind}
@@ -84,11 +90,7 @@ function Table({
       fields={fields}
       ranks={ranks}
       focus={focus}
-      onFocus={next => {
-        setFocus(was =>
-          was?.line === next.line && was.id === next.id ? undefined : next
-        )
-      }}
+      onFocus={handleFocus}
       onRank={(fieldId, changed, notice) => {
         placed.push([fieldId, Object.fromEntries(changed), notice])
         setRanks(before => {
