@@ -406,7 +406,7 @@ function times(
 }
 
 async function buildHonours(ctx: HarnessContext): Promise<void> {
-  const { ids } = await ctx.fixture('npll-practices')
+  const { ids } = await ctx.fixture('pilot-practices')
   const web = await ctx.browser(DESKTOP)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin')
@@ -459,15 +459,15 @@ async function buildHonours(ctx: HarnessContext): Promise<void> {
       for (const time of placed) expect(time).matches(/^(Tue|Thu) 1[78]:00 /)
     }
   })
-  // Juniors practice on Mor1 alone, and Majors, with a higher number there,
+  // Juniors practice on Lent1 alone, and Majors, with a higher number there,
   // only on Tuesdays and Thursdays from 5 to 7 PM: they take all of it.
   await save('Juniors', () => ({
-    fieldIds: [ids.mor1],
-    fieldRanks: { [ids.mor1]: 4 }
+    fieldIds: [ids.lent1],
+    fieldRanks: { [ids.lent1]: 4 }
   }))
   await save('Majors', ({ blocks }) => ({
-    fieldIds: [ids.mor1, ids.f1],
-    fieldRanks: { [ids.mor1]: 5 },
+    fieldIds: [ids.lent1, ids.f1],
+    fieldRanks: { [ids.lent1]: 5 },
     blocks: blocks.map(block => ({
       ...block,
       hours: [2, 4].map(weekday => ({ weekday, start: '17:00', end: '19:00' }))
@@ -478,7 +478,7 @@ async function buildHonours(ctx: HarnessContext): Promise<void> {
     expect: [{ text: '960 practices', timeout: 30_000 }],
     readBack: async () => {
       const majors = taken.practices.filter(
-        p => p.divisionId === ids.Majors && p.fieldId === ids.mor1
+        p => p.divisionId === ids.Majors && p.fieldId === ids.lent1
       )
       // Four hours a week, two teams in each, for twelve weeks.
       expect(majors).length(4 * 2 * 12)
@@ -486,7 +486,7 @@ async function buildHonours(ctx: HarnessContext): Promise<void> {
       expect(placed).length(24)
       for (const time of placed) {
         expect(time).not.matches(/^(Tue|Thu) 1[78]:00 /)
-        expect(time.endsWith(' ' + ids.mor1)).equals(true)
+        expect(time.endsWith(' ' + ids.lent1)).equals(true)
       }
     }
   })
@@ -509,7 +509,7 @@ export default defineHarness({
     'src/server/scheduler/practiceSettings.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-division', 'npll-practices'],
+  fixtures: ['auto-scheduler-division', 'pilot-practices'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

@@ -24,7 +24,7 @@ import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
  * line alone in order; and a save that fails puts every number it moved back.
  */
 
-const WORLD = 'npll-practices'
+const WORLD = 'pilot-practices'
 type Kind = 'games' | 'practices'
 
 interface World {
@@ -33,7 +33,7 @@ interface World {
   /** The rows, in the league's order. */
   divisions: Array<{ id: string; name: string }>
   /** A field's header, as it is read out. */
-  place: (name: 'F1' | 'F2' | 'Mor1' | 'Mor2') => string
+  place: (name: 'F1' | 'F2' | 'Lent1' | 'Lent2') => string
   visit: (path: string) => Promise<void>
   setup: () => Promise<ScheduleSetup>
 }
@@ -57,7 +57,7 @@ async function open(ctx: HarnessContext, reduced = false): Promise<World> {
     ids,
     divisions: (await setup()).divisions,
     place: name =>
-      `${name.startsWith('Mor') ? 'Moraga' : 'NPLL'} Park ${nonce}/${name}`,
+      `${name.startsWith('Lent') ? 'Lent' : 'Pilot'} Park ${nonce}/${name}`,
     visit,
     setup
   }
@@ -295,7 +295,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await stored(world, ids.f1, { [ids.AA]: 5, [ids.Juniors]: 4.9 })
   // A second decimal is no number a field has: the key is refused, and the
   // border flashes.
-  await type(world, ids.Juniors, ids.mor2, '2.5')
+  await type(world, ids.Juniors, ids.lent2, '2.5')
   await web.page.evaluate((css: string) => {
     const border = document.querySelector(css)!.parentElement!
     const page = window as unknown as { __borders: string[] }
@@ -307,7 +307,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
       if (performance.now() < until) requestAnimationFrame(note)
     }
     note()
-  }, `[data-testid="rank-${ids.Juniors}-${ids.mor2}-input"]`)
+  }, `[data-testid="rank-${ids.Juniors}-${ids.lent2}-input"]`)
   await web.m.inputText({ text: '5' })
   await web.page.waitForFunction(
     () => (window as unknown as { __borders: string[] }).__borders.length > 2,
@@ -319,11 +319,11 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await web.page.keyboard.down('Shift')
   await web.page.keyboard.press('Tab')
   await web.page.keyboard.up('Shift')
-  await opened(world, ids.Juniors, ids.mor2)
+  await opened(world, ids.Juniors, ids.lent2)
   await web.m.inputText({ text: '9' })
   await escape(world)
-  await reads(world, ids.mor2, { [ids.Juniors]: '2.5' })
-  await stored(world, ids.mor2, { [ids.Juniors]: 2.5 })
+  await reads(world, ids.lent2, { [ids.Juniors]: '2.5' })
+  await stored(world, ids.lent2, { [ids.Juniors]: 2.5 })
   await web.page.reload({ waitUntil: 'domcontentloaded' })
   await web.page.waitForSelector(cellCss(ids.Juniors, ids.f1), {
     timeout: 30000
@@ -331,7 +331,7 @@ async function typing(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('numbers-survive-reload', {
     readBack: async () => {
       await reads(world, ids.f1, { [ids.AA]: '5', [ids.Juniors]: '4.9' })
-      await reads(world, ids.mor2, { [ids.Juniors]: '2.5' })
+      await reads(world, ids.lent2, { [ids.Juniors]: '2.5' })
     }
   })
   await web.m.takeScreenshot(ctx.artifact('field-ranks.png'))
@@ -415,15 +415,15 @@ async function focus(ctx: HarnessContext): Promise<void> {
     await changes()
     // A division's own line, among the practice numbers.
     await openTable(world, 'practices')
-    await type(world, ids.AA, ids.mor1, '6')
+    await type(world, ids.AA, ids.lent1, '6')
     await web.m.pressKey({ key: 'ENTER' })
-    await opened(world, all[all.indexOf(ids.AA) + 1], ids.mor1)
+    await opened(world, all[all.indexOf(ids.AA) + 1], ids.lent1)
     await escape(world)
     await motion(s, 'division focused', async () => {
       await tapUncovered(web.m, labelCss('AA'))
       await shows(world, { divisions: [ids.AA] })
     })
-    expect((await shape(world)).fields[0]).equals(ids.mor1)
+    expect((await shape(world)).fields[0]).equals(ids.lent1)
     await motion(s, 'every division again', async () => {
       await tapUncovered(web.m, labelCss('AA'))
       await shows(world, { divisions: all })

@@ -25,7 +25,7 @@ import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A game build gives each field to the divisions with the higher numbers for
- * it, without losing a game: on the `npll-practices` league Juniors get F1
+ * it, without losing a game: on the `pilot-practices` league Juniors get F1
  * and AA F2; where F1 is too small for two divisions that want it, the lower
  * number's games go on to the next field; and a table of twenty different
  * numbers takes six solves more. A build that reaches its time limit before
@@ -33,7 +33,7 @@ import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
  * using the schedule is asked once and said in the log.
  */
 
-const WORLD = 'npll-practices'
+const WORLD = 'pilot-practices'
 const PASS = 'Applying field priorities…'
 const NOT_FINISHED = 'Field priorities not finished'
 /** What the window asks about while a level's fields are being given. */
@@ -270,7 +270,7 @@ async function typeTable(world: World, ranks: Ranks): Promise<void> {
   })
   const input = (division: string, field: string): string =>
     `[data-testid="rank-${division}-${field}-input"]`
-  for (const field of ['f1', 'f2', 'mor1', 'mor2']) {
+  for (const field of ['f1', 'f2', 'lent1', 'lent2']) {
     const first = `[data-testid="rank-${divisions[0].id}-${ids[field]}"]`
     await web.page.waitForSelector(first, { timeout: 30_000 })
     await tapUncovered(web.m, first)
@@ -376,7 +376,7 @@ async function gamesPreferHigher(ctx: HarnessContext): Promise<void> {
     names.map((name, row) => [
       name,
       Object.fromEntries(
-        ['f1', 'f2', 'mor1', 'mor2'].map((field, column) => [
+        ['f1', 'f2', 'lent1', 'lent2'].map((field, column) => [
           field,
           20 - row - 5 * column
         ])

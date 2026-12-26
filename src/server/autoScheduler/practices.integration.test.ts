@@ -17,7 +17,7 @@ import { buildPractices } from '../../test/practiceSolver'
 import { type Database, makeDatabase } from '../db/database'
 import { type FixtureManifest, makeNonce } from '../dev/fixtures/accounts'
 import { runAutoSchedulerDivision } from '../dev/fixtures/autoSchedulerDivision'
-import { DIVISIONS, runNpllPractices } from '../dev/fixtures/npllPractices'
+import { DIVISIONS, runPilotPractices } from '../dev/fixtures/pilotPractices'
 import {
   practiceCalendar,
   practiceStartsOn
@@ -381,23 +381,23 @@ describe('practices shared by the teams of a division', function () {
   })
 
   it('places every wanted practice of a league of forty teams on four fields: the count a weekly solver must match', async () => {
-    const npll = await runNpllPractices({
+    const pilot = await runPilotPractices({
       db: the(),
       mailbox: MAILBOX,
       nonce: makeNonce()
     })
     const actor = {
-      userId: npll.accounts.admin.userId,
+      userId: pilot.accounts.admin.userId,
       isAdmin: false,
       scopes: []
     }
-    const divisions = DIVISIONS.map(name => npll.ids[name])
+    const divisions = DIVISIONS.map(name => pilot.ids[name])
     const teamsOf = async (division: string): Promise<string[]> =>
       (
         await the()
           .selectFrom('division_teams')
           .select('team_id')
-          .where('division_id', '=', npll.ids[division])
+          .where('division_id', '=', pilot.ids[division])
           .orderBy('team_id')
           .execute()
       ).map(row => row.team_id)
@@ -406,7 +406,7 @@ describe('practices shared by the teams of a division', function () {
       const { input } = await preparePracticePreview(
         the(),
         actor,
-        npll.ids.league,
+        pilot.ids.league,
         divisions
       )
       const solves: number[] = []
@@ -416,32 +416,34 @@ describe('practices shared by the teams of a division', function () {
       expect(built.shortfalls).deep.equals([])
       expect(solves).length(12)
       expect(Math.max(...solves)).at.most(10)
-      const onMor1 = DIVISIONS.map(name => {
+      const onLent1 = DIVISIONS.map(name => {
         const placed = built.practices.filter(
-          p => p.divisionId === npll.ids[name] && p.fieldId === npll.ids.mor1
+          p => p.divisionId === pilot.ids[name] && p.fieldId === pilot.ids.lent1
         )
         return `${name} ${placed.length}`
       })
       console.log(
-        `practice-npll-solve ${label}: ${built.practices.length} practices, ${built.shortfalls.length} shortfalls; solves by week ${solves.join(', ')}; on Mor1 ${onMor1.join(', ')}`
+        `practice-pilot-solve ${label}: ${built.practices.length} practices, ${built.shortfalls.length} shortfalls; solves by week ${solves.join(', ')}; on Lent1 ${onLent1.join(', ')}`
       )
       return built
     }
     const on = (built: PracticeResult, division: string): number =>
       built.practices.filter(
-        p => p.divisionId === npll.ids[division] && p.fieldId === npll.ids.mor1
+        p =>
+          p.divisionId === pilot.ids[division] &&
+          p.fieldId === pilot.ids.lent1
       ).length
     await build('plain')
 
-    // Juniors have the highest number on Mor1, then AA.
+    // Juniors have the highest number on Lent1, then AA.
     for (const [division, rank] of [
       ['Juniors', 5],
       ['AA', 4]
     ] as const)
       await the()
         .updateTable('division_practice_settings')
-        .set({ field_ranks: JSON.stringify({ [npll.ids.mor1]: rank }) })
-        .where('division_id', '=', npll.ids[division])
+        .set({ field_ranks: JSON.stringify({ [pilot.ids.lent1]: rank }) })
+        .where('division_id', '=', pilot.ids[division])
         .execute()
     const [juniors] = await teamsOf('Juniors')
     await the()
@@ -456,14 +458,14 @@ describe('practices shared by the teams of a division', function () {
           }))
         })
       })
-      .where('division_id', '=', npll.ids.Juniors)
+      .where('division_id', '=', pilot.ids.Juniors)
       .execute()
     const ranked = await build('ranked')
-    // Mor1's twenty hours, two teams in each, hold every Juniors and every AA
+    // Lent1's twenty hours, two teams in each, hold every Juniors and every AA
     // practice; no other division has a number there, so none is on it.
     expect(on(ranked, 'Juniors')).equals(16 * 12)
     expect(on(ranked, 'AA')).equals(16 * 12)
-    // Tuesdays and Thursdays from 5 to 7 PM, free on Mor1 every week.
+    // Tuesdays and Thursdays from 5 to 7 PM, free on Lent1 every week.
     const local = new Intl.DateTimeFormat('en-US', {
       timeZone: TIMEZONE,
       weekday: 'short',

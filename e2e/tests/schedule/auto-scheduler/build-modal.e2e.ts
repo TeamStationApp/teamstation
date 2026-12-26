@@ -43,8 +43,8 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  * the build stops at its limit and the admin goes on, or uses the best
  * schedule found. A browser without WebAssembly is told it can't build.
  * After a build the Auto-Scheduler offers the previous preview, and the
- * packed league's 338 games publish in seconds. In the `npll-practices`
- * world, whose Mor2 another league owns and books, the log names each pass
+ * packed league's 338 games publish in seconds. In the `pilot-practices`
+ * world, whose Lent2 another league owns and books, the log names each pass
  * of a game build and of a practice build, whose time limits the server
  * sizes to what each has to place; and with Reduce Motion on, a time limit's
  * question and a failure come and go with no part of the modal moving.
@@ -408,7 +408,7 @@ export default defineHarness({
     'src/server/routes/schedulePreviews.ts'
   ],
   stack: 'isolated',
-  fixtures: ['packed-league', 'packed-league-limit', 'npll-practices'],
+  fixtures: ['packed-league', 'packed-league-limit', 'pilot-practices'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
@@ -590,7 +590,7 @@ export default defineHarness({
     },
 
     'named-passes': async ctx => {
-      const { ids } = await ctx.fixture('npll-practices')
+      const { ids } = await ctx.fixture('pilot-practices')
       const web = await ctx.browser(PROOF_SIZE, {
         beforeLoad: WATCH_PAGE + HOLD_RESULTS
       })
@@ -603,7 +603,7 @@ export default defineHarness({
       await ctx.signIn('admin')
       await open()
 
-      // Westside Owners' bookings hold Mor2 on four Saturdays: the build can
+      // Westside Owners' bookings hold Lent2 on four Saturdays: the build can
       // only book over them.
       const over = 'Booked over other leagues’ time'
       await web.m.tapOn({ text: 'Build schedule', timeout: 30_000 })
