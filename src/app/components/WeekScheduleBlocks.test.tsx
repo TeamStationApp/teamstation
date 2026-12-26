@@ -2,9 +2,10 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, Profiler, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Keyboard, Platform, StyleSheet } from 'react-native'
+import { AccessibilityInfo, Keyboard, Platform, StyleSheet } from 'react-native'
 
 import type { WeekdayHours } from '../../common/weeklyHours'
+import { installFrameClock } from '../../test/frameClock'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { KEYBOARD_GAP } from './keyboardGap'
 import {
@@ -17,10 +18,22 @@ const MONDAY: WeekdayHours = { weekday: 1, start: '09:00', end: '17:00' }
 const WEDNESDAY: WeekdayHours = { weekday: 3, start: '16:00', end: '18:00' }
 const KEYS = WEEK_COLUMNS.map(day => day.key)
 
+/** A `#RRGGBB` colour as the page's computed styles give it. */
+function cssColor(hex: string): string {
+  const probe = document.createElement('div')
+  probe.style.color = hex
+  return probe.style.color
+}
+
 interface Fiber {
   type: unknown
   memoizedProps?: Record<string, unknown>
 }
+
+/* eslint-disable @typescript-eslint/unbound-method -- Kept only to be put back, never called unbound. */
+const reduceQuery = AccessibilityInfo.isReduceMotionEnabled
+const reduceListen = AccessibilityInfo.addEventListener
+/* eslint-enable @typescript-eslint/unbound-method */
 
 describe('the week of schedule blocks', () => {
   let root: Root | undefined
@@ -82,12 +95,21 @@ describe('the week of schedule blocks', () => {
     await act(async () => root?.unmount())
     root = undefined
   }
+  /** What the device answers when the week asks for Reduce Motion. */
+  function prefer(reduced: boolean): void {
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  }
   beforeEach(() => {
     calls = []
     follow = false
+    // The test page otherwise prefers reduced motion.
+    prefer(false)
   })
   afterEach(async () => {
     await unmount()
+    AccessibilityInfo.isReduceMotionEnabled = reduceQuery
+    AccessibilityInfo.addEventListener = reduceListen
     document.body.replaceChildren()
   })
 
@@ -263,8 +285,14 @@ describe('the week of schedule blocks', () => {
     await focus(field(role, dayKey))
     await fill(field(role, dayKey), text)
   }
-  function alert(): HTMLElement | null {
+  /** The refused time's message as drawn, going ones too. */
+  function messageLine(): HTMLElement | null {
     return document.querySelector('[data-testid="week-error"]')
+  }
+  /** That message while it is read out: none once it goes. */
+  function alert(): HTMLElement | null {
+    const line = messageLine()
+    return line?.closest('[aria-hidden="true"]') == null ? line : null
   }
   function focusedId(): string | undefined {
     return (document.activeElement as HTMLElement | null)?.dataset.testid
@@ -331,6 +359,161 @@ describe('the week of schedule blocks', () => {
     })
   })
 
+  it('eases a day button between its on and off colours', async () => {
+    await mount()
+    const theme = getTheme()
+    const [fill, label] = [...el('week-day-mon').children]
+    const colors = (): string[] => [
+      getComputedStyle(fill).backgroundColor,
+      getComputedStyle(label).color
+    ]
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 260))
+      })
+    }
+    const on = [theme.inputBackgroundColor, theme.scoreActionColor].map(
+      cssColor
+    )
+    const off = [theme.tertiaryTextColor, theme.dayOffTextColor].map(cssColor)
+    expect(colors()).deep.equals(on)
+    await press(el('week-day-mon'))
+    // Not in the frame that turned it off.
+    expect(colors()).not.deep.equals(off)
+    await settle()
+    expect(colors()).deep.equals(off)
+    await press(el('week-day-mon'))
+    await settle()
+    expect(colors()).deep.equals(on)
+  })
+
+  it('eases its day buttons dim as it turns read-only, and back', async () => {
+    await mount()
+    const shade = (): number =>
+      Number(getComputedStyle(el('week-day-mon').parentElement!).opacity)
+    expect(shade()).equals(1)
+    for (const [readOnly, to] of [
+      [true, 0.5],
+      [false, 1]
+    ] as const) {
+      await act(async () => {
+        set({ readOnly })
+      })
+      // Not in the frame that turned it.
+      expect(shade()).not.equals(to)
+      await wait(260)
+      expect(shade()).equals(to)
+    }
+  })
+
+  it('on a phone, waits four frames before a change eases, for its commit to be drawn', async () => {
+    const was = Platform.OS
+    const { requestAnimationFrame: ask, cancelAnimationFrame: cancel } =
+      globalThis
+    let queued = new Map<number, FrameRequestCallback>()
+    let id = 0
+    const shade = (): number =>
+      Number(getComputedStyle(el('week-day-mon').parentElement!).opacity)
+    const round = async (): Promise<number> => {
+      // Long enough that an ease begun by now would show.
+      await wait(40)
+      const due = queued
+      queued = new Map()
+      await act(async () => {
+        for (const run of due.values()) run(performance.now())
+      })
+      return shade()
+    }
+    try {
+      Platform.OS = 'ios'
+      await mount()
+      globalThis.requestAnimationFrame = run => {
+        queued.set(++id, run)
+        return id
+      }
+      globalThis.cancelAnimationFrame = handle => {
+        if (handle != null) queued.delete(handle)
+      }
+      await act(async () => {
+        set({ readOnly: true })
+      })
+      for (let frame = 0; frame < 4; frame++) expect(await round()).equals(1)
+      await round()
+      expect(await round()).lessThan(1)
+      for (let frame = 0; frame < 12; frame++) await round()
+      expect(shade()).equals(0.5)
+    } finally {
+      Platform.OS = was
+      globalThis.requestAnimationFrame = ask
+      globalThis.cancelAnimationFrame = cancel
+    }
+  })
+
+  it('on Android, draws a day button’s one fill on the view that dims, which eases from the old colour alone', async () => {
+    const was = Platform.OS
+    const pill = (): HTMLElement => el('week-day-mon').parentElement!
+    const color = (): string => getComputedStyle(pill()).backgroundColor
+    const theme = getTheme()
+    const [on, off] = [theme.inputBackgroundColor, theme.tertiaryTextColor].map(
+      cssColor
+    )
+    try {
+      Platform.OS = 'android'
+      await mount()
+      // The button on it has no fill of its own, only the label.
+      expect(el('week-day-mon').children.length).equals(1)
+      expect(styleOf(el('week-day-mon')).backgroundColor).equals(undefined)
+      expect(color()).equals(on)
+      await act(async () => {
+        set({ readOnly: true })
+      })
+      await wait(700)
+      expect(getComputedStyle(pill()).opacity).equals('0.5')
+      expect(color()).equals(on)
+      // Its day turns off elsewhere while the week only reads.
+      await act(async () => {
+        set({ value: [WEDNESDAY] })
+      })
+      expect(color()).equals(on)
+      const seen: string[] = []
+      for (let look = 0; look < 40; look++) {
+        await wait(20)
+        seen.push(color())
+      }
+      expect(seen.at(-1)).equals(off)
+      const between = seen.filter(shade => shade !== on && shade !== off)
+      expect(between.length).greaterThan(2)
+      expect(seen.lastIndexOf(on)).lessThan(seen.indexOf(between[0]))
+      expect(seen.indexOf(off)).greaterThan(seen.indexOf(between.at(-1)!))
+    } finally {
+      Platform.OS = was
+    }
+  })
+
+  it('on Android, lowers a day button’s pill while it is pressed', async () => {
+    const was = Platform.OS
+    try {
+      Platform.OS = 'android'
+      await mount()
+      const pill = el('week-day-mon').parentElement!
+      const lift = getComputedStyle(pill).boxShadow
+      const props = propsWith(el('week-day-mon'), 'onPressIn') as {
+        onPressIn: () => void
+        onPressOut: () => void
+      }
+      await act(async () => {
+        props.onPressIn()
+      })
+      expect(getComputedStyle(pill).boxShadow).not.equals(lift)
+      await act(async () => {
+        props.onPressOut()
+      })
+      expect(getComputedStyle(pill).boxShadow).equals(lift)
+    } finally {
+      Platform.OS = was
+    }
+  })
+
   it('draws on and off day buttons as lifted pills with no border', async () => {
     await mount()
     const theme = getTheme()
@@ -349,14 +532,17 @@ describe('the week of schedule blocks', () => {
     }
     expect(on.backgroundColor).equals(theme.inputBackgroundColor)
     expect(off.backgroundColor).equals(theme.tertiaryTextColor)
-    const onLabel = styleOf(el('week-day-mon').querySelector('div')!)
-    expect(onLabel).deep.include({
-      color: theme.scoreActionColor,
+    const label = (key: string): HTMLElement =>
+      el(`week-day-${key}`).lastElementChild as HTMLElement
+    expect(getComputedStyle(label('mon')).color).equals(
+      cssColor(theme.scoreActionColor)
+    )
+    expect(styleOf(label('mon'))).deep.include({
       fontFamily: theme.semiBoldTextFont,
       fontSize: theme.rem(0.875)
     })
-    expect(styleOf(el('week-day-tue').querySelector('div')!).color).equals(
-      theme.dayOffTextColor
+    expect(getComputedStyle(label('tue')).color).equals(
+      cssColor(theme.dayOffTextColor)
     )
     // The label above is the kit pill's 0.875 rem at every column width: a
     // phone's narrowest, 4.5 rem, included, so the button takes no size.
@@ -498,12 +684,120 @@ describe('the week of schedule blocks', () => {
     expect(calls).deep.equals([])
   })
 
+  for (const reduced of [true, false])
+    it(`${reduced ? 'with' : 'without'} Reduce Motion, fades a refused time’s message out where it stands before its space goes`, async () => {
+      // With motion on, its box waits here for a layout that never comes: it
+      // is looked at only inside that box.
+      const isEnd = (node: HTMLElement): boolean =>
+        (reduced ? node : node.parentElement) === week()
+      /** The message's opacity as it is seen. */
+      const shade = (line: HTMLElement): number => {
+        let least = 1
+        let node: HTMLElement | null = line
+        while (node != null && !isEnd(node)) {
+          const { opacity } = getComputedStyle(node)
+          if (opacity !== '') least = Math.min(least, Number(opacity))
+          node = node.parentElement
+        }
+        return least
+      }
+      prefer(reduced)
+      await mount()
+      await typeInto('end', 'mon', 'abc')
+      await key(field('end', 'mon'), 'Enter')
+      await wait(200)
+      const line = alert()!
+      expect(line.textContent).equals('Type a time such as 4:30 PM')
+      expect(shade(line)).equals(1)
+      // Frames that pass only as told, however busy the machine is.
+      const clock = installFrameClock(performance.now())
+      try {
+        await key(field('end', 'mon'), 'Escape')
+        // Its text and its space stay while it fades.
+        await act(async () => {
+          clock.advance(48)
+        })
+        expect(messageLine()).equals(line)
+        expect(line.textContent).equals('Type a time such as 4:30 PM')
+        expect(shade(line)).lessThan(1)
+        expect(shade(line)).greaterThan(0)
+        // It is read out no more.
+        expect(alert()).equals(null)
+        // Its space goes once it can be seen no more, with its fade (120 ms)
+        // not yet at its end.
+        await act(async () => {
+          clock.advance(48)
+        })
+        await wait(20)
+        expect(messageLine()).equals(null)
+      } finally {
+        clock.restore()
+      }
+      // One refused again as the last one fades comes back whole.
+      await typeInto('end', 'mon', 'abc')
+      await key(field('end', 'mon'), 'Enter')
+      await wait(200)
+      await fill(field('end', 'mon'), '8am')
+      await wait(40)
+      await key(field('end', 'mon'), 'Enter')
+      await wait(300)
+      expect(alert()!.textContent).equals('The end must be after the start')
+      expect(shade(alert()!)).equals(1)
+    })
+
+  it('on a phone with Reduce Motion, has nothing inside the message’s box fade as it comes, each time', async () => {
+    const was = Platform.OS
+    prefer(true)
+    await mount({ inCard: true })
+    try {
+      Platform.OS = 'android'
+      for (let time = 0; time < 2; time++) {
+        await typeInto('start', 'mon', 'x')
+        await key(field('start', 'mon'), 'Enter')
+        const box = week().lastElementChild!
+        for (const ms of [0, 40, 80, 300]) {
+          await wait(ms)
+          const line = alert()!
+          expect(box.contains(line)).equals(true)
+          for (let node = line; node !== box; node = node.parentElement!) {
+            const { opacity } = getComputedStyle(node)
+            expect(opacity === '' ? 1 : Number(opacity)).equals(1)
+          }
+        }
+        // Put right, its own view fades to nothing before the next.
+        await key(field('start', 'mon'), 'Escape')
+        await wait(500)
+      }
+    } finally {
+      Platform.OS = was
+    }
+  })
+
+  it('on a phone, takes no room over the time fields for the message, which a card would cut as it goes', async () => {
+    const was = Platform.OS
+    await mount({ inCard: true })
+    try {
+      Platform.OS = 'ios'
+      await typeInto('start', 'mon', 'x')
+      await key(field('start', 'mon'), 'Enter')
+      const line = alert()!
+      expect(line.textContent).equals('Type a time such as 4:30 PM')
+      // Its box closes to nothing: any margin left would draw over the week.
+      const box = week().lastElementChild!
+      expect(box.contains(line)).equals(true)
+      const { marginTop, marginBottom } = getComputedStyle(box)
+      expect([marginTop, marginBottom].map(parseFloat)).deep.equals([0, 0])
+    } finally {
+      Platform.OS = was
+    }
+  })
+
   it('draws the alert line under the week, in the screen’s danger colour', async () => {
     await mount()
     await typeInto('start', 'mon', 'x')
     await key(field('start', 'mon'), 'Enter')
     const line = alert()!
-    expect(week().lastElementChild).equals(line)
+    expect(week().lastElementChild!.contains(line)).equals(true)
     expect(week().firstElementChild!.contains(line)).equals(false)
     expect(styleOf(line)).deep.include({
       color: getTheme().dangerColor,
@@ -516,14 +810,17 @@ describe('the week of schedule blocks', () => {
     await typeInto('start', 'mon', 'x')
     await key(field('start', 'mon'), 'Enter')
     const line = alert()!
-    const content = week().lastElementChild!
-    expect(line.parentElement).equals(content)
+    // The line's own view (a `Reveal`) holds the padding, which goes with it.
+    const content =
+      week().lastElementChild!.firstElementChild!.firstElementChild!
+    expect(content.contains(line)).equals(true)
     expect(styleOf(content).padding).equals(
       getTheme().rem(getTheme().cardContentInsetRem)
     )
     expect(styleOf(line).color).equals(getTheme().dangerColor)
     // With nothing to say, nothing follows the week's frame.
     await key(field('start', 'mon'), 'Escape')
+    await wait(500)
     expect(week().lastElementChild).equals(el('week-frame'))
   })
 
@@ -903,10 +1200,10 @@ describe('the week of schedule blocks', () => {
     expect(monday.getAttribute('aria-checked')).equals('true')
     const style = styleOf(monday)
     expect(style).deep.include({
-      opacity: 0.5,
       backgroundColor: theme.inputBackgroundColor,
       shadowColor: theme.buttonShadowColor
     })
+    expect(getComputedStyle(monday.parentElement!).opacity).equals('0.5')
     expect(style.borderWidth).equals(undefined)
     expect(styleOf(el('week-day-tue')).backgroundColor).equals(
       theme.tertiaryTextColor

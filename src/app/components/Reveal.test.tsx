@@ -21,6 +21,7 @@ import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { ContentEase } from './contentEase'
 import { useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
+import { SharedMotionPreference } from './useMotionPreference'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -729,6 +730,171 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('auto')
     await wait(60)
     expect(heightOf()).equals('auto')
+  })
+
+  it('asked to wait, shown again as it goes, stands where it was turned back and never closes further', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    let gone = 0
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal
+        testID="r"
+        shown={shown}
+        waits
+        onGone={() => {
+          gone++
+        }}
+      >
+        <Text>Refused</Text>
+      </Reveal>
+    )
+    await render(view(true))
+    await wait(60)
+    // Partway, and close to its end, where the shrink could end in the wait.
+    for (const below of [70, 4]) {
+      await render(view(false))
+      const height = (): number =>
+        heightOf() === 'auto' ? 100 : parseFloat(heightOf())
+      while (height() > below) await wait(8)
+      await render(view(true))
+      await wait(40)
+      const stood = height()
+      expect(stood).greaterThan(0)
+      for (let look = 0; look < 80; look++) {
+        expect(height()).greaterThanOrEqual(stood)
+        await wait(8)
+      }
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+      expect(gone).equals(0)
+    }
+  })
+
+  it('asked to wait, stands for four frames as it comes and goes at once, opening and closing by no more than a frame’s worth at a time', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    const { requestAnimationFrame: ask, cancelAnimationFrame: cancel } =
+      globalThis
+    let queued = new Map<number, FrameRequestCallback>()
+    let id = 0
+    restore = () => {
+      globalThis.requestAnimationFrame = ask
+      globalThis.cancelAnimationFrame = cancel
+      web()
+      drawn()
+    }
+    // Each frame comes 40 ms late, as a phone held up by its keyboard draws.
+    const frame = async (): Promise<number> => {
+      await wait(40)
+      const due = queued
+      queued = new Map()
+      await act(async () => {
+        for (const run of due.values()) run(performance.now())
+      })
+      if (outer() == null) return 0
+      const height = heightOf()
+      return height === 'auto' ? 100 : parseFloat(height)
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} waits>
+        <Text>Refused</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    globalThis.requestAnimationFrame = run => {
+      queued.set(++id, run)
+      return id
+    }
+    globalThis.cancelAnimationFrame = handle => {
+      if (handle != null) queued.delete(handle)
+    }
+    /** The heights it is drawn at from its first move until it stands. */
+    const steps = async (from: number, to: number): Promise<number[]> => {
+      const seen: number[] = []
+      for (let count = 0; count < 30; count++) {
+        if (outer() == null) break
+        const at = await frame()
+        if (Math.abs(at - from) > 1 && Math.abs(at - to) > 1) seen.push(at)
+      }
+      return seen
+    }
+    await render(view(true))
+    for (let count = 0; count < 4; count++)
+      expect(await frame()).lessThanOrEqual(1)
+    const opening = await steps(0, 100)
+    expect(opening[0]).lessThan(40)
+    expect(opening.length).greaterThan(5)
+    expect(opening).deep.equals([...opening].sort((a, b) => a - b))
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+
+    await render(view(false))
+    // Its first frame has moved it.
+    const first = await frame()
+    expect(first).lessThan(99)
+    const closing = [first, ...(await steps(100, 0))]
+    expect(closing[0]).greaterThan(60)
+    expect(closing.length).greaterThan(5)
+    expect(closing).deep.equals([...closing].sort((a, b) => b - a))
+
+    // Off and on again as it starts to close, it closes no further.
+    await wait(0)
+    await render(view(true))
+    await steps(0, 100)
+    await render(view(false))
+    await frame()
+    await render(view(true))
+    // One step was already on its way.
+    const stood = await frame()
+    expect(stood).greaterThan(30)
+    for (let count = 0; count < 24; count++)
+      expect(await frame()).greaterThanOrEqual(stood)
+    expect(opacityOf()).equals(1)
+  })
+
+  it('having come growing, comes wholly seen once Reduce Motion is on, for whatever is drawn after its fade', async () => {
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (reduced: boolean, shown: boolean): React.ReactElement => (
+      <SharedMotionPreference.Provider value={reduced}>
+        <Reveal testID="r" shown={shown}>
+          <Text>Refused</Text>
+        </Reveal>
+      </SharedMotionPreference.Provider>
+    )
+    await render(view(false, false))
+    await render(view(false, true))
+    await wait(400)
+    expect(opacityOf()).equals(1)
+    await render(view(false, false))
+    await wait(400)
+    expect(outer()).equals(null)
+    await render(view(true, false))
+    await wait(60)
+    for (let time = 0; time < 2; time++) {
+      await render(view(true, true))
+      // The style the box is drawn with, under any fade that plays over it.
+      expect(opacityOf()).equals(1)
+      await wait(300)
+      await render(view(true, true))
+      expect(opacityOf()).equals(1)
+      await render(view(true, false))
+      await wait(300)
+      expect(outer()).equals(null)
+    }
   })
 
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {

@@ -87,6 +87,12 @@ export interface BlockDrag {
   grab: BlockGrab | undefined
   /** The block's times while a drag has moved it. */
   live: BlockSpan | undefined
+  /**
+   * Whether the render to come draws the times a drag was let go at, the
+   * ones it was picked up at included: true from the let-go until its reader
+   * sets it back.
+   */
+  landed: React.RefObject<boolean>
 }
 
 /**
@@ -103,6 +109,7 @@ export function useBlockDrag(options: BlockDragOptions): BlockDrag {
     undefined
   )
   const last = useRef<BlockSpan | undefined>(undefined)
+  const landed = useRef(false)
   const [grab, setGrab] = useState<BlockGrab>()
   const [live, setLive] = useState<BlockSpan>()
   const drag = useMemo(() => {
@@ -128,6 +135,7 @@ export function useBlockDrag(options: BlockDragOptions): BlockDrag {
         last.current.end === from.end
       const ended = drop()
       if (ended == null) return
+      landed.current = true
       if (still) latest.current.onDragCancel()
       else latest.current.onDragEnd(timeOf(ended.start), timeOf(ended.end))
     }
@@ -184,7 +192,7 @@ export function useBlockDrag(options: BlockDragOptions): BlockDrag {
   useEffect(() => {
     if (options.disabled) drag.cancel()
   }, [options.disabled, drag])
-  return { ...drag, grab, live }
+  return { ...drag, grab, live, landed }
 }
 
 /** The block's accessible name: `Hours: Monday, 9:00 AM to 5:00 PM`. */
@@ -294,6 +302,9 @@ export function shownSpan(
 /** A day of 24 hours at 1 rem an hour. */
 export const DAY_HOURS = DAY_MINUTES / 60
 
+/** How an off day's track and fields are drawn: `Button`'s `inert`. */
+export const OFF_OPACITY = 0.5
+
 export const getTrackStyles = cacheStyles((theme: Theme) => ({
   track: {
     height: theme.rem(DAY_HOURS),
@@ -302,8 +313,8 @@ export const getTrackStyles = cacheStyles((theme: Theme) => ({
     borderRadius: theme.rem(theme.radiusRem),
     overflow: 'hidden' as const
   },
-  // Button's `inert`: an off day's track and block, greyed.
-  off: { opacity: 0.5 },
+  // An off day's track and block, greyed.
+  off: { opacity: OFF_OPACITY },
   // A box from a half hour to the hour after it (`getLineBoxes`).
   line: {
     position: 'absolute' as const,
