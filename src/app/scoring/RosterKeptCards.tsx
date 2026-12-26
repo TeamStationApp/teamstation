@@ -1,6 +1,12 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
 import type { DimensionValue } from 'react-native'
-import Animated, { LayoutAnimationConfig } from 'react-native-reanimated'
+import Animated, {
+  LayoutAnimationConfig,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { Expanding, useKept } from '../components/Expanding'
 import { StateCrossFade } from '../components/StateCrossFade'
@@ -10,11 +16,14 @@ import {
   MOVE_MS,
   useStateMotion
 } from '../components/stateMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
+import { rosterSlotMs } from './RosterCardSlot'
 import {
   RosterContext,
   RosterOutContext,
   useRosterHeld
 } from './RosterDragContext'
+import { SheetListItem } from './ScoringSheet'
 
 /** Tells a drag group that one of its lists moves for `ms` from now. */
 function useListMoves(): (ms: number) => void {
@@ -76,6 +85,25 @@ function KeptCard({
   children: (onLifted: (lifted: boolean) => void) => React.ReactElement | null
 }): React.ReactElement {
   const [lifted, setLifted] = useState(false)
+  const engine = useContext(RosterContext)
+  const reduced = useMotionPreference()
+  const closed = useSharedValue(0)
+  const wasLifted = useRef(false)
+  // The gap closes and opens with the slot of the card in it
+  // (`RosterCardSlot`), at once only where the card was dropped.
+  useLayoutEffect(() => {
+    if (wasLifted.current === lifted) return
+    wasLifted.current = lifted
+    const to = lifted ? -gap : 0
+    closed.value =
+      lifted || engine?.returned === true
+        ? withTiming(to, {
+            duration: rosterSlotMs(reduced),
+            reduceMotion: ReduceMotion.Never
+          })
+        : to
+  }, [closed, engine, gap, lifted, reduced])
+  const room = useAnimatedStyle(() => ({ marginBottom: closed.value }))
   const moves = useRef(useListMoves()).current
   const settled = useRef(open && !appear)
   useLayoutEffect(() => {
@@ -84,13 +112,7 @@ function KeptCard({
   }, [open, moves])
   return (
     <RosterOutContext.Provider value={!open}>
-      <Expanding
-        open={open}
-        appear={appear}
-        gap={gap}
-        inert
-        style={lifted ? { marginBottom: -gap } : undefined}
-      >
+      <Expanding open={open} appear={appear} gap={gap} inert style={room}>
         {children(setLifted)}
       </Expanding>
     </RosterOutContext.Provider>
@@ -114,7 +136,6 @@ export function RosterGridCards<T>({
   width: DimensionValue | undefined
   children: (item: T) => React.ReactElement | null
 }): React.ReactElement {
-  const motion = useStateMotion()
   const held = useRosterHeld()
   const moves = useRef(useListMoves()).current
   const shown = items.map(keyOf).join()
@@ -127,15 +148,13 @@ export function RosterGridCards<T>({
   return (
     <LayoutAnimationConfig skipEntering>
       {items.map(item => (
-        <Animated.View
+        <SheetListItem
           key={keyOf(item)}
-          entering={motion.entering}
-          exiting={motion.exiting}
-          layout={held || width == null ? undefined : motion.layout}
+          still={held || width == null}
           style={{ width: width ?? '47%' }}
         >
           {children(item)}
-        </Animated.View>
+        </SheetListItem>
       ))}
     </LayoutAnimationConfig>
   )

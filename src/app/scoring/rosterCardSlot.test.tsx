@@ -231,6 +231,53 @@ describe('roster card slot', function () {
     expect(vacated.textContent).equals('SS')
   })
 
+  it('eases the slot of a card let go nowhere open again, and settles a dropped one at once', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <RosterContext.Provider value={engine}>
+          <RosterCardSlot source="a" target="lineup-0" player={1}>
+            <span>One</span>
+          </RosterCardSlot>
+        </RosterContext.Provider>
+      )
+    })
+    const slot = host.firstElementChild as HTMLElement
+    const settle = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    engine.sources.set('a', {
+      measure: async () => ({ x: 0, y: 0, width: 100, height: 48 }),
+      content: null
+    })
+    engine.targets.set('lineup-1', {
+      measure: async () => ({ x: 0, y: 200, width: 100, height: 48 }),
+      drop: () => undefined
+    })
+    const letGo = async (y: number): Promise<number> => {
+      await act(async () => {
+        engine.begin(1, 'One', { x: 50, y: 20 }, 'a')
+        await engine.move({ x: 50, y })
+      })
+      await settle(300)
+      expect(slot.style.height).equals('0px')
+      await act(async () => {
+        await engine.release({ x: 50, y })
+      })
+      await settle(30)
+      return parseFloat(slot.style.height)
+    }
+    expect(await letGo(600)).lessThan(48)
+    await settle(300)
+    expect(slot.style.height).equals('48px')
+    expect(await letGo(210)).equals(48)
+  })
+
   it('keeps the view of a place cleared without a drag, so its content can cross-fade', async function () {
     const engine = new RosterGesture(() => undefined)
     const host = document.createElement('div')

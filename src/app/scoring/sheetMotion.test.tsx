@@ -18,7 +18,12 @@ import type { LineupQrResult } from './lineupQrImport'
 import { LineupShareSheet } from './LineupShareSheet'
 import { createGuest } from './lineupShareSheet.test'
 import type { QrScannerProps } from './qrScannerProps'
-import { KeptWhileLeaving, swipeCloses } from './ScoringSheet'
+import {
+  KeptWhileLeaving,
+  ScoringSheet,
+  SheetListItem,
+  swipeCloses
+} from './ScoringSheet'
 
 let root: Root | undefined
 
@@ -132,6 +137,30 @@ describe('how a sheet of the scoring screen closes', function () {
       drawn.add(animation('modal'))
     }
     expect([...drawn], 'one slides, one fades').has.length(2)
+  })
+
+  it('takes the items of its lists away with it, none left fading over the page', async function () {
+    const sheet = (visible: boolean): React.ReactElement => (
+      <ScoringSheet visible={visible} title="Assign" onClose={() => undefined}>
+        <SheetListItem>
+          <Text testID="item">Kershaw</Text>
+        </SheetListItem>
+      </ScoringSheet>
+    )
+    const items = (): number =>
+      document.querySelectorAll('[data-testid="item"]').length
+    await draw(sheet(true))
+    await wait(DISMISS_MS)
+    expect(items()).equals(1)
+    await draw(sheet(false))
+    let left = 0
+    for (let waited = 0; waited < DISMISS_MS + 200; waited += 10) {
+      await wait(10)
+      if (document.querySelector('[aria-modal]') == null)
+        left = Math.max(left, items())
+    }
+    expect(left).equals(0)
+    expect(items()).equals(0)
   })
 
   it('is kept on iOS until the sheet closed with it, over it, has gone first', async function () {

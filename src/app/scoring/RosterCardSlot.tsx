@@ -110,13 +110,19 @@ export const sameRosterSlotDrag = (
   a.extent === b.extent &&
   a.edge === b.edge
 
+/** How long the cards of a list take to move out of a held card's way. */
+export const rosterSlotMs = (reduced: boolean): number =>
+  reduced ? REDUCED_MS : 160
+
 /**
  * Where a card's slot is headed. A lifted card's slot closes; the lineup card
  * under the pointer opens one card and one gap before or after itself. While
  * a drag is live the slots move over 160 ms, or as briefly as a cross-fade
- * under Reduce Motion. With no drag, at rest, after a
- * drop or a cancel, every slot settles at once: the dropped card lands in the
- * space the drag held open for it, so nothing around it moves.
+ * under Reduce Motion. With no drag, at rest or after a
+ * drop, every slot settles at once: the dropped card lands in the space the
+ * drag held open for it, so nothing around it moves. A card let go with no
+ * drop has no such space, so its slot opens again as it closed
+ * (`RosterGesture.returned`).
  */
 export function rosterSlotLayout({
   preview,
@@ -153,7 +159,7 @@ export function rosterSlotLayoutFor(
     marginTop: drag.edge !== 'after' ? drag.extent : 0,
     marginBottom: drag.edge === 'after' ? drag.extent : 0,
     opacity: drag.collapsed ? 0 : 1,
-    duration: !drag.live ? 0 : reduced ? REDUCED_MS : 160
+    duration: drag.live ? rosterSlotMs(reduced) : 0
   }
 }
 
@@ -185,6 +191,8 @@ export function RosterCardSlot({
   const cleared = useRef(false)
   if (player != null) cleared.current = !drag.collapsed
   const layout = { ...headed, animated: headed.animated || cleared.current }
+  /** Whether a drag has just ended with its card going back to its place. */
+  const returning = useRef(false)
   const slotHeight = useSharedValue(layout.height)
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
@@ -194,6 +202,7 @@ export function RosterCardSlot({
     const listen = (preview: RosterPreview | null): void => {
       const next = rosterSlotDrag(preview, source, target)
       if (sameRosterSlotDrag(next, shown.current)) return
+      returning.current = !next.live && engine.returned
       shown.current = next
       setDrag(next)
     }
@@ -206,11 +215,13 @@ export function RosterCardSlot({
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {
+    const duration = returning.current ? rosterSlotMs(reduced) : layout.duration
+    returning.current = false
     const move = (value: number): number =>
-      layout.duration === 0
+      duration === 0
         ? value
         : withTiming(value, {
-            duration: layout.duration,
+            duration,
             reduceMotion: ReduceMotion.Never
           })
     slotHeight.value = move(layout.height)
@@ -221,6 +232,7 @@ export function RosterCardSlot({
     layout.marginTop,
     layout.marginBottom,
     layout.duration,
+    reduced,
     slotHeight,
     top,
     bottom

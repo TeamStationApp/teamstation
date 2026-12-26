@@ -6,16 +6,20 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
-import Animated, { LayoutAnimationConfig } from 'react-native-reanimated'
+import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import { Expanding } from '../components/Expanding'
-import { useStateMotion } from '../components/stateMotion'
 import { defensiveRosterLabel, defensiveRosterName } from './currentSetup'
 import type { PlayerDraft } from './playerDraft'
 import { PlayerEntrySheet } from './PlayerEntrySheet'
 import { byJersey } from './rosterOrder'
 import { scoringPlayerCardStyle } from './ScoringPlayerCard'
-import { KeptWhileLeaving, ScoringButton, ScoringSheet } from './ScoringSheet'
+import {
+  KeptWhileLeaving,
+  ScoringButton,
+  ScoringSheet,
+  SheetListItem
+} from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import {
   type Position,
@@ -66,7 +70,6 @@ export function DefensiveRosterSheet({
 }): React.ReactElement {
   const theme = useScoringSheetTheme()
   const surface = theme.scoringSurface
-  const motion = useStateMotion()
   const badge = surface.badges.green
   const { height } = useWindowDimensions()
   const [adding, setAdding] = useState(false)
@@ -160,13 +163,7 @@ export function DefensiveRosterSheet({
                     const name = defensiveRosterName(player)
                     const jersey = player.jersey.trim()
                     return (
-                      <Animated.View
-                        key={id}
-                        entering={motion.entering}
-                        exiting={motion.exiting}
-                        layout={motion.layout}
-                        style={{ width: '48%' }}
-                      >
+                      <SheetListItem key={id} style={{ width: '48%' }}>
                         <Pressable
                           testID={`Defensive player ${id}`}
                           accessibilityRole="button"
@@ -218,7 +215,7 @@ export function DefensiveRosterSheet({
                             {jersey === '' ? '' : ` #${jersey}`}
                           </Text>
                         </Pressable>
-                      </Animated.View>
+                      </SheetListItem>
                     )
                   })}
                 </View>

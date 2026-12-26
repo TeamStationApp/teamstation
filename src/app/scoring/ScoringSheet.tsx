@@ -1,6 +1,7 @@
 import React, {
   createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -13,9 +14,11 @@ import {
   SafeAreaView as WebSafeAreaView,
   ScrollView,
   StatusBar,
+  type StyleProp,
   Text,
   useWindowDimensions,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
 import {
   GestureDetector,
@@ -309,6 +312,9 @@ export function SheetTurns<T>({
   )
 }
 
+/** Whether the sheet around has closed and is on its way out. */
+const SheetLeaving = createContext(false)
+
 /**
  * The scoring screen's sheet. From the moment `visible` turns false it takes
  * no press and closes nothing, and it slides out showing what it last showed,
@@ -331,8 +337,39 @@ export function ScoringSheet({
     visible || live || open == null ? props : { ...open, visible: false }
   return (
     <ScopedThemeProvider theme={theme}>
-      <SheetContent {...shown} hidden={props.hidden} over={props.over} />
+      <SheetLeaving.Provider value={!visible}>
+        <SheetContent {...shown} hidden={props.hidden} over={props.over} />
+      </SheetLeaving.Provider>
     </ScopedThemeProvider>
+  )
+}
+
+/**
+ * An item of a wrapping list, in a sheet or not: it fades in and out, and
+ * eases to its new place when others come or go, unless `still`. In a sheet
+ * that is leaving it has no exit of its own: a browser draws an exit over the
+ * page, where the item would show again once its sheet has faded away.
+ */
+export function SheetListItem({
+  still = false,
+  style,
+  children
+}: {
+  still?: boolean
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}): React.ReactElement {
+  const motion = useStateMotion()
+  const leaving = useContext(SheetLeaving)
+  return (
+    <Animated.View
+      entering={motion.entering}
+      exiting={leaving ? undefined : motion.exiting}
+      layout={still ? undefined : motion.layout}
+      style={style}
+    >
+      {children}
+    </Animated.View>
   )
 }
 

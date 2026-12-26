@@ -69,6 +69,27 @@ describe('shared roster dragging', function () {
     expect(measures).equals(1)
     expect(engine.preview).equals(null)
   })
+  it('says whether a drag ended with its card going back to its place', async function () {
+    const engine = new RosterGesture(() => undefined)
+    engine.targets.set('row', {
+      measure: async () => box,
+      drop: () => undefined
+    })
+    const letGo = async (point: { x: number; y: number }): Promise<boolean> => {
+      engine.begin(1, 'One', { x: 0, y: 0 })
+      await engine.move(point)
+      await engine.release(point)
+      return engine.returned
+    }
+    expect(await letGo({ x: 900, y: 900 })).equals(true)
+    expect(await letGo({ x: 120, y: 120 })).equals(false)
+    // A cancel with nothing held changes nothing; one of a held card returns it.
+    engine.cancel()
+    expect(engine.returned).equals(false)
+    engine.begin(1, 'One', { x: 0, y: 0 })
+    engine.cancel()
+    expect(engine.returned).equals(true)
+  })
   it('chooses the smallest nested target and uses fresh bounds on release', async function () {
     const drops: string[] = []
     const engine = new RosterGesture(() => undefined)
