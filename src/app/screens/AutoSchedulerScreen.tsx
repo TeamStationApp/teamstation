@@ -26,6 +26,7 @@ import {
   type SetupField
 } from '../../common/divisionScheduling'
 import { HttpError } from '../../common/errors'
+import { viewerTimezone } from '../../common/eventTime'
 import { isRecord } from '../../common/groupCreation'
 import {
   type GameToReschedule,
@@ -993,6 +994,8 @@ export function AutoSchedulerScreen({
     scheduled.flatMap(league => league.divisions.map(({ id }) => id))
   )
   const listed = toReschedule.filter(game => divisionIds.has(game.divisionId))
+  // Read once for all of them: each asking makes a formatter.
+  const zone = viewerTimezone()
   /** A league of the run still to be read, without which nothing is built. */
   const partial = rows.some(row => row.setup == null)
   // Until it is read, how many warnings there are is not known.
@@ -1508,7 +1511,7 @@ export function AutoSchedulerScreen({
                   <ListRow
                     key={`${game.previewId}:${game.gameKey}`}
                     title={`${game.awayTeamName} at ${game.homeTeamName}`}
-                    subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
+                    subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone, zone)}`}
                     subtitleNumberOfLines={3}
                   />
                 ))}
