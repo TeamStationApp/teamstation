@@ -210,7 +210,8 @@ async function listAddRemove(
     },
     // The Season screen's own, taken off the page once Players covers it.
     [
-      /^(hero-kind-pill|settings-pill-badge|settings-pill-header-action)$/,
+      /^(hero-kind-pill|hero-stack|slide-slot)$/,
+      /^(settings-pill-badge|settings-pill-header-action)$/,
       /^(Season|Season settings|settings|chevron_right)$/,
       /^(Sort|Sort divisions|Add Division)$/
     ]
