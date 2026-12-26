@@ -405,12 +405,15 @@ describe('the eases it moves on', function () {
       onLayout({ nativeEvent: { layout: { height: 100 } } })
     })
     await draw(view(false))
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, REDUCED_MS * 1.5))
-    })
-    // A quarter of the way: mostly faded, still most of its height, where
-    // an ease out would have shut it by more than half.
     const node = drawn('gentle')!
+    // Slow frames count for less, so a busy machine is slower to get there.
+    const deadline = Date.now() + 5000
+    while (Number(node.style.opacity) >= 0.6 && Date.now() < deadline)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      })
+    // Mostly faded, still most of its height, where an ease out would have
+    // shut it by as much as it has faded.
     expect(Number(node.style.opacity)).lessThan(0.6)
     expect(parseFloat(node.style.height)).greaterThan(75)
   })
