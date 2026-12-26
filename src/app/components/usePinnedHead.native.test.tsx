@@ -845,6 +845,40 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
+  it('gives two shrinks told at once the room of both, and keeps it as the card above the pills eases too', async () => {
+    const page = await landAtTop({ followEnd: false })
+    try {
+      const at = page.end()
+      await page.scroll(at)
+      const sent = page.sent.length
+      await act(async () => {
+        page.head().content.ease!(-68, 300)
+        page.head().content.ease!(-60, 300)
+      })
+      expect(page.room()).equals(128)
+      // The card's line grows, a little a frame, as the content shortens.
+      for (const [step, height] of [1480, 1430, 1372].entries()) {
+        const event: unknown = {
+          nativeEvent: {
+            layout: { x: 0, y: 200 + 6 * step, width: 390, height: 60 }
+          }
+        }
+        await act(async () => {
+          page.head().pillBand.handleLayout!(event as never)
+        })
+        expect(page.room()).equals(128)
+        await page.resize(height)
+        expect(page.room()).equals(128)
+      }
+      // The ease over, what it needs to stay where it is, and never moved.
+      await page.wait(450)
+      expect(page.room()).equals(128)
+      expect(page.sent.length).equals(sent)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('ignores an ease told before the first anchor', async () => {
     const page = await landAtTop({
       followEnd: false,
