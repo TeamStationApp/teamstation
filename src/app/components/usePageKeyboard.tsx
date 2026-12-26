@@ -309,7 +309,8 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   const { headerHeight } = useHeaderSlot()
   const reduced = useMotionPreference(true)
   const { fontScale } = useWindowDimensions()
-  const [open, setOpen] = useState(false)
+  /** Which opening of the room this is, and 0 while it is closed. */
+  const [opening, setOpening] = useState(0)
   const lineKey = `${theme.rem(1)} ${fontScale}`
   const [, setLine] = useState(lines.get(lineKey))
   const height = useSharedValue(0)
@@ -361,7 +362,7 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
       turn,
       offset,
       latest,
-      setOpen
+      setOpening
     })
   )
   useLayoutEffect(() => keys.attach(), [keys])
@@ -372,10 +373,11 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
     keys.placed()
   }, [keys])
   // After the commit that attached `onLayout`, so the layout the reveal waits
-  // for is always reported.
+  // for is always reported. By the opening and not whether there is one: a room
+  // that closes and opens again before a render is another.
   useLayoutEffect(() => {
-    if (open) keys.opened()
-  }, [keys, open])
+    if (opening > 0) keys.opened()
+  }, [keys, opening])
   // Reanimated only queues `setNativeProps`, and sends it to Android with the
   // next change of a style. So the room has one that changes with each: a
   // colour for a border it does not have.
@@ -387,7 +389,7 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
     <Animated.View
       testID="page-keyboard-room"
       style={[ROOM, style]}
-      onLayout={open ? keys.laidOut : undefined}
+      onLayout={opening > 0 ? keys.laidOut : undefined}
     >
       {!lines.has(lineKey) && (
         // Two lines as a multiline field draws them, unseen: the first page
@@ -457,7 +459,7 @@ interface Parts {
   turn: SharedValue<number>
   offset: SharedValue<number>
   latest: { current: Now }
-  setOpen: (open: boolean) => void
+  setOpening: (opening: number) => void
 }
 
 /** Whether `input` is in the page's column, and not in a modal opened there. */
@@ -496,7 +498,7 @@ function pageKeys(parts: Parts): {
     turn,
     offset,
     latest,
-    setOpen
+    setOpening
   } = parts
   const density = PixelRatio.get()
   /** Counts the moves: a new one, or a room's resize, ends the last. */
@@ -517,6 +519,7 @@ function pageKeys(parts: Parts): {
   let tap: { field: unknown; y: number } | undefined
 
   let open = false
+  let openings = 0
   /** The height the room is going to, and the last laid out. */
   let want = 0
   let laid = 0
@@ -650,7 +653,7 @@ function pageKeys(parts: Parts): {
     open = false
     laid = 0
     steady = true
-    setOpen(false)
+    setOpening(0)
   }
   /** The pinned head watches the page's end again, `ms` from now. */
   const settle = (ms: number): void => {
@@ -712,7 +715,7 @@ function pageKeys(parts: Parts): {
           apply()
         } else if (covered > 0) {
           open = true
-          setOpen(true)
+          setOpening(++openings)
         }
       }
       const { centredUnder } = latest.current

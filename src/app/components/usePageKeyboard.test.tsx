@@ -526,6 +526,27 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(foot('low')).equals(500 - GAP)
     })
 
+    it('opens again for a keyboard that comes back as the room closes, before a render', async () => {
+      content = 1000
+      await mount({ low: { y: 900, h: 48 } })
+      await focus('low')
+      await show(500)
+      laying = false
+      await hide()
+      forget()
+      await act(async () => {
+        // The closing room's last layout, and the keyboard with it.
+        layOut(0)
+        keyboardTop = 500
+        for (const listener of [...listeners.keyboardDidShow]) listener()
+        await wait(40)
+      })
+      laying = true
+      await rest(500)
+      expect(roomHeight()).equals(300)
+      expect(foot('low')).equals(500 - GAP)
+    })
+
     // U6
     it('leaves the page for a field outside it, in a modal in it, or no longer focused', async () => {
       fields = {
