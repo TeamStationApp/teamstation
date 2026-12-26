@@ -77,6 +77,11 @@ export function fieldServer(stored: {
    * no roster or default lineup this person may read.
    */
   external: boolean
+  /**
+   * While set, a roster player's add is answered with this as its `notice`:
+   * who the server told of it.
+   */
+  playerAddNotice?: { requestId: string; told?: string }
 } {
   const plays = new Map(stored.plays.map(play => [play.about.atBatIndex, play]))
   let currentPlay = stored.currentPlay
@@ -261,6 +266,8 @@ export function fieldServer(stored: {
     staleOnSwap: false,
     underWay: false,
     external: false,
+    playerAddNotice: undefined as
+      { requestId: string; told?: string } | undefined,
     fetch: (async (url: unknown, init?: RequestInit) => {
       const read: Read | undefined =
         init?.method == null || init.method === 'GET'
@@ -368,7 +375,12 @@ export function fieldServer(stored: {
             inheritedFrom: null
           }
           made.push({ teamId: team, entry })
-          return json(201, entry)
+          return json(201, {
+            ...entry,
+            ...(state.playerAddNotice == null
+              ? {}
+              : { notice: state.playerAddNotice })
+          })
         }
         if (path === '/games/g1/lineups' && state.newer)
           return json(409, {

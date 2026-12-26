@@ -210,13 +210,16 @@ export function useUnsentEditsWarning(
 
 /**
  * The last notice a queued write of `gameId`, or of one of its `teamIds`,
- * came to on the phone, until `dismiss`; nothing on the web.
+ * came to on the phone, until `dismiss`; nothing on the web. `added` says it
+ * confirms an add that landed as asked.
  */
 export function useOutboxNotice(
   client: TeamStationClient,
   gameId: string,
   teamIds: readonly string[] = []
-): { text: string; reread: boolean; dismiss: () => void } | undefined {
+):
+  | { text: string; reread: boolean; added: boolean; dismiss: () => void }
+  | undefined {
   const [notice, setNotice] = useState<OutboxNotice>()
   const teams = teamIds.join('\u0000')
   useEffect(() => {
@@ -237,7 +240,12 @@ export function useOutboxNotice(
   }, [])
   return notice == null
     ? undefined
-    : { text: notice.message, reread: notice.reread === true, dismiss }
+    : {
+        text: notice.message,
+        reread: notice.reread === true,
+        added: notice.added === true,
+        dismiss
+      }
 }
 
 /** Why `gameId`'s queued writes are held on the phone, if they are. */
