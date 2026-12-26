@@ -1631,6 +1631,45 @@ describe('a schedule preview', () => {
       }
     })
 
+    it('keeps an added game’s field only in a division that plays on it', async () => {
+      const preview = together()
+      const [majors, regular] = preview.divisions
+      const other = { ...preview.fields[0], id: 'fld_two', name: 'Field 2' }
+      await show(
+        fakeClient({
+          ...preview,
+          divisions: [
+            { ...majors, fieldIds: ['fld_two'] },
+            { ...regular, fieldIds: ['fld_one', 'fld_two'] }
+          ],
+          fields: [...preview.fields, other]
+        }).client
+      )
+      await tapText('Add game')
+      const choose = async (field: string): Promise<void> => {
+        await tapLabel(
+          [...document.querySelectorAll('[aria-label^="Field: "]')]
+            .at(-1)!
+            .getAttribute('aria-label')!
+        )
+        await press(field)
+        await tapLabel('Size: Choose')
+        await press('50/70')
+      }
+      await choose('Example Park/Field 2')
+      await tapLabel('Division: Demo Regular · Westside')
+      await press('Majors · Eastside')
+      expect(hasLabel('Field: Example Park/Field 2')).equals(true)
+      expect(hasLabel('Size: 50/70')).equals(true)
+      await tapLabel('Division: Majors · Eastside')
+      await press('Demo Regular · Westside')
+      await choose('Example Park/Field 1')
+      await tapLabel('Division: Demo Regular · Westside')
+      await press('Majors · Eastside')
+      expect(hasLabel('Field: Choose')).equals(true)
+      expect(hasLabel('Size: Choose')).equals(true)
+    })
+
     it('adds a game against a team of a grouped division', async () => {
       const fake = fakeClient(together())
       await show(fake.client)
