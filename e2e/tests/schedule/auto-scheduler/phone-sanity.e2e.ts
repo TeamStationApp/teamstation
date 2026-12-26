@@ -236,7 +236,11 @@ export default defineHarness({
     'src/app/screens/GroupDivisionsScreen.tsx',
     'src/app/screens/FieldRanksScreen.tsx',
     'src/app/screens/DivisionPracticesScreen.tsx',
-    'src/app/components/ScheduleBuildModal.tsx'
+    'src/app/components/ScheduleBuildModal.tsx',
+    'src/app/screens/SchedulePreviewScreen.tsx',
+    'src/app/components/InPlaceFade.tsx',
+    'src/app/components/Reveal.tsx',
+    'src/app/components/CardSwap.tsx'
   ],
   stack: 'isolated',
   fixtures: [WORLD],
