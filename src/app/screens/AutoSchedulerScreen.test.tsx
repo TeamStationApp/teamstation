@@ -671,7 +671,7 @@ describe('the Auto-Scheduler setup', () => {
     }
     expect(requests).deep.equals([[both, undefined]])
     expect(text()).includes('Games to clear3')
-    expect(text()).includes('Pending game requests to withdraw2')
+    expect(text()).includes('Requests your side sent or already accepted2')
     expect(text()).includes('Games kept2')
     expect(text()).includes('Practices to delete7')
     await tapText('Edit selection')

@@ -443,7 +443,9 @@ export const asSchedulePreview = (raw: unknown): SchedulePreview =>
 
 /** The start order of games: ISO instants, and a key only to settle a tie. */
 export const byStart = (a: PlannedGame, b: PlannedGame): number =>
-  compareIds(a.startAt, b.startAt) || compareIds(a.key, b.key)
+  a.startAt === b.startAt
+    ? compareIds(a.key, b.key)
+    : compareIds(a.startAt, b.startAt)
 
 /**
  * An option's games as they stand after its edits: its own games less the

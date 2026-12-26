@@ -81,8 +81,8 @@ interface RowSteps {
   add: (league: SearchGroupResult) => void
   /** A league no longer found has left the page. */
   gone: (leagueId: string) => void
-  open: (leagueId: string) => void
-  remove: (leagueId: string) => void
+  handleOpen: (leagueId: string) => void
+  handleRemove: (leagueId: string) => void
 }
 
 /**
@@ -402,10 +402,10 @@ export function LeagueSearchScreen({
     gone: id => {
       does.current.gone(id)
     },
-    open: id => {
+    handleOpen: id => {
       does.current.onOpenLeague(id)
     },
-    remove: id => {
+    handleRemove: id => {
       const { client, leagueId } = does.current
       removeRunLeague(client, leagueId, id)
     }
@@ -495,8 +495,8 @@ export function LeagueSearchScreen({
           <AddedLeagues
             leagues={run.leagues}
             gap={gap}
-            onOpen={steps.open}
-            onRemove={steps.remove}
+            onOpen={steps.handleOpen}
+            onRemove={steps.handleRemove}
           />
           {!top && (
             <SearchFieldClearance
