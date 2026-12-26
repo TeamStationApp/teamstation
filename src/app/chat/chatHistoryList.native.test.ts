@@ -370,13 +370,16 @@ describe('native virtualized chat history', function () {
     const { element, state } = harness({})
     await mount(element)
     const frozen = (): boolean => (listProps.freeze as { value: boolean }).value
-    const keyboard = state.keyboard
+    const keyboard = state.keyboard.current!
+    const list = { list: true } as unknown as Parameters<
+      NonNullable<ChatHistoryKeyboard['holdAtEnd']>
+    >[0]
     calls.length = 0
     keyboard.letGoOfEnd!()
     frameCallback!.frame()
     expect([frozen(), frameCallback!.isActive]).deep.equals([false, false])
-    keyboard.holdAtEnd!('the list')
-    expect(heldList).equals('the list')
+    keyboard.holdAtEnd!(list)
+    expect(heldList).equals(list)
     // The list scrolls by no step of its inset meanwhile, but takes the inset.
     expect([frozen(), frameCallback!.isActive]).deep.equals([true, true])
     const before = endInset()
@@ -393,7 +396,7 @@ describe('native virtualized chat history', function () {
     expect(calls.filter(call => call.startsWith('held'))).has.length(1)
     platform.OS = 'ios'
     try {
-      keyboard.holdAtEnd!('the list')
+      keyboard.holdAtEnd!(list)
       expect(frozen()).equals(false)
     } finally {
       platform.OS = 'android'
