@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
@@ -27,6 +28,7 @@
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
 - fixed: Scoring in a phone's browser: typing with the phone upright no longer brings up "Rotate to portrait to continue scoring."; turning the phone sideways still does, and puts the keyboard away with the typed text kept
+- changed: Test infrastructure: a golden can leave an iPhone's status bar out of its comparison (`excludeIosStatusBar`), and the button-icon controls' iPhone golden does.
 - changed: Test infrastructure: after a Chrome update, a browser screen with no golden for the new version is compared with the newest older version's golden under the same allowance; one that differs by more is reported as having no golden, with the measured difference and both pictures
 - changed: Test infrastructure: a test server nobody has used for two hours is shut down at the next cleanup, every 15 minutes, freeing its testing address instead of holding it for a day; a sweep starts one server by default instead of two (`--stacks` asks for more) and says when a scenario that needs a server to itself would make the others wait
 - fixed: A search left without an answer for 10 seconds, on a connection that went dead without closing, says it needs a connection and asks again on a new one, instead of staying blank
