@@ -144,6 +144,11 @@ function fake(
       seasons: ['szn_now', 'szn_last'].map(id => ({ id })),
       more: false
     }),
+    scheduleSettings: async (id: string) => ({
+      divisionId: id,
+      saved: true,
+      settings: setup.divisions.find(item => item.id === id)!.settings
+    }),
     saveScheduleSettings: async (id: string, settings: ScheduleSettings) => {
       await keep(id, settings.fieldRanks, item => ({ ...item, settings }))
       return { divisionId: id, saved: true, settings }
@@ -365,6 +370,32 @@ describe('a league’s field priorities', () => {
       runSeasonId: 'szn_a'
     })
     expect(asked).deep.equals([['lea_a', 'szn_a']])
+  })
+
+  it('keeps what somebody else saved of a division since it opened, as a number is saved', async () => {
+    const { client } = fake()
+    await show(client)
+    const now = {
+      ...(await client.scheduleSettings('juniors')).settings,
+      regularGames: 17,
+      blackouts: ['2027-05-01']
+    }
+    client.scheduleSettings = async divisionId => ({
+      divisionId,
+      saved: true,
+      settings: now
+    })
+    const sent: unknown[] = []
+    client.saveScheduleSettings = async (divisionId, settings) => {
+      sent.push([divisionId, settings])
+      return { divisionId, saved: true, settings }
+    }
+    await rank('juniors-f1', '5')
+    expect(sent).length(1)
+    const [[id, settings]] = sent as Array<[string, ScheduleSettings]>
+    expect(id).equals('juniors')
+    expect(settings.fieldRanks?.f1).equals(5)
+    expect(settings).deep.equals({ ...now, fieldRanks: settings.fieldRanks })
   })
 
   it('fades the league’s name in where its line stood empty', async () => {

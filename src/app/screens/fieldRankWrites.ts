@@ -38,18 +38,20 @@ export async function fieldRanksSettled(
   await writes.get(client)
 }
 
-/** Saves one division's numbers, its other settings as they are. */
+/**
+ * Saves one division's numbers, its other settings as they are stored now: read
+ * just before, for a save sends them all, and somebody else may have changed
+ * them since the screen read its setup.
+ */
 export async function saveDivisionRanks(
   client: TeamStationClient,
   kind: RankKind,
-  division: SetupDivision,
+  division: Pick<SetupDivision, 'id'>,
   fieldRanks: FieldRanks
 ): Promise<void> {
   if (kind === 'games') {
-    await client.saveScheduleSettings(division.id, {
-      ...division.settings,
-      fieldRanks
-    })
+    const { settings } = await client.scheduleSettings(division.id)
+    await client.saveScheduleSettings(division.id, { ...settings, fieldRanks })
     return
   }
   const settled = await practiceSettingsSettled(client, division.id)
