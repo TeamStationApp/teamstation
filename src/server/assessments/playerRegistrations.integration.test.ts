@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
+import { type ApiKeyPermission, asApiKey } from '../../common/apiKeys'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   DEMO_SEASON,
@@ -11,6 +12,7 @@ import {
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { closeInto } from '../admin/people'
+import { apiKeyRoutes } from '../routes/apiKeys'
 
 describe('private dated league registrations', function () {
   this.timeout(90000)
@@ -24,7 +26,9 @@ describe('private dated league registrations', function () {
       token: f.h.tokens.get(n)
     })
   beforeEach(async () => {
-    f = await groupFixture()
+    f = await groupFixture(undefined, undefined, (app, { db }) => {
+      app.use('/api/v1', apiKeyRoutes(db, { sessionSecret: 'registrations' }))
+    })
     await seasonOfLeagueA(f)
     await insertFixtureUsers(
       f.h.db,
@@ -434,6 +438,79 @@ describe('private dated league registrations', function () {
       .where('id', '=', player)
       .executeTakeFirstOrThrow()
     expect(global).deep.eq({ birth_month: null, birth_year: null })
+  })
+  it('gives a key what its owner may do in each league, and no more', async () => {
+    const keyOf = async (
+      person: number,
+      permissions: ApiKeyPermission[]
+    ): Promise<string> => {
+      const made = await f.h.request(
+        'POST',
+        '/me/api-keys',
+        { name: 'Registrations', permissions },
+        person
+      )
+      expect(made.status, await made.clone().text()).eq(201)
+      return asApiKey(await made.json()).secret ?? ''
+    }
+    const pathIn = (league: string): string =>
+      '/leagues/' + league + '/player-registrations/' + player
+    const [a, b] = [pathIn(f.leagueA), pathIn(f.leagueB)]
+    const saving = { birthDate: '2015-08-16', version: 0 }
+    const key = await keyOf(101, ['league:write'])
+    const saved = await f.h.request('PUT', a, saving, key)
+    expect(saved.status, await saved.clone().text()).eq(200)
+    expect(saved.headers.get('cache-control')).contains('no-store')
+    const state = { birthDate: '2015-08-16', version: 1 }
+    expect(await saved.json()).deep.eq(state)
+    const read = await f.h.request('GET', a + '?include=player', undefined, key)
+    expect(read.status).eq(200)
+    expect(read.headers.get('cache-control')).contains('no-store')
+    const signedIn = await f.h.request(
+      'GET',
+      a + '?include=player',
+      undefined,
+      101
+    )
+    expect(await read.json())
+      .deep.eq(await signedIn.json())
+      .and.include(state)
+    // A version already passed is a conflict for a key too.
+    expect(
+      (await f.h.request('PUT', a, { birthDate: null, version: 0 }, key)).status
+    ).eq(409)
+    // League B's administrator runs that league alone, and so does his key.
+    const other = await keyOf(102, ['league:write'])
+    for (const [method, body] of [
+      ['GET', undefined],
+      ['PUT', { birthDate: null, version: 1 }]
+    ] as const) {
+      const refused = await f.h.request(method, a, body, other)
+      expect(refused.status, method).eq(403)
+      expect(await refused.json(), method).deep.eq(
+        await (await f.h.request(method, a, body, 102)).json()
+      )
+      expect((await f.h.request(method, b, body, key)).status, method).eq(403)
+    }
+    expect((await f.h.request('PUT', b, saving, other)).status).eq(200)
+    // Without the league's permission it is refused before the route.
+    const team = await keyOf(101, ['team:write'])
+    for (const method of ['GET', 'PUT']) {
+      const refused = await f.h.request(
+        method,
+        a,
+        method === 'GET' ? undefined : { birthDate: null, version: 1 },
+        team
+      )
+      expect(refused.status, method).eq(403)
+      expect(
+        ((await refused.json()) as { message: string }).message,
+        method
+      ).eq('This API key cannot do that')
+    }
+    expect(
+      await client(101).leaguePlayerRegistration(f.leagueA, player)
+    ).deep.eq(state)
   })
   it('serializes concurrent changes, tolerates a lost response, and persists a reviewed clear', async () => {
     const path = '/leagues/' + f.leagueA + '/player-registrations/' + player

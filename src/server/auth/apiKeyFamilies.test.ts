@@ -177,8 +177,6 @@ describe('what an API key may call', function () {
       ['DELETE', '/me/api-keys/uak_1'],
       ['PUT', '/me/account/age'],
       ['PUT', '/people/usr_1/age'],
-      ['GET', '/leagues/lea_1/player-registrations/usr_1'],
-      ['PUT', '/leagues/lea_1/player-registrations/usr_1'],
       ['PUT', '/manage/league/lea_1/safesport'],
       ['POST', '/teams/tem_1/players/usr_1/guardians'],
       ['DELETE', '/teams/tem_1/players/usr_1/guardians/usr_2'],
@@ -301,6 +299,22 @@ describe('what an API key may call', function () {
     expect(keyNeeds('POST', '/leagues/lea_1/assessments/asm_1/people')).equals(
       null
     )
+  })
+
+  it('reads a player’s registration in a league under league read, and saves it under write', function () {
+    const path = '/leagues/lea_1/player-registrations/usr_1'
+    for (const written of [path, `${path.toUpperCase()}/`]) {
+      expect(keyNeeds('GET', written), written).equals('league:read')
+      expect(keyNeeds('HEAD', written), written).equals('league:read')
+      expect(keyNeeds('PUT', written), written).equals('league:write')
+      expect(keptRefused('GET', written), written).equals(false)
+      expect(keptRefused('PUT', written), written).equals(false)
+    }
+    // Nothing else is mounted there.
+    expect(keyNeeds('DELETE', path)).equals(null)
+    expect(keyNeeds('GET', '/leagues/lea_1/player-registrations')).equals(null)
+    // The person's own age, and a child's, stay theirs to say.
+    expect(keyNeeds('PUT', '/people/usr_1/age')).equals(null)
   })
 
   it('keeps a league’s seasons in the league family: reads under read, writes under write', function () {
