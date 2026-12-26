@@ -3,7 +3,6 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
-import { homeSeasons } from '../../../app/screens/homeSeasons'
 import { divisionTabEntries } from '../../../app/screens/leagueDivisionRows'
 import { leagueTeamRows } from '../../../app/screens/leagueTeamRows'
 import { migrations } from '../../../migrate/migrations'
@@ -209,13 +208,11 @@ describe('seasonless-league world', function () {
     expect(held('classicAdmin')).deep.equals(
       [`admin ${ids.laborDay}`, `admin ${ids.lakesideReserves1}`].sort()
     )
-    // Home: six seasons in the divisions' order, the followed one left out.
+    // Home: six seasons, newest first, the followed one left out.
     const home = await homeLists(the(), accounts.homeUser.userId, SPACE)
     expect(home.divisions).length(8)
     expect(
-      homeSeasons(home.divisions as Parameters<typeof homeSeasons>[0]).map(
-        season => `${season.name} ${season.divisions}`
-      )
+      home.seasons.map(season => `${season.name} ${season.divisions}`)
     ).deep.equals([
       'Fall 2026 2',
       'Spring 2026 1',
@@ -226,7 +223,7 @@ describe('seasonless-league world', function () {
     ])
     // divisionAdmin's Home has no season: Minors has none.
     const admin = await homeLists(the(), accounts.divisionAdmin.userId, SPACE)
-    expect(homeSeasons(admin.divisions)).deep.equals([])
+    expect(admin.seasons).deep.equals([])
   }
 
   it('seeds Riverside LL, Lakeside LL and their people, twice without a collision', async function () {

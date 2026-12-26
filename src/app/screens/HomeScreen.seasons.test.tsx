@@ -117,6 +117,25 @@ function sevenSeasons(): HomeLists['divisions'] {
   )
 }
 
+/** The seasons `/me/home` serves with these divisions, in their order. */
+function seasonsOf(
+  divisions: HomeLists['divisions'] = []
+): NonNullable<HomeLists['seasons']> {
+  const held = divisions.flatMap(({ source, season }) =>
+    source === 'follow' || season == null ? [] : [season]
+  )
+  return held
+    .filter((one, index) => held.findIndex(({ id }) => id === one.id) === index)
+    .map(({ id, name }) => ({
+      id,
+      name,
+      leagueId: 'lea_riverside',
+      leagueName: 'Riverside LL',
+      leaguePictureUrl: null,
+      divisions: held.filter(one => one.id === id).length
+    }))
+}
+
 /** Home on a client whose answers a test changes, and the notice that reads them again. */
 async function home(first: Partial<HomeLists>): Promise<{
   answer: (next: Partial<HomeLists>) => void
@@ -125,8 +144,14 @@ async function home(first: Partial<HomeLists>): Promise<{
   seasons: string[]
   groups: Array<{ kind: string; id: string }>
 }> {
-  const empty: HomeLists = { teams: [], divisions: [], leagues: [] }
-  let lists: HomeLists = { ...empty, ...first }
+  const answered = (given: Partial<HomeLists>): HomeLists => ({
+    teams: [],
+    seasons: seasonsOf(given.divisions),
+    divisions: [],
+    leagues: [],
+    ...given
+  })
+  let lists = answered(first)
   let newest: DivisionGame | null = null
   const opened: string[] = []
   const groups: Array<{ kind: string; id: string }> = []
@@ -156,7 +181,7 @@ async function home(first: Partial<HomeLists>): Promise<{
   )
   return {
     answer: next => {
-      lists = { ...empty, ...next }
+      lists = answered(next)
     },
     recent: next => {
       newest = next
@@ -249,6 +274,18 @@ describe('Home Seasons section', () => {
     expect(page.groups).deep.equals([
       { kind: 'division', id: 'sea_minors' },
       { kind: 'league', id: 'lea_riverside' }
+    ])
+  })
+
+  it('lists the seasons in the order the server sent, whatever the divisions’', async () => {
+    const divisions = sevenSeasons().slice(0, 3)
+    await home({ divisions, seasons: seasonsOf(divisions).reverse() })
+    expect(
+      rowsOn().filter(label => label.endsWith(', 1 division'))
+    ).deep.equals([
+      'Fall 2026, 1 division',
+      'Winter 2027, 1 division',
+      'Spring 2027, 1 division'
     ])
   })
 

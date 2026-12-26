@@ -419,7 +419,8 @@ async function datedDivisions(
  * whose dates changed have their pending requests superseded, since the
  * terms named the old dates, and are noted. The pending parent requests that
  * link a division into the season are superseded too, since their terms gave
- * its old dates. Answers those divisions.
+ * its old dates. Answers those divisions. A new first day moves the season
+ * among those on Home, so the divisions with dates of their own are noted too.
  */
 export async function updateSeason(
   trx: Transaction<Database>,
@@ -459,7 +460,17 @@ export async function updateSeason(
     .filter(([id, dates]) => before.get(id) !== dates)
     .map(([id]) => id)
   if (changed.length > 0) await supersedeDatedRequests(trx, changed, at)
-  for (const id of changed) noteScopeChange(trx, groupScopeIds('division', id))
+  const noted = [...changed]
+  if (startsOn !== season.startsOn) {
+    const own = await trx
+      .selectFrom('divisions')
+      .select('id')
+      .where('season_id', '=', seasonId)
+      .where('dates_overridden', '=', true)
+      .execute()
+    noted.push(...own.map(row => row.id))
+  }
+  for (const id of noted) noteScopeChange(trx, groupScopeIds('division', id))
   return changed
 }
 
