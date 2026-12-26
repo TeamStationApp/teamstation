@@ -278,7 +278,7 @@ describe('writing to every league of a run', function () {
     await assert.rejects(discard('usr_other'), { status: 403 })
   })
 
-  it('offers the latest preview among those whose every league the person administers', async function () {
+  it('offers the latest preview among those whose every league the person administers, and reads no other’s snapshot', async function () {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     const asked = async (): Promise<CompiledQuery> => {
       let query: CompiledQuery | undefined
@@ -296,9 +296,15 @@ describe('writing to every league of a run', function () {
     administers('lea_west', 'lea_north')
     const limited = await asked()
     expect(limited.sql).includes(
-      `coalesce(input->'engine'->'leagues', '[]'::jsonb) <@`
+      '(run_league_ids is null or run_league_ids <@'
     )
-    expect(limited.parameters).includes('["lea_west","lea_north"]')
+    expect(limited.parameters).deep.include(['lea_west', 'lea_north'])
+    // The snapshot is read of the preview found, never to find it.
+    expect(
+      limited.sql.slice(limited.sql.indexOf('where "id" = (select "id"'))
+    )
+      .includes('limit')
+      .not.includes('input')
     mock.restoreAll()
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(access, 'adminScopes', async () => ({

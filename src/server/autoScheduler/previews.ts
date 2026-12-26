@@ -123,8 +123,21 @@ export async function latestPreview(
 ): Promise<LatestPreview | null> {
   await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
   const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
-  // Only the division ids of the snapshot, which can be megabytes.
-  let query = db
+  let newest = db
+    .selectFrom('schedule_previews')
+    .select('id')
+    .where('league_id', '=', leagueId)
+    .where('status', 'in', ['open', 'published'])
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .limit(1)
+  if (!scopes.isAdmin)
+    newest = newest.where(
+      sql<boolean>`(run_league_ids is null or run_league_ids <@ ${[...scopes.leagueIds]}::text[])`
+    )
+  // A snapshot can be megabytes: only the one preview found has its own read,
+  // and of it only the division ids.
+  const row = await db
     .selectFrom('schedule_previews')
     .select([
       'id',
@@ -137,16 +150,8 @@ export async function latestPreview(
         'division_ids'
       )
     ])
-    .where('league_id', '=', leagueId)
-    .where('status', 'in', ['open', 'published'])
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .limit(1)
-  if (!scopes.isAdmin)
-    query = query.where(
-      sql<boolean>`coalesce(input->'engine'->'leagues', '[]'::jsonb) <@ ${JSON.stringify([...scopes.leagueIds])}::jsonb`
-    )
-  const row = await query.executeTakeFirst()
+    .where('id', '=', newest)
+    .executeTakeFirst()
   if (row == null) return null
   return {
     id: row.id,
@@ -713,6 +718,7 @@ export async function preparePreview(
       created_at: clock.now(),
       mode: earlier?.mode ?? request.mode,
       input: JSON.stringify(snap),
+      run_league_ids: snap.engine.leagues ?? null,
       options: '[]',
       blocking: null,
       edits: JSON.stringify({

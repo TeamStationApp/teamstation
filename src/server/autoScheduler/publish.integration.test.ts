@@ -61,6 +61,7 @@ import {
   completePreview,
   currentHoldings,
   editPreview,
+  latestPreview,
   preparePreview
 } from './previews'
 import { publishPreview } from './publish'
@@ -2762,6 +2763,37 @@ describe('publishing a run of several leagues', function () {
     (await gamesToReschedule(db, [ids[`${league}League`]], clock)).map(
       game => game.divisionId
     )
+
+  it('offers a run’s preview to an administrator of every league in it, and to one of its first league alone the newest of that league’s own', async () => {
+    const w = await world('latest', { leagues: ['Westside', 'Eastside'] })
+    const { ids, db } = w
+    const alone = await build(w, 'westside', { existing: 'workAround' })
+    await db
+      .updateTable('schedule_previews')
+      .set({ created_at: new Date('2027-02-01T08:00:00Z') })
+      .where('id', '=', alone)
+      .execute()
+    expect(
+      (
+        await db
+          .selectFrom('schedule_previews')
+          .select(['id', 'run_league_ids'])
+          .orderBy('created_at')
+          .execute()
+      ).map(row => [row.id, row.run_league_ids])
+    ).deep.equals([
+      [alone, null],
+      [w.previewId, [ids.westsideLeague, ids.eastsideLeague]]
+    ])
+    const latest = async (): Promise<string | undefined> =>
+      (await latestPreview(db, w.actor, ids.westsideLeague))?.id
+    expect(await latest()).equals(w.previewId)
+    await db
+      .deleteFrom('scope_roles')
+      .where('scope_id', '=', ids.eastsideLeague)
+      .execute()
+    expect(await latest()).equals(alone)
+  })
 
   it('counts the games between two leagues for both when one of them builds alone, whichever it keeps or replaces', async () => {
     const w = await world('alone', { leagues: ['Westside', 'Eastside'] })
