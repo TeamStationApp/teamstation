@@ -26,6 +26,7 @@ export default defineSplash({
   ],
   target: {
     platform: 'android',
+    app: 'teamstation-android',
     statusBar: 52,
     name: 'android'
   },
