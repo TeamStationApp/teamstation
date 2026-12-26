@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - changed: In a week of hours, a day's button eases between its on and off colours, and the message under a time that is refused eases in and out, moving what is below it smoothly; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it

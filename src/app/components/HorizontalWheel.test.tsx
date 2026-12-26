@@ -1,5 +1,7 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { Pressable, Text } from 'react-native'
 import { PointerType } from 'react-native-gesture-handler'
@@ -9,14 +11,36 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import {
+  FRAME_MS,
+  type FrameClock,
+  installFrameClock
+} from '../../test/frameClock'
 import { Wheel } from './Wheel'
 import { WHEEL_PITCH } from './wheelTouch'
 
 let close: (() => Promise<void>) | undefined
 let restoreWidth: (() => void) | undefined
+let clock: FrameClock
 const vibrate = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
+/**
+ * The wheel's frames, dates and timers move only when a test turns them, so a
+ * busy machine neither drops a frame nor runs past the end of a glide.
+ */
+beforeEach(() => {
+  clock = installFrameClock(performance.now())
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+})
 afterEach(async () => {
-  await close?.()
+  try {
+    await close?.()
+    // Reanimated lets go of an unmounted view on the frames that follow.
+    await frame()
+    await frame()
+  } finally {
+    mock.timers.reset()
+    clock.restore()
+  }
   close = undefined
   restoreWidth?.()
   restoreWidth = undefined
@@ -24,10 +48,20 @@ afterEach(async () => {
   else Object.defineProperty(navigator, 'vibrate', vibrate)
 })
 
-const wait = async (ms: number): Promise<void> => {
+/**
+ * Draws one frame, after `dropped` ms in which none was. Each has an `act` of
+ * its own: what a frame hands to the JS thread runs before the next one.
+ */
+async function frame(dropped = 0): Promise<void> {
   await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms))
+    clock.stall(dropped)
+    clock.advance(FRAME_MS)
+    mock.timers.tick(dropped + FRAME_MS)
   })
+}
+/** Draws frames until at least `ms` have gone by. */
+async function wait(ms: number): Promise<void> {
+  for (let gone = 0; gone < ms; gone += FRAME_MS) await frame()
 }
 
 /** Sizes the window, as `useWindowDimensions` reads it. */
@@ -81,6 +115,8 @@ async function mount(start = 5, width = 1440): Promise<Mounted> {
     )
   }
   close = await mountAssessment(<Held />)
+  // Reanimated starts a view's mappers on the frame after its mount.
+  await frame()
   return { writes, opened: () => opened }
 }
 /**
@@ -146,9 +182,10 @@ const placeInStrip = (i: number): number => translateOf(number(i))
 function placeOf(i: number): number {
   return translateOf(strip()) + placeInStrip(i)
 }
+/** Draws frames until `done`, or until `ms` have gone by. */
 async function until(done: () => boolean, ms = 3000): Promise<void> {
-  const end = Date.now() + ms
-  while (!done() && Date.now() < end) await wait(20)
+  const end = clock.now() + ms
+  while (!done() && clock.now() < end) await frame()
 }
 
 describe('horizontal wheel', () => {
@@ -216,10 +253,25 @@ describe('horizontal wheel', () => {
     await until(() => writes.length > 0)
     expect(writes).deep.eq([11])
     expect(placeOf(11)).eq(0)
-    // A tick for each number passed: 6 under the finger, then 7 to 11
-    // (a dropped frame can fold two into one).
-    expect(ticks.length).within(5, 6)
-    expect(ticks.every(ms => ms === 8)).eq(true)
+    // A tick for each number passed: 6 under the finger, then 7 to 11.
+    expect(ticks).deep.eq([8, 8, 8, 8, 8, 8])
+    await wait(200)
+    expect(writes).deep.eq([11])
+  })
+  it('commits the projected number once when frames are dropped', async () => {
+    const ticks: number[] = []
+    Object.defineProperty(navigator, 'vibrate', {
+      configurable: true,
+      value: (ms: number) => ticks.push(ms)
+    })
+    const { writes } = await mount(5)
+    await flick(CENTRE, CENTRE - 20, -200)
+    for (let drawn = 0; drawn < 30 && writes.length === 0; drawn++)
+      await frame(80)
+    expect(writes).deep.eq([11])
+    expect(placeOf(11)).eq(0)
+    // A frame ticks once, however many numbers passed since the last one.
+    expect(ticks.length).within(1, 5)
     await wait(200)
     expect(writes).deep.eq([11])
   })
@@ -657,9 +709,6 @@ describe('horizontal wheel', () => {
   })
   it('slides the resting numbers with the finger until the animated ones take over where they are', async () => {
     await mount(5)
-    // Reanimated starts the wheel's mappers on the UI thread's next frame,
-    // which the mount does not wait for: let it come before the finger does.
-    await wait(50)
     const config = nativeProp<{ config: Record<string, Handler> }>(
       wheel(),
       'gesture'
