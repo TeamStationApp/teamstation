@@ -1,7 +1,13 @@
 import React, { useEffect, useRef } from 'react'
 import { View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { FadeLayers } from '../components/FadeLayers'
+import { useEased } from '../components/useEased'
 import { lstrings } from '../locales/strings'
 import type { Dictation } from './dictationTypes'
 import { ControlBackdrop } from './ScoringControlArt'
@@ -10,6 +16,15 @@ import {
   CONTROL_HEIGHT,
   controlFrame
 } from './scoringControlStyle'
+
+/** The whole of the button, for what is drawn in it. */
+const FILL = {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  right: 0,
+  bottom: 0
+} as const
 
 /** A press shorter than this is a tap: it switches dictation off. */
 export const TAP_MS = 300
@@ -99,8 +114,33 @@ export function PushToTalkButton(
   }
   const kind = !enabled ? 'micOff' : holding ? 'micLive' : 'micOn'
   const round = shape === 'round'
+  // Off, on, then held: the colours ease between them, and what is drawn over
+  // them cross-fades.
+  const on = useEased(enabled)
+  const live = useEased(kind === 'micLive')
+  const waiting = useEased(enabled && !ready && !holding)
+  const look = useAnimatedStyle(() => {
+    const between = (part: 'border' | 'bottom'): string =>
+      interpolateColor(
+        live.value,
+        [0, 1],
+        [
+          interpolateColor(
+            on.value,
+            [0, 1],
+            [CONTROL_COLORS.micOff[part], CONTROL_COLORS.micOn[part]]
+          ),
+          CONTROL_COLORS.micLive[part]
+        ]
+      )
+    return {
+      borderColor: between('border'),
+      backgroundColor: between('bottom'),
+      opacity: 1 - 0.3 * waiting.value
+    }
+  })
   return (
-    <View
+    <Animated.View
       accessibilityRole="button"
       accessibilityLabel={lstrings.dictation_button}
       accessibilityState={{ selected: enabled }}
@@ -158,33 +198,37 @@ export function PushToTalkButton(
         const key = (event.nativeEvent as { key?: string }).key
         if (key === 'Enter') dictation.setEnabled(!enabled)
       }}
-      style={
+      style={[
         round
           ? {
               width: size,
               height: size,
               borderRadius: size / 2,
-              borderWidth: 1,
-              borderColor: CONTROL_COLORS[kind].border,
-              backgroundColor: CONTROL_COLORS[kind].bottom,
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: enabled && !ready && !holding ? 0.7 : 1
+              borderWidth: 1
             }
-          : {
-              ...controlFrame,
-              borderColor: CONTROL_COLORS[kind].border,
-              backgroundColor: CONTROL_COLORS[kind].bottom,
-              opacity: enabled && !ready && !holding ? 0.7 : 1
-            }
-      }
+          : controlFrame,
+        look
+      ]}
     >
-      {!round && <ControlBackdrop kind={kind} />}
-      <ButtonIcon
-        name={enabled ? 'mic' : 'mic_off'}
-        size={round ? 1.5 : 1.75}
-        color={CONTROL_COLORS[kind].text}
-      />
-    </View>
+      {/* No press lands on what is drawn, which a swap takes away. */}
+      <View pointerEvents="none" style={FILL}>
+        {!round && (
+          <FadeLayers layerKey={kind} style={FILL}>
+            <ControlBackdrop kind={kind} />
+          </FadeLayers>
+        )}
+        <FadeLayers layerKey={enabled ? 'on' : 'off'} style={FILL}>
+          <View
+            style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <ButtonIcon
+              name={enabled ? 'mic' : 'mic_off'}
+              size={round ? 1.5 : 1.75}
+              color={CONTROL_COLORS[kind].text}
+            />
+          </View>
+        </FadeLayers>
+      </View>
+    </Animated.View>
   )
 }

@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { ACTION_TYPES, toolSchema } from '../../common/scoring/actions'
+import {
+  ACTION_TYPES,
+  toolSchema,
+  toolsWithoutKeptBases
+} from '../../common/scoring/actions'
 import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import { PITCH_TYPE_NAMES } from '../../common/scoring/pitchType'
 import { tagOf, writtenTag } from '../../common/scoring/playerTags'
@@ -27,6 +31,7 @@ import {
   ROSTER_NOT_ASKED,
   sentenceRules,
   systemPrompt,
+  type Turn,
   UNDO,
   UNDO_NOT_ASKED,
   withTags
@@ -119,6 +124,26 @@ describe('rules given only to the sentences that call for them', function () {
     expect(given("Fielder's choice, runner out at second")).deep.equals([
       "A FIELDER'S CHOICE AND NO KIND OF BALL"
     ])
+    for (const said of [
+      '5-4 double play.',
+      'Five four double play, batter safe at first.',
+      '5 to 4 double play',
+      '54 DP'
+    ])
+      expect(given(said), said).deep.equals(['A FIVE FOUR DOUBLE PLAY'])
+    for (const said of [
+      '1-2-3 double play.',
+      'One two three double play',
+      '1 to 2 to 3 double play',
+      '123 double play'
+    ])
+      expect(given(said), said).deep.equals(['A ONE TWO THREE DOUBLE PLAY'])
+    expect(sentenceRules('5-4 double play')).match(
+      /"On second" runner to 3B, out,[^.]*"On first" runner to 2B, out\. The batter is safe at\s+first/
+    )
+    expect(sentenceRules('1-2-3 double play')).match(
+      /"On third" runner to home, out,\s+and\s+runnerMovement of the batter to 1B, out/
+    )
     for (const caught of [
       'The runner on second tags up to third on the foul popout.',
       'Foul pop up, caught.',
@@ -132,6 +157,15 @@ describe('rules given only to the sentences that call for them', function () {
     for (const plain of [
       'Ball one.',
       'Wild pitch, he steals third',
+      // Other double plays, and the same numbers said of something else.
+      '5-4-3 double play.',
+      '6-5-4 double play',
+      'Six five four double play',
+      '4-1-2-3 double play',
+      'Double play.',
+      'He grounds out 5-4',
+      'A 1-2-3 inning.',
+      'The 5-4 pitch',
       'Fly out to left center',
       'Single to deep right center',
       "Ground ball to the third baseman for a fielder's choice. The batter is safe at first.",
@@ -176,6 +210,2057 @@ describe('rules given only to the sentences that call for them', function () {
       expect(given(said).includes('A CAUGHT FOUL AND NO PLACE'), said).equals(
         unplacedCaughtFoul(said)
       )
+  })
+
+  it('corrects the outs only for a sentence with an out count that asks for a change, and only for an app that keeps the runners', function () {
+    const corrected = 'A CORRECTED OUT COUNT'
+    const rules = (transcript: string, keepsBases?: boolean): string[] =>
+      [
+        ...sentenceRules(transcript, keepsBases).matchAll(/\n\n([A-Z' ]+)\n/g)
+      ].map(match => match[1])
+    for (const said of [
+      "That's two outs, fix it.",
+      "That's 2 outs, fix it.",
+      'There should be one out.',
+      'Should be 0 outs.',
+      'No outs, that was wrong.',
+      'Actually nobody out.',
+      'It is supposed to be 1 out.',
+      'Correct that to zero outs.',
+      'There should only be one out.',
+      "There should've been two outs.",
+      'It was supposed to still be one out.',
+      'Correct the outs to two.',
+      'The out count is wrong, it should be 1.',
+      'Set the outs to two.',
+      'No, two outs.'
+    ]) {
+      expect(rules(said, true), said).includes(corrected)
+      expect(rules(said, false), said).not.includes(corrected)
+      expect(rules(said), said).not.includes(corrected)
+    }
+    for (const said of [
+      'Two outs.',
+      'Ground out to short, two outs',
+      'Fix the batter',
+      'He should be out at two',
+      'Fix the outs.',
+      'Correct the count to two.',
+      'The number of outs is two.',
+      'Set the count to two.',
+      'He struck out, make it two outs.',
+      'Actually a called strike.'
+    ])
+      expect(rules(said, true), said).not.includes(corrected)
+  })
+
+  it('tells a play that states its outs from a correction of them', function () {
+    const rule = sentenceRules("That's two outs, fix it.", true)
+    expect(rule).match(
+      /A sentence that also says what happened \([^)]*\) is that play: report the play, never the out count, and\s+send no override/
+    )
+    expect(rule).match(
+      /"Ground out to short, that should be two outs" is the\s+ground out/
+    )
+    expect(rule).match(
+      /This is the one exception to never reporting an out count: call gameFlow\s+with kind override and outs/
+    )
+    expect(rule).match(/Leave out bases, which keeps the runners/)
+    expect(rule).match(
+      /"That's two outs, fix it\." is gameFlow\s+with kind override and outs 2/
+    )
+  })
+
+  const corrections = [
+    "That's two outs, fix it.",
+    'There should be one out.',
+    'Actually nobody out.',
+    "Actually there's only one out.",
+    'There should be nobody out.',
+    'There should be no outs.',
+    "That's wrong, it's two outs.",
+    "That's wrong, nobody's out.",
+    'I got that wrong, it should be two outs.',
+    "Hold on, that's wrong, two outs.",
+    'Change that to two outs, it was wrong.',
+    "The out count is wrong, it's two outs.",
+    'The out count should be two outs.',
+    'The number of outs is wrong, should be two outs.',
+    'There should be two outs, not one.',
+    'There are two outs, not one, fix it.',
+    "We're at two outs, not one out, fix it.",
+    'It should be two outs for the away team.',
+    'I missed one, it should be two outs.',
+    "That's wrong, there are two outs and he's still up.",
+    'Actually there are two outs and the count is one and one.',
+    "That's wrong, one out, count is 3-2.",
+    // A word inside "should be".
+    'There should only be one out.',
+    'It should still be one out.',
+    'There should just be one out.',
+    'That should have been two outs.',
+    "There should've been two outs.",
+    'There was supposed to only be one out.',
+    'Wait, there should only be one out.',
+    // The number said apart from the outs.
+    'Correct the outs to two.',
+    'Correct the out count to 2.',
+    'Fix the outs, there should be two.',
+    'The outs are wrong, it should be two.',
+    'The outs are wrong, it should only be one, not two.',
+    'We have the wrong number of outs, there are two.',
+    "The number of outs is wrong, it's one.",
+    // A change asked for in a sentence that says only the count.
+    'Set the outs to two.',
+    'Change the outs to two.',
+    'Change the outs from one to two.',
+    'Change the out count to one.',
+    'Make it two outs.',
+    'Make the outs two.',
+    'Update the number of outs to 2.',
+    "It's two outs, not one.",
+    "It isn't one out, it's two.",
+    "There aren't two outs, there's only one.",
+    'There should already be two outs.',
+    'There already should be two outs.',
+    "There shouldn't be two outs, only one.",
+    'No, there are two outs.',
+    'No, no outs.',
+    'Sorry, two outs.',
+    "Hold on, that's two outs.",
+    // The outs with the runners.
+    'Fix it, two outs and nobody on.',
+    "Fix it, nobody's out, runners on first and second.",
+    'Fix it, two outs, runner on second only.',
+    'It should be one, not two outs.',
+    'Two outs is wrong, it should be one.',
+    'No one out, fix it.'
+  ]
+  // Each is offered the correction too, and is always asked about.
+  const basesCorrections = [
+    'Correct the bases.',
+    'Fix the bases, only Casey is on, at second.',
+    'Fix the bases, Casey is on third and Evan is on second.',
+    'Fix the bases, nobody is on.',
+    'Fix the bases, nobody on first, Casey on second.',
+    'Fix the bases, take the runner off second.',
+    'Fix the bases, take Casey off first.',
+    'Fix the bases, move Casey to third and leave first empty.',
+    'Fix the bases, the away team has a runner on second only.',
+    'Fix the bases, runners on the corners.',
+    'The bases are wrong, Casey is on second.',
+    'The runners are wrong, Casey is on second.',
+    'The bases are wrong. Casey is on second.',
+    "Fix the runners. Casey's on second, not first.",
+    'Fix the bases, put number 12 on third.',
+    'Fix the bases: Casey is on second.',
+    'Fix the bases - Casey is on second, Evan on third.',
+    'Fix the bases, only Isiah Kiner-Falefa is on, at second.',
+    'Fix the bases, Walker is on first, Wallace on second and Chase on third.',
+    'Fix the bases, only Homer is on, at second.'
+  ]
+  const ordinary = [
+    "Pop fly to right center field, it's caught.",
+    'Ball.',
+    // The count alone asks for no change.
+    'Two outs.',
+    'There are two outs.',
+    "That's two outs.",
+    'That makes two outs.',
+    'No outs.',
+    'No one out.',
+    'Two outs, no runners on second.',
+    "There's only one out.",
+    // Nor does a play, whatever else is said, without a word of correction.
+    'Ground out to short, two outs',
+    'He struck out, make it two outs.',
+    'Set down on strikes, two outs.',
+    '6 to 3, not one out, two outs.',
+    'One out at second, not two outs.',
+    // These widen "should be" only for a number of outs.
+    'He should have been out at first, but Noa dropped it.',
+    'Evan should still be on second.',
+    'Double to left, clears the bases.',
+    'Bases loaded, nobody out.',
+    'Ground ball to second, he steps on second for the force.',
+    'Runner on first steals second.',
+    // A correction of something else.
+    'Fix the batter',
+    'That should only be a ball.',
+    'Correct the count to two.',
+    'Fix the outs.',
+    'The number of outs is two.',
+    'Actually a called strike.'
+  ]
+  // Each has a word of correction, a count of outs or a base or runner, and
+  // something more than a correction says.
+  const correctedPlays = [
+    // Pitches, strikeouts and walks.
+    'Strike three, that should be two outs.',
+    'Strikeout, that should be two outs.',
+    'Strike out, that should be two outs.',
+    'He struck out looking, should be two outs.',
+    'Strike three swinging, that should be two outs.',
+    'He whiffed, that should be two outs.',
+    'He whiffs, that should be two outs.',
+    'He chases, that should be two outs.',
+    'Caught looking, should be two outs.',
+    'Rung up, that should be two outs.',
+    "That's a K, should be two outs.",
+    'Dropped third strike, that should be two outs.',
+    'Actually ball four, runners on first and second.',
+    'Walked him, he should be on first.',
+    'Actually he fouled it off, still one out.',
+    'Fowl ball, that should be one out.',
+    'Slider low, actually still one out.',
+    'Actually he got plunked, runner on first.',
+    // Batted balls.
+    'Ground out to short, that should be two outs.',
+    'Groundout to short, that should be two outs.',
+    'Grounder to third, should be two outs.',
+    "Fly out to right, that's two outs, correct.",
+    'He flied out, should be two outs.',
+    'Pop out to second, that should be two outs.',
+    'Lined to third, that should be two outs.',
+    'Sac bunt, that should be two outs.',
+    'He sacrificed, the runner should be on second.',
+    'Roller to Remy, that should be two outs.',
+    'He bloops one, runner on first, correct.',
+    'Actually it was a double, runner on second.',
+    'Correct, single to left, runners on first and second advance one base.',
+    'He homered, nobody on, one out, correct.',
+    'Actually six four three, two outs.',
+    'Actually 6-4-3, two outs.',
+    'Actually he was safe at first on an error by the shortstop.',
+    // Said without a word that names a play.
+    '6 to 3, that should be two outs.',
+    '4 to 3, should be two outs.',
+    '5 to 3, actually two outs.',
+    '5 3, that should be two outs.',
+    '6 4 3, that should be two outs.',
+    'Six to three, that should be two outs.',
+    'One two three, that should be two outs.',
+    'Nice play by Sol, that should be two outs.',
+    'Sol made the play, that should be two outs.',
+    'Sol to Noa, that should be two outs.',
+    'Comebacker, that should be two outs.',
+    'Robbed him, that should be two outs.',
+    'Dead at the plate, that should be two outs.',
+    "He's gone, that should be two outs.",
+    'Squeeze play, should be two outs.',
+    "He's out, that should be two outs.",
+    "That's another out, it should be two outs.",
+    'He missed one, that should be two outs.',
+    'One away, that should be one out.',
+    'Strike three, there should only be two outs.',
+    'He struck out, that should have been two outs.',
+    '6 to 3, correct the outs to two.',
+    '6 to 1, correct the outs.',
+    "It's 2 to 1, fix the outs.",
+    'Ground out to short, the outs are wrong, it should be two.',
+    'Nice play by Sol, fix the outs, there should be two.',
+    // Outs made on someone.
+    'Casey is out at second, that should be two outs.',
+    'Actually the runner is out, two outs.',
+    'One out at second, that should be two outs.',
+    'Fix the outs, there should be one at second.',
+    'No outs, at second, that should be one out.',
+    'The runner on second is out stealing third, that should be two outs.',
+    'Actually the runner on second got picked off, two outs.',
+    'The shortstop got him at second, should be two outs.',
+    'Tagged him, that should be two outs.',
+    'Casey got nabbed, that should be two outs.',
+    'Actually he threw to second for the force, two outs.',
+    'Turned two, that should be two outs.',
+    // Runners' moves.
+    'Actually the runner on first steals second.',
+    'Actually the runner on first stole second.',
+    'Actually the runner on first steels second.',
+    'Actually Casey moves up to second.',
+    'Actually the runner went to third.',
+    'Actually the runner scored, one out.',
+    'Actually the runner on second holds at third.',
+    'Wild pitch, both runners move up, that is correct.',
+    'Balk, the runner should be on second.',
+    // A play before the request about the bases.
+    'Strike three, fix the bases.',
+    'Single to left, fix the bases, Casey is on third.',
+    // A play after it.
+    'Fix the bases, Casey stole second.',
+    'Fix the bases, single to left, Casey goes to third.',
+    'Fix the bases, ground out to short.',
+    'Fix the bases, ball four.',
+    'Fix the bases. Strike three.',
+    'Fix the bases. Single.',
+    'Fix the bases: Strike.',
+    'Fix the bases; Single.',
+    'Fix the bases, Casey on second - Single.',
+    'Fix the bases, Casey on second -Single.',
+    'Fix the bases, Casey on second- Single.',
+    'Fix the bases, Casey on second – Single.',
+    'Fix the bases, Casey on second—Single.',
+    'Fix the bases. Error at third.',
+    'Fix the bases, 6 to 3, two outs.',
+    'Fix the bases, Sol to Noa.',
+    'Fix the bases, Casey is out at second.',
+    'Fix the bases, one out at second.',
+    'Fix the bases, Casey got picked off.',
+    'The bases are wrong, Evan scored on the wild pitch.',
+    // Runners said without the request, or without saying who they are.
+    'The runner should be at third.',
+    'He is supposed to be on first.',
+    'The bases should be loaded.',
+    'Actually two outs, bases loaded.',
+    "That's the second out, fix it."
+  ]
+
+  interface Stub {
+    fetch: typeof fetch
+    sent: Array<{ url: string; body: Record<string, any> }>
+  }
+  /** A model that makes these calls, in either provider's reply. */
+  const replying = (
+    api: 'chat' | 'messages',
+    ...replies: Array<Array<[string, unknown]>>
+  ): Stub =>
+    api === 'messages'
+      ? anthropic(
+          ...replies.map(calls =>
+            calls.map(([name, input], index) => ({
+              type: 'tool_use',
+              id: `t${index}`,
+              name,
+              input
+            }))
+          )
+        )
+      : provider(
+          ...replies.map(calls =>
+            calls.map(([name, args], index) => call(`c${index}`, name, args))
+          )
+        )
+  const interpreting = (
+    api: 'chat' | 'messages',
+    stub: Stub,
+    said: string,
+    more: Partial<InterpreterConfig> = { keepsBases: true },
+    game = `On first: ${writtenTag(3)}`
+  ): Interpretation =>
+    new Interpretation(
+      config(stub.fetch, {
+        ...(api === 'messages'
+          ? { api, baseUrl: 'https://api.anthropic.com/v1' }
+          : {}),
+        ...more
+      }),
+      game,
+      said
+    )
+  const apis = ['chat', 'messages'] as const
+  const older = toolsWithoutKeptBases(toolSchema())
+  const twoOuts: [string, unknown] = ['gameFlow', { kind: 'override', outs: 2 }]
+  const setsTwo = {
+    type: 'gameFlow',
+    kind: 'override',
+    outs: 2,
+    keepBases: true
+  }
+  const told = (message: string): object => ({ code: 'notNow', message })
+  const strike: [string, unknown] = ['pitch', { call: 'S' }]
+  const aStrike = { type: 'pitch', call: 'S' }
+  const playLeft = told('the play, which was not recorded')
+  const undoLeft = told('the undo, so the last play still stands')
+  const rosterLeft = told('the roster change, which has to be said by itself')
+
+  it('sends an ordinary sentence exactly as for an app that cannot keep the runners, and one with a word of correction with the outs and the bases', async function () {
+    const sentFor = async (
+      said: string,
+      api: 'chat' | 'messages',
+      more: Partial<InterpreterConfig>
+    ): Promise<{ url: string; body: Record<string, any> }> => {
+      const stub = replying(api, [['pitch', { call: 'B' }]])
+      await interpreting(api, stub, said, more).start()
+      return stub.sent[0]
+    }
+    for (const api of apis) {
+      for (const said of ordinary) {
+        const plain = await sentFor(said, api, { tools: older })
+        expect(
+          await sentFor(said, api, { keepsBases: true }),
+          `${api}: ${said}`
+        ).deep.equals(plain)
+        // An app that says nothing of itself is the older app.
+        expect(await sentFor(said, api, {}), said).deep.equals(plain)
+      }
+      for (const said of [
+        ...corrections,
+        ...basesCorrections,
+        ...correctedPlays
+      ]) {
+        const flow = async (
+          more: Partial<InterpreterConfig>
+        ): Promise<Record<string, any>> => {
+          const { body } = await sentFor(said, api, more)
+          return (body.tools as Array<Record<string, any>>)
+            .map(tool => tool.function ?? tool)
+            .find(tool => tool.name === 'gameFlow')!
+        }
+        const schema = (tool: Record<string, any>): string[] =>
+          Object.keys((tool.input_schema ?? tool.parameters).properties)
+        const offered = await flow({ keepsBases: true })
+        expect(schema(offered), said).deep.equals([
+          'kind',
+          'runner',
+          'base',
+          'outs',
+          'bases'
+        ])
+        expect(offered.description).match(/the runners stay unless/)
+        const plain = await flow({})
+        expect(schema(plain), said).deep.equals(['kind', 'runner', 'base'])
+        expect(plain.description).not.match(/the runners stay unless/)
+        expect(await sentFor(said, api, {}), said).deep.equals(
+          await sentFor(said, api, { tools: older })
+        )
+      }
+    }
+  })
+
+  it('applies a correction at once when the sentence says nothing else, and asks when it does', async function () {
+    // The number each asks for, where "two" is not it.
+    const asksFor = (said: string): number =>
+      /\b(?:not two|two outs is wrong|aren't two|shouldn't be two)\b/i.test(
+        said
+      )
+        ? 1
+        : /\b(?:two|2)\b/i.test(said)
+          ? 2
+          : /(?<!\bno )\b(?:one|1)\b/i.test(said)
+            ? 1
+            : 0
+    for (const api of apis) {
+      for (const said of corrections) {
+        const reads = async (outs: number): Promise<Turn> =>
+          await interpreting(
+            api,
+            replying(api, [['gameFlow', { kind: 'override', outs }]]),
+            said
+          ).start()
+        const asked = asksFor(said.replace(/count is \d.*/, ''))
+        expect(await reads(asked), `${api}: ${said}`).deep.equals({
+          kind: 'actions',
+          actions: [{ ...setsTwo, outs: asked }],
+          // What he says with the outs that the reply does not set is told.
+          dropped: [
+            ...(/\bnobody on\b|\brunners? on\b/i.test(said)
+              ? [told('who is on base, which did not change')]
+              : []),
+            ...(/\bcount is (?:one|\d)/i.test(said)
+              ? [told('the balls and strikes, which did not change')]
+              : [])
+          ]
+        })
+        // Any other number is asked about, though the sentence may have it.
+        for (const outs of [0, 1, 2].filter(number => number !== asked))
+          expect(await reads(outs), `${api}: ${said} ${outs}`).deep.include({
+            kind: 'ask',
+            question: `Set the outs to ${['zero', 'one', 'two'][outs]}, or record a play?`
+          })
+      }
+      for (const said of correctedPlays)
+        expect(
+          await interpreting(api, replying(api, [twoOuts]), said).start(),
+          `${api}: ${said}`
+        ).deep.equals({
+          kind: 'ask',
+          question: 'Set the outs to two, or record a play?',
+          options: [
+            { label: 'Set the outs to two', actions: [setsTwo] },
+            { label: 'Record the play' }
+          ]
+        })
+    }
+  })
+
+  it('asks which one when a reply holds a play and a correction, and says what the correction changes', async function () {
+    const bases = [null, writtenTag(3), null]
+    const setsBases = {
+      type: 'gameFlow',
+      kind: 'override',
+      bases: [null, 3, null]
+    }
+    for (const api of apis) {
+      const both = interpreting(
+        api,
+        replying(api, [strike, twoOuts]),
+        'Strike three, that should be two outs.'
+      )
+      expect(await both.start()).deep.equals({
+        kind: 'ask',
+        question: 'Set the outs to two, or record a play?',
+        options: [
+          { label: 'Set the outs to two', actions: [setsTwo] },
+          { label: 'Record the play', actions: [aStrike] }
+        ]
+      })
+      expect(both.asking).equals(true)
+      // The play alone, with no other call to the model.
+      expect(await both.answer(1)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: []
+      })
+      expect(both.asking).equals(false)
+
+      const said = 'Strike three, fix the bases, Casey is on second.'
+      const moved = await interpreting(
+        api,
+        replying(api, [['gameFlow', { kind: 'override', bases }]]),
+        said
+      ).start()
+      expect(moved).deep.equals({
+        kind: 'ask',
+        question:
+          'A runner on second and nobody else on base, or record a play?',
+        options: [
+          {
+            label: 'A runner on second and nobody else on base',
+            actions: [setsBases]
+          },
+          { label: 'Record the play' }
+        ]
+      })
+      const all = await interpreting(
+        api,
+        replying(api, [['gameFlow', { kind: 'override', outs: 0, bases }]]),
+        said
+      ).start()
+      expect(all.kind === 'ask' && all.question).equals(
+        'No outs, a runner on second and nobody else on base, or record a play?'
+      )
+      // A play alone, whatever is said with it, is the play.
+      expect(
+        await interpreting(api, replying(api, [strike]), said).start()
+      ).deep.equals({ kind: 'actions', actions: [aStrike], dropped: [] })
+    }
+  })
+
+  it('sets the outs, or reads the sentence again for its play, by the answer', async function () {
+    const said = '6 to 3, that should be two outs.'
+    const play: Array<[string, unknown]> = [
+      ['ballInPlay', { contact: 'swing', trajectory: 'ground_ball' }],
+      ['result', { eventType: 'field_out', outBy: 'throw' }]
+    ]
+    for (const api of apis) {
+      const set = replying(api, [twoOuts])
+      const setting = interpreting(api, set, said)
+      await setting.start()
+      expect(await setting.answer(0)).deep.equals({
+        kind: 'actions',
+        actions: [setsTwo],
+        dropped: []
+      })
+      expect(set.sent).has.length(1)
+      expect(await setting.answer(0)).deep.equals({
+        kind: 'error',
+        message: 'No question is open'
+      })
+
+      const again = replying(api, [twoOuts], play)
+      const playing = interpreting(api, again, said)
+      await playing.start()
+      const scored = await playing.answer(1)
+      expect(
+        scored.kind === 'actions' && scored.actions.map(action => action.type)
+      ).deep.equals(['ballInPlay', 'result'])
+      // The older app's request, byte for byte.
+      const plain = replying(api, play)
+      await interpreting(api, plain, said, { tools: older }).start()
+      expect(again.sent[1]).deep.equals(plain.sent[0])
+    }
+  })
+
+  it('never asks the same question twice, and never corrects the game after the scorer said it is a play', async function () {
+    const said = 'Squeeze play, should be two outs.'
+    for (const api of apis) {
+      const stubborn = interpreting(
+        api,
+        replying(api, [twoOuts], [twoOuts]),
+        said
+      )
+      await stubborn.start()
+      expect(await stubborn.answer(1)).deep.equals({
+        kind: 'error',
+        message: `No play was found in "${said}"`
+      })
+      expect(stubborn.asking).equals(false)
+
+      const beside = interpreting(
+        api,
+        replying(api, [twoOuts], [strike, twoOuts]),
+        said
+      )
+      await beside.start()
+      expect(await beside.answer(1)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: []
+      })
+
+      // Nor does an override of anything else come with the play.
+      const count = interpreting(
+        api,
+        replying(
+          api,
+          [twoOuts],
+          [strike, ['gameFlow', { kind: 'override', balls: 1 }]]
+        ),
+        said
+      )
+      await count.start()
+      expect(await count.answer(1)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: []
+      })
+
+      // Its own question about the play is asked, and its answer settles it.
+      const question = {
+        about: 'play',
+        question: 'Was it a strike?',
+        options: [
+          { label: 'Strike', actions: [{ type: 'pitch', call: 'S' }] },
+          { label: 'Bunt' }
+        ]
+      }
+      const asks = interpreting(
+        api,
+        replying(api, [twoOuts], [['askScorer', question]]),
+        said
+      )
+      await asks.start()
+      expect(await asks.answer(1)).deep.include({
+        kind: 'ask',
+        question: 'Was it a strike?'
+      })
+      expect(asks.asking).equals(true)
+      expect(await asks.answer(0)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: []
+      })
+    }
+  })
+
+  const undo: [string, unknown] = ['undo', {}]
+  const asked = (options: unknown[]): [string, unknown] => [
+    'askScorer',
+    { about: 'play', question: 'Which was it?', options }
+  ]
+  const setTwo = { type: 'gameFlow', kind: 'override', outs: 2 }
+
+  it('asks about a correction the model put in an option of its own question, the only one or the one the scorer picks', async function () {
+    const said = 'Strike three, that should be two outs.'
+    const ours = (play?: object[]): object => ({
+      kind: 'ask',
+      question: 'Set the outs to two, or record a play?',
+      options: [
+        { label: 'Set the outs to two', actions: [setsTwo] },
+        {
+          label: 'Record the play',
+          ...(play == null ? {} : { actions: play })
+        }
+      ]
+    })
+    const alone = { label: 'Yes', actions: [setTwo] }
+    const both = { label: 'A strikeout', actions: [aStrike, setTwo] }
+    const plain = { label: 'A strike', actions: [aStrike] }
+    for (const api of apis) {
+      expect(
+        await interpreting(api, replying(api, [asked([alone])]), said).start()
+      ).deep.equals(ours())
+
+      const stub = replying(api, [asked([alone, both, plain])], [strike])
+      const picks = async (index: number): Promise<Interpretation> => {
+        const it = interpreting(
+          api,
+          replying(api, [asked([alone, both, plain])], [strike]),
+          said
+        )
+        expect(await it.start()).deep.include({ question: 'Which was it?' })
+        expect(await it.answer(index)).deep.equals(
+          ours(index === 0 ? undefined : [aStrike])
+        )
+        return it
+      }
+      const played = { kind: 'actions', actions: [aStrike], dropped: [] }
+      const corrected = { kind: 'actions', actions: [setsTwo], dropped: [] }
+      // The answer to the question asked in its place settles it.
+      expect(await (await picks(0)).answer(0)).deep.equals(corrected)
+      expect(await (await picks(1)).answer(0)).deep.equals({
+        ...corrected,
+        dropped: [playLeft]
+      })
+      expect(await (await picks(1)).answer(1)).deep.equals(played)
+      const read = await picks(0)
+      expect(await read.answer(1)).deep.equals(played)
+      expect(read.asking).equals(false)
+
+      // An option without a correction is applied, as is one with a
+      // correction when the sentence says nothing else.
+      const third = interpreting(api, stub, said)
+      await third.start()
+      expect(await third.answer(2)).deep.equals(played)
+      const only = interpreting(
+        api,
+        replying(api, [asked([alone, plain])]),
+        "That's two outs, fix it."
+      )
+      await only.start()
+      expect(await only.answer(0)).deep.equals(corrected)
+
+      // An older app gets what the option holds.
+      const older = interpreting(
+        api,
+        replying(api, [asked([alone, plain])]),
+        said,
+        {}
+      )
+      await older.start()
+      expect(await older.answer(0)).deep.equals(corrected)
+    }
+  })
+
+  const setsBases = (bases: unknown, outs?: number): [string, unknown] => [
+    'gameFlow',
+    { kind: 'override', bases, ...(outs == null ? {} : { outs }) }
+  ]
+  const nothingSet =
+    'Nothing usable came back: An override that sets nothing was ignored'
+
+  const unsaidRunners = told(
+    'a change of who is on base that the words did not ask for'
+  )
+
+  it('keeps the runners when the sentence says nothing of them, whatever bases the model sent', async function () {
+    const lists = [
+      [null, null, null],
+      [],
+      ['', '', ''],
+      [null, writtenTag(3), null],
+      ['', writtenTag(3), null],
+      ''
+    ]
+    const silent = [
+      "That's two outs, fix it.",
+      "Hold on, that's wrong, two outs.",
+      'No, there are two outs.',
+      'It should be two outs for the home team.'
+    ]
+    for (const api of apis)
+      for (const bases of lists) {
+        // He is told when the list held a player.
+        const dropped = JSON.stringify(bases).includes(writtenTag(3))
+          ? [unsaidRunners]
+          : []
+        for (const said of silent)
+          expect(
+            await interpreting(
+              api,
+              replying(api, [setsBases(bases, 2)]),
+              said
+            ).start(),
+            `${said} ${JSON.stringify(bases)}`
+          ).deep.equals({ kind: 'actions', actions: [setsTwo], dropped })
+        // Asked about, the option holds and names the outs alone.
+        for (const said of [
+          'The scoreboard is wrong, two outs.',
+          'Strike three, that should be two outs.'
+        ]) {
+          const it = interpreting(
+            api,
+            replying(api, [setsBases(bases, 2)]),
+            said
+          )
+          expect(
+            await it.start(),
+            `${said} ${JSON.stringify(bases)}`
+          ).deep.equals({
+            kind: 'ask',
+            question: 'Set the outs to two, or record a play?',
+            options: [
+              { label: 'Set the outs to two', actions: [setsTwo] },
+              { label: 'Record the play' }
+            ]
+          })
+          expect(await it.answer(0)).deep.equals({
+            kind: 'actions',
+            actions: [setsTwo],
+            dropped
+          })
+        }
+        // With the bases left out it sets nothing.
+        expect(
+          await interpreting(
+            api,
+            replying(api, [setsBases(bases)]),
+            silent[0]
+          ).start()
+        ).deep.equals({
+          kind: 'error',
+          message:
+            dropped.length === 0
+              ? nothingSet
+              : 'Nothing usable came back: a change of who is on base that the words did not ask for'
+        })
+      }
+  })
+
+  it('asks before it changes the bases on any hint of a base or a runner', async function () {
+    const hinted = [
+      'Fix it, Casey is at 2nd, two outs.',
+      'Fix it, Casey is on 3rd, two outs.',
+      'Casey should be on instead of Evan, two outs.',
+      'Casey should be on not Evan, two outs.',
+      "That's wrong, Casey is on for Evan, two outs.",
+      'Only Casey should be on right now, two outs.',
+      'Fix it, Casey is still on there, two outs.',
+      'Fix it, two outs, first bag is empty.',
+      'Fix it, two outs, no runners.',
+      "On second thought, that's wrong, two outs on the board.",
+      "That's the second out, wait a second, two outs, fix it.",
+      'Wait a second, that should be two outs.'
+    ]
+    const { keepBases: _keep, ...sets } = setsTwo
+    for (const api of apis)
+      for (const said of hinted)
+        for (const [bases, read, label] of [
+          [
+            [null, writtenTag(3), null],
+            [null, 3, null],
+            'Two outs, a runner on second and nobody else on base'
+          ],
+          [[null, null, null], [null, null, null], 'Two outs and bases empty']
+        ] as const)
+          expect(
+            await interpreting(
+              api,
+              replying(api, [setsBases(bases, 2)]),
+              said
+            ).start(),
+            said
+          ).deep.equals({
+            kind: 'ask',
+            question: `${label}, or record a play?`,
+            options: [
+              { label, actions: [{ ...sets, bases: read }] },
+              { label: 'Record the play' }
+            ]
+          })
+    // With the bases alone too, and only an out count said.
+    for (const said of [
+      'Casey should be on instead of Evan.',
+      'Fix it, that was the second out.'
+    ])
+      expect(
+        await interpreting(
+          'chat',
+          replying('chat', [setsBases([null, null, null])]),
+          said
+        ).start(),
+        said
+      ).deep.include({ question: 'Bases empty, or record a play?' })
+  })
+
+  const half: [string, unknown] = ['gameFlow', { kind: 'endHalf' }]
+  const placed: [string, unknown] = [
+    'gameFlow',
+    { kind: 'placeRunner', runner: writtenTag(3), base: '2B' }
+  ]
+
+  it('asks when a correction comes with anything more, naming all of it, and tells him what his answer left', async function () {
+    const said = "That's two outs, fix it."
+    const out: [string, unknown] = ['result', { eventType: 'field_out' }]
+    const runs: [string, unknown] = ['addPlayer', { name: 'Babe Ruth' }]
+    const more = { keepsBases: true, rosterTools: rosterToolSchema() }
+    const anOut = { type: 'result', eventType: 'field_out' }
+    const theHalf = told('the end of the half')
+    const set = 'Set the outs to two'
+    const record = 'Record the play'
+    for (const api of apis) {
+      const asks = async (
+        calls: Array<[string, unknown]>
+      ): Promise<{
+        it: Interpretation
+        labels: string[]
+        question: string
+      }> => {
+        const it = interpreting(api, replying(api, calls), said, more)
+        const turn = await it.start()
+        if (turn.kind !== 'ask') throw new Error(JSON.stringify(turn))
+        const labels = turn.options.map(option => option.label)
+        return { it, labels, question: turn.question }
+      }
+      const answers = async (
+        calls: Array<[string, unknown]>,
+        index: number
+      ): Promise<Turn> => await (await asks(calls)).it.answer(index)
+      for (const [calls, label, first, played] of [
+        [[strike], set, [playLeft], [aStrike]],
+        [[out], set, [playLeft], [anOut]],
+        [[strike, out], set, [playLeft], [aStrike, anOut]],
+        [[half], `${set} and end the half`, [], undefined],
+        [[placed], `${set} and put a runner on second`, [], undefined],
+        [[strike, half], `${set} and end the half`, [playLeft], [aStrike]]
+      ] as Array<
+        [Array<[string, unknown]>, string, object[], object[] | undefined]
+      >)
+        for (const sent of [
+          [...calls, twoOuts],
+          [twoOuts, ...calls]
+        ]) {
+          const name = JSON.stringify(sent)
+          const { it, labels, question } = await asks(sent)
+          expect(question, name).equals(`${label}, or record a play?`)
+          expect(labels, name).deep.equals([label, record])
+          expect(await it.answer(0), name).deep.include({ dropped: first })
+          if (played != null)
+            expect(await answers(sent, 1), name).deep.include({
+              actions: played,
+              dropped: calls.includes(half) ? [theHalf] : []
+            })
+        }
+      // A roster change is an answer of its own: the app takes one by itself.
+      const change = await asks([twoOuts, strike, runs])
+      expect(change.question).equals(
+        'Set the outs to two, record a play, or change the roster?'
+      )
+      const changed = await change.it.answer(2)
+      expect(changed).deep.include({ actions: [], dropped: [playLeft] })
+      expect(changed.kind === 'actions' && changed.roster).has.length(1)
+
+      // Without the correction, it is asked whether he meant it at all.
+      const stays = 'Leave the game as it is'
+      for (const [calls, label, left] of [
+        [[strike], record, [playLeft]],
+        [[half], 'End the half', [theHalf]],
+        [
+          [placed],
+          'Put a runner on second',
+          [told('the runner placed on base')]
+        ],
+        [[strike, half], `${record} and end the half`, [playLeft, theHalf]],
+        [[strike, runs], record, [playLeft, rosterLeft]]
+      ] as Array<[Array<[string, unknown]>, string, object[]]>) {
+        const { it, labels } = await asks(calls)
+        expect(labels[0]).equals(label)
+        expect(labels.at(-1)).equals(stays)
+        expect(await it.answer(labels.length - 1)).deep.equals({
+          kind: 'actions',
+          actions: [],
+          dropped: left
+        })
+      }
+      const alone = await asks([strike])
+      expect(alone.question).equals(
+        'Record a play, or leave the game as it is?'
+      )
+      expect(await alone.it.answer(2)).deep.equals({
+        kind: 'error',
+        message: 'There is no option 2'
+      })
+      expect(await alone.it.answer(0)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: []
+      })
+      // The roster screen asks about a roster change by itself.
+      expect(
+        await interpreting(api, replying(api, [runs]), said, more).start()
+      ).deep.include({ kind: 'actions', actions: [], dropped: [] })
+      // A sentence that is not offered a correction is read as it was.
+      expect(
+        await interpreting(api, replying(api, [strike]), 'Two outs.').start()
+      ).deep.include({ actions: [aStrike] })
+    }
+  })
+
+  it('asks about a play said after the bases, and records it when it came alone', async function () {
+    const said = 'Fix the bases, Casey on second, Single.'
+    const single: [string, unknown] = ['result', { eventType: 'single' }]
+    const aSingle = { type: 'result', eventType: 'single' }
+    const bases = [null, writtenTag(3), null]
+    for (const api of apis) {
+      const it = interpreting(
+        api,
+        replying(api, [setsBases(bases), single]),
+        said
+      )
+      expect(await it.start()).deep.include({
+        question:
+          'A runner on second and nobody else on base, or record a play?'
+      })
+      expect(await it.answer(1)).deep.include({
+        actions: [aSingle],
+        dropped: []
+      })
+      const alone = interpreting(api, replying(api, [single]), said)
+      expect(await alone.start()).deep.include({
+        actions: [aSingle],
+        dropped: []
+      })
+    }
+  })
+
+  it('asks before it sets what a plain correction does not say', async function () {
+    const bases = [null, writtenTag(3), null]
+    for (const api of apis)
+      for (const [said, fields, label] of [
+        [
+          'Fix the bases, Casey on second.',
+          { bases, outs: 1 },
+          'One out, a runner on second and nobody else on base'
+        ],
+        ["That's two outs, fix it.", { outs: 1 }, 'Set the outs to one'],
+        [
+          "That's two outs, fix it.",
+          { outs: 2, inning: 4 },
+          'Set the outs to two and change the inning'
+        ]
+      ] as const)
+        expect(
+          await interpreting(
+            api,
+            replying(api, [['gameFlow', { kind: 'override', ...fields }]]),
+            said
+          ).start(),
+          label
+        ).deep.include({ question: `${label}, or record a play?` })
+  })
+
+  // Who is on base in a game with names: Casey, Evan or Alex.
+  const CASEY = 3
+  const EVAN = 5
+  const ALEX = 1
+  const named: Record<number, string> = {
+    [ALEX]: 'Alex Rodriguez #13',
+    [CASEY]: 'Casey Stengel #37',
+    [EVAN]: 'Evan Longoria #3'
+  }
+  const gameOn = (...ids: Array<number | null>): string => {
+    const on = [0, 1, 2].map(base => {
+      const id = ids[base]
+      return id == null ? 'nobody' : `${named[id]} ${writtenTag(id)}`
+    })
+    return [
+      `On first: ${on[0]}. On second: ${on[1]}. On third: ${on[2]}.`,
+      'ROSTERS',
+      ...Object.entries(named).map(
+        ([id, name]) => `  ${name} ${writtenTag(Number(id))} — bench`
+      )
+    ].join('\n')
+  }
+  const tags = (...ids: Array<number | null>): Array<string | null> =>
+    ids.map(id => (id == null ? null : writtenTag(id)))
+
+  it('always asks about a change of who is on base, and shows who will be on each base', async function () {
+    // Said, who is on now, the list sent, the outs sent, and what is asked.
+    const cases: Array<
+      [
+        string,
+        Array<number | null>,
+        Array<number | null>,
+        number | undefined,
+        string
+      ]
+    > = [
+      // Evan, on first, would come off: the question shows it.
+      [
+        'Fix the bases, Casey on second.',
+        [EVAN, null, null],
+        [null, CASEY, null],
+        undefined,
+        'Casey Stengel on second and nobody else on base'
+      ],
+      [
+        'Fix the bases, take the runner off first.',
+        [CASEY, null, EVAN],
+        [null, null, null],
+        undefined,
+        'Bases empty'
+      ],
+      [
+        'Fix the bases, clear the bases, move Casey to third.',
+        [CASEY, EVAN, null],
+        [],
+        undefined,
+        'Bases empty'
+      ],
+      [
+        'Fix the bases, nobody on but Casey at second.',
+        [CASEY, EVAN, null],
+        [null, null, null],
+        undefined,
+        'Bases empty'
+      ],
+      [
+        'Fix the bases, Evan on third, first is empty.',
+        [CASEY, EVAN, null],
+        [CASEY, null, EVAN],
+        undefined,
+        'Casey Stengel on first, Evan Longoria on third and nobody else on base'
+      ],
+      // The bases alone in the reply to a sentence with a play.
+      ...[
+        'Fix the bases, Casey on second, Single.',
+        'Fix the bases, Casey on second, Error at third.',
+        'Fix the bases, Casey Out at second.'
+      ].map((said): (typeof cases)[number] => [
+        said,
+        [null, EVAN, CASEY],
+        [null, CASEY, null],
+        undefined,
+        'Casey Stengel on second and nobody else on base'
+      ]),
+      // However plain the sentence.
+      [
+        'Nobody on, two outs, fix it.',
+        [CASEY, EVAN, null],
+        [null, null, null],
+        2,
+        'Two outs and bases empty'
+      ],
+      [
+        'Fix it, one out, runner on second only.',
+        [CASEY, EVAN, null],
+        [null, EVAN, null],
+        1,
+        'One out, Evan Longoria on second and nobody else on base'
+      ],
+      [
+        "Fix it, nobody's out, bases loaded.",
+        [CASEY, EVAN, null],
+        [ALEX, CASEY, EVAN],
+        0,
+        'No outs, Alex Rodriguez on first, Casey Stengel on second and Evan Longoria on third'
+      ],
+      // The same player twice is shown so, not refused unseen.
+      [
+        'Fix the bases, Casey on second.',
+        [CASEY, null, null],
+        [CASEY, CASEY, null],
+        undefined,
+        'Casey Stengel on first, Casey Stengel on second and nobody else on base'
+      ]
+    ]
+    for (const api of apis) {
+      for (const [said, now, list, outs, label] of cases) {
+        const it = interpreting(
+          api,
+          replying(api, [setsBases(tags(...list), outs)]),
+          said,
+          undefined,
+          gameOn(...now)
+        )
+        const sets = {
+          type: 'gameFlow',
+          kind: 'override',
+          ...(outs == null ? {} : { outs }),
+          bases: list
+        }
+        expect(await it.start(), said).deep.equals({
+          kind: 'ask',
+          question: `${label}, or record a play?`,
+          options: [{ label, actions: [sets] }, { label: 'Record the play' }]
+        })
+        expect(await it.answer(0), said).deep.equals({
+          kind: 'actions',
+          actions: [sets],
+          dropped: []
+        })
+      }
+      for (const said of basesCorrections) {
+        const list = said.includes('off first')
+          ? [null, EVAN, null]
+          : [null, null, EVAN]
+        expect(
+          await interpreting(
+            api,
+            replying(api, [setsBases(tags(...list))]),
+            said,
+            undefined,
+            gameOn(CASEY, EVAN)
+          ).start(),
+          said
+        ).deep.include({ kind: 'ask' })
+      }
+    }
+  })
+
+  it('does not ask about a list that is who is on base now, and leaves the runners', async function () {
+    const on = tags(CASEY, EVAN, null)
+    const single: [string, unknown] = ['result', { eventType: 'single' }]
+    const already = told('a change of who is on base, which is already so')
+    const outsAlone = {
+      kind: 'actions',
+      actions: [setsTwo],
+      dropped: [told('who is on base, which did not change')]
+    }
+    for (const api of apis) {
+      const reads = async (
+        said: string,
+        calls: Array<[string, unknown]>,
+        game = gameOn(CASEY, EVAN)
+      ): Promise<Turn> =>
+        await interpreting(
+          api,
+          replying(api, calls),
+          said,
+          undefined,
+          game
+        ).start()
+      // The outs beside it are applied, and he is told of the bases.
+      expect(
+        await reads('Fix it, two outs, runners on first and second.', [
+          setsBases(on, 2)
+        ])
+      ).deep.equals(outsAlone)
+      // Also when it is not who he said is on.
+      for (const said of [
+        "That's two outs, runner on second only, fix it.",
+        "That's two outs, nobody on, fix it."
+      ])
+        expect(await reads(said, [setsBases(on, 2)]), said).deep.equals(
+          outsAlone
+        )
+      expect(
+        await reads(
+          'Fix it, two outs and nobody on.',
+          [setsBases([], 2)],
+          gameOn()
+        )
+      ).deep.equals(outsAlone)
+      // Asked about for another reason, it is not in the question.
+      expect(
+        await reads('Fix the bases, Casey on first, strike three, two outs.', [
+          setsBases(on, 2)
+        ])
+      ).deep.include({ question: 'Set the outs to two, or record a play?' })
+      // Alone it does nothing, and he is told why.
+      expect(
+        await reads('Fix the bases, Casey on first, Evan on second.', [
+          setsBases(on)
+        ])
+      ).deep.equals({ kind: 'actions', actions: [], dropped: [already] })
+      // Beside a play or the end of the half it may be a change, so he is
+      // asked: the play may have moved them.
+      const steal: [string, unknown] = [
+        'baseRunning',
+        { kind: 'steal', runner: writtenTag(CASEY), to: '2B' }
+      ]
+      const first = 'Casey Stengel on first and nobody else on base'
+      for (const calls of [
+        [steal, setsBases(tags(CASEY, null, null))],
+        [setsBases(tags(CASEY, null, null)), steal]
+      ])
+        expect(
+          await reads(
+            'Casey steals second, fix the bases, Casey should be on first.',
+            calls,
+            gameOn(CASEY)
+          )
+        ).deep.include({ question: `${first}, or record a play?` })
+      expect(
+        await reads('Fix the bases, Casey on first, Single.', [
+          setsBases(on),
+          single
+        ])
+      ).deep.include({ kind: 'ask' })
+      expect(
+        await reads('Fix the bases, Casey on first, Evan on second.', [
+          setsBases(on),
+          half
+        ])
+      ).deep.include({
+        question:
+          'Casey Stengel on first, Evan Longoria on second, nobody else on base and end the half, or record a play?'
+      })
+      // The same players on each other's bases is a change.
+      expect(
+        await reads('Fix the bases, Evan on first, Casey on second.', [
+          setsBases(tags(EVAN, CASEY, null))
+        ])
+      ).deep.include({
+        question:
+          'Evan Longoria on first, Casey Stengel on second and nobody else on base, or record a play?'
+      })
+      // After an undo it may be one.
+      expect(
+        await reads('Undo that, fix the bases, Casey on first.', [
+          undo,
+          setsBases(on)
+        ])
+      ).deep.include({
+        question:
+          'Undo the last play, Casey Stengel on first, Evan Longoria on second and nobody else on base, or undo it and record a play?'
+      })
+    }
+  })
+
+  it('asks about a runner placed for a sentence that may correct the game, by itself', async function () {
+    const said = 'Fix the bases, Casey on second.'
+    const casey: [string, unknown] = [
+      'gameFlow',
+      { kind: 'placeRunner', runner: writtenTag(CASEY), base: '2B' }
+    ]
+    for (const api of apis) {
+      const placing = interpreting(
+        api,
+        replying(api, [casey]),
+        said,
+        undefined,
+        gameOn(EVAN)
+      )
+      expect(await placing.start()).deep.include({
+        question: 'Put Casey Stengel on second, or leave the game as it is?'
+      })
+      expect(await placing.answer(1)).deep.equals({
+        kind: 'actions',
+        actions: [],
+        dropped: [told('the runner placed on base')]
+      })
+      // With no word of correction it is placed, as it was.
+      expect(
+        await interpreting(
+          api,
+          replying(api, [casey]),
+          'Casey starts on second.',
+          undefined,
+          gameOn(EVAN)
+        ).start()
+      ).deep.include({ kind: 'actions', dropped: [] })
+    }
+  })
+
+  it('sets the outs at once only to the number the sentence asks for', async function () {
+    // The number each asks for; with none, any reply is asked about.
+    const cases: Array<[string, number | undefined]> = [
+      ['The outs are wrong, it should only be one, not two.', 1],
+      ['It should only be one out, not two.', 1],
+      ['Change the outs from one to two.', 2],
+      ['Change the outs from two to one.', 1],
+      ['Fix it, not two outs, only one.', 1],
+      ['That is wrong, it is not supposed to be two outs, it is one.', 1],
+      ["That's wrong, one out, count is two and two.", 1],
+      ['Fix it, one out, two runners on first and second.', 1],
+      ['I missed one, it should be two outs.', 2],
+      ["That's not two outs, fix it.", undefined],
+      ['Two outs is wrong.', undefined],
+      ['Fix it, one out, two outs.', undefined]
+    ]
+    for (const api of apis)
+      for (const [said, wanted] of cases)
+        for (const outs of [0, 1, 2])
+          expect(
+            (
+              await interpreting(
+                api,
+                replying(api, [['gameFlow', { kind: 'override', outs }]]),
+                said
+              ).start()
+            ).kind,
+            `${said} ${outs}`
+          ).equals(outs === wanted ? 'actions' : 'ask')
+  })
+
+  it('tells him of what he said that the correction does not set', async function () {
+    const bases = [null, writtenTag(3), null]
+    for (const api of apis)
+      for (const [fields, message] of [
+        [{ bases }, 'the outs, which did not change'],
+        [{ outs: 2 }, 'who is on base, which did not change']
+      ] as const) {
+        const it = interpreting(
+          api,
+          replying(api, [['gameFlow', { kind: 'override', ...fields }]]),
+          'Fix the bases, Casey on second, two outs.'
+        )
+        expect(await it.start()).deep.include({ kind: 'ask' })
+        expect(await it.answer(0)).deep.include({
+          kind: 'actions',
+          dropped: [told(message)]
+        })
+      }
+  })
+
+  it('takes a play the scorer picked himself as said', async function () {
+    const options = [
+      { label: 'A strikeout', actions: [aStrike, setTwo] },
+      { label: 'A strike', actions: [aStrike] }
+    ]
+    const said = "That's two outs, fix it."
+    for (const api of apis) {
+      const picks = async (index: number): Promise<Turn> => {
+        const it = interpreting(api, replying(api, [asked(options)]), said)
+        await it.start()
+        return await it.answer(index)
+      }
+      expect(await picks(0)).deep.include({
+        question: 'Set the outs to two, or record a play?'
+      })
+      expect(await picks(1)).deep.include({ actions: [aStrike] })
+      // An only option is not picked by anyone.
+      expect(
+        await interpreting(
+          api,
+          replying(api, [asked([options[0]])]),
+          said
+        ).start()
+      ).deep.include({
+        question: 'Set the outs to two, or record a play?'
+      })
+    }
+  })
+
+  it('sets or clears the bases when the sentence speaks of them, and reads a list of blanks as left out', async function () {
+    const blanks = ['', ' ', '']
+    for (const api of apis) {
+      const read = async (said: string, bases: unknown): Promise<unknown> => {
+        const turn = await interpreting(
+          api,
+          replying(api, [setsBases(bases, 2)]),
+          said
+        ).start()
+        const actions =
+          turn.kind === 'actions'
+            ? turn.actions
+            : turn.kind === 'ask'
+              ? turn.options[0].actions
+              : undefined
+        return actions?.[0]
+      }
+      const { keepBases: _keep, ...sets } = setsTwo
+      for (const said of [
+        'Nobody on, two outs, fix it.',
+        'Fix it, clear the bases, two outs.',
+        'Fix the bases, two outs.',
+        'Fix it, Casey is at second, two outs.',
+        'Fix it, first and third are wrong, two outs.',
+        'Casey should be on, two outs.'
+      ]) {
+        for (const bases of [[null, null, null], []])
+          expect(await read(said, bases), said).deep.equals({ ...sets, bases })
+        expect(await read(said, blanks), said).deep.equals(setsTwo)
+        // A blank beside a runner is an empty base, in its place.
+        expect(await read(said, ['', writtenTag(3), ' ']), said).deep.equals({
+          ...sets,
+          bases: [null, 3, null]
+        })
+      }
+    }
+  })
+
+  it('leaves unsaid bases out of an option of the model’s own question too', async function () {
+    const inOption = (more: object): object => ({
+      label: 'Yes',
+      actions: [{ type: 'gameFlow', kind: 'override', ...more }]
+    })
+    const other = { label: 'A strike', actions: [aStrike] }
+    const said = "That's two outs, fix it."
+    for (const api of apis)
+      for (const bases of [[null, null, null], ['', '', ''], []]) {
+        const it = interpreting(
+          api,
+          replying(api, [asked([inOption({ outs: 2, bases }), other])]),
+          said
+        )
+        expect(await it.start()).deep.include({
+          options: [{ label: 'Yes', actions: [setsTwo] }, other]
+        })
+        expect(await it.answer(0)).deep.equals({
+          kind: 'actions',
+          actions: [setsTwo],
+          dropped: []
+        })
+        // One that then sets nothing keeps its label alone.
+        expect(
+          await interpreting(
+            api,
+            replying(api, [asked([inOption({ bases }), other])]),
+            said
+          ).start()
+        ).deep.include({ options: [{ label: 'Yes' }, other] })
+      }
+    // A player left out of an option is told when it is picked.
+    const bases = [writtenTag(3), null, null]
+    for (const api of apis) {
+      const it = interpreting(
+        api,
+        replying(api, [asked([inOption({ outs: 2, bases }), other])]),
+        said
+      )
+      await it.start()
+      expect(await it.answer(0)).deep.equals({
+        kind: 'actions',
+        actions: [setsTwo],
+        dropped: [unsaidRunners]
+      })
+    }
+  })
+
+  it('leaves an older app the bases as the model sent them', async function () {
+    const said = "That's two outs, fix it."
+    const { keepBases: _keep, ...sets } = setsTwo
+    for (const api of apis) {
+      const older = async (bases: unknown): Promise<unknown> =>
+        await interpreting(
+          api,
+          replying(api, [setsBases(bases, 2)]),
+          said,
+          {}
+        ).start()
+      for (const bases of [[null, null, null], []])
+        expect(await older(bases)).deep.equals({
+          kind: 'actions',
+          actions: [{ ...sets, bases }],
+          dropped: []
+        })
+      expect(await older(['', '', ''])).deep.include({ kind: 'error' })
+    }
+  })
+
+  it('tells the scorer what the play leaves out, sent with it or read again', async function () {
+    const said = 'Strike three, that should be two outs.'
+    const flow = (fields: object): [string, unknown] => ['gameFlow', fields]
+    const half = flow({ kind: 'endHalf' })
+    const placed = flow({
+      kind: 'placeRunner',
+      runner: writtenTag(3),
+      base: '2B'
+    })
+    const theHalf = told('the end of the half')
+    const theRunner = told('the runner placed on base')
+    const over = told('the end of the game')
+    for (const api of apis) {
+      const answered = async (
+        index: number,
+        ...replies: Array<Array<[string, unknown]>>
+      ): Promise<unknown> => {
+        const it = interpreting(api, replying(api, ...replies), said)
+        expect((await it.start()).kind).equals('ask')
+        return await it.answer(index)
+      }
+      const played = (...dropped: object[]): object => ({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped
+      })
+      // The play came with the correction.
+      expect(await answered(1, [strike, twoOuts, half])).deep.equals(
+        played(theHalf)
+      )
+      expect(
+        await answered(1, [strike, twoOuts, placed, flow({ kind: 'endGame' })])
+      ).deep.equals(played(theRunner, over))
+      // It was read again, with the same call, another or none.
+      expect(await answered(1, [twoOuts, half], [strike, half])).deep.equals(
+        played(theHalf)
+      )
+      expect(await answered(1, [twoOuts, half], [strike, placed])).deep.equals(
+        played(theHalf, theRunner)
+      )
+      expect(await answered(1, [twoOuts, half], [strike])).deep.equals(
+        played(theHalf)
+      )
+      // The correction picked holds them, and not the play.
+      expect(await answered(0, [strike, twoOuts, half])).deep.include({
+        dropped: [playLeft]
+      })
+    }
+  })
+
+  it('keeps an undo beside a correction only when the sentence asks for one, and names it in the question', async function () {
+    for (const api of apis) {
+      // "Wrong" is said of the outs, so the undo is an answer of its own.
+      const wrong = 'The scoreboard is wrong, two outs.'
+      const both = { kind: 'actions', dropped: [], undo: true }
+      for (const said of [
+        "That's wrong, it's two outs.",
+        'The outs are wrong, it should be two.',
+        wrong
+      ]) {
+        const picks = async (
+          index: number,
+          question: string,
+          ...calls: Array<[string, unknown]>
+        ): Promise<Turn> => {
+          const it = interpreting(api, replying(api, calls), said)
+          expect(await it.start(), said).deep.include({ question })
+          return await it.answer(index)
+        }
+        const either =
+          'Set the outs to two, record a play, or undo the last play?'
+        expect(await picks(0, either, undo, twoOuts)).deep.equals({
+          kind: 'actions',
+          actions: [setsTwo],
+          dropped: [undoLeft]
+        })
+        expect(await picks(2, either, undo, twoOuts)).deep.equals({
+          ...both,
+          actions: []
+        })
+        // With a play in its place, it can be taken with it or without.
+        const three =
+          'Set the outs to two, record a play, or undo the last play and record the play?'
+        expect(await picks(0, three, undo, strike, twoOuts)).deep.equals({
+          kind: 'actions',
+          actions: [setsTwo],
+          dropped: [undoLeft, playLeft]
+        })
+        expect(await picks(1, three, undo, strike, twoOuts)).deep.equals({
+          kind: 'actions',
+          actions: [aStrike],
+          dropped: [undoLeft]
+        })
+        expect(await picks(2, three, undo, strike, twoOuts)).deep.equals({
+          ...both,
+          actions: [aStrike]
+        })
+      }
+
+      // Without a correction, the undo and what replaces the play it takes
+      // back are one answer, whether or not a word of the sentence undoes.
+      for (const said of [
+        "That's wrong, it's two outs.",
+        "That's two outs, fix it."
+      ]) {
+        const calls = [undo, strike]
+        const it = interpreting(api, replying(api, calls), said)
+        expect(await it.start(), said).deep.include({
+          question:
+            'Undo the last play and record a play, or leave the game as it is?'
+        })
+        expect(await it.answer(0), said).deep.equals({
+          ...both,
+          actions: [aStrike]
+        })
+        const leaves = interpreting(api, replying(api, calls), said)
+        await leaves.start()
+        expect(await leaves.answer(1), said).deep.equals({
+          kind: 'actions',
+          actions: [],
+          dropped: [undoLeft, playLeft]
+        })
+      }
+      expect(
+        await interpreting(
+          api,
+          replying(api, [undo]),
+          "That's wrong, nobody's out."
+        ).start()
+      ).deep.include({
+        question: 'Undo the last play, or leave the game as it is?'
+      })
+
+      const opens = interpreting(
+        api,
+        replying(api, [undo, strike, twoOuts]),
+        'Undo that, strike three, there should be two outs.'
+      )
+      expect(await opens.start()).deep.equals({
+        kind: 'ask',
+        question:
+          'Undo the last play and set the outs to two, or undo it and record a play?',
+        options: [
+          {
+            label: 'Undo the last play and set the outs to two',
+            actions: [setsTwo]
+          },
+          { label: 'Undo it and record the play', actions: [aStrike] }
+        ]
+      })
+      expect(await opens.answer(1)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: [],
+        undo: true
+      })
+
+      // Anywhere in the sentence, in words that can mean nothing else.
+      for (const said of [
+        'No, undo that, there should be two outs.',
+        'Wait, scratch that, should be two outs.',
+        'That should be two outs, take that back.',
+        'No, strike that, there should be two outs.',
+        'Fix the bases, take that back, two outs.'
+      ]) {
+        const it = interpreting(api, replying(api, [undo, twoOuts]), said)
+        expect(await it.start(), said).deep.include({
+          question:
+            'Undo the last play and set the outs to two, or undo it and record a play?'
+        })
+        expect(await it.answer(0), said).deep.equals({
+          kind: 'actions',
+          actions: [setsTwo],
+          // The undo may change who is on base, so only that it is not set.
+          dropped: said.includes('bases')
+            ? [told('who is on base, not set')]
+            : [],
+          undo: true
+        })
+      }
+      // Asked for and not called, he is told that nothing was taken back.
+      const missed = interpreting(
+        api,
+        replying(api, [twoOuts]),
+        'No, undo that, there should be two outs.'
+      )
+      expect(await missed.start()).deep.include({
+        question: 'Set the outs to two, or record a play?'
+      })
+      expect(await missed.answer(0)).deep.equals({
+        kind: 'actions',
+        actions: [setsTwo],
+        dropped: [undoLeft]
+      })
+      // A scratch hit is a play, and a strike is one too.
+      for (const said of [
+        'Scratch hit, that should be two outs.',
+        'Scratch single, correction, should be two outs.',
+        'Strike that should be two outs.'
+      ]) {
+        const it = interpreting(api, replying(api, [undo, twoOuts]), said)
+        expect((await it.start()).kind, said).equals('ask')
+        expect(await it.answer(0), said).deep.equals({
+          kind: 'actions',
+          actions: [setsTwo],
+          dropped: [undoLeft]
+        })
+      }
+
+      // An undo with no correction is asked about, unless he said it.
+      expect(
+        await interpreting(api, replying(api, [undo]), wrong).start()
+      ).deep.include({
+        question: 'Undo the last play, or leave the game as it is?'
+      })
+      expect(
+        await interpreting(
+          api,
+          replying(api, [undo]),
+          'No, undo that, there should be two outs.'
+        ).start()
+      ).deep.equals({ kind: 'actions', actions: [], dropped: [], undo: true })
+      // So is an older app's.
+      expect(
+        await interpreting(
+          api,
+          replying(api, [undo, twoOuts]),
+          wrong,
+          {}
+        ).start()
+      ).deep.equals({
+        kind: 'actions',
+        actions: [setsTwo],
+        dropped: [],
+        undo: true
+      })
+    }
+  })
+
+  it('never takes back the last play for "Record the play", unless the sentence asks for it', async function () {
+    const recorded = async (
+      api: 'chat' | 'messages',
+      said: string,
+      second: Array<[string, unknown]>
+    ): Promise<unknown> => {
+      const it = interpreting(api, replying(api, [twoOuts], second), said)
+      expect((await it.start()).kind, said).equals('ask')
+      return await it.answer(1)
+    }
+    const wrong = 'The scoreboard is wrong, two outs.'
+    for (const api of apis) {
+      expect(await recorded(api, wrong, [undo])).deep.equals({
+        kind: 'error',
+        message: `No play was found in "${wrong}"`
+      })
+      expect(await recorded(api, wrong, [undo, strike])).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: [undoLeft]
+      })
+      for (const said of [
+        'Scratch that, he is out, should be two outs.',
+        'No, undo that, strike three, should be two outs.'
+      ])
+        expect(await recorded(api, said, [undo, strike]), said).deep.equals({
+          kind: 'actions',
+          actions: [aStrike],
+          dropped: [],
+          undo: true
+        })
+
+      // The undo the question named is taken, whatever the second reading has.
+      const said = 'No, undo that, strike three, should be two outs.'
+      const named = async (second: Array<[string, unknown]>): Promise<Turn> => {
+        const it = interpreting(
+          api,
+          replying(api, [undo, twoOuts], second),
+          said
+        )
+        expect((await it.start()).kind).equals('ask')
+        return await it.answer(1)
+      }
+      expect(await named([strike])).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: [],
+        undo: true
+      })
+      expect(await named([undo])).deep.equals({
+        kind: 'actions',
+        actions: [],
+        dropped: [told('the play, not found')],
+        undo: true
+      })
+      // One the second reading does not call either is told.
+      expect(await recorded(api, said, [strike])).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: [undoLeft]
+      })
+    }
+  })
+
+  it('puts all that says how the game stands in the correction, names it, and reads the sentence again when no play is left', async function () {
+    const said = 'Strike three, that should be two outs.'
+    const flow = (fields: object): [string, unknown] => ['gameFlow', fields]
+    const labelled = async (
+      api: 'chat' | 'messages',
+      ...more: Array<[string, unknown]>
+    ): Promise<{ label: string; count: number; play: unknown }> => {
+      const turn = await interpreting(
+        api,
+        replying(api, [twoOuts, ...more]),
+        said
+      ).start()
+      if (turn.kind !== 'ask') throw new Error(turn.kind)
+      const [correction, play] = turn.options
+      return {
+        label: correction.label,
+        count: correction.actions?.length ?? 0,
+        play: play.actions
+      }
+    }
+    for (const api of apis) {
+      for (const [fields, label] of [
+        [{ kind: 'override', balls: 1 }, 'change the count'],
+        [{ kind: 'override', homeScore: 1 }, 'change the score'],
+        [{ kind: 'override', top: false }, 'change the inning'],
+        [{ kind: 'override', batter: writtenTag(3) }, 'change the batter'],
+        [{ kind: 'override', clearPitcher: true }, 'change the pitcher'],
+        [
+          { kind: 'placeRunner', runner: writtenTag(3), base: '2B' },
+          'put a runner on second'
+        ],
+        [{ kind: 'endHalf' }, 'end the half'],
+        [{ kind: 'endGame' }, 'end the game']
+      ] as const) {
+        expect(await labelled(api, flow(fields)), label).deep.equals({
+          label: `Set the outs to two and ${label}`,
+          count: 2,
+          play: undefined
+        })
+        expect(await labelled(api, flow(fields), strike)).deep.include({
+          play: [aStrike]
+        })
+      }
+      expect(
+        await labelled(
+          api,
+          flow({ kind: 'override', strikes: 1 }),
+          flow({ kind: 'endHalf' })
+        )
+      ).deep.include({
+        label: 'Set the outs to two, change the count and end the half',
+        count: 3
+      })
+
+      // The half ends after its outs are set, however they were sent.
+      const ended = await interpreting(
+        api,
+        replying(api, [half, twoOuts]),
+        said
+      ).start()
+      expect(
+        ended.kind === 'ask' &&
+          ended.options[0].actions?.map(
+            action => action.type === 'gameFlow' && action.kind
+          )
+      ).deep.equals(['override', 'endHalf'])
+
+      // An override of anything else is asked about too.
+      const count = interpreting(
+        api,
+        replying(api, [flow({ kind: 'override', balls: 1 })], [strike]),
+        said
+      )
+      expect(await count.start()).deep.include({
+        question: 'Change the count, or record a play?'
+      })
+      expect(await count.answer(1)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: []
+      })
+
+      // The second reading's play alone, the scorer told what is not in it.
+      const again = interpreting(
+        api,
+        replying(api, [twoOuts], [strike, flow({ kind: 'endHalf' }), twoOuts]),
+        said
+      )
+      await again.start()
+      expect(await again.answer(1)).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: [{ code: 'notNow', message: 'the end of the half' }]
+      })
+
+      // A runner placed or a half ended beside a play is asked about too.
+      for (const [call, does] of [
+        [
+          flow({ kind: 'placeRunner', runner: writtenTag(3), base: '2B' }),
+          'put a runner on second'
+        ],
+        [half, 'end the half']
+      ] as const)
+        expect(
+          await interpreting(api, replying(api, [strike, call]), said).start()
+        ).deep.include({
+          question: `Record a play and ${does}, or leave the game as it is?`
+        })
+    }
+  })
+
+  it('leaves an override that sets nothing out of an option, as out of a reply', async function () {
+    const nothing = { type: 'gameFlow', kind: 'override', outs: null }
+    const options = [
+      { label: 'Yes, two outs', actions: [nothing] },
+      { label: 'Both', actions: [aStrike, nothing] },
+      { label: 'A strike', actions: [aStrike] }
+    ]
+    const said = 'The scoreboard is wrong, two outs.'
+    for (const api of apis) {
+      const stub = replying(api, [asked(options)], [twoOuts])
+      const it = interpreting(api, stub, said)
+      expect(await it.start()).deep.equals({
+        kind: 'ask',
+        question: 'Which was it?',
+        options: [
+          { label: 'Yes, two outs' },
+          { label: 'Both' },
+          { label: 'A strike', actions: [aStrike] }
+        ]
+      })
+      // The label is the scorer's answer, and the model's next reply his.
+      expect(await it.answer(0)).deep.include({
+        question: 'Set the outs to two, or record a play?'
+      })
+      expect(stub.sent).has.length(2)
+
+      const older = await interpreting(
+        api,
+        replying(api, [asked(options)]),
+        said,
+        {}
+      ).start()
+      expect(
+        older.kind === 'ask' && older.options.map(o => o.actions?.length)
+      ).deep.equals([1, 2, 1])
+    }
+  })
+
+  it('makes a roster change an answer of its own, since the app takes one by itself', async function () {
+    const said = 'Fix it, two outs, and Casey runs for Sol.'
+    const rosterTools = rosterToolSchema()
+    const runs: [string, unknown] = ['addPlayer', { name: 'Babe Ruth' }]
+    const more = { keepsBases: true, rosterTools }
+    for (const api of apis) {
+      const picks = async (
+        index: number,
+        first: Array<[string, unknown]>,
+        second: Array<[string, unknown]> = []
+      ): Promise<Turn> => {
+        const it = interpreting(api, replying(api, first, second), said, more)
+        const turn = await it.start()
+        if (turn.kind !== 'ask') throw new Error(turn.kind)
+        expect(turn.options.map(option => option.roster?.length)).deep.equals([
+          undefined,
+          undefined,
+          1
+        ])
+        return await it.answer(index)
+      }
+      // "Runs" may be of the bases, so he is told that they stayed too.
+      expect(await picks(0, [twoOuts, runs])).deep.equals({
+        kind: 'actions',
+        actions: [setsTwo],
+        dropped: [rosterLeft, told('who is on base, which did not change')]
+      })
+      expect(await picks(1, [twoOuts, strike, runs])).deep.equals({
+        kind: 'actions',
+        actions: [aStrike],
+        dropped: [rosterLeft]
+      })
+      // Read again: the substitution alone is taken, and beside a play it is
+      // left out of it.
+      const alone = await picks(1, [twoOuts, runs], [runs])
+      expect(alone).deep.include({ actions: [], dropped: [] })
+      expect(alone.kind === 'actions' && alone.roster).has.length(1)
+      for (const second of [[strike, runs], [strike]])
+        expect(await picks(1, [twoOuts, runs], second)).deep.equals({
+          kind: 'actions',
+          actions: [aStrike],
+          dropped: [rosterLeft]
+        })
+    }
+  })
+
+  it('leaves an older app its reply, and a reply with no correction as it is', async function () {
+    const said = 'Strike three, that should be two outs.'
+    for (const api of apis) {
+      expect(
+        await interpreting(api, replying(api, [twoOuts]), said, {}).start()
+      ).deep.equals({ kind: 'actions', actions: [setsTwo], dropped: [] })
+      expect(
+        await interpreting(api, replying(api, [['undo', {}]]), said).start()
+      ).deep.include({ kind: 'error' })
+    }
+  })
+
+  it('shows the model the correction only when the app keeps the runners', async function () {
+    for (const keepsBases of [true, false, undefined]) {
+      const stub = provider([
+        call('c1', 'gameFlow', { kind: 'override', outs: 2 })
+      ])
+      const turn = await new Interpretation(
+        config(stub.fetch, { keepsBases }),
+        'ctx',
+        "That's two outs, fix it."
+      ).start()
+      expect(turn).deep.equals({
+        kind: 'actions',
+        actions: [
+          { type: 'gameFlow', kind: 'override', outs: 2, keepBases: true }
+        ],
+        dropped: []
+      })
+      const game = stub.sent[0].body.messages[1].content ?? ''
+      expect(game.includes('A CORRECTED OUT COUNT'), String(keepsBases)).equals(
+        keepsBases === true
+      )
+    }
   })
 
   it('works each rule as the issue reads it', function () {
@@ -559,14 +2644,16 @@ describe('dictation interpreter', function () {
     ])
     const kept = await new Interpretation(config(set.fetch), 'ctx', 'x').start()
     expect(kept.kind === 'actions' && kept.actions).deep.equals([
-      { type: 'gameFlow', kind: 'override', outs: 2 }
+      { type: 'gameFlow', kind: 'override', outs: 2, keepBases: true }
     ])
     // A flag an override does not act on, or one set false, changes nothing
-    // either: such an override would still clear the bases and lose the play.
+    // either, and keeping the runners changes nothing: such an override
+    // would still lose the play.
     for (const flags of [
       { clearPitcher: false },
       { keepAtBat: false },
       { keepAtBat: true },
+      { keepBases: true },
       { clearPitcher: false, keepAtBat: false }
     ]) {
       const flagged = provider([
@@ -579,8 +2666,12 @@ describe('dictation interpreter', function () {
       ).start()
       expect(turn.kind, JSON.stringify(flags)).equals('error')
     }
-    // The bottom of the inning, or bases set empty, is something set.
-    for (const fields of [{ top: false }, { bases: [] }]) {
+    // The bottom of the inning, or bases set empty, is something set. Only
+    // the one that leaves the bases out is marked to keep the runners.
+    for (const [fields, mark] of [
+      [{ top: false }, { keepBases: true }],
+      [{ bases: [] }, {}]
+    ]) {
       const meant = provider([
         call('c1', 'gameFlow', { kind: 'override', ...fields })
       ])
@@ -592,7 +2683,9 @@ describe('dictation interpreter', function () {
       expect(
         turn.kind === 'actions' && turn.actions,
         JSON.stringify(fields)
-      ).deep.equals([{ type: 'gameFlow', kind: 'override', ...fields }])
+      ).deep.equals([
+        { type: 'gameFlow', kind: 'override', ...fields, ...mark }
+      ])
     }
   })
 

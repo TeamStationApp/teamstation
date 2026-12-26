@@ -115,6 +115,7 @@ export function useRosterDictation({
   chat,
   question: asked,
   pending,
+  redraws = 0,
   onCreatePlayer,
   onCreateGuest,
   onStage
@@ -133,6 +134,12 @@ export function useRosterDictation({
   /** What the chat opens asking, about the last of those turns. */
   question?: RosterQuestion
   pending?: readonly ChosenRosterCommand[]
+  /**
+   * Counts the screen's redraws in place: with a new one the chat, its
+   * question and what is pending are taken from the props again, and what
+   * was said before it stages and shows nothing.
+   */
+  redraws?: number
   onCreatePlayer?: CreateRosterPlayer
   onCreateGuest?: (side: Side, player: PlayerDraft) => Promise<RosterEntry>
   onStage: (staged: StagedRoster) => void
@@ -141,11 +148,16 @@ export function useRosterDictation({
   chat: ReactNode
   /** Closes the chat: the draft it talked about is saved. */
   clear: () => void
-  /** Adds a line of its own to an open chat, such as the changes being discarded. */
-  note: (text: string) => void
-  /** Shows a refusal in the chat, opening one when the scorer had not dictated. */
-  problem: (text: string) => void
+  /**
+   * The draft goes back with everything begun on it: a sentence being said,
+   * worked out or asked about stages nothing any more, nor do players being
+   * made for one. An open chat says `text`, also over the redraw this brings.
+   */
+  discard: (text: string) => void
+  /** Players it named are being created: nothing else is taken meanwhile. */
   busy: boolean
+  /** A sentence is being worked out, from its release to its last change. */
+  working: boolean
 } {
   const [busy, setBusy] = useState(false)
   const pendingWrite = useRef(false)
@@ -182,6 +194,34 @@ export function useRosterDictation({
   }
   // Which player the scorer meant, when one said fits two or more.
   const [question, setQuestion] = useState<RosterQuestion | undefined>(asked)
+  const started = useRef(false)
+  /** Counts the drafts gone by: each redraw, and each one discarded. */
+  const drafts = useRef(0)
+  /** The draft the sentence being said, or worked out, began on. */
+  const saidOn = useRef(0)
+  /** A sentence is being said or worked out. */
+  const saying = useRef(false)
+  /** The line that said the draft was discarded. */
+  const discarded = useRef<number | undefined>(undefined)
+  const [drawn, setDrawn] = useState(redraws)
+  if (drawn !== redraws) {
+    setDrawn(redraws)
+    drafts.current++
+    // What was discarded last is said of no draft: that chat stays.
+    setTurns(list =>
+      chat == null && list.length > 0 && list.at(-1)?.key === discarded.current
+        ? list
+        : [...(chat ?? [])]
+    )
+    setQuestion(asked)
+    setBusy(false)
+    // Keys go on counting, as the turns before it are drawn a moment longer.
+    current.current = asked == null ? null : (chat?.at(-1)?.key ?? null)
+    pendingWrite.current = false
+    started.current = false
+    // Players being created for what was said are no longer waited for.
+    created.current = { gameId: options?.gameId, players: new Map() }
+  }
   const stage = async (said: readonly ChosenRosterCommand[]): Promise<void> => {
     if (pendingWrite.current) return
     const situation = { ...rosterSituation(game), runners, nextBatter }
@@ -230,6 +270,7 @@ export function useRosterDictation({
     }
     pendingWrite.current = true
     setBusy(true)
+    const under = drafts.current
     const completed = created.current.players
     const stillCurrent = (): boolean =>
       mounted.current && completed === created.current.players
@@ -251,7 +292,7 @@ export function useRosterDictation({
         addLines(staged.lines.map(text => ({ kind: 'done' as const, text })))
       }
     } catch (error: unknown) {
-      if (mounted.current)
+      if (mounted.current && under === drafts.current)
         addLines([
           {
             kind: 'problem',
@@ -262,11 +303,14 @@ export function useRosterDictation({
           }
         ])
     } finally {
-      pendingWrite.current = false
-      if (mounted.current) setBusy(false)
+      // A redraw, or a Cancel, has ended the wait already, and another may
+      // have begun.
+      if (under === drafts.current) {
+        pendingWrite.current = false
+        if (mounted.current) setBusy(false)
+      }
     }
   }
-  const started = useRef(false)
   const stagePending = useRef(stage)
   stagePending.current = stage
   useEffect(() => {
@@ -298,6 +342,8 @@ export function useRosterDictation({
     session: draft,
     log: options?.log ?? [],
     onActions: (transcript, actions, roster) => {
+      // The draft it was said about has gone, and its turn with it.
+      if (saidOn.current !== drafts.current) return
       const key = current.current
       setTurns(list =>
         list.map(turn =>
@@ -311,10 +357,18 @@ export function useRosterDictation({
     }
   })
   const { dictation } = controls
+  // The model's own question about a draft that has gone, asked before it went
+  // or since, is not drawn, and is dismissed.
+  const stale = saidOn.current !== drafts.current
+  const ask = stale ? null : dictation.ask
+  useEffect(() => {
+    if (stale && dictation.ask != null) dictation.dismiss()
+  })
   // A hold begins a turn, and drops a question left unanswered; what is
   // heard fills in its words.
   useEffect(() => {
     if (!dictation.holding) return
+    saidOn.current = drafts.current
     setQuestion(undefined)
     const key = next.current++
     current.current = key
@@ -331,17 +385,25 @@ export function useRosterDictation({
       list.map(turn => (turn.key === key ? { ...turn, said: text } : turn))
     )
   }, [dictation.text])
+  // A message about a sentence whose draft has gone is not shown. Any other,
+  // such as a microphone that cannot be opened, is.
   useEffect(() => {
-    if (dictation.message != null)
-      addLines([{ kind: 'problem', text: dictation.message }])
+    if (dictation.message == null) return
+    if (saying.current && saidOn.current !== drafts.current) return
+    addLines([{ kind: 'problem', text: dictation.message }])
   }, [dictation.message])
-  const { ask } = dictation
+  const heard = dictation.holding || dictation.busy
+  useEffect(() => {
+    saying.current = heard
+  }, [heard])
   return {
     busy,
+    working: busy || dictation.busy,
     control: controls.control,
     chat: (
       <RosterChat
         turns={turns}
+        askKey={ask?.question ?? question?.question}
         // Closing drops the turns, which leaves the staged changes, and the
         // question as its own dismiss does; the next turn opens it again.
         onClose={() => {
@@ -382,19 +444,30 @@ export function useRosterDictation({
       current.current = null
       setTurns([])
     },
-    note: text => {
+    discard: text => {
+      drafts.current++
       current.current = null
+      setQuestion(undefined)
+      if (pendingWrite.current) {
+        pendingWrite.current = false
+        setBusy(false)
+        created.current = { gameId: options?.gameId, players: new Map() }
+      }
       const key = next.current++
+      discarded.current = key
       setTurns(list =>
         list.length === 0
           ? list
-          : [...list, { key, lines: [{ kind: 'done', text }] }]
+          : [
+              // A sentence no word of which was heard goes.
+              ...list.filter(
+                turn =>
+                  turn.lines.length > 0 ||
+                  turn.said !== lstrings.dictation_ellipsis
+              ),
+              { key, lines: [{ kind: 'done', text }] }
+            ]
       )
-    },
-    problem: text => {
-      current.current = null
-      const key = next.current++
-      setTurns(list => [...list, { key, lines: [{ kind: 'problem', text }] }])
     }
   }
 }

@@ -154,6 +154,10 @@ const round = (n: number): number => Math.round(n * 10) / 10
 const shown = (t: MotionTrack): string =>
   t.content === undefined ? t.label : `${t.label}: ${t.content}`
 
+/** The words a text leaf draws. */
+const words = (t: MotionTrack): string | undefined =>
+  t.content ?? (t.text ? t.label : undefined)
+
 /**
  * Each track's box in every frame (undefined where it is not on the page),
  * from full frames or from the sampler's frames of changes.
@@ -255,13 +259,16 @@ export function analyzeMotion(
         track.swapOf !== undefined && swaps.get(track.swapOf) === i
       if (swapped) {
         const was = s.tracks[track.swapOf!]
-        flags.push({
-          kind: 'swap',
-          elements: [was.label, name],
-          frames: [i - 1, i],
-          times: [ts[i - 1], ts[i]],
-          detail: `"${shown(was)}" became "${shown(track)}" at full opacity in one frame`
-        })
+        // The same words under another name (a text on its way out gives up
+        // its test id): nothing drawn has changed.
+        if (words(was) === undefined || words(was) !== words(track))
+          flags.push({
+            kind: 'swap',
+            elements: [was.label, name],
+            frames: [i - 1, i],
+            times: [ts[i - 1], ts[i]],
+            detail: `"${shown(was)}" became "${shown(track)}" at full opacity in one frame`
+          })
       } else if (
         !seen(a, v) &&
         (mounted ? wholeInView(b, v) : full(b, v)) &&
@@ -343,6 +350,8 @@ export function analyzeMotion(
         if (a[4] <= GONE || b[4] <= GONE) continue
         const d = edgeOf(b, edge) - edgeOf(a, edge)
         if (Math.abs(d) <= jump) continue
+        // Transparent on either side, nobody saw it at both places.
+        if (a[4] <= GONE || b[4] <= GONE) continue
         const step = (k: number): number | undefined => {
           const p = series[k - 1]
           const q = series[k]

@@ -31,18 +31,18 @@ export function rosterDirty(
 }
 
 /**
- * Whether Save Rosters is lit: the draft validates, and it holds a change, a
- * lineup the game has not accepted yet, or a coach's changed game plan. A
- * lineup the game does not hold is a pending change, so saving it as it
- * stands is how it is accepted; once it is, Save waits for a change again.
+ * Whether Save Rosters is lit: the draft validates, and it holds a change, or
+ * a coach's changed game plan, or a coach is shown a default lineup that only
+ * saving applies (`defaultWaiting`). A lineup nobody has accepted is no
+ * reason: it counts as saved.
  */
 export function rosterSavable(
   dirty: boolean,
-  unaccepted: boolean,
+  defaultWaiting: boolean,
   problem: string | undefined,
   planChanged = false
 ): boolean {
-  return problem == null && (dirty || unaccepted || planChanged)
+  return problem == null && (dirty || defaultWaiting || planChanged)
 }
 
 /** A side's batting order as the game plan names its rows. */

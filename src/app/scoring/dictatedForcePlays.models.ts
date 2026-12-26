@@ -39,7 +39,7 @@ import type { ScoringState } from './scoringTypes'
  * It reads new fields optionally for that reason.
  */
 const logOnly = process.env.TS_FORCE_PLAYS_LOG_ONLY === '1'
-const F = { SS: 14, B1: 12, B3: 15, LF: 16 }
+const F = { P: 10, C: 11, SS: 14, B1: 12, B2: 13, B3: 15, LF: 16 }
 const FIRST = 5
 const SECOND = 6
 const THIRD = 7
@@ -172,8 +172,55 @@ const CASES: Case[] = [
         pitched: true
       })
     }
+  },
+  {
+    name: 'L10',
+    said: '5-4 double play.',
+    bases: { first: FIRST, second: SECOND },
+    outs: 0,
+    check: ended => {
+      fiveFour(ended)
+      expect(ended.runs).equals(0)
+    }
+  },
+  {
+    name: 'L11',
+    said: '5-4 double play, batter safe at first.',
+    bases: { first: FIRST, second: SECOND, third: THIRD },
+    outs: 0,
+    check: ended => {
+      fiveFour(ended)
+      expect(ended.runs).equals(1)
+    }
+  },
+  {
+    name: 'L12',
+    said: '1-2-3 double play.',
+    bases: { first: FIRST, second: SECOND, third: THIRD },
+    outs: 0,
+    check: ended => {
+      expect(ended.outs).equals(2)
+      expect(ended.runs).equals(0)
+      expect(ended.bases).deep.equals([null, FIRST, SECOND])
+      expect(ended.pictures).deep.equals([
+        'hit',
+        `${F.P}>${F.C}`,
+        `${F.C}>${F.B1}`
+      ])
+    }
   }
 ]
+
+/** The tag at third, the throw to second, and the batter alone on first. */
+function fiveFour(ended: Ended): void {
+  expect(ended.outs).equals(2)
+  expect(ended.bases).deep.equals([ended.batter, null, null])
+  expect(ended.pictures).deep.equals([
+    'hit',
+    `${F.B3}>${F.B3}`,
+    `${F.B3}>${F.B2}`
+  ])
+}
 
 function game(c: { bases: Case['bases']; outs: number }): ScoringState {
   const state = initialScoringState(scoringSession(gameFixture), true)
@@ -270,7 +317,8 @@ describe('dictated force plays, live', function () {
           model: 'claude-haiku-5-5',
           api: 'messages',
           tools: toolSchema().filter(t => t.name !== 'lineup'),
-          rosterTools: rosterToolSchema()
+          rosterTools: rosterToolSchema(),
+          keepsBases: true
         },
         `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
         c.said

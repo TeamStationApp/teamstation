@@ -51,12 +51,22 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'phone-window': async ctx => {
-      const r = await openRosters(ctx, { width: 390, height: 844 })
+      const r = await openRosters(
+        ctx,
+        { width: 390, height: 844 },
+        { watchWrites: true }
+      )
       await r.rosters()
-      await r.check('one-cancel-no-player-form', async () => {
+      await r.check('one-back-no-player-form', async () => {
         expect(
           await r.read(
             () => document.querySelectorAll('[aria-label="Cancel"]').length
+          ),
+          'Nothing to cancel'
+        ).equals(0)
+        expect(
+          await r.read(
+            () => document.querySelectorAll('[aria-label="Back"]').length
           )
         ).equals(1)
         expect(
@@ -103,6 +113,9 @@ export default defineHarness({
       await r.tap('Clear P')
       await r.shown(source)
       await r.tap('Cancel')
+      await r.shown('[aria-label="Clear P"]')
+      await r.tap('Back')
+      await r.gone('[aria-label="Save Rosters"]')
       await r.rosters('Defense')
       await r.shown('[aria-label="Clear P"]')
       // Players are made on the roster.
@@ -135,8 +148,10 @@ export default defineHarness({
               ) != null
           )
         ).equals(true)
-        expect(r.unexpected).deep.equals([])
+        // Every change was cancelled, and the player never created.
+        await r.scorer.game.settle({ writes: [] })
       })
+      await r.scorer.finished()
     }
   }
 })

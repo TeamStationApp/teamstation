@@ -6,7 +6,13 @@ import { typeIntoField } from '../../../core/typeInto'
 import type { Page } from '../../../core/web'
 import { fieldRef } from '../../appFieldIds'
 import { scriptLiteral } from '../../pageScript'
-import { enabled, pressControl } from '../webScorer'
+import {
+  openScoringBrowser,
+  pageFor,
+  requestList,
+  type WatchOptions
+} from '../scoringPage'
+import { enabled, pressControl, type WebScorer, webScorer } from '../webScorer'
 
 /**
  * The scoring screen's roster editor, defense, overrides and sheets in the
@@ -109,8 +115,10 @@ export interface Rosters {
   web: WebSession
   m: any
   page: Page
-  /** Writes the page sent that the screen makes only by mistake. */
+  /** Writes the page sent that the screen makes only by mistake; needs `observeNetwork`. */
   unexpected: string[]
+  /** What opens the game's pages, and with `watchWrites` accounts for their writes. */
+  scorer: WebScorer
   /** A player's gumbo id, as `data-roster-player` holds it: `away1` … `home9`. */
   player: (side: 'away' | 'home', n: number) => string
   /** Presses the visible, enabled control labelled `label`, once it is still. */
@@ -180,6 +188,10 @@ export interface RostersParts {
   ctx: HarnessContext
   world: FixtureManifest
   web: WebSession
+  /** What the session was opened with: `observeNetwork` keeps `unexpected`. */
+  asked?: Emulation & WatchOptions
+  /** The page as it is read: the session's own for `asked` unless given. */
+  page?: Page
   /** A wait between looks for a page that has not settled; 100 ms by default. */
   pause?: (ms: number) => Promise<void>
 }
@@ -193,15 +205,18 @@ export function rostersOn({
   ctx,
   world,
   web,
+  asked = {},
+  page = pageFor(web, asked),
   pause = sleep
 }: RostersParts): Rosters {
-  const { m, page } = web
-  const unexpected: string[] = []
-  page.on('request', request => {
-    const url = new URL(request.url())
-    if (unexpectedWrite(request.method(), url.pathname))
-      unexpected.push(`${request.method()} ${url.pathname}`)
-  })
+  const { m } = web
+  const unexpected = requestList<string>(asked, '`unexpected`')
+  if (asked.observeNetwork === true)
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (unexpectedWrite(request.method(), url.pathname))
+        unexpected.push(`${request.method()} ${url.pathname}`)
+    })
   let held: PointerType | undefined
   const until: Rosters['until'] = async (what, fn, args = [], options = {}) => {
     try {
@@ -236,6 +251,11 @@ export function rostersOn({
     m,
     page,
     unexpected,
+    scorer: webScorer(web, ctx.stack.origin, {
+      page,
+      watchWrites: asked.watchWrites,
+      watched: { ctx, world }
+    }),
     player: (side, n) => {
       const id = world.ids[`${side}${n}`]
       if (id == null) throw new Error(`The world has no ${side}${n}`)
@@ -412,14 +432,15 @@ export function revealScript(css: string): string {
 
 /**
  * Seeds the `scoring-field` world, opens the runner's browser at `size`
- * (with `emulation`), signs the scorer in through the password form, and
+ * (with `emulation`, `observeNetwork` among it for a row that asserts on
+ * `unexpected`), signs the scorer in through the password form, and
  * opens the world's game on the scoring screen. `prepare` runs on the seeded
  * world before the page opens, for state the page reads as it loads.
  */
 export async function openRosters(
   ctx: HarnessContext,
   size: { width: number; height: number },
-  emulation: Emulation = {},
+  emulation: Emulation & WatchOptions = {},
   prepare?: (world: FixtureManifest) => Promise<void>
 ): Promise<Rosters> {
   const world = await ctx.fixture(WORLD)
@@ -432,7 +453,7 @@ export async function openOn(
   ctx: HarnessContext,
   world: FixtureManifest,
   size: { width: number; height: number },
-  emulation: Emulation = {}
+  emulation: Emulation & WatchOptions = {}
 ): Promise<Rosters> {
   const control = ctx.stack.control
   if (control == null)
@@ -442,19 +463,18 @@ export async function openOn(
   // The sign-in form is laid out for a whole phone: a short window signs in
   // at a phone's height and is then sized as the scenario asks.
   const signIn = signInSize(size)
-  const web = await ctx.browser(signIn, {
-    observeNetwork: true,
-    ...emulation
-  })
-  web.page.setDefaultTimeout(15000)
+  const { session: web, page } = await openScoringBrowser(
+    ctx,
+    signIn,
+    emulation
+  )
+  page.setDefaultTimeout(15000)
   await web.m.openLink({ link: `${ctx.stack.origin}/` })
   await ctx.signIn(SCORER, web.m)
   if (signIn.height !== size.height) await web.resize(size)
   // Writes are watched from the scoring screen on: the sign-in's are its own.
-  const rosters = rostersOn({ ctx, world, web })
-  await web.m.openLink({
-    link: `${ctx.stack.origin}/games/${world.ids.game}/score`
-  })
+  const rosters = rostersOn({ ctx, world, web, asked: emulation, page })
+  await rosters.scorer.go(`/games/${world.ids.game}/score`)
   await rosters.shown(enabled('Open scoring menu'), 30000)
   return rosters
 }

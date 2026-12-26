@@ -10,11 +10,9 @@ import {
 } from '../common/gumbo/reference'
 import { idPrefixes, makeId } from '../common/ids'
 import { ROLE_FLAGS, ROLES } from '../common/roles'
+import { SCORING_FEATURES } from '../common/scoring/actions'
 import { PITCH_TYPE_CODES } from '../common/scoring/pitchType'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../common/scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from '../common/scoring/teamRecord'
 import { routesOf } from '../test/routeTable'
 import type { PooledDatabase } from './db/database'
 import type { MediaContext } from './media/mediaContext'
@@ -1047,6 +1045,9 @@ describe('the API document', function () {
       playback.parameters.map((param: { name: string }) => param.name)
     ).includes(SCORING_FEATURE_HEADER)
     expect(playback.description).includes('runner-chain-v1')
+    expect(path.get.description).includes('kept-bases-v1')
+    expect(path.post.description).includes('kept-bases-v1')
+    expect(playback.description).includes('kept-bases-v1')
     expect(playback.responses).has.property('503')
     const record = (document.components as Record<string, any>).schemas
       .TeamStationRecord
@@ -1054,6 +1055,9 @@ describe('the API document', function () {
     expect(record.properties.requiredFeatures.items.type).equals('string')
     expect(record.properties.requiredFeatures.description).includes(
       'betweenPitches'
+    )
+    expect(record.properties.requiredFeatures.description).includes(
+      'kept-bases-v1'
     )
   })
 

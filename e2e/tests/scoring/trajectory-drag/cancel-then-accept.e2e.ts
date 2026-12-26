@@ -50,7 +50,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'fielder-placed-cancelled-then-accepted': async ctx => {
-      await withGame(ctx, {}, async desk => {
+      await withGame(ctx, { observeNetwork: true }, async desk => {
         await press(desk, 'Swing in Play')
         await press(desk, 'Single')
         await shown(desk, 'canvas[data-field-ready="true"]')

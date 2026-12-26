@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { SAVED_PLAY } from '../../../rigs/scoring/gameWrites'
 import {
   type ScoringWeb,
   withScoring
@@ -16,6 +17,13 @@ import {
 
 const balls = (n: number): string => `[aria-label*=" ${n} balls "]`
 const SWAPPED = '[aria-label^="Hawks 0 · Owls 0"]'
+
+/** A stored value that must be this one. */
+const is =
+  (value: unknown) =>
+  (after: unknown): void => {
+    expect(after).equals(value)
+  }
 
 /**
  * Back to the Score screen, and Full game scoring again once the scoring
@@ -73,7 +81,11 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'every-pitch-reaches-server': async ctx => {
-      await withScoring(ctx, { path: game => `/games/${game}` }, async s => {
+      const setup = {
+        path: (game: string) => `/games/${game}`,
+        watchWrites: 'bodies' as const
+      }
+      await withScoring(ctx, setup, async s => {
         await s.startScoring()
         await s.shown('canvas')
         await s.tap('Ball')
@@ -139,7 +151,60 @@ export default defineHarness({
               500
             )
             expect(await s.has(balls(2))).equals(true)
-            expect(s.unexpected, 'writes that are not saves').deep.equals([])
+            const { game } = s.scorer
+            const swap = `/api/v1${s.path('/swap-sides')}`
+            const { awayTeam, homeTeam } = s.world.ids
+            /** What the swap itself moved: who is home, who is away. */
+            const swapped = {
+              'events.halves': (after: unknown) => {
+                expect(after).deep.equals([homeTeam, awayTeam])
+              },
+              'lineups.away.teamId': is(homeTeam),
+              'lineups.away.teamName': is('Hawks'),
+              'lineups.home.teamId': is(awayTeam),
+              'lineups.home.teamName': is('Owls'),
+              'game.awayTeamId': is(homeTeam),
+              'game.awayTeamName': is('Hawks'),
+              'game.homeTeamId': is(awayTeam),
+              'game.homeTeamName': is('Owls'),
+              // One swap: a save made before it is told so.
+              'events.generation': is(1),
+              'lineups.generation': is(1),
+              'game.generation': is(1)
+            }
+            const sent = (await s.page.evaluate(
+              'window.__requestWatch.sent.length'
+            )) as number
+            const writes = await game.settle({
+              // Every request but the one swap is a save.
+              writes: [
+                game.saves(sent - 1),
+                { method: 'POST', path: swap, count: 1 }
+              ],
+              changes: {
+                ...SAVED_PLAY,
+                ...swapped,
+                'events.currentPlay': after => {
+                  expect(after.about.atBatIndex).equals(0)
+                  expect(after.count).include({ balls: 2, strikes: 0, outs: 0 })
+                }
+              }
+            })
+            // A write whose request was cut goes out again, until the server
+            // answers it: how often depends on how long it was held. Each
+            // time it is the same write, byte for byte, so with those left
+            // out the presses remain, the two pitches after the swap as one.
+            const once = writes.filter(
+              ({ path, body }, i) =>
+                path !== writes[i - 1]?.path || body !== writes[i - 1]?.body
+            )
+            expect(
+              once.map(({ path, body }) =>
+                path === swap
+                  ? 'swap'
+                  : JSON.parse(body!).currentPlay.count.balls
+              )
+            ).deep.equals([1, 2, 3, 'swap', 2])
           }
         })
       })

@@ -608,4 +608,43 @@ describe('a save of plays an older build queued', function () {
     }
     expect(failure).property('message', 'offline')
   })
+  it('holds a fold-7 save when either copy has an override that keeps the runners', async function () {
+    const withOverride = async (
+      fields: Partial<Extract<ScoringAction, { type: 'gameFlow' }>>
+    ): Promise<StoredGame> => {
+      const store = memoryStore()
+      const scorer = await ScoringSession.open(store, game.id, context)
+      applied(scorer, [
+        ...walk,
+        ...walk,
+        { type: 'gameFlow', kind: 'override', outs: 1, ...fields },
+        ball
+      ])
+      await scorer.flush()
+      return copied(store.games.get(game.id)!)
+    }
+    const kept = await withOverride({ keepBases: true })
+    const unmarked = await withOverride({})
+    const listed = await withOverride({ bases: [102, 101, null] })
+    expect(
+      await olderSaveFoldsAlike(7, { held: async () => kept, server: unread })
+    ).equals(false)
+    expect(
+      await olderSaveFoldsAlike(7, {
+        held: async () => unmarked,
+        server: async () => kept
+      })
+    ).equals(false)
+    for (const stored of [unmarked, listed])
+      expect(
+        await olderSaveFoldsAlike(7, {
+          held: async () => stored,
+          server: async () => stored
+        })
+      ).equals(true)
+    expect(FOLD_VERSION).equals(8)
+    expect(
+      await olderSaveFoldsAlike(8, { held: unread, server: unread })
+    ).equals(true)
+  })
 })

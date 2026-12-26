@@ -120,11 +120,11 @@ class FakeChanges implements GameChanges {
   }
 }
 
+/** Every read answered, and what comes or goes in its place. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 3; i++)
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0))
-    })
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 300))
+  })
 }
 
 describe('a roster screen following the lineups', function () {
@@ -154,6 +154,7 @@ describe('a roster screen following the lineups', function () {
     host.querySelectorAll('[aria-label^="Reorder "]').length
   /** The last batter taken out of the lineup: the draft is dirty. */
   const dirty = async (): Promise<void> => {
+    await click('Lineup')
     const remove = [
       ...host.querySelectorAll<HTMLElement>('[aria-label^="Remove "]')
     ].at(-1)
@@ -176,12 +177,12 @@ describe('a roster screen following the lineups', function () {
   ): Promise<{
     changes: FakeChanges
     reloads: () => number
-    cancels: () => number
+    closes: () => number
     live: () => RosterLive
   }> {
     const changes = new FakeChanges()
     let reloads = 0
-    let cancels = 0
+    let closes = 0
     let live: RosterLive | undefined
     function Screen(): React.ReactElement {
       const [changed, setChanged] = useState(false)
@@ -204,15 +205,14 @@ describe('a roster screen following the lineups', function () {
       }, [start, stop])
       return (
         <RosterEditor
-          key={read}
+          redraws={read}
           state={state}
           audience={audience}
           {...(audience === 'coach' ? { fixedSide: 'away' as const } : {})}
           conflict={following.conflict}
           onDirtyChange={setChanged}
-          onCancel={() => {
-            cancels++
-            following.clear()
+          onClose={() => {
+            closes++
           }}
           onReload={() => {
             following.clear()
@@ -239,7 +239,7 @@ describe('a roster screen following the lineups', function () {
     return {
       changes,
       reloads: () => reloads,
-      cancels: () => cancels,
+      closes: () => closes,
       live: () => live!
     }
   }
@@ -255,7 +255,7 @@ describe('a roster screen following the lineups', function () {
 
   it('warns over a dirty draft and keeps it; Cancel goes back to theirs', async function () {
     expect(lstrings.scoring_roster_conflict).equals(BANNER)
-    const { changes, reloads, cancels } = await mount('scorekeeper')
+    const { changes, reloads, closes } = await mount('scorekeeper')
     await dirty()
     expect(lineup()).equals(8)
     await changes.lineups('d2')
@@ -263,8 +263,10 @@ describe('a roster screen following the lineups', function () {
     expect(banner()).equals(BANNER)
     expect(lineup()).equals(8)
     await click('Cancel')
-    expect(cancels()).equals(1)
+    expect(reloads()).equals(1)
+    expect(closes()).equals(0)
     expect(banner()).equals(null)
+    expect(lineup()).equals(9)
   })
 
   it('reads theirs in once a warned draft is clean again', async function () {

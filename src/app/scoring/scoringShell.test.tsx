@@ -295,6 +295,57 @@ describe('scoring shell and exit', function () {
     await click('Home')
     expect(currentRoute()).include({ name: 'game', gameId: 'g1' })
   })
+  it('asks on browser Back over a roster being edited, and goes to the scoring choices once it is discarded', async function () {
+    fixtureFetch()
+    showRoute({ name: 'scoreOptions', gameId: 'g1' }, true)
+    showRoute({ name: 'scoreGame', gameId: 'g1' })
+    await render(<App />)
+    // No animation ends here, so each modal takes the whole of its time limit.
+    const until = async (what: string, holds: () => boolean): Promise<void> => {
+      for (let turn = 0; turn < 1500 && !holds(); turn++)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 10))
+        })
+      expect(holds(), what).equals(true)
+    }
+    const asked = (): boolean =>
+      document.querySelector('[aria-label="Discard"]') != null
+    // Drawn, it takes a tap only once the menu's sheet has gone.
+    const answerable = (): boolean => {
+      let at = document.querySelector('[aria-label="Discard"]')
+      if (at == null) return false
+      for (; at != null; at = at.parentElement)
+        if (getComputedStyle(at).pointerEvents === 'none') return false
+      return true
+    }
+    const back = async (): Promise<void> => {
+      await act(async () => {
+        window.history.back()
+      })
+      await until('the question', answerable)
+    }
+    await until(
+      'the scorer',
+      () => document.querySelector('[aria-label="Open scoring menu"]') != null
+    )
+    await click('Open scoring menu')
+    await click('Set Team Rosters')
+    await click('Lineup')
+    const label = document
+      .querySelector('[aria-label^="Remove "]')!
+      .getAttribute('aria-label')!
+    await click(label)
+    await back()
+    expect(currentRoute().name).equals('scoreGame')
+    await click('Keep editing')
+    await until('the question gone', () => !asked())
+    expect(currentRoute().name).equals('scoreGame')
+    expect(document.querySelector(`[aria-label="${label}"]`)).equals(null)
+    await back()
+    await click('Discard')
+    await until('the choices', () => currentRoute().name === 'scoreOptions')
+    expect(currentRoute()).include({ name: 'scoreOptions', gameId: 'g1' })
+  })
   it('has a visible failure exit, retries the load, and ignores a late response after unmount', async function () {
     const client = new TeamStationClient({ baseUrl: '/api/v1' })
     let loads = 0

@@ -37,7 +37,11 @@ export default defineHarness({
     exit: async ctx => {
       await withField(
         ctx,
-        { size: { width: 1200, height: 900 }, refuse: 'game' },
+        {
+          size: { width: 1200, height: 900 },
+          refuse: 'game',
+          observeNetwork: true
+        },
         async f => {
           await f.until(
             `String(document.body.textContent).includes('Unable to load scoring.')`

@@ -219,4 +219,25 @@ describe('scoped scoring presentation', () => {
     })
     expect(presses).equals(2)
   })
+
+  it('eases a pill to its filled look while it is held, and back once let go', async () => {
+    await mount(<ScoringPill label="Held position" onPress={() => undefined} />)
+    const pill = node('Held position')
+    const fill = (): string => css(pill).backgroundColor
+    const hold = async (type: 'keydown' | 'keyup'): Promise<void> => {
+      await act(async () => {
+        pill.dispatchEvent(
+          new window.KeyboardEvent(type, { bubbles: true, key: 'Enter' })
+        )
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 400))
+      })
+    }
+    const rest = fill()
+    await hold('keydown')
+    expect(fill()).not.equals(rest)
+    await hold('keyup')
+    expect(fill()).equals(rest)
+  })
 })

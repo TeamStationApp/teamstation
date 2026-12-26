@@ -113,6 +113,8 @@ export default defineHarness({
       if (!closed && (await present(s, '[aria-label="First Name"]')))
         await s.m.pressKey({ key: 'escape' })
       await gone(s, '[aria-label="First Name"]')
+      await tap(s, 'Lineup')
+      await shown(s, '[data-roster-target="roster"] [data-roster-player]')
       const rows = await roster(s)
       await ctx.checkpoint(
         'roster-by-number',
@@ -162,7 +164,9 @@ export default defineHarness({
         },
         s.m
       )
+      // Cancel drops the added batter and stays; Back closes the sheet.
       await tap(s, 'Cancel')
+      await tap(s, 'Back')
     }
   }
 })

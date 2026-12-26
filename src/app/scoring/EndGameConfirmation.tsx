@@ -1,10 +1,10 @@
-import React, { createContext, useContext, useMemo, useState } from 'react'
+import React, { useMemo } from 'react'
 import { Text, View } from 'react-native'
 
 import { applyAction, endGameFiling } from '../../common/scoring/session'
 import { copyGame, type GameState } from '../../common/scoring/state'
 import { useTheme } from '../theme/ThemeContext'
-import { ScoringButton, ScoringSheet } from './ScoringSheet'
+import { ScoringButton } from './ScoringSheet'
 
 export function EndGameConfirmation({
   session,
@@ -53,51 +53,5 @@ export function EndGameConfirmation({
         onPress={onConfirm}
       />
     </View>
-  )
-}
-
-/** Decision sheets reuse their presented modal, so Cancel returns to the same choice on iOS. */
-export const EndGameContext = createContext<React.ReactElement | null>(null)
-
-export function useDecisionEndGame(): {
-  button: React.ReactElement | null
-  confirmation: React.ReactElement | null
-  handleCancel: () => void
-} {
-  const content = useContext(EndGameContext)
-  const [asking, setAsking] = useState(false)
-  return {
-    button:
-      content == null ? null : (
-        <ScoringButton
-          row
-          label="End Game"
-          onPress={() => {
-            setAsking(true)
-          }}
-        />
-      ),
-    confirmation: asking ? content : null,
-    handleCancel: () => {
-      setAsking(false)
-    }
-  }
-}
-
-export function ScoringDecisionSheet(
-  props: React.ComponentProps<typeof ScoringSheet>
-): React.ReactElement {
-  const end = useDecisionEndGame()
-  if (end.confirmation != null)
-    return (
-      <ScoringSheet title="End Game" onClose={end.handleCancel}>
-        {end.confirmation}
-      </ScoringSheet>
-    )
-  return (
-    <ScoringSheet {...props}>
-      {props.children}
-      {end.button}
-    </ScoringSheet>
   )
 }

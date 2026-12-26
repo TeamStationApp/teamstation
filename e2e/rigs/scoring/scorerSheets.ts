@@ -16,6 +16,7 @@ import { appLink } from '../app/pointAtStack'
 import { fieldRef } from '../appFieldIds'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
+import { withReader } from '../readerSession'
 import { safeSwipe } from '../swipeSafety'
 
 /**
@@ -297,6 +298,26 @@ export function offWindow(
   )
 }
 
+/** The roster sheet's Roster list, which ends where the footer begins. */
+export const ROSTER_LIST = 'Edit roster players'
+
+/**
+ * Whether `node` is a row of the roster sheet's list whose middle, where a
+ * tap presses, is scrolled out of the list. The tree still gives such a row
+ * its whole box, and a tap there presses what is drawn past the list's edge
+ * (the footer's microphone).
+ */
+export function outOfList(nodes: Node[], node: Node): boolean {
+  const list = nodes.find(one => one.id === ROSTER_LIST)
+  return (
+    list?.bounds != null &&
+    list !== node &&
+    node.bounds != null &&
+    flat(list).includes(node) &&
+    offWindow(node.bounds, list.bounds)
+  )
+}
+
 /** The control Safari draws on the field without naming it to the hierarchy. */
 export const EMPTY_PITCHER = 'Assign P'
 
@@ -335,13 +356,17 @@ export function scorerOn(
   ): Promise<{
     node: Node | undefined
     window: Node['bounds']
+    /** Scrolled out of the list it is a row of. */
+    out: boolean
   }> => {
     const all = flat((await m.hierarchy()) as Node)
+    const node =
+      named(pageOf(all), label) ??
+      (phoneBrowser && SAFARI_OWN.has(label) ? named(all, label) : undefined)
     return {
-      node:
-        named(pageOf(all), label) ??
-        (phoneBrowser && SAFARI_OWN.has(label) ? named(all, label) : undefined),
-      window: windowOf(all)
+      node,
+      window: windowOf(all),
+      out: node != null && outOfList(all, node)
     }
   }
   const point = async (x: number, y: number): Promise<void> => {
@@ -437,15 +462,17 @@ export function scorerOn(
       await pause()
       return
     }
-    if (offWindow(look.node.bounds, look.window)) {
-      // Drawn past the window's edge (a row a list grew by pushed it below
-      // the fold): scrolled into view and looked for again, never pressed
-      // off screen, where maestro-d refuses the point.
+    if (look.out || offWindow(look.node.bounds, look.window)) {
+      // Drawn past the window's edge, or its list's (a row a list grew by
+      // pushed it below the fold): scrolled into view and looked for again,
+      // never pressed off screen, where maestro-d refuses the point, nor
+      // under the roster's footer, whose microphone would take the tap.
       await reach(label)
       look = await pressable(label)
       if (
         look.node?.bounds == null ||
         look.window == null ||
+        look.out ||
         offWindow(look.node.bounds, look.window)
       )
         throw new Error(`${label} is drawn off screen, even once reached`)
@@ -831,7 +858,7 @@ export async function openScorer(
   const origin = ctx.stack.origin
   await clearSignInLimits(ctx)
   if (ctx.surface === 'web-chromium') {
-    const session = await ctx.browser(size)
+    const session = withReader(await ctx.browser(size))
     await session.m.openLink({ link: `${origin}/sign-in` })
     await ctx.signIn(role, session.m)
     return scorerOn(session.m, ctx.surface, origin, ctx.artifact, session)

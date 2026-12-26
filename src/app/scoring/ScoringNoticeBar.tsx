@@ -1,6 +1,15 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { Platform, Text, View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
+import { EASE_OUT } from '../components/presenceMotion'
+import { Swapped, useSwappedOut } from '../components/Swapped'
 import type { ScoringFrame } from '../field/scoringFrame'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
@@ -11,6 +20,25 @@ import type { ScoringNotice } from './scoringNotice'
 const LINE_HEIGHT = 16
 const DEFAULT_SIZE = 13
 const MIN_SIZE = 11
+
+// The bar picks its motion from `reducedMotion`, so Reanimated must not skip
+// it as well. It leaves quicker than it came, and fades quicker than it
+// slides.
+const timed = (
+  duration: number
+): {
+  duration: number
+  easing: typeof EASE_OUT
+  reduceMotion: ReduceMotion
+} => ({
+  duration,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+})
+const SLIDE_IN = timed(220)
+const SLIDE_OUT = timed(160)
+const FADE_IN = timed(160)
+const FADE_OUT = timed(120)
 
 /**
  * What the fit reads of the web's page, typed here because the phone's build
@@ -97,6 +125,8 @@ function NoticeText({
   width: number
 }): React.ReactElement {
   const theme = useTheme()
+  // Words that have given way to the next answer to no name.
+  const swappedOut = useSwappedOut()
   const candidate = compact ?? notice.text
   const availableWidth = Math.max(1, width - 16)
   const webSize = useFittedNoticeFont(
@@ -147,7 +177,8 @@ function NoticeText({
       )}
       <Text
         testID={
-          notice.text === 'Saving…' || notice.text.startsWith('Not saved:')
+          !swappedOut &&
+          (notice.text === 'Saving…' || notice.text.startsWith('Not saved:'))
             ? 'scoringSaveStatus'
             : undefined
         }
@@ -166,14 +197,23 @@ function NoticeText({
 interface Display {
   notice: ScoringNotice
   compact?: string
+  held?: HeldGameControl
 }
 
+/**
+ * The scoring screen's notice, in the strip at the bottom of the window. It
+ * slides up from the strip's bottom edge and back down, or, with Reduce
+ * Motion on, fades in its place; new words cross-fade in a bar that stays.
+ * On its way out it is drawn as it last was, and takes no taps. A held
+ * game's notice stays while its sheet does, also past the end of the hold.
+ */
 export function ScoringNoticeBar({
   frame,
   reducedMotion,
   notice,
   compact,
   held,
+  stands = false,
   onSettled
 }: {
   frame: Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
@@ -181,89 +221,103 @@ export function ScoringNoticeBar({
   notice: ScoringNotice | null
   compact?: string
   held?: HeldGameControl
+  /**
+   * A notice there as the bar is first drawn stands in its place, coming
+   * with the sheet the bar is in front of, rather than sliding in.
+   */
+  stands?: boolean
   onSettled: (arrived: boolean) => void
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
-  // Progress, rather than pixels, keeps an in-flight slide flush on rotation.
-  const [progress] = useState(() => new Animated.Value(1))
-  const [exiting, setExiting] = useState<Display>()
-  const shown = notice != null
+  const [sheetDrawn, setSheetDrawn] = useState(false)
   const last = useRef<Display | undefined>(undefined)
+  const given: Display | undefined =
+    notice == null
+      ? undefined
+      : { notice, compact, held: notice.kind === 'held' ? held : undefined }
+  // Its sheet would go in one frame with the notice that opened it.
+  const kept = sheetDrawn && given?.held == null && last.current?.held != null
+  if (given != null && !kept) last.current = given
+  const shown = given != null || kept
+  const [drawn, setDrawn] = useState(shown)
+  if (shown && !drawn) setDrawn(true)
+  // A share of the strip's height, rather than points, keeps a slide under
+  // way flush on rotation.
+  const up = useSharedValue(stands && shown ? 1 : 0)
+  const gone = useCallback(() => {
+    setDrawn(false)
+  }, [])
   useLayoutEffect(() => {
-    if (notice != null) last.current = { notice, compact }
-  }, [notice, compact])
-  useLayoutEffect(() => {
-    if (!shown && !reducedMotion) setExiting(last.current)
-    if (reducedMotion || (!shown && last.current == null)) {
-      progress.setValue(shown ? 0 : 1)
-      setExiting(undefined)
-      if (!shown) last.current = undefined
+    if (shown) {
+      up.value = withTiming(1, reducedMotion ? FADE_IN : SLIDE_IN)
       return
     }
-    const slide = Animated.timing(progress, {
-      toValue: shown ? 0 : 1,
-      duration: 200,
-      useNativeDriver: Platform.OS !== 'web'
+    up.value = withTiming(0, reducedMotion ? FADE_OUT : SLIDE_OUT, done => {
+      if (done === true) scheduleOnRN(gone)
     })
-    slide.start(({ finished }) => {
-      if (finished && !shown) {
-        last.current = undefined
-        setExiting(undefined)
-      }
-    })
-    return () => {
-      slide.stop()
-    }
-  }, [progress, reducedMotion, shown])
-  const current = notice != null ? { notice, compact } : exiting
-  if (current == null) return null
-  const button = notice?.kind === 'held' && held != null
-  const label = (
-    <NoticeText
-      key={`${fieldWidth}:${current.compact ?? current.notice.text}`}
-      {...current}
-      width={fieldWidth}
-    />
+  }, [up, reducedMotion, shown, gone])
+  const moved = useAnimatedStyle(() =>
+    reducedMotion
+      ? { opacity: up.value, transform: [{ translateY: 0 }] }
+      : {
+          opacity: 1,
+          transform: [{ translateY: (1 - up.value) * stripHeight }]
+        }
+  )
+  const current = last.current
+  if (current == null || !(shown || drawn)) return null
+  const report = shown && current.notice.kind === 'report'
+  const words = (
+    <Swapped swapKey={current.compact ?? current.notice.text}>
+      <NoticeText
+        key={fieldWidth}
+        notice={current.notice}
+        compact={current.compact}
+        width={fieldWidth}
+      />
+    </Swapped>
   )
   return (
     <Animated.View
-      testID={notice?.kind === 'report' ? 'scoringNotice' : undefined}
-      pointerEvents={button ? 'box-none' : 'none'}
-      accessibilityLiveRegion={notice?.kind === 'report' ? 'polite' : undefined}
+      testID={report ? 'scoringNotice' : undefined}
+      accessibilityLiveRegion={report ? 'polite' : undefined}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={{
-        position: 'absolute',
-        left: 0,
-        width: fieldWidth,
-        top: stripTop,
-        height: stripHeight,
-        zIndex: 150,
-        overflow: 'hidden',
-        backgroundColor: theme.scoringNoticeFill,
-        transform: [
-          {
-            translateY: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, stripHeight]
-            })
-          }
-        ]
-      }}
+      aria-hidden={!shown}
+      pointerEvents={shown && current.held != null ? 'box-none' : 'none'}
+      style={[
+        {
+          position: 'absolute',
+          left: 0,
+          width: fieldWidth,
+          top: stripTop,
+          height: stripHeight,
+          zIndex: 150,
+          overflow: 'hidden',
+          backgroundColor: theme.scoringNoticeFill
+        },
+        moved
+      ]}
     >
-      {button ? (
-        <HeldGameNotice
-          fill
-          held={held}
-          onSettled={onSettled}
-          testID="heldGameMessage"
-        >
-          {label}
-        </HeldGameNotice>
-      ) : (
-        label
-      )}
+      <Swapped
+        swapKey={current.held == null ? 'words' : 'held'}
+        style={{ height: stripHeight }}
+      >
+        {current.held == null ? (
+          words
+        ) : (
+          <HeldGameNotice
+            fill
+            held={current.held}
+            onSettled={onSettled}
+            onSheetChange={setSheetDrawn}
+            testID="heldGameMessage"
+          >
+            {words}
+          </HeldGameNotice>
+        )}
+      </Swapped>
     </Animated.View>
   )
 }

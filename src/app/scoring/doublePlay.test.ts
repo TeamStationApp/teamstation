@@ -5,7 +5,12 @@ import type { Position } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { fieldingLocation } from '../field/fieldingLocation'
-import { BASES, createPlayers, TAG_RADIUS } from '../field/fieldModel'
+import {
+  advancePlayer,
+  BASES,
+  createPlayers,
+  TAG_RADIUS
+} from '../field/fieldModel'
 import { fieldStageInstruction, tagBases } from './battedBallField'
 import {
   continueDoublePlay,
@@ -25,6 +30,11 @@ import { playerRef } from './scoringSelectors'
 import type { ScoringState } from './scoringTypes'
 
 const GROUND = DOUBLE_PLAYS.filter(kind => kind !== 'caught')
+/** The six that force the runner from 1st at 2nd and put the batter out. */
+const AT_SECOND = GROUND.filter(kind => kind !== '1-2-3' && kind !== '5-4')
+/** The fewest runners `kind` is offered with, as a mask. */
+const needs = (kind: DoublePlayKind): number =>
+  kind === '1-2-3' ? 7 : kind === '5-4' ? 3 : 1
 
 /** A fresh game with runners on the bases `mask` names (1st = 1) and `outs`. */
 function initial(mask = 0, outs = 0, presentations = false): ScoringState {
@@ -52,9 +62,10 @@ describe('Double Play in Swing in Play and Bunt in Play', function () {
         const expected =
           outs === 2 || mask === 0
             ? []
-            : (mask & 1) !== 0
-              ? [...DOUBLE_PLAYS]
-              : ['caught']
+            : DOUBLE_PLAYS.filter(
+                kind =>
+                  kind === 'caught' || (mask & needs(kind)) === needs(kind)
+              )
         expect(choices, `mask ${mask}, ${outs} out`).deep.equals(expected)
       }
     // More no longer offers it: a double play is a ball in play.
@@ -74,18 +85,37 @@ describe('Double Play in Swing in Play and Bunt in Play', function () {
     nobody.session.liveData.linescore.offense.batter = null
     expect(doublePlayChoices(nobody)).deep.equals([])
   })
+  it('lists the plays in order, 1-2-3 only with the bases loaded and 5-4 with 1st and 2nd', function () {
+    const old = ['6-4-3', '4-6-3', '5-4-3', '3-6-3', '1-6-3', '1-4-3']
+    expect(doublePlayChoices(initial(1))).deep.equals([...old, 'caught'])
+    expect(doublePlayChoices(initial(5))).deep.equals([...old, 'caught'])
+    expect(doublePlayChoices(initial(6))).deep.equals(['caught'])
+    expect(doublePlayChoices(initial(3, 1))).deep.equals([
+      ...old,
+      '5-4',
+      'caught'
+    ])
+    expect(doublePlayChoices(initial(7, 1))).deep.equals([
+      ...old,
+      '1-2-3',
+      '5-4',
+      'caught'
+    ])
+    expect(doublePlayChoices(initial(7, 2))).deep.equals([])
+  })
   it('labels Caught out "Did not tag" and the ground rows by their numbers', function () {
     expect(doublePlayRows(initial(2))).deep.equals([
       { key: 'caught', label: 'Caught out', subtext: 'Did not tag' }
     ])
     expect(doublePlayRows(initial(1)).map(row => row.label)).deep.equals([
-      ...GROUND,
+      ...AT_SECOND,
       'Caught out'
     ])
-    // Each ground row shows the bases it tags, second and first; Caught out
-    // shows none.
-    expect(doublePlayRows(initial(1)).map(row => row.bases)).deep.equals([
-      ...GROUND.map(() => [0, 1]),
+    // Each ground row shows the bases its outs are at; Caught out shows none.
+    expect(doublePlayRows(initial(7)).map(row => row.bases)).deep.equals([
+      ...AT_SECOND.map(() => [0, 1]),
+      [0, 3],
+      [1, 2],
       undefined
     ])
     expect(doublePlayPositions('6-4-3')).deep.equals(['SS', '2B', '1B'])
@@ -94,8 +124,9 @@ describe('Double Play in Swing in Play and Bunt in Play', function () {
   })
   for (const kind of GROUND)
     it(`starts a ${kind} with its fielder at his position and the trajectory to drag`, function () {
-      const before = initial(1)
+      const before = initial(needs(kind))
       const position = doublePlayPositions(kind)[0]
+      const outcome = kind === '5-4' ? "Fielder's Choice" : 'Ground Out'
       const fielder = before.session.liveData.linescore.defense[position]!.id
       const started = scoringReducer(before, {
         type: 'DOUBLE_PLAY',
@@ -104,12 +135,12 @@ describe('Double Play in Swing in Play and Bunt in Play', function () {
       })
       expect(started.phase).equals('trajectory')
       expect(started.pendingPlay).deep.equals({
-        outcome: 'Ground Out',
+        outcome,
         contactKind: 'swing',
         trajectoryAccepted: false,
         doublePlay: { kind },
         fielder,
-        location: fieldingLocation('Ground Out', standing(position)),
+        location: fieldingLocation(outcome, standing(position)),
         angle: 45
       })
       expect(started.log.slice(before.log.length)).deep.equals([
@@ -350,7 +381,7 @@ const bases = (state: ScoringState): Array<number | undefined> => {
 }
 
 describe('a ground double play from the menu', function () {
-  for (const kind of GROUND)
+  for (const kind of AT_SECOND)
     for (const presentations of [false, true])
       it(`plays out ${kind} after the trajectory, presentations ${presentations ? 'on' : 'off'}`, function () {
         const before = initial(1, 0, presentations)
@@ -970,5 +1001,456 @@ describe('a Caught out with several runners on', function () {
         generation: asked.generation
       })
     ).equals(asked)
+  })
+})
+
+/** The menu's `kind` with its trajectory in and nothing drawn yet. */
+function released(
+  before: ScoringState,
+  kind: DoublePlayKind,
+  contactKind: 'swing' | 'bunt' = 'swing'
+): ScoringState {
+  const started = scoringReducer(before, {
+    type: 'DOUBLE_PLAY',
+    kind,
+    contactKind
+  })
+  return scoringReducer(started, {
+    type: 'TRAJECTORY',
+    angle: 5,
+    generation: started.generation,
+    dragged: true
+  })
+}
+
+const undo = (state: ScoringState): ScoringState =>
+  scoringReducer(state, { type: 'UNDO' })
+const runs = (state: ScoringState): number | undefined =>
+  state.session.liveData.linescore.teams.away.runs
+const outs = (state: ScoringState): number =>
+  state.session.liveData.linescore.outs
+
+/** Closes the play and hands back what was stored of it. */
+function closed(
+  state: ScoringState
+): ScoringState['session']['liveData']['plays']['allPlays'][number] {
+  const done = scoringReducer(state, { type: 'CLOSE_PLAY' })
+  // The next batter may still be on base in the fixture's short order.
+  expect(done.phase).to.be.oneOf(['ready', 'awaitingBatter'])
+  return done.session.liveData.plays.allPlays.at(-1)!
+}
+
+/** The out at `base` of the runner being asked, thrown to `position`. */
+function thrownOut(
+  state: ScoringState,
+  position: Position,
+  base: number
+): ScoringState {
+  const out = played(
+    scoringReducer(state, {
+      type: 'DEFENDER',
+      id: at(state, position),
+      point: { ...BASES[base] },
+      generation: state.generation
+    }),
+    false
+  )
+  return out.phase === 'chooseDefender'
+    ? played(
+        scoringReducer(out, { type: 'DEFENDER', generation: out.generation }),
+        false
+      )
+    : out
+}
+
+describe('a 1-2-3 from the menu', function () {
+  for (const presentations of [false, true])
+    for (const contact of ['swing', 'bunt'] as const)
+      it(`forces the runner from 3rd at home, then the batter, ${contact}, presentations ${presentations ? 'on' : 'off'}`, function () {
+        const before = initial(7, 0, presentations)
+        const batter =
+          before.session.liveData.plays.currentPlay!.matchup.batter.id
+        const asked = played(released(before, '1-2-3', contact))
+        expect(outs(asked)).equals(2)
+        expect(runs(asked)).equals(0)
+        expect(asked.phase).equals('chainDecision')
+        expect(asked.correctionWindow).equals(null)
+        expect(asked.runnerChain?.pushed).deep.equals([
+          { playerId: 2, from: 1, to: 2 },
+          { playerId: 3, from: 2, to: 3 }
+        ])
+        const done = decide(decide(asked, 3, 'safe'), 2, 'safe')
+        expect(done.phase).equals('correctionWindow')
+        expect(done.correctionWindow?.remainingMs).equals(5000)
+        expect(bases(done)).deep.equals([undefined, 2, 3])
+        const play = closed(done)
+        expect(play.result.rbi ?? 0).equals(0)
+        const stored = play.runners
+          .filter(runner => runner.movement.isOut)
+          .map(runner => [
+            runner.details.runner.id,
+            runner.movement.outNumber,
+            runner.credits.map(
+              credit => `${credit.credit} ${credit.player?.id}`
+            )
+          ])
+        expect(stored).deep.equals([
+          [
+            4,
+            1,
+            [`f_assist ${at(before, 'P')}`, `f_putout ${at(before, 'C')}`]
+          ],
+          [
+            batter,
+            2,
+            [`f_assist ${at(before, 'C')}`, `f_putout ${at(before, '1B')}`]
+          ]
+        ])
+      })
+  it('lets the runner from 1st go back, and never the one from 2nd ahead of him', function () {
+    const asked = menuPlay(initial(7), '1-2-3')
+    expect(chainBackError(asked, 2)).equals(undefined)
+    const hint = 'He can go back only once the runner behind him is out.'
+    expect(chainBackError(asked, 3)).equals(hint)
+    const back = decide(asked, 2, 'back')
+    expect(back.phase).equals('chainDecision')
+    expect(chainBackError(back, 3)).equals(hint)
+    const done = decide(back, 3, 'safe')
+    expect(bases(done)).deep.equals([2, undefined, 3])
+    expect(outs(done)).equals(2)
+  })
+  it('ends the half at home with one out, no run and nobody asked', function () {
+    const done = menuPlay(initial(7, 1), '1-2-3')
+    expect(done.runnerChain).equals(undefined)
+    expect(done.session.liveData.linescore.isTopInning).equals(false)
+    expect(runs(done)).equals(0)
+    expect(done.fieldersReturn).equals(undefined)
+  })
+  it('plays through a stand-in catcher', function () {
+    const before = initial(7, 0, true)
+    before.session.liveData.linescore.defense.C = null
+    const asked = played(released(before, '1-2-3'))
+    expect(outs(asked)).equals(2)
+    expect(asked.phase).equals('chainDecision')
+  })
+  it('takes back the answers, the relay, then the menu choice', function () {
+    const before = initial(7)
+    const asked = menuPlay(before, '1-2-3')
+    const done = decide(decide(asked, 3, 'safe'), 2, 'safe')
+    const again = undo(undo(done))
+    expect(again.phase).equals('chainDecision')
+    expect(outs(again)).equals(2)
+    const relay = undo(again)
+    expect(relay.phase).equals('trajectory')
+    expect(outs(relay)).equals(0)
+    const start = undo(relay)
+    expect(start.phase).equals('ready')
+    expect(start.session).deep.equals(before.session)
+  })
+})
+
+describe('a 5-4 from the menu', function () {
+  for (const presentations of [false, true])
+    for (const contact of ['swing', 'bunt'] as const)
+      it(`forces the runners at 3rd and 2nd and leaves the batter on 1st, ${contact}, presentations ${presentations ? 'on' : 'off'}`, function () {
+        const before = initial(3, 0, presentations)
+        const batter =
+          before.session.liveData.plays.currentPlay!.matchup.batter.id
+        const done = played(released(before, '5-4', contact))
+        expect(outs(done)).equals(2)
+        expect(bases(done)).deep.equals([batter, undefined, undefined])
+        expect(done.runnerChain).equals(undefined)
+        expect(done.phase).equals('correctionWindow')
+        const play = closed(done)
+        expect(play.result.eventType).equals('grounded_into_double_play')
+        expect(play.result.rbi ?? 0).equals(0)
+        const third = at(before, '3B')
+        expect(
+          play.runners
+            .filter(runner => runner.movement.isOut)
+            .map(runner => [
+              runner.details.runner.id,
+              runner.movement.outNumber,
+              runner.credits.map(
+                credit => `${credit.credit} ${credit.player?.id}`
+              )
+            ])
+        ).deep.equals([
+          [3, 1, [`f_putout ${third}`]],
+          [2, 2, [`f_assist ${third}`, `f_putout ${at(before, '2B')}`]]
+        ])
+      })
+  it('asks the runner from 3rd with the bases loaded: Safe scores, Back returns, Out ends the half', function () {
+    const asked = menuPlay(initial(7), '5-4')
+    expect(asked.phase).equals('chainDecision')
+    expect(asked.runnerChain?.pushed).deep.equals([
+      { playerId: 4, from: 3, to: 4 }
+    ])
+    const safe = decide(asked, 4, 'safe')
+    expect(runs(safe)).equals(1)
+    expect(safe.correctionWindow?.remainingMs).equals(5000)
+    expect(closed(safe).result.rbi ?? 0).equals(0)
+    const back = decide(asked, 4, 'back')
+    expect(runs(back)).equals(0)
+    expect(bases(back)[2]).equals(4)
+    expect(outs(back)).equals(2)
+    const out = thrownOut(decide(asked, 4, 'out'), 'C', 0)
+    expect(out.session.liveData.linescore.isTopInning).equals(false)
+    expect(runs(out)).equals(0)
+  })
+  it('ends the half at 2nd with one out and no run', function () {
+    const done = menuPlay(initial(7, 1), '5-4')
+    expect(done.runnerChain).equals(undefined)
+    expect(done.session.liveData.linescore.isTopInning).equals(false)
+    expect(runs(done)).equals(0)
+  })
+  for (const position of ['3B', '2B'] as const)
+    it(`plays through a stand-in at ${position}`, function () {
+      const before = initial(3, 0, true)
+      before.session.liveData.linescore.defense[position] = null
+      const done = played(released(before, '5-4'))
+      expect(outs(done)).equals(2)
+      expect(done.phase).equals('correctionWindow')
+    })
+  it('takes the relay back with the trajectory, then the menu choice', function () {
+    const before = initial(7)
+    const asked = menuPlay(before, '5-4')
+    const relay = undo(asked)
+    expect(relay.phase).equals('trajectory')
+    expect(outs(relay)).equals(0)
+    expect(undo(relay).session).deep.equals(before.session)
+  })
+})
+
+/** Every throw drawn while `state` plays out. */
+function throwsOf(
+  state: ScoringState
+): Array<
+  Extract<NonNullable<ScoringState['presentation']>, { kind: 'throw' }>
+> {
+  const thrown = []
+  for (let count = 0; count < 20 && state.presentation != null; count++) {
+    const sequence = state.presentation
+    if (sequence.kind === 'throw') thrown.push(sequence)
+    state = scoringReducer(
+      state,
+      sequence.kind === 'hit' && sequence.stage === 'swing'
+        ? {
+            type: 'PRESENTATION_CONTACT',
+            id: sequence.id,
+            generation: state.generation
+          }
+        : {
+            type: 'PRESENTATION_DONE',
+            id: sequence.id,
+            generation: state.generation,
+            stage: sequence.stage
+          }
+    )
+  }
+  return thrown
+}
+
+describe('the relay’s runs on the field', function () {
+  it('has the receivers of a 1-2-3 run to their bases from where they were drawn', function () {
+    const before = initial(7, 0, true)
+    const thrown = throwsOf(released(before, '1-2-3')).filter(
+      sequence => !sequence.unassisted
+    )
+    expect(thrown.map(sequence => sequence.receiver)).deep.equals([
+      at(before, 'C'),
+      at(before, '1B')
+    ])
+    for (const [index, base] of [0, 1].entries()) {
+      expect(thrown[index].receiverFrom).not.equals(undefined)
+      expect(thrown[index].receiverFrom).not.deep.equals(BASES[base])
+      expect(thrown[index].runs).equals(undefined)
+    }
+  })
+  it('has the runner from 1st and the second baseman run during a 5-4’s throw', function () {
+    const before = initial(3, 0, true)
+    const [thrown] = throwsOf(released(before, '5-4')).filter(
+      sequence => !sequence.unassisted
+    )
+    expect(thrown.receiver).equals(at(before, '2B'))
+    expect(thrown.runs).equals(true)
+    expect(thrown.receiverFrom).not.equals(undefined)
+  })
+  it('leaves the six other plays’ throws as they are', function () {
+    for (const kind of AT_SECOND)
+      for (const thrown of throwsOf(released(initial(1, 0, true), kind))) {
+        expect(thrown.runs, kind).equals(undefined)
+        expect(thrown.receiverFrom, kind).equals(undefined)
+      }
+  })
+})
+
+describe('answers and Undo on the field', function () {
+  /** The one motion of `id` still to be drawn. */
+  const moving = (
+    state: ScoringState,
+    id: number
+  ): ScoringState['motions'][number] | undefined =>
+    state.motions.find(motion => !motion.complete && motion.playerId === id)
+  const answer = (
+    state: ScoringState,
+    id: number,
+    decision: 'safe' | 'out' | 'back'
+  ): ScoringState =>
+    scoringReducer(state, {
+      type: 'CHAIN_DECIDE',
+      id,
+      decision,
+      generation: state.generation
+    })
+  it('runs a runner answered Back from the new base to his old one', function () {
+    for (const [mask, kind, id, from, to] of [
+      [7, '1-2-3', 2, 2, 1],
+      [7, '5-4', 4, 0, 3],
+      [3, '6-4-3', 3, 3, 2]
+    ] as const) {
+      const asked = menuPlay(initial(mask), kind)
+      const motion = moving(answer(asked, id, 'back'), id)
+      expect(motion?.waypoints[0], kind).deep.equals(BASES[from])
+      expect(motion?.waypoints.at(-1), kind).deep.equals(BASES[to])
+    }
+  })
+  it('lets the other runner answer while the first still runs back', function () {
+    const running = answer(menuPlay(initial(7), '1-2-3'), 2, 'back')
+    expect(running.phase).equals('chainDecision')
+    const both = answer(running, 3, 'safe')
+    expect(both.motions.filter(motion => motion.playerId === 2)).length(1)
+    const done = completeMotions(both)
+    expect(done.phase).equals('correctionWindow')
+    expect(bases(done)).deep.equals([2, undefined, 3])
+  })
+  it('keeps the runner put out on his way to the dugout, then off the field', function () {
+    const asked = menuPlay(initial(7), '1-2-3')
+    let state = decide(asked, 3, 'safe')
+    state = answer(state, 2, 'back')
+    expect(
+      scoringFieldPlayers(state).some(player => player.playerId === 2)
+    ).equals(true)
+    const undone = undo(state)
+    expect(undone.phase).equals('chainDecision')
+    expect(
+      undone.runnerChain?.pushed.find(runner => runner.playerId === 2)?.decision
+    ).equals(undefined)
+    // He turns round from where he was, and can be answered on the way.
+    expect(moving(undone, 2)?.waypoints.at(-1)).deep.equals(BASES[2])
+    expect(completeMotions(answer(undone, 2, 'safe')).phase).equals(
+      'correctionWindow'
+    )
+  })
+  it('stays on the trajectory while the players run back after an Undo of the relay', function () {
+    for (const [mask, kind] of [
+      [7, '1-2-3'],
+      [3, '5-4'],
+      [1, '6-4-3']
+    ] as const) {
+      const undone = undo(menuPlay(initial(mask), kind))
+      expect(undone.phase, kind).equals('trajectory')
+      expect(
+        undone.motions.some(motion => !motion.complete),
+        kind
+      ).equals(true)
+      const still = completeMotions(undone)
+      expect(still.phase, kind).equals('trajectory')
+      expect(still.pendingPlay).deep.equals(undone.pendingPlay)
+      // A second Undo, with nobody arrived, is ready to score at once.
+      const start = undo(undone)
+      expect(start.phase, kind).equals('ready')
+      expect(doublePlayChoices(start), kind).include(kind)
+      expect(completeMotions(start).phase, kind).equals('ready')
+    }
+  })
+  it('sends the fielders back once a double play closes, and not after any other close', function () {
+    expect(menuPlay(initial(1)).fieldersReturn).equals(true)
+    expect(
+      caughtPlay(initial(1), '1B', { x: 24, z: -30 }).fieldersReturn
+    ).equals(true)
+    const waiting = menuPlay(initial(3), '5-4')
+    expect(waiting.fieldersReturn).equals(undefined)
+    const byHand = scoringReducer(waiting, { type: 'CLOSE_PLAY' })
+    expect(byHand.fieldersReturn).equals(true)
+    const byTimer = scoringReducer(waiting, {
+      type: 'TIMER_TICK',
+      elapsedMs: 9000,
+      generation: waiting.generation,
+      revision: waiting.session.meta.sequence
+    })
+    expect(byTimer.phase).equals('ready')
+    expect(byTimer.fieldersReturn).equals(true)
+    // So does one closed by the next pitch, said in the correction window.
+    const said = scoringReducer(waiting, {
+      type: 'DICTATED',
+      transcript: 'ball one',
+      actions: [{ type: 'pitch', call: 'B' }]
+    })
+    expect(said.session.liveData.linescore.balls).equals(1)
+    expect(said.pendingPlay).equals(null)
+    expect(said.fieldersReturn).equals(true)
+    // An ordinary ground out, scored by hand, closes as it did.
+    expect(handPlay(initial(1), '6-4-3').fieldersReturn).equals(undefined)
+    // The next step of the game ends it.
+    const next = scoringReducer(byHand, { type: 'OUTCOME', outcome: 'Single' })
+    expect(next.fieldersReturn).equals(undefined)
+  })
+
+  it('brings everyone back through two and three Undos of a Caught out, and scores it again', function () {
+    const point = { x: 24, z: -30 }
+    const before = initial(1)
+    const done = caughtPlay(before, '1B', point)
+    const steps = ['trajectory', 'locateFielder', 'ready'] as const
+    let state = done
+    let drawn = scoringFieldPlayers(done)
+    for (const phase of steps) {
+      state = undo(state)
+      expect(state.phase).equals(phase)
+      const first = scoringFieldPlayers(state, drawn)
+      for (const player of first) {
+        const old = drawn.find(item => item.id === player.id)
+        const from = old?.position ?? { x: -32, z: 6 }
+        // Whoever was off the field comes from the dugout.
+        if (old != null || player.playerId === 2)
+          expect(
+            Math.hypot(player.position.x - from.x, player.position.z - from.z),
+            `${phase} ${player.id}`
+          ).lessThan(0.01)
+      }
+      expect(moving(state, 2)?.waypoints.at(-1), phase).deep.equals(BASES[1])
+      // His walk ends in this state, and changes nothing else in it.
+      const still = completeMotions(state)
+      expect(still.phase).equals(phase)
+      expect(still.pendingPlay).deep.equals(state.pendingPlay)
+      expect(still.session).equals(state.session)
+      const there = scoringFieldPlayers(still).find(
+        player => player.playerId === 2
+      )
+      expect(there?.position, phase).deep.equals(BASES[1])
+      for (const player of first) advancePlayer(player, 0.05)
+      drawn = first
+    }
+    // From the second Undo, mid-run, the play is scored again.
+    const twice = undo(undo(done))
+    const placed = scoringReducer(twice, {
+      type: 'FIELDER',
+      id: at(before, '1B'),
+      point,
+      generation: twice.generation
+    })
+    expect(placed.phase).equals('trajectory')
+    const again = played(
+      scoringReducer(placed, {
+        type: 'TRAJECTORY',
+        angle: 20,
+        generation: placed.generation,
+        dragged: true
+      }),
+      false
+    )
+    expect(again.phase).equals('ready')
+    expect(again.session.liveData.linescore.outs).equals(2)
+    expect(movements(before, again)).deep.equals(movements(before, done))
   })
 })

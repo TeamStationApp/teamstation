@@ -2,10 +2,8 @@ import { expect } from 'chai'
 import type { Request } from 'express'
 import { after, before, describe, it } from 'mocha'
 
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../common/scoring/teamRecord'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import { API_ADMISSION_HEADER } from '../middleware/apiRateLimits'

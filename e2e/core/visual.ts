@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { olderChromiumGolden, type OlderGolden } from './goldens'
 import { BlockedError, HarnessError } from './result'
 
 /** The default share of pixels allowed to differ, and the most any checkpoint may. */
@@ -23,6 +24,8 @@ export interface VisualVerdict {
   mask: unknown[]
   capturePath?: string
   goldenPath?: string
+  /** Set when no golden of the screen's own Chrome major exists: the older one compared with. */
+  olderGolden?: OlderGolden
   sha256?: string
   diffPath?: string
   matchPercentage?: number
@@ -97,6 +100,23 @@ export function goldensOutPath(runDir: string, key: string): string {
   return join(runDir, 'goldens-out', `${key}.png`)
 }
 
+/** Where the older Chrome's golden a screen differed from is kept, beside the screen in `goldens-out`. */
+export function goldensOlderPath(runDir: string, key: string): string {
+  return join(runDir, 'goldens-older', `${key}.png`)
+}
+
+/** How far a screen was from its golden, as a share of the pixels where the device counted them. */
+function differenceOf(verdict: VisualVerdict): string | undefined {
+  const { differingPixels, totalPixels, matchPercentage } = verdict
+  if (differingPixels != null && totalPixels != null && totalPixels > 0) {
+    const percent = Number(((100 * differingPixels) / totalPixels).toFixed(4))
+    return `${percent}% of pixels differ (${differingPixels} of ${totalPixels})`
+  }
+  if (matchPercentage != null)
+    return `${Number((100 - matchPercentage).toFixed(4))}% of pixels differ`
+  return undefined
+}
+
 /**
  * Compares against `<goldensDir>/<goldenKey>.png`, the golden the runner
  * fetched and checked against its pin: the only comparison. A screen that
@@ -107,6 +127,13 @@ export function goldensOutPath(runDir: string, key: string): string {
  * MISSING_GOLDEN marker) is Blocked with the marker's setup-gap reason
  * before anything is captured: the pin is broken, so the compare cannot
  * stand, and only the row that compares against it is stopped.
+ *
+ * A Chromium screen with no golden of its own major is compared, under the
+ * same masks and allowance, with the nearest older major's
+ * (`olderChromiumGolden`), named in `olderGolden`. Inside the allowance it
+ * passes. Outside it the screen stays unbaselined, since the browser may have
+ * moved it and not the app, with the difference in `detail` and the older
+ * golden copied to `<runDir>/goldens-older/`.
  */
 export async function compareGoldenInDir(
   inputs: DirCompareInputs
@@ -115,11 +142,16 @@ export async function compareGoldenInDir(
   const missing = join(goldensDir, `${key}${MISSING_GOLDEN}`)
   if (existsSync(missing))
     throw new BlockedError(readFileSync(missing, 'utf8').trim())
-  const expected = join(goldensDir, `${key}.png`)
+  const exact = join(goldensDir, `${key}.png`)
+  const older = existsSync(exact)
+    ? undefined
+    : olderChromiumGolden(goldensDir, key)
+  const expected = older == null ? exact : join(goldensDir, `${older.key}.png`)
   const capture = join(runDir, 'captures', `${key}.png`)
   mkdirSync(dirname(capture), { recursive: true })
   const mask = await expandMasks(golden.mask ?? [], inputs.drawn)
   const has = existsSync(expected)
+  const allowed = golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT
   const base: VisualVerdict = {
     verdict: 'unbaselined',
     key,
@@ -130,6 +162,7 @@ export async function compareGoldenInDir(
     ...base,
     verdict: 'pass',
     ...(has ? { goldenPath: expected } : {}),
+    ...(older == null ? {} : { olderGolden: older }),
     ...(data?.diffPath == null ? {} : { diffPath: data.diffPath }),
     ...(data?.matchPercentage == null
       ? {}
@@ -153,8 +186,7 @@ export async function compareGoldenInDir(
       mask,
       requireBaseline: true,
       captureOut: capture,
-      thresholdPercentage:
-        100 - (golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT)
+      thresholdPercentage: 100 - allowed
     })
     // No golden in the directory is unbaselined, whatever the device answered.
     if (!has)
@@ -163,6 +195,11 @@ export async function compareGoldenInDir(
         verdict: 'unbaselined',
         detail: `no golden for ${key}`
       })
+    if (older != null)
+      return {
+        ...read(reply.data),
+        detail: `matched the Chrome ${older.major} golden ${older.key}`
+      }
     return read(reply.data)
   } catch (error) {
     const failure = error as CommandError
@@ -175,6 +212,18 @@ export async function compareGoldenInDir(
         ...read(data),
         verdict: 'unbaselined',
         detail: `no golden for ${key}`
+      })
+    }
+    if (older != null) {
+      const kept = goldensOlderPath(runDir, older.key)
+      mkdirSync(dirname(kept), { recursive: true })
+      copyFileSync(expected, kept)
+      const verdict = read(data)
+      return writeOut({
+        ...verdict,
+        verdict: 'unbaselined',
+        goldenPath: kept,
+        detail: `no golden for ${key}; against the Chrome ${older.major} golden ${older.key}, ${differenceOf(verdict) ?? failure.message}, with ${allowed}% allowed`
       })
     }
     return writeOut({ ...read(data), verdict: 'fail', detail: failure.message })

@@ -6,10 +6,11 @@ import {
   previousRunnerError,
   runnerDecisionError as gameRunnerError
 } from '../../common/scoring/rules'
-import { BASES } from '../field/fieldModel'
 import { act } from './scoringFlow'
+import { chainPlace } from './scoringMotion'
 import { baseIds } from './scoringSelectors'
 import type {
+  MotionCommand,
   ScoringPhase,
   ScoringSessionState,
   ScoringSnapshot,
@@ -358,6 +359,7 @@ function applyChainMoves(
   beforePitch?: 'available' | 'outs'
 ): void {
   const appliedMoves: ChainRunner[] = []
+  const answered = state.motions.filter(motion => motion.purpose === 'answer')
   for (const runner of chainRunners(chain).reverse()) {
     if (state.session.liveData.linescore.outs >= 3) break
     const movement = runner.action
@@ -414,20 +416,43 @@ function applyChainMoves(
           other.action.errorEvent = event
     }
   }
-  alignChainMotions(state, appliedMoves)
+  alignChainMotions(state, appliedMoves, answered)
 }
 
-/** The field already showed each answered runner at the destination or off the field. */
-function alignChainMotions(state: ScoringState, moves: ChainRunner[]): void {
-  const retired = moves.filter(runner => runner.decision === 'out')
-  state.motions = state.motions.filter(
-    motion => !retired.some(runner => runner.playerId === motion.playerId)
+/**
+ * The field already showed each answered runner at the destination or off the
+ * field, or his own answer's motion is taking him there: he keeps that one,
+ * running or finished, so nobody walks or runs twice. A runner safe at home
+ * goes on from the plate.
+ */
+function alignChainMotions(
+  state: ScoringState,
+  moves: ChainRunner[],
+  answered: MotionCommand[]
+): void {
+  const own = answered.filter(motion =>
+    moves.some(
+      runner =>
+        runner.playerId === motion.playerId &&
+        (runner.decision !== 'safe' || runner.to < 4)
+    )
   )
+  const kept = moves.filter(
+    runner =>
+      runner.decision === 'out' ||
+      own.some(motion => motion.playerId === runner.playerId)
+  )
+  state.motions = [
+    ...state.motions.filter(
+      motion => !kept.some(runner => runner.playerId === motion.playerId)
+    ),
+    ...own
+  ]
   for (const motion of state.motions) {
     if (motion.complete) continue
     const runner = moves.find(
       item => item.playerId === motion.playerId && item.decision === 'safe'
     )
-    if (runner != null) motion.waypoints[0] = { ...BASES[runner.to % 4] }
+    if (runner != null) motion.waypoints[0] = chainPlace(runner.to)
   }
 }

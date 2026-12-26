@@ -39,7 +39,10 @@ export default defineHarness({
   scenarios: {
     'held-touch-onto-pitcher': async ctx => {
       const size = { width: 390, height: 844 }
-      const r = await openRosters(ctx, size, { touch: size })
+      const r = await openRosters(ctx, size, {
+        touch: size,
+        observeNetwork: true
+      })
       await r.rosters('Defense')
       await r.tap('Clear P')
       const pitcher = r.player('away', 1)
@@ -64,6 +67,9 @@ export default defineHarness({
         [target]
       )
       await r.shot('rosters-phone')
+      // He is back where he stood, which is no change to save: another spot
+      // is emptied too.
+      await r.tap('Clear RF')
       await r.tap('Save Rosters')
       await r.shown('[aria-label="Undo Set team roster"]')
       await ctx.checkpoint(

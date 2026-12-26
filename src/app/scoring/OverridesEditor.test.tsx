@@ -3,13 +3,22 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { expectEases, layOutAll, pass } from '../../test/easedIn'
+import {
+  endModalAnimations,
+  preferMotion,
+  restoreMotion
+} from '../../test/heldSheets'
 import { responderDrag } from '../../test/responderDrag'
 import { scoringSession } from '../../test/scoringSession'
+import { onSteadyClock } from '../../test/steadyClock'
+import { ModalPresenceProvider } from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { OverridesEditor } from './OverridesEditor'
 import { initialScoringState } from './scoringMachine'
 import type { OverrideDraft, ScoringState } from './scoringTypes'
+import { HeldSheets } from './useHeldSheet'
 
 let root: Root | undefined
 let applied: OverrideDraft[]
@@ -58,6 +67,8 @@ async function tap(label: string): Promise<void> {
   await act(async () => {
     node(label).click()
   })
+  // A held sheet closed by this has gone.
+  await pass(20)
 }
 async function wheel(value: string): Promise<void> {
   const rows = [...document.querySelectorAll<HTMLElement>('[role="button"]')]
@@ -378,4 +389,99 @@ describe('override settings transaction errors', function () {
     await tap('Apply Override')
     expect(applied).deep.equals([])
   })
+})
+
+describe('override settings motion', function () {
+  onSteadyClock()
+  afterEach(function () {
+    restoreMotion()
+  })
+  for (const reduced of [false, true])
+    it(`${reduced ? 'only fades' : 'grows'} the reason in above Apply and out again, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      preferMotion(reduced)
+      const putBack = layOutAll()
+      try {
+        const state = stateOf()
+        state.session.liveData.boxscore.teams.home.battingOrder = []
+        await mount(state)
+        await expectEases({
+          find: () => document.querySelector('[role="alert"]'),
+          side: 'marginBottom',
+          gap: 12,
+          reduced,
+          show: async () => {
+            await tap('Bottom')
+          },
+          hide: async () => {
+            expect(node('Apply Override').style.opacity).equals('0.4')
+            await tap('Top')
+          }
+        })
+        expect(node('Apply Override').style.opacity).equals('1')
+      } finally {
+        putBack()
+      }
+    })
+  for (const reduced of [false, true])
+    it(`fades its number picker out on Done and on Cancel, then opens the row tapped next, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      preferMotion(reduced)
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <ModalPresenceProvider>
+              <HeldSheets>
+                <OverridesEditor
+                  state={stateOf()}
+                  onClose={() => undefined}
+                  onApply={() => undefined}
+                />
+              </HeldSheets>
+            </ModalPresenceProvider>
+          </ThemeProvider>
+        )
+      })
+      const wheels = (): string[] =>
+        [...document.querySelectorAll('[aria-label]')]
+          .map(one => one.getAttribute('aria-label') ?? '')
+          .filter(label => /: \d+$/.test(label))
+      const ended = async (): Promise<void> => {
+        await act(async () => {
+          endModalAnimations()
+        })
+      }
+      for (const [close, next, opens] of [
+        ['Done', 'Owls score', 'Owls: 0'],
+        ['Cancel', 'Inning', 'Inning: 1']
+      ] as const) {
+        if (wheels().length === 0) await tap('Inning')
+        const first = wheels()
+        expect(first).has.length(1)
+        await tap(close)
+        expect(wheels(), 'on its way out').deep.equals(first)
+        await tap(next)
+        expect(wheels()).deep.equals(first)
+        await ended()
+        expect(wheels()).deep.equals([opens])
+      }
+      await tap('Cancel')
+      await ended()
+      expect(wheels()).deep.equals([])
+      // Its lists slide away the same way.
+      for (const [row, inside] of [
+        ['Batter', 'Skip to Batter'],
+        ['First base', 'Choose First base Empty']
+      ] as const) {
+        await tap(row)
+        await tap('Cancel')
+        const there = (): boolean =>
+          document.body.textContent?.includes(inside) === true ||
+          document.querySelector(`[aria-label="${inside}"]`) != null
+        expect(there(), row).equals(true)
+        await ended()
+        expect(there(), row).equals(false)
+      }
+    })
 })

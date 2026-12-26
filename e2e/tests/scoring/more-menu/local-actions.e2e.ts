@@ -30,7 +30,7 @@ const PITCHES: Record<string, number> = {
 const local =
   (action: string) =>
   async (ctx: HarnessContext): Promise<void> => {
-    await withGame(ctx, {}, async desk => {
+    await withGame(ctx, { observeNetwork: true }, async desk => {
       if (action === 'Balk')
         await overrideBases(desk, [['First base', 'Player 6']])
       if (action === 'Dropped Third Strike') {

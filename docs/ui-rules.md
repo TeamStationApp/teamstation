@@ -30,6 +30,15 @@ row dividers; their identity layout is still a row, never a pill.
 A grid of plain cells is a row picker too: the calendar's days and the
 month grid. Its cells are text, the chosen one shaded, with no pill shell.
 
+**Exception: a scoring decision's options.** The sheet that asks about a
+play (why a runner moved, who made the error) and the question dictation asks
+draw each answer as its own gray pill, `DecisionOption` in
+`ScoringDecisionSheet`: one tap answers, nothing stays selected, and a row's
+hairline is too easy to miss with an eye on the game. The pills stand 1 rem
+apart, in one column, or in two for players. The sheet fits them, up to 80% of
+the screen, past which they scroll. Their gray is not the green of a primary
+action, so none reads as the one to choose.
+
 ### Pills are for one row of a few choices
 
 Pills (`SegmentedPill`, `PillTabs`) are for two to four mutually exclusive
@@ -253,10 +262,15 @@ touch target stay large enough. Dense tab strips reduce gaps and scroll.
   beneath a red destructive primary, red text otherwise. Header and toolbar Cancels
   retain their header alignment; the team picker places its visible text on the
   right content margin. Cancel is never a filled or pale button.
-- **Exception: the roster editor's footer.** Its bar reads Cancel, the
-  microphone, Save Rosters: a red filled Cancel and a green filled Save Rosters,
-  each with white text, the same height and width, either side of the
-  microphone, on the coach's screen and the scorekeeper's sheet alike.
+- **Exception: the roster editor's footer.** Its bar reads Back or Cancel, the
+  microphone, Save Rosters. With nothing to cancel, the scorekeeper's sheet shows
+  a hollow Back: white text and a chevron in a white outline, with no fill, also
+  while pressed. The coach's screen has its own back chevron, so that place stays
+  empty there. With changes to discard, both show a red filled Cancel, which
+  discards them and stays on the screen. Save Rosters is filled green, and dark
+  until there is something to save. All have white text and the same height and
+  width, either side of the microphone, and Back and Cancel fade into each other
+  in one place.
 - **A long label gets smaller type, not a smaller target.** Use
   `Button small`, which keeps the 48-point height.
 

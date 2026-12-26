@@ -2,9 +2,12 @@ import React, { useRef, useState } from 'react'
 import { View } from 'react-native'
 
 import { Button } from '../components/Button'
+import { DisabledFade } from '../components/DisabledFade'
+import { useHoldVisible } from '../components/Modal'
+import { EasedMessage } from './EasedMessage'
 import { PartialPlaceholderCreation } from './placeholderPlayers'
 import { PlayerCountPicker } from './PlayerCountPicker'
-import { ScoringError, ScoringSheet } from './ScoringSheet'
+import { ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 export function PlaceholderPlayersSheet({
   onClose,
@@ -16,10 +19,13 @@ export function PlaceholderPlayersSheet({
   const theme = useScoringSheetTheme()
   const [count, setCount] = useState(1)
   const saving = useRef(false)
+  // Taken away while an add is out, the answer closes nothing.
+  const held = useRef(true)
+  held.current = useHoldVisible()
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string>()
   const add = async (): Promise<void> => {
-    if (saving.current) return
+    if (saving.current || !held.current) return
     saving.current = true
     setBusy(true)
     setProblem(undefined)
@@ -27,7 +33,7 @@ export function PlaceholderPlayersSheet({
     try {
       await onAdd(count)
       added = true
-      onClose()
+      if (held.current) onClose()
     } catch (error) {
       if (error instanceof PartialPlaceholderCreation) {
         setCount(error.remaining)
@@ -48,19 +54,22 @@ export function PlaceholderPlayersSheet({
       }}
     >
       <PlayerCountPicker value={count} onChange={setCount} />
-      <ScoringError message={problem} />
+      <EasedMessage message={problem} />
       <View style={{ alignSelf: 'center', minWidth: 100, marginVertical: 12 }}>
-        <Button
-          color={theme.scoringMenuActiveBackground}
-          textColor={theme.scoringMenuActiveText}
-          compact
-          accessibilityLabel="Create"
-          label="Create"
-          disabled={busy}
-          onPress={() => {
-            add().catch(() => undefined)
-          }}
-        />
+        <DisabledFade disabled={busy}>
+          <Button
+            color={theme.scoringMenuActiveBackground}
+            textColor={theme.scoringMenuActiveText}
+            compact
+            style={{ opacity: 1 }}
+            accessibilityLabel="Create"
+            label="Create"
+            disabled={busy}
+            onPress={() => {
+              add().catch(() => undefined)
+            }}
+          />
+        </DisabledFade>
       </View>
     </ScoringSheet>
   )

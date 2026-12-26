@@ -1,10 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import {
+  Animated,
+  Platform,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View
+} from 'react-native'
+import Eased, { useAnimatedStyle } from 'react-native-reanimated'
 
 import { dictationModelOf } from '../../common/api'
-import { CancelAction } from '../components/CancelAction'
 import { Checkbox } from '../components/Checkbox'
+import { DialogCard } from '../components/DialogCard'
+import { FadeLayers, useFade } from '../components/FadeLayers'
 import { Modal } from '../components/Modal'
+import { Swapped, useSwappedOut } from '../components/Swapped'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
 import { whenBack } from '../sync/whenBack'
 import { useTheme } from '../theme/ThemeContext'
@@ -14,7 +25,6 @@ import type {
   DictationControlsProps,
   TalkKeys
 } from './dictationTypes'
-import { useDecisionEndGame } from './EndGameConfirmation'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import { PushToTalkButton, TAP_MS } from './PushToTalkButton'
 import {
@@ -23,10 +33,12 @@ import {
   DICTATION_LOG_LINE_HEIGHT,
   DICTATION_LOG_LINES
 } from './scoringControlStyle'
+import { DecisionOption, LeavingOptions } from './ScoringDecisionSheet'
 import { ScoringButton } from './ScoringSheet'
 import type { DictationQuestion } from './scoringTypes'
 import { useSpaceToTalk } from './spaceToTalk'
 import { useDictation } from './useDictation'
+import { useHeldSheet } from './useHeldSheet'
 
 export { TAP_MS }
 /** The log shows at most this many lines; older ones scroll off the top. */
@@ -205,22 +217,7 @@ export function useDictationControls(
           ? lstrings.dictation_working
           : lstrings.dictation_push
   const round = shape === 'round'
-  const statusText = status != null && (
-    <Text
-      accessibilityLabel={lstrings.dictation_status}
-      accessibilityLiveRegion="polite"
-      numberOfLines={1}
-      style={{
-        color: theme.scoringInstructionText,
-        fontFamily: theme.semiBoldTextFont,
-        fontSize: 13,
-        textShadowColor: '#000000',
-        textShadowRadius: 3
-      }}
-    >
-      {status}
-    </Text>
-  )
+  const statusLine = <DictationStatus status={status} chip={round} />
   const button = (
     <PushToTalkButton
       dictation={dictation}
@@ -241,21 +238,10 @@ export function useDictationControls(
           bottom: '100%',
           left: -80,
           right: -80,
-          alignItems: 'center',
           paddingBottom: 2
         }}
       >
-        {statusText !== false && (
-          <View
-            style={{
-              borderRadius: 8,
-              paddingHorizontal: 6,
-              backgroundColor: 'rgba(0, 0, 0, 0.6)'
-            }}
-          >
-            {statusText}
-          </View>
-        )}
+        {statusLine}
       </View>
       {button}
     </View>
@@ -270,7 +256,6 @@ export function useDictationControls(
           // where the column is narrower than they are.
           left: -60,
           right: -60,
-          alignItems: 'center',
           paddingBottom: 4
         }}
       >
@@ -285,28 +270,22 @@ export function useDictationControls(
             paddingBottom: 6
           }}
         >
-          {ask != null && (
-            <AskCard
-              question={ask.question}
-              options={ask.options.map(option => option.label)}
-              onChoose={index => {
-                dictation.answer(index)
-              }}
-              onDismiss={() => {
-                dictation.dismiss()
-              }}
-            />
-          )}
-        </View>
-        {ask == null && question != null && (
-          <ScreenQuestion
-            key={`${question.transcript}:${question.question}`}
-            question={question}
-            onAnswer={answer => onAnswer?.(answer)}
-            onDismiss={() => onDismissQuestion?.()}
+          <AskPopover
+            ask={ask}
+            onChoose={index => {
+              dictation.answer(index)
+            }}
+            onDismiss={() => {
+              dictation.dismiss()
+            }}
           />
-        )}
-        {statusText}
+        </View>
+        <ScreenQuestion
+          question={ask == null ? question : undefined}
+          onAnswer={answer => onAnswer?.(answer)}
+          onDismiss={() => onDismissQuestion?.()}
+        />
+        {statusLine}
       </View>
       {button}
     </View>
@@ -379,6 +358,77 @@ export function useDictationControls(
     </Animated.View>
   )
   return { control, log, ...handle }
+}
+
+/** The status's one line, at the text size the viewer has not enlarged. */
+const STATUS_HEIGHT = 18
+
+/**
+ * What the microphone is doing, over its button: each status fades out as the
+ * next fades in, centred over the same place, and with none it is empty. A
+ * larger text grows up from the button.
+ */
+function DictationStatus({
+  status,
+  chip
+}: {
+  status: string | null
+  /** On a dark chip, to read over the list it may cover. */
+  chip: boolean
+}): React.ReactElement {
+  const { fontScale } = useWindowDimensions()
+  return (
+    // The region outlives its words, so that each new status is read out.
+    <View pointerEvents="none" accessibilityLiveRegion="polite">
+      <FadeLayers
+        layerKey={status}
+        style={{ height: STATUS_HEIGHT * fontScale }}
+      >
+        <View
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end' }}
+        >
+          <StatusWords words={status ?? ''} chip={chip} />
+        </View>
+      </FadeLayers>
+    </View>
+  )
+}
+
+function StatusWords({
+  words,
+  chip
+}: {
+  words: string
+  chip: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  // Fading out, it is no longer the status.
+  const out = useSwappedOut()
+  return (
+    <View
+      style={
+        chip && {
+          borderRadius: 8,
+          paddingHorizontal: 6,
+          backgroundColor: 'rgba(0, 0, 0, 0.6)'
+        }
+      }
+    >
+      <Text
+        accessibilityLabel={out ? undefined : lstrings.dictation_status}
+        numberOfLines={1}
+        style={{
+          color: theme.scoringInstructionText,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: 13,
+          textShadowColor: '#000000',
+          textShadowRadius: 3
+        }}
+      >
+        {words}
+      </Text>
+    </View>
+  )
 }
 
 /**
@@ -540,30 +590,116 @@ export function AskCard(props: {
   )
 }
 
+/** How small the question is as it starts to come, and once it has gone. */
+const ASK_SMALL = 0.9
+
+/**
+ * The LLM's question over the microphone's button: it grows from the button's
+ * corner as it fades in, and goes back the same way, drawn as it last was and
+ * taking no taps. Another question's words and buttons are swapped in. With
+ * Reduce Motion on it only fades.
+ */
+function AskPopover({
+  ask,
+  onChoose,
+  onDismiss
+}: {
+  ask: Dictation['ask']
+  onChoose: (index: number) => void
+  onDismiss: () => void
+}): React.ReactElement | null {
+  const open = ask != null
+  const { faded, away, come } = useFade(open)
+  const reduced = useMotionPreference(true)
+  const last = useRef(ask)
+  if (open) last.current = ask
+  const grown = useAnimatedStyle(() => ({
+    transform: [
+      { scale: reduced ? 1 : ASK_SMALL + (1 - ASK_SMALL) * come.value }
+    ]
+  }))
+  const shown = last.current
+  if (away || shown == null) return null
+  return (
+    <Eased.View
+      testID="Dictation ask"
+      aria-hidden={!open}
+      style={[
+        { transformOrigin: 'bottom right' },
+        !open && { pointerEvents: 'none' },
+        faded,
+        grown
+      ]}
+    >
+      <Swapped
+        swapKey={[
+          shown.question,
+          ...shown.options.map(option => option.label)
+        ].join('\n')}
+      >
+        <AskCard
+          question={shown.question}
+          options={shown.options.map(option => option.label)}
+          onChoose={index => {
+            if (open) onChoose(index)
+          }}
+          onDismiss={() => {
+            if (open) onDismiss()
+          }}
+        />
+      </Swapped>
+    </Eased.View>
+  )
+}
+
+/** The most of the window the question's card takes; past it, it scrolls. */
+const QUESTION_SHARE = 0.8
+
+interface Answer {
+  option?: number
+  picks?: number[]
+}
+
 /**
  * What the screen asks about a sentence it could not finish on its own: one
- * button per answer, or a toggle per runner and Record.
+ * option per answer, or a toggle per runner and Record. It leaves as it came
+ * once there is no question, and one question goes before the next comes.
  */
 function ScreenQuestion(props: {
-  question: DictationQuestion
-  onAnswer: (answer: { option?: number; picks?: number[] }) => void
+  question: DictationQuestion | undefined
+  onAnswer: (answer: Answer) => void
   onDismiss: () => void
-}): React.ReactElement {
+}): React.ReactElement | null {
   const theme = useTheme()
+  const window = useWindowDimensions()
   const { question, onAnswer, onDismiss } = props
-  const [picks, setPicks] = useState<number[]>([])
-  const end = useDecisionEndGame()
+  const {
+    content: asked,
+    visible,
+    onDismiss: onGone
+  } = useHeldSheet(
+    question == null
+      ? null
+      : { key: `${question.transcript}:${question.question}`, question },
+    { apart: true }
+  )
+  if (asked == null) return null
+  const dismiss = (): void => {
+    if (visible) onDismiss()
+  }
   // Modal: nothing else is scored until it is answered or dismissed, and a
   // stray tap beside it dismisses nothing.
   return (
     <Modal
       transparent
       animationType="fade"
-      visible
+      visible={visible}
       supportedOrientations={MODAL_ORIENTATIONS}
-      onRequestClose={end.confirmation == null ? onDismiss : end.handleCancel}
+      onRequestClose={dismiss}
+      onDismiss={onGone}
     >
       <View
+        pointerEvents={visible ? 'auto' : 'none'}
         style={{
           flex: 1,
           alignItems: 'center',
@@ -572,88 +708,110 @@ function ScreenQuestion(props: {
           backgroundColor: 'rgba(0, 0, 0, 0.5)'
         }}
       >
-        <View
-          accessibilityRole="alert"
-          accessibilityLabel={lstrings.dictation_question}
+        <DialogCard
+          visible={visible}
           style={{
             borderRadius: theme.rem(theme.radiusRem),
             borderWidth: 2,
             borderColor: theme.scoringInstructionBorder,
             backgroundColor: theme.backgroundColor,
-            padding: 10,
-            gap: 6,
             minWidth: 220,
-            maxWidth: 420
+            maxWidth: 420,
+            maxHeight: window.height * QUESTION_SHARE,
+            overflow: 'hidden'
           }}
         >
-          {end.confirmation != null ? (
-            <>
-              {end.confirmation}
-              <CancelAction
-                accessibilityLabel="Cancel"
-                onPress={end.handleCancel}
-              />
-            </>
-          ) : (
-            <>
-              <Text
-                style={{
-                  color: theme.primaryTextColor,
-                  fontFamily: theme.semiBoldTextFont,
-                  fontSize: 16
+          <ScrollView
+            accessibilityRole="alert"
+            accessibilityLabel={lstrings.dictation_question}
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={{
+              padding: theme.rem(1),
+              gap: theme.rem(1)
+            }}
+          >
+            <LeavingOptions leaving={!visible}>
+              <QuestionChoices
+                key={asked.key}
+                question={asked.question}
+                onAnswer={answer => {
+                  if (visible) onAnswer(answer)
                 }}
-              >
-                {question.question}
-              </Text>
-              {question.options?.map((option, index) => (
-                <ScoringButton
-                  key={`${index}:${option.label}`}
-                  label={option.label}
-                  onPress={() => {
-                    onAnswer({ option: index })
-                  }}
-                />
-              ))}
-              {question.pick?.choices.map((choice, index) => {
-                const on = picks.includes(index)
-                return (
-                  <Checkbox
-                    key={`${index}:${choice.label}`}
-                    label={choice.label}
-                    checked={on}
-                    onPress={() => {
-                      setPicks(
-                        on
-                          ? picks.filter(pick => pick !== index)
-                          : [...picks, index]
-                      )
-                    }}
-                  />
-                )
-              })}
-              {question.pick != null && (
-                <ScoringButton
-                  label={lstrings.dictation_record}
-                  text={
-                    picks.length === 0
-                      ? lstrings.dictation_record_nobody
-                      : lstrings.dictation_record
-                  }
-                  onPress={() => {
-                    onAnswer({ picks })
-                  }}
-                />
-              )}
-              <ScoringButton
-                label={lstrings.dictation_dismiss_question}
-                text={lstrings.dictation_dismiss_score}
-                onPress={onDismiss}
+                onDismiss={dismiss}
               />
-              {end.button}
-            </>
-          )}
-        </View>
+            </LeavingOptions>
+          </ScrollView>
+        </DialogCard>
       </View>
     </Modal>
+  )
+}
+
+/** A question's words and its answers, with the runners picked so far. */
+function QuestionChoices(props: {
+  question: DictationQuestion
+  onAnswer: (answer: Answer) => void
+  onDismiss: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const { question, onAnswer, onDismiss } = props
+  const [picks, setPicks] = useState<number[]>([])
+  return (
+    <>
+      <Text
+        style={{
+          color: theme.primaryTextColor,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: 16
+        }}
+      >
+        {question.question}
+      </Text>
+      {question.options?.map((option, index) => (
+        <DecisionOption
+          key={`${index}:${option.label}`}
+          label={option.label}
+          onPress={() => {
+            onAnswer({ option: index })
+          }}
+        />
+      ))}
+      {question.pick?.choices.map((choice, index) => {
+        const on = picks.includes(index)
+        return (
+          <Checkbox
+            key={`${index}:${choice.label}`}
+            label={choice.label}
+            checked={on}
+            onPress={() => {
+              setPicks(
+                on ? picks.filter(pick => pick !== index) : [...picks, index]
+              )
+            }}
+          />
+        )
+      })}
+      {question.pick != null && (
+        <ScoringButton
+          shape="pill"
+          stacked
+          swapsText
+          label={lstrings.dictation_record}
+          text={
+            picks.length === 0
+              ? lstrings.dictation_record_nobody
+              : lstrings.dictation_record
+          }
+          onPress={() => {
+            onAnswer({ picks })
+          }}
+        />
+      )}
+      <DecisionOption
+        label={lstrings.dictation_dismiss_question}
+        text={lstrings.dictation_dismiss_score}
+        onPress={onDismiss}
+      />
+    </>
   )
 }

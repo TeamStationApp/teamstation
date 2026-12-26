@@ -2,8 +2,12 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { PixelRatio } from 'react-native'
 
+import { pass } from '../../test/easedIn'
+import { onPlatform, preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { changeTheme, getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -21,8 +25,9 @@ import {
 import { DefensiveFieldArt as NativeDefensiveFieldArt } from './DefensiveFieldArt.native'
 import { gameFixture } from './isUnscoredGame.test'
 import { RosterDrag, RosterDragGroup, RosterGrip } from './RosterDrag'
-import { defenseRosterMinimum, RosterEditor } from './RosterEditor'
+import { RosterEditor } from './RosterEditor'
 import { ROSTER_CARD_GAP, rosterGridColumns } from './rosterLayout'
+import { defenseRosterMinimum } from './RosterLists'
 import { initialScoringState } from './scoringMachine'
 import { ScoringSheetHeight } from './ScoringSheet'
 import { POSITIONS } from './scoringTypes'
@@ -297,16 +302,22 @@ describe('compact defensive field', function () {
         host.querySelector<HTMLElement>('[data-testid="Roster editor top"]')!
           .style.maxHeight
       ).equals('48px')
+      // Its scroll bar takes no room: it would come and go as the height eases.
+      expect(
+        getComputedStyle(
+          host.querySelector('[data-testid="Roster editor top"]')!
+        ).getPropertyValue('scrollbar-width')
+      ).equals('none')
       expect(
         host.querySelector('[data-testid="Roster selector captions"]')
       ).equals(null)
       expect(
-        host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.style
-          .minHeight
+        host.querySelector<HTMLElement>('[data-testid="Roster cancel box"]')!
+          .style.height
       ).equals('36px')
-      expect(host.querySelector('[aria-label="Batting lineup"]')).not.equals(
-        null
-      )
+      expect(
+        host.querySelector('[data-testid="Edit roster players"]')
+      ).not.equals(null)
       await act(async () => {
         host.querySelector<HTMLElement>('[aria-label="Defense"]')!.click()
       })
@@ -315,8 +326,8 @@ describe('compact defensive field', function () {
           .style.maxHeight
       ).equals('28px')
       expect(
-        host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.style
-          .minHeight
+        host.querySelector<HTMLElement>('[data-testid="Roster cancel box"]')!
+          .style.height
       ).equals('28px')
       await act(async () => {
         host.querySelector<HTMLElement>('[aria-label="Clear P"]')!.click()
@@ -334,6 +345,525 @@ describe('compact defensive field', function () {
       host.remove()
     }
   })
+  it(
+    'eases the header’s height between the tabs of a short sheet on a phone',
+    steadily(async () => {
+      preferMotion(false)
+      const web = onPlatform('ios')
+      const proto = window.HTMLElement.prototype
+      const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+      /** The room around it on a phone, for its pills' shadows. */
+      const ROOM = 16
+      const top = (node: HTMLElement): HTMLElement | null =>
+        node.firstElementChild?.getAttribute('data-testid') ===
+        'Roster editor top'
+          ? (node.firstElementChild as HTMLElement)
+          : null
+      // The phone lays the header out as tall as it may be.
+      Object.defineProperty(proto, 'offsetParent', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return top(this) == null ? null : document.body
+        }
+      })
+      Object.defineProperty(proto, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          const header = top(this)
+          const height =
+            header == null ? 0 : parseFloat(header.style.maxHeight) + ROOM
+          return { x: 0, y: 0, top: 0, left: 0, width: 300, height }
+        }
+      })
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      try {
+        await act(async () => {
+          root.render(
+            <ThemeProvider>
+              <ScoringSheetHeight.Provider value={260}>
+                <RosterEditor
+                  state={initialScoringState(scoringSession(gameFixture))}
+                  onSave={() => undefined}
+                />
+              </ScoringSheetHeight.Provider>
+            </ThemeProvider>
+          )
+        })
+        await pass(300)
+        const height = (): number =>
+          parseFloat(
+            host.querySelector<HTMLElement>(
+              '[data-testid="Roster editor top"]'
+            )!.parentElement!.parentElement!.style.height
+          )
+        expect(height()).equals(48 + ROOM)
+        for (const [tab, from, to] of [
+          ['Defense', 48, 28],
+          ['Lineup', 28, 48]
+        ] as const) {
+          await act(async () => {
+            host
+              .querySelector<HTMLElement>(`[role="tab"][aria-label="${tab}"]`)!
+              .click()
+          })
+          await pass(48)
+          // The box around it cuts it meanwhile, not its own new height.
+          const header = host.querySelector<HTMLElement>(
+            '[data-testid="Roster editor top"]'
+          )!
+          expect(getComputedStyle(header).overflowY, tab).equals('visible')
+          expect(height() - ROOM, tab)
+            .greaterThan(Math.min(from, to))
+            .and.lessThan(Math.max(from, to))
+          await pass(300)
+          expect(height(), tab).equals(to + ROOM)
+          expect(getComputedStyle(header).overflowY, tab).equals('auto')
+        }
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+        Object.defineProperty(proto, 'offsetParent', parent)
+        Reflect.deleteProperty(proto, 'getBoundingClientRect')
+        web()
+        restoreMotion()
+      }
+    })
+  )
+  it(
+    'keeps a scrolled header’s place in a browser while its height eases',
+    steadily(async () => {
+      preferMotion(false)
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      try {
+        await act(async () => {
+          root.render(
+            <ThemeProvider>
+              <ScoringSheetHeight.Provider value={260}>
+                <RosterEditor
+                  state={initialScoringState(scoringSession(gameFixture))}
+                  onSave={() => undefined}
+                />
+              </ScoringSheetHeight.Provider>
+            </ThemeProvider>
+          )
+        })
+        const header = host.querySelector<HTMLElement>(
+          '[data-testid="Roster editor top"]'
+        )!
+        /** The box whose height eases while the header is scrolled. */
+        const box = header.parentElement!
+        const look = (): string[] => [
+          getComputedStyle(header).overflowY,
+          header.style.maxHeight
+        ]
+        const least = (): number => parseFloat(box.style.minHeight)
+        const most = (): number => parseFloat(box.style.maxHeight)
+        const open = async (tab: string): Promise<void> => {
+          await act(async () => {
+            host
+              .querySelector<HTMLElement>(`[role="tab"][aria-label="${tab}"]`)!
+              .click()
+          })
+        }
+        // Visible, a browser would draw it from its top. Its own height eases
+        // instead, beside its contents', from the frame that changes it.
+        header.scrollTop = 12
+        await open('Defense')
+        expect(look()).deep.equals(['auto', ''])
+        expect([least(), most()]).deep.equals([48, 48])
+        // What it was as the change began holds for the whole of it.
+        header.scrollTop = 0
+        let last = 48
+        for (let turn = 0; turn < 3; turn++) {
+          await pass(50)
+          expect(least()).equals(most())
+          expect(most()).lessThan(last).and.greaterThan(28)
+          last = most()
+        }
+        await pass(300)
+        expect(look()).deep.equals(['auto', '28px'])
+        expect(box.style.maxHeight).equals('none')
+        header.scrollTop = 12
+        await open('Lineup')
+        // Contents shorter than it may be stand at their own height.
+        expect([least(), most()]).deep.equals([0, 28])
+        await pass(48)
+        expect(least()).equals(0)
+        expect(most()).greaterThan(28).and.lessThan(48)
+        await pass(300)
+        expect(look()).deep.equals(['auto', '48px'])
+        // One at its top is cut by the box around it alone.
+        header.scrollTop = 0
+        await open('Defense')
+        expect(look()).deep.equals(['visible', '28px'])
+        expect(box.style.maxHeight).equals('none')
+        await pass(300)
+        expect(look()).deep.equals(['auto', '28px'])
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+        restoreMotion()
+      }
+    })
+  )
+  for (const reduced of [false, true])
+    it(
+      reduced
+        ? 'takes a header’s new height at once with Reduce Motion on, scrolled or not'
+        : 'eases what a browser scrolls back as a scrolled header’s contents get shorter',
+      steadily(async () => {
+        preferMotion(reduced)
+        const host = document.createElement('div')
+        document.body.appendChild(host)
+        const root = createRoot(host)
+        try {
+          await act(async () => {
+            root.render(
+              <ThemeProvider>
+                <ScoringSheetHeight.Provider value={260}>
+                  <RosterEditor
+                    state={initialScoringState(scoringSession(gameFixture))}
+                    onSave={() => undefined}
+                  />
+                </ScoringSheetHeight.Provider>
+              </ThemeProvider>
+            )
+          })
+          await pass(20)
+          const header = host.querySelector<HTMLElement>(
+            '[data-testid="Roster editor top"]'
+          )!
+          const cut = header.parentElement!
+          const open = async (tab: string): Promise<void> => {
+            await act(async () => {
+              host
+                .querySelector<HTMLElement>(
+                  `[role="tab"][aria-label="${tab}"]`
+                )!
+                .click()
+            })
+          }
+          await open('Lineup')
+          await pass(300)
+          // 104 px of contents on Lineup, 22 of them its hint, which shrinks
+          // on Defense: a browser would scroll back for that only later.
+          const inset = header.firstElementChild!
+            .firstElementChild as HTMLElement
+          const hint = [...inset.querySelectorAll<HTMLElement>('*')].find(
+            one =>
+              one.children.length === 0 &&
+              one.textContent?.startsWith('Tap to add to lineup') === true
+          )!
+          Object.defineProperty(inset, 'offsetHeight', { value: 104 })
+          for (let at = hint; at !== inset; at = at.parentElement!)
+            if (!at.contains(host.querySelector('[role="tab"]')))
+              Object.defineProperty(at, 'offsetHeight', { value: 22 })
+          header.scrollTop = 56
+          const drawn = (): number =>
+            Number(
+              /translateY\((-?[\d.]+)px\)/.exec(
+                (header.firstElementChild!.firstElementChild as HTMLElement)
+                  .style.transform
+              )![1]
+            )
+          expect(drawn()).equals(0)
+          await open('Defense')
+          if (reduced) {
+            expect(drawn()).equals(0)
+            expect(cut.style.maxHeight).equals('28px')
+            await pass(300)
+            expect(drawn()).equals(0)
+            expect(header.style.maxHeight).equals('28px')
+            header.scrollTop = 0
+            await open('Lineup')
+            expect(header.style.maxHeight).equals('48px')
+            return
+          }
+          // Scrolled back at once as far as it will be: 104 less the hint's 22
+          // and the tab's 6 px closer top leave 48 under its 28. Drawn where
+          // it was: those 8 back, and the 6.
+          expect(header.scrollTop).equals(48)
+          expect(drawn()).equals(-2)
+          await pass(48)
+          expect(drawn()).greaterThan(-2).and.lessThan(0)
+          await pass(300)
+          expect(drawn()).equals(0)
+          await open('Lineup')
+          expect(drawn(), 'nothing scrolled back').equals(-6)
+          await pass(300)
+          expect(drawn()).equals(0)
+        } finally {
+          await act(async () => {
+            root.unmount()
+          })
+          host.remove()
+          restoreMotion()
+        }
+      })
+    )
+  for (const [way, scrollTop] of [
+    ['scrolled', 12],
+    ['unscrolled', 0]
+  ] as const)
+    it(
+      `cuts ${way === 'scrolled' ? 'a scrolled' : 'an unscrolled'} header until its change is over, its box at rest or not, in a browser alone`,
+      steadily(async () => {
+        preferMotion(false)
+        const host = document.createElement('div')
+        document.body.appendChild(host)
+        const root = createRoot(host)
+        let web = (): void => undefined
+        try {
+          await act(async () => {
+            root.render(
+              <ThemeProvider>
+                <ScoringSheetHeight.Provider value={260}>
+                  <RosterEditor
+                    state={initialScoringState(scoringSession(gameFixture))}
+                    onSave={() => undefined}
+                  />
+                </ScoringSheetHeight.Provider>
+              </ThemeProvider>
+            )
+          })
+          const header = host.querySelector<HTMLElement>(
+            '[data-testid="Roster editor top"]'
+          )!
+          // In a box of its own, in the one that eases, in the one that cuts.
+          const cutter =
+            header.parentElement!.parentElement!.parentElement!.parentElement!
+          const cuts = (): boolean =>
+            getComputedStyle(cutter).overflowY === 'hidden'
+          /** Whether its change is still drawn. */
+          const over = (): boolean =>
+            header.style.maxHeight === '' ||
+            getComputedStyle(header).overflowY === 'visible'
+          const open = async (tab: string): Promise<void> => {
+            await act(async () => {
+              host
+                .querySelector<HTMLElement>(
+                  `[role="tab"][aria-label="${tab}"]`
+                )!
+                .click()
+            })
+          }
+          expect(cuts()).equals(false)
+          header.scrollTop = scrollTop
+          await open('Defense')
+          expect(over()).equals(true)
+          for (let turn = 0; turn < 60 && over(); turn++) {
+            expect(cuts()).equals(true)
+            await pass(10)
+          }
+          expect(over()).equals(false)
+          expect(cuts()).equals(false)
+          web = onPlatform('ios')
+          await open('Lineup')
+          expect(cuts()).equals(false)
+          await pass(300)
+        } finally {
+          web()
+          await act(async () => {
+            root.unmount()
+          })
+          host.remove()
+          restoreMotion()
+        }
+      })
+    )
+  it(
+    'takes a hint into and out of a crowdable header on a phone in the render that eases it',
+    steadily(async () => {
+      preferMotion(false)
+      const web = onPlatform('ios')
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      const HINT = 'Tap to add to lineup'
+      const draw = async (sheet: number): Promise<void> => {
+        await act(async () => {
+          root.render(
+            <ThemeProvider>
+              <ScoringSheetHeight.Provider value={sheet}>
+                <RosterEditor
+                  state={initialScoringState(scoringSession(gameFixture))}
+                  onSave={() => undefined}
+                />
+              </ScoringSheetHeight.Provider>
+            </ThemeProvider>
+          )
+        })
+        await pass(300)
+      }
+      const tab = async (name: string): Promise<void> => {
+        await act(async () => {
+          host
+            .querySelector<HTMLElement>(`[role="tab"][aria-label="${name}"]`)!
+            .click()
+        })
+      }
+      /** The nearest box around the hint that sets its height. */
+      const holder = (): HTMLElement => {
+        let at = [...host.querySelectorAll<HTMLElement>('*')].find(
+          one =>
+            one.children.length === 0 &&
+            one.textContent?.startsWith(HINT) === true
+        )!
+        while (at.style.height === '') at = at.parentElement!
+        return at
+      }
+      try {
+        await draw(400)
+        await tab('Lineup')
+        // Nothing in the header grows: it is as tall as it will be at once.
+        expect(holder().style.height).equals('auto')
+        await tab('Defense')
+        await pass(300)
+        expect(host.textContent).not.includes(HINT)
+        await tab('Lineup')
+        expect(host.textContent).includes(HINT)
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+        web()
+        restoreMotion()
+      }
+    })
+  )
+  for (const system of ['web', 'ios'] as const)
+    it(`draws its cards and controls for its height from the render that brings it, before any layout is told, on ${system}`, async function () {
+      const platform = system === 'web' ? () => undefined : onPlatform(system)
+      const proto = window.HTMLElement.prototype
+      const viewport = (): HTMLElement =>
+        host.querySelector<HTMLElement>(
+          '[data-testid="Defensive field viewport"]'
+        )!
+      let height = 0
+      Object.defineProperty(proto, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          const own = this.dataset.testid === 'Defensive field viewport'
+          return {
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            width: 300,
+            height: own ? height : 0
+          }
+        }
+      })
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      let root = createRoot(host)
+      let toCome: number | undefined = 0
+      const draw = async (): Promise<void> => {
+        await act(async () => {
+          root.render(
+            <ThemeProvider>
+              <RosterDragGroup>
+                <DefensiveField
+                  compact
+                  defense={{ P: 1 }}
+                  display={() => 'Mookie B'}
+                  onPlace={() => undefined}
+                  onClear={() => undefined}
+                  onHelp={() => undefined}
+                  onClearAll={() => undefined}
+                  roomToCome={() => toCome}
+                />
+              </RosterDragGroup>
+            </ThemeProvider>
+          )
+        })
+      }
+      const tell = async (tall: number): Promise<void> => {
+        const node = viewport() as HTMLElement & {
+          __reactLayoutHandler: (event: unknown) => void
+        }
+        await act(async () => {
+          node.__reactLayoutHandler({
+            nativeEvent: { layout: { x: 0, y: 0, width: 300, height: tall } }
+          })
+        })
+      }
+      const card = (): string =>
+        host.querySelector<HTMLElement>('[data-testid="Defense P card"]')!.style
+          .height
+      const inRow = (): boolean =>
+        host.querySelector('[data-testid="Defense controls row"]') != null
+      const anew = async (): Promise<void> => {
+        await act(async () => {
+          root.unmount()
+        })
+        root = createRoot(host)
+      }
+      const tall = (field: number): string =>
+        `${fieldCardMetrics(field, true).cardHeight}px`
+      try {
+        // Its header has still to ease 105 points away.
+        height = 93
+        toCome = 105
+        await draw()
+        expect(card()).equals(tall(198)).and.not.equals(tall(0))
+        expect(inRow(), 'corners from the start').equals(false)
+        // The same height, told and then half-way there, changes nothing.
+        await tell(93)
+        height = 150
+        toCome = 48
+        await tell(150)
+        expect(card()).equals(tall(198))
+        // On its way out it keeps its look, however its room changes.
+        toCome = undefined
+        await tell(60)
+        await draw()
+        expect(card()).equals(tall(198))
+        expect(inRow()).equals(false)
+
+        // Too short for its corners: a row from the start.
+        await anew()
+        height = 93
+        toCome = 47
+        await draw()
+        expect(card()).equals(tall(140))
+        expect(inRow(), 'a row from the start').equals(true)
+
+        // In a tab not on show it has no height yet: unmeasured, not 0 tall.
+        await anew()
+        height = 0
+        toCome = 40
+        await draw()
+        expect(card()).equals(tall(0))
+        expect(inRow()).equals(false)
+        // On show, it is right in that render; hidden again, it stays so.
+        height = 198
+        toCome = 0
+        await draw()
+        expect(card()).equals(tall(198))
+        await tell(198)
+        height = 0
+        await tell(0)
+        await draw()
+        expect(card()).equals(tall(198))
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+        Reflect.deleteProperty(proto, 'getBoundingClientRect')
+        platform()
+      }
+    })
   it('compacts defense before normal controls can starve the complete field', async function () {
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -362,8 +892,8 @@ describe('compact defensive field', function () {
           .style.maxHeight
       ).equals('28px')
       expect(
-        host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.style
-          .minHeight
+        host.querySelector<HTMLElement>('[data-testid="Roster cancel box"]')!
+          .style.height
       ).equals('28px')
       expect(host.querySelectorAll('[data-roster-target^="defense-"]')).length(
         9
@@ -784,6 +1314,45 @@ describe('compact defensive field', function () {
         control('Clear Defense').click()
       })
       expect(cleared).equals(2)
+      // While its room still eases to be taller, it is drawn for the height
+      // it will have, and changes nothing on the way there.
+      let toCome: number | undefined = 0
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <DefensiveField
+                defense={{ P: 1 }}
+                display={() => '#7 Mookie Betts'}
+                roomToCome={() => toCome}
+                onPlace={() => undefined}
+                onClear={() => undefined}
+                onHelp={() => undefined}
+              />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+      // Then its tab is left, and it keeps that look as its room shrinks.
+      for (const [height, more] of [
+        [93, 105],
+        [124, 74],
+        [198, 0],
+        [150, undefined],
+        [110, undefined]
+      ] as const) {
+        toCome = more
+        await layout(height)
+        expect(control('Defense help').style.position, `${height}`).equals(
+          'absolute'
+        )
+        expect(
+          parseFloat(
+            host.querySelector<HTMLElement>('[data-testid="Defense P card"]')!
+              .style.height
+          )
+        ).closeTo(0.14 * 198, 0.01)
+      }
       // Without them, neither is drawn.
       await act(async () => {
         root.render(
@@ -808,6 +1377,127 @@ describe('compact defensive field', function () {
       host.remove()
     }
   })
+  for (const system of ['web', 'ios'] as const)
+    it(
+      `holds one height while its room eases, told as ${
+        system === 'web' ? 'whole points' : 'a phone’s pixels'
+      }, and takes the real one at the end`,
+      steadily(async () => {
+        const platform = system === 'web' ? () => undefined : onPlatform(system)
+        const ratio = Object.getOwnPropertyDescriptor(PixelRatio, 'get')!
+        const pixels = system === 'web' ? 1 : 3
+        Object.defineProperty(PixelRatio, 'get', { ...ratio, value: () => 3 })
+        const told = (height: number): number =>
+          Math.round(height * pixels) / pixels
+        const host = document.createElement('div')
+        document.body.appendChild(host)
+        const root = createRoot(host)
+        let toCome = 0
+        /** The height it is laid out at, whether told yet or not. */
+        let real = 0
+        const tell = async (height: number): Promise<void> => {
+          real = height
+          const node = host.querySelector(
+            '[data-testid="Defensive field viewport"]'
+          ) as unknown as { __reactLayoutHandler: (event: object) => void }
+          await act(async () => {
+            node.__reactLayoutHandler({
+              nativeEvent: {
+                layout: { x: 0, y: 0, width: 360, height: told(height) }
+              }
+            })
+          })
+        }
+        /** The height it is drawn for, by its cards. */
+        const drawn = (): number =>
+          parseFloat(
+            host.querySelector<HTMLElement>('[data-testid="Defense P card"]')!
+              .style.height
+          ) / 0.14
+        try {
+          await act(async () => {
+            root.render(
+              <ThemeProvider>
+                <RosterDragGroup>
+                  <DefensiveField
+                    defense={{ P: 1 }}
+                    display={() => 'Mookie B'}
+                    roomToCome={() => toCome}
+                    onPlace={() => undefined}
+                    onClear={() => undefined}
+                  />
+                </RosterDragGroup>
+              </ThemeProvider>
+            )
+          })
+          const viewport = host.querySelector(
+            '[data-testid="Defensive field viewport"]'
+          )!
+          viewport.getBoundingClientRect = () =>
+            new window.DOMRect(0, 0, 360, real)
+          // A message 24 points tall grows, and the field gives way to `end`.
+          for (const end of [300, 280.4]) {
+            toCome = 0
+            await tell(end + 24)
+            const heights = new Set<number>()
+            for (let frame = 1; frame <= 13; frame++) {
+              const left = 24 * (1 - frame / 13.1) ** 3
+              toCome = -left
+              await tell(end + left)
+              heights.add(drawn())
+            }
+            expect(heights.size, `on the way to ${end}`).equals(1)
+            expect([...heights][0]).closeTo(end, 1)
+            // It ends with no other height told.
+            toCome = 0
+            real = end
+            await pass(150)
+            expect(drawn()).closeTo(told(end), 0.001)
+          }
+          // One leaves while the phone is busy: the room to come has shrunk and
+          // the field grown, but its new height is not told yet.
+          toCome = 0
+          await tell(300)
+          toCome = 24
+          await tell(276)
+          expect(drawn()).closeTo(300, 0.001)
+          for (const [height, left] of [
+            [298, 2],
+            // Still easing, a point short: nothing is drawn on the way.
+            [298.6, 0.4],
+            // Hidden, it has no height, and stays as it was.
+            [0, 7]
+          ]) {
+            real = height
+            toCome = left
+            await pass(105)
+            expect(drawn(), `${height} and ${left}`).closeTo(300, 0.001)
+          }
+          // Shown again, it is told its height, and ends at the real one.
+          toCome = 0.4
+          await tell(298.9)
+          expect(drawn()).closeTo(300, 0.001)
+          await pass(150)
+          expect(drawn()).closeTo(told(299.3), 0.001)
+          // Small steps are not lost, though each is within the point.
+          toCome = 5
+          for (let step = 0; step <= 12; step++) {
+            await tell(200 + step / pixels)
+            expect(drawn()).closeTo(205 + step / pixels, 1.001)
+          }
+          // The room it waited for never came to be nothing: it stands.
+          await pass(150)
+          expect(drawn()).closeTo(205 + 12 / pixels, 0.001)
+        } finally {
+          await act(async () => {
+            root.unmount()
+          })
+          host.remove()
+          Object.defineProperty(PixelRatio, 'get', ratio)
+          platform()
+        }
+      })
+    )
   it('runs the Defense roster’s two columns from margin to margin', function () {
     expect(rosterGridColumns(370, 0, ROSTER_CARD_GAP)).deep.equals([
       { left: 0, width: 177 },

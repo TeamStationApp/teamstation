@@ -5,6 +5,13 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { asRosterEntry } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import { endFades, layOutAll, pass, revealOf } from '../../test/easedIn'
+import {
+  endModalAnimations,
+  preferMotion,
+  restoreMotion
+} from '../../test/heldSheets'
+import { takeTime } from '../../test/realTimings'
 import {
   after,
   game as scoringGame,
@@ -12,6 +19,8 @@ import {
   walk
 } from '../../test/scoringGames'
 import { scoringSession } from '../../test/scoringSession'
+import { onSteadyClock } from '../../test/steadyClock'
+import { ModalPresenceProvider } from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { createDevelopmentSession } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
@@ -28,6 +37,7 @@ import {
 import { QrScanner, qrScannerSupported } from './qrScanner'
 import { type QrScannerProps, qrScannerStatusOf } from './qrScannerProps'
 import type { ScoringSessionState } from './scoringTypes'
+import { HeldSheet } from './useHeldSheet'
 
 let root: Root | undefined
 const node = (label: string): HTMLElement | null =>
@@ -42,6 +52,8 @@ const click = async (label: string): Promise<void> => {
   await act(async () => {
     found!.click()
   })
+  // A held sheet closed by this has gone.
+  await pass(20)
 }
 const clickText = async (label: string): Promise<void> => {
   const found = [
@@ -51,6 +63,8 @@ const clickText = async (label: string): Promise<void> => {
   await act(async () => {
     found!.click()
   })
+  // A held sheet closed by this has gone.
+  await pass(20)
 }
 const type = async (label: string, value: string): Promise<void> => {
   await act(async () => {
@@ -489,5 +503,188 @@ describe('lineup QR share sheet', function () {
     expect(text()).includes(
       'TeamStation needs the camera to scan a lineup. Allow it in Settings.'
     )
+  })
+})
+
+describe('lineup QR share sheet motion', function () {
+  onSteadyClock()
+  let putBack: (() => void) | undefined
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    camera.props = undefined
+    camera.mounted = 0
+    putBack?.()
+    putBack = undefined
+    restoreMotion()
+    document.body.innerHTML = ''
+  })
+  const imports: LineupQrResult[] = []
+  const draw = async (
+    props: Partial<React.ComponentProps<typeof LineupShareSheet>> | null
+  ): Promise<void> => {
+    if (root == null) {
+      imports.length = 0
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <ModalPresenceProvider>
+            <HeldSheet>
+              {props != null && (
+                <LineupShareSheet
+                  side="away"
+                  draft={session()}
+                  roster={[]}
+                  scanner={FakeScanner}
+                  scannerSupported
+                  devBuild={false}
+                  onCreateGuest={createGuest}
+                  onImport={result => imports.push(result)}
+                  onClose={() => undefined}
+                  {...props}
+                />
+              )}
+            </HeldSheet>
+          </ModalPresenceProvider>
+        </ThemeProvider>
+      )
+    })
+  }
+  const press = async (label: string): Promise<void> => {
+    await act(async () => {
+      node(label)!.click()
+    })
+  }
+  /** The fading layer a node is drawn in. */
+  const layerOf = (one: Element): HTMLElement =>
+    one.closest<HTMLElement>('[style*="opacity"][style*="absolute"]')!
+
+  for (const reduced of [false, true])
+    it(`fades one step out over the next, the old taking no taps, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      preferMotion(reduced)
+      await draw({})
+      await press('Generate QR to share lineup')
+      const old = node('Scan QR code to import lineup')!
+      expect(layerOf(old).getAttribute('aria-hidden')).equals('true')
+      expect(window.getComputedStyle(layerOf(old)).pointerEvents).equals('none')
+      expect(node('Lineup QR code')).not.equals(null)
+      expect(text()).includes('Share/Import Lineup')
+      await pass(200)
+      expect(node('Scan QR code to import lineup')).equals(null)
+      expect(text()).not.includes('Share/Import Lineup')
+    })
+
+  it('gives way to “unsupported” the same way', async function () {
+    preferMotion(false)
+    await draw({ scannerSupported: false })
+    await press('Scan QR code to import lineup')
+    expect(node('Generate QR to share lineup'), 'still fading').not.equals(null)
+    await pass(200)
+    expect(node('Generate QR to share lineup')).equals(null)
+    expect(text()).includes('Unsupported on the web version')
+  })
+
+  it('reads no code from a scanner on its way out, with its step or its sheet', async function () {
+    preferMotion(false)
+    await draw({ offer: 'scan' })
+    const reading = camera.props!
+    expect(reading.active).equals(true)
+    // The roster is read again: the camera gives way to the wait for it.
+    await draw({ offer: 'scan', rosterLoading: true })
+    expect(camera.props!.active).equals(false)
+    await report(props => {
+      props.onStatus('denied')
+      props.onCode(lineupQrFixture4.text)
+    })
+    expect(imports).has.length(0)
+    expect(document.querySelector('[data-testid="warningSheet"]')).equals(null)
+    await draw({ offer: 'scan' })
+    expect(camera.props!.active).equals(true)
+    await draw(null)
+    expect(camera.props!.active, 'the sheet is leaving').equals(false)
+    await report(props => {
+      props.onCode(lineupQrFixture4.text)
+    })
+    expect(imports).has.length(0)
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(document.querySelector('[data-testid="lineupQrScanner"]')).equals(
+      null
+    )
+  })
+
+  for (const reduced of [false, true])
+    it(`${reduced ? 'only fades' : 'grows in'} the camera’s line and the payload field under the scanner, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
+      preferMotion(reduced)
+      const boxes = layOutAll()
+      const atOnce = takeTime()
+      putBack = () => {
+        atOnce()
+        boxes()
+      }
+      await draw({ offer: 'scan' })
+      await report(props => {
+        props.onStatus('unavailable')
+      })
+      const line = [...document.querySelectorAll('div')].find(
+        one =>
+          one.childElementCount === 0 &&
+          one.textContent === 'The camera is not available.'
+      )!
+      const box = revealOf(line, 'marginTop', 12)
+      if (reduced) expect(box.style.height).equals('')
+      else expect(parseFloat(box.style.height)).lessThan(40)
+      expect(
+        box.closest('[data-testid="lineupQrScanner"]'),
+        'outside the step'
+      ).equals(null)
+      expect(node('QR payload')).not.equals(null)
+      await pass(350)
+      if (!reduced) expect(box.style.height).equals('auto')
+      await draw({ offer: 'scan', rosterLoading: true })
+      expect(node('QR payload'), 'on its way out').not.equals(null)
+      await pass(350)
+      if (reduced) {
+        endFades(line)
+        endFades(node('QR payload'))
+      }
+      expect(line.isConnected).equals(false)
+      expect(node('QR payload')).equals(null)
+    })
+
+  it('fades the note under Scan out where it was as the roster arrives', async function () {
+    preferMotion(false)
+    await draw({ rosterLoading: true })
+    expect(text()).includes('Loading the team roster…')
+    await draw({})
+    expect(text(), 'fading').includes('Loading the team roster…')
+    await pass(200)
+    expect(text()).not.includes('Loading the team roster…')
+  })
+
+  it('has the scan’s warning slide away', async function () {
+    preferMotion(false)
+    await draw({ offer: 'scan' })
+    await report(props => {
+      props.onCode('hello')
+    })
+    const warning = (): Element | null =>
+      document.querySelector('[data-testid="warningSheet"]')
+    expect(warning()).not.equals(null)
+    await act(async () => {
+      node('Close warning')!.click()
+    })
+    expect(warning(), 'on its way out').not.equals(null)
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(warning()).equals(null)
   })
 })

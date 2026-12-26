@@ -3,12 +3,22 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { expectEases, layOutAll, pass, revealOf } from '../../test/easedIn'
+import {
+  endModalAnimations,
+  preferMotion,
+  restoreMotion
+} from '../../test/heldSheets'
+import { steadily } from '../../test/steadyClock'
+import { ModalPresenceProvider } from '../components/modalPresence'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
 import type { PlayerDraft } from './playerDraft'
 import { PlayerEntrySheet } from './PlayerEntrySheet'
 import { rosterSegmentAt } from './RosterSelector'
+import { HeldSheet } from './useHeldSheet'
+
 let root: Root | undefined
 const node = (label: string): HTMLElement =>
   document.querySelector(`[aria-label="${label}"]`)!
@@ -26,6 +36,21 @@ async function input(label: string, value: string): Promise<void> {
     node(label).dispatchEvent(new window.Event('input', { bubbles: true }))
   })
 }
+async function drawHeld(child: React.ReactElement | null): Promise<void> {
+  if (root == null) {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  }
+  await act(async () => {
+    root!.render(
+      <ThemeProvider>
+        <ModalPresenceProvider>{child}</ModalPresenceProvider>
+      </ThemeProvider>
+    )
+  })
+}
+
 describe('player entry sheet', function () {
   afterEach(async () => {
     await act(async () => {
@@ -296,5 +321,169 @@ describe('player entry sheet', function () {
         '[data-testid="playerEntryJersey"]'
       )!.value
     ).equals('42')
+  })
+
+  for (const reduced of [false, true])
+    it(
+      `${reduced ? 'only fades' : 'grows in'} what is wrong with the form, and swaps its words, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        preferMotion(reduced)
+        const putBack = layOutAll()
+        const alert = (): Element | null =>
+          document.querySelector('[role="alert"]')
+        try {
+          await drawHeld(
+            <PlayerEntrySheet
+              onAdd={() => undefined}
+              onClose={() => undefined}
+            />
+          )
+          await expectEases({
+            find: alert,
+            side: 'marginTop',
+            gap: 16,
+            reduced,
+            show: async () => {
+              await tap('Create Player')
+            },
+            hide: async () => {
+              await input('First Name', 'Aaron')
+            }
+          })
+          await input('Jersey Number', '7x')
+          const box = revealOf(alert()!, 'marginTop', 16)
+          expect(box.textContent).includes('Use digits')
+          await pass(300)
+          await input('First Name', '')
+          // The old words fade out over the new ones, in the same place.
+          expect(box.querySelectorAll('[role="alert"]')).has.length(2)
+          await pass(300)
+          expect(box.textContent).equals('Enter a player name.')
+        } finally {
+          putBack()
+          restoreMotion()
+        }
+      })
+    )
+
+  it('dims Create Player by easing while it is sent, and closes nothing once it was taken away', async () => {
+    let answer: () => void = () => undefined
+    let closes = 0
+    const sheet = (
+      <HeldSheet>
+        <PlayerEntrySheet
+          onAdd={async () => {
+            await new Promise<void>(resolve => {
+              answer = resolve
+            })
+          }}
+          onClose={() => {
+            closes++
+          }}
+        />
+      </HeldSheet>
+    )
+    await drawHeld(sheet)
+    await input('First Name', 'Aaron')
+    const lit = (): string => node('Create Player').parentElement!.style.opacity
+    expect(lit()).equals('1')
+    await tap('Create Player')
+    expect(window.getComputedStyle(node('Create Player')).opacity).equals('1')
+    await pass(200)
+    expect(lit()).equals('0.5')
+    // Cancelled meanwhile, it slides away; the answer then is not its own.
+    await drawHeld(<HeldSheet>{null}</HeldSheet>)
+    expect(node('First Name')).not.equals(null)
+    await act(async () => {
+      answer()
+    })
+    expect(closes).equals(0)
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(node('First Name')).equals(null)
+  })
+
+  it('makes no second player of a press that comes while it slides away', async () => {
+    let calls = 0
+    const batches: number[] = []
+    const draw = async (open: boolean): Promise<void> => {
+      await drawHeld(
+        <HeldSheet>
+          {open && (
+            <PlayerEntrySheet
+              onAdd={() => {
+                calls++
+              }}
+              onAddPlaceholders={count => {
+                batches.push(count)
+              }}
+              onClose={() => {
+                closes++
+              }}
+            />
+          )}
+        </HeldSheet>
+      )
+    }
+    let closes = 0
+    await draw(true)
+    await input('First Name', 'Aaron')
+    await tap('Create Player')
+    expect([calls, closes]).deep.equals([1, 1])
+    await draw(false)
+    expect(node('First Name'), 'on its way out').not.equals(null)
+    await tap('Create Player')
+    expect([calls, closes]).deep.equals([1, 1])
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(node('First Name')).equals(null)
+
+    // Its placeholder sheet goes with it: one batch, pressed twice.
+    await draw(true)
+    await tap('Create Placeholder Player')
+    await tap('Create')
+    expect([batches, closes]).deep.equals([[1], 2])
+    await draw(false)
+    expect(node('Create'), 'on its way out').not.equals(null)
+    await tap('Create')
+    expect([batches, closes]).deep.equals([[1], 2])
+  })
+
+  it('has its placeholder sheet slide away, and one asked for again start afresh', async () => {
+    await drawHeld(
+      <PlayerEntrySheet
+        onAdd={() => undefined}
+        onAddPlaceholders={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    const wheel = (): Element | null => node('Number of placeholder players')
+    await tap('Create Placeholder Player')
+    await tap('Player count 3')
+    expect(node('Player count 3').getAttribute('aria-selected')).equals('true')
+    const cancel = async (): Promise<void> => {
+      await act(async () => {
+        ;[...document.querySelectorAll<HTMLElement>('[aria-label="Cancel"]')]
+          .at(-1)!
+          .click()
+      })
+    }
+    await cancel()
+    expect(wheel(), 'on its way out').not.equals(null)
+    await tap('Create Placeholder Player')
+    expect(node('Player count 3').getAttribute('aria-selected')).equals('true')
+    await act(async () => {
+      endModalAnimations()
+    })
+    await pass(0)
+    expect(node('Player count 1').getAttribute('aria-selected')).equals('true')
+    await cancel()
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(wheel()).equals(null)
+    expect(node('First Name')).not.equals(null)
   })
 })

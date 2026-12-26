@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import { openRadarPublisher } from '../../../rigs/platform/radarPublisher'
 import {
   FIELDING,
@@ -138,20 +139,27 @@ async function misplayCredit(ctx: HarnessContext): Promise<void> {
   const actions = await r.actions()
   for (const reason of ['Throwing Error', 'Fielding Error']) {
     const key = reason === 'Throwing Error' ? 'throwing' : 'fielding'
-    await r.choose(reason)
-    await ctx.checkpoint(`${key}-error-choice`, {
-      expect: [
-        {
-          text: `Tap the defender who made the ${reason.toLowerCase()}.`
-        }
-      ],
-      golden: await r.golden()
-    })
-    await r.m.tapOn(await r.at(FIELDING['Host 05']))
-    await r.wait(
-      'defender credit',
-      async () => (await r.current()).runners?.at(-1)?.credits?.length === 1
-    )
+    const credited = async (): Promise<void> => {
+      await r.choose(reason)
+      await ctx.checkpoint(`${key}-error-choice`, {
+        expect: [
+          {
+            text: `Tap the defender who made the ${reason.toLowerCase()}.`
+          }
+        ],
+        golden: await r.golden()
+      })
+      await r.m.tapOn(await r.at(FIELDING['Host 05']))
+      await r.wait(
+        'defender credit',
+        async () => (await r.current()).runners?.at(-1)?.credits?.length === 1
+      )
+    }
+    // The floating Cancel grows as the reason is chosen, and leaves as the
+    // defender is tapped.
+    if (key === 'throwing')
+      await recordScreen(r.m, ctx.runDir, 'error-cancel', credited)
+    else await credited()
     const credit = (await r.current()).runners.at(-1).credits[0]
     expect(credit.credit).equals(
       reason === 'Throwing Error' ? 'f_throwing_error' : 'f_fielding_error'

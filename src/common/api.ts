@@ -184,6 +184,7 @@ import { asScoreboardState, type ScoreboardState } from './scoreboard'
 import {
   cleanAction,
   type Problem,
+  SCORING_FEATURES,
   type ScoringAction
 } from './scoring/actions'
 import { asScoringAuthorship } from './scoring/authorship'
@@ -215,7 +216,7 @@ import type {
   StoredGame
 } from './scoring/session'
 import { type Position, POSITIONS, type Side } from './scoring/state'
-import { SCORING_FEATURE_HEADER, SCORING_FEATURES } from './scoring/teamRecord'
+import { SCORING_FEATURE_HEADER } from './scoring/teamRecord'
 import { SEARCH_RESULTS_MAX } from './search/types'
 import {
   asScheduleSetup,
@@ -7751,7 +7752,11 @@ export class TeamStationClient {
     )
   }
 
-  /** Saves one team's game plan in a game, and answers that side's plan. */
+  /**
+   * Saves one team's game plan in a game, and answers that side's plan. With
+   * no answer by the request deadline it gives up as `offline`: the plan it
+   * sent may be stored all the same, and sent again it stores the same one.
+   */
   async saveGamePlan(
     gameId: string,
     teamId: string,
@@ -7761,7 +7766,8 @@ export class TeamStationClient {
       'PUT',
       `/games/${encodeURIComponent(gameId)}/plans/${encodeURIComponent(teamId)}`,
       asSidePlan,
-      plan
+      plan,
+      { deadline: true }
     )
   }
 
@@ -10117,20 +10123,32 @@ const asStartBody = asObject({
   target: asTarget,
   context: asNonEmpty,
   tagOrder: asOptional(asArray(asGumboId)),
+  /**
+   * The scoring records the app can replay, as its scoring header lists them
+   * (`SCORING_FEATURES`). An app that sends none is offered no action that
+   * needs one.
+   */
+  scoringFeatures: asOptional(asString),
   /** Absent means the model the server is configured with. */
   model: asOptional(asDictationModel)
 })
-export type DictationStart = { kind: 'start'; tagOrder?: number[] } & Omit<
-  ReturnType<typeof asStartBody>,
-  'tagOrder'
->
+export type DictationStart = {
+  kind: 'start'
+  tagOrder?: number[]
+  scoringFeatures?: string
+} & Omit<ReturnType<typeof asStartBody>, 'tagOrder' | 'scoringFeatures'>
 export const asDictationStart: Cleaner<DictationStart> = raw => {
   if ((raw as { kind?: unknown } | null)?.kind !== 'start')
     throw new TypeError('Expected a start frame')
-  const { tagOrder, ...body } = asStartBody(raw)
+  const { tagOrder, scoringFeatures, ...body } = asStartBody(raw)
   if (tagOrder != null && new Set(tagOrder).size !== tagOrder.length)
     throw new TypeError('Duplicate player tag identity')
-  return { kind: 'start', ...body, ...(tagOrder == null ? {} : { tagOrder }) }
+  return {
+    kind: 'start',
+    ...body,
+    ...(tagOrder == null ? {} : { tagOrder }),
+    ...(scoringFeatures == null ? {} : { scoringFeatures })
+  }
 }
 
 /** Retargets the recogniser. Sent ahead of the utterances that will use it. */

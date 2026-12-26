@@ -19,6 +19,7 @@ import {
   stealsByBase
 } from './dictatedCompletion'
 import { fielderSpot } from './dictatedGeometry'
+import type { DoublePlayKind } from './doublePlay'
 import { gameFixture } from './isUnscoredGame.test'
 import { describePlay } from './playDescription'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
@@ -2917,6 +2918,1161 @@ describe('a dictated double play', function () {
     })
     expect(unsaid.session.liveData.linescore.outs).equals(2)
     expect(credits(unsaid)).deep.equals(dp(SS, SECOND_BASEMAN))
+  })
+})
+
+describe('a dictated 5-4 or 1-2-3 double play', function () {
+  const TWO_ON = { first: 5, second: 6 }
+  const LOADED = { first: 5, second: 6, third: 7 }
+  type On = Parameters<typeof game>[0]
+  const thrown: ScoringAction = {
+    type: 'result',
+    eventType: 'field_out',
+    outBy: 'throw'
+  }
+  const toThird: ScoringAction = { ...grounder, fielder: THIRD_BASEMAN }
+  const outAt = (
+    runner: number,
+    to: '1B' | '2B' | '3B',
+    ...fielders: number[]
+  ): ScoringAction => ({
+    type: 'runnerMovement',
+    runner,
+    to,
+    out: true,
+    fielders
+  })
+  /** What a model sends for a 5-4, with runners 5 on 1st and 6 on 2nd. */
+  const REPLIES: Record<string, ScoringAction[]> = {
+    'a ground out': [toThird, thrown],
+    'a ground out nobody fielded': [
+      { type: 'ballInPlay', contact: 'swing', trajectory: 'ground_ball' },
+      thrown
+    ],
+    'a fielder’s choice with no runners': [toThird, choice],
+    'the runner from 2nd and the batter out': [
+      toThird,
+      thrown,
+      outAt(6, '3B', THIRD_BASEMAN),
+      outAt(BATTER, '1B', THIRD_BASEMAN, FIRST_BASEMAN)
+    ],
+    'both runners out': [
+      toThird,
+      choice,
+      outAt(6, '3B', THIRD_BASEMAN),
+      outAt(5, '2B', THIRD_BASEMAN, SECOND_BASEMAN)
+    ],
+    // Off no base: the model's guess at who was out.
+    'one runner out who is on no base': [toThird, choice, outAt(9, '2B')],
+    'a fielder out at third and the wrong runner at second': [
+      toThird,
+      choice,
+      outAt(THIRD_BASEMAN, '3B'),
+      outAt(6, '2B')
+    ],
+    'a player on no base out at third and the runner from 1st at second': [
+      toThird,
+      choice,
+      outAt(9, '3B'),
+      outAt(5, '2B')
+    ]
+  }
+  function start(on: On, outs = 0): ScoringState {
+    const state = game(on)
+    state.session.liveData.linescore.outs = outs
+    return state
+  }
+  const said = (
+    words: string,
+    on: On,
+    actions: ScoringAction[],
+    outs = 0
+  ): ScoringState => settle(sayAs(words, start(on, outs), ...actions))
+  /** The menu's `kind`, everyone it asks about safe. */
+  function menu(kind: DoublePlayKind, on: On, outs = 0): ScoringState {
+    let state = scoringReducer(start(on, outs), {
+      type: 'DOUBLE_PLAY',
+      kind,
+      contactKind: 'swing'
+    })
+    state = settle(
+      scoringReducer(state, {
+        type: 'TRAJECTORY',
+        angle: 5,
+        generation: state.generation,
+        dragged: true
+      })
+    )
+    for (const { playerId } of state.runnerChain?.pushed ?? [])
+      state = settle(
+        scoringReducer(state, {
+          type: 'CHAIN_DECIDE',
+          id: playerId,
+          decision: 'safe',
+          generation: state.generation
+        })
+      )
+    return state
+  }
+  interface StoredRunner {
+    id: number
+    reason: string | undefined
+    rbi: boolean | undefined
+    movement: { forced?: boolean; end: number | null; isOut: boolean }
+    credits: string[]
+  }
+  /** The play as it is stored, and the game it leaves. */
+  function stored(state: ScoringState): {
+    result: string | undefined
+    rbi: number | undefined
+    runners: StoredRunner[]
+    outs: number
+    top: boolean
+    runs: number
+    bases: Array<number | null>
+  } {
+    const { allPlays, currentPlay } = state.session.liveData.plays
+    const play =
+      (currentPlay?.runners.length ?? 0) > 0 ? currentPlay : allPlays.at(-1)
+    const line = state.session.liveData.linescore
+    return {
+      result: play?.result.eventType,
+      rbi: play?.result.rbi,
+      runners: (play?.runners ?? [])
+        .map(({ details, movement, credits }) => ({
+          id: details.runner.id,
+          reason: details.movementReason,
+          rbi: details.rbi,
+          movement,
+          credits: credits.map(c => `${c.credit} ${c.player?.id}`)
+        }))
+        .sort((a, b) => a.id - b.id),
+      outs: line.outs,
+      top: line.isTopInning,
+      runs: line.teams.away.runs,
+      bases: bases(state)
+    }
+  }
+
+  for (const [reply, actions] of Object.entries(REPLIES))
+    it(`stores the menu's 5-4 over ${reply}`, function () {
+      for (const words of [
+        '5-4 double play.',
+        'Five four double play.',
+        '54 double play.',
+        '5-4 double play, batter safe at first.'
+      ])
+        for (const on of [TWO_ON, LOADED])
+          for (const outs of [0, 1]) {
+            const state = said(words, on, actions, outs)
+            const what = `${words} ${outs} out, ${JSON.stringify(on)}`
+            expect(state.dictation?.problem, what).equals(undefined)
+            expect(state.dictationQuestion ?? null, what).equals(null)
+            expect(stored(state), what).deep.equals(
+              stored(menu('5-4', on, outs))
+            )
+            nothingToTap(state)
+          }
+    })
+
+  it('leaves two outs, the batter on first and the runner from third in', function () {
+    const two = said('5-4 double play.', TWO_ON, REPLIES['a ground out'])
+    expect(two.session.liveData.linescore.outs).equals(2)
+    expect(bases(two)).deep.equals([BATTER, null, null])
+    const loaded = said('5-4 double play.', LOADED, REPLIES['a ground out'])
+    expect(loaded.session.liveData.linescore.teams.away.runs).equals(1)
+    expect(bases(loaded)).deep.equals([BATTER, null, null])
+    const ended = said('5-4 double play.', LOADED, REPLIES['a ground out'], 1)
+    expect(ended.session.liveData.linescore.isTopInning).equals(false)
+    expect(ended.session.liveData.linescore.teams.away.runs).equals(0)
+  })
+
+  it('leaves the runner on third where the words or the model hold him', function () {
+    const words = said(
+      '5-4 double play, the runner on third holds.',
+      LOADED,
+      REPLIES['a ground out']
+    )
+    const sent = said('5-4 double play.', LOADED, [
+      ...REPLIES['both runners out'],
+      { type: 'runnerMovement', runner: 7, to: '3B' }
+    ])
+    for (const state of [words, sent]) {
+      expect(state.dictation?.problem).equals(undefined)
+      expect(state.session.liveData.linescore.outs).equals(2)
+      expect(state.session.liveData.linescore.teams.away.runs).equals(0)
+      expect(bases(state)).deep.equals([BATTER, null, 7])
+    }
+  })
+
+  it('makes three outs of a runner from third put out too', function () {
+    const state = said('5-4 double play, and the third out at home.', LOADED, [
+      ...REPLIES['both runners out'],
+      {
+        type: 'runnerMovement',
+        runner: 7,
+        to: 'home',
+        out: true,
+        fielders: [SECOND_BASEMAN, 11]
+      }
+    ])
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.isTopInning).equals(false)
+    expect(state.session.liveData.linescore.teams.away.runs).equals(0)
+  })
+
+  it('keeps a batter the model sent past first', function () {
+    const state = said('5-4 double play, the batter takes second.', TWO_ON, [
+      ...REPLIES['both runners out'],
+      { type: 'runnerMovement', runner: BATTER, to: '2B' }
+    ])
+    expect(state.session.liveData.linescore.outs).equals(2)
+    expect(bases(state)).deep.equals([null, BATTER, null])
+  })
+
+  it('is no 5-4 with nobody on second: the batter is out, as before', function () {
+    const state = said('5-4 double play.', { first: 5 }, [toThird, thrown])
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(bases(state)).deep.equals([5, null, null])
+  })
+
+  // The menu names each force and advance by its cause, and stores the
+  // advances under a third out; a dictated ground double play has always left
+  // the names to the rules, and those advances out.
+  const outcome = (state: ScoringState): unknown => {
+    const { runners, ...play } = stored(state)
+    return {
+      ...play,
+      runners: runners
+        .filter(
+          runner =>
+            runner.movement.isOut ||
+            state.session.liveData.linescore.isTopInning
+        )
+        .map(({ reason: _reason, movement, ...runner }) => {
+          const { forced: _forced, ...moved } = movement
+          return { ...runner, movement: moved }
+        })
+    }
+  }
+  it("stores the menu's 1-2-3 however it is said", function () {
+    for (const words of [
+      '1-2-3 double play.',
+      'One two three double play.',
+      '123 double play.'
+    ])
+      for (const outs of [0, 1]) {
+        const state = said(
+          words,
+          LOADED,
+          [{ ...grounder, fielder: 10 }, thrown],
+          outs
+        )
+        expect(state.dictation?.problem, words).equals(undefined)
+        expect(outcome(state), `${words} ${outs} out`).deep.equals(
+          outcome(menu('1-2-3', LOADED, outs))
+        )
+        nothingToTap(state)
+      }
+  })
+
+  it('still puts the batter out on a 5-4-3', function () {
+    const state = said('5-4-3 double play.', TWO_ON, [toThird, thrown])
+    expect(state.session.liveData.linescore.outs).equals(2)
+    expect(bases(state)).deep.equals([null, null, 6])
+    expect(
+      stored(state).runners.map(({ id, movement, credits }) => [
+        id,
+        movement.isOut,
+        credits
+      ])
+    ).deep.equals([
+      [
+        BATTER,
+        true,
+        [`f_assist ${SECOND_BASEMAN}`, `f_putout ${FIRST_BASEMAN}`]
+      ],
+      [5, true, [`f_assist ${THIRD_BASEMAN}`, `f_putout ${SECOND_BASEMAN}`]],
+      [6, false, []]
+    ])
+  })
+
+  it('scores one out when the words deny the double play', function () {
+    for (const words of [
+      'No 5-4 double play.',
+      'They almost turned the 5-4 double play.',
+      'They nearly completed the 5-4 double play.',
+      'They try for the 5-4 double play but only get the runner at third.',
+      '5-4 double play attempt, the relay is late.'
+    ])
+      for (const [reply, actions] of Object.entries(REPLIES)) {
+        const state = said(words, TWO_ON, actions)
+        const what = `${words} ${reply}`
+        expect(state.dictation?.problem, what).equals(undefined)
+        expect(state.dictationQuestion ?? null, what).equals(null)
+        expect(state.session.liveData.linescore.outs, what).equals(1)
+      }
+    // The runner from 2nd is the one out; the others are safe.
+    const late = said(
+      '5-4 double play attempt, the relay is late.',
+      TWO_ON,
+      REPLIES['both runners out']
+    )
+    expect(bases(late)).deep.equals([BATTER, 5, null])
+    const guessed = said(
+      '5-4 double play attempt, the relay is late.',
+      TWO_ON,
+      REPLIES['a fielder out at third and the wrong runner at second']
+    )
+    expect(bases(guessed)).deep.equals([BATTER, 5, null])
+    for (const actions of [
+      [grounder, thrown],
+      [grounder, thrown, outAt(5, '2B', SS, SECOND_BASEMAN)]
+    ])
+      expect(
+        said(
+          'Ground ball to short, no 6-4-3 double play.',
+          { first: 5 },
+          actions
+        ).session.liveData.linescore.outs
+      ).equals(1)
+  })
+
+  it('scores two outs when the words only say the throw to first was late', function () {
+    for (const words of [
+      '5-4 double play, not in time at first.',
+      '5-4 double play, too late at first.',
+      '5-4 double play, the throw to first is late.'
+    ])
+      for (const [reply, actions] of Object.entries(REPLIES))
+        for (const on of [TWO_ON, LOADED]) {
+          const state = said(words, on, actions)
+          const what = `${words} ${reply} ${JSON.stringify(on)}`
+          expect(state.dictation?.problem, what).equals(undefined)
+          expect(stored(state), what).deep.equals(stored(menu('5-4', on)))
+        }
+    // On a play that puts the batter out, the same words deny it.
+    const denied = said('6-4-3 double play, too late at first.', { first: 5 }, [
+      grounder,
+      thrown,
+      outAt(5, '2B', SS, SECOND_BASEMAN)
+    ])
+    expect(denied.session.liveData.linescore.outs).equals(1)
+    expect(bases(denied)).deep.equals([BATTER, null, null])
+  })
+
+  /** Outs, runs and bases a sentence leaves over each kind of reply. */
+  const leaves = (
+    sentences: readonly string[],
+    on: On,
+    expected: { outs: number; runs: number; bases: Array<number | null> },
+    before = 0
+  ): void => {
+    for (const words of sentences)
+      for (const [reply, actions] of Object.entries(REPLIES)) {
+        const state = said(words, on, actions, before)
+        const what = `${words} ${reply} ${JSON.stringify(on)} ${before} out`
+        expect(state.dictation?.problem, what).equals(undefined)
+        expect(state.dictationQuestion ?? null, what).equals(null)
+        const line = state.session.liveData.linescore
+        expect(
+          { outs: line.outs, runs: line.teams.away.runs, bases: bases(state) },
+          what
+        ).deep.equals({ ...expected, outs: before + expected.outs })
+        nothingToTap(state)
+      }
+  }
+  const named = (id: number): string =>
+    game().session.gameData.players[id].fullName
+  /** Every way to say a 5-4 was turned, whatever is said beside it. */
+  const TURNED = [
+    'They turn a 5-4 double play.',
+    'With no outs, 5-4 double play.',
+    'The batter grounds to third, 5-4 double play.',
+    'They go for the 5-4 double play and get both runners, but the batter is safe at first.',
+    'They try for the 5-4 double play and get them both, but the throw to first is late.',
+    'They go for the 5-4 double play and get two, the batter beats it out.',
+    'They go for the 5-4 double play but just miss the batter at first.',
+    '5-4 double play but the batter beats the throw.',
+    '5-4 double play, batter not in time at first but he is safe.',
+    '5-4 double play, the runner from first is out at second.',
+    '5-4 double play, the runner is not in time at second.',
+    '5-4 double play, the runner from first can’t beat the throw.',
+    '5-4 double play, the throw to second is just in time.',
+    '5-4 double play, no throw to first.',
+    '5-4 double play, everyone else is safe.',
+    'The runner is late 5-4 double play.',
+    `5-4 double play, ${named(BATTER)} is safe at first.`,
+    `5-4 double play, ${named(5)} is out at second.`,
+    // Who beat whom, and whose throw it was.
+    '5-4 double play, the throw beats the runner at second.',
+    '5-4 double play, the second baseman’s throw is late.',
+    '5-4 double play, the second baseman’s throw gets away, batter takes second.',
+    '5-4 double play, the second baseman doesn’t throw.',
+    '5-4 double play, no throw.',
+    '5-4 double play, the relay to first is late.',
+    // Close is not missed, and a run is not an out.
+    '5-4 double play, they just got the runner at second.',
+    '5-4 double play, only one run scores.',
+    // The pitches, a pickoff and the ball in play are not the play's throws.
+    'High ground ball to third, 5-4 double play.',
+    'He swings late at strike one, then hits into a 5-4 double play.',
+    'Pickoff attempt, the runner is safe at second. Then a 5-4 double play.',
+    'The throw to second is late on the 5-4 double play try.',
+    'The runner from first breaks up the 5-4 double play.'
+  ]
+  /**
+   * Words that do not plainly say an out was missed: they change nothing, so
+   * the two outs stand unless the model's own reading has a runner safe.
+   */
+  const UNSURE = [
+    '5-4 double play attempt, late at second.',
+    '5-4 double play attempt, not in time at second.',
+    '5-4 double play attempt, the throw isn’t in time.',
+    '5-4 double play, but the runner from first beats the throw.',
+    '5-4 double play, but the runner beats it to second.',
+    'They go for the 5-4 double play but the runner beats it.',
+    'They go for the 5-4 double play but they are a step late.',
+    '5-4 double play but they only get the force at third.',
+    '5-4 double play attempt, they don’t get the runner at second.',
+    '5-4 double play attempt, no throw to second.',
+    '5-4 double play attempt, the second baseman drops it.',
+    '5-4 double play attempt, the throw to second gets away.',
+    '5-4 double play attempt, off the bag at second.',
+    '5-4 double play attempt, the third baseman misses the bag.',
+    '5-4 double play, the runner is safe.'
+  ]
+  /** Every way to say the throw to second did not get its runner. */
+  const TRAIL_SAFE = [
+    'They try for the 5-4 double play but the runner is safe at second.',
+    '5-4 double play attempt, the throw to second is late.',
+    '5-4 double play attempt, the relay is late.',
+    '5-4 double play, but the runner from first is safe.',
+    'They go for the 5-4 double play but only get one.',
+    'They try for the 5-4 double play but only get the runner at third.',
+    'They try for the 5-4 double play but just get the lead runner.',
+    'They try for the 5-4 double play but only get the force at third.',
+    '5-4 double play attempt, they can’t complete it.',
+    '5-4 double play attempt, they didn’t turn it.',
+    'They attempt a 5-4 double play, the trail runner is safe.',
+    'They try for the 5-4 double play, runner safe at second batter safe at first.',
+    '5-4 double play attempt, the batter is safe at first and the runner is safe at second.',
+    `They try for the 5-4 double play but ${named(5)} is safe at second.`
+  ]
+  /** Every way to say the runner from second was safe at third. */
+  const LEAD_SAFE = [
+    '5-4 double play attempt, the runner from second is safe at third.',
+    'They try for the 5-4 double play but only get the runner at second.',
+    'They try for the 5-4 double play but only get the runner from first.',
+    `5-4 double play attempt, but ${named(6)} is safe.`
+  ]
+  it('turns the 5-4 whatever is said of the batter at first', function () {
+    leaves(TURNED, TWO_ON, { outs: 2, runs: 0, bases: [BATTER, null, null] })
+    leaves(TURNED, LOADED, { outs: 2, runs: 1, bases: [BATTER, null, null] })
+  })
+  it('leaves the 5-4 two outs where the words are not plain', function () {
+    leaves(UNSURE, TWO_ON, { outs: 2, runs: 0, bases: [BATTER, null, null] })
+    leaves(UNSURE, LOADED, { outs: 2, runs: 1, bases: [BATTER, null, null] })
+  })
+  it('leaves a 5-4 whose throw to second missed one out, at third', function () {
+    for (const outs of [0, 1]) {
+      const left = { outs: 1, bases: [BATTER, 5, null] }
+      leaves(TRAIL_SAFE, TWO_ON, { ...left, runs: 0 }, outs)
+      leaves(TRAIL_SAFE, LOADED, { ...left, runs: 1 }, outs)
+    }
+  })
+  it('leaves a 5-4 whose runner was safe at third one out, at second', function () {
+    for (const outs of [0, 1]) {
+      const left = { outs: 1, bases: [BATTER, null, 6] }
+      leaves(LEAD_SAFE, TWO_ON, { ...left, runs: 0 }, outs)
+      leaves(LEAD_SAFE, LOADED, { ...left, runs: 1 }, outs)
+    }
+  })
+  for (const words of [
+    '5-4 double play, they almost turned it.',
+    '5-4 double play, they nearly completed it.',
+    '5-4 double play, the relay throw is late.',
+    '5-4 double play, the throw is late to second.',
+    'They tried a 5-4 double play but only got the lead runner.',
+    'They tried the 5-4 double play but only got one.',
+    '5-4 double play attempted, they only got the lead runner.',
+    '5-4 double play tried, but they only got the runner at third.'
+  ])
+    it(`leaves one out, at third: "${words}"`, function () {
+      for (const outs of [0, 1]) {
+        const left = { outs: 1, bases: [BATTER, 5, null] }
+        leaves([words], TWO_ON, { ...left, runs: 0 }, outs)
+        leaves([words], LOADED, { ...left, runs: 1 }, outs)
+      }
+    })
+  // Near the words that deny a 5-4, and not of it.
+  for (const words of [
+    '5-4 double play, they couldn’t turn it into a triple play.',
+    '5-4 double play, they turned it into a triple play.',
+    '5-4 double play, they almost turned it into a triple play.',
+    'They couldn’t turn the 5-4 double play into a triple play.',
+    'They almost turned the 5-4 double play into a triple play.',
+    '5-4 double play, they almost got the batter too.',
+    'They turned the 5-4 double play and almost got the batter too.',
+    '5-4 double play, the relay throw to first is late.',
+    '5-4 double play, late on the relay throw to first.',
+    '5-4 double play, the throw is late to first.',
+    'The runner tried to steal third, then a 5-4 double play, they only get the runner at third.',
+    '5-4 double play, they tried to get the batter but only got the runner at second.'
+  ])
+    it(`leaves two outs: "${words}"`, function () {
+      const left = { outs: 2, bases: [BATTER, null, null] }
+      leaves([words], TWO_ON, { ...left, runs: 0 })
+      leaves([words], LOADED, { ...left, runs: 1 })
+    })
+  for (const words of [
+    'They try for the 5-4 double play but only get the batter at first, both runners are safe.',
+    'They try for the 5-4 double play but only get the batter.',
+    '5-4 double play attempted, they only got the batter at first.'
+  ])
+    it(`puts the batter alone out: "${words}"`, function () {
+      for (const outs of [0, 1]) {
+        const left = { outs: 1, bases: [null, 5, 6] }
+        leaves([words], TWO_ON, { ...left, runs: 0 }, outs)
+        leaves([words], LOADED, { ...left, runs: 1 }, outs)
+      }
+    })
+  it('keeps the throw the model sent to first, and every runner behind one who holds, when only the batter is out', function () {
+    const only = 'They try for the 5-4 double play but only get the batter'
+    const sent = said(`${only}.`, TWO_ON, [
+      toThird,
+      thrown,
+      outAt(BATTER, '1B', SECOND_BASEMAN, FIRST_BASEMAN)
+    ])
+    const own = said(`${only}.`, TWO_ON, REPLIES['both runners out'])
+    for (const [state, thrower] of [
+      [sent, SECOND_BASEMAN],
+      [own, THIRD_BASEMAN]
+    ] as const)
+      expect(
+        stored(state).runners.find(({ id }) => id === BATTER)?.credits
+      ).deep.equals([`f_assist ${thrower}`, `f_putout ${FIRST_BASEMAN}`])
+    leaves([`${only}, the runner on third holds.`], LOADED, {
+      outs: 1,
+      runs: 0,
+      bases: [5, 6, 7]
+    })
+  })
+  it('leaves on his base a runner the model keeps there when only the batter is out', function () {
+    const stay = (runner: number, to: '1B' | '2B' | '3B'): ScoringAction => ({
+      type: 'runnerMovement',
+      runner,
+      to
+    })
+    const batterOut = outAt(BATTER, '1B', THIRD_BASEMAN, FIRST_BASEMAN)
+    const lead = stay(6, '2B')
+    const trail = stay(5, '1B')
+    const cases: Array<
+      [string, ScoringAction[], On, number, Array<number | null>]
+    > = [
+      ['both', [lead, trail], TWO_ON, 0, [5, 6, null]],
+      ['both, first said first', [trail, lead], TWO_ON, 0, [5, 6, null]],
+      ['the lead runner', [lead], TWO_ON, 0, [5, 6, null]],
+      // Nobody is moved onto a runner who stays, or past him.
+      ['the lead runner', [lead, stay(5, '2B')], TWO_ON, 0, [5, 6, null]],
+      ['the lead runner', [lead, stay(5, '3B')], TWO_ON, 0, [5, 6, null]],
+      ['the trail runner', [trail], TWO_ON, 0, [5, null, 6]],
+      ['both', [lead, trail], LOADED, 1, [5, 6, null]],
+      ['the lead runner', [lead], LOADED, 1, [5, 6, null]],
+      ['the trail runner', [trail], LOADED, 1, [5, null, 6]],
+      ['all three', [stay(7, '3B'), lead, trail], LOADED, 0, [5, 6, 7]]
+    ]
+    for (const [who, held, on, runs, left] of cases)
+      for (const outs of [0, 1])
+        for (const reply of [
+          [toThird, thrown, batterOut, ...held],
+          [toThird, thrown, ...held],
+          [toThird, ...held, thrown, batterOut]
+        ]) {
+          const what = `${who} ${JSON.stringify(reply)} ${outs} out`
+          const state = said(
+            'They try for the 5-4 double play but only get the batter at first; both runners hold.',
+            on,
+            reply,
+            outs
+          )
+          expect(state.dictation?.problem, what).equals(undefined)
+          expect(state.dictationQuestion ?? null, what).equals(null)
+          const line = state.session.liveData.linescore
+          expect(line.outs, what).equals(outs + 1)
+          expect(line.teams.away.runs, what).equals(runs)
+          expect(bases(state), what).deep.equals(left)
+          nothingToTap(state)
+        }
+  })
+  it('puts nobody out when everyone was safe on a 5-4', function () {
+    const all = [
+      'They try for the 5-4 double play but everyone is safe.',
+      '5-4 double play attempt, both runners are safe.',
+      '5-4 double play, the lead runner is safe and so is the trail runner.'
+    ]
+    leaves(all, TWO_ON, { outs: 0, runs: 0, bases: [BATTER, 5, 6] })
+    leaves(all, LOADED, { outs: 0, runs: 1, bases: [BATTER, 5, 6] })
+  })
+  it('goes by the model’s reading of a runner the words do not call', function () {
+    const leadOut = outAt(6, '3B', THIRD_BASEMAN)
+    const trailOut = outAt(5, '2B', THIRD_BASEMAN, SECOND_BASEMAN)
+    const batterOut = outAt(BATTER, '1B', SECOND_BASEMAN, FIRST_BASEMAN)
+    const safe = (runner: number, to: '2B' | '3B'): ScoringAction => ({
+      type: 'runnerMovement',
+      runner,
+      to
+    })
+    const cases: Array<
+      [string, string, ScoringAction[], number, Array<number | null>]
+    > = [
+      [
+        'the runner from first safe, one man out',
+        '5-4 double play.',
+        [choice, leadOut, safe(5, '2B')],
+        1,
+        [BATTER, 5, null]
+      ],
+      [
+        'the runner from first safe past second, one man out',
+        '5-4 double play attempt, they are a step late.',
+        [choice, leadOut, safe(5, '3B')],
+        1,
+        [BATTER, null, 5]
+      ],
+      [
+        'the runner from second safe, one man out',
+        '5-4 double play.',
+        [choice, safe(6, '3B'), trailOut],
+        1,
+        [BATTER, null, 6]
+      ],
+      [
+        'the runner from first safe, two men out',
+        '5-4 double play.',
+        [thrown, leadOut, safe(5, '2B'), batterOut],
+        2,
+        [BATTER, null, null]
+      ],
+      [
+        'the runner from second safe, two men out',
+        '5-4 double play.',
+        [thrown, safe(6, '3B'), trailOut, batterOut],
+        2,
+        [BATTER, null, null]
+      ],
+      [
+        'nothing of the runner from first',
+        '5-4 double play.',
+        [choice, leadOut],
+        2,
+        [BATTER, null, null]
+      ],
+      [
+        'nothing of the runner from second',
+        '5-4 double play.',
+        [choice, trailOut],
+        2,
+        [BATTER, null, null]
+      ],
+      [
+        'both runners safe, nobody out',
+        '5-4 double play.',
+        [choice, safe(6, '3B'), safe(5, '2B')],
+        0,
+        [BATTER, 5, 6]
+      ],
+      [
+        'both runners safe, the batter out',
+        '5-4 double play.',
+        [thrown, safe(6, '3B'), safe(5, '2B'), batterOut],
+        1,
+        [null, 5, 6]
+      ],
+      [
+        'both runners safe on a ground out',
+        '5-4 double play.',
+        [thrown, safe(6, '3B'), safe(5, '2B')],
+        1,
+        [null, 5, 6]
+      ],
+      [
+        'the wrong runner safe, by the words',
+        'They try for the 5-4 double play but only get the runner at second.',
+        [choice, leadOut, safe(5, '2B')],
+        1,
+        [BATTER, null, 6]
+      ]
+    ]
+    for (const [reply, words, actions, outs, left] of cases) {
+      const state = said(words, TWO_ON, [toThird, ...actions])
+      expect(state.dictation?.problem, reply).equals(undefined)
+      expect(state.session.liveData.linescore.outs, reply).equals(outs)
+      expect(bases(state), reply).deep.equals(left)
+    }
+  })
+  it('sends the runner from third home on a 5-4 unless the words hold him', function () {
+    leaves(
+      [
+        '5-4 double play, the runner on third holds.',
+        '5-4 double play, the runner holds at third.',
+        '5-4 double play, the runner holds.',
+        '5-4 double play, the runner on third doesn’t score.',
+        '5-4 double play, the runner on third can’t score.',
+        '5-4 double play, no run scores.',
+        '5-4 double play, nobody scores.',
+        '5-4 double play and the runner is held at third.',
+        '5-4 double play and they hold the runner at third.',
+        '5-4 double play, the runner stays at third.',
+        '5-4 double play, the runner from third stays put.',
+        '5-4 double play, he stops at third.',
+        '5-4 double play, the batter is safe at first and the runner remains on third.',
+        `5-4 double play, ${named(7)} holds.`,
+        `5-4 double play, ${named(7)} doesn’t score.`
+      ],
+      LOADED,
+      { outs: 2, runs: 0, bases: [BATTER, null, 7] }
+    )
+    leaves(
+      [
+        '5-4 double play, the runner from third scores.',
+        '5-4 double play, a run scores.',
+        '5-4 double play, the throw home is late.',
+        '5-4 double play, the runner is safe at home.',
+        '5-4 double play, the batter holds at first.',
+        '5-4 double play, the third baseman holds the ball.',
+        '5-4 double play, the runner holds at third, then scores.'
+      ],
+      LOADED,
+      { outs: 2, runs: 1, bases: [BATTER, null, null] }
+    )
+    // The words hold him against a run the model guessed.
+    const held = said('5-4 double play, the runner doesn’t score.', LOADED, [
+      ...REPLIES['both runners out'],
+      { type: 'runnerMovement', runner: 7, to: 'home' }
+    ])
+    expect(bases(held)).deep.equals([BATTER, null, 7])
+  })
+  it('keeps each move the model sent of the batter and the runner from third', function () {
+    const wild = {
+      reason: 'Throwing Error',
+      error: SECOND_BASEMAN
+    } as const
+    const first: ScoringAction = {
+      type: 'runnerMovement',
+      runner: BATTER,
+      to: '1B'
+    }
+    const errors = (state: ScoringState): number =>
+      state.log.filter(
+        action =>
+          action.type === 'runnerMovement' && action.error === SECOND_BASEMAN
+      ).length
+    for (const sent of [
+      [first, { ...first, to: '2B' as const, ...wild }],
+      [{ ...first, to: '2B' as const, ...wild }]
+    ])
+      for (const on of [TWO_ON, LOADED]) {
+        const state = said(
+          '5-4 double play, the batter goes to second on the overthrow.',
+          on,
+          [...REPLIES['both runners out'], ...sent]
+        )
+        expect(state.dictation?.problem).equals(undefined)
+        expect(state.session.liveData.linescore.outs).equals(2)
+        expect(bases(state)).deep.equals([null, BATTER, null])
+        expect(errors(state)).equals(1)
+      }
+    // Held at third, then in on the wild throw, with the batter behind him.
+    const both = said(
+      '5-4 double play, the runner holds at third, then scores on the overthrow, batter to second.',
+      LOADED,
+      [
+        ...REPLIES['both runners out'],
+        first,
+        { type: 'runnerMovement', runner: 7, to: '3B' },
+        { type: 'runnerMovement', runner: 7, to: 'home', ...wild },
+        { ...first, to: '2B', ...wild }
+      ]
+    )
+    expect(both.dictation?.problem).equals(undefined)
+    expect(bases(both)).deep.equals([null, BATTER, null])
+    expect(both.session.liveData.linescore.teams.away.runs).equals(1)
+    // Said, and sent by the model nowhere: he is safe at first.
+    leaves(
+      [
+        '5-4 double play, the batter takes second.',
+        '5-4 double play, the batter is safe at second on the overthrow.'
+      ],
+      TWO_ON,
+      { outs: 2, runs: 0, bases: [BATTER, null, null] }
+    )
+    // Thrown out stretching, he is the third out.
+    const stretched = said(
+      '5-4 double play, the batter is thrown out at second.',
+      TWO_ON,
+      [
+        ...REPLIES['both runners out'],
+        first,
+        outAt(BATTER, '2B', FIRST_BASEMAN, SS)
+      ]
+    )
+    expect(stretched.dictation?.problem).equals(undefined)
+    expect(stretched.session.liveData.linescore.isTopInning).equals(false)
+    // With nothing said of it, an out of his is the model's guess.
+    const guessed = said('5-4 double play.', TWO_ON, [
+      ...REPLIES['both runners out'],
+      outAt(BATTER, '2B', SS)
+    ])
+    expect(bases(guessed)).deep.equals([BATTER, null, null])
+  })
+  const toLeft: ScoringAction = {
+    type: 'ballInPlay',
+    contact: 'swing',
+    fielder: LF,
+    direction: 'left'
+  }
+  const NEXT = 2
+  it('ends a 5-4 where the next batter’s play begins', function () {
+    const single: ScoringAction[] = [
+      toLeft,
+      { type: 'result', eventType: 'single' }
+    ]
+    const ball: ScoringAction = { type: 'pitch', call: 'B' }
+    const walk: ScoringAction[] = [ball, ball, ball, ball]
+    const doubled: ScoringAction[] = [
+      toLeft,
+      { type: 'result', eventType: 'double' }
+    ]
+    for (const [words, next, left] of [
+      ['Next batter singles to left.', single, [NEXT, BATTER, null]],
+      ['The next batter walks.', walk, [NEXT, BATTER, null]],
+      // Of the next batter's play, not of the 5-4.
+      [
+        'Next batter singles to left, the runner from first is safe at second.',
+        single,
+        [NEXT, BATTER, null]
+      ],
+      [`${named(NEXT)} singles to left.`, single, [NEXT, BATTER, null]],
+      [
+        'Next batter doubles to left and is safe at second.',
+        doubled,
+        [null, NEXT, BATTER]
+      ]
+    ] as const)
+      for (const [reply, actions] of Object.entries(REPLIES))
+        for (const sentence of [
+          `5-4 double play. ${words}`,
+          `5-4 double play, and then ${words}`,
+          `Grounds out into a 5-4 double play. ${words}`
+        ]) {
+          const what = `${sentence} ${reply}`
+          const state = said(sentence, TWO_ON, [...actions, ...next])
+          expect(state.dictation?.problem, what).equals(undefined)
+          expect(state.dictationQuestion ?? null, what).equals(null)
+          expect(state.session.liveData.linescore.outs, what).equals(2)
+          expect(bases(state), what).deep.equals(left)
+          expect(
+            state.session.liveData.plays.allPlays[0].runners.filter(
+              runner => runner.movement.isOut
+            ),
+            what
+          ).has.length(2)
+        }
+    const missed = said(
+      'They try for the 5-4 double play but the throw to second is late. Next batter walks.',
+      TWO_ON,
+      [...REPLIES['both runners out'], ...walk]
+    )
+    expect(missed.dictation?.problem).equals(undefined)
+    expect(missed.session.liveData.linescore.outs).equals(1)
+    expect(bases(missed)).deep.equals([NEXT, BATTER, 5])
+  })
+  it('reads a 5-4 of the second batter in a sentence as his', function () {
+    const state = said(
+      'He walks. Next batter hits into a 5-4 double play.',
+      { first: 5 },
+      [
+        ...Array.from({ length: 4 }, (): ScoringAction => ({
+          type: 'pitch',
+          call: 'B'
+        })),
+        toThird,
+        choice,
+        outAt(5, '3B', THIRD_BASEMAN),
+        outAt(BATTER, '2B', THIRD_BASEMAN, SECOND_BASEMAN)
+      ]
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(2)
+    expect(bases(state)).deep.equals([NEXT, null, null])
+    const struckOut = said(
+      'He strikes out. Next batter hits into a 5-4 double play.',
+      TWO_ON,
+      [
+        ...Array.from({ length: 3 }, (): ScoringAction => ({
+          type: 'pitch',
+          call: 'S'
+        })),
+        toThird,
+        thrown
+      ]
+    )
+    expect(struckOut.dictation?.problem).equals(undefined)
+    expect(struckOut.session.liveData.linescore.isTopInning).equals(false)
+    expect(
+      struckOut.session.liveData.plays.allPlays.map(
+        play => play.runners.filter(runner => runner.movement.isOut).length
+      )
+    ).deep.equals([1, 2])
+    const pitched = said('Ball one. 5-4 double play.', TWO_ON, [
+      { type: 'pitch', call: 'B' },
+      ...REPLIES['both runners out']
+    ])
+    expect(pitched.dictation?.problem).equals(undefined)
+    expect(bases(pitched)).deep.equals([BATTER, null, null])
+  })
+  it('reads a 5-4 apart from the batter before it', function () {
+    for (const words of [
+      'He flies out to left. Next batter hits into a 5-4 double play.',
+      `He flies out to left and ${named(NEXT)} hits into a 5-4 double play.`
+    ]) {
+      const state = said(words, TWO_ON, [
+        toLeft,
+        { type: 'result', eventType: 'field_out', outBy: 'catch' },
+        toThird,
+        thrown
+      ])
+      expect(state.dictation?.problem, words).equals(undefined)
+      expect(state.session.liveData.linescore.isTopInning, words).equals(false)
+      expect(
+        state.session.liveData.plays.allPlays.map(
+          play => play.runners.filter(runner => runner.movement.isOut).length
+        ),
+        words
+      ).deep.equals([1, 2])
+    }
+  })
+  for (const words of [
+    'He grounds out to third. Then a 5-4 double play.',
+    'Grounds out. Next batter hits into a 5-4 double play.',
+    'Grounds out. Next batter hits into a 5-4 double play. The batter is safe at first.',
+    `Grounds out and ${named(2)} hits into a 5-4 double play, ${named(2)} is safe at first.`,
+    'He grounds out to third. Then a 5-4 double play. The batter is safe at first.',
+    `Grounds out. Then a 5-4 double play, ${named(2)} is safe at first.`,
+    '5-4 double play, the batter is safe at first. Next batter grounds out.',
+    `Ground ball to third, 5-4 double play. ${named(2)} grounds out to third.`,
+    'Grounds into a 5-4 double play. A ground out to third.'
+  ])
+    it(`keeps the model's reply where two batters could have hit into the 5-4: "${words}"`, function () {
+      const first = [
+        toThird,
+        thrown,
+        outAt(BATTER, '1B', THIRD_BASEMAN, FIRST_BASEMAN)
+      ]
+      const outsOf = (second: ScoringAction[]): [number[], ScoringState] => {
+        const state = said(words, TWO_ON, [...first, ...second])
+        expect(state.dictation?.problem).equals(undefined)
+        const { allPlays, currentPlay } = state.session.liveData.plays
+        // The last play is still the current one while the half goes on.
+        const plays = [
+          ...allPlays,
+          ...((currentPlay?.runners.length ?? 0) > 0 ? [currentPlay] : [])
+        ]
+        return [
+          plays.map(
+            play =>
+              play?.runners.filter(runner => runner.movement.isOut).length ?? 0
+          ),
+          state
+        ]
+      }
+      const [outs, state] = outsOf([toThird, thrown])
+      expect(outs).deep.equals([1, 1])
+      expect(state.session.liveData.linescore.outs).equals(2)
+      expect(bases(state)).deep.equals([5, 6, null])
+      // Two outs the model itself gave the second batter's play stand too.
+      expect(outsOf(REPLIES['both runners out'])[0]).deep.equals([1, 2])
+    })
+  it('scores a 5-4 on the bases a steal of home left', function () {
+    const words = 'The runner from third steals home, then a 5-4 double play.'
+    for (const [reply, actions] of Object.entries(REPLIES))
+      for (const outs of [0, 1]) {
+        const what = `${reply} ${outs} out`
+        const state = said(
+          words,
+          LOADED,
+          [
+            { type: 'baseRunning', kind: 'steal', runner: 7, to: 'home' },
+            ...actions
+          ],
+          outs
+        )
+        expect(state.dictation?.problem, what).equals(undefined)
+        expect(state.dictationQuestion ?? null, what).equals(null)
+        const line = state.session.liveData.linescore
+        expect(line.teams.away.runs, what).equals(1)
+        expect(line.isTopInning, what).equals(outs === 0)
+        if (outs > 0) continue
+        expect(line.outs, what).equals(2)
+        expect(bases(state), what).deep.equals([BATTER, null, null])
+        nothingToTap(state)
+      }
+  })
+  it('scores a 5-4 on the bases and outs a pickoff at third left', function () {
+    const words = 'The runner on third is picked off, then a 5-4 double play.'
+    const pickoffs: ScoringAction[] = [
+      { type: 'baseRunning', kind: 'pickoff', runner: 7 },
+      // Sent as another runner's: he is the one who stood on third.
+      { type: 'baseRunning', kind: 'pickoff', runner: 5, to: '3B' }
+    ]
+    for (const pickoff of pickoffs)
+      for (const [reply, actions] of Object.entries(REPLIES)) {
+        const state = said(words, LOADED, [pickoff, ...actions])
+        expect(state.dictation?.problem, reply).equals(undefined)
+        const line = state.session.liveData.linescore
+        expect(line.isTopInning, reply).equals(false)
+        expect(line.teams.away.runs, reply).equals(0)
+      }
+    // With two outs no 5-4 can follow: the reply goes on as it was sent.
+    const reply = REPLIES['both runners out']
+    const state = said(words, LOADED, [pickoffs[0], ...reply], 1)
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.isTopInning).equals(false)
+    expect(state.session.liveData.linescore.teams.away.runs).equals(0)
+    expect(
+      state.log.find(action => action.type === 'runnerMovement')
+    ).deep.include({ runner: 6, to: '3B', out: true })
+    expect(
+      state.log.some(
+        action => action.type === 'runnerMovement' && action.runner === 7
+      )
+    ).equals(false)
+  })
+  it('lets a 1-2-3 reply stand where it and the words have the runner safe at home', function () {
+    const reply: ScoringAction[] = [
+      { ...grounder, fielder: 10 },
+      thrown,
+      { type: 'runnerMovement', runner: 7, to: 'home' },
+      { type: 'runnerMovement', runner: 6, to: '3B' },
+      { type: 'runnerMovement', runner: 5, to: '2B' },
+      outAt(BATTER, '1B', 11, FIRST_BASEMAN)
+    ]
+    const after = (words: string): unknown => {
+      const state = said(words, LOADED, reply)
+      expect(state.dictation?.problem, words).equals(undefined)
+      const { outs, teams } = state.session.liveData.linescore
+      return { outs, runs: teams.away.runs }
+    }
+    for (const words of [
+      'They try for the 1-2-3 double play but the runner is safe at home.',
+      '1-2-3 double play attempt, the runner from third is safe at the plate.',
+      `1-2-3 double play attempt, ${named(7)} is safe at home.`
+    ])
+      expect(after(words), words).deep.equals({ outs: 1, runs: 1 })
+    // The reply alone changes nothing.
+    for (const words of [
+      '1-2-3 double play.',
+      '1-2-3 double play, the runner is almost safe at home.',
+      '1-2-3 double play, the runner from second is safe at third.',
+      'Pickoff attempt, the runner is safe at home. Then a 1-2-3 double play.'
+    ])
+      expect(after(words), words).deep.equals({ outs: 2, runs: 0 })
+  })
+  it('scores a 1-2-3 by the words of the older double plays', function () {
+    const toPitcher: ScoringAction = { ...grounder, fielder: 10 }
+    const home: ScoringAction = {
+      type: 'runnerMovement',
+      runner: 7,
+      to: 'home',
+      out: true,
+      fielders: [10, 11]
+    }
+    for (const actions of [
+      [toPitcher, thrown],
+      [toPitcher, thrown, home, outAt(BATTER, '1B', 11, FIRST_BASEMAN)]
+    ])
+      for (const [words, outs, left] of [
+        ['1-2-3 double play, the throw home beats the runner.', 2, null],
+        ['1-2-3 double play attempt, the throw home is late.', 2, null],
+        [
+          'They try for the 1-2-3 double play but the runner is safe at home.',
+          2,
+          null
+        ],
+        [
+          '1-2-3 double play attempt, the catcher’s throw to first is late.',
+          1,
+          BATTER
+        ],
+        ['1-2-3 double play attempt, the relay is late.', 1, BATTER],
+        [
+          '1-2-3 double play attempt, the runner from third beats the throw.',
+          1,
+          BATTER
+        ]
+      ] as const) {
+        const state = said(words, LOADED, actions)
+        const what = `${words} ${actions.length}`
+        expect(state.dictation?.problem, what).equals(undefined)
+        // Denied, with no runner's out sent: the scorer is asked who was out.
+        const asks = outs === 1 && actions.length === 2
+        expect(state.dictationQuestion != null, what).equals(asks)
+        if (asks) continue
+        const line = state.session.liveData.linescore
+        expect(line.outs, what).equals(outs)
+        expect(line.teams.away.runs, what).equals(0)
+        expect(bases(state), what).deep.equals([left, 5, 6])
+      }
+  })
+
+  it('hears a denial across the numbers only from words about the play', function () {
+    const outsAfter = (words: string): number =>
+      said(words, { first: 5 }, [
+        grounder,
+        thrown,
+        outAt(5, '2B', SS, SECOND_BASEMAN)
+      ]).session.liveData.linescore.outs
+    for (const about of ['not in time', 'late', 'too late', 'not quick enough'])
+      expect(
+        outsAfter(
+          `Ground ball to short the runner is ${about} 6-4-3 double play`
+        ),
+        about
+      ).equals(2)
+    for (const denial of [
+      'no',
+      'not a',
+      'they didn’t turn the',
+      'they couldn’t turn the',
+      'almost a',
+      'they failed to turn the',
+      'too late for the'
+    ])
+      expect(
+        outsAfter(`Ground ball to short ${denial} 6-4-3 double play`),
+        denial
+      ).equals(1)
+    // What the 5-4 alone reads as a denial changes no older double play.
+    expect(
+      outsAfter('Ground ball to short they almost turned the 6-4-3 double play')
+    ).equals(2)
+  })
+
+  it('keeps the runner from first where the scorer sent him when the 5-4 is denied', function () {
+    const state = said(
+      'They try for the 5-4 double play but only get the runner at third, and the runner from first goes to third on the throw.',
+      TWO_ON,
+      [
+        toThird,
+        choice,
+        outAt(6, '3B', THIRD_BASEMAN),
+        { type: 'runnerMovement', runner: 5, to: '3B' }
+      ]
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(bases(state)).deep.equals([BATTER, null, 5])
   })
 })
 

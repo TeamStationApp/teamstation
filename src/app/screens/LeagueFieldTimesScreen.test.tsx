@@ -698,7 +698,7 @@ describe('a league’s times for a field', () => {
       for (let at = inside; at != null; at = at.parentElement)
         if (
           at instanceof window.HTMLElement &&
-          at.style.overflowY === 'hidden' &&
+          at.style.overflowY === 'scroll' &&
           at.style.height.endsWith('px')
         )
           height = parseFloat(at.style.height)

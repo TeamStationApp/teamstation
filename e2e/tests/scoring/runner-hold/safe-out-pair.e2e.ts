@@ -60,7 +60,8 @@ export default defineHarness({
     'one-pair-during-the-hold': async ctx => {
       const s = await openScoringScreen(ctx, {
         size: { width: 390, height: 844 },
-        touch: true
+        touch: true,
+        observeNetwork: true
       })
       await overrideBases(s, [['First base', 'Player 6']])
       await fieldReady(s)

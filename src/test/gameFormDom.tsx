@@ -31,8 +31,8 @@ export async function settle(milliseconds = 280): Promise<void> {
   })
 }
 
-/** jsdom lays nothing out: tells every view that asks that it is `height` tall. */
-export async function layOutAll(height = 40): Promise<void> {
+/** jsdom lays nothing out: tells every view that asks that it is `height` tall and `width` wide. */
+export async function layOutAll(height = 40, width = 300): Promise<void> {
   await act(async () => {
     for (const node of document.body.querySelectorAll('div')) {
       const handler = (
@@ -40,7 +40,7 @@ export async function layOutAll(height = 40): Promise<void> {
           __reactLayoutHandler?: (event: unknown) => void
         }
       ).__reactLayoutHandler
-      handler?.({ nativeEvent: { layout: { x: 0, y: 0, width: 300, height } } })
+      handler?.({ nativeEvent: { layout: { x: 0, y: 0, width, height } } })
     }
   })
 }

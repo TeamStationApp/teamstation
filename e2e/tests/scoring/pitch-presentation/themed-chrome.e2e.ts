@@ -58,7 +58,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'themed-chrome-and-done-toast': async ctx => {
-      const f = await openField(ctx)
+      const f = await openField(ctx, { observeNetwork: true })
       await shown(f, labelled('Open scoring menu'), 30000)
       await checkpoint(
         f,

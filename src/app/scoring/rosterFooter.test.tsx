@@ -4,7 +4,10 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 
+import { pass } from '../../test/easedIn'
+import { preferMotion } from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
+import { onSteadyClock } from '../../test/steadyClock'
 import { fittedTextScale } from '../components/fittedText'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
@@ -14,7 +17,6 @@ import { createGuest } from './lineupShareSheet.test'
 import type { QrScannerProps } from './qrScannerProps'
 import {
   ROSTER_MODE_LABELS,
-  ROSTER_SAVE_FIT,
   RosterEditor,
   rosterFooterDrop,
   rosterFooterGap,
@@ -22,6 +24,7 @@ import {
   rosterModes,
   rosterPillModes
 } from './RosterEditor'
+import { ROSTER_SAVE_FIT, rosterFooterRoom } from './RosterFooterBar'
 import { copyState, initialScoringState } from './scoringMachine'
 import { ScoringSheetHeight } from './ScoringSheet'
 import type { ScoringSessionState } from './scoringTypes'
@@ -49,6 +52,12 @@ const render = async (
     )
   })
 }
+/** Longer than any fade or move on the screen. */
+const settled = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 400))
+  })
+}
 const node = (label: string): HTMLElement | null =>
   host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
 const click = async (label: string): Promise<void> => {
@@ -57,6 +66,7 @@ const click = async (label: string): Promise<void> => {
   await act(async () => {
     found!.click()
   })
+  await settled()
 }
 const tabs = (): string[] =>
   [...host.querySelectorAll('[role="tab"]')].map(
@@ -186,16 +196,21 @@ describe('roster screen bottom bar and slider', function () {
     await act(async () => {
       close.click()
     })
+    await pass(50)
     expect(field()).equals(null)
   })
 
   it('hides the microphone when the server does not dictate', async function () {
     await render(<RosterEditor state={fresh()} onSave={() => undefined} />)
     expect(testId('Roster mic')).equals(null)
-    // Cancel's half, where the microphone sits beside it, and Save Rosters.
+    // Its column is there, with no width and no share of the gap.
     const bar = testId('Roster footer bar')!
-    expect(bar.children).length(2)
-    expect(bar.textContent).equals('CancelSave Rosters')
+    const column = testId('Roster mic column')!
+    expect([...bar.children].indexOf(column)).equals(1)
+    expect(column.childElementCount).equals(0)
+    expect(column.style.width).equals('0px')
+    expect(column.style.marginLeft).equals('-12px')
+    expect(bar.textContent).equals('chevron_leftBackSave Rosters')
   })
 
   it('centres a round microphone, twelve points taller than Save Rosters', async function () {
@@ -210,12 +225,17 @@ describe('roster screen bottom bar and slider', function () {
       />
     )
     const bar = testId('Roster footer bar')!
-    const [left, mic, right] = [...bar.children] as HTMLElement[]
-    expect(mic.getAttribute('data-testid')).equals('Roster mic')
+    const [left, column, right] = [...bar.children] as HTMLElement[]
+    expect(column.getAttribute('data-testid')).equals('Roster mic column')
+    expect(column.style.width).equals('48px')
+    expect(column.style.marginLeft).equals('0px')
+    const mic = testId('Roster mic')!
+    expect(column.contains(mic)).equals(true)
     expect(left.style.flexGrow).equals('1')
     expect(right.style.flexGrow).equals('1')
     expect(bar.style.alignItems).equals('center')
-    expect(node('Save Rosters')!.style.minHeight).equals('36px')
+    expect(right.style.height).equals('36px')
+    expect(left.style.height).equals('36px')
     expect(mic.style.width).equals('48px')
     expect(mic.style.height).equals('48px')
     expect(mic.style.borderTopLeftRadius).equals('24px')
@@ -234,7 +254,8 @@ describe('roster screen bottom bar and slider', function () {
       260
     )
     await click('Defense')
-    expect(node('Save Rosters')!.style.minHeight).equals('28px')
+    const save = testId('Roster footer bar')!.lastElementChild as HTMLElement
+    expect(save.style.height).equals('28px')
     expect(testId('Roster mic')!.style.width).equals('40px')
   })
 
@@ -247,6 +268,10 @@ describe('roster screen bottom bar and slider', function () {
     // Nothing measured yet: full size.
     expect(fittedTextScale(0, 72, ROSTER_SAVE_FIT)).equals(1)
     expect(fittedTextScale(87, 0, ROSTER_SAVE_FIT)).equals(1)
+    // The microphone has its place in the room before it has come.
+    expect(rosterFooterRoom(288, 48, true)).equals(108)
+    expect(rosterFooterRoom(288, 48, false)).equals(138)
+    expect(rosterFooterRoom(0, 48, true)).equals(0)
     for (const audience of ['scorekeeper', 'coach'] as const) {
       await render(
         <RosterEditor
@@ -258,12 +283,12 @@ describe('roster screen bottom bar and slider', function () {
         />
       )
       const labelOf = (name: string): HTMLElement =>
-        node(name)!.querySelector<HTMLElement>('[dir="auto"]')!
+        [...node(name)!.querySelectorAll<HTMLElement>('[dir="auto"]')].at(-1)!
       const sizes = (): number[] =>
-        ['Cancel', 'Save Rosters'].map(name =>
+        [...(audience === 'coach' ? [] : ['Back']), 'Save Rosters'].map(name =>
           parseFloat(getComputedStyle(labelOf(name)).fontSize)
         )
-      expect(sizes()).deep.equals([14, 14])
+      for (const size of sizes()) expect(size).equals(14)
       // The test page has no layout: the widths a browser reads.
       const lay = async (testID: string, width: number): Promise<void> => {
         await act(async () => {
@@ -276,19 +301,20 @@ describe('roster screen bottom bar and slider', function () {
           })
         })
       }
-      // Save Rosters' 87 points and Cancel's 48, at full size, in a 108-
-      // point box: 72 of room inside the pill's padding. Both shrink alike.
+      // Save Rosters' 87 points and Cancel's 48, at full size, each in half
+      // of what a 288-point bar leaves beside the microphone and both gaps:
+      // 108, so 72 inside the pill's padding. All shrink alike.
       await lay('Roster footer label 0', 48)
       await lay('Roster footer label 1', 87)
-      await lay('Roster cancel box', 108)
+      await lay('Roster footer label 2', 34)
+      await lay('Roster footer bar', 288)
       for (const size of sizes()) expect(size).closeTo(14 * 0.81, 0.001)
-      expect(node('Save Rosters')!.style.minHeight).equals('36px')
-      expect(node('Cancel')!.style.minHeight).equals('36px')
+      expect(testId('Roster cancel box')!.style.height).equals('36px')
       // A wider bar again: full size.
-      await lay('Roster cancel box', 200)
-      expect(sizes()).deep.equals([14, 14])
+      await lay('Roster footer bar', 472)
+      for (const size of sizes()) expect(size).equals(14)
       // Never below three quarters.
-      await lay('Roster cancel box', 60)
+      await lay('Roster footer bar', 192)
       for (const size of sizes()) expect(size).closeTo(14 * 0.75, 0.001)
       // The full-size copies are hidden from screen readers.
       const copy = host.querySelector('[data-testid="Roster footer label 0"]')!
@@ -302,20 +328,40 @@ describe('roster screen bottom bar and slider', function () {
 
   for (const audience of ['scorekeeper', 'coach'] as const)
     it(`puts the ${audience}’s Cancel, a red button as large as Save Rosters, left of the microphone`, async function () {
-      const cancels: number[] = []
-      const reloads: number[] = []
+      const closes: number[] = []
+      const reloads: ScoringSessionState[] = []
+      const state = fresh()
+      const order = state.session.liveData.boxscore.teams.away.battingOrder
+      const last = state.session.gameData.players[order.at(-1)!].fullName
       await render(
         <RosterEditor
-          state={fresh()}
+          state={state}
           audience={audience}
+          defaultSide="away"
           {...(audience === 'coach' ? { fixedSide: 'away' as const } : {})}
           dictationAvailable
-          onCancel={() => cancels.push(1)}
-          onReload={() => reloads.push(1)}
+          onClose={() => closes.push(1)}
+          onReload={base => reloads.push(base)}
           onSave={() => undefined}
         />
       )
       const bar = testId('Roster footer bar')!
+      // Nothing to cancel: a scorekeeper goes back, and a coach has only his
+      // screen's own way out.
+      expect(testId('Roster cancel')).equals(null)
+      expect(testId('Roster back') != null).equals(audience === 'scorekeeper')
+      if (audience === 'scorekeeper') {
+        const back = testId('Roster back')!
+        expect(back).equals(node('Back'))
+        const look = getComputedStyle(back)
+        expect(back.style.backgroundColor).equals('rgba(0, 0, 0, 0)')
+        expect(look.borderTopWidth).equals('1px')
+        expect(look.borderTopColor).equals(rgb('#ffffff'))
+        expect(back.textContent).equals('chevron_leftBack')
+      } else expect(testId('Roster cancel box')!.textContent).equals('')
+      await click('Lineup')
+      await click(`Remove ${last}`)
+      expect(testId('Roster back')).equals(null)
       const cancel = testId('Roster cancel')!
       expect(cancel).equals(node('Cancel'))
       expect(bar.contains(cancel)).equals(true)
@@ -327,8 +373,8 @@ describe('roster screen bottom bar and slider', function () {
         mic.compareDocumentPosition(node('Save Rosters')!) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).not.equals(0)
-      // A red button with white words, the same shell as Save Rosters, and
-      // as wide: each fills its half of the bar.
+      // A red button with white words, in a box as tall and as wide as Save
+      // Rosters' own: each fills its half of the bar.
       const save = node('Save Rosters')!
       expect(cancel.getAttribute('role')).equals('button')
       expect(getComputedStyle(cancel).backgroundColor).equals(
@@ -340,29 +386,37 @@ describe('roster screen bottom bar and slider', function () {
       expect(getComputedStyle(save.firstElementChild!).color).equals(
         rgb('#ffffff')
       )
-      for (const property of [
-        'height',
-        'minHeight',
-        'borderTopLeftRadius'
-      ] as const)
-        expect(cancel.style[property], property).equals(save.style[property])
+      expect(cancel.style.borderTopLeftRadius).equals(
+        save.style.borderTopLeftRadius
+      )
       for (const property of ['fontFamily', 'fontSize', 'fontWeight'] as const)
         expect(
           getComputedStyle(cancel.firstElementChild!)[property],
           property
         ).equals(getComputedStyle(save.firstElementChild!)[property])
-      expect(cancel.style.height).equals('36px')
       const [left, , right] = [...bar.children] as HTMLElement[]
       expect(left.contains(cancel)).equals(true)
       expect(right.contains(save)).equals(true)
+      expect(left.style.height).equals('36px')
+      expect(right.style.height).equals('36px')
       expect(left.style.flexGrow).equals('1')
       expect(right.style.flexGrow).equals('1')
       // Nothing is left below the bar.
       const footer = testId('Roster footer')!
       expect(footer.lastElementChild).equals(bar)
+      // Cancel puts the batter back and stays on the screen, clean again.
       await click('Cancel')
-      expect(audience === 'coach' ? reloads : cancels).deep.equals([1])
-      expect(audience === 'coach' ? cancels : reloads).deep.equals([])
+      expect(reloads).length(1)
+      expect(reloads[0].liveData.boxscore.teams.away.battingOrder).deep.equals(
+        order
+      )
+      expect(closes).deep.equals([])
+      expect(node(`Remove ${last}`)).not.equals(null)
+      expect(testId('Roster cancel')).equals(null)
+      expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals('true')
+      if (audience === 'coach') return
+      await click('Back')
+      expect(closes).deep.equals([1])
     })
 
   it('lowers the bar ten points into the bottom safe area, or the whole of a smaller one, and keeps the scorekeeper’s bar off a bare bottom edge', async function () {
@@ -438,6 +492,7 @@ describe('roster screen bottom bar and slider', function () {
     const disabled = (): string | null =>
       node('Save Rosters')!.getAttribute('aria-disabled')
     expect(disabled()).equals('true')
+    await click('Lineup')
     // Taking the last batter out changes the lineup; putting him back at the
     // end restores it, by hand, and Save dims again.
     await click(`Remove ${last}`)
@@ -454,7 +509,7 @@ describe('roster screen bottom bar and slider', function () {
     expect(saved).equals(1)
   })
 
-  it('lights Save Rosters with no change while the lineup is not yet accepted, and saves it as it stands', async function () {
+  it('lights Save Rosters with no change while a default waits to be applied, and saves it as it stands', async function () {
     const state = fresh()
     const order = state.session.liveData.boxscore.teams.away.battingOrder
     const last = state.session.gameData.players[order.at(-1)!].fullName
@@ -463,7 +518,7 @@ describe('roster screen bottom bar and slider', function () {
       <RosterEditor
         state={state}
         defaultSide="away"
-        unaccepted
+        defaultWaiting
         onSave={draft => {
           saved.push([...draft.liveData.boxscore.teams.away.battingOrder])
         }}
@@ -472,6 +527,7 @@ describe('roster screen bottom bar and slider', function () {
     const disabled = (): string | null =>
       node('Save Rosters')!.getAttribute('aria-disabled')
     expect(disabled()).equals(null)
+    await click('Lineup')
     // A change made and undone by hand leaves it lit.
     await click(`Remove ${last}`)
     await click(`Add ${last} to Lineup`)
@@ -480,7 +536,7 @@ describe('roster screen bottom bar and slider', function () {
     expect(saved).deep.equals([order])
   })
 
-  it('keeps Save Rosters dim for a lineup not yet accepted that does not validate', async function () {
+  it('keeps Save Rosters dim for a waiting default that does not validate', async function () {
     const state = fresh()
     const defense = state.session.liveData.boxscore.teams.away.defense
     // A saved duplicate can come from a merge; an opposing defender is invalid.
@@ -489,7 +545,7 @@ describe('roster screen bottom bar and slider', function () {
       <RosterEditor
         state={state}
         defaultSide="away"
-        unaccepted
+        defaultWaiting
         onSave={() => undefined}
       />
     )
@@ -504,7 +560,7 @@ describe('roster screen bottom bar and slider', function () {
       <RosterEditor
         state={state}
         defaultSide="away"
-        unaccepted
+        defaultWaiting
         onSave={() => {
           saved = true
         }}
@@ -513,6 +569,193 @@ describe('roster screen bottom bar and slider', function () {
     expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals(null)
     await click('Save Rosters')
     expect(saved).equals(true)
+  })
+})
+
+describe('the roster footer’s motion', function () {
+  onSteadyClock()
+  let restore: () => void = () => undefined
+  let show: (props: Partial<React.ComponentProps<typeof RosterEditor>>) => void
+  function Page(): React.ReactElement {
+    const [props, setProps] = React.useState<
+      Partial<React.ComponentProps<typeof RosterEditor>>
+    >({})
+    show = next => {
+      setProps(held => ({ ...held, ...next }))
+    }
+    return (
+      <RosterEditor
+        state={initial}
+        defaultSide="away"
+        onSave={() => undefined}
+        {...props}
+      />
+    )
+  }
+  let initial = fresh()
+  const start = async (reduced = false): Promise<void> => {
+    initial = fresh()
+    restore = preferMotion(reduced)
+    await render(<Page />)
+    await settled()
+  }
+  const update = async (
+    props: Partial<React.ComponentProps<typeof RosterEditor>>
+  ): Promise<void> => {
+    await act(async () => {
+      show(props)
+    })
+  }
+  const part = async (milliseconds: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, milliseconds))
+    })
+  }
+  const last = (): string => {
+    const { teams } = initial.session.liveData.boxscore
+    return initial.session.gameData.players[teams.away.battingOrder.at(-1)!]
+      .fullName
+  }
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+    restore()
+  })
+
+  for (const reduced of [false, true])
+    it(`makes room for a microphone that comes late${
+      reduced
+        ? ' at once, fading it in, with Reduce Motion'
+        : ', easing it open'
+    }`, async function () {
+      await start(reduced)
+      const column = (): CSSStyleDeclaration =>
+        testId('Roster mic column')!.style
+      expect(column().width).equals('0px')
+      await update({ dictationAvailable: true })
+      await part(60)
+      const width = parseFloat(column().width)
+      const margin = parseFloat(column().marginLeft)
+      expect(Number(column().opacity)).greaterThan(0).and.lessThan(1)
+      if (reduced) {
+        expect(width).equals(48)
+        expect(margin).equals(0)
+      } else {
+        expect(width).greaterThan(0).and.lessThan(48)
+        expect(margin).greaterThan(-12).and.lessThan(0)
+        // Whole while its column opens, and dead until there is room.
+        expect(testId('Roster mic')!.style.width).equals('48px')
+        expect(column().pointerEvents).equals('none')
+      }
+      await settled()
+      expect(column().width).equals('48px')
+      expect(column().marginLeft).equals('0px')
+      expect(column().opacity).equals('1')
+      expect(column().pointerEvents).not.equals('none')
+      // A redraw in place moves nothing.
+      await update({ redraws: 1 })
+      expect(column().width).equals('48px')
+      await update({ dictationAvailable: false })
+      await settled()
+      expect(column().width).equals('0px')
+    })
+
+  it('fades Back into Cancel and back in one box, the old one dead', async function () {
+    await start()
+    await click('Lineup')
+    await act(async () => {
+      node(`Remove ${last()}`)!.click()
+    })
+    const box = testId('Roster cancel box')!
+    expect(box.textContent).includes('Back').and.includes('Cancel')
+    const back = testId('Roster back')!
+    expect(back.closest('[aria-hidden="true"]')).not.equals(null)
+    await settled()
+    expect(box.textContent).equals('Cancel')
+    await act(async () => {
+      node('Cancel')!.click()
+    })
+    expect(testId('Roster cancel')!.closest('[aria-hidden="true"]')).not.equals(
+      null
+    )
+    await settled()
+    expect(box.textContent).equals('chevron_leftBack')
+  })
+
+  it('offers Cancel for a draft that does not validate, beside a dark Save Rosters drawn at half', async function () {
+    await start()
+    // The pitcher behind the plate as well.
+    const draft = copyState(initial.session)
+    const { defense } = draft.liveData.boxscore.teams.away
+    defense.C = defense.P
+    await update({
+      redraws: 1,
+      initialDraft: { draft, side: 'away', mode: 'defense' }
+    })
+    await settled()
+    expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals('true')
+    expect(testId('Roster cancel')).not.equals(null)
+    let opacity = 1
+    for (
+      let at: HTMLElement | null = node('Save Rosters');
+      at != null && at !== testId('Roster footer bar');
+      at = at.parentElement
+    ) {
+      const own = getComputedStyle(at).opacity
+      opacity *= own === '' ? 1 : Number(own)
+    }
+    expect(opacity).equals(0.5)
+  })
+
+  it('says why a save was refused until the draft changes, is cancelled, redrawn or saved', async function () {
+    await start()
+    let refuse = true
+    await update({
+      onSave: async () => {
+        if (refuse) throw new Error('The game is locked')
+      }
+    })
+    const said = (): boolean =>
+      String(testId('Roster footer')!.textContent).includes(
+        'The game is locked'
+      )
+    await click('Lineup')
+    const names = initial.session.gameData.players
+    const order = [
+      ...initial.session.liveData.boxscore.teams.away.battingOrder
+    ].map(id => names[id].fullName)
+    await click(`Remove ${order[0]}`)
+    await click(`Add ${order[0]} to Lineup`)
+    await click('Save Rosters')
+    expect(said()).equals(true)
+    // An edit.
+    await click(`Remove ${order[1]}`)
+    await click(`Add ${order[1]} to Lineup`)
+    expect(said()).equals(false)
+    // Cancel.
+    await click('Save Rosters')
+    expect(said()).equals(true)
+    await click('Cancel')
+    expect(said()).equals(false)
+    // A redraw.
+    await click(`Remove ${order[0]}`)
+    await click(`Add ${order[0]} to Lineup`)
+    await click('Save Rosters')
+    expect(said()).equals(true)
+    await update({ redraws: 1 })
+    await settled()
+    expect(said()).equals(false)
+    // The next save, as it is sent.
+    await click(`Remove ${order[0]}`)
+    await click(`Add ${order[0]} to Lineup`)
+    await click('Save Rosters')
+    expect(said()).equals(true)
+    refuse = false
+    await click('Save Rosters')
+    expect(said()).equals(false)
   })
 })
 
@@ -590,9 +833,10 @@ describe('roster screen Share Lineup', function () {
     )
     // As wide as the badge's inside, so its squares leave half the margin.
     expect(glyph.getAttribute('width')).equals('54')
-    // Share Lineup has left the footer: Cancel and Save Rosters, on one row.
-    const footer = testId('Roster footer')!
-    expect(footer.textContent).equals('CancelSave Rosters')
+    // Share Lineup has left the footer: Back and Save Rosters, on one row.
+    expect(testId('Roster footer bar')!.textContent).equals(
+      'chevron_leftBackSave Rosters'
+    )
     expect(testId('Roster footer actions')).equals(null)
   })
 
@@ -652,6 +896,7 @@ describe('roster screen Share Lineup', function () {
     expect(document.body.textContent).includes('Share/Import Lineup')
     expect(document.body.textContent).includes('Owls')
     await tap('Cancel')
+    await pass(50)
     expect(document.body.textContent).not.includes('Share/Import Lineup')
     await click('Home Team')
     await openShare()
@@ -700,15 +945,15 @@ describe('roster screen Share Lineup', function () {
     expect(batters).deep.equals([undefined])
   })
 
-  it('drops the line when the team switches, and Cancel closes without saving', async function () {
+  it('drops the line when the team switches, and Cancel discards the import without saving', async function () {
     const saves: ScoringSessionState[] = []
-    const cancels: number[] = []
+    const reloads: number[] = []
     await render(
       <RosterEditor
         state={fresh()}
         lineupScanner={{ ...scanner, devBuild: undefined }}
         onCreateGuest={createGuest}
-        onCancel={() => cancels.push(1)}
+        onReload={() => reloads.push(1)}
         onSave={draft => {
           saves.push(draft)
         }}
@@ -732,8 +977,47 @@ describe('roster screen Share Lineup', function () {
     await click('Away Team')
     expect(host.textContent).not.includes('Imported 1 player')
     await click('Cancel')
-    expect(cancels).deep.equals([1])
+    expect(reloads).deep.equals([1])
     expect(saves).deep.equals([])
+  })
+
+  it('drops a scan still making its players when its sheet is closed and the draft cancelled', async function () {
+    let answer: () => void = () => undefined
+    const until = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    await render(
+      <RosterEditor
+        state={fresh()}
+        lineupScanner={scanner}
+        onCreateGuest={async (side, player) => {
+          await until
+          return await createGuest(side, player)
+        }}
+        onSave={() => undefined}
+      />
+    )
+    await click('Lineup')
+    await click(
+      host.querySelector('[aria-label^="Remove "]')!.getAttribute('aria-label')!
+    )
+    await openShare()
+    await tap('Scan QR code to import lineup')
+    await act(async () => {
+      camera.props!.onCode(lineupQrFixture4.text)
+    })
+    await tap('Cancel')
+    await act(async () => {
+      host.querySelector<HTMLElement>('[aria-label="Cancel"]')!.click()
+    })
+    await pass(400)
+    expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals('true')
+    await act(async () => {
+      answer()
+    })
+    await pass(400)
+    expect(host.textContent).not.includes('Imported')
+    expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals('true')
   })
 
   it('puts a dense Defense tab’s problem on a line of its own above the footer bar', async function () {
@@ -761,20 +1045,19 @@ describe('roster screen Share Lineup', function () {
         400
       )
       const bar = testId('Roster footer bar')!
-      const [half, mic, save] = [...bar.children] as HTMLElement[]
+      const [half, column, save] = [...bar.children] as HTMLElement[]
       // Cancel, the microphone and Save Rosters, and nothing else in the bar.
       expect(half.contains(node('Cancel'))).equals(true)
       expect(bar.querySelector('[role="alert"]')).equals(null)
       // The problem, just above the bar.
       const problem = testId('Roster footer problem')!
       expect(problem.getAttribute('role')).equals('alert')
-      expect(problem.nextElementSibling).equals(bar)
       expect(problem.textContent).includes('invalid or duplicate defender')
       // One line, its whole text its name.
       expect(problem.getAttribute('aria-label')).equals(problem.textContent)
       expect(getComputedStyle(problem).whiteSpace).equals('nowrap')
       expect(getComputedStyle(problem).textOverflow).equals('ellipsis')
-      expect(mic.getAttribute('data-testid')).equals('Roster mic')
+      expect(column.contains(testId('Roster mic'))).equals(true)
       expect(save.contains(node('Save Rosters'))).equals(true)
       // It is not also drawn above the bar.
       expect(
@@ -799,6 +1082,5 @@ describe('roster screen Share Lineup', function () {
     )
     await click('Roster')
     expect(node(SHARE)).equals(null)
-    expect(node('Cancel')).not.equals(null)
   })
 })

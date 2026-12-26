@@ -655,6 +655,17 @@ export class CachingClient extends TeamStationClient {
     }
   }
 
+  /**
+   * While a lineup saved here for `side` of the game is unsent, or refused,
+   * the players the phone made (`Outbox.heldLineup`); otherwise nothing.
+   */
+  async heldLineup(
+    gameId: string,
+    side: 'away' | 'home'
+  ): Promise<ReadonlyMap<number, number | null> | undefined> {
+    return await this.outbox.heldLineup(gameId, side)
+  }
+
   /** Sends a game's held edits again, as they are, from the one refused. */
   async retryGame(gameId: string): Promise<void> {
     await this.outbox.retry(`game:${gameId}`)

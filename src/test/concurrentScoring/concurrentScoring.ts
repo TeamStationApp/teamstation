@@ -8,6 +8,7 @@ import {
   maestroDriver,
   setTrajectory
 } from '../../../e2e/rigs/fieldPointer'
+import { backFromRosters } from '../../../e2e/rigs/scoring/rosterFooter'
 import { tapPoint } from '../../../e2e/rigs/tapPoint'
 import { applyFieldCamera } from '../../app/field/cameraModel'
 import { BASES } from '../../app/field/fieldModel'
@@ -312,6 +313,8 @@ export class ConcurrentScoringRig {
   }
 
   async reorder(index: number, source: number, target: number): Promise<void> {
+    // A tab just opened is still easing its line in above the rows.
+    await this.clients[index].m.waitForAnimationToEnd()
     await this.clients[index].m.dragAndDrop({
       from: { css: `[data-roster-target="lineup-${source}"]` },
       to: { css: `[data-roster-target="lineup-${target}"]` },
@@ -616,7 +619,10 @@ export class ConcurrentScoringRig {
       this.expectLineup(1, changed, acknowledgedAt)
     ])
     await this.capture(`coach-reorder-${Date.now()}`)
-    await this.tap(0, '^Cancel$')
-    await this.tap(1, '^Cancel$')
+    // Clean, redrawn in place on the coach's order: Back closes each.
+    for (const { m, page } of this.clients.slice(0, 2)) {
+      if (page == null) await backFromRosters(m)
+      else await m.tapOn({ css: '[aria-label="Back"]', timeout: 10000 })
+    }
   }
 }

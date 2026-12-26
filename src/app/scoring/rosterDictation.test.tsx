@@ -27,6 +27,7 @@ import {
   FakeDictationSocket
 } from '../../test/dictationFakes'
 import { guestCreator } from '../../test/guestPlayers'
+import { leaveRosters } from '../../test/rosterSheet'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
@@ -69,6 +70,12 @@ const chat = (testId: string): string[] =>
 async function settle(): Promise<void> {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, 0))
+  })
+}
+/** Longer than the chat takes to fade out. */
+async function eased(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 300))
   })
 }
 
@@ -499,7 +506,7 @@ describe('dictation on the roster screen', function () {
     await act(async () => {
       answer(true)
     })
-    await settle()
+    await eased()
     expect(node('Dictation chat')).equals(null)
   })
 
@@ -546,6 +553,7 @@ describe('dictation on the roster screen', function () {
     expect(saved).has.length(1)
     expect(saved[0].runners).deep.equals([{ base: '1B', player: bench }])
     // The chat closes with the save.
+    await eased()
     expect(node('Dictation chat')).equals(null)
   })
 
@@ -976,10 +984,7 @@ describe('a substitution said on the scoring screen', function () {
         .querySelector('[data-testid="Roster mic"] [aria-label="Dictation"]')!
         .getAttribute('aria-pressed')
     ).equals('true')
-    await act(async () => {
-      node('Cancel')!.click()
-    })
-    await wait(10)
+    await leaveRosters()
     expect(node('Save Rosters')).equals(null)
     expect(node('Dictation')!.getAttribute('aria-pressed')).equals('true')
   })
@@ -1031,9 +1036,8 @@ describe('a substitution said on the scoring screen', function () {
     ])
     expect(node('Save Rosters')).not.equals(null)
     expect(selected('Defense')).equals(true)
-    // Nothing is staged yet, but the game has recorded nothing: its lineups
-    // wait to be accepted, so Save is lit already.
-    expect(saveDisabled()).equals(false)
+    // Nothing is staged yet.
+    expect(saveDisabled()).equals(true)
     expect(chat('Roster chat said')).deep.equals(['Number 1 subs in at short'])
     expect(document.body.textContent).includes('Which #1?')
     const hawks = [
@@ -1049,10 +1053,7 @@ describe('a substitution said on the scoring screen', function () {
     expect(selected('Home Team')).equals(true)
     expect(saveDisabled()).equals(false)
     expect(chat('Roster chat line')[0]).match(/ to SS$/)
-    await act(async () => {
-      node('Cancel')!.click()
-    })
-    await wait(10)
+    await leaveRosters()
     expect(node('Save Rosters')).equals(null)
   })
 })

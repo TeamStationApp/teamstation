@@ -4,8 +4,12 @@ const BUTTON_WIDTH = 68
 const BUTTON_HEIGHT = 44
 const GAP = 8
 const SIDE_OFFSET = 32
-const ROW_WIDTH = BUTTON_WIDTH * 2 + GAP
 const PAIR_HEIGHT = BUTTON_HEIGHT * 2 + GAP
+
+/** How wide a row of `buttons` is. */
+function rowWidth(buttons: number): number {
+  return BUTTON_WIDTH * buttons + GAP * (buttons - 1)
+}
 
 interface Point {
   x: number
@@ -18,11 +22,15 @@ export interface DecisionFrame {
   width: number
 }
 
-/** Shared with a runner reaching home on a hit; independent of drag targets. */
+/**
+ * Shared with a runner reaching home on a hit; independent of drag targets.
+ * `atSecond` is how many buttons the row above second has.
+ */
 export function homeDecisionFrame(
   projection: BaseProjection | undefined,
   anchor: Point | null,
-  back: boolean
+  back: boolean,
+  atSecond = 2
 ): DecisionFrame | undefined {
   const point = projection?.bases[0] ?? anchor
   if (point == null) return undefined
@@ -33,16 +41,17 @@ export function homeDecisionFrame(
   )
   let left = point.x + SIDE_OFFSET
   const second = projection?.heads?.[2]
-  // A short field can bring the above-second pair alongside home. Keep
+  const beside = rowWidth(atSecond) / 2 + GAP
+  // A short field can bring the above-second row alongside home. Keep
   // home on the right, with a gap between the two sets of hit targets.
   if (
     second != null &&
     top < second.y - GAP &&
     top + tall > second.y - BUTTON_HEIGHT - GAP &&
-    left < second.x + ROW_WIDTH / 2 + GAP &&
-    left + BUTTON_WIDTH > second.x - ROW_WIDTH / 2 - GAP
+    left < second.x + beside &&
+    left + BUTTON_WIDTH > second.x - beside
   )
-    left = Math.max(left, second.x + ROW_WIDTH / 2 + GAP)
+    left = Math.max(left, second.x + beside)
   return {
     position: 'absolute',
     width: BUTTON_WIDTH,
@@ -57,14 +66,17 @@ export function homeDecisionFrame(
 /**
  * Controls stay beside their destination runner, including narrow fields.
  * `buttons` is how many sit in the row or column (Safe and Out, or Safe,
- * Out and Back), which is sized and clamped as one.
+ * Out and Back), which is sized and clamped as one. `atSecond` is how many the
+ * row above second has: a column at first or third stands clear of that row,
+ * beside it, or under a row of three that leaves no room beside it.
  */
 export function choiceDecisionFrame(
   projection: BaseProjection,
   to: number,
   slot = 0,
   count = 1,
-  buttons = 2
+  buttons = 2,
+  atSecond = 2
 ): DecisionFrame {
   const base = to % 4
   const point = projection.bases[base]
@@ -74,14 +86,14 @@ export function choiceDecisionFrame(
   // clamping at the field edge cannot put one runner's Out over another Safe.
   const repeatedHome = base === 0 && count > 1
   const row = base === 2 || repeatedHome
-  const width = row
-    ? BUTTON_WIDTH * buttons + GAP * (buttons - 1)
-    : BUTTON_WIDTH
+  const width = row ? rowWidth(buttons) : BUTTON_WIDTH
   const height = row
     ? BUTTON_HEIGHT
     : BUTTON_HEIGHT * buttons + GAP * (buttons - 1)
   const home =
-    base === 0 ? homeDecisionFrame(projection, null, buttons > 2)! : undefined
+    base === 0
+      ? homeDecisionFrame(projection, null, buttons > 2, atSecond)!
+      : undefined
   let left =
     home?.left ??
     (base === 2
@@ -98,15 +110,30 @@ export function choiceDecisionFrame(
     Math.min(projection.height - 128 - clusterHeight, initialTop)
   )
   if (base === 1 || base === 3) {
-    const second = choiceDecisionFrame(projection, 2)
-    if (
-      initialTop < second.top + BUTTON_HEIGHT + GAP &&
-      initialTop + height > second.top - GAP
-    )
-      left =
+    const second = choiceDecisionFrame(projection, 2, 0, 1, atSecond)
+    const under = second.top + BUTTON_HEIGHT + GAP
+    if (initialTop < under && initialTop + height > second.top - GAP) {
+      const beside = Math.max(
+        GAP,
+        Math.min(
+          projection.width - width - GAP,
+          base === 3
+            ? Math.min(left, second.left - width - GAP)
+            : Math.max(left, second.left + second.width + GAP)
+        )
+      )
+      const clear =
         base === 3
-          ? Math.min(left, second.left - width - GAP)
-          : Math.max(left, second.left + second.width + GAP)
+          ? beside + width <= second.left - GAP
+          : beside >= second.left + second.width + GAP
+      if (
+        atSecond > 2 &&
+        !clear &&
+        under + clusterHeight <= projection.height - 128
+      )
+        initialTop = under
+      else left = beside
+    }
   }
   const top = initialTop + slot * (height + GAP)
   return {

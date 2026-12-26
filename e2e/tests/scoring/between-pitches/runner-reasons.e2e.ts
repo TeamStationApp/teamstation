@@ -6,6 +6,7 @@ import {
   type HarnessScenario
 } from '../../../core/spec'
 import { dropOfferedRunner, placeOffered } from '../../../rigs/fieldPointer'
+import { SAVED_PLAY, type Settlement } from '../../../rigs/scoring/gameWrites'
 import {
   finishDefense,
   literal,
@@ -23,7 +24,8 @@ import {
  * ball and who took the throw, and ends the play once no runner is left.
  * The count keeps its one Ball and one pitch, the out is counted, Jordan K.
  * stays at bat with no play left to edit, and Undo takes the move back to
- * the Ball. The scoring screen sends no write but its plays.
+ * the Ball. The scoring screen sends one save for each press that scores,
+ * and nothing else.
  */
 
 type Decision = 'Safe' | 'Out'
@@ -66,7 +68,9 @@ async function recordsBetweenPitches(
   advance: boolean,
   reason: string
 ): Promise<void> {
-  const game = await openFieldGame(ctx)
+  const game = await openFieldGame(ctx, undefined, false, {
+    watchWrites: true
+  })
   const { scorer, page, field } = game
   await overrideBases(game, [['First base', 'Player 6']])
   await scorer.click('Ball')
@@ -89,6 +93,17 @@ async function recordsBetweenPitches(
     await finishDefense(game)
   }
   await waitReady(page)
+  /** What the plays moved: an at-bat still going, so no score is stored yet. */
+  const settlement = (out: number, saved: number): Settlement => ({
+    writes: [scorer.game.saves(saved)],
+    changes: {
+      ...SAVED_PLAY,
+      'events.currentPlay': after => {
+        expect(after.about.atBatIndex).equals(0)
+        expect(after.count).include({ balls: 1, strikes: 0, outs: out })
+      }
+    }
+  })
   const outs = decision === 'Out' ? 1 : 0
   const count = `1 balls 0 strikes ${outs} outs · Pitches 1`
   await page.waitForSelector(`[aria-label*="${count}"]`)
@@ -106,10 +121,8 @@ async function recordsBetweenPitches(
           await page.$('[aria-label="Time to edit play"]'),
           'no play left to edit'
         ).equals(null)
-        expect(
-          game.unexpected,
-          `unexpected writes: ${game.unexpected.join(', ')}`
-        ).deep.equals([])
+        // The override, the Ball and the move.
+        await scorer.game.settle(settlement(outs, 3))
       }
     },
     game.m
@@ -123,14 +136,13 @@ async function recordsBetweenPitches(
     {
       expect: [{ text: '^Undo Ball$' }, { text: literal(ball) }],
       readBack: async () => {
-        expect(
-          game.unexpected,
-          `unexpected writes: ${game.unexpected.join(', ')}`
-        ).deep.equals([])
+        // Those and the Undo.
+        await scorer.game.settle(settlement(0, 4))
       }
     },
     game.m
   )
+  await scorer.finished()
 }
 
 const scenarios: Record<string, HarnessScenario> = {}

@@ -149,7 +149,8 @@ import {
   goldenRows,
   isMeshPin,
   noMeshPinNote,
-  pinFitsRow,
+  pinsForRow,
+  pinsUnder,
   prefetch,
   readSuite,
   scenarioPrefix,
@@ -1199,22 +1200,25 @@ async function runScoped(options, deps, containment) {
     const suite = readSuite(checkout)
     const prefix = scenarioPrefix(spec.id, scenario)
     const goldensDir = join(runDir, 'goldens-in')
+    // Only the pins this row can compare against: its own surface, and for a mesh browser the mesh class at the golden build, of the row's GPU class (-gpu exactly when its need has features, as the lease serves it), or the nearest older build's for a screen with none at that build. Another class's pin (a Mac's -mac, or the other GPU class's) is never fetched, so its missing object blocks no mesh row.
+    const comparable = pinsForRow(
+      pinsUnder(checkout, suite, prefix).map(pin => pin.goldenKey),
+      {
+        surface,
+        meshBuild: wantsBrowser ? GOLDEN_CHROMIUM_BUILD : undefined,
+        meshGpu: takesGpuBrowser(featuresFor(surfaceNeeds.browser))
+      }
+    )
     const { missing: unimported } = await prefetch(space, {
       checkout,
       suite,
       stage,
       prefix,
       dir: goldensDir,
-      // Only the pins this row can compare against: its own surface, and for a mesh browser the mesh class at the golden build, of the row's GPU class (-gpu exactly when its need has features, as the lease serves it). Another class's pin (a Mac's -mac, or the other GPU class's) is never fetched, so its missing object blocks no mesh row.
-      keep: goldenKey =>
-        pinFitsRow(goldenKey, {
-          surface,
-          meshBuild: wantsBrowser ? GOLDEN_CHROMIUM_BUILD : undefined,
-          meshGpu: takesGpuBrowser(featuresFor(surfaceNeeds.browser))
-        }),
+      keep: goldenKey => comparable.has(goldenKey),
       say
     })
-    // A mesh browser's class is known before any lease (keep took only this surface's -mesh pins of the row's GPU class at the golden build), so a missing one blocks here, before any stack or browser. A device class is known only once the harness reads the device: its compare is Blocked by the marker.
+    // A mesh browser's class is known before any lease (only this surface's -mesh pins of the row's GPU class were wanted, each one a screen is compared with), so a missing one blocks here, before any stack or browser. A device class is known only once the harness reads the device: its compare is Blocked by the marker.
     const unimportedMesh = unimported.find(row => isMeshPin(row.goldenKey))
     if (unimportedMesh != null) throw new Blocked(unimportedMesh.reason)
     // A golden row's mesh browser runs the pinned Chromium build only: its need carries the build (meshBrowsers.mjs goldenNeed).

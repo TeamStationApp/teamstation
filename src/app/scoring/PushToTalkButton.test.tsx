@@ -122,6 +122,7 @@ describe('the push-to-talk button', function () {
     expect(button().getAttribute('aria-pressed')).equals('true')
     // On, but neither connected nor holding: dimmed until it is ready.
     await render({ dictation: fake({ connected: false }), shape: 'round' })
+    await wait(300)
     expect(button().style.opacity).equals('0.7')
   })
 

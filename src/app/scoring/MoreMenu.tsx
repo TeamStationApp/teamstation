@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useTheme } from '../theme/ThemeContext'
+import type { Point } from './menuAim'
 import {
   MORE_GROUPS,
   type MoreAction,
@@ -17,6 +18,7 @@ import {
 import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
+import { useEdgeScroll, useListTouch } from './useEdgeScroll'
 import { useMenuEscape } from './useMenuEscape'
 
 const BASE = 'Put Batter on Base'
@@ -47,10 +49,15 @@ export function MoreMenu({
     id: number
     dragged: boolean
     escaped: boolean
+    /** Where a drag last was, and the row it lit there. */
+    at?: Point
+    lit?: string
   } | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const skipClick = useRef(false)
   const primaryPanel = useRef<HTMLDivElement>(null)
+  const primaryList = useRef<HTMLDivElement>(null)
+  const touchAction = useListTouch(primaryList)
   const childPanel = useRef<HTMLDivElement>(null)
   const [childTop, setChildTop] = useState(8)
   // Over the deck, as the native menu is: left-aligned with this button, its
@@ -132,6 +139,62 @@ export function MoreMenu({
       .elementsFromPoint(x, y)
       .map(node => node.closest<HTMLElement>('[data-more]')?.dataset.more)
       .find(value => value != null)
+  const dragTo = (at: Point): void => {
+    const active = gesture.current
+    if (active == null) return
+    const parentBounds = primaryPanel.current?.getBoundingClientRect()
+    const childBounds = childPanel.current?.getBoundingClientRect()
+    const inRect = (r: DOMRect | undefined): boolean =>
+      r != null &&
+      at.x >= r.left &&
+      at.x <= r.right &&
+      at.y >= r.top &&
+      at.y <= r.bottom
+    const key = hit(at.x, at.y)
+    const bridge =
+      parentBounds != null &&
+      childBounds != null &&
+      at.x >= parentBounds.right &&
+      at.x <= childBounds.left &&
+      at.y >= childBounds.top &&
+      at.y <= childBounds.bottom
+    const approach =
+      parentBounds != null &&
+      at.x >= parentBounds.left &&
+      at.x <= parentBounds.right &&
+      at.y > parentBounds.bottom &&
+      at.y <= active.y
+    if (
+      parentBounds != null &&
+      parentBounds.width > 0 &&
+      key == null &&
+      !inRect(parentBounds) &&
+      !inRect(childBounds) &&
+      !bridge &&
+      !approach
+    ) {
+      active.escaped = true
+      close()
+      return
+    }
+    active.at = at
+    active.lit = key
+    setHover(key)
+    if (key != null && SUBMENUS.includes(key)) setChild(key)
+    else if (parentBounds != null && at.x <= parentBounds.right)
+      setChild(undefined)
+  }
+  // On a short window a drag held near an end of the list scrolls it.
+  const scrollHeld = useEdgeScroll({
+    held: () => {
+      const active = gesture.current
+      return active?.dragged === true && !active.escaped ? active.at : undefined
+    },
+    panelAt: () => primaryPanel.current,
+    onScrolled: at => {
+      if (hit(at.x, at.y) !== gesture.current?.lit) dragTo(at)
+    }
+  })
   const row = (
     label: string,
     key = label,
@@ -239,46 +302,8 @@ export function MoreMenu({
             show()
           }
           if (!active.dragged) return
-          const parentBounds = primaryPanel.current?.getBoundingClientRect()
-          const childBounds = childPanel.current?.getBoundingClientRect()
-          const inRect = (r: DOMRect | undefined): boolean =>
-            r != null &&
-            event.clientX >= r.left &&
-            event.clientX <= r.right &&
-            event.clientY >= r.top &&
-            event.clientY <= r.bottom
-          const keyUnderPointer = hit(event.clientX, event.clientY)
-          const bridge =
-            parentBounds != null &&
-            childBounds != null &&
-            event.clientX >= parentBounds.right &&
-            event.clientX <= childBounds.left &&
-            event.clientY >= childBounds.top &&
-            event.clientY <= childBounds.bottom
-          const approach =
-            parentBounds != null &&
-            event.clientX >= parentBounds.left &&
-            event.clientX <= parentBounds.right &&
-            event.clientY > parentBounds.bottom &&
-            event.clientY <= active.y
-          if (
-            parentBounds != null &&
-            parentBounds.width > 0 &&
-            keyUnderPointer == null &&
-            !inRect(parentBounds) &&
-            !inRect(childBounds) &&
-            !bridge &&
-            !approach
-          ) {
-            active.escaped = true
-            close()
-            return
-          }
-          const key = hit(event.clientX, event.clientY)
-          setHover(key)
-          if (key != null && SUBMENUS.includes(key)) setChild(key)
-          else if (parentBounds != null && event.clientX <= parentBounds.right)
-            setChild(undefined)
+          dragTo({ x: event.clientX, y: event.clientY })
+          scrollHeld()
         }}
         onPointerUp={event => {
           const active = gesture.current
@@ -343,9 +368,12 @@ export function MoreMenu({
             }}
           >
             <div
+              ref={primaryList}
               style={{
                 maxHeight: `calc(100dvh - ${menuBottom + 12}px)`,
-                overflowY: 'auto'
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
+                touchAction
               }}
             >
               {MORE_GROUPS.map(group => (

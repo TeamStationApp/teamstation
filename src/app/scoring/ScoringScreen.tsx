@@ -60,6 +60,7 @@ import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
 import type { WalkUpSong } from '../../common/walkUpSong'
+import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import type { BallArcState } from '../field/ballArcModel'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
@@ -110,7 +111,6 @@ import {
   emptyDefensePlayers,
   fielderRefOf,
   lineupCountMessage,
-  lineupsUnaccepted,
   missingDefense,
   setupEditable,
   shortPlayerNames,
@@ -125,7 +125,8 @@ import {
 } from './dictatedRoster'
 import { useDictationControls } from './DictationButton'
 import { doublePlayRows } from './doublePlay'
-import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
+import { EasedMessage } from './EasedMessage'
+import { EndGameConfirmation } from './EndGameConfirmation'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { guestRenames, sendGuestRenames } from './guestRenames'
@@ -152,7 +153,9 @@ import { sameValue } from './rosterDirty'
 import {
   RosterEditor,
   type RosterEditorDraft,
-  type RosterMode
+  type RosterEditorHandle,
+  type RosterMode,
+  useRosterEditorState
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
 import { RotateToPortrait } from './RotateToPortrait'
@@ -198,7 +201,7 @@ import {
   scoreboardFor
 } from './scoringSelectors'
 import { ScoringSettings } from './ScoringSettings'
-import { ScoringButton, ScoringError, ScoringSheet } from './ScoringSheet'
+import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import {
   DEFAULT_LINEUP_WAIT_MS,
   defaultsOf,
@@ -220,12 +223,9 @@ import {
   useGameReplaced
 } from './sidesSwapped'
 import { TagBaseLabels } from './TagBaseLabels'
-import {
-  RunnerRosterSheet,
-  TiebreakerBases,
-  TiebreakerSetupSheet
-} from './TiebreakerSheets'
+import { TiebreakerBases, TiebreakerSheet } from './TiebreakerSheets'
 import { dictationUrl } from './useDictation'
+import { HeldSheet, HeldSheets, useDismissalWait } from './useHeldSheet'
 import { useHomeRunCelebration } from './useHomeRunCelebration'
 import { useMenuEscape } from './useMenuEscape'
 import { useScoringClock } from './useScoringClock'
@@ -1801,6 +1801,8 @@ function ScoringPanel(props: {
   // read this ref for the same latch `gestureActive` gives a pointer.
   const fingerDown = useRef(false)
   const [outcomeMenu, setOutcomeMenu] = useState(false)
+  // Its panels are still drawn, shrinking away, a moment after it closes.
+  const [outcomePanels, setOutcomePanels] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [baseProjection, setBaseProjection] = useState<BaseProjection>()
   const [angle, setAngle] = useState(45)
@@ -2519,18 +2521,157 @@ function ScoringPanel(props: {
   // The walk-up song stops the moment the scorer leaves, not once the save
   // the exit waits on has finished.
   const stopWalkUp = useRef<() => void>(() => undefined)
+  // What is staged on the roster sheet, as its editor says it. It outlasts
+  // the editor while a player's Settings hide the sheet with its draft kept.
+  const rosterEditor = useRef<RosterEditorHandle>(null)
+  /**
+   * The question over the roster sheet; `coming`, the sheet shows first, or
+   * stays while the question's Save is out; `again`, that Save was refused.
+   */
+  const [rosterAsking, setRosterAsking] = useState<
+    'coming' | 'again' | 'shown'
+  >()
+  const {
+    now: rosterNow,
+    onState: onRosterState,
+    question: rosterQuestion
+  } = useRosterEditorState(rosterAsking != null)
+  // Asked again only once it is drawn gone: its first answer goes with it.
+  useEffect(() => {
+    if (rosterAsking === 'again') setRosterAsking('shown')
+  }, [rosterAsking])
+  /**
+   * That question until it is answered: whom it answers, where the game is
+   * being left and not only the sheet closed, and whether its own answer is
+   * what closes the sheet.
+   */
+  const rosterAsked = useRef<{
+    settle?: (leave: boolean) => void
+    closing?: boolean
+  }>(undefined)
+  // The roster sheet is drawn, its slide out included.
+  const [rosterDrawn, setRosterDrawn] = useState(false)
+  /** Told once the roster sheet has gone. */
+  const rosterGone = useRef<(() => void) | undefined>(undefined)
+  const onRosterDrawn = useCallback((drawn: boolean): void => {
+    setRosterDrawn(drawn)
+    if (drawn) return
+    const gone = rosterGone.current
+    rosterGone.current = undefined
+    gone?.()
+  }, [])
+  const answerRosters = useCallback((leave: boolean): void => {
+    const question = rosterAsked.current
+    rosterAsked.current = undefined
+    rosterGone.current = undefined
+    setRosterAsking(undefined)
+    question?.settle?.(leave)
+  }, [])
+  // The panel replaced under the question, a save it started, or the sheet
+  // it is closing: it does not leave. A layout effect's, so that it runs
+  // before the sheet says it has gone.
+  useLayoutEffect(
+    () => () => {
+      rosterAsked.current?.settle?.(false)
+      rosterAsked.current = undefined
+      rosterGone.current = undefined
+    },
+    []
+  )
+  const activeNow = useRef(props.active)
+  activeNow.current = props.active
+  // The sheet's `onShow`, or the time a modal takes should none come.
+  const { wait: waitForRosters, dismissed: onRostersShown } = useDismissalWait()
+  /** Whether the game may be left: asked over the roster sheet when edited. */
+  const askOverRosters = useCallback(async (): Promise<boolean> => {
+    if (
+      currentSheet.current !== 'rosters' ||
+      rosterNow.current?.edited !== true
+    )
+      return true
+    return await new Promise<boolean>(resolve => {
+      // Asked already, on the way out of the sheet alone.
+      if (rosterAsked.current != null) {
+        rosterAsked.current.settle = resolve
+        return
+      }
+      rosterAsked.current = { settle: resolve }
+      if (activeNow.current) {
+        setRosterAsking('shown')
+        return
+      }
+      setRosterAsking('coming')
+      waitForRosters(() => {
+        setRosterAsking(now => (now === 'coming' ? 'shown' : now))
+      })
+    })
+  }, [waitForRosters])
+  /** The sheet's every way out but Save: asks first over a staged change. */
+  const closeRosters = (): void => {
+    if (rosterAsked.current != null) return
+    if (rosterNow.current?.edited !== true) {
+      closeSheet()
+      return
+    }
+    rosterAsked.current = {}
+    setRosterAsking('shown')
+  }
+  /** Closes the sheet, saved or discarded, and then leaves if it was asked to. */
+  const rostersDone = (): void => {
+    const question = rosterAsked.current
+    if (question?.settle == null) rosterAsked.current = undefined
+    else {
+      question.closing = true
+      rosterGone.current = () => {
+        answerRosters(true)
+      }
+    }
+    setRosterAsking(undefined)
+    closeSheet()
+  }
+  const saveRosters = (): void => {
+    const question = rosterAsked.current
+    if (question == null) return
+    const refusedSave = (): void => {
+      if (rosterAsked.current !== question || question.closing === true) return
+      // Over a player's Settings the sheet goes with its question, its footer
+      // saying why unseen: the question says it instead.
+      if (activeNow.current) answerRosters(false)
+      else setRosterAsking('again')
+    }
+    setRosterAsking(activeNow.current ? undefined : 'coming')
+    const saving = rosterEditor.current?.save()
+    if (saving == null) answerRosters(false)
+    else
+      saving.then(saved => {
+        if (!saved) refusedSave()
+      }, refusedSave)
+  }
   // Leaving never waits on the server: the game's last change goes on the
   // queue, a write to the device's own store, which sends it from there.
-  // Only changes the server refused for good, or a game that keeps nothing
-  // (the field preview), ask first.
+  // Only a roster being edited, changes the server refused for good, or a
+  // game that keeps nothing (the field preview), ask first. It stays the same
+  // function whatever is edited: the browser drops the answer of a guard
+  // replaced while its question was open.
   const leaving = useRef<Promise<boolean> | null>(null)
   const leave = useCallback(async (): Promise<boolean> => {
     if (leaving.current != null) return await leaving.current
     const decision = (async (): Promise<boolean> => {
       stopWalkUp.current()
+      const game = props.game
+      const handOff = async (): Promise<void> => {
+        if (props.persistent) await game.handedOff().catch(() => undefined)
+      }
+      await handOff()
+      if (
+        currentSheet.current === 'rosters' &&
+        rosterNow.current?.edited === true
+      ) {
+        if (!(await askOverRosters())) return false
+        // What it saved goes too.
+        await handOff()
+      }
       if (props.persistent) {
-        const game = props.game
-        await game.handedOff().catch(() => undefined)
         // Changes the server will never take are the only ones to ask about.
         return !(game.readOnly || game.stopped) || (await requestConfirmation())
       } else if (scoredHere.current === 0) return true
@@ -2542,7 +2683,7 @@ function ScoringPanel(props: {
     } finally {
       if (leaving.current === decision) leaving.current = null
     }
-  }, [props.game, props.persistent, requestConfirmation])
+  }, [props.game, props.persistent, requestConfirmation, askOverRosters])
   const exit = useScoringExit(
     session.gamePk,
     props.persistent ? status.pending > 0 : state.past.length > 0,
@@ -2557,7 +2698,10 @@ function ScoringPanel(props: {
   // The rosters are read from the server on the way in, so another scorer's
   // saved change is what the scorer edits; saving them posts at once. The
   // last one saved wins.
-  const [rosterRead, setRosterRead] = useState(0)
+  // A roster opened is a new editor; one drawn again while it is open eases
+  // from what it shows to `rosterInitial`.
+  const [rosterOpening, setRosterOpening] = useState(0)
+  const [rosterRedraws, setRosterRedraws] = useState(0)
   const shownLog = useRef(state.log)
   const resumedAppearance = useRef(
     awaitingResult(props.game.state)
@@ -2943,19 +3087,22 @@ function ScoringPanel(props: {
     heldRedraw.current = undefined
     if (rosterDirty.current) return
     const redraw = (): void => {
-      setRosterInitial(held => ({
-        draft: fresh,
-        side: held?.side ?? battingSide(fresh),
-        mode: held?.mode ?? mode,
-        ...(held?.scrollOffsets == null
-          ? {}
-          : { scrollOffsets: held.scrollOffsets }),
-        base: fresh
-      }))
-      setRosterRead(value => value + 1)
+      drawRosterOver(fresh, mode)
     }
     if (rosterHeld.current) heldRedraw.current = redraw
     else redraw()
+  }
+  const drawRosterOver = (fresh: GameState, mode: RosterMode): void => {
+    setRosterInitial(held => ({
+      draft: fresh,
+      side: held?.side ?? battingSide(fresh),
+      mode: held?.mode ?? mode,
+      ...(held?.scrollOffsets == null
+        ? {}
+        : { scrollOffsets: held.scrollOffsets }),
+      base: fresh
+    }))
+    setRosterRedraws(value => value + 1)
   }
   const onRosterHeld = useCallback((held: boolean) => {
     rosterHeld.current = held
@@ -2975,10 +3122,17 @@ function ScoringPanel(props: {
     setRosterChanged(false)
     rosterHeld.current = false
     heldRedraw.current = undefined
-  }, [sheet, stopRosterLive])
+    onRosterState(undefined)
+    // Closed under the question by anything but its own answer (a play under
+    // way elsewhere, a read-only game), it answers no.
+    if (rosterAsked.current?.closing !== true) answerRosters(false)
+  }, [sheet, stopRosterLive, onRosterState, answerRosters])
+  /** Which opening of the rosters a dictated change is for: none after Cancel. */
+  const dictatedFor = useRef(0)
   const openRosters = (
     lineup: boolean | { dictated: DictatedRoster } = false
   ): void => {
+    const opening = ++dictatedFor.current
     props.onRefreshDetails(true)
     // Before the game is read, so a change saved meanwhile is heard.
     rosterLive.start()
@@ -2987,10 +3141,11 @@ function ScoringPanel(props: {
       // holds it; the server's copy is read behind it, and stages the change
       // on that instead when it differs.
       const local = localSetup()
+      setRosterProblem(undefined)
       openDictatedRosters(lineup.dictated, async () => local, {
         open: initial => {
           setRosterInitial(initial)
-          setRosterRead(value => value + 1)
+          setRosterOpening(value => value + 1)
           setSheet('rosters')
         },
         refuse
@@ -3000,15 +3155,20 @@ function ScoringPanel(props: {
         .then(async fresh => {
           if (
             fresh == null ||
+            opening !== dictatedFor.current ||
             currentSheet.current !== 'rosters' ||
             JSON.stringify(setupOf(fresh)) === JSON.stringify(setupOf(local))
           )
             return
           await openDictatedRosters(lineup.dictated, async () => fresh, {
             open: initial => {
-              if (currentSheet.current !== 'rosters') return
+              if (
+                opening !== dictatedFor.current ||
+                currentSheet.current !== 'rosters'
+              )
+                return
               setRosterInitial(initial)
-              setRosterRead(value => value + 1)
+              setRosterRedraws(value => value + 1)
             },
             refuse: () => undefined
           })
@@ -3031,7 +3191,7 @@ function ScoringPanel(props: {
           }
         : undefined
     )
-    setRosterRead(value => value + 1)
+    setRosterOpening(value => value + 1)
     setSheet('rosters')
     if (!props.persistent) return
     refreshSetup(true)
@@ -3045,6 +3205,24 @@ function ScoringPanel(props: {
         redrawRoster(fresh, lineup ? 'lineup' : 'editRoster')
       })
       .catch(() => undefined)
+  }
+  /**
+   * After the editor's Cancel, whose draft is `base` again: on to the game as
+   * this screen holds it now, which a read may have changed under the draft,
+   * and then to the server's. The rosters are read again as on opening: a
+   * player made since is on one, and Cancel took the row.
+   */
+  const rosterCancelled = (base: GameState): void => {
+    dictatedFor.current++
+    props.onRefreshDetails(true)
+    rosterLive.clear()
+    heldRedraw.current = undefined
+    const now = currentSetup.current
+    if (!sameValue(setupOf(now), setupOf(base))) drawRosterOver(now, 'lineup')
+    if (!props.persistent) return
+    stale.current = true
+    echoes.current = null
+    setStaleCheck(value => value + 1)
   }
   const editableSetup = (fresh: GameState): boolean =>
     setupEditable(resumedScoringState(fresh, [], state.presentationEnabled))
@@ -3184,6 +3362,7 @@ function ScoringPanel(props: {
     phase,
     pendingPlay,
     motions,
+    fieldersReturn,
     runnerAction,
     runnerChain,
     presentation
@@ -3196,6 +3375,7 @@ function ScoringPanel(props: {
         phase,
         pendingPlay,
         motions,
+        fieldersReturn,
         runnerAction,
         runnerChain,
         presentation
@@ -3232,6 +3412,7 @@ function ScoringPanel(props: {
     phase,
     pendingPlay,
     motions,
+    fieldersReturn,
     runnerAction,
     runnerChain,
     presentation
@@ -3466,24 +3647,6 @@ function ScoringPanel(props: {
     dispatch({ type: 'END_GAME' })
     closeSheet()
   }
-  // The sheets read the element from context: it changes only with what it
-  // shows, and confirms with this render's handler.
-  const confirmEndGameRef = useRef(confirmEndGame)
-  confirmEndGameRef.current = confirmEndGame
-  const endGameSession = endingStoredPlay ? props.game.state : session
-  const endGameDisabled = status.readOnly || session.final
-  const endGameConfirmation = useMemo(
-    () => (
-      <EndGameConfirmation
-        session={endGameSession}
-        disabled={endGameDisabled}
-        onConfirm={() => {
-          confirmEndGameRef.current()
-        }}
-      />
-    ),
-    [endGameSession, endGameDisabled]
-  )
   const notice = scoringNotice({
     held,
     status,
@@ -3492,11 +3655,17 @@ function ScoringPanel(props: {
     phoneOffline,
     reconnecting
   })
-  const noticeBar = (
+  // In front of the roster sheet while that is drawn, and on the field
+  // otherwise: the field's slides out as the sheet opens, and in once it has
+  // gone.
+  const noticeBar = (overSheet: boolean): React.ReactElement => (
     <ScoringNoticeBar
       reducedMotion={props.reducedMotion}
       frame={frame}
-      notice={notice}
+      stands={overSheet}
+      notice={
+        overSheet || !(rosterDrawn || sheet === 'rosters') ? notice : null
+      }
       compact={
         notice?.text === props.eventNotice?.text
           ? props.eventNotice?.compact
@@ -3846,7 +4015,7 @@ function ScoringPanel(props: {
           }}
         />
       }
-      controlsAbove={outcomeMenu || moreOpen}
+      controlsAbove={outcomePanels || outcomeMenu || moreOpen}
       ballInPlayControl={
         <OutcomeControls
           hasRunners={baseIds(session).some(id => id != null)}
@@ -3862,6 +4031,7 @@ function ScoringPanel(props: {
             if (fingerDown.current) return
             setOutcomeMenu(active)
           }}
+          onPanels={setOutcomePanels}
           onChoose={(outcome, contactKind) => {
             if (
               fingerDown.current ||
@@ -4019,7 +4189,7 @@ function ScoringPanel(props: {
         !gestureActive &&
         state.presentation == null &&
         !state.motions.some(
-          motion => !motion.complete && motion.purpose !== 'approachFirst'
+          motion => !motion.complete && motion.purpose == null
         )
       }
       onFinish={
@@ -4073,53 +4243,47 @@ function ScoringPanel(props: {
       dictationLog={dictation.log}
       accessibilitySummary={`${state.celebration == null ? '' : state.celebration.kind === 'in-park' ? 'IN THE PARK HOME RUN · ' : 'HOME RUN · '}${summary} · Batter ${line.offense.batter == null ? 'waiting' : (shownNames.get(line.offense.batter.id) ?? 'waiting')} ${session.liveData.plays.currentPlay?.matchup.batSide.code === 'L' ? 'left handed' : 'right handed'} · Pitcher ${line.defense.P == null ? 'unassigned' : (shownNames.get(line.defense.P.id) ?? 'unassigned')}${(['first', 'second', 'third'] as const).map(base => ` · ${base} base ${line.offense[base] == null ? 'empty' : (shownNames.get(line.offense[base].id) ?? 'runner')}`).join('')}`}
     >
-      {tiebreaker.mode === 'settings' && (
-        <TiebreakerSetupSheet
-          outs={line.outs}
-          onPlace={tiebreaker.handlePlace}
-          onOuts={tiebreaker.handleSetOuts}
-          onClose={tiebreaker.handleClose}
-          problem={tiebreaker.problem}
-        />
-      )}
+      <TiebreakerSheet
+        mode={tiebreaker.mode}
+        session={displaySession}
+        outs={line.outs}
+        onPlace={tiebreaker.handlePlace}
+        onOuts={tiebreaker.handleSetOuts}
+        onClose={tiebreaker.handleClose}
+        onChoose={tiebreaker.handleChooseRunner}
+        onBack={tiebreaker.handleBack}
+        problem={tiebreaker.problem}
+      />
       {state.phase === 'tagBase' && (
         <TagBaseLabels projection={baseProjection} bases={tagBases(state)} />
       )}
-      {tiebreaker.mode === 'bases' && !menu && sheet == null && (
-        <TiebreakerBases
-          projection={baseProjection}
-          occupied={baseIds(session)}
-          onChoose={tiebreaker.handleChooseBase}
-          onCancel={tiebreaker.handleClose}
-        />
-      )}
-      {typeof tiebreaker.mode === 'number' && (
-        <RunnerRosterSheet
-          session={displaySession}
-          base={tiebreaker.mode}
-          onChoose={tiebreaker.handleChooseRunner}
-          onClose={tiebreaker.handleBack}
-          problem={tiebreaker.problem}
-        />
-      )}
-      {defensiveSlot != null && (
-        <DefensiveRosterSheet
-          session={displaySession}
-          side={fieldingSide(session)}
-          position={defensiveSlot.position}
-          busy={false}
-          problem={rosterProblem}
-          onClose={() => {
-            cancelDefensiveCreation()
-            setDefensiveSlot(undefined)
-          }}
-          onChoose={chooseDefender}
-          onAddPlayer={createDefensivePlayer}
-          onCancelCreate={cancelDefensiveCreation}
-          onAddPlaceholders={createDefensivePlaceholders}
-          onRefresh={refreshDefensiveRoster}
-        />
-      )}
+      <TiebreakerBases
+        shown={tiebreaker.mode === 'bases' && !menu && sheet == null}
+        projection={baseProjection}
+        occupied={baseIds(session)}
+        onChoose={tiebreaker.handleChooseBase}
+        onCancel={tiebreaker.handleClose}
+      />
+      <HeldSheet>
+        {defensiveSlot != null && (
+          <DefensiveRosterSheet
+            session={displaySession}
+            side={fieldingSide(session)}
+            position={defensiveSlot.position}
+            busy={false}
+            problem={rosterProblem}
+            onClose={() => {
+              cancelDefensiveCreation()
+              setDefensiveSlot(undefined)
+            }}
+            onChoose={chooseDefender}
+            onAddPlayer={createDefensivePlayer}
+            onCancelCreate={cancelDefensiveCreation}
+            onAddPlaceholders={createDefensivePlaceholders}
+            onRefresh={refreshDefensiveRoster}
+          />
+        )}
+      </HeldSheet>
       {priorRunner.overlay}
       <ErrorCreditSheet state={readableState} dispatch={dispatch} />
       <RelayedRunnerDragTargets
@@ -4144,17 +4308,18 @@ function ScoringPanel(props: {
           />
         </View>
       )}
-      {!menu &&
-        sheet == null &&
-        !tiebreaker.active &&
-        state.presentation == null && (
-          <RunnerControls
-            state={readableState}
-            anchor={null}
-            projection={baseProjection}
-            dispatch={dispatchRunner}
-          />
-        )}
+      <RunnerControls
+        active={
+          !menu &&
+          sheet == null &&
+          !tiebreaker.active &&
+          state.presentation == null
+        }
+        state={readableState}
+        anchor={null}
+        projection={baseProjection}
+        dispatch={dispatchRunner}
+      />
       {menu && (
         <>
           <Pressable
@@ -4251,88 +4416,86 @@ function ScoringPanel(props: {
           </ScrollView>
         </>
       )}
-      {sheet === 'overrides' && (
-        <OverridesEditor
-          visible={props.active}
-          onClose={closeSheet}
-          state={readableState}
-          applyAttempt={model.attemptedOverrides}
-          onApply={draft => {
-            dispatch({ type: 'OVERRIDE', draft })
-          }}
-        />
-      )}
-      {sheet != null && sheet !== 'overrides' && (
-        <PanelSheet
-          notice={sheet === 'rosters' ? noticeBar : undefined}
-          vanishing={props.vanishing}
-          game={props.game}
-          visible={props.active || sheet === 'exit'}
-          headerless={sheet === 'rosters'}
-          textCancel
-          fullScreen={sheet === 'rosters'}
-          tall={sheet === 'settings'}
-          done={sheet === 'settings'}
-          swipeToDismiss={sheet === 'settings'}
-          scroll={sheet !== 'rosters'}
-          title={
-            {
-              exit: 'Exit Current Game',
-              settings: 'Settings',
-              half: 'End Half Inning',
-              rosters: 'Set Team Rosters',
-              swap: 'Swap Home and Away',
-              game: 'End Game'
-            }[sheet]
-          }
-          onClose={closeSheet}
-        >
-          {sheet === 'exit' && (
-            <>
-              <Text
-                style={{
-                  color: theme.scoringSurface.text,
-                  fontFamily: theme.regularTextFont
-                }}
-              >
-                {props.persistent
-                  ? `${status.pending} ${status.pending === 1 ? 'change has' : 'changes have'} not reached the server yet and will be lost.`
-                  : 'Your local development scoring will be discarded.'}
-              </Text>
-              <ScoringButton
-                label="Discard and Exit"
-                color={theme.scoringSurface.dangerFill}
-                onPress={() => {
-                  confirmation.current?.(true)
-                  confirmation.current = null
-                  setSheet(undefined)
-                }}
-              />
-            </>
-          )}
-          {sheet === 'settings' && (
-            <ScoringSettings
-              userId={props.userId}
-              onSoundChange={setSound}
-              onAnimationsChange={enabled => {
-                dispatch({ type: 'PRESENTATION', enabled })
-              }}
-            />
-          )}
-          {sheet === 'rosters' &&
-            (rosterProblem != null ? (
+      <HeldSheet shown={props.active}>
+        {sheet === 'overrides' && (
+          <OverridesEditor
+            visible
+            onClose={closeSheet}
+            state={readableState}
+            applyAttempt={model.attemptedOverrides}
+            onApply={draft => {
+              dispatch({ type: 'OVERRIDE', draft })
+            }}
+          />
+        )}
+      </HeldSheet>
+      <HeldSheet
+        shown={props.active || sheet === 'exit' || rosterAsking != null}
+      >
+        {sheet != null && sheet !== 'overrides' && (
+          <PanelSheet
+            key={sheet}
+            notice={sheet === 'rosters' ? noticeBar(true) : undefined}
+            onDrawnChange={sheet === 'rosters' ? onRosterDrawn : undefined}
+            onShow={sheet === 'rosters' ? onRostersShown : undefined}
+            vanishing={props.vanishing}
+            game={props.game}
+            headerless={sheet === 'rosters'}
+            textCancel
+            fullScreen={sheet === 'rosters'}
+            tall={sheet === 'settings'}
+            done={sheet === 'settings'}
+            swipeToDismiss={sheet === 'settings'}
+            scroll={sheet !== 'rosters'}
+            title={
+              {
+                exit: 'Exit Current Game',
+                settings: 'Settings',
+                half: 'End Half Inning',
+                rosters: 'Set Team Rosters',
+                swap: 'Swap Home and Away',
+                game: 'End Game'
+              }[sheet]
+            }
+            onClose={sheet === 'rosters' ? closeRosters : closeSheet}
+          >
+            {sheet === 'exit' && (
               <>
-                <ScoringError message={rosterProblem} />
+                <Text
+                  style={{
+                    color: theme.scoringSurface.text,
+                    fontFamily: theme.regularTextFont
+                  }}
+                >
+                  {props.persistent
+                    ? `${status.pending} ${status.pending === 1 ? 'change has' : 'changes have'} not reached the server yet and will be lost.`
+                    : 'Your local development scoring will be discarded.'}
+                </Text>
                 <ScoringButton
-                  label="Retry refreshing game"
+                  label="Discard and Exit"
+                  color={theme.scoringSurface.dangerFill}
                   onPress={() => {
-                    openRosters(rosterInitial != null)
+                    confirmation.current?.(true)
+                    confirmation.current = null
+                    setSheet(undefined)
                   }}
                 />
               </>
-            ) : (
+            )}
+            {sheet === 'settings' && (
+              <ScoringSettings
+                userId={props.userId}
+                onSoundChange={setSound}
+                onAnimationsChange={enabled => {
+                  dispatch({ type: 'PRESENTATION', enabled })
+                }}
+              />
+            )}
+            {sheet === 'rosters' && (
               <RosterEditor
-                key={rosterRead}
+                key={rosterOpening}
+                handle={rosterEditor}
+                redraws={rosterRedraws}
                 hiddenTeams={hiddenTeams}
                 initialDraft={rosterInitial}
                 defaultSide={props.rosterDefaultSide}
@@ -4340,9 +4503,9 @@ function ScoringPanel(props: {
                 state={state}
                 rosters={props.rosters}
                 guests={[...props.guests, ...createdGuests.current]}
-                unaccepted={lineupsUnaccepted(state, props.visibleDefaults)}
                 onDraftChange={setRosterInitial}
                 onDirtyChange={onRosterDirty}
+                onStateChange={onRosterState}
                 onHeldChange={onRosterHeld}
                 onEditPlayer={props.onEditPlayer}
                 onCreateGuest={async (side, player) => {
@@ -4397,16 +4560,8 @@ function ScoringPanel(props: {
                   log: state.log,
                   startEnabled: rosterMicOn
                 }}
-                onCancel={() => {
-                  // Back to the server's copy, with the other device's
-                  // change.
-                  if (rosterLive.conflict) {
-                    stale.current = true
-                    echoes.current = null
-                    setStaleCheck(value => value + 1)
-                  }
-                  closeSheet()
-                }}
+                onClose={closeRosters}
+                onReload={rosterCancelled}
                 onSave={async (draft, nextBatter, runners, openedOver) => {
                   const problem = rosterRefusal(
                     state,
@@ -4423,7 +4578,7 @@ function ScoringPanel(props: {
                   // one followed from another device since may name a
                   // guest anew, which the draft does not undo.
                   dispatch({ type: 'ROSTER', draft, nextBatter, runners })
-                  closeSheet()
+                  rostersDone()
                   if (props.persistent)
                     sendGuestRenames(
                       props.client,
@@ -4441,65 +4596,91 @@ function ScoringPanel(props: {
                     })
                 }}
               />
-            ))}
-          {sheet === 'swap' && (
-            <View testID="Scoring confirmation" style={{ gap: 12 }}>
-              <Text
-                style={{
-                  color: theme.scoringSurface.text,
-                  fontFamily: theme.regularTextFont
+            )}
+            {/* Inside the sheet: iOS shows a second modal only from the
+                one already up. */}
+            {sheet === 'rosters' && (
+              <UnsavedChangesModal
+                visible={rosterAsking === 'shown'}
+                {...rosterQuestion}
+                onSave={saveRosters}
+                onDiscard={rostersDone}
+                onKeepEditing={() => {
+                  answerRosters(false)
                 }}
-              >
-                {swapResets ? `${resetWarning(swapLoses)} ` : ''}
-                {session.gameData.teams.home.name} will bat first, and{' '}
-                {session.gameData.teams.away.name} will be at home. Lineups,
-                guests and unavailable players move with their teams.
-                {swapResets
-                  ? ' Lineups go back to how they were at the first pitch.'
-                  : ''}
-              </Text>
-              {swapProblem != null && (
+              />
+            )}
+            {sheet === 'swap' && (
+              <View testID="Scoring confirmation" style={{ gap: 12 }}>
                 <Text
-                  accessibilityRole="alert"
                   style={{
-                    color: theme.scoringSurface.danger,
+                    color: theme.scoringSurface.text,
                     fontFamily: theme.regularTextFont
                   }}
                 >
-                  {swapProblem}
+                  {swapResets ? `${resetWarning(swapLoses)} ` : ''}
+                  {session.gameData.teams.home.name} will bat first, and{' '}
+                  {session.gameData.teams.away.name} will be at home. Lineups,
+                  guests and unavailable players move with their teams.
+                  {swapResets
+                    ? ' Lineups go back to how they were at the first pitch.'
+                    : ''}
                 </Text>
-              )}
-              <ScoringButton
-                label={swapResets ? 'Reset and Swap' : 'Confirm Swap'}
-                color={swapResets ? theme.scoringSurface.dangerFill : undefined}
-                onPress={confirmSwap}
+                <EasedMessage
+                  message={swapProblem}
+                  gapBefore={12}
+                  draw={words => (
+                    <Text
+                      accessibilityRole="alert"
+                      style={{
+                        color: theme.scoringSurface.danger,
+                        fontFamily: theme.regularTextFont
+                      }}
+                    >
+                      {words}
+                    </Text>
+                  )}
+                />
+                <ScoringButton
+                  label={swapResets ? 'Reset and Swap' : 'Confirm Swap'}
+                  color={
+                    swapResets ? theme.scoringSurface.dangerFill : undefined
+                  }
+                  onPress={confirmSwap}
+                />
+              </View>
+            )}
+            {sheet === 'game' && (
+              <EndGameConfirmation
+                session={endingStoredPlay ? props.game.state : session}
+                disabled={status.readOnly || session.final}
+                onConfirm={confirmEndGame}
               />
-            </View>
-          )}
-          {sheet === 'game' && endGameConfirmation}
-          {sheet === 'half' && (
-            <View testID="Scoring confirmation" style={{ gap: 12 }}>
-              <Text
-                style={{
-                  color: theme.scoringSurface.text,
-                  fontFamily: theme.regularTextFont
-                }}
-              >
-                End {line.inningState} of the {line.currentInningOrdinal}{' '}
-                inning?
-              </Text>
-              <ScoringButton
-                label="Confirm End Half Inning"
-                onPress={() => {
-                  dispatch({ type: 'END_HALF' })
-                  closeSheet()
-                }}
-              />
-            </View>
-          )}
-        </PanelSheet>
-      )}
-      {sheet !== 'rosters' && noticeBar}
+            )}
+            {sheet === 'half' && (
+              <View testID="Scoring confirmation" style={{ gap: 12 }}>
+                <Text
+                  style={{
+                    color: theme.scoringSurface.text,
+                    fontFamily: theme.regularTextFont
+                  }}
+                >
+                  End {line.inningState} of the {line.currentInningOrdinal}{' '}
+                  inning?
+                </Text>
+                <ScoringButton
+                  label="Confirm End Half Inning"
+                  onPress={() => {
+                    dispatch({ type: 'END_HALF' })
+                    closeSheet()
+                  }}
+                />
+              </View>
+            )}
+          </PanelSheet>
+        )}
+      </HeldSheet>
+      {noticeBar(false)}
       {props.active && <RotateToPortrait />}
       <PlanSyncNotice
         cards={planCards}
@@ -4547,85 +4728,87 @@ function ScoringPanel(props: {
           <ScoringButton label="Exit Current Game" onPress={props.onExit} />
         </View>
       )}
-      {tagTarget != null && (
-        <EventTagEditor
-          key={tagSelection.current}
-          target={tagTarget}
-          loadChoices={loadTags}
-          onClose={() => {
-            tagSelection.current++
-            setTagTarget(null)
-          }}
-          onFailed={refuse}
-          saveTag={async tag => {
-            const target = tagTarget
-            const token = props.client.token
-            // The editor has closed: only another game, source or account
-            // stops the save, never the editor going.
-            const currentContext = (): boolean => {
-              const current = tagContext.current
-              return !(
-                current.game !== props.game ||
-                current.source !== props.source ||
-                current.userId !== props.userId ||
-                current.gameId !== props.gameId ||
-                current.client !== props.client ||
-                props.client.token !== token
+      <HeldSheet>
+        {tagTarget != null && (
+          <EventTagEditor
+            key={tagSelection.current}
+            target={tagTarget}
+            loadChoices={loadTags}
+            onClose={() => {
+              tagSelection.current++
+              setTagTarget(null)
+            }}
+            onFailed={refuse}
+            saveTag={async tag => {
+              const target = tagTarget
+              const token = props.client.token
+              // The editor has closed: only another game, source or account
+              // stops the save, never the editor going.
+              const currentContext = (): boolean => {
+                const current = tagContext.current
+                return !(
+                  current.game !== props.game ||
+                  current.source !== props.source ||
+                  current.userId !== props.userId ||
+                  current.gameId !== props.gameId ||
+                  current.client !== props.client ||
+                  props.client.token !== token
+                )
+              }
+              // The play goes before its tag. On a phone both go on the game's
+              // queue, in order, and nothing here waits on the server: a save
+              // already on its way holds its place, and the tag goes behind it.
+              await props.game.handedOff().catch(() => undefined)
+              if (!currentContext()) return
+              if (props.game.unhanded > 0 || props.game.problem != null)
+                throw new Error(
+                  'Save the scoring event before assigning a tag. Try again.'
+                )
+              if (!props.game.eventTargets.some(each => each.id === target.id))
+                throw new Error('This scoring event no longer exists')
+              let snapshot = props.game.tagSnapshotVersion
+              const order = ++tagSaves.current
+              const result = await props.source.saveTag!(
+                props.game,
+                target.id,
+                tag,
+                props.userId
               )
-            }
-            // The play goes before its tag. On a phone both go on the game's
-            // queue, in order, and nothing here waits on the server: a save
-            // already on its way holds its place, and the tag goes behind it.
-            await props.game.handedOff().catch(() => undefined)
-            if (!currentContext()) return
-            if (props.game.unhanded > 0 || props.game.problem != null)
-              throw new Error(
-                'Save the scoring event before assigning a tag. Try again.'
-              )
-            if (!props.game.eventTargets.some(each => each.id === target.id))
-              throw new Error('This scoring event no longer exists')
-            let snapshot = props.game.tagSnapshotVersion
-            const order = ++tagSaves.current
-            const result = await props.source.saveTag!(
-              props.game,
-              target.id,
-              tag,
-              props.userId
-            )
-            if (!currentContext()) return
-            // Commit revisions distinguish delayed requests from delayed
-            // responses; a queued tag's revision is the phone's own, and
-            // between it and the server's the later save wins.
-            const superseded = (): boolean =>
-              supersededTag(tagAcknowledgments.current.get(result.targetId), {
+              if (!currentContext()) return
+              // Commit revisions distinguish delayed requests from delayed
+              // responses; a queued tag's revision is the phone's own, and
+              // between it and the server's the later save wins.
+              const superseded = (): boolean =>
+                supersededTag(tagAcknowledgments.current.get(result.targetId), {
+                  revision: result.revision,
+                  order
+                })
+              if (superseded()) return
+              let acknowledgedTag = result.tag
+              // A reload or another accepted write may have adopted a newer label
+              // while the save was out: storage is read again, after the save.
+              while (snapshot !== props.game.tagSnapshotVersion) {
+                snapshot = props.game.tagSnapshotVersion
+                const storedTag = await props.game.readEventTag(result.targetId)
+                if (!currentContext())
+                  throw new Error(
+                    'The tag selection changed. Open the event again.'
+                  )
+                if (superseded()) return
+                if (storedTag === undefined)
+                  throw new Error('This scoring event no longer exists')
+                acknowledgedTag = storedTag
+              }
+              if (!props.game.setEventTag(result.targetId, acknowledgedTag))
+                throw new Error('This scoring event no longer exists')
+              tagAcknowledgments.current.set(result.targetId, {
                 revision: result.revision,
                 order
               })
-            if (superseded()) return
-            let acknowledgedTag = result.tag
-            // A reload or another accepted write may have adopted a newer label
-            // while the save was out: storage is read again, after the save.
-            while (snapshot !== props.game.tagSnapshotVersion) {
-              snapshot = props.game.tagSnapshotVersion
-              const storedTag = await props.game.readEventTag(result.targetId)
-              if (!currentContext())
-                throw new Error(
-                  'The tag selection changed. Open the event again.'
-                )
-              if (superseded()) return
-              if (storedTag === undefined)
-                throw new Error('This scoring event no longer exists')
-              acknowledgedTag = storedTag
-            }
-            if (!props.game.setEventTag(result.targetId, acknowledgedTag))
-              throw new Error('This scoring event no longer exists')
-            tagAcknowledgments.current.set(result.targetId, {
-              revision: result.revision,
-              order
-            })
-          }}
-        />
-      )}
+            }}
+          />
+        )}
+      </HeldSheet>
       {!accepting.current && (
         // Over everything the panel draws, the sheet too: a tap on a panel
         // the swapped game is about to replace lands nowhere.
@@ -4637,13 +4820,7 @@ function ScoringPanel(props: {
       )}
     </BaseballScreen>
   )
-  return (
-    <EndGameContext.Provider
-      value={status.readOnly || session.final ? null : endGameConfirmation}
-    >
-      {field}
-    </EndGameContext.Provider>
-  )
+  return <HeldSheets>{field}</HeldSheets>
 }
 
 /**
@@ -4669,12 +4846,19 @@ function OnVanished(props: {
 function PanelSheet({
   vanishing,
   game,
+  onDrawnChange,
   ...sheet
 }: React.ComponentProps<typeof ScoringSheet> & {
   vanishing: Relay<GameSession | undefined>
   game: GameSession
+  /** The sheet is drawn, or has gone: its slide out counts as drawn. */
+  onDrawnChange?: (drawn: boolean) => void
 }): React.ReactElement {
   const gone = useRelay(vanishing) === game
+  useLayoutEffect(() => {
+    onDrawnChange?.(true)
+    return () => onDrawnChange?.(false)
+  }, [onDrawnChange])
   return <ScoringSheet {...sheet} hidden={gone} />
 }
 

@@ -56,13 +56,18 @@ export async function clearSignInLimits(ctx: HarnessContext): Promise<void> {
 /**
  * A browser window of `window`'s size, in UTC so a date reads the same
  * everywhere, signed in as `role` of the world seeded last through the
- * real password form; or signed out, for `role` undefined.
+ * real password form; or signed out, for `role` undefined. A spec that reads
+ * no date passes `timeZone: undefined`, for a browser that cannot be set to one.
  */
 export async function windowAs(
   ctx: HarnessContext,
   role: string | undefined,
   window: HeroWindow,
-  emulation: { h264?: boolean; observeNetwork?: boolean } = {}
+  emulation: {
+    h264?: boolean
+    observeNetwork?: boolean
+    timeZone?: string
+  } = {}
 ): Promise<WebSession> {
   const session = await ctx.browser(window.size, {
     timeZone: 'UTC',

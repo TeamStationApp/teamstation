@@ -1,16 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { PanResponder, Platform, Pressable, Text, View } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  PanResponder,
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   cancelAnimation,
+  interpolateColor,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
 
+import { Reveal } from '../components/Reveal'
+import { useEased } from '../components/useEased'
+import { useEasedNumber } from '../components/useEasedNumber'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterSelectorDrag } from './RosterSelectorDrag'
+import { SettledItem } from './SettledList'
 export const rosterSegmentAt = (
   x: number,
   left: number,
@@ -22,37 +36,78 @@ export const rosterSegmentAt = (
     Math.min(count - 1, Math.floor(((x - left) / Math.max(1, width)) * count))
   )
 /**
- * The thumb's width: one segment of the measured pill. Yoga resolves an
- * absolutely placed child's percentage width against the space the
- * content-sized pill was offered, not the pill's own width, so on a phone a
- * `50%` thumb ran over most of Set Defense. Until the pill is measured the
- * web keeps the percentage, which the browser resolves correctly, and a phone
- * draws no thumb.
+ * The thumb's width: one segment of the pill, as a share of it, so that it
+ * follows a pill whose width eases. Yoga resolves an absolutely placed
+ * child's percentage width against the space a content-sized pill was
+ * offered, not the pill's own width, so on a phone a `50%` thumb ran over
+ * most of Set Defense: there (not `shared`) it is a segment of the measured
+ * pill, and none is drawn before it is measured.
  */
 export const rosterThumbWidth = (
   width: number,
   count: number,
-  web: boolean
+  shared: boolean
 ): number | `${number}%` =>
-  width > 0 ? width / count : web ? `${100 / count}%` : 0
+  shared ? `${100 / count}%` : width > 0 ? width / count : 0
+/**
+ * A tab's width: an equal share of its pill. In one that fits its labels every
+ * tab needs the widest label's width, and shares what the pill has beyond that:
+ * so the tabs ease with a pill that takes its room or gives it back, where a
+ * width of their own would have them jump in it as it starts.
+ */
+export function rosterTabWidth({
+  count,
+  fitContent,
+  filled,
+  labelWidth
+}: {
+  count: number
+  fitContent: boolean
+  filled: boolean
+  /** The widest label's, 0 until it is measured. */
+  labelWidth: number
+}): ViewStyle {
+  if (!fitContent || (filled && labelWidth === 0))
+    return { width: `${100 / count}%` }
+  const needed = labelWidth + 24
+  if (labelWidth === 0) return { minWidth: needed }
+  return {
+    flexGrow: 1,
+    flexBasis: needed,
+    // One that takes all of its room has no more than that, however long its
+    // labels are.
+    flexShrink: filled ? 1 : 0,
+    minWidth: filled ? 0 : needed
+  }
+}
 export function RosterSelector({
   labels,
   captions,
+  captioned = true,
   accessibilityLabels,
   labelPrefix = '',
   compact = false,
   fitContent = false,
+  filled = false,
   value,
   onChange
 }: {
   labels: string[]
   /** One caption per segment, shown in a row above the pill. */
   captions?: string[]
+  /**
+   * Whether the captions are on show. They fade in and out, and in a
+   * `SettledList` the pill eases to where they leave it.
+   */
+  captioned?: boolean
   /** Each tab's accessible name, when it differs from its visible label. */
   accessibilityLabels?: string[]
   labelPrefix?: string
   compact?: boolean
+  /** As wide as its labels need, centred in its room. */
   fitContent?: boolean
+  /** One that fits its labels takes all of its room, easing there and back. */
+  filled?: boolean
   /** The chosen segment, or -1 for none: no thumb and no segment selected. */
   value: number
   onChange: (value: number) => void
@@ -61,11 +116,44 @@ export function RosterSelector({
   const count = labels.length
   const [width, setWidth] = useState(0)
   const [labelWidth, setLabelWidth] = useState(0)
+  const window = useWindowDimensions()
+  const frame = `${window.width}x${window.height}`
+  // A crowded Defense tab's is shorter.
+  const height = useEasedNumber(
+    fitContent && !filled ? 36 : fitContent || compact ? 40 : 48,
+    frame
+  )
+  // How much of the room around it one that fits its labels has taken.
+  const taken = useEasedNumber(filled ? 1 : 0, frame)
+  // Each side by its own name: a browser drops an animated `paddingVertical`,
+  // which is no CSS property.
+  const padded = useAnimatedStyle(() => ({
+    paddingTop: 6 * (1 - taken.value),
+    paddingBottom: 6 * (1 - taken.value)
+  }))
+  const beside = useAnimatedStyle(() => ({ flexGrow: (1 - taken.value) / 2 }))
+  const fitted = useAnimatedStyle(() => ({ flexGrow: taken.value }))
+  const shell = useAnimatedStyle(() => ({ minHeight: height.value }))
   const root = useRef<React.ComponentRef<typeof View>>(null)
   const left = useRef(0)
-  const thumb = useSharedValue(0)
+  // Where the thumb stands, in tabs from the first: a pill whose width changes
+  // as the thumb slides leaves the slide alone.
+  const thumb = useSharedValue(Math.max(0, value))
   const reduced = useMotionPreference()
-  const animated = useAnimatedStyle(() => ({ left: thumb.value }))
+  // With none chosen it fades out where it is, and fades in at the next one.
+  const chosen = useEased(value >= 0)
+  // Its place as a share of the pill it was measured in, where it can be.
+  const shared = Platform.OS === 'web' || !fitContent
+  const track = useSharedValue(0)
+  const animated = useAnimatedStyle(() => ({
+    left: shared
+      ? `${(100 * thumb.value) / count}%`
+      : (thumb.value * track.value) / count,
+    opacity: chosen.value
+  }))
+  const placed = useRef(value >= 0)
+  const tabs = labels.join('\n')
+  const among = useRef(tabs)
   const latest = useRef({ value, width, onChange, count })
   latest.current = { value, width, onChange, count }
   const responder = useRef(
@@ -74,13 +162,13 @@ export function RosterSelector({
         Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
       onPanResponderMove: (_, gesture) => {
         cancelAnimation(thumb)
+        const tab = latest.current.width / latest.current.count
+        if (tab === 0) return
         thumb.value = Math.max(
           0,
           Math.min(
-            latest.current.width * (1 - 1 / latest.current.count),
-            gesture.moveX -
-              left.current -
-              latest.current.width / (2 * latest.current.count)
+            latest.current.count - 1,
+            (gesture.moveX - left.current) / tab - 0.5
           )
         )
       },
@@ -94,39 +182,49 @@ export function RosterSelector({
           )
         )
         cancelAnimation(thumb)
-        thumb.value =
-          (rosterSegmentAt(
-            gesture.moveX,
-            left.current,
-            latest.current.width,
-            latest.current.count
-          ) *
-            latest.current.width) /
+        thumb.value = rosterSegmentAt(
+          gesture.moveX,
+          left.current,
+          latest.current.width,
           latest.current.count
+        )
       },
       onPanResponderTerminate: () => {
         cancelAnimation(thumb)
-        thumb.value =
-          (latest.current.value * latest.current.width) / latest.current.count
+        thumb.value = latest.current.value
       },
       onPanResponderTerminationRequest: () => false
     })
   ).current
   useEffect(() => {
-    // With no segment chosen the thumb is hidden where it was, and slides
-    // from there to the next one chosen.
-    if (value < 0) return
-    thumb.value = withTiming((value * width) / count, {
+    track.value = width
+  }, [track, width])
+  useEffect(() => {
+    if (value < 0) {
+      placed.current = false
+      return
+    }
+    // Chosen from none it fades in there, and among other tabs it stays on the
+    // one chosen, whose place among them is another.
+    const others = among.current !== tabs
+    among.current = tabs
+    if (!placed.current || others) {
+      placed.current = true
+      cancelAnimation(thumb)
+      thumb.value = value
+      return
+    }
+    thumb.value = withTiming(value, {
       duration: reduced ? 0 : 150,
       reduceMotion: reduced ? ReduceMotion.Always : ReduceMotion.Never
     })
     return () => {
       cancelAnimation(thumb)
     }
-  }, [thumb, value, width, count, reduced])
+  }, [thumb, value, tabs, reduced])
 
   const content = (
-    <View
+    <Animated.View
       ref={root}
       {...(Platform.OS === 'web' ? {} : responder.panHandlers)}
       onLayout={event => {
@@ -135,36 +233,35 @@ export function RosterSelector({
           left.current = x
         })
       }}
-      style={{
-        flexDirection: 'row',
-        minHeight: fitContent ? 36 : compact ? 40 : 48,
-        alignSelf: fitContent ? 'center' : undefined,
-        borderRadius: theme.radiusPill,
-        backgroundColor: theme.scoringSelectorIdle,
-        shadowColor: theme.buttonShadowColor,
-        shadowOpacity: 1,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 3 },
-        elevation: 3
-      }}
+      style={[
+        {
+          flexDirection: 'row',
+          borderRadius: theme.radiusPill,
+          backgroundColor: theme.scoringSelectorIdle,
+          shadowColor: theme.buttonShadowColor,
+          shadowOpacity: 1,
+          shadowRadius: 8,
+          shadowOffset: { width: 0, height: 3 },
+          elevation: 3
+        },
+        shell
+      ]}
     >
-      {value >= 0 && (
-        <Animated.View
-          testID="Roster selector thumb"
-          pointerEvents="none"
-          style={[
-            animated,
-            {
-              position: 'absolute',
-              top: 0,
-              bottom: 0,
-              width: rosterThumbWidth(width, count, Platform.OS === 'web'),
-              borderRadius: theme.radiusPill,
-              backgroundColor: theme.scoringMenuActiveBackground
-            }
-          ]}
-        />
-      )}
+      <Animated.View
+        testID="Roster selector thumb"
+        pointerEvents="none"
+        style={[
+          {
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            width: rosterThumbWidth(width, count, shared),
+            borderRadius: theme.radiusPill,
+            backgroundColor: theme.scoringMenuActiveBackground
+          },
+          animated
+        ]}
+      />
       {theme.scoringSheet === true && (
         <View
           testID="Scoring selector outline"
@@ -183,7 +280,7 @@ export function RosterSelector({
         <Pressable
           key={index}
           accessibilityRole="tab"
-          hitSlop={fitContent ? { top: 6, bottom: 6 } : undefined}
+          hitSlop={fitContent && !filled ? { top: 6, bottom: 6 } : undefined}
           accessibilityLabel={
             accessibilityLabels?.[index] ??
             (labelPrefix === '' ? label : `${labelPrefix} ${label}`)
@@ -194,17 +291,17 @@ export function RosterSelector({
             onChange(index)
           }}
           style={{
-            width: fitContent ? undefined : `${100 / count}%`,
-            minWidth: fitContent ? labelWidth + 24 : undefined,
+            ...rosterTabWidth({ count, fitContent, filled, labelWidth }),
             paddingHorizontal:
               theme.scoringSheet === true || fitContent ? 12 : 8,
-            minHeight: fitContent ? 36 : compact ? 40 : 48,
-            alignSelf: fitContent ? 'center' : undefined,
+            // As tall as the pill, whose height eases.
+            minHeight: fitContent ? 36 : undefined,
             justifyContent: 'center',
             alignItems: 'center'
           }}
         >
-          <Text
+          <SegmentLabel
+            selected={value === index}
             onLayout={event => {
               // Read before the updater runs: React Native has released the
               // event by then, and `nativeEvent` is null on a phone.
@@ -212,22 +309,11 @@ export function RosterSelector({
               if (fitContent)
                 setLabelWidth(previous => Math.max(previous, measured))
             }}
-            selectable={false}
-            numberOfLines={1}
-            ellipsizeMode="tail"
-            style={{
-              fontFamily: theme.semiBoldTextFont,
-              color:
-                value === index
-                  ? theme.scoringMenuActiveText
-                  : theme.primaryTextColor
-            }}
-          >
-            {label}
-          </Text>
+            label={label}
+          />
         </Pressable>
       ))}
-    </View>
+    </Animated.View>
   )
   const control = (
     <RosterSelectorDrag
@@ -236,7 +322,7 @@ export function RosterSelector({
       width={width}
       onMove={x => {
         cancelAnimation(thumb)
-        thumb.value = x
+        thumb.value = width > 0 ? (x * count) / width : 0
       }}
       onChange={onChange}
     >
@@ -244,7 +330,25 @@ export function RosterSelector({
     </RosterSelectorDrag>
   )
   const pill = fitContent ? (
-    <View style={{ alignSelf: 'center', paddingVertical: 6 }}>{control}</View>
+    <Animated.View style={[{ flexDirection: 'row' }, padded]}>
+      <Animated.View style={beside} />
+      <Animated.View
+        testID="Roster selector fit"
+        style={[
+          {
+            flexShrink: 1,
+            minWidth: 0,
+            // It grows from the width its labels needed.
+            flexBasis:
+              filled && labelWidth > 0 ? count * (labelWidth + 24) : 'auto'
+          },
+          fitted
+        ]}
+      >
+        {control}
+      </Animated.View>
+      <Animated.View style={beside} />
+    </Animated.View>
   ) : (
     control
   )
@@ -252,28 +356,69 @@ export function RosterSelector({
   // The captions are their own row, outside the pill and its drag area, each
   // as wide as the segment under it so it sits centred over that segment.
   return (
-    <View style={{ gap: 4 }}>
-      <View testID="Roster selector captions" style={{ flexDirection: 'row' }}>
-        {captions.map((caption, index) => (
-          <View
-            key={index}
-            style={{ width: `${100 / count}%`, alignItems: 'center' }}
-          >
-            <Text
-              selectable={false}
-              numberOfLines={1}
-              style={{
-                fontFamily: theme.regularTextFont,
-                fontSize: 13,
-                color: theme.secondaryTextColor
-              }}
+    <View>
+      {/* On the phones the header they stand in eases as one, and they take
+          and leave their whole height at once in it. */}
+      <Reveal
+        shown={captioned}
+        still={Platform.OS !== 'web'}
+        style={{ paddingBottom: 4 }}
+      >
+        <View
+          testID="Roster selector captions"
+          style={{ flexDirection: 'row' }}
+        >
+          {captions.map((caption, index) => (
+            <View
+              key={index}
+              style={{ width: `${100 / count}%`, alignItems: 'center' }}
             >
-              {caption}
-            </Text>
-          </View>
-        ))}
-      </View>
-      {pill}
+              <Text
+                selectable={false}
+                numberOfLines={1}
+                style={{
+                  fontFamily: theme.regularTextFont,
+                  fontSize: 13,
+                  color: theme.secondaryTextColor
+                }}
+              >
+                {caption}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </Reveal>
+      <SettledItem>{pill}</SettledItem>
     </View>
+  )
+}
+
+/** A segment's label, whose colour eases as the thumb comes under it. */
+function SegmentLabel({
+  label,
+  selected,
+  onLayout
+}: {
+  label: string
+  selected: boolean
+  onLayout: (event: LayoutChangeEvent) => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const lit = useEased(selected)
+  const off = theme.primaryTextColor
+  const on = theme.scoringMenuActiveText
+  const color = useAnimatedStyle(() => ({
+    color: interpolateColor(lit.value, [0, 1], [off, on])
+  }))
+  return (
+    <Animated.Text
+      onLayout={onLayout}
+      selectable={false}
+      numberOfLines={1}
+      ellipsizeMode="tail"
+      style={[{ fontFamily: theme.semiBoldTextFont }, color]}
+    >
+      {label}
+    </Animated.Text>
   )
 }

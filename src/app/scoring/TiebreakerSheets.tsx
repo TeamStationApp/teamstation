@@ -1,142 +1,199 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
-import { ButtonIcon } from '../components/ButtonIcon'
+import { FadeLayers } from '../components/FadeLayers'
 import type { BaseProjection } from '../field/fieldTypes'
+import { useTheme } from '../theme/ThemeContext'
 import { defensiveRosterLabel, defensiveRosterName } from './currentSetup'
-import { ScoringDecisionSheet } from './EndGameConfirmation'
 import { RosterSelector } from './RosterSelector'
-import { ScoringPlayerCard } from './ScoringPlayerCard'
-import { ScoringError } from './ScoringSheet'
+import {
+  type DecisionContent,
+  DecisionOption,
+  ScoringDecisionSheet
+} from './ScoringDecisionSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import type { ScoringSessionState } from './scoringTypes'
 import { recentRunnerIds } from './tiebreaker'
 
-export function TiebreakerSetupSheet({
+/**
+ * The tiebreaker's one sheet: its setup, and, once a base is chosen on the
+ * field, the runner to put there, after whom the setup takes his place in
+ * the open sheet. In any other `mode` it leaves.
+ */
+export function TiebreakerSheet({
+  mode,
+  session,
   outs,
   onPlace,
   onOuts,
   onClose,
+  onChoose,
+  onBack,
   problem
 }: {
+  /** The setup, the bases on the field, or the base a runner is chosen for. */
+  mode: 'settings' | 'bases' | number | undefined
+  session: ScoringSessionState
   outs: number
   onPlace: () => void
   onOuts: (outs: number) => void
   onClose: () => void
+  onChoose: (id: number) => void
+  /** Leaves the runners for the bases. */
+  onBack: () => void
   problem?: string
 }): React.ReactElement {
-  const theme = useScoringSheetTheme()
-  const text = {
-    color: theme.scoringSurface.text,
-    fontFamily: theme.semiBoldTextFont,
-    fontSize: 16
-  }
-  const row = {
-    minHeight: 64,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.scoringSurface.divider,
-    paddingVertical: 10
-  }
-  return (
-    <ScoringDecisionSheet title="Place a Runner (Tiebreaker)" onClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Place runner on base"
-        onPress={onPlace}
-        style={row}
-      >
-        <Text style={{ ...text, flex: 1 }}>Place runner on base</Text>
-        <ButtonIcon name="chevron_right">
-          <Text style={{ ...text, color: theme.scoringSurface.chevronActive }}>
-            ›
-          </Text>
-        </ButtonIcon>
-      </Pressable>
-      <View style={row}>
-        <View style={{ width: 192 }}>
-          <RosterSelector
-            labels={['0', '1', '2']}
-            labelPrefix="Set Outs"
-            value={outs}
-            onChange={onOuts}
+  let content: DecisionContent | null = null
+  if (mode === 'settings')
+    content = {
+      key: 'setup',
+      title: 'Place a Runner (Tiebreaker)',
+      onClose,
+      children: (
+        <>
+          <DecisionOption
+            label="Place runner on base"
+            chevron
+            onPress={onPlace}
           />
-        </View>
-        <Text style={text}>Set Outs</Text>
+          <SetOuts outs={outs} onOuts={onOuts} />
+        </>
+      )
+    }
+  else if (typeof mode === 'number')
+    content = {
+      key: `runner:${mode}`,
+      title: `Select Runner for ${mode}B`,
+      onClose: onBack,
+      children: <RunnerChoices session={session} onChoose={onChoose} />
+    }
+  return <ScoringDecisionSheet content={content} problem={problem} />
+}
+
+/** How many are out as the half begins: a setting, with its value on show. */
+function SetOuts({
+  outs,
+  onOuts
+}: {
+  outs: number
+  onOuts: (outs: number) => void
+}): React.ReactElement {
+  const theme = useScoringSheetTheme()
+  return (
+    <View
+      style={{
+        minHeight: 64,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: theme.rem(1)
+      }}
+    >
+      <View style={{ width: 192 }}>
+        <RosterSelector
+          labels={['0', '1', '2']}
+          labelPrefix="Set Outs"
+          value={outs}
+          onChange={onOuts}
+        />
       </View>
-      <ScoringError message={problem} />
-    </ScoringDecisionSheet>
+      <Text
+        style={{
+          color: theme.scoringSurface.text,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: 16
+        }}
+      >
+        Set Outs
+      </Text>
+    </View>
   )
 }
 
-export function RunnerRosterSheet({
+/** The batting order's recent batters, two to a row. */
+function RunnerChoices({
   session,
-  base,
-  onChoose,
-  onClose,
-  problem
+  onChoose
 }: {
   session: ScoringSessionState
-  base: number
   onChoose: (id: number) => void
-  onClose: () => void
-  problem?: string
 }): React.ReactElement {
-  const theme = useScoringSheetTheme()
+  const theme = useTheme()
+  const gap = theme.rem(1)
   const candidates = recentRunnerIds(session)
+  const rows = candidates.flatMap((id, index) =>
+    index % 2 === 0 ? [[id, candidates[index + 1]] as const] : []
+  )
   return (
-    <ScoringDecisionSheet
-      title={`Select Runner for ${base}B`}
-      onClose={onClose}
-    >
-      <View style={{ gap: 12 }}>
+    <>
+      <Text
+        accessibilityRole="header"
+        style={{
+          color: theme.scoringSurface.text,
+          fontFamily: theme.boldTextFont,
+          fontSize: 16
+        }}
+      >
+        Recently Batted Players
+      </Text>
+      {candidates.length === 0 && (
         <Text
-          accessibilityRole="header"
           style={{
             color: theme.scoringSurface.text,
-            fontFamily: theme.boldTextFont,
-            fontSize: 16
+            fontFamily: theme.regularTextFont
           }}
         >
-          Recently Batted Players
+          No eligible players in the batting order.
         </Text>
-        <ScoringError message={problem} />
-        {candidates.length === 0 && (
-          <Text style={{ color: theme.scoringSurface.text }}>
-            No eligible players in the batting order.
-          </Text>
-        )}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {candidates.map(id => {
-            const player = session.gameData.players[id]
-            const jersey = player.jersey.trim()
-            return (
-              <ScoringPlayerCard
-                key={id}
-                width="48%"
-                label={`Select runner ${defensiveRosterLabel(player)}`}
-                name={`${defensiveRosterName(player)}${jersey === '' ? '' : ` #${jersey}`}`}
-                onPress={() => {
-                  onChoose(id)
-                }}
-              />
-            )
-          })}
+      )}
+      {rows.map(row => (
+        <View key={row[0]} style={{ flexDirection: 'row', gap }}>
+          {row.map((id, column) => (
+            <View key={column} style={{ flex: 1, minWidth: 0 }}>
+              {id != null && (
+                <RunnerOption session={session} id={id} onChoose={onChoose} />
+              )}
+            </View>
+          ))}
         </View>
-      </View>
-    </ScoringDecisionSheet>
+      ))}
+    </>
   )
 }
 
-/** Native views and web views use the same camera-projected base coordinates. */
+function RunnerOption({
+  session,
+  id,
+  onChoose
+}: {
+  session: ScoringSessionState
+  id: number
+  onChoose: (id: number) => void
+}): React.ReactElement {
+  const player = session.gameData.players[id]
+  const jersey = player.jersey.trim()
+  return (
+    <DecisionOption
+      label={`Select runner ${defensiveRosterLabel(player)}`}
+      text={`${defensiveRosterName(player)}${jersey === '' ? '' : ` #${jersey}`}`}
+      onPress={() => {
+        onChoose(id)
+      }}
+    />
+  )
+}
+
+/**
+ * The bases to choose on the field, fading in and out as they are `shown`.
+ * Native views and web views use the same camera-projected base coordinates.
+ */
 export function TiebreakerBases({
+  shown,
   projection,
   occupied,
   onChoose,
   onCancel
 }: {
+  shown: boolean
   projection?: BaseProjection
   occupied: ReadonlyArray<number | null>
   onChoose: (base: number) => void
@@ -147,8 +204,8 @@ export function TiebreakerBases({
   return (
     // The field's controls are drawn after it, and on a phone Cancel lies over
     // their second row, so it draws above them; elsewhere touches pass through.
-    <View
-      pointerEvents="box-none"
+    <FadeLayers
+      layerKey={shown ? 'bases' : null}
       style={{ position: 'absolute', inset: 0, zIndex: 1 }}
     >
       {[1, 2, 3].map(base => {
@@ -221,6 +278,6 @@ export function TiebreakerBases({
           Cancel
         </Text>
       </Pressable>
-    </View>
+    </FadeLayers>
   )
 }

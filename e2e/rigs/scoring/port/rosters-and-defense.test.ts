@@ -37,6 +37,7 @@ function fakePage(answers: unknown[] = [null]): any {
     waits: [] as unknown[][],
     sent: [] as unknown[],
     failWait: false,
+    async evaluateOnNewDocument() {},
     on(event: string, listener: Listener) {
       listeners.set(event, [...(listeners.get(event) ?? []), listener])
     },
@@ -114,6 +115,7 @@ function rostersWith(
     ctx,
     world: { world: 'scoring-field', nonce: 'n', accounts: {}, ids: WORLD_IDS },
     web: { m, page } as any,
+    asked: { observeNetwork: true },
     pause: async () => undefined
   })
   return { r, page, steps }
@@ -454,7 +456,7 @@ describe('rosters-and-defense', function () {
     const r = await openRosters(
       ctx,
       { width: 390, height: 844 },
-      { reducedMotion: true },
+      { observeNetwork: true, reducedMotion: true },
       async world => {
         prepared.push(world.ids.game)
       }
@@ -474,7 +476,11 @@ describe('rosters-and-defense', function () {
     ])
     // A short window signs in at a phone's height, then takes its own size.
     steps.length = 0
-    await openRosters(ctx, { width: 320, height: 400 })
+    await openRosters(
+      ctx,
+      { width: 320, height: 400 },
+      { observeNetwork: true }
+    )
     expect(steps.slice(0, 4)).deep.equals([
       ['browser', { width: 320, height: 844 }, { observeNetwork: true }],
       ['openLink', { link: 'https://stack.example.test/' }],

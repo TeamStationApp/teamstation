@@ -66,7 +66,8 @@ async function acrossHalves(
   const s = await openFieldScorer(ctx, {
     size: { width: 390, height: 844 },
     bats: 'right',
-    logos
+    logos,
+    observeNetwork: true
   })
   await visible(s.page, 'canvas[data-field-ready="true"]')
   if (logos === 'valid')

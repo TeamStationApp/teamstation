@@ -118,4 +118,24 @@ describe('the bases diamond', () => {
       }
     ])
   })
+  it('draws home below the others only for a play with an out there', async () => {
+    const diamond = await render(
+      <BaseDiamond filled={[0, 3]} color="rgb(252, 165, 165)" />
+    )
+    expect(getComputedStyle(diamond).width).equals('40px')
+    expect(getComputedStyle(diamond).height).equals('44px')
+    const drawn = squares(diamond)
+    expect(drawn.map(({ left, top }) => [left, top])).deep.equals([
+      ['27px', '17px'],
+      ['15px', '3px'],
+      ['3px', '17px'],
+      ['15px', '31px']
+    ])
+    expect(drawn.map(({ testId }) => testId)).deep.equals([
+      'base-filled',
+      'base-empty',
+      'base-empty',
+      'base-filled'
+    ])
+  })
 })

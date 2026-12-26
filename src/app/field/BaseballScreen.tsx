@@ -772,9 +772,13 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           minTop={toastTopBelow(menuButton)}
           below={props.dictationLog == null ? 0 : DICTATION_LOG_HEIGHT + 8}
         />
-        {props.onDismissHint != null && (
-          <SwitchHitterHint bounds={bounds} onDismiss={props.onDismissHint} />
-        )}
+        <SwitchHitterHint
+          shown={props.onDismissHint != null}
+          bounds={bounds}
+          onDismiss={() => {
+            props.onDismissHint?.()
+          }}
+        />
         {props.children}
         <View
           pointerEvents="box-none"

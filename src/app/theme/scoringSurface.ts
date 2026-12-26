@@ -13,6 +13,9 @@ export const scoringSurface = {
   accent: '#34d399',
   chevronActive: '#a7f3d0',
   idle: '#172720',
+  /** A decision's options: white on it is 5.74:1, and it on the sheet 3.04:1. */
+  option: '#666666',
+  optionPressed: '#525252',
   input: '#243b30',
   inputBorder: '#658578',
   danger: '#f87171',

@@ -2,7 +2,6 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { HarnessContext } from '../../core/spec'
-import { FIELD_SCENE_PROBE } from '../fieldScene.cjs'
 import { fakeWeb, meshSession } from '../umpires/web.test'
 import {
   FIELDING,
@@ -117,12 +116,12 @@ describe('the scoring runner rig', function () {
       return { ctx: ctx as unknown as HarnessContext, web, asked }
     }
 
-    it("installs the field's scene probe before the page loads, and reads no puppeteer page", async function () {
+    it('asks for a browser any Mason mesh serves, with no script before the page, and reads no puppeteer page', async function () {
       const { ctx, web, asked } = run('web-chromium')
       // A mesh session's `page` throws, so reading it would fail here.
       expect(await openSignedIn(ctx, '/games/gam_1/score')).equals(web.m)
       expect(asked).deep.equals([
-        ['browser', SCORING_WINDOW, { beforeLoad: FIELD_SCENE_PROBE }],
+        ['browser', SCORING_WINDOW],
         ['signIn', 'scorer', true]
       ])
       expect(web.calls).deep.equals([

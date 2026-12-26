@@ -4,6 +4,7 @@ import { defineHarness } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { PLAYER_FORM, recordFieldNodes } from '../../../rigs/appFieldIds'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
+import { filmed } from '../../../rigs/scoring/motionSteps'
 
 /**
  * A head coach edits a player's settings from Coach Game's Roster tab in
@@ -44,26 +45,30 @@ export default defineHarness({
       const m = await ctx.mobileBrowser('browser', `${origin}/sign-in`)
       await ctx.signIn('coach', m)
       await m.openLink({ link: origin + path, browser: true })
-      await m.assertVisible({ text: 'Save Rosters', timeout: 20000 })
+      // Save Rosters waits, disabled, for an edit: Safari does not list it.
+      await m.assertVisible({ text: 'Defense', timeout: 20000 })
       await m.tapOn({ text: 'Roster', index: 0 })
       await m.assertNotVisible({
         text: 'Player settings are unavailable for this team.'
       })
       await m.takeScreenshot({ path: ctx.artifact('coach-roster-footer.png') })
       // The visible cards expose the settings action on their label.
-      await m.tapOn({ text: '.*edit settings.*', index: 0 })
-      await m.assertVisible({ text: 'Jersey number', timeout: 10000 })
-      // Safari names the field by its label, not its testID: typeIntoField
-      // taps the text field that label names, never the label above it.
-      await typeIntoField(m, PLAYER_FORM.jersey, '42')
-      await recordFieldNodes(
-        m,
-        [PLAYER_FORM.jersey],
-        ctx.artifact('field-nodes.json')
-      )
-      await m.hideKeyboard()
-      await m.tapOn({ text: 'Save', index: 0 })
-      await m.assertVisible({ text: 'Saved.' })
+      // The sheet opens from its loading line to the form, and says "Saved."
+      await filmed(ctx, m, 'player-settings-motion.mp4', async () => {
+        await m.tapOn({ text: '.*edit settings.*', index: 0 })
+        await m.assertVisible({ text: 'Jersey number', timeout: 10000 })
+        // Safari names the field by its label, not its testID: typeIntoField
+        // taps the text field that label names, never the label above it.
+        await typeIntoField(m, PLAYER_FORM.jersey, '42')
+        await recordFieldNodes(
+          m,
+          [PLAYER_FORM.jersey],
+          ctx.artifact('field-nodes.json')
+        )
+        await m.hideKeyboard()
+        await m.tapOn({ text: 'Save', index: 0 })
+        await m.assertVisible({ text: 'Saved.' })
+      })
       await m.takeScreenshot({
         path: ctx.artifact('coach-player-settings-saved.png')
       })
@@ -73,7 +78,8 @@ export default defineHarness({
         [world.ids.homeTeam]
       )
       expect(saved.rows).length(1)
-      // The roster's own Cancel sits behind the sheet: close the sheet's.
+      // An edited roster's own Cancel would sit behind the sheet: close the
+      // sheet's.
       await m.tapOn({
         text: 'Cancel',
         childOf: { id: '.*Settings, web dialog' }
@@ -82,7 +88,7 @@ export default defineHarness({
       // The roster lists by jersey, so 42 moves the card to the end.
       await m.scrollUntilVisible({ element: { text: '.*jersey 42.*' } })
       await m.openLink({ link: origin + path, browser: true })
-      await m.assertVisible({ text: 'Save Rosters', timeout: 20000 })
+      await m.assertVisible({ text: 'Defense', timeout: 20000 })
       await m.tapOn({ text: 'Roster', index: 0 })
       await m.scrollUntilVisible({ element: { text: '.*jersey 42.*' } })
       await m.takeScreenshot({

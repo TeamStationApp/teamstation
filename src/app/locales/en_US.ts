@@ -151,10 +151,11 @@ export const enUs = {
   game_coach_game: 'Coach Game',
   /** Asked of a coach of both teams before Coach Game opens. */
   game_coach_which: 'Coach which team?',
-  /** Asked before a coach leaves Coach Game with changes not saved. */
-  coach_discard_title: 'Discard unsaved roster changes?',
-  coach_discard: 'Discard',
-  coach_keep_editing: 'Keep editing',
+  /** Asked before a roster with changes not saved is left. */
+  unsaved_changes_title: 'Save or Discard Changes',
+  unsaved_changes_save: 'Save',
+  unsaved_changes_discard: 'Discard',
+  unsaved_changes_keep_editing: 'Keep editing',
   coach_not_coach: 'Only a coach or assistant of this team can coach it here.',
   coach_load_failed: 'Unable to load the game. Please try again.',
   coach_save_failed: 'Unable to save the lineup. Please try again.',
@@ -1473,6 +1474,10 @@ export const enUs = {
   dictation_roster_other_team: 'Only the %s roster changes here',
   dictation_substitution_separately:
     'Say a substitution separately from a play',
+  dictation_half_over:
+    'The last play ended the half. To correct its outs, undo it and score it again.',
+  dictation_half_ended:
+    'The half was ended. To correct its outs, undo that first.',
 
   // Phone streaming
   stream_cameras_title: 'Cameras',

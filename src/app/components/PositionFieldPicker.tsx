@@ -1,8 +1,12 @@
 import React, { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Pressable, View } from 'react-native'
+import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import type { PlayerPosition } from '../../common/playerSettings'
 import { useTheme } from '../theme/ThemeContext'
+import { useEased, useEasedPill } from './useEased'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 /** The box the field is drawn in, and each toggle's diameter. */
 export const FIELD_HEIGHT = 382
@@ -41,7 +45,6 @@ export function PositionFieldPicker({
   onToggle: (position: PlayerPosition) => void
   disabled?: boolean
 }): React.ReactElement {
-  const theme = useTheme()
   const [width, setWidth] = useState(FIELD_MIN_WIDTH)
   const free = Math.max(0, width - TOGGLE)
   return (
@@ -56,50 +59,82 @@ export function PositionFieldPicker({
         alignSelf: 'stretch'
       }}
     >
-      {FIELD_SPOTS.map(({ position, x, top }) => {
-        const on = positions.includes(position)
-        return (
-          <Pressable
-            key={position}
-            accessibilityRole="button"
-            accessibilityLabel={`Player position ${position}`}
-            accessibilityState={{ selected: on, disabled }}
-            // react-native-web does not render `aria-selected` from
-            // `accessibilityState` on a button, so the web says it directly.
-            aria-selected={on}
-            disabled={disabled}
-            onPress={() => {
-              onToggle(position)
-            }}
-            style={{
-              position: 'absolute',
-              left: free * x,
-              top,
-              width: TOGGLE,
-              height: TOGGLE,
-              borderRadius: TOGGLE / 2,
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderWidth: 1,
-              borderColor: theme.defaultBorderColor,
-              backgroundColor: on
-                ? theme.pillActiveBackground
-                : theme.pillBackground,
-              opacity: disabled ? 0.5 : 1
-            }}
-          >
-            <Text
-              style={{
-                fontFamily: theme.semiBoldTextFont,
-                fontSize: theme.rem(0.875),
-                color: on ? theme.pillActiveTextColor : theme.pillTextColor
-              }}
-            >
-              {position}
-            </Text>
-          </Pressable>
-        )
-      })}
+      {FIELD_SPOTS.map(({ position, x, top }) => (
+        <PositionToggle
+          key={position}
+          position={position}
+          on={positions.includes(position)}
+          disabled={disabled}
+          left={free * x}
+          top={top}
+          onPress={() => {
+            onToggle(position)
+          }}
+        />
+      ))}
     </View>
+  )
+}
+
+/** One position, whose colours ease as it is chosen and let go. */
+function PositionToggle({
+  position,
+  on,
+  disabled,
+  left,
+  top,
+  onPress
+}: {
+  position: PlayerPosition
+  on: boolean
+  disabled: boolean
+  left: number
+  top: number
+  onPress: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const { fill, label } = useEasedPill(
+    on,
+    [theme.pillBackground, theme.pillActiveBackground],
+    [theme.pillTextColor, theme.pillActiveTextColor]
+  )
+  const enabled = useEased(!disabled)
+  const lit = useAnimatedStyle(() => ({ opacity: 0.5 + 0.5 * enabled.value }))
+  return (
+    <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={`Player position ${position}`}
+      accessibilityState={{ selected: on, disabled }}
+      // react-native-web does not render `aria-selected` from
+      // `accessibilityState` on a button, so the web says it directly.
+      aria-selected={on}
+      disabled={disabled}
+      onPress={onPress}
+      style={[
+        {
+          position: 'absolute',
+          left,
+          top,
+          width: TOGGLE,
+          height: TOGGLE,
+          borderRadius: TOGGLE / 2,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderWidth: 1,
+          borderColor: theme.defaultBorderColor
+        },
+        fill,
+        lit
+      ]}
+    >
+      <Animated.Text
+        style={[
+          { fontFamily: theme.semiBoldTextFont, fontSize: theme.rem(0.875) },
+          label
+        ]}
+      >
+        {position}
+      </Animated.Text>
+    </AnimatedPressable>
   )
 }

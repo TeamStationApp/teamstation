@@ -85,7 +85,8 @@ describe('where a dictated ball or pitch went, through the real interpreter', fu
             model: 'claude-haiku-5-5',
             api: 'messages',
             tools: toolSchema().filter(tool => tool.name !== 'lineup'),
-            rosterTools: rosterToolSchema()
+            rosterTools: rosterToolSchema(),
+            keepsBases: true
           },
           `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
           example.said
@@ -225,7 +226,8 @@ describe('a named fielder places the ball, through the real interpreter', functi
             model: 'claude-haiku-5-5',
             api: 'messages',
             tools: toolSchema().filter(tool => tool.name !== 'lineup'),
-            rosterTools: rosterToolSchema()
+            rosterTools: rosterToolSchema(),
+            keepsBases: true
           },
           `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
           example.said

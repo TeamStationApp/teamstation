@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { SAVED_PLAY } from '../../../rigs/scoring/gameWrites'
 import {
   type ScoringWeb,
   withScoring
@@ -51,7 +52,11 @@ async function backAndReturn(
 }
 
 async function heldBallBack(ctx: HarnessContext, gone: boolean): Promise<void> {
-  await withScoring(ctx, { path: game => `/games/${game}` }, async s => {
+  const setup = {
+    path: (game: string) => `/games/${game}`,
+    watchWrites: 'bodies' as const
+  }
+  await withScoring(ctx, setup, async s => {
     await s.startScoring()
     await s.shown('canvas')
     // The game page slides away under the scorer; on a busy machine its
@@ -99,7 +104,27 @@ async function heldBallBack(ctx: HarnessContext, gone: boolean): Promise<void> {
         await eventually(async () => {
           expect((await s.serverCount())?.balls).equals(2)
         }, 20000)
-        expect(s.unexpected, 'writes that are not saves').deep.equals([])
+        const { game } = s.scorer
+        // The first ball, then the held one: once, and again each time its
+        // request was cut, until the server answers it. How often depends on
+        // how long it was held, so each of those is checked to be that same
+        // ball, byte for byte, the save's id with it.
+        const sent = (await s.page.evaluate(
+          'window.__requestWatch.sent.length'
+        )) as number
+        const saves = await game.settle({
+          writes: [game.saves(sent)],
+          changes: {
+            ...SAVED_PLAY,
+            'events.currentPlay': after => {
+              expect(after.about.atBatIndex).equals(0)
+              expect(after.count).include({ balls: 2, strikes: 0, outs: 0 })
+            }
+          }
+        })
+        const [first, held, ...again] = saves.map(({ body }) => body)
+        expect(held).a('string').not.equals(first)
+        for (const body of again) expect(body).equals(held)
       }
     })
   })

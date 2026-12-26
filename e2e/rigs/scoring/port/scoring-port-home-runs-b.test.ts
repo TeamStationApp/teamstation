@@ -136,7 +136,9 @@ describe('scoring-port-home-runs-b', function () {
         steps.push(['signIn', role, on === m])
       }
     }
-    const game = await openFieldGame(ctx, { width: 390, height: 844 }, true)
+    const game = await openFieldGame(ctx, { width: 390, height: 844 }, true, {
+      observeNetwork: true
+    })
     expect(opened).deep.equals([
       [
         { width: 390, height: 844 },
@@ -157,7 +159,7 @@ describe('scoring-port-home-runs-b', function () {
 
     opened.length = 0
     ctx.stack.control = undefined
-    await openFieldGame(ctx)
+    await openFieldGame(ctx, undefined, undefined, { observeNetwork: true })
     expect(opened).deep.equals([
       [{ width: 1200, height: 900 }, { observeNetwork: true }]
     ])

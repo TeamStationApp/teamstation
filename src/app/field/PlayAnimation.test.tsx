@@ -8,7 +8,12 @@ import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { scoringAudio } from '../scoring/scoringAudio'
 import { initialScoringState, scoringReducer } from '../scoring/scoringMachine'
-import { pitchPresentation } from '../scoring/scoringPresentation'
+import {
+  pitchPresentation,
+  type PresentationSequence
+} from '../scoring/scoringPresentation'
+import { playerRef } from '../scoring/scoringSelectors'
+import { fielderKey, type FieldPlayer } from './fieldModel'
 import { BallWarmup, PlayAnimation } from './PlayAnimation'
 import { Player } from './Player'
 describe('rendered pitch timeline', function () {
@@ -254,6 +259,214 @@ describe('rendered defensive transfers', function () {
         await renderer.unmount()
       }
     })
+})
+
+describe('rendered defensive transfers of a double play', function () {
+  /** The throw to second of a 5-4, its hit and the tag at third drawn. */
+  function secondThrow(): Extract<PresentationSequence, { kind: 'throw' }> {
+    let state = initialScoringState(scoringSession(gameFixture), true)
+    const { offense } = state.session.liveData.linescore
+    offense.first = playerRef(state.session, 2)
+    offense.second = playerRef(state.session, 3)
+    state = scoringReducer(state, {
+      type: 'DOUBLE_PLAY',
+      kind: '5-4',
+      contactKind: 'swing'
+    })
+    state = scoringReducer(state, {
+      type: 'TRAJECTORY',
+      angle: 5,
+      generation: state.generation,
+      dragged: true
+    })
+    for (let count = 0; count < 5; count++) {
+      const sequence = state.presentation!
+      if (sequence.kind === 'throw' && !sequence.unassisted) return sequence
+      state = scoringReducer(state, {
+        type: 'PRESENTATION_DONE',
+        id: sequence.id,
+        generation: state.generation,
+        stage: sequence.stage
+      })
+    }
+    throw new Error('Expected the throw to second')
+  }
+  it('runs the forced runner and the receiver to the base as the ball comes', async function () {
+    const sequence = secondThrow()
+    const players = sequence.players.map(player => ({
+      ...player,
+      position: { ...player.position },
+      target: { ...player.target }
+    }))
+    const runner = players.find(p => p.playerId === sequence.runner)!
+    const receiver = players.find(p => fielderKey(p) === sequence.receiver)!
+    let complete = 0
+    const renderer = await create(
+      <PlayAnimation
+        sequence={sequence}
+        players={players}
+        paused={false}
+        onComplete={() => {
+          complete++
+        }}
+      />
+    )
+    const between = (
+      from: { x: number; z: number },
+      at: { x: number; z: number }
+    ): number =>
+      Math.hypot(at.x - from.x, at.z - from.z) /
+      Math.hypot(sequence.to.x - from.x, sequence.to.z - from.z)
+    try {
+      await renderer.advanceFrames(1, 0)
+      expect(receiver.position).deep.equals(sequence.receiverFrom)
+      await renderer.advanceFrames(1, sequence.durationMs / 2000)
+      expect(between(sequence.runnerFrom, runner.position)).within(0.05, 0.95)
+      expect(between(sequence.receiverFrom!, receiver.position)).within(
+        0.05,
+        0.95
+      )
+      expect(receiver.pose!.run).equals(1)
+      await renderer.advanceFrames(200, 0.05)
+      expect(complete).equals(1)
+      for (const player of [runner, receiver]) {
+        expect(player.position.x).closeTo(sequence.to.x, 1e-6)
+        expect(player.position.z).closeTo(sequence.to.z, 1e-6)
+        expect(player.pose!.run).equals(0)
+      }
+    } finally {
+      await renderer.unmount()
+    }
+  })
+  it('holds a throw until its fielders are back, but never a dictated one', async function () {
+    for (const dictated of [false, true]) {
+      const sequence = secondThrow()
+      if (dictated) sequence.dictated = true
+      const players = sequence.players.map(player => ({
+        ...player,
+        position: { ...player.position },
+        target: { ...player.target }
+      }))
+      const late = players.find(
+        p =>
+          p.team === 'defense' &&
+          ![sequence.receiver, sequence.thrower].some(
+            key => key === fielderKey(p)
+          )
+      )!
+      late.position = { x: late.target.x + 5, z: late.target.z }
+      const renderer = await create(
+        <PlayAnimation
+          sequence={sequence}
+          players={players}
+          paused={false}
+          onComplete={() => undefined}
+        />
+      )
+      try {
+        // 200 ms in: thrown at 75 and caught at 450.
+        await renderer.advanceFrames(5, 0.05)
+        const ball = renderer.scene.findByProps({ name: 'animated-baseball' })
+          .instance as Mesh
+        expect(ball.visible).equals(dictated)
+        if (dictated) continue
+        await renderer.advanceFrames(20, 0.05)
+        expect(ball.visible).equals(false)
+        late.position = { ...late.target }
+        await renderer.advanceFrames(5, 0.05)
+        expect(ball.visible).equals(true)
+      } finally {
+        await renderer.unmount()
+      }
+    }
+  })
+  it('holds a pitch until whoever is still running is in place', async function () {
+    const sequence = pitchPresentation(
+      initialScoringState(scoringSession(gameFixture), true),
+      'ball'
+    )
+    const { players } = sequence
+    const fielder = players.find(p => p.team === 'defense')!
+    fielder.position = { x: fielder.target.x + 2, z: fielder.target.z }
+    let complete = 0
+    const renderer = await create(
+      <>
+        <PlayAnimation
+          sequence={sequence}
+          players={players}
+          paused={false}
+          onComplete={() => {
+            complete++
+          }}
+        />
+        {players.map(player => (
+          <Player key={player.id} player={player} selected={false} />
+        ))}
+      </>
+    )
+    try {
+      const ball = renderer.scene.findByProps({ name: 'animated-baseball' })
+        .instance as Mesh
+      await renderer.advanceFrames(2, 0.016)
+      expect(ball.visible).equals(false)
+      expect(fielder.position).not.deep.equals(fielder.target)
+      // Frame by frame: the renderer runs each part's frames in turn.
+      for (let frame = 0; frame < 200; frame++)
+        await renderer.advanceFrames(1, 0.05)
+      expect(fielder.position).deep.equals(fielder.target)
+      expect(complete).equals(1)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+  it('starts a pitch while a runner with no part in it walks off, drawn as he goes', async function () {
+    const sequence = pitchPresentation(
+      initialScoringState(scoringSession(gameFixture), true),
+      'ball'
+    )
+    const off = { x: -32, z: 6 }
+    const walker: FieldPlayer = {
+      ...sequence.players.find(p => p.playerId === sequence.batter)!,
+      id: 'offense-99',
+      playerId: 99,
+      team: 'runner',
+      batting: false,
+      position: { x: 20, z: -20 },
+      target: { ...off },
+      motion: {
+        id: 'off',
+        generation: 0,
+        waypoints: [{ x: 20, z: -20 }, off],
+        index: 1,
+        reported: false,
+        answer: true
+      }
+    }
+    const players = [...sequence.players, walker]
+    const renderer = await create(
+      <>
+        <PlayAnimation
+          sequence={sequence}
+          players={players}
+          paused={false}
+          onComplete={() => undefined}
+        />
+        {players.map(player => (
+          <Player key={player.id} player={player} selected={false} />
+        ))}
+      </>
+    )
+    try {
+      const ball = renderer.scene.findByProps({ name: 'animated-baseball' })
+        .instance as Mesh
+      await renderer.advanceFrames(3, 0.05)
+      expect(ball.visible).equals(true)
+      expect(walker.motion?.reported).equals(false)
+      expect(walker.position.x).lessThan(20)
+    } finally {
+      await renderer.unmount()
+    }
+  })
 })
 
 describe('presentation mounted over an existing field', () => {

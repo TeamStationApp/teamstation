@@ -14,6 +14,7 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { requestList, type WatchOptions } from '../scoringPage'
 import { openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -40,7 +41,7 @@ export interface HeldCount {
   outs: number
 }
 
-export interface Setup {
+export interface Setup extends WatchOptions {
   /** The address to open, given the world's game id. */
   path: (game: string) => string
   /** The game scored (0–0) and started a day ago, so it offers no Score. */
@@ -109,8 +110,8 @@ export class ScoringWeb {
   readonly ctx: HarnessContext
   readonly world: FixtureManifest
   readonly scorer: WebScorer
-  /** Writes the page sent that the screen never should. */
-  readonly unexpected: string[] = []
+  /** Writes the page sent that the screen never should; needs `observeNetwork`. */
+  readonly unexpected: string[]
   private token: string | undefined
   private hanging = false
   private refusing = false
@@ -124,15 +125,22 @@ export class ScoringWeb {
     return await signInTestAccount(api, account)
   }
 
-  constructor(ctx: HarnessContext, world: FixtureManifest, scorer: WebScorer) {
+  constructor(
+    ctx: HarnessContext,
+    world: FixtureManifest,
+    scorer: WebScorer,
+    asked: WatchOptions = {}
+  ) {
     this.ctx = ctx
     this.world = world
     this.scorer = scorer
-    scorer.page.on('request', (request: HTTPRequest) => {
-      const url = new URL(request.url())
-      if (unexpectedWrite(request.method(), url.pathname))
-        this.unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+    this.unexpected = requestList(asked, '`unexpected`')
+    if (asked.observeNetwork === true)
+      scorer.page.on('request', (request: HTTPRequest) => {
+        const url = new URL(request.url())
+        if (unexpectedWrite(request.method(), url.pathname))
+          this.unexpected.push(`${request.method()} ${url.pathname}`)
+      })
   }
 
   get m(): any {
@@ -358,8 +366,12 @@ export async function openScoring(
     throw new BlockedError('needs a stack whose database can be set up')
   for (const [text, values] of statements) await control!.sql(text, values)
   await clearSignInLimits(ctx)
-  const scorer = await openWebScorer(ctx, 'scorer', setup.size ?? DESKTOP)
-  const scoring = new ScoringWeb(ctx, world, scorer)
+  const scorer = await openWebScorer(ctx, 'scorer', setup.size ?? DESKTOP, {
+    observeNetwork: setup.observeNetwork,
+    watchWrites: setup.watchWrites,
+    world
+  })
+  const scoring = new ScoringWeb(ctx, world, scorer, setup)
   await scorer.go(setup.path(world.ids.game))
   return scoring
 }
@@ -374,6 +386,7 @@ export async function withScoring(
   let failed = false
   try {
     await body(s)
+    await s.scorer.finished()
   } catch (error) {
     failed = true
     throw error

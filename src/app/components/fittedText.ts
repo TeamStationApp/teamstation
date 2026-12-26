@@ -126,8 +126,6 @@ export function useFittedText(
 export interface SharedFit {
   /** The share of their size every label is drawn at. */
   scale: number
-  /** The layout handler of one of the boxes, which are all as wide. */
-  handleRoom: (event: LayoutChangeEvent) => void
   /** The layout handler of the `at`th label, drawn unbounded and unseen. */
   handleNatural: (at: number) => (event: LayoutChangeEvent) => void
 }
@@ -137,10 +135,14 @@ export interface SharedFit {
  * largest that fits the widest label whole, never below `minimum`, so the
  * labels are drawn alike rather than each shrunk on its own. Each label's
  * full width is read from an unseen copy laid out with no bound, and the
- * room is a box's width less its `inset`, on the phone and the web alike.
+ * room is a box's width (`room`, 0 before it is known) less its `inset`, on
+ * the phone and the web alike.
  */
-export function useSharedFit(minimum: number, inset: number): SharedFit {
-  const [room, setRoom] = useState(0)
+export function useSharedFit(
+  minimum: number,
+  inset: number,
+  room: number
+): SharedFit {
   const [natural, setNatural] = useState<number[]>([])
   return {
     // A label not yet measured is a hole, which `reduce` passes over.
@@ -149,9 +151,6 @@ export function useSharedFit(minimum: number, inset: number): SharedFit {
       room - inset,
       minimum
     ),
-    handleRoom: event => {
-      setRoom(event.nativeEvent.layout.width)
-    },
     handleNatural: at => event => {
       const { width } = event.nativeEvent.layout
       setNatural(all => {

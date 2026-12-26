@@ -1,12 +1,12 @@
 import React, {
   createContext,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState
 } from 'react'
 import {
-  Animated,
   KeyboardAvoidingView,
   PanResponder,
   Platform,
@@ -15,9 +15,18 @@ import {
   ScrollView,
   StatusBar,
   Text,
+  type TextStyle,
   useWindowDimensions,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 import {
   initialWindowMetrics,
   SafeAreaInsetsContext,
@@ -25,24 +34,118 @@ import {
   SafeAreaView
 } from 'react-native-safe-area-context'
 
-import { Modal } from '../components/Modal'
+import { ButtonIcon } from '../components/ButtonIcon'
+import { Modal, useHoldVisible, useModalShown } from '../components/Modal'
+import { EASE_OUT } from '../components/presenceMotion'
+import { Swapped } from '../components/Swapped'
+import { useEased } from '../components/useEased'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { ScopedThemeProvider, useTheme } from '../theme/ThemeContext'
 import { MODAL_ORIENTATIONS } from './modalOrientations'
 import { NOTICE_TEXT_AREA } from './scoringControlStyle'
 import { useScoringSheetTheme } from './scoringSheetTheme'
+import { useDismissalWait } from './useHeldSheet'
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+/** An option's fill as it is taken hold of, and let go of. */
+const LIGHT = {
+  duration: 120,
+  easing: EASE_OUT,
+  // A colour, which Reduce Motion leaves alone.
+  reduceMotion: ReduceMotion.Never
+}
+
+/** Whether focus came from the keyboard; on a phone nothing else gives it. */
+function byKeyboard(event: { target: unknown }): boolean {
+  if (Platform.OS !== 'web') return true
+  return (event.target as HTMLElement).matches(':focus-visible')
+}
+
+/**
+ * The shell of one of a decision's options: a gray pill, whatever the theme,
+ * whose fill eases darker while it is pressed, hovered or focused from the
+ * keyboard.
+ */
+function OptionShell({
+  label,
+  hint,
+  disabled,
+  onPress,
+  children
+}: {
+  label: string
+  hint?: string
+  disabled: boolean
+  onPress: () => void
+  children: React.ReactNode
+}): React.ReactElement {
+  const theme = useTheme()
+  const { option, optionPressed } = theme.scoringSurface
+  const lit = useSharedValue(0)
+  const holds = useRef({ press: false, hover: false, focus: false })
+  const hold = (by: keyof typeof holds.current, on: boolean) => () => {
+    holds.current[by] = on
+    const { press, hover, focus } = holds.current
+    lit.value = withTiming(press || hover || focus ? 1 : 0, LIGHT)
+  }
+  const enabled = useEased(!disabled)
+  const fill = useAnimatedStyle(() => ({
+    opacity: 0.4 + 0.6 * enabled.value,
+    backgroundColor: interpolateColor(
+      lit.value,
+      [0, 1],
+      [option, optionPressed]
+    )
+  }))
+  return (
+    <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      disabled={disabled}
+      onHoverIn={hold('hover', true)}
+      onHoverOut={hold('hover', false)}
+      onFocus={event => {
+        if (byKeyboard(event)) hold('focus', true)()
+      }}
+      onBlur={hold('focus', false)}
+      onPressIn={hold('press', true)}
+      onPressOut={hold('press', false)}
+      onPress={onPress}
+      style={[
+        {
+          minHeight: 48,
+          paddingVertical: 10,
+          // Clear of the round ends of a pill two lines tall.
+          paddingHorizontal: theme.rem(1.875),
+          justifyContent: 'center',
+          borderRadius: theme.radiusPill
+        },
+        fill
+      ]}
+    >
+      {children}
+    </AnimatedPressable>
+  )
+}
+
+/** A button of a sheet. Once its sheet is leaving, pressing it does nothing. */
 export function ScoringButton({
   label,
   text,
   secondaryLabel,
-  onPress,
+  onPress: act,
   disabled = false,
   color,
-  row = false,
+  option = false,
+  chevron = false,
   decision = false,
   menuText = false,
   shape,
   submenu = false,
+  swapsText = false,
+  stacked = false,
   hint
 }: {
   label: string
@@ -53,103 +156,144 @@ export function ScoringButton({
   onPress: () => void
   disabled?: boolean
   color?: string
-  row?: boolean
+  /** One of a decision's options: a gray pill with white text. */
+  option?: boolean
+  /** On an option that leads on to another choice. */
+  chevron?: boolean
   decision?: boolean
   menuText?: boolean
   shape?: 'pill' | 'circle'
   submenu?: boolean
+  /** Its `text` changes while it is on show: the new words fade in. */
+  swapsText?: boolean
+  /** Of the size of the option it is stacked with (`OptionShell`). */
+  stacked?: boolean
 }): React.ReactElement {
   const theme = useTheme()
+  const onShow = useModalShown()
+  const onPress = (): void => {
+    if (onShow) act()
+  }
+  const [pressed, setPressed] = useState(false)
+  const enabled = useEased(!disabled)
+  const lit = useAnimatedStyle(() => ({ opacity: 0.4 + 0.6 * enabled.value }))
   const pill = shape != null || theme.scoringSheet === true
-  const [active, setActive] = useState(false)
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={hint}
-      disabled={disabled}
-      onHoverIn={() => {
-        setActive(true)
-      }}
-      onHoverOut={() => {
-        setActive(false)
-      }}
-      onFocus={() => {
-        setActive(true)
-      }}
-      onBlur={() => {
-        setActive(false)
-      }}
-      onPressIn={() => {
-        setActive(true)
-      }}
-      onPressOut={() => {
-        setActive(false)
-      }}
-      style={({ pressed }) => ({
-        shadowColor: row ? undefined : theme.buttonShadowColor,
-        shadowOpacity: row ? 0 : 1,
-        shadowRadius: row ? 0 : pressed ? 4 : 8,
-        shadowOffset: { width: 0, height: pressed ? 1 : 3 },
-        elevation: row ? 0 : pressed ? 1 : 3,
-        minHeight: decision ? 66 : 44,
-        padding: 10,
-        paddingHorizontal: pill && shape !== 'circle' && !row ? 22 : 10,
-        justifyContent: 'center',
-        borderRadius: pill
-          ? theme.radiusPill
-          : row
-            ? 0
-            : theme.rem(theme.radiusRem),
-        width: shape === 'circle' ? 44 : undefined,
-        borderBottomWidth: row ? 1 : 0,
-        borderBottomColor: theme.defaultBorderColor,
-        backgroundColor:
-          color ??
-          (row
-            ? (pressed || active) && !disabled
-              ? theme.scoringMenuActiveBackground
-              : theme.backgroundColor
-            : theme.primaryButtonColor),
-        opacity: disabled ? 0.4 : 1
-      })}
-      onPress={onPress}
-    >
-      <Text
-        selectable={false}
-        style={{
-          fontFamily: theme.semiBoldTextFont,
-          fontSize: decision ? 21 : menuText ? 16.8 : undefined,
-          fontWeight: decision || menuText ? '700' : undefined,
-          color:
-            color != null
-              ? theme.scoringDecisionText
-              : row
-                ? active && !disabled
-                  ? theme.scoringMenuActiveText
-                  : theme.primaryTextColor
-                : theme.buttonTextColor,
-          textAlign: row ? 'left' : 'center'
-        }}
-      >
-        {submenu ? '‹  ' : ''}
-        {text ?? label}
-      </Text>
+  const words: TextStyle = {
+    fontFamily: theme.semiBoldTextFont,
+    fontSize: decision
+      ? 21
+      : menuText
+        ? 16.8
+        : option || stacked
+          ? 16
+          : undefined,
+    // Leaves whole pixels above and below it in a 48-point pill.
+    lineHeight: option || stacked ? 20 : undefined,
+    fontWeight: decision || menuText ? '700' : undefined,
+    color:
+      color != null
+        ? theme.scoringDecisionText
+        : option
+          ? theme.scoringSurface.activeText
+          : theme.buttonTextColor,
+    textAlign: 'center'
+  }
+  const shownText = (
+    <Text selectable={false} style={words}>
+      {submenu ? '‹  ' : ''}
+      {text ?? label}
+    </Text>
+  )
+  const content = (
+    <>
+      {swapsText ? (
+        <Swapped swapKey={text ?? label}>{shownText}</Swapped>
+      ) : (
+        shownText
+      )}
       {secondaryLabel != null && (
         <Text
           selectable={false}
           style={{
             textAlign: 'center',
             fontFamily: theme.semiBoldTextFont,
-            fontSize: 10.5,
-            lineHeight: 14,
-            color: theme.scoringDecisionText
+            fontSize: option ? 13 : 10.5,
+            lineHeight: option ? 18 : 14,
+            color: option
+              ? theme.scoringSurface.activeText
+              : theme.scoringDecisionText
           }}
         >
           {secondaryLabel}
         </Text>
       )}
-    </Pressable>
+    </>
+  )
+  if (option)
+    return (
+      <OptionShell
+        label={label}
+        hint={hint}
+        disabled={disabled}
+        onPress={onPress}
+      >
+        {content}
+        {chevron && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              right: theme.rem(0.75),
+              justifyContent: 'center'
+            }}
+          >
+            <ButtonIcon
+              name="chevron_right"
+              color={theme.scoringSurface.activeText}
+            />
+          </View>
+        )}
+      </OptionShell>
+    )
+  return (
+    <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      disabled={disabled}
+      onPressIn={() => {
+        setPressed(true)
+      }}
+      onPressOut={() => {
+        setPressed(false)
+      }}
+      style={[
+        {
+          shadowColor: theme.buttonShadowColor,
+          shadowOpacity: 1,
+          shadowRadius: pressed ? 4 : 8,
+          shadowOffset: { width: 0, height: pressed ? 1 : 3 },
+          elevation: pressed ? 1 : 3,
+          minHeight: decision ? 66 : stacked ? 48 : 44,
+          padding: 10,
+          paddingHorizontal: stacked
+            ? theme.rem(1.875)
+            : pill && shape !== 'circle'
+              ? 22
+              : 10,
+          justifyContent: 'center',
+          borderRadius: pill ? theme.radiusPill : theme.rem(theme.radiusRem),
+          width: shape === 'circle' ? 44 : undefined,
+          backgroundColor: color ?? theme.primaryButtonColor
+        },
+        lit
+      ]}
+      onPress={onPress}
+    >
+      {content}
+    </AnimatedPressable>
   )
 }
 export const ScoringSheetHeight = createContext<number | undefined>(undefined)
@@ -164,6 +308,16 @@ export function swipeCloses(dy: number, vy: number): boolean {
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- Web implementation uses CSS env() and avoids measuring a sliding portal. Native uses safe-area-context.
 const SheetArea = Platform.OS === 'web' ? WebSafeAreaView : SafeAreaView
 
+/** The room of a browser's scroll bar, kept whether or not there is one. */
+const BAR_ROOM = { scrollbarGutter: 'stable' } as unknown as ViewStyle
+
+/** A pull let go too short goes back to rest, never past it. */
+const PULL_BACK = {
+  duration: 220,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
 export function ScoringSheet(
   props: React.ComponentProps<typeof SheetContent>
 ): React.ReactElement {
@@ -176,24 +330,28 @@ export function ScoringSheet(
 }
 
 function SheetContent({
-  visible = true,
+  visible: asked = true,
   compact = false,
   placement = 'bottom',
   title,
+  titleKey,
   headerless = false,
   textCancel = true,
   fullScreen: fullScreenAsked = false,
   tall: tallAsked = false,
   maxWidth,
   height,
+  maxHeight = '92%',
   appearance = 'scoring',
   done = false,
   swipeToDismiss = false,
   scroll = true,
+  barRoom = false,
   scrollReset = 0,
   onShow,
   onBackdropPress,
-  onClose,
+  onClose: closes,
+  onDismiss,
   keyboardVerticalOffset,
   notice,
   footer,
@@ -215,6 +373,11 @@ function SheetContent({
   compact?: boolean
   placement?: 'top' | 'bottom' | 'center'
   title: string
+  /**
+   * Names the title of a sheet that goes from one question to the next while
+   * open: with a new key the old title fades out as the new one fades in.
+   */
+  titleKey?: string
   /** A compact full-screen editor supplies its own bottom close action. */
   headerless?: boolean
   textCancel?: boolean
@@ -228,17 +391,30 @@ function SheetContent({
   maxWidth?: number
   /** Fixed sheet height; its content gets the remaining space below the header. */
   height?: number
+  /**
+   * The most of the screen a sheet that fits its content grows to; past it,
+   * its content scrolls.
+   */
+  maxHeight?: `${number}%`
   appearance?: 'scoring'
   /** Closed by a Done button at the bottom rather than Cancel at the top. */
   done?: boolean
   /** Pulled down by its handle or its title, it closes. */
   swipeToDismiss?: boolean
   scroll?: boolean
+  /**
+   * For content that grows while on show: a scroll bar that takes room, as
+   * some browsers' do, has it from the start, so what is in the sheet does
+   * not narrow as the bar comes. The phones' bars take none.
+   */
+  barRoom?: boolean
   /** Increment to return a repeated-entry form to its first field. */
   scrollReset?: number
   onShow?: () => void
   onBackdropPress?: () => void
   onClose: () => void
+  /** Once it has gone after `visible` turned off, where the phone reports it. */
+  onDismiss?: () => void
   /**
    * How far the keyboard's top is from where the sheet pads for it: a
    * negative offset lets content that floats at the bottom sit on it.
@@ -250,6 +426,13 @@ function SheetContent({
 }): React.ReactElement {
   const theme = useTheme()
   const window = useWindowDimensions()
+  // Held (`HeldSheet`), it leaves when its holder says, `asked` or not.
+  const held = useHoldVisible()
+  const visible = asked && held
+  // Asked to close again as it leaves, it is closed already.
+  const onClose = (): void => {
+    if (visible) closes()
+  }
   const narrowed =
     fullScreenAsked && maxWidth != null && window.width > maxWidth
   const fullScreen = fullScreenAsked && !narrowed
@@ -271,7 +454,18 @@ function SheetContent({
   }, [scroll, scrollReset])
   const close = useRef(onClose)
   close.current = onClose
-  const pulled = useRef(new Animated.Value(0)).current
+  const reduced = useMotionPreference(true)
+  const reducedNow = useRef(reduced)
+  reducedNow.current = reduced
+  const shown = useRef(visible)
+  shown.current = visible
+  const pulled = useSharedValue(0)
+  const pulledDown = useAnimatedStyle(() => ({
+    transform: [{ translateY: pulled.value }]
+  }))
+  const putBack = useCallback(() => {
+    pulled.value = reducedNow.current ? 0 : withTiming(0, PULL_BACK)
+  }, [pulled])
   const pull = useMemo(
     () =>
       PanResponder.create({
@@ -281,33 +475,57 @@ function SheetContent({
         // Once pulling, the pull keeps the gesture.
         onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_event, move) => {
-          pulled.setValue(Math.max(0, move.dy))
+          pulled.value = Math.max(0, move.dy)
         },
         onPanResponderRelease: (_event, move) => {
-          if (swipeCloses(move.dy, move.vy)) close.current()
-          else
-            Animated.spring(pulled, {
-              toValue: 0,
-              useNativeDriver: false
-            }).start()
+          if (!swipeCloses(move.dy, move.vy)) {
+            putBack()
+            return
+          }
+          // It slides down from where the finger left it (`gone`, below);
+          // still open once its owner has answered, it goes back up.
+          close.current()
+          setTimeout(() => {
+            if (shown.current) putBack()
+          }, 0)
         },
-        onPanResponderTerminate: () => {
-          Animated.spring(pulled, {
-            toValue: 0,
-            useNativeDriver: false
-          }).start()
-        }
+        onPanResponderTerminate: putBack
       }),
-    [pulled]
+    [pulled, putBack]
+  )
+  // The next sheet drawn here opens at its full height.
+  const { wait, dismissed } = useDismissalWait()
+  useEffect(() => {
+    if (visible) return
+    wait(() => {
+      pulled.value = 0
+    })
+  }, [visible, wait, pulled])
+  const heading = (
+    <Text
+      accessibilityRole="header"
+      style={{
+        fontFamily: theme.boldTextFont,
+        fontSize: compact ? 18 : 22,
+        color: scoring ? theme.scoringSurface.text : theme.primaryTextColor,
+        flex: titleKey == null ? 1 : undefined
+      }}
+    >
+      {title}
+    </Text>
   )
   return (
     <Modal
       visible={visible}
       transparent={!fullScreen}
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       supportedOrientations={MODAL_ORIENTATIONS}
       onShow={onShow}
       onRequestClose={onClose}
+      onDismiss={() => {
+        dismissed()
+        onDismiss?.()
+      }}
     >
       {!hidden && visible && (fullScreen || tall) && (
         <StatusBar barStyle="light-content" />
@@ -359,7 +577,7 @@ function SheetContent({
                     <Pressable
                       accessibilityLabel="Dismiss sheet"
                       onPress={() => {
-                        ;(onBackdropPress ?? onClose)()
+                        if (visible) (onBackdropPress ?? closes)()
                       }}
                       style={{
                         position: 'absolute',
@@ -371,52 +589,55 @@ function SheetContent({
                   <Animated.View
                     testID="Scoring sheet"
                     accessibilityViewIsModal
-                    style={{
-                      transform: [{ translateY: pulled }],
-                      ...(maxWidth == null
-                        ? {}
-                        : { width: '100%', maxWidth, alignSelf: 'center' }),
-                      maxHeight: fullScreen || tall ? undefined : '92%',
-                      flex: fullScreen || tall ? 1 : undefined,
-                      height,
-                      marginHorizontal: placement === 'center' ? 12 : undefined,
-                      marginVertical: placement === 'center' ? 24 : undefined,
-                      marginTop: tall ? 8 : undefined,
-                      // The notice strip is reserved below the sheet, so the
-                      // bar in front never covers the sheet's own actions.
-                      // The safe area's inset is already below it.
-                      marginBottom:
-                        notice == null ? undefined : NOTICE_TEXT_AREA,
-                      backgroundColor: scoring
-                        ? theme.scoringSurface.background
-                        : theme.backgroundColor,
-                      borderWidth: scoring && !fullScreen ? 1 : 0,
-                      borderBottomWidth: bottomDocked ? 0 : undefined,
-                      borderColor: scoring
-                        ? theme.scoringSurface.border
-                        : undefined,
-                      borderTopLeftRadius: fullScreen
-                        ? 0
-                        : theme.rem(theme.radiusLargeRem),
-                      borderTopRightRadius: fullScreen
-                        ? 0
-                        : theme.rem(theme.radiusLargeRem),
-                      borderBottomLeftRadius:
-                        placement === 'center'
-                          ? theme.rem(theme.radiusLargeRem)
-                          : 0,
-                      borderBottomRightRadius:
-                        placement === 'center'
-                          ? theme.rem(theme.radiusLargeRem)
-                          : 0,
-                      padding: compact ? 12 : 16,
-                      paddingBottom:
-                        bottomDocked && Platform.OS === 'web'
-                          ? `calc(${headerless ? 0 : 16}px + env(safe-area-inset-bottom, 0px))`
-                          : (headerless ? 0 : 16) +
-                            (bottomDocked ? (insets?.bottom ?? 0) : 0),
-                      gap: compact ? 8 : 12
-                    }}
+                    style={[
+                      {
+                        ...(maxWidth == null
+                          ? {}
+                          : { width: '100%', maxWidth, alignSelf: 'center' }),
+                        maxHeight: fullScreen || tall ? undefined : maxHeight,
+                        flex: fullScreen || tall ? 1 : undefined,
+                        height,
+                        marginHorizontal:
+                          placement === 'center' ? 12 : undefined,
+                        marginVertical: placement === 'center' ? 24 : undefined,
+                        marginTop: tall ? 8 : undefined,
+                        // The notice strip is reserved below the sheet, so the
+                        // bar in front never covers the sheet's own actions.
+                        // The safe area's inset is already below it.
+                        marginBottom:
+                          notice == null ? undefined : NOTICE_TEXT_AREA,
+                        backgroundColor: scoring
+                          ? theme.scoringSurface.background
+                          : theme.backgroundColor,
+                        borderWidth: scoring && !fullScreen ? 1 : 0,
+                        borderBottomWidth: bottomDocked ? 0 : undefined,
+                        borderColor: scoring
+                          ? theme.scoringSurface.border
+                          : undefined,
+                        borderTopLeftRadius: fullScreen
+                          ? 0
+                          : theme.rem(theme.radiusLargeRem),
+                        borderTopRightRadius: fullScreen
+                          ? 0
+                          : theme.rem(theme.radiusLargeRem),
+                        borderBottomLeftRadius:
+                          placement === 'center'
+                            ? theme.rem(theme.radiusLargeRem)
+                            : 0,
+                        borderBottomRightRadius:
+                          placement === 'center'
+                            ? theme.rem(theme.radiusLargeRem)
+                            : 0,
+                        padding: compact ? 12 : 16,
+                        paddingBottom:
+                          bottomDocked && Platform.OS === 'web'
+                            ? `calc(${headerless ? 0 : 16}px + env(safe-area-inset-bottom, 0px))`
+                            : (headerless ? 0 : 16) +
+                              (bottomDocked ? (insets?.bottom ?? 0) : 0),
+                        gap: compact ? 8 : 12
+                      },
+                      pulledDown
+                    ]}
                   >
                     {!headerless && (
                       <View
@@ -444,19 +665,13 @@ function SheetContent({
                             gap: 12
                           }}
                         >
-                          <Text
-                            accessibilityRole="header"
-                            style={{
-                              fontFamily: theme.boldTextFont,
-                              fontSize: compact ? 18 : 22,
-                              color: scoring
-                                ? theme.scoringSurface.text
-                                : theme.primaryTextColor,
-                              flex: 1
-                            }}
-                          >
-                            {title}
-                          </Text>
+                          {titleKey == null ? (
+                            heading
+                          ) : (
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Swapped swapKey={titleKey}>{heading}</Swapped>
+                            </View>
+                          )}
                           {done ? null : textCancel ? (
                             <Pressable
                               accessibilityRole="button"
@@ -494,17 +709,20 @@ function SheetContent({
                       <Content
                         testID="Scoring sheet content"
                         ref={scroll ? contentScroll : undefined}
-                        style={{
-                          flex:
-                            fullScreen || tall || height != null
-                              ? 1
-                              : undefined,
-                          minHeight: 0,
-                          paddingBottom:
-                            !scroll && footer != null
-                              ? footerHeight + 12
-                              : undefined
-                        }}
+                        style={[
+                          {
+                            flex:
+                              fullScreen || tall || height != null
+                                ? 1
+                                : undefined,
+                            minHeight: 0,
+                            paddingBottom:
+                              !scroll && footer != null
+                                ? footerHeight + 12
+                                : undefined
+                          },
+                          barRoom && Platform.OS === 'web' && BAR_ROOM
+                        ]}
                         onLayout={event => {
                           setContentHeight(event.nativeEvent.layout.height)
                         }}

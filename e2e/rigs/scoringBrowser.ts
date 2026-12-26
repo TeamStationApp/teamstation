@@ -15,6 +15,11 @@ import { type GameState, setupOf } from '../../src/common/scoring/state'
 import type { FixtureManifest } from '../core/fixtures'
 import type { E2eContext, HarnessStackHandle, WebSession } from '../core/spec'
 import { scriptLiteral } from './pageScript'
+import {
+  openScoringBrowser,
+  pageFor,
+  uncaughtErrors
+} from './scoring/scoringPage'
 import { tapPoint } from './tapPoint'
 
 /**
@@ -424,41 +429,44 @@ interface Point {
   inside: boolean
 }
 
+/**
+ * What a row asks of its window, only when its assertions need it: a mesh
+ * browser can do neither yet (mason#80, mason#77).
+ */
+export interface BrowserNeeds {
+  /** Scripts run before the page's own, `AUDIO_TAP` for `window.__gameAudio`. */
+  beforeLoad?: string
+  /** The page's requests and responses, for `page.waitForResponse`. */
+  observeNetwork?: boolean
+}
+
 /** One browser window on the stack's web build, and what scenarios do in it. */
 export class Browser {
-  readonly errors: string[] = []
-
   constructor(
     readonly ctx: E2eContext,
-    readonly session: WebSession
-  ) {
-    session.page.on('pageerror', (error: unknown) => {
-      this.errors.push(
-        error instanceof Error ? String(error.stack) : String(error)
-      )
-    })
-  }
+    readonly session: WebSession,
+    /** The page as it is read: the session's Mason page unless given. */
+    readonly page: WebSession['page'] = pageFor(session)
+  ) {}
 
-  /** A new window of `size` on the stack, its game audio tapped. */
+  /** A new window of `size` on the stack. */
   static async open(
     ctx: E2eContext,
     size: { width: number; height: number },
-    beforeLoad = ''
+    needs: BrowserNeeds = {}
   ): Promise<Browser> {
-    const session = await ctx.browser(size, {
-      beforeLoad: `${AUDIO_TAP};${beforeLoad}`,
-      observeNetwork: true
-    })
-    session.page.setDefaultTimeout(30000)
-    return new Browser(ctx, session)
+    const { session, page } = await openScoringBrowser(ctx, size, needs)
+    page.setDefaultTimeout(30000)
+    return new Browser(ctx, session, page)
+  }
+
+  /** Every exception the page has left uncaught, from Mason's console log. */
+  async errors(): Promise<string[]> {
+    return await uncaughtErrors(this.m)
   }
 
   get m(): any {
     return this.session.m
-  }
-
-  get page(): WebSession['page'] {
-    return this.session.page
   }
 
   /** The page at `path` on the stack's web build. */
@@ -497,12 +505,15 @@ export class Browser {
       })
       point = await find()
     }
-    // A sheet sliding in moves its buttons: tap once the target holds still.
+    // A sheet sliding in moves its buttons: tap once the target holds still
+    // in the window, as a sheet yet to start holds still below it.
     for (let tries = 0; tries < 20; tries++) {
       await pause(150)
       const next = await find()
       const still =
-        Math.abs(next.x - point.x) < 1 && Math.abs(next.y - point.y) < 1
+        next.inside &&
+        Math.abs(next.x - point.x) < 1 &&
+        Math.abs(next.y - point.y) < 1
       point = next
       if (still) break
     }

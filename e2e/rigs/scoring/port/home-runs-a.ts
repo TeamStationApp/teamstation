@@ -10,6 +10,7 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { requestList, type WatchOptions } from '../scoringPage'
 import { enabled, openWebScorer, type WebScorer } from '../webScorer'
 
 /**
@@ -36,9 +37,9 @@ export interface Scoring {
   field: FieldDriver
   /** The score screen's path for the world's game. */
   path: string
-  /** Writes the page sent that a scorer's screen never sends. */
+  /** Writes the page sent that a scorer's screen never sends; needs `observeNetwork`. */
   unexpected: string[]
-  /** Each `POST …/events` body the page sent, parsed, in order. */
+  /** Each `POST …/events` body the page sent, parsed, in order; needs `observeNetwork`. */
   saves: Array<Promise<any>>
 }
 
@@ -75,15 +76,22 @@ export function unexpectedWrite(method: string, path: string): boolean {
 /**
  * Seeds a `scoring-field` world, has the Owls' first batter bat `bats`,
  * signs the scorer in through the real form in a browser of `size`, and
- * opens the game's score screen. What the page writes from then on is
- * watched (`saves`, `unexpected`).
+ * opens the game's score screen. With `observeNetwork`, what the page
+ * writes from then on is watched (`saves`, `unexpected`).
  */
 export async function openScoring(
   ctx: HarnessContext,
   {
     bats = 'switch',
-    size = { width: 1200, height: 900 }
-  }: { bats?: Bats; size?: { width: number; height: number } } = {}
+    size = { width: 1200, height: 900 },
+    observeNetwork,
+    watchWrites,
+    reducedMotion
+  }: {
+    bats?: Bats
+    size?: { width: number; height: number }
+    reducedMotion?: boolean
+  } & WatchOptions = {}
 ): Promise<Scoring> {
   const world = await ctx.fixture('scoring-field')
   await sql(ctx, 'update users set bats = $1 where id = $2', [
@@ -94,22 +102,28 @@ export async function openScoring(
   await ctx.stack.control?.rateLimits({
     clear: ['password', 'passwordParameters']
   })
-  const scorer = await openWebScorer(ctx, 'scorer', size)
-  const unexpected: string[] = []
-  const saves: Array<Promise<any>> = []
-  scorer.page.on('request', request => {
-    const url = new URL(request.url())
-    if (!url.pathname.startsWith('/api/')) return
-    if (unexpectedWrite(request.method(), url.pathname))
-      unexpected.push(`${request.method()} ${url.pathname}`)
-    if (request.method() === 'POST' && url.pathname.endsWith('/events'))
-      saves.push(
-        request
-          .fetchPostData()
-          .then(body => JSON.parse(body ?? '{}'))
-          .catch(() => ({}))
-      )
+  const scorer = await openWebScorer(ctx, 'scorer', size, {
+    observeNetwork,
+    watchWrites,
+    world,
+    reducedMotion
   })
+  const unexpected = requestList<string>({ observeNetwork }, '`unexpected`')
+  const saves = requestList<Promise<any>>({ observeNetwork }, '`saves`')
+  if (observeNetwork === true)
+    scorer.page.on('request', request => {
+      const url = new URL(request.url())
+      if (!url.pathname.startsWith('/api/')) return
+      if (unexpectedWrite(request.method(), url.pathname))
+        unexpected.push(`${request.method()} ${url.pathname}`)
+      if (request.method() === 'POST' && url.pathname.endsWith('/events'))
+        saves.push(
+          request
+            .fetchPostData()
+            .then(body => JSON.parse(body ?? '{}'))
+            .catch(() => ({}))
+        )
+    })
   const path = `/games/${world.ids.game}/score`
   await scorer.go(path)
   return {
@@ -402,6 +416,7 @@ export async function withScoring(
   let failed = false
   try {
     await work(s)
+    await s.scorer.finished()
   } catch (error) {
     failed = true
     throw error

@@ -18,6 +18,7 @@
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
 - fixed: Scoring in a phone's browser: typing with the phone upright no longer brings up "Rotate to portrait to continue scoring."; turning the phone sideways still does, and puts the keyboard away with the typed text kept
+- changed: Test infrastructure: after a Chrome update, a browser screen with no golden for the new version is compared with the newest older version's golden under the same allowance; one that differs by more is reported as having no golden, with the measured difference and both pictures
 - changed: Test infrastructure: a test server nobody has used for two hours is shut down at the next cleanup, every 15 minutes, freeing its testing address instead of holding it for a day; a sweep starts one server by default instead of two (`--stacks` asks for more) and says when a scenario that needs a server to itself would make the others wait
 - fixed: A search left without an answer for 10 seconds, on a connection that went dead without closing, says it needs a connection and asks again on a new one, instead of staying blank
 - fixed: On the web, a camera that comes back after losing its connection plays in step with the game's other angles, instead of sometimes staying about two seconds late until the page is loaded again
@@ -75,10 +76,14 @@
 - added: In the chat with Tess, messages, queued messages, her steps, the changes card and its Status column, attached files, the attach panel, and errors open into place and shrink away, pushing what is below them; in a browser the message field grows and shrinks smoothly with what you type; Send, the microphone and the drop zone fade from one look to the next; the hold on Confirm runs back smoothly when you let go; and a table or chart opened over the page grows from its card and shrinks back to it. With Reduce Motion on they only fade, and a long changes card's table always does. The conversation keeps to its newest line as she answers, and stays where you are when you have scrolled up
 - changed: On Create API key the circles fade between empty and filled, and a key that cannot be made says why in a notice at the bottom, so the button stays where it is
 - changed: Test infrastructure: the umpire tests read their pages through Mason's own steps, the schedule layout tests run on the shared mesh browsers (all but the desktop table row, which still waits for its goldens to be imported and then needs a mesh golden pinned after its first pass), and a mesh browser serves a time zone it already runs in
+- changed: Test infrastructure: the web scoring end-to-end rigs run on the shared mesh browsers, finding the 3D field's scene after the page has loaded; a row asks for the page's request log or a script before the page only when it asserts on it, and is blocked naming the Mason gap; a row that waits only for its own saves watches them from inside the page instead, and a row that says what its pages write settles each page against the writes it expects and the game stored on the server
 - changed: Test infrastructure: browser end-to-end rows read the page through Mason's own steps, so the API keys and migrated-account ids tests run on the shared mesh browsers; a sweep hands each browser row the browser it set aside for it, which the row tries first
 - changed: Test infrastructure: browser end-to-end rows run on browsers leased from the shared Mason device mesh by what the page needs (a GPU, video decoding), never on the machine running the tests; a test that still reads the page through the old browser connection, resizes the page, or needs an emulation the mesh browsers lack is recorded as blocked, naming what it waits for
+- changed: Test infrastructure: the dictation pipeline tests, and two Overrides sheet tests that count every save the app sends and read back the stored game, run on the shared mesh browsers; a watch inside the page follows the app's saves, and a save it misses fails the test
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
+- added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
+- added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
@@ -119,12 +124,15 @@
 - changed: On Apple TV, a live game's scoreboard, line score and sponsors update as each play is scored, so a hit's exit velocity shows in full; statistics and highlights follow within ten seconds
 - changed: On an Android phone, a game's angle grid plays sooner after a scrub: each camera starts once it has 2 seconds of video instead of 5, and a camera whose connection ran dry while playing still loads about 5 seconds, timed by how fast it is loading, before the grid plays again
 - changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film
+- changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
+- changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Merging two people into one, by an operator's script as well, moves the leagues and seasons the closed one follows, where only its teams moved
 - fixed: A GraphQL query whose variable is of the wrong type answers which one and why, and its value stays out of the server log
 - fixed: In a browser, a section that closes no longer leaves a fading copy of what was inside it over the page
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web
+- changed: Scoring: dictation can correct the number of outs, as in "That's two outs, fix it", asking first when the sentence may also be a play or when what it heard is not just what was said; it can correct who is on base too, and always asks first, naming who will be on each base; it says what it left out or did not change; right after a half ends it says to undo what ended it; an app or web page from before this release keeps dictating as it did until it updates or reloads
 - changed: Test infrastructure: the phone playback tests judge the player's own picture (its frame counter, the angle name it shows and how it moves) and report a step whose start the screenshots could not see as not measured rather than as a pass or a fail
 - changed: Test infrastructure: the live grid tests start each game's cameras as one broadcast group, so every angle shares one start time; a board-overlay or display-lag row whose browser draws too few frames per second to judge is blocked as the test bench's shortfall, unless a check the frame rate cannot explain already failed
 - changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
@@ -138,6 +146,11 @@
 - changed: League administrators reorder an umpire league’s season priorities by holding a season or its grip, so a swipe that starts on a name scrolls the page, and the page scrolls while a season is held at or past its edge
 - changed: Search results show each result's associations on one line that pans while it is on screen and too long to fit, so every row is one height; a search that answers only one kind, such as adding players or teams, leaves off the kind pill and shows each person's avatar or team's emblem
 - changed: Dialogs scale in from their centre and back out, and sheets and confirmations slide back down when they close. On the assessment overview, Define ratings, the add-people and add-teams search, the draft's team order and Sort and columns dialog, and the umpire season priorities, rows grow in and collapse, the rows below move rather than jump, and fills and labels fade between states. The draft page's age cutoff sits in a card, and the Sort and columns dialog shows the league age column as a switch. A row moved from the keyboard in the draft's team order, the umpire season priorities or the batting lineup slides to its new place on the web, and the rows it passes slide to theirs.
+- fixed: Scoring: a runner called Out or sent Back after a double play or a steal runs there instead of jumping
+- fixed: Scoring: at a large text size on a phone, every row of the outcome menus and More can be reached: the menu stays above its button and scrolls, by a swipe or by holding a drag near its top or bottom
+- fixed: Scoring: on an iPhone at a large text size, one more swipe in an outcome menu or in More that is already at its end no longer scores the row under the finger
+- fixed: Scoring: in a browser window too short for a play menu or More, every row can be reached: the menu scrolls by a swipe or by holding a drag near its top or bottom
+- fixed: Dictation: "no 6-4-3 double play" scores one out, not two
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame
@@ -162,11 +175,20 @@
 - fixed: Test infrastructure: the scoreboard log integration test leaves `TS_E2E_WORKER_HEADER` as it found it, and the scoreboard rigs use the server's worker header name
 - fixed: Test infrastructure: the merged chat fixes' end-to-end rows run again, and app-dictation's iOS row is switched off on #565
 - fixed: Test infrastructure: the iOS composer and Tess's microphone rows wait for the app: the composer test waits for the composer before measuring it, and Tess's hold presses and holds instead of swiping in place
+- fixed: Scoring: a dictated correction that does not mention the bases keeps the runners on base, and empties the bases only when it changes the inning or the half; a game holding such a correction asks an older app to update
 - changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
 - changed: TeamStation and TS Cameraman for Android build their releases with R8 in full mode, so their code is optimized and obfuscated
 - fixed: On iPhone and Android, Build works again as soon as a schedule build is canceled, instead of a few seconds later
+- changed: The scoring sheets that ask about a play (why a runner moved, who made the error, who put a runner out, the tiebreaker) and dictation's questions show their options as gray pills with space between them, in a sheet no taller than 80% of the screen
+- changed: Those sheets slide away as they came and ease from one question to the next, and with Reduce Motion on every scoring sheet fades instead of sliding
+- changed: End Game is only in the scoring menu, no longer on each question about a play
+- changed: Set Team Rosters shows Back until something is changed, and then a red Cancel that discards the changes and stays on the screen; on a coach's game screen Cancel shows only while there are changes
+- changed: Save Rosters lights only once something is changed, also on a lineup nobody has saved yet; a coach shown their own default lineup in place of the roster order can still save it as it stands
+- changed: A roster that could not be saved says why above Save Rosters
+- changed: Leaving a roster with changes not saved asks to save them, discard them or keep editing, on Escape, Android's Back and the browser's Back, and on a coach's game screen by its back arrow too; before, the scoring screen dropped them and a coach could only discard them. A save refused while a player's Settings are open asks again and says why
+- changed: On the roster screens, lineups, messages, tabs, the game plan and dictation's chat ease from one state to the next, and every scoring sheet, dialog and notice leaves as it came; so do the microphone and the words and questions over it, player cards, a player's hands and positions, and the guardians dialog
 - fixed: Scoring: opening a player's settings while the server is busy no longer moves to Videos
 - fixed: A player's settings ask again when the server is busy or the signal drops, and offer Try again when they still cannot load
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
@@ -176,6 +198,14 @@
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
+- fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
+- fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
+- fixed: The scoring screen no longer offers Undo Last play, or names a roster change as the last play, when the only thing new is a roster changed elsewhere, even after the pitch scored on top of it is undone; Undo names the last thing somebody scored
+- fixed: On a coach's game screen, Save Rosters keeps the saved lineup in view; the order it replaced no longer comes back for a moment, or stays, as if the save had been lost
+- fixed: On a coach's game screen, a lineup the server refuses stays in view until the coach chooses Try Again or Use Server's Copy; the server's order no longer replaces it
+- fixed: On phones, the Roster tab of Set Team Rosters stays where it was scrolled after a look at another tab, and no longer jumps back later to where it was before
+- fixed: On a coach's game screen, saving a game plan on a connection that never answers gives up after ten seconds, says so and keeps the changes, instead of waiting for good
+- fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
 
 ## 1.6.2 (2026-12-18)
 

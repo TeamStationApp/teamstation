@@ -9,13 +9,20 @@ import { Pool } from 'pg'
 import type { TagDocument } from '../../common/eventTags'
 import { tagTargets } from '../../common/eventTags'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import type { ScoringMutation } from '../../common/scoring/scoringMutation'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import {
+  addGame,
+  addScorableTeams,
+  scoreDirectly
+} from '../../test/scoreboardKit'
 import { hashToken } from '../auth/tokens'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -369,9 +376,10 @@ describe('reading a game without taking its row', function () {
     expect(await versions()).deep.equals(before)
   })
 
-  it('reads a game’s plays once, for the tag check and the answer both', async function () {
-    const id = await newGame('gam_read_once')
-    expect((await post(id, [play(0), play(1)])).status).equals(200)
+  /** Serves the event routes over a client that logs, for `during`. */
+  const counting = async (
+    during: (events: (id: string) => string, sent: string[]) => Promise<void>
+  ): Promise<void> => {
     const statements: string[] = []
     const pool = new Pool({ connectionString: scratchUrl })
     const logged = new Kysely<Database>({
@@ -381,6 +389,7 @@ describe('reading a game without taking its row', function () {
       }
     })
     const app = express()
+    app.use(jsonBody)
     app.use(withActor(logged))
     app.use('/api/v1', eventRoutes(logged))
     app.use(errorHandler)
@@ -388,30 +397,144 @@ describe('reading a game without taking its row', function () {
     await new Promise<void>(resolve => counted.once('listening', resolve))
     try {
       const { port } = counted.address() as AddressInfo
-      const response = await fetch(
-        `http://127.0.0.1:${port}/api/v1/games/${id}/events`,
-        {
-          headers: {
-            authorization: `Bearer ${TOKEN}`,
-            [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
-          }
-        }
+      await during(
+        id => `http://127.0.0.1:${port}/api/v1/games/${id}/events`,
+        statements
       )
-      const body = (await response.json()) as Omit<Read, 'status'>
-      expect(response.status).equals(200)
-      expect(body.plays).length(2)
-      const reads = statements.filter(
-        text => text.includes('from "events"') && text.includes('"gumbo"')
-      )
-      expect(reads).length(1)
-      // The same answer as a read through the ordinary path.
-      const ordinary = await read(id)
-      expect(body.playsDigest).equals(ordinary.playsDigest)
-      expect(body.plays).deep.equals(ordinary.plays)
     } finally {
       counted.close()
       await logged.destroy()
     }
+  }
+  /** The statements that read play documents. */
+  const playReads = (statements: string[]): string[] =>
+    statements.filter(
+      text => text.includes('from "events"') && text.includes('"gumbo"')
+    )
+  /** The statements that ask whether a record needs `kept-bases-v1`. */
+  const probes = (statements: string[]): string[] =>
+    statements.filter(text => text.includes("'{teamStation,requiredFeatures}'"))
+  /** What a build from before `kept-bases-v1` names. */
+  const EARLIER = 'deferred-lineups-v1,live-scoring-v1,runner-chain-v1'
+
+  it('reads a game’s plays once, for the tag check and the answer both', async function () {
+    const id = await newGame('gam_read_once')
+    expect((await post(id, [play(0), play(1)])).status).equals(200)
+    await counting(async (events, statements) => {
+      const response = await fetch(events(id), {
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+        }
+      })
+      const body = (await response.json()) as Omit<Read, 'status'>
+      expect(response.status).equals(200)
+      expect(body.plays).length(2)
+      expect(playReads(statements)).length(1)
+      // The same answer as a read through the ordinary path.
+      const ordinary = await read(id)
+      expect(body.playsDigest).equals(ordinary.playsDigest)
+      expect(body.plays).deep.equals(ordinary.plays)
+    })
+  })
+
+  it('refuses an older app a game with an override that keeps the runners after one probe, reading no play', async function () {
+    const context = await addScorableTeams(db, {
+      away: 'Visitors',
+      home: 'Hosts'
+    })
+    const id = await addGame(db, {
+      awayTeamId: context.teams.away.id,
+      homeTeamId: context.teams.home.id,
+      startAt: new Date()
+    })
+    await scoreDirectly(db, id, context, [
+      { type: 'pitch', call: 'B' },
+      { type: 'gameFlow', kind: 'override', outs: 2, keepBases: true }
+    ])
+    const marked = async (): Promise<[number, boolean]> => {
+      const { rows } = await sql<{ filed: number; current: boolean }>`
+        select (select count(*)::integer from events
+            where "gameId" = ${id} and gumbo::text like '%kept-bases-v1%') as filed,
+          coalesce("currentPlay"::text like '%kept-bases-v1%', false) as current
+        from games where id = ${id}`.execute(db)
+      return [rows[0].filed, rows[0].current]
+    }
+    await counting(async (events, statements) => {
+      const get = async (features: string): Promise<number> => {
+        statements.length = 0
+        const response = await fetch(events(id), {
+          headers: {
+            authorization: `Bearer ${TOKEN}`,
+            [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
+            [SCORING_FEATURE_HEADER]: features
+          }
+        })
+        await response.text()
+        return response.status
+      }
+      for (const place of ['the at-bat in progress', 'a filed play']) {
+        if (place === 'a filed play')
+          await scoreDirectly(db, id, context, [
+            { type: 'pitch', call: 'C' },
+            { type: 'pitch', call: 'C' },
+            { type: 'pitch', call: 'C' },
+            { type: 'gameFlow', kind: 'closePlay' }
+          ])
+        expect(await marked(), place).deep.equals(
+          place === 'a filed play' ? [1, false] : [0, true]
+        )
+        expect(await get(EARLIER), place).equals(409)
+        expect(probes(statements), place).length(1)
+        expect(playReads(statements), place).length(0)
+        console.log(
+          `$ older app reads a game marked in ${place}: 409, ` +
+            `${probes(statements).length} probe, ${playReads(statements).length} reads of the plays`
+        )
+        expect(await get(SCORING_FEATURES), place).equals(200)
+        expect(probes(statements), place).length(0)
+        expect(playReads(statements), place).length(1)
+      }
+    })
+  })
+
+  it('reads the plays as often for an older app’s live post as for a current one’s', async function () {
+    const counts: number[] = []
+    for (const [name, features] of [
+      ['gam_post_earlier', EARLIER],
+      ['gam_post_current', SCORING_FEATURES]
+    ]) {
+      const id = await newGame(name)
+      expect((await post(id, [play(0)])).status).equals(200)
+      const scoringBase = (await read(id)).scoringMutation ?? null
+      await counting(async (events, statements) => {
+        const response = await fetch(events(id), {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${TOKEN}`,
+            'content-type': 'application/json',
+            [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
+            [SCORING_FEATURE_HEADER]: features
+          },
+          body: JSON.stringify({
+            mode: 'live',
+            source: { system: 'teamstation' },
+            scoringBase,
+            plays: [play(1)]
+          })
+        })
+        await response.text()
+        expect(response.status).equals(200)
+        counts.push(
+          statements.filter(text => text.includes('from "events"')).length
+        )
+      })
+    }
+    expect(counts[0]).greaterThan(0)
+    expect(counts[0]).equals(counts[1])
+    console.log(
+      `$ a live post reads events ${counts[0]} times for an older app, ${counts[1]} for a current one`
+    )
   })
 
   describe('asked for one play', function () {

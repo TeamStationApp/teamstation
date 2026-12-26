@@ -3,10 +3,14 @@ import type { Page } from '../../../core/web'
 import {
   aimLanding,
   type FieldDriver,
-  installSceneProbe,
   placeOffered,
   setTrajectory
 } from '../../fieldPointer'
+import {
+  openScoringBrowser,
+  requestList,
+  type WatchOptions
+} from '../scoringPage'
 import { type WebScorer, webScorer } from '../webScorer'
 
 /**
@@ -26,7 +30,10 @@ export interface FieldGame {
   m: any
   field: FieldDriver
   gameId: string
-  /** API writes the scoring screen should never send, as "METHOD /path". */
+  /**
+   * API writes the scoring screen should never send, as "METHOD /path";
+   * needs `observeNetwork`.
+   */
   unexpected: string[]
 }
 
@@ -71,31 +78,36 @@ export function watchWrites(page: Pick<Page, 'on'>, into: string[]): void {
 export async function openFieldGame(
   ctx: HarnessContext,
   size = { width: 1200, height: 900 },
-  touch = false
+  touch = false,
+  watch: WatchOptions = {}
 ): Promise<FieldGame> {
   const world = await ctx.fixture('scoring-field')
   // Sign-ins are rate limited, and a sweep signs many scorers in at once.
   await ctx.stack.control?.rateLimits({
     clear: ['password', 'passwordParameters']
   })
-  const session = await ctx.browser(size, {
-    observeNetwork: true,
+  const { session, page } = await openScoringBrowser(ctx, size, {
+    observeNetwork: watch.observeNetwork,
     ...(touch ? { touch: size } : {})
   })
-  await installSceneProbe(session.page)
-  session.page.setDefaultTimeout(15000)
-  const scorer = webScorer(session, ctx.stack.origin)
+  page.setDefaultTimeout(15000)
+  const scorer = webScorer(session, ctx.stack.origin, {
+    page,
+    observeNetwork: watch.observeNetwork,
+    watchWrites: watch.watchWrites,
+    watched: { ctx, world }
+  })
   await scorer.go('/')
   await ctx.signIn('scorer', session.m)
   // Watched from the scoring screen on: the sign-in's own writes are the
   // password form's, not the scoring screen's.
-  const unexpected: string[] = []
-  watchWrites(session.page, unexpected)
+  const unexpected = requestList<string>(watch, '`unexpected`')
+  if (watch.observeNetwork === true) watchWrites(page, unexpected)
   const gameId = world.ids.game
   await scorer.go(`/games/${gameId}/score`)
   return {
     scorer,
-    page: session.page,
+    page,
     m: session.m,
     field: scorer.field(),
     gameId,

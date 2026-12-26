@@ -18,10 +18,8 @@ import {
   readReplaySource,
   replaySourceOf
 } from '../../common/replay/replaySource'
-import {
-  SCORING_FEATURE_HEADER,
-  SCORING_FEATURES
-} from '../../common/scoring/teamRecord'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { REPLAY_TEAMS } from '../../test/replayGameFixture'
 import {
   addGame,
@@ -112,6 +110,34 @@ describe('unified box-score HTTP resource', function () {
         ...(protocol == null ? {} : { [PROTOCOL_HEADER]: protocol })
       }
     })
+  /** An API key and a machine token of this person's. */
+  const addReaders = async (
+    userId: string
+  ): Promise<{ apiKey: string; machine: string }> => {
+    const apiKey = `${USER_API_KEY_PREFIX}${makeToken()}`
+    const machine = makeToken()
+    await db
+      .insertInto('user_api_keys')
+      .values({
+        id: makeId('userApiKey'),
+        user_id: userId,
+        name: 'Replay reader',
+        token_hash: hashToken(apiKey),
+        secret_sealed: 'unused-test-seal',
+        permissions: ['gameEvents:read']
+      })
+      .execute()
+    await db
+      .insertInto('api_tokens')
+      .values({
+        id: makeId('apiToken'),
+        user_id: userId,
+        label: 'Replay reader',
+        token_hash: hashToken(machine)
+      })
+      .execute()
+    return { apiKey, machine }
+  }
   it('serves imported inning scores even when player details are incomplete', async () => {
     const answer = await client.gameStatistics(gameId)
     expect(answer.line.steps.map(step => step.line.away.r)).deep.equals([1, 2])
@@ -285,6 +311,50 @@ describe('unified box-score HTTP resource', function () {
     }
   })
 
+  it('replays a game with an override that keeps the runners to an API key and a machine, and asks a person’s older app to update', async () => {
+    const context = await addScorableTeams(db, {
+      away: 'Visitors',
+      home: 'Hosts'
+    })
+    const actor = await addPerson(db, 'kept-bases-owner', {
+      owns: context.teams.home.id
+    })
+    const id = await addGame(db, {
+      awayTeamId: context.teams.away.id,
+      homeTeamId: context.teams.home.id,
+      startAt: new Date(epoch)
+    })
+    await scoreDirectly(db, id, context, [
+      { type: 'pitch', call: 'B' },
+      { type: 'gameFlow', kind: 'override', outs: 2, keepBases: true }
+    ])
+    const { apiKey, machine } = await addReaders(actor.userId)
+    // No request here names a scoring feature.
+    for (const token of [apiKey, machine]) {
+      const playback = await get(
+        `/games/${id}/box-score?view=playback`,
+        token,
+        null
+      )
+      expect(playback.status).equals(200)
+      const { source } = await playback.json()
+      expect(JSON.stringify(source)).includes('"keepBases":true')
+      expect((await get(`/games/${id}/events`, token, null)).status).equals(409)
+    }
+    const refused = await get(
+      `/games/${id}/box-score?view=playback`,
+      actor.token
+    )
+    expect(refused.status).equals(503)
+    expect(JSON.stringify(await refused.json())).includes('updateRequired')
+    expect((await get(`/games/${id}/events`, actor.token)).status).equals(409)
+    for (const view of ['board', 'line'])
+      expect(
+        (await get(`/games/${id}/box-score?view=${view}`, actor.token)).status,
+        view
+      ).equals(200)
+  })
+
   it('requires protocol 7 for every replay', async () => {
     const context = await addScorableTeams(db, {
       away: 'Visitors',
@@ -358,28 +428,7 @@ describe('unified box-score HTTP resource', function () {
     await refused(await read('playback', 6))
     expect((await read('events', 7)).status).equals(200)
     expect((await read('playback', 7)).status).equals(200)
-    const apiKey = `${USER_API_KEY_PREFIX}${makeToken()}`
-    const machine = makeToken()
-    await db
-      .insertInto('user_api_keys')
-      .values({
-        id: makeId('userApiKey'),
-        user_id: actor.userId,
-        name: 'Replay reader',
-        token_hash: hashToken(apiKey),
-        secret_sealed: 'unused-test-seal',
-        permissions: ['gameEvents:read']
-      })
-      .execute()
-    await db
-      .insertInto('api_tokens')
-      .values({
-        id: makeId('apiToken'),
-        user_id: actor.userId,
-        label: 'Replay reader',
-        token_hash: hashToken(machine)
-      })
-      .execute()
+    const { apiKey, machine } = await addReaders(actor.userId)
     for (const token of [apiKey, machine]) {
       for (const path of ['events', 'box-score?view=playback']) {
         // Exempt: no protocol header at all.

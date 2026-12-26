@@ -4,7 +4,10 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { dictatingHealth, fakeDictation } from '../../test/dictationFakes'
+import { pass } from '../../test/easedIn'
+import { layOutAll, preferMotion, settle } from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { AskCard } from './DictationButton'
@@ -96,6 +99,27 @@ describe('the roster chat', function () {
     expect(getComputedStyle(problem).color).equals(rgb(MESSAGE_COLOR))
   })
 
+  it('fades the dots of a sentence being worked out into its words', async function () {
+    const heard = (said: string): ChatTurn[] => [{ key: 0, said, lines: [] }]
+    await render(<RosterChat turns={heard('…')} />)
+    await render(<RosterChat turns={heard('Put Judge fourth')} />)
+    // The dots are still drawn, on their way out, and answer to no name.
+    const [said, ...others] = all('Roster chat said')
+    expect(others).has.length(0)
+    expect(said.textContent).equals('Put Judge fourth')
+    const layer = said.parentElement!
+    expect(Number(getComputedStyle(layer).opacity)).lessThan(1)
+    const dots = layer.previousElementSibling!
+    expect(dots.textContent).equals('…')
+    expect(dots.getAttribute('aria-hidden')).equals('true')
+    // More words of the same sentence are drawn at once.
+    await render(<RosterChat turns={heard('Put Judge fourth, Soto fifth')} />)
+    expect(all('Roster chat said')[0]).equals(said)
+    await pass(400)
+    expect(dots.isConnected).equals(false)
+    expect(getComputedStyle(layer).opacity).equals('1')
+  })
+
   it('keeps every turn, and draws a question inside it', async function () {
     let chosen = -1
     await render(
@@ -180,6 +204,127 @@ describe('the roster chat', function () {
     await draw()
     expect(node('Close dictation')).equals(null)
   })
+
+  /** The chat's own fade: the box around the outline. */
+  const fade = (): number =>
+    Number(getComputedStyle(node('Dictation chat')!.parentElement!).opacity)
+  const question = (words: string): React.ReactElement => (
+    <AskCard
+      question={words}
+      options={['Away', 'Home', 'Neither']}
+      onChoose={() => undefined}
+      onDismiss={() => undefined}
+    />
+  )
+
+  for (const reduced of [false, true])
+    it(
+      `fades in with the first dictation and out with its last turns${
+        reduced ? ' with Reduce Motion' : ''
+      }`,
+      steadily(async () => {
+        const restore = preferMotion(reduced)
+        try {
+          await render(<RosterChat turns={[]} />)
+          await render(<RosterChat turns={turns} />)
+          expect(fade()).lessThan(0.5)
+          await settle()
+          expect(fade()).equals(1)
+          await render(<RosterChat turns={[]} />)
+          // Still there as it was, taking no taps and unread.
+          expect(all('Roster chat said')).has.length(2)
+          const box = node('Dictation chat')!.parentElement!
+          expect(box.style.pointerEvents).equals('none')
+          expect(box.getAttribute('aria-hidden')).equals('true')
+          await settle(50)
+          expect(fade()).greaterThan(0).and.lessThan(1)
+          await settle()
+          expect(node('Dictation chat')).equals(null)
+        } finally {
+          restore()
+        }
+      })
+    )
+
+  it(
+    'turns back when a dictation comes while it fades out',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        await render(<RosterChat turns={turns} />)
+        await render(<RosterChat turns={[]} />)
+        await settle(40)
+        await render(<RosterChat turns={turns.slice(1)} />)
+        await settle()
+        expect(fade()).equals(1)
+        expect(all('Roster chat said')).has.length(1)
+      } finally {
+        restore()
+      }
+    })
+  )
+
+  it('grows for a question and shrinks when it is answered, and swaps one question for the next', async function () {
+    const restore = preferMotion(false)
+    try {
+      await render(<RosterChat turns={turns} />)
+      await settle()
+      expect(node('Dictation question')).equals(null)
+      await render(
+        <RosterChat turns={turns} ask={question('Which Freeman?')} askKey="1" />
+      )
+      await layOutAll()
+      await settle()
+      await render(
+        <RosterChat turns={turns} ask={question('Which Betts?')} askKey="2" />
+      )
+      // The old words fade out over the new, their buttons dead.
+      const asked = [
+        ...host.querySelectorAll<HTMLElement>(
+          '[aria-label="Dictation question"]'
+        )
+      ]
+      expect(asked).has.length(2)
+      const old = asked.find(each =>
+        String(each.textContent).includes('Freeman')
+      )!
+      expect(old.closest('[aria-hidden="true"]')).not.equals(null)
+      await settle()
+      expect(host.textContent).not.includes('Freeman')
+      await render(<RosterChat turns={turns} />)
+      expect(host.textContent).includes('Which Betts?')
+      await settle(500)
+      expect(node('Dictation question')).equals(null)
+    } finally {
+      restore()
+    }
+  })
+
+  it('gives the question its room in a short window: only the turns are cut, the oldest first', async function () {
+    await render(
+      <RosterChat
+        turns={turns}
+        ask={question('Which Freeman?')}
+        onClose={() => undefined}
+      />
+    )
+    const [box] = all('Roster chat turns')
+    expect(box.style.flexShrink).equals('1')
+    expect(box.style.minHeight).equals('0px')
+    expect(getComputedStyle(box).overflowY).equals('hidden')
+    expect(box.style.justifyContent).equals('flex-end')
+    // The question is outside what shrinks, and shrinks for nothing.
+    const neither = node('Neither')!
+    expect(box.contains(neither)).equals(false)
+    for (
+      let at = neither.parentElement;
+      at != null && at !== node('Dictation chat');
+      at = at.parentElement
+    )
+      expect(getComputedStyle(at).flexShrink).equals('0')
+    // The outline shrinks to its window, for the turns to give way in.
+    expect(node('Dictation chat')!.style.flexShrink).equals('1')
+  })
 })
 
 describe('the roster chat on the roster screen', function () {
@@ -261,6 +406,7 @@ describe('the roster chat on the roster screen', function () {
     await act(async () => {
       node('Save Rosters')!.click()
     })
+    await settle()
     expect(node('Dictation chat')).equals(null)
   })
 
@@ -283,8 +429,17 @@ describe('the roster chat on the roster screen', function () {
   it('says nothing on a Cancel before any dictation', async function () {
     const screen = await coachScreen()
     await act(async () => {
+      node('Lineup')!.click()
+    })
+    await settle()
+    await act(async () => {
+      host.querySelector<HTMLElement>('[aria-label^="Remove "]')!.click()
+    })
+    await settle()
+    await act(async () => {
       node('Cancel')!.click()
     })
+    await settle()
     expect(screen.reloads()).equals(1)
     expect(node('Dictation chat')).equals(null)
   })
@@ -309,6 +464,7 @@ describe('the roster chat on the roster screen', function () {
     await act(async () => {
       node('Close dictation')!.click()
     })
+    await settle()
     expect(node('Dictation chat')).equals(null)
     expect(saved()).equals(null)
     await screen.say()
@@ -316,6 +472,7 @@ describe('the roster chat on the roster screen', function () {
     await act(async () => {
       all('Roster chat said')[0].click()
     })
+    await settle()
     expect(node('Dictation chat')).equals(null)
     // A note opens nothing while it is closed.
     await act(async () => {
@@ -381,6 +538,7 @@ describe('the roster chat on the roster screen', function () {
     await act(async () => {
       node('This #3')!.click()
     })
+    await settle(500)
     expect(node('Dictation question')).equals(null)
     expect(all('Roster chat line')[0].textContent).includes('to 3B')
     expect(node('Dictation chat')).not.equals(null)
@@ -388,6 +546,7 @@ describe('the roster chat on the roster screen', function () {
     await act(async () => {
       node('Close dictation')!.click()
     })
+    await settle()
     expect(node('Dictation chat')).equals(null)
     expect(node('Dictation question')).equals(null)
   })

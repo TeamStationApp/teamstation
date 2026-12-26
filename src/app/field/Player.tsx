@@ -14,7 +14,9 @@ import { BattingPose, DroppedBat } from './BattingPose'
 import {
   advancePlayerFrame,
   advancingMotion,
-  type FieldPlayer
+  type FieldPlayer,
+  onHisWay,
+  takeUp
 } from './fieldModel'
 import { fieldPalette as p } from './fieldPalette'
 import { makePlayerLabel } from './playerLabels'
@@ -159,7 +161,12 @@ export function Player({
       if (arrived && motion != null)
         onMovementComplete?.(motion.id, motion.generation)
       // A first frame with a zero delta still needs another frame to move.
-      if (player.speed > 0 || (motion != null && !arrived)) invalidate()
+      if (
+        player.speed > 0 ||
+        (motion != null && !arrived) ||
+        (player.pose?.run == null && onHisWay(player))
+      )
+        invalidate()
     }
     // Only a frame that leaves the command unfinished continues it.
     moving.current = activeMotionTime && motion != null && !arrived
@@ -227,12 +234,26 @@ export function Player({
   const x = player.position.x
   const z = player.position.z
   const placed = useRef({ x, z })
+  const drawn = useRef<FieldPlayer | undefined>(undefined)
+  useLayoutEffect(() => {
+    takeUp(player, drawn.current)
+    drawn.current = player
+  }, [player])
   useLayoutEffect(() => {
     if (placed.current.x === x && placed.current.z === z) return
     placed.current = { x, z }
-    root.current?.position.set(x, TERRAIN.players, z)
+    const { position } = latest.current
+    root.current?.position.set(position.x, TERRAIN.players, position.z)
     invalidate()
   }, [x, z, invalidate])
+  // A standing player given somewhere else to be needs a frame to set off.
+  const targetX = player.target.x
+  const targetZ = player.target.z
+  useLayoutEffect(() => {
+    const { position } = latest.current
+    if (!paused && (position.x !== targetX || position.z !== targetZ))
+      invalidate()
+  }, [targetX, targetZ, paused, invalidate])
   return (
     <PlayerBody
       id={player.id}

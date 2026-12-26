@@ -3,16 +3,14 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import type { ScoringState } from './scoringTypes'
-import {
-  RunnerRosterSheet,
-  TiebreakerBases,
-  TiebreakerSetupSheet
-} from './TiebreakerSheets'
+import { TiebreakerBases, TiebreakerSheet } from './TiebreakerSheets'
 import { useTiebreakerSetup } from './useTiebreakerSetup'
 
 let root: Root | undefined
@@ -171,6 +169,7 @@ describe('tiebreaker selection lifecycle', () => {
     let canceled = false
     await mount(
       <TiebreakerBases
+        shown
         projection={{
           width: 390,
           height: 844,
@@ -224,6 +223,7 @@ describe('tiebreaker selection lifecycle', () => {
   it('draws the bases and their Cancel above the controls the field draws after them', async () => {
     await mount(
       <TiebreakerBases
+        shown
         projection={{
           width: 390,
           height: 844,
@@ -242,48 +242,186 @@ describe('tiebreaker selection lifecycle', () => {
     const cancel = document.querySelector<HTMLElement>(
       '[aria-label="Cancel runner placement"]'
     )!
-    // The overlay is the cancel button's parent: above the controls, and
-    // passing every other touch through to them and the field.
-    const overlay = cancel.parentElement!
+    // Above the controls is the overlay's outermost view, which they are
+    // drawn beside: one inside it is only above what the overlay holds.
+    const layer = cancel.parentElement!
+    const overlay = layer.parentElement!
+    expect(overlay.parentElement!.children.length).equals(1)
     expect(window.getComputedStyle(overlay).zIndex).equals('1')
     // box-none, as React Native for Web draws it: the overlay takes no
     // touch, its buttons do.
     expect(window.getComputedStyle(overlay).pointerEvents).equals('none')
+    expect(window.getComputedStyle(layer).pointerEvents).equals('none')
     expect(window.getComputedStyle(cancel).pointerEvents).equals('auto')
     expect(window.getComputedStyle(cancel).backgroundColor).not.equals('')
     expect(window.getComputedStyle(cancel).backgroundColor).not.equals(
       'rgba(0, 0, 0, 0)'
     )
   })
+  /** The tiebreaker's sheet with what it is asked, and what was chosen in it. */
+  function sheet(
+    props: Partial<React.ComponentProps<typeof TiebreakerSheet>>
+  ): React.ReactElement {
+    return (
+      <TiebreakerSheet
+        mode={undefined}
+        session={scoringSession(gameFixture)}
+        outs={1}
+        onPlace={() => undefined}
+        onOuts={() => undefined}
+        onClose={() => undefined}
+        onChoose={() => undefined}
+        onBack={() => undefined}
+        {...props}
+      />
+    )
+  }
+  const redraw = async (view: React.ReactElement): Promise<void> => {
+    await step(() => {
+      root!.render(<ThemeProvider>{view}</ThemeProvider>)
+    })
+  }
+  const settle = async (ms = 20): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  const node = (label: string): HTMLElement | null =>
+    document.querySelector(`[aria-label="${label}"]`)
+
+  for (const reduced of [false, true])
+    it(
+      `only fades the bases in and out, where they stand, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        preferMotion(reduced)
+        try {
+          const bases = (shown: boolean): React.ReactElement => (
+            <TiebreakerBases
+              shown={shown}
+              projection={{
+                width: 390,
+                height: 844,
+                bases: [
+                  { x: 0, y: 0 },
+                  { x: 280, y: 400 },
+                  { x: 195, y: 350 },
+                  { x: 110, y: 400 }
+                ]
+              }}
+              occupied={[null, null, null]}
+              onChoose={() => undefined}
+              onCancel={() => undefined}
+            />
+          )
+          const first = (): HTMLElement | null => node('Place runner on 1B')
+          /** How it is drawn: where, how strong, and whether anything moves it. */
+          const drawn = (): { opacity: number; moved: string[] } => {
+            let opacity = 1
+            const moved: string[] = []
+            expect(first()!.style.left).equals('252px')
+            for (let at = first(); at != null; at = at.parentElement) {
+              const look = getComputedStyle(at)
+              if (look.opacity !== '') opacity *= Number(look.opacity)
+              if (!['', 'none'].includes(look.transform))
+                moved.push(look.transform)
+            }
+            return { opacity, moved }
+          }
+          await mount(bases(false))
+          await settle()
+          expect(first()).equals(null)
+          await redraw(bases(true))
+          expect(drawn().opacity).lessThan(0.5)
+          await settle(60)
+          expect(drawn().opacity).greaterThan(0).and.lessThan(1)
+          expect(drawn().moved).deep.equals([])
+          await settle(300)
+          expect(drawn()).deep.equals({ opacity: 1, moved: [] })
+          await redraw(bases(false))
+          await settle(48)
+          expect(drawn().opacity).greaterThan(0).and.lessThan(1)
+          expect(drawn().moved).deep.equals([])
+          await settle(300)
+          expect(first()).equals(null)
+        } finally {
+          restoreMotion()
+        }
+      })
+    )
+
   it('shows an empty runner roster and actionable setup errors without fabricating a player', async () => {
     const session = scoringSession(gameFixture)
     session.liveData.boxscore.teams.away.battingOrder = []
-    await mount(
-      <RunnerRosterSheet
-        session={session}
-        base={3}
-        onChoose={() => undefined}
-        onClose={() => undefined}
-        problem="Try another base"
-      />
-    )
+    await mount(sheet({ mode: 3, session, problem: 'Try another base' }))
     expect(document.body.textContent).includes(
       'No eligible players in the batting order.'
     )
     expect(document.body.textContent).includes('Try another base')
-    await step(() => {
-      root!.render(
-        <ThemeProvider>
-          <TiebreakerSetupSheet
-            outs={1}
-            problem="Please try again"
-            onClose={() => undefined}
-            onPlace={() => undefined}
-            onOuts={() => undefined}
-          />
-        </ThemeProvider>
-      )
-    })
+    await redraw(sheet({ mode: 'settings', problem: 'Please try again' }))
     expect(document.body.textContent).includes('Please try again')
+  })
+  it('asks for a runner two to a row, and takes the choice back to the setup in the same sheet', async () => {
+    const calls: string[] = []
+    const session = scoringSession(gameFixture)
+    session.gameData.players[9].jersey = ''
+    const drawn = (
+      mode: 'settings' | 'bases' | number | undefined
+    ): React.ReactElement =>
+      sheet({
+        mode,
+        session,
+        onPlace: () => calls.push('place'),
+        onOuts: outs => calls.push(`outs ${outs}`),
+        onClose: () => calls.push('close'),
+        onChoose: id => calls.push(`runner ${id}`),
+        onBack: () => calls.push('back')
+      })
+    await mount(drawn(2))
+    const options = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label^="Select runner"]')
+    ]
+    expect(options.length).greaterThan(2)
+    for (const [index, option] of options.entries()) {
+      expect(window.getComputedStyle(option).backgroundColor).equals(
+        'rgb(102, 102, 102)'
+      )
+      const row = option.parentElement!.parentElement!
+      expect(row.childElementCount, 'a row keeps two columns').equals(2)
+      expect(window.getComputedStyle(row).gap).equals('16px')
+      expect(row.contains(options[index - (index % 2)])).equals(true)
+    }
+    await step(() => {
+      options[0].click()
+    })
+    expect(calls.at(-1)).match(/^runner \d+$/)
+    await step(() => {
+      node('Cancel')!.click()
+    })
+    expect(calls.at(-1)).equals('back')
+    expect(node('End Game')).equals(null)
+
+    const open = document.querySelector('[data-testid="Scoring sheet"]')
+    await redraw(drawn('settings'))
+    await settle(300)
+    expect(document.querySelector('[data-testid="Scoring sheet"]')).equals(open)
+    expect(document.querySelector('[aria-label^="Select runner"]')).equals(null)
+    await step(() => {
+      node('Place runner on base')!.click()
+    })
+    expect(calls.at(-1)).equals('place')
+    await step(() => {
+      node('Set Outs 2')!.click()
+    })
+    expect(calls.at(-1)).equals('outs 2')
+    await step(() => {
+      node('Cancel')!.click()
+    })
+    expect(calls.at(-1)).equals('close')
+    expect(node('End Game')).equals(null)
+
+    // The bases are chosen on the field, with the sheet gone.
+    await redraw(drawn('bases'))
+    await settle()
+    expect(document.querySelector('[data-testid="Scoring sheet"]')).equals(null)
   })
 })

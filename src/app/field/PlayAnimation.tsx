@@ -14,7 +14,7 @@ import {
 } from '../scoring/scoringPresentation'
 import { battingPose, buntingPose, pitchingPose } from './athletePose'
 import { BALL_CONTACT } from './ballArcModel'
-import { fielderKey, type FieldPlayer } from './fieldModel'
+import { fielderKey, type FieldPlayer, onHisWay } from './fieldModel'
 import {
   DEFENDER_SPEED,
   sampleHit,
@@ -40,6 +40,7 @@ export function PlayAnimation({
 }): React.ReactElement {
   const runtime = useRef(presentationRuntime())
   const skipElapsed = useRef(true)
+  const started = useRef(false)
   const ball = useRef<Mesh>(null)
   const material = ballLook()
   const camera = useThree(state => state.camera)
@@ -63,6 +64,25 @@ export function PlayAnimation({
   }, [paused, invalidate])
   // Update the shared pose before persistent Player/AthleteRig mesh subscribers.
   useFrame((_, dt) => {
+    // The picture starts once everyone it needs is in place: before a pitch
+    // or a swing, whoever an Undo or a closed double play still has running;
+    // before a throw, the fielders alone. One with no part in it, off to the
+    // dugout, is not waited for, and nobody is by a dictated one.
+    if (
+      !started.current &&
+      sequence.dictated !== true &&
+      players.some(
+        player =>
+          onHisWay(player) &&
+          (player.team === 'defense' ||
+            (sequence.kind !== 'throw' &&
+              sequence.players.some(item => item.id === player.id)))
+      )
+    ) {
+      if (!paused) invalidate()
+      return
+    }
+    started.current = true
     const frame = stepPresentation(
       runtime.current,
       sequence,
@@ -163,7 +183,12 @@ export function PlayAnimation({
             player.pose.athleteHeading = sequence.heading
           }
         }
-        if (sequence.stage === 'tag' && player.playerId === sequence.runner) {
+        // A runner walking off or running back for an answer moves himself.
+        if (
+          (sequence.stage === 'tag' || sequence.runs === true) &&
+          player.playerId === sequence.runner &&
+          !onHisWay(player)
+        ) {
           player.position = {
             x:
               sequence.runnerFrom.x +
@@ -180,8 +205,21 @@ export function PlayAnimation({
           player.stride = runtime.current.elapsedMs * 0.012
           player.pose.run = sample.runnerProgress < 1 ? 1 : 0
         }
-        if (fielderKey(player) === sequence.receiver)
+        if (fielderKey(player) === sequence.receiver) {
           player.pose.catch = sample.progress > 0.8 ? 1 : 0
+          const from = sequence.receiverFrom
+          if (from != null) {
+            const { to } = sequence
+            player.position = {
+              x: from.x + (to.x - from.x) * sample.runnerProgress,
+              z: from.z + (to.z - from.z) * sample.runnerProgress
+            }
+            player.target = { ...player.position }
+            player.heading = Math.atan2(to.x - from.x, to.z - from.z)
+            player.stride = runtime.current.elapsedMs * 0.012
+            player.pose.run = sample.runnerProgress < 1 ? 1 : 0
+          }
+        }
       }
       if (
         sequence.kind === 'hit' &&

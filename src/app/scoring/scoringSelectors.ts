@@ -83,6 +83,16 @@ export function scoreboardFor(session: ScoringSessionState): ScoreboardState {
 }
 
 /**
+ * Whether anyone's movement still holds up the scorer. A runner walking off or
+ * coming back after an answer or an Undo (`answer`) does not.
+ */
+export function movingOn(state: ScoringSnapshot): boolean {
+  return state.motions.some(
+    motion => !motion.complete && motion.purpose !== 'answer'
+  )
+}
+
+/**
  * Whether the screen is between plays, as More asks before any of its
  * actions: nothing being scored, drafted, dragged or still moving.
  */
@@ -92,7 +102,7 @@ export function playSettled(state: ScoringSnapshot): boolean {
     state.moreDraft == null &&
     state.runnerDraft == null &&
     state.activeGesture !== true &&
-    !state.motions.some(motion => !motion.complete)
+    !movingOn(state)
   )
 }
 
@@ -106,6 +116,6 @@ export function bottomActionsAllowed(state: ScoringSnapshot): boolean {
     state.runnerAction == null &&
     state.runnerDraft == null &&
     state.moreDraft == null &&
-    !state.motions.some(motion => !motion.complete)
+    !movingOn(state)
   )
 }

@@ -62,7 +62,8 @@ describe('real dictated fielder choice animation and defensive credits', functio
           model: 'claude-haiku-5-5',
           api: 'messages',
           tools: toolSchema().filter(t => t.name !== 'lineup'),
-          rosterTools: rosterToolSchema()
+          rosterTools: rosterToolSchema(),
+          keepsBases: true
         },
         `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
         example.said

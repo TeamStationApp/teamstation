@@ -637,6 +637,20 @@ describe('api client', function () {
     ])
   })
 
+  it('gives up on a game plan’s save that gets no answer by the deadline, as with no signal', async function () {
+    const stalled = new TeamStationClient({
+      baseUrl: 'http://example.com/api/v1',
+      fetch: async () => await new Promise<Response>(() => {}),
+      requestDeadlineMs: 20
+    })
+    const failed: unknown = await stalled
+      .saveGamePlan('g1', 't1', { enabled: false, innings: 6, rows: [] })
+      .catch((error: unknown) => error)
+    expect(failed).instanceOf(HttpError)
+    expect((failed as HttpError).code).equals('offline')
+    expect(stalled.offline).equals(true)
+  })
+
   it('gives up on a push registration call that gets no answer by the deadline', async function () {
     // A stalled link: the request leaves and nothing ever comes back.
     const stalled = new TeamStationClient({

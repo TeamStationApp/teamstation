@@ -1,18 +1,44 @@
 import { create } from '@react-three/test-renderer'
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { after, before, describe, it } from 'mocha'
 import React from 'react'
 
-import { completeMotions } from '../../test/scoringHelpers'
+import { completeMotions, singleCorrection } from '../../test/scoringHelpers'
+import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringSession } from '../../test/scoringSession'
-import { advancePlayer } from '../field/fieldModel'
+import {
+  advancePlayer,
+  BASES,
+  type FieldPlayer,
+  onHisWay,
+  takeUp
+} from '../field/fieldModel'
 import { FieldScene } from '../field/FieldScene'
 import { Player } from '../field/Player'
 import { gameFixture } from './isUnscoredGame.test'
+import { overrideDraftOf } from './overrideModel'
 import { initialScoringState, scoringReducer } from './scoringMachine'
-import { scoringFieldPlayers } from './scoringMotion'
+import { returnPlayers, scoringFieldPlayers } from './scoringMotion'
 import { playerRef } from './scoringSelectors'
+import type { ScoringEvent, ScoringState } from './scoringTypes'
+/** The field asks the browser for a frame once it is warm; Node has none. */
+function standInFrames(): void {
+  const saved = [
+    globalThis.requestAnimationFrame,
+    globalThis.cancelAnimationFrame
+  ] as const
+  before(function () {
+    globalThis.requestAnimationFrame ??= () => 0
+    globalThis.cancelAnimationFrame ??= () => undefined
+  })
+  after(function () {
+    ;[globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = saved
+  })
+}
+
 describe('owned runner animations', function () {
+  standInFrames()
+
   it('finishes a strikeout between sparse field frames before accepting strike one for the next batter', async function () {
     let state = initialScoringState(scoringSession(gameFixture), true)
     const nextPitch = { type: 'PITCH', kind: 'called' } as const
@@ -290,5 +316,883 @@ describe('owned runner animations', function () {
     expect(
       scoringFieldPlayers(state).some(player => player.playerId === 4)
     ).equals(false)
+  })
+})
+
+describe('running back after a double play', function () {
+  standInFrames()
+  /** A game with runners on, and `kind` chosen from Swing in Play. */
+  function doublePlay(
+    kind: '6-4-3' | '1-2-3' | '5-4',
+    loaded = true,
+    presentations = false
+  ): ScoringState {
+    const state = initialScoringState(
+      scoringSession(gameFixture),
+      presentations
+    )
+    const { offense } = state.session.liveData.linescore
+    offense.first = playerRef(state.session, 2)
+    if (loaded) {
+      offense.second = playerRef(state.session, 3)
+      offense.third = playerRef(state.session, 4)
+    }
+    return scoringReducer(state, {
+      type: 'DOUBLE_PLAY',
+      kind,
+      contactKind: 'swing'
+    })
+  }
+  const release = (state: ScoringState): ScoringState =>
+    scoringReducer(state, {
+      type: 'TRAJECTORY',
+      angle: 5,
+      generation: state.generation,
+      dragged: true
+    })
+  /** Every picture and motion of `state` played to its end. */
+  function shown(state: ScoringState): ScoringState {
+    for (let count = 0; count < 12 && state.presentation != null; count++) {
+      const { id, stage, generation } = state.presentation
+      state = scoringReducer(state, {
+        type: 'PRESENTATION_DONE',
+        id,
+        generation,
+        stage
+      })
+    }
+    return completeMotions(state)
+  }
+  const answer = (
+    state: ScoringState,
+    id: number,
+    decision: 'safe' | 'out' | 'back'
+  ): ScoringState =>
+    scoringReducer(state, {
+      type: 'CHAIN_DECIDE',
+      id,
+      decision,
+      generation: state.generation
+    })
+  /** Everyone run on to where he is going. */
+  function arrive(players: FieldPlayer[]): FieldPlayer[] {
+    for (const player of players)
+      for (let count = 0; count < 2000; count++) advancePlayer(player, 0.05)
+    return players
+  }
+  const of = (players: FieldPlayer[], id: number): FieldPlayer =>
+    players.find(player => player.playerId === id && player.team === 'runner')!
+  const near = (player: FieldPlayer, point: { x: number; z: number }): number =>
+    Math.hypot(player.position.x - point.x, player.position.z - point.z)
+
+  it('walks a runner put out off the field once, through the throws after it', function () {
+    for (const [kind, id, base] of [
+      ['5-4', 3, 3],
+      ['1-2-3', 4, 0]
+    ] as const) {
+      let state = release(doublePlay(kind, true, true))
+      let players = scoringFieldPlayers(state)
+      let walking = false
+      let pictures = 0
+      for (let count = 0; count < 12 && state.presentation != null; count++) {
+        const { id: picture, stage, generation } = state.presentation
+        state = scoringReducer(state, {
+          type: 'PRESENTATION_DONE',
+          id: picture,
+          generation,
+          stage
+        })
+        const drawn = players
+        players = scoringFieldPlayers(state, drawn)
+        const out = state.session.pending?.movements.some(
+          move => move.playerId === id && move.decision === 'out'
+        )
+        if (out !== true) continue
+        const runner = of(players, id)
+        if (walking) {
+          expect(runner.position, `${kind} goes on`).deep.equals(
+            of(drawn, id).position
+          )
+          pictures++
+        } else expect(near(runner, BASES[base]), kind).lessThan(0.01)
+        walking = true
+        for (let step = 0; step < 3; step++) advancePlayer(runner, 0.05)
+        expect(near(runner, BASES[base]), kind).greaterThan(1)
+      }
+      expect(pictures, kind).at.least(1)
+      const command = state.motions.find(motion => motion.playerId === id)!
+      const last = of(players, id)
+      expect(last.motion?.id, kind).equals(command.id)
+      expect(last.target, kind).deep.equals(command.waypoints.at(-1))
+    }
+  })
+
+  it('stands the runner from 3rd on the plate until he is answered', function () {
+    for (const kind of ['5-4', '6-4-3'] as const) {
+      const asked = completeMotions(release(doublePlay(kind)))
+      expect(asked.phase).equals('chainDecision')
+      expect(near(of(scoringFieldPlayers(asked), 4), BASES[0]), kind).equals(0)
+    }
+  })
+
+  it('runs a runner answered Back from where he was drawn, and an Undo turns him round there', function () {
+    const asked = completeMotions(release(doublePlay('1-2-3')))
+    const before = scoringFieldPlayers(asked)
+    const back = answer(asked, 2, 'back')
+    const running = scoringFieldPlayers(back, before)
+    expect(near(of(running, 2), BASES[2])).equals(0)
+    for (let count = 0; count < 5; count++) advancePlayer(of(running, 2), 0.05)
+    const midway = { ...of(running, 2).position }
+    expect(near(of(running, 2), BASES[2])).greaterThan(0.5)
+    const undone = scoringReducer(back, { type: 'UNDO' })
+    const turned = of(scoringFieldPlayers(undone, running), 2)
+    expect(turned.position).deep.equals(midway)
+    expect(turned.motion?.answer).equals(true)
+    expect(turned.target).deep.equals(BASES[2])
+    // Another render of the same state goes on with the same run.
+    const again = scoringFieldPlayers(undone, [turned])
+    expect(of(again, 2).position).deep.equals(midway)
+  })
+
+  it('brings a scored runner back from the dugout after an Undo', function () {
+    const asked = completeMotions(release(doublePlay('5-4')))
+    const scored = completeMotions(answer(asked, 4, 'safe'))
+    expect(of(scoringFieldPlayers(scored), 4)).equals(undefined)
+    const undone = scoringReducer(scored, { type: 'UNDO' })
+    expect(undone.phase).equals('chainDecision')
+    const runner = of(
+      scoringFieldPlayers(undone, scoringFieldPlayers(scored)),
+      4
+    )
+    expect(Math.abs(runner.position.x)).greaterThan(20)
+    expect(runner.target).deep.equals(BASES[0])
+  })
+
+  it('takes everyone back from the relay to the trajectory without a jump', function () {
+    for (const kind of ['1-2-3', '5-4', '6-4-3'] as const) {
+      const asked = completeMotions(release(doublePlay(kind)))
+      const drawn = scoringFieldPlayers(asked)
+      const undone = scoringReducer(asked, { type: 'UNDO' })
+      expect(undone.phase).equals('trajectory')
+      const first = scoringFieldPlayers(undone, drawn)
+      for (const player of first) {
+        const old = drawn.find(item => item.id === player.id)
+        if (old != null && player.team === 'defense')
+          expect(near(player, old.position), `${kind} ${player.id}`).lessThan(
+            0.01
+          )
+      }
+      const settled = scoringFieldPlayers(completeMotions(undone))
+      const there = arrive(first)
+      for (const player of settled) {
+        const now = there.find(item => item.id === player.id)!
+        expect(near(now, player.position), `${kind} ${player.id}`).lessThan(
+          0.05
+        )
+      }
+    }
+  })
+
+  it('runs the fielders back to their positions once the play has closed, and to the play on Undo', function () {
+    const open = completeMotions(release(doublePlay('1-2-3')))
+    const waiting = completeMotions(
+      answer(completeMotions(answer(open, 3, 'safe')), 2, 'safe')
+    )
+    const drawn = scoringFieldPlayers(waiting)
+    const closed = scoringReducer(waiting, { type: 'CLOSE_PLAY' })
+    expect(closed.fieldersReturn).equals(true)
+    const first = scoringFieldPlayers(closed, drawn)
+    const moved = first.filter(
+      player =>
+        player.team === 'defense' &&
+        Math.hypot(
+          player.target.x - player.position.x,
+          player.target.z - player.position.z
+        ) > 0.5
+    )
+    expect(moved).length.greaterThan(1)
+    for (const player of moved) {
+      const old = drawn.find(item => item.id === player.id)!
+      expect(near(player, old.position)).equals(0)
+      advancePlayer(player, 0.05)
+      expect(near(player, old.position)).greaterThan(0)
+    }
+    // Reopened mid-run, each turns back from where he is.
+    const reopened = scoringReducer(closed, { type: 'UNDO' })
+    const back = scoringFieldPlayers(reopened, first)
+    for (const player of moved) {
+      const now = back.find(item => item.id === player.id)!
+      expect(near(now, player.position)).equals(0)
+      expect(now.target).deep.equals(
+        drawn.find(item => item.id === player.id)!.position
+      )
+    }
+  })
+
+  it('stores a pitch thrown at the close at once, with its picture taking up the fielders where they are', function () {
+    const state = shown(release(doublePlay('6-4-3', false, true)))
+    expect(state.phase).equals('ready')
+    expect(state.fieldersReturn).equals(true)
+    const shifted = scoringFieldPlayers(state).map(player =>
+      player.team === 'defense'
+        ? {
+            ...player,
+            position: { x: player.position.x + 3, z: player.position.z }
+          }
+        : player
+    )
+    const pitched = scoringReducer(state, { type: 'PITCH', kind: 'called' })
+    expect(pitched.presentation?.kind).equals('pitch')
+    const players = scoringFieldPlayers(pitched, shifted)
+    for (const player of players.filter(item => item.team === 'defense')) {
+      const old = shifted.find(item => item.id === player.id)!
+      expect(player.position).deep.equals(old.position)
+      expect(onHisWay(player)).equals(true)
+    }
+  })
+
+  it('starts what is pressed mid-run from where everyone is drawn when the field takes it up', async function () {
+    const asked = shown(release(doublePlay('1-2-3', true, true)))
+    const undone = scoringReducer(asked, { type: 'UNDO' })
+    const chosen = scoringReducer(undone, { type: 'UNDO' })
+    expect(chosen.phase).equals('ready')
+    const pitched = scoringReducer(chosen, { type: 'PITCH', kind: 'called' })
+    expect(pitched.presentation?.kind).equals('pitch')
+    let players = scoringFieldPlayers(asked)
+    const scene = (state: ScoringState): React.ReactElement =>
+      React.createElement(FieldScene, {
+        players,
+        presentation: state.presentation ?? undefined,
+        selected: '',
+        view: 'home',
+        zoom: 1,
+        onSelect: () => undefined,
+        activeMotionTime: true
+      })
+    const renderer = await create(scene(asked))
+    const drawn = (): Map<string, { x: number; z: number }> =>
+      new Map(
+        players.map(player => {
+          const { x, z } = renderer.scene.findByProps({
+            name: `player-${player.id}`
+          }).instance.position
+          return [player.id, { x, z }]
+        })
+      )
+    try {
+      await renderer.advanceFrames(1, 0.016)
+      players = scoringFieldPlayers(chosen, players)
+      await renderer.update(scene(chosen))
+      await renderer.advanceFrames(4, 0.016)
+      const running = players
+      const late = running.filter(onHisWay).map(player => player.id)
+      // The runners it had sent to second and third run back to first and second.
+      expect(late).length(2)
+      const pressed = drawn()
+      // The press is handled now, and rendered twice before the field has it.
+      players = scoringFieldPlayers(pitched, running)
+      players = scoringFieldPlayers(pitched, players)
+      const next = players
+      players = running
+      await renderer.advanceFrames(12, 0.016)
+      const before = drawn()
+      const moved = late.filter(id => {
+        const [a, b] = [pressed.get(id)!, before.get(id)!]
+        return Math.hypot(a.x - b.x, a.z - b.z) > 1
+      })
+      expect(moved).deep.equals(late)
+      players = next
+      await renderer.update(scene(pitched))
+      for (const id of moved) {
+        const player = next.find(item => item.id === id)!
+        expect(player.position, id).deep.equals(before.get(id))
+      }
+      await renderer.advanceFrames(1, 0.001)
+      const after = drawn()
+      for (const id of moved) {
+        const [a, b] = [before.get(id)!, after.get(id)!]
+        expect(Math.hypot(a.x - b.x, a.z - b.z), id).lessThan(0.1)
+      }
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+  it('takes up only a player who goes on from where he was drawn', function () {
+    const at = (x: number, more: Partial<FieldPlayer> = {}): FieldPlayer => ({
+      ...scoringFieldPlayers(doublePlay('1-2-3'))[0],
+      position: { x, z: 0 },
+      target: { x: 50, z: 0 },
+      ...more
+    })
+    const last = at(20)
+    takeUp(last)
+    expect(last.drawn).equals(true)
+    const placed = at(3)
+    takeUp(placed, last)
+    expect(placed.position.x).equals(3)
+    const other = at(3, { goesOn: true, id: 'someone-else' })
+    takeUp(other, last)
+    expect(other.position.x).equals(3)
+    // On the same run, he is headed where that run is by now.
+    const motion = {
+      id: 'm',
+      generation: 0,
+      waypoints: [
+        { x: 0, z: 0 },
+        { x: 50, z: 0 },
+        { x: 90, z: 0 }
+      ],
+      index: 2,
+      reported: false
+    }
+    const runner = at(60, { motion, target: { x: 90, z: 0 } })
+    takeUp(runner)
+    const again = at(40, { motion, goesOn: true })
+    takeUp(again, runner)
+    expect(again.position.x).equals(60)
+    expect(again.target.x).equals(90)
+    expect(again.goesOn).equals(undefined)
+  })
+
+  it('goes on with an answered runner’s run through the throw for the next one', function () {
+    const asked = shown(release(doublePlay('1-2-3', true, true)))
+    const back = answer(asked, 2, 'back')
+    const running = scoringFieldPlayers(back, scoringFieldPlayers(asked))
+    for (let count = 0; count < 5; count++) advancePlayer(of(running, 2), 0.05)
+    const midway = { ...of(running, 2).position }
+    let out = answer(back, 3, 'out')
+    if (out.phase === 'chooseDefender')
+      out = scoringReducer(out, {
+        type: 'DEFENDER',
+        id: out.session.liveData.linescore.defense['3B']!.id,
+        point: { ...BASES[3] },
+        generation: out.generation
+      })
+    expect(out.presentation?.kind).equals('throw')
+    const during = of(scoringFieldPlayers(out, running), 2)
+    expect(during.position).deep.equals(midway)
+    expect(during.motion?.answer).equals(true)
+    const done = scoringReducer(out, {
+      type: 'MOTION_DONE',
+      id: during.motion!.id,
+      generation: during.motion!.generation
+    })
+    expect(done.presentation?.id).equals(out.presentation?.id)
+    expect(
+      done.motions.some(motion => motion.playerId === 2 && !motion.complete)
+    ).equals(false)
+  })
+
+  it('stores a trajectory released while everyone still runs back, and goes on from where they are', function () {
+    for (const kind of ['1-2-3', '5-4'] as const) {
+      const undone = scoringReducer(
+        shown(release(doublePlay(kind, true, true))),
+        {
+          type: 'UNDO'
+        }
+      )
+      expect(undone.phase, kind).equals('trajectory')
+      const running = scoringFieldPlayers(
+        undone,
+        scoringFieldPlayers(shown(release(doublePlay(kind, true, true))))
+      )
+      for (const player of running) advancePlayer(player, 0.05)
+      const hit = release(undone)
+      expect(hit.presentation?.kind, kind).equals('hit')
+      const players = scoringFieldPlayers(hit, running)
+      const late = players.filter(onHisWay)
+      expect(
+        late.some(player => player.team === 'runner'),
+        kind
+      ).equals(true)
+      expect(
+        late.some(player => player.team === 'defense'),
+        kind
+      ).equals(true)
+      for (const player of late)
+        expect(player.position, `${kind} ${player.id}`).deep.equals(
+          running.find(item => item.id === player.id)!.position
+        )
+    }
+  })
+
+  /** A 1-2-3 undone to before it was chosen, its runners still on the way back. */
+  function runningBack(): ScoringState {
+    const asked = completeMotions(release(doublePlay('1-2-3')))
+    const ready = scoringReducer(scoringReducer(asked, { type: 'UNDO' }), {
+      type: 'UNDO'
+    })
+    expect(ready.phase).equals('ready')
+    expect(ready.motions.filter(motion => !motion.complete)).not.length(0)
+    return ready
+  }
+  const edits: Record<string, (state: ScoringState) => ScoringEvent> = {
+    'a roster save': state => ({
+      type: 'ROSTER',
+      draft: structuredClone(state.session)
+    }),
+    'an override that moves nobody': state => ({
+      type: 'OVERRIDE',
+      draft: { ...overrideDraftOf(state.session), awayScore: 3 }
+    }),
+    'Set Outs': () => ({ type: 'TIEBREAKER_OUTS', outs: 1 }),
+    'a said override without bases': () => ({
+      type: 'DICTATED',
+      transcript: 'There should be one out.',
+      actions: [
+        { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true }
+      ]
+    }),
+    'an inning plan': state => ({
+      type: 'PLAN_INNING',
+      side: 'home',
+      inning: 1,
+      column: PLAN_SWAPPED.map((cell, at) => {
+        const { fullName, jersey } = state.session.gameData.players[10 + at]
+        return { player: { gumboId: null, fullName, jersey }, cell }
+      })
+    })
+  }
+  for (const [name, edit] of Object.entries(edits))
+    it(`scores the next pitch after ${name} while the runners run back`, function () {
+      const before = runningBack()
+      const drawn = scoringFieldPlayers(before)
+      for (const player of drawn) advancePlayer(player, 0.1)
+      const edited = scoringReducer(before, edit(before))
+      expect(edited.generation).equals(before.generation + 1)
+      // They go on from where they were drawn to the same places.
+      const going = scoringFieldPlayers(edited, drawn)
+      for (const { playerId, complete } of before.motions) {
+        if (complete) continue
+        const old = of(drawn, playerId)
+        expect(of(going, playerId).position).deep.equals(old.position)
+        expect(of(going, playerId).target).deep.equals(old.target)
+      }
+      const arrived = completeMotions(edited)
+      expect(arrived.motions.every(motion => motion.complete)).equals(true)
+      const pitched = completeMotions(
+        scoringReducer(arrived, { type: 'PITCH', kind: 'ball' })
+      )
+      expect(pitched.phase).equals('ready')
+      expect(pitched.session.liveData.linescore.balls).equals(1)
+    })
+
+  it('sends a runner an override moves on to his new place, and one it takes off to the dugout', function () {
+    const before = runningBack()
+    const drawn = scoringFieldPlayers(before)
+    for (const player of drawn) advancePlayer(player, 0.1)
+    const edited = scoringReducer(before, {
+      type: 'OVERRIDE',
+      draft: { ...overrideDraftOf(before.session), bases: [null, null, 3] }
+    })
+    const going = scoringFieldPlayers(edited, drawn)
+    for (const id of [2, 3, 4])
+      expect(of(going, id).position).deep.equals(of(drawn, id).position)
+    expect(of(going, 3).target).deep.equals(BASES[3])
+    expect(of(going, 2).target).deep.equals({ x: -32, z: 6 })
+    const settled = scoringFieldPlayers(completeMotions(edited))
+    expect(of(settled, 2)).equals(undefined)
+    expect(near(of(settled, 3), BASES[3])).equals(0)
+  })
+
+  it('keeps the runners on base and on their way through a said override without bases, and its Undo', function () {
+    const before = runningBack()
+    const { offense } = before.session.liveData.linescore
+    const drawn = scoringFieldPlayers(before)
+    for (const player of drawn) advancePlayer(player, 0.1)
+    const said = scoringReducer(before, {
+      type: 'DICTATED',
+      transcript: 'There should be one out.',
+      actions: [
+        { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true }
+      ]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.phase).equals('ready')
+    expect(said.log).deep.equals([
+      { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true }
+    ])
+    const undone = scoringReducer(said, { type: 'UNDO' })
+    for (const [state, outs] of [
+      [said, 1],
+      [undone, 0]
+    ] as const) {
+      const { linescore } = state.session.liveData
+      expect(linescore.outs).equals(outs)
+      for (const base of ['first', 'second', 'third'] as const)
+        expect(linescore.offense[base]?.id, base).equals(offense[base]!.id)
+      expect(
+        state.motions.filter(motion => !motion.complete).map(m => m.playerId)
+      ).have.members(
+        before.motions.filter(motion => !motion.complete).map(m => m.playerId)
+      )
+      const going = scoringFieldPlayers(state, drawn)
+      for (const [index, id] of [2, 3, 4].entries()) {
+        expect(of(going, id).position).deep.equals(of(drawn, id).position)
+        expect(of(going, id).target).deep.equals(BASES[index + 1])
+      }
+    }
+  })
+  it('sends a runner a said override moves on to his new place, and one it takes off to the dugout', function () {
+    const before = runningBack()
+    const drawn = scoringFieldPlayers(before)
+    for (const player of drawn) advancePlayer(player, 0.1)
+    const said = scoringReducer(before, {
+      type: 'DICTATED',
+      transcript: 'There should only be a runner on third.',
+      actions: [{ type: 'gameFlow', kind: 'override', bases: [null, null, 3] }]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.phase).equals('ready')
+    const going = scoringFieldPlayers(said, drawn)
+    expect(of(going, 3).position).deep.equals(of(drawn, 3).position)
+    expect(of(going, 3).target).deep.equals(BASES[3])
+    expect(of(going, 2).target).deep.equals({ x: -32, z: 6 })
+  })
+  it('still waits for nobody once a play is said', function () {
+    const said = scoringReducer(runningBack(), {
+      type: 'DICTATED',
+      transcript: 'There should be one out. Ball.',
+      actions: [
+        { type: 'gameFlow', kind: 'override', outs: 1, keepBases: true },
+        { type: 'pitch', call: 'B' }
+      ]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.motions.every(motion => motion.complete)).equals(true)
+    expect(said.session.liveData.linescore.balls).equals(1)
+  })
+
+  /** The override that takes 2 and 4 off and moves 3 to third, mid-run. */
+  function overridden(): { state: ScoringState; drawn: FieldPlayer[] } {
+    const before = scoringReducer(runningBack(), {
+      type: 'PRESENTATION',
+      enabled: true
+    })
+    const drawn = scoringFieldPlayers(before)
+    for (const player of drawn) advancePlayer(player, 0.1)
+    const state = scoringReducer(before, {
+      type: 'OVERRIDE',
+      draft: { ...overrideDraftOf(before.session), bases: [null, null, 3] }
+    })
+    return { state, drawn }
+  }
+  const plays: Record<string, (state: ScoringState) => ScoringState> = {
+    'a pitch': state => scoringReducer(state, { type: 'PITCH', kind: 'ball' }),
+    'a swing': state => {
+      const chosen = scoringReducer(state, {
+        type: 'OUTCOME',
+        outcome: 'Single'
+      })
+      return scoringReducer(
+        scoringReducer(chosen, {
+          type: 'FIELDER',
+          id: chosen.session.liveData.linescore.defense.P!.id,
+          point: { x: 0, z: -25 },
+          generation: chosen.generation
+        }),
+        { type: 'TRAJECTORY', angle: 25, generation: chosen.generation }
+      )
+    }
+  }
+  const GONE = [2, 4]
+  for (const [name, play] of Object.entries(plays)) {
+    it(`waits for nobody an override took off once ${name} is drawn`, function () {
+      let state = play(overridden().state)
+      const picture = state.presentation!
+      expect(picture.kind).equals(name === 'a pitch' ? 'pitch' : 'hit')
+      const { id, generation } = picture
+      if (picture.kind === 'hit')
+        state = scoringReducer(state, {
+          type: 'PRESENTATION_CONTACT',
+          id,
+          generation
+        })
+      const arrive = (): void => {
+        for (const motion of state.motions)
+          if (!motion.complete && !GONE.includes(motion.playerId))
+            state = scoringReducer(state, {
+              type: 'MOTION_DONE',
+              id: motion.id,
+              generation: motion.generation
+            })
+      }
+      arrive()
+      state = scoringReducer(state, {
+        type: 'PRESENTATION_DONE',
+        id,
+        generation,
+        stage: state.presentation!.stage
+      })
+      arrive()
+      expect(
+        state.motions.filter(motion => !motion.complete).map(m => m.playerId)
+      ).have.members(GONE)
+      expect(state.phase).equals(completeMotions(state).phase)
+      expect(state.phase).not.equals('runnerMovement')
+      if (name === 'a pitch') {
+        expect(state.phase).equals('ready')
+        const again = scoringReducer(state, { type: 'PITCH', kind: 'ball' })
+        expect(again.session.liveData.linescore.balls).equals(2)
+      }
+    })
+    for (const redrawn of [true, false])
+      it(`draws everyone an override moved on through ${name}, pressed ${redrawn ? 'after' : 'before'} the field was drawn again`, async function () {
+        const start = overridden()
+        let players = start.drawn
+        if (redrawn) players = scoringFieldPlayers(start.state, players)
+        let state = play(start.state)
+        const update = (event: ScoringEvent): void => {
+          state = scoringReducer(state, event)
+        }
+        const scene = (): React.ReactElement =>
+          React.createElement(FieldScene, {
+            players,
+            presentation: state.presentation ?? undefined,
+            selected: '',
+            view: 'home',
+            zoom: 1,
+            onSelect: () => undefined,
+            activeMotionTime: true,
+            onMovementComplete: (id, generation) => {
+              update({ type: 'MOTION_DONE', id, generation })
+            },
+            onPresentationContact: (id, generation) => {
+              update({ type: 'PRESENTATION_CONTACT', id, generation })
+            },
+            onPresentationDone: (id, generation, stage) => {
+              update({ type: 'PRESENTATION_DONE', id, generation, stage })
+            }
+          })
+        const places = new Map(
+          [2, 3, 4].map(id => [id, { ...of(players, id).position }])
+        )
+        players = scoringFieldPlayers(state, players)
+        const renderer = await create(scene())
+        try {
+          let shown = state
+          for (let frame = 0; frame < 400; frame++) {
+            await renderer.advanceFrames(1, 0.016)
+            for (const [id, last] of places) {
+              const player = players.find(
+                item => item.playerId === id && item.team === 'runner'
+              )
+              const going = shown.motions.some(
+                motion => motion.playerId === id && !motion.complete
+              )
+              if (player == null) {
+                expect(going, `${id} is drawn at ${frame}`).equals(false)
+                places.delete(id)
+                continue
+              }
+              expect(near(player, last), `${id} at ${frame}`).lessThan(3)
+              places.set(id, { ...player.position })
+            }
+            if (state !== shown) {
+              shown = state
+              players = scoringFieldPlayers(state, players)
+              await renderer.update(scene())
+            }
+            if (state.presentation == null) break
+          }
+          expect(state.presentation).equals(null)
+          if (name === 'a pitch') expect(state.phase).equals('ready')
+        } finally {
+          await renderer.unmount()
+        }
+      })
+  }
+
+  it('turns a runner round for an answer given again while an Undo still brings him back', function () {
+    const asked = completeMotions(release(doublePlay('1-2-3')))
+    let state = answer(asked, 2, 'back')
+    let players = scoringFieldPlayers(state, scoringFieldPlayers(asked))
+    for (let count = 0; count < 5; count++) advancePlayer(of(players, 2), 0.05)
+    state = scoringReducer(state, { type: 'UNDO' })
+    players = scoringFieldPlayers(state, players)
+    expect(of(players, 2).target).deep.equals(BASES[2])
+    advancePlayer(of(players, 2), 0.05)
+    const midway = { ...of(players, 2).position }
+    state = answer(state, 2, 'back')
+    players = scoringFieldPlayers(state, players)
+    expect(of(players, 2).position).deep.equals(midway)
+    expect(of(players, 2).target).deep.equals(BASES[1])
+    arrive([of(players, 2)])
+    const { id, generation } = of(players, 2).motion!
+    state = scoringReducer(state, { type: 'MOTION_DONE', id, generation })
+    const there = of(scoringFieldPlayers(state, players), 2)
+    expect(near(there, of(players, 2).position)).lessThan(0.05)
+  })
+
+  it('keeps the game as it is when a runner arrives and no step waits for him', function () {
+    const undone = scoringReducer(
+      completeMotions(release(doublePlay('1-2-3'))),
+      { type: 'UNDO' }
+    )
+    const left = undone.motions.filter(motion => !motion.complete)
+    expect(left.length).greaterThan(1)
+    const [{ id, generation }] = left
+    const arrived = scoringReducer(undone, {
+      type: 'MOTION_DONE',
+      id,
+      generation
+    })
+    expect(arrived.session).equals(undone.session)
+    expect(arrived.pendingPlay).equals(undone.pendingPlay)
+    expect(arrived.motions.filter(motion => !motion.complete)).length(
+      left.length - 1
+    )
+    // The state he arrived in is left as it was.
+    expect(undone.motions.filter(motion => !motion.complete)).deep.equals(left)
+  })
+
+  it('builds no field for an Undo that brings nobody back', function () {
+    const start = initialScoringState(scoringSession(gameFixture))
+    const pitched = scoringReducer(start, { type: 'PITCH', kind: 'ball' })
+    let reads = 0
+    const watched = (state: ScoringState): ScoringState =>
+      Object.defineProperty({ ...state }, 'session', {
+        enumerable: true,
+        get: () => {
+          reads++
+          return state.session
+        }
+      })
+    returnPlayers(watched(pitched), watched(start))
+    expect(reads).equals(0)
+    const asked = completeMotions(release(doublePlay('1-2-3')))
+    returnPlayers(
+      watched(asked),
+      watched(scoringReducer(asked, { type: 'UNDO' }))
+    )
+    expect(reads).greaterThan(0)
+  })
+
+  /** A runner called Out in the correction window, undone while he walks off. */
+  function reopened(): { state: ScoringState; batter: number } {
+    const start = initialScoringState(scoringSession(gameFixture))
+    start.session.liveData.linescore.offense.first = playerRef(start.session, 3)
+    let state = singleCorrection(start)
+    expect(state.phase).equals('correctionWindow')
+    const batter = state.session.liveData.linescore.offense.first!.id
+    state = scoringReducer(state, {
+      type: 'RUNNER_DROP',
+      id: batter,
+      to: 2,
+      decision: 'out',
+      generation: state.generation
+    })
+    if (state.phase === 'runnerReason')
+      state = scoringReducer(state, {
+        type: 'RUNNER_REASON',
+        reason: 'Advance'
+      })
+    for (let count = 0; count < 2 && state.phase !== 'chainDecision'; count++)
+      state = scoringReducer(state, {
+        type: 'DEFENDER',
+        ...(count === 0
+          ? {
+              id: state.session.liveData.linescore.defense['2B']!.id,
+              point: { ...BASES[2] }
+            }
+          : {}),
+        generation: state.generation
+      })
+    expect(state.phase).equals('chainDecision')
+    expect(state.motions.some(motion => !motion.complete)).equals(true)
+    state = scoringReducer(state, { type: 'UNDO' })
+    expect(state.phase).equals('correctionWindow')
+    expect(state.motions.some(motion => !motion.complete)).equals(true)
+    return { state, batter }
+  }
+  for (const by of ['Finish at-bat', 'the timer'] as const)
+    it(`closes a play by ${by} while an Undo still brings a runner back, and he goes on`, function () {
+      const { state, batter } = reopened()
+      const drawn = scoringFieldPlayers(state)
+      advancePlayer(of(drawn, batter), 0.05)
+      const closed = scoringReducer(
+        state,
+        by === 'the timer'
+          ? {
+              type: 'TIMER_TICK',
+              elapsedMs: 9000,
+              generation: state.generation,
+              revision: state.correctionWindow!.revision
+            }
+          : { type: 'CLOSE_PLAY', generation: state.generation }
+      )
+      expect(closed.phase).equals('ready')
+      const going = of(scoringFieldPlayers(closed, drawn), batter)
+      expect(going.position).deep.equals(of(drawn, batter).position)
+      expect(going.target).deep.equals(BASES[1])
+      expect(completeMotions(closed).phase).equals('ready')
+    })
+
+  it('lets a returning runner go on when an override is said in the correction window, which closes the play', function () {
+    const { state, batter } = reopened()
+    const drawn = scoringFieldPlayers(state)
+    advancePlayer(of(drawn, batter), 0.05)
+    const override = {
+      type: 'gameFlow',
+      kind: 'override',
+      outs: 1,
+      keepBases: true
+    } as const
+    const said = scoringReducer(state, {
+      type: 'DICTATED',
+      transcript: 'There should be one out.',
+      actions: [override]
+    })
+    expect(said.dictation?.problem).equals(undefined)
+    expect(said.log.slice(state.log.length)).deep.equals([override])
+    expect(said.phase).equals('ready')
+    expect(said.correctionWindow).equals(null)
+    expect(said.session.liveData.linescore.outs).equals(1)
+    const going = of(scoringFieldPlayers(said, drawn), batter)
+    expect(going.motion).not.equals(undefined)
+    expect(near(of(drawn, batter), BASES[1])).greaterThan(0.5)
+    expect(going.position).deep.equals(of(drawn, batter).position)
+    expect(going.target).deep.equals(BASES[1])
+    expect(completeMotions(said).phase).equals('ready')
+  })
+
+  it('waits to close a play while a runner is still on the play’s own run', function () {
+    const { state } = reopened()
+    const running = {
+      ...state,
+      motions: state.motions.map(({ purpose: _purpose, ...rest }) => rest)
+    }
+    expect(scoringReducer(running, { type: 'CLOSE_PLAY' })).equals(running)
+  })
+
+  it('goes on with an answered runner’s run when the next one’s Out is cancelled', function () {
+    for (const arrived of [false, true]) {
+      const asked = completeMotions(release(doublePlay('1-2-3')))
+      const back = answer(asked, 2, 'back')
+      let players = scoringFieldPlayers(back, scoringFieldPlayers(asked))
+      let state = answer(back, 3, 'out')
+      expect(state.runnerDraft).not.equals(undefined)
+      players = scoringFieldPlayers(state, players)
+      for (let count = 0; count < 5; count++)
+        advancePlayer(of(players, 2), 0.05)
+      if (arrived) {
+        arrive([of(players, 2)])
+        state = completeMotions(state)
+      }
+      const at = { ...of(players, 2).position }
+      const cancelled = scoringReducer(state, { type: 'RUNNER_CANCEL' })
+      expect(cancelled.phase).equals('chainDecision')
+      expect(cancelled.runnerDraft).equals(undefined)
+      const next = of(scoringFieldPlayers(cancelled, players), 2)
+      expect(near(next, at)).lessThan(0.05)
+      expect(near(next, BASES[1]) < 0.05).equals(arrived)
+      expect(next.target).deep.equals(BASES[1])
+      expect(next.motion == null).equals(arrived)
+      // The runner whose Out was cancelled can be answered again.
+      expect(completeMotions(answer(cancelled, 3, 'safe')).phase).equals(
+        'correctionWindow'
+      )
+    }
   })
 })

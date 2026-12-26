@@ -7,14 +7,10 @@ import type { GameState } from '../../../../src/common/scoring/state'
 import { eventually } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
 import { screenshotText } from '../../../core/video'
-import {
-  atRest,
-  maestroDriver,
-  runnerAt,
-  setTrajectory
-} from '../../../rigs/fieldPointer'
+import { atRest, runnerAt, setTrajectory } from '../../../rigs/fieldPointer'
 import { nativeRunnerGeometry } from '../../../rigs/scoring/runnerFieldGeometry'
 import { windowOf } from '../../../rigs/scoring/scorerSheets'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 import { tapPoint } from '../../../rigs/tapPoint'
 import type { ScoringField } from './runnerField'
 import { plateOf } from './runnerObservations'
@@ -22,14 +18,15 @@ import { plateOf } from './runnerObservations'
 /**
  * Swing in Play's menu offers Double Play while fewer than two are out and a
  * runner is on: a row after Error, with Batter Out's red OUT badge, whose
- * submenu opens to its left, with the six
- * ground-ball double plays when a runner is on 1st and Caught out ("Did not
- * tag") with a runner on any base. Choosing a ground double play starts the
- * ball in play with its fielder assumed where he stands and the trajectory
- * to drag. Once it is dragged, the relay plays itself out: the throw to 2nd
- * forces the runner from 1st, the throw to 1st retires the batter, with the
- * credits a hand-scored relay records, and any runner the ground ball moved
- * answers Safe, Out or Back before the play can close. Caught out doubles
+ * submenu opens to its left, with six ground-ball double plays when a runner
+ * is on 1st, 5-4 too with 1st and 2nd occupied, 1-2-3 too with the bases
+ * loaded, and Caught out ("Did not tag") with a runner on any base. Choosing
+ * a ground double play starts the ball in play with its fielder assumed where
+ * he stands and the trajectory to drag. Once it is dragged, the relay plays
+ * itself out: the throw to 2nd forces the runner from 1st, the throw to 1st
+ * retires the batter, with the credits a hand-scored relay records, and any
+ * runner the ground ball moved answers Safe, Out or Back before the play can
+ * close. Caught out doubles
  * off the runner who did not tag: one on 1st or 3rd by the catcher's throw to
  * that base (or the baseman's own tag), one on 2nd by whoever the scorer says
  * took the throw (or the catcher's tag), and with several runners on by the
@@ -41,8 +38,9 @@ interface Point {
   y: number
 }
 
+/** The ground double plays offered with a runner on 1st alone. */
 export const GROUND = ['6-4-3', '4-6-3', '5-4-3', '3-6-3', '1-6-3', '1-4-3']
-const ROWS = /^(6-4-3|4-6-3|5-4-3|3-6-3|1-6-3|1-4-3|Caught out)$/
+const ROWS = /^(6-4-3|4-6-3|5-4-3|3-6-3|1-6-3|1-4-3|1-2-3|5-4|Caught out)$/
 const CALLED: ScoringAction = { type: 'pitch', call: 'C' }
 export const STRIKEOUT: ScoringAction[] = [CALLED, CALLED, CALLED]
 
@@ -68,7 +66,7 @@ export async function subtextShown(
     const [{ lines }] = screenshotText([capture])
     return /Did not tag/i.test(lines.join(' '))
   }
-  return (await field.app.web!.page.evaluate(
+  return (await field.page!.evaluate(
     `(() => { const n = document.querySelector('[aria-label="Caught out"]'); return n != null && n.textContent.includes('Did not tag') })()`
   )) as boolean
 }
@@ -95,8 +93,14 @@ export async function dismissMore(field: ScoringField): Promise<void> {
  * screen, above the menu and its submenu: its centre can fall on a panel.
  */
 export async function dismissOutcomes(field: ScoringField): Promise<void> {
-  if (field.web) await field.tap('Dismiss outcomes')
-  else {
+  if (field.web) {
+    // Low on the backdrop: a tall submenu covers its centre.
+    const at = (await field.page!.evaluate(`(() => {
+      const r = document.querySelector('[aria-label="Dismiss outcomes"]').getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height * 0.9 }
+    })()`)) as Point
+    await field.m.tapOnPoint(tapPoint(at))
+  } else {
     const backdrop = await field.app.find('Dismiss outcomes')
     const b = backdrop?.bounds
     if (b == null) throw new Error('Dismiss outcomes is not on screen')
@@ -119,6 +123,7 @@ export const point = (at: Point): string =>
 
 interface StoredPlay {
   result: { eventType: string }
+  matchup: { batter: { id: number } }
   runners: Array<{
     movement: {
       start: string | null
@@ -216,7 +221,7 @@ export async function dragTrajectory(
   if (field.web) {
     await setTrajectory(
       {
-        ...maestroDriver(field.m),
+        ...fieldDriver(field.m),
         drag: async (from, to) => {
           await field.m.dragPath({
             points: [from, to].map(
@@ -268,7 +273,7 @@ export async function holdRunnerOut(
   field: ScoringField,
   base: number
 ): Promise<void> {
-  const driver = field.web ? maestroDriver(field.m) : null
+  const driver = field.web ? fieldDriver(field.m) : null
   if (driver != null) await atRest(driver)
   const shape = await field.field()
   const runner = driver == null ? null : await runnerAt(driver, base)
@@ -368,7 +373,7 @@ export async function boundsOf(
   label: string
 ): Promise<{ x: number; y: number; width: number; height: number } | null> {
   if (field.web)
-    return await field.app.web!.page.evaluate((wanted: string) => {
+    return await field.page!.evaluate((wanted: string) => {
       const node = [...document.querySelectorAll('[aria-label]')].find(
         found =>
           found.getAttribute('aria-label') === wanted &&
@@ -390,3 +395,20 @@ export const NEXT_DEFENDER =
 
 export const TAG_INSTRUCTION =
   'Drag the defender who tagged a base to that base.'
+
+/** Each out of a stored play, in order: which it was, and who made it. */
+export function outsOf(play: StoredPlay): Array<[number | null, string[]]> {
+  return play.runners
+    .filter(runner => runner.movement.isOut)
+    .map(runner => [
+      runner.movement.outNumber ?? null,
+      runner.credits.map(
+        credit => `${credit.credit} ${credit.position?.abbreviation ?? '?'}`
+      )
+    ])
+}
+
+/** The names of the runners waiting for Safe, Out or Back. */
+export async function asked(field: ScoringField): Promise<string[]> {
+  return (await field.labels(/^Safe /)).map(label => label.slice(5))
+}
