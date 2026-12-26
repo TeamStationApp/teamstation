@@ -2379,13 +2379,19 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
     `${ctx.stack.origin}/api/v1${placeUse(ids.league)}`,
     { method: 'PUT', headers: { authorization: `Bearer ${made.secret}` } }
   )
+  const keyedBody = await keyed.text()
   log.push(
     'A key of the league’s admin with schedule:write:',
     `$ PUT /api/v1${placeUse(ids.league)}`,
-    `${keyed.status} ${await keyed.text()}`
+    `${keyed.status} ${keyedBody}`
   )
-  expect(keyed.status).equals(403)
+  // A key does what its person can: the same use, and nothing added twice.
+  expect(keyed.status, keyedBody).equals(200)
+  expect(JSON.parse(keyedBody)).deep.equals(again.body)
   expect((await setupOf(world, ids.league)).fields).deep.equals(setup.fields)
+  expect(await registry(ctx, place)).deep.equals([
+    { id: venue.id, fields: [field], claims: 0 }
+  ])
   writeFileSync(
     ctx.artifact('unclaimed-place-routes.log'),
     log.join('\n') + '\n'
