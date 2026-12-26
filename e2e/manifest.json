@@ -86735,6 +86735,59 @@
       "file": "e2e/tests/scoring/plays/live-follow.e2e.ts"
     },
     {
+      "id": "scoring/plays/opens-newest-phone#openings",
+      "title": "A live game’s Plays tab opens at its newest play on a phone, twenty times over, and follows the play that comes after each",
+      "kind": "e2e",
+      "covers": [
+        "src/app/plays/**",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/screens/GameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "plays-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/plays/opens-newest-phone",
+      "file": "e2e/tests/scoring/plays/opens-newest-phone.e2e.ts"
+    },
+    {
       "id": "scoring/pop-fly/tapped-catch-completes#undo-after-completion",
       "title": "A caught pop fly completes by itself and undoes back to its trajectory",
       "kind": "e2e",
