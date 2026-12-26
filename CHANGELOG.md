@@ -87,7 +87,7 @@
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
 - added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
 - added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
-- added: Home has a Seasons section above Divisions, listing the seasons your divisions are in
+- added: Home has a Seasons section above Divisions, listing the seasons your divisions are in, newest first
 - added: A season's Add existing division opens a search, titled as the button is, that lists the league's own divisions first, says which season each is in now and that it takes the season's dates, and invites a division from outside the league
 - added: The pages of a league, a season, a division and a team show which of them they are
 - added: API: `GET /divisions/{id}?view=brief` answers a division alone, with its league and season and whether you read its people, without its teams and games

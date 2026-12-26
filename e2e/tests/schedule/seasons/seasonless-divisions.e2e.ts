@@ -1719,7 +1719,6 @@ export default defineHarness({
     'src/app/screens/TeamScreen.tsx',
     'src/app/screens/TeamPage.tsx',
     'src/app/screens/HomeScreen.tsx',
-    'src/app/screens/homeSeasons.ts',
     'src/app/screens/homeListExpanded.ts',
     'src/app/screens/CreateGroupScreen.tsx',
     'src/app/screens/SeasonScreen.tsx',
