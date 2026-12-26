@@ -1,12 +1,7 @@
-import React, {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   type LayoutChangeEvent,
+  Platform,
   type StyleProp,
   StyleSheet,
   useWindowDimensions,
@@ -23,9 +18,9 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { useTheme } from '../theme/ThemeContext'
 import { type BoxSize, useEasedSize } from './easedSize'
-import { FadesIn } from './FadesIn'
+import { FadesIn, useFadeStart } from './FadesIn'
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, MOVE_OUT, useSnaps } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -56,7 +51,10 @@ export interface CrossFadeProps {
    * children that can differ in height; not with `pinned`.
    */
   resizes?: boolean
-  /** With `resizes`: its words can wrap anew between renders (`Reveal`). */
+  /**
+   * With `resizes`: its words can wrap anew between renders (`Reveal`). On the
+   * phones the old have faded out before the new come.
+   */
   rewraps?: boolean
   /**
    * For a place whose left edge moves as its width does: the edge it is held
@@ -72,7 +70,8 @@ export interface CrossFadeProps {
   /**
    * One pinned to its start or its end takes each new size at once, in the
    * layout of the render that changes it: for a row whose other side fades to
-   * the width that leaves it, and whose words that render may wrap anew.
+   * the width that leaves it, and whose words that render may wrap anew. On
+   * the phones the old has faded out there before the new comes.
    */
   atOnce?: boolean
   /** The size a `pinned` one's children always have; measured otherwise. */
@@ -87,9 +86,37 @@ export interface CrossFadeProps {
  * and so does one whose `id` stays, whatever its children do. Until it first
  * changes it is a view around its children and no more, so a table or a long
  * list can hold one for each thing that may change.
+ *
+ * On the phones with Reduce Motion on (`useSnaps`), one that takes another size
+ * moves what is around it, and changes at once: one that `resizes`, one that is
+ * `pinned`, and any that comes from nothing or leaves to it. The others fade,
+ * what goes no further than the new children reach.
  */
 export function CrossFade(props: CrossFadeProps): React.ReactElement {
-  const { pinned, atOnce = false } = props
+  const { pinned, resizes = false } = props
+  return pinned != null || resizes ? (
+    <Sized {...props} />
+  ) : (
+    <InPlace {...props} />
+  )
+}
+
+/** One whose size is its row's or its page's too. */
+function Sized(props: CrossFadeProps): React.ReactElement {
+  const { id, pinned, atOnce = false, size, style, testID, children } = props
+  if (useSnaps())
+    return (
+      <View
+        testID={testID}
+        style={[
+          pinned != null && [styles.box, styles.untouched],
+          style,
+          size != null && sizeOf(id, size)
+        ]}
+      >
+        {id != null && children}
+      </View>
+    )
   if (pinned == null) return <InPlace {...props} />
   return atOnce && pinned !== 'center' ? (
     <AtOnce {...props} pinned={pinned} />
@@ -110,6 +137,8 @@ interface Turns {
   id: string | null
   /** How many times it has changed: names what is shown now. */
   count: number
+  /** What is shown now came where nothing was. */
+  alone: boolean
   leaving: Leaving[]
 }
 
@@ -118,13 +147,19 @@ function useTurns(
   children: React.ReactNode,
   shown: React.RefObject<Node | null>
 ): Turns & { gone: (key: number) => void } {
-  const [turns, setTurns] = useState<Turns>({ id, count: 0, leaving: [] })
+  const [turns, setTurns] = useState<Turns>({
+    id,
+    count: 0,
+    alone: false,
+    leaving: []
+  })
   const last = useRef(children)
   if (turns.id !== id) {
     const node = shown.current as unknown as HTMLElement | null
     setTurns({
       id,
       count: turns.count + 1,
+      alone: turns.id == null,
       leaving:
         turns.id == null
           ? turns.leaving
@@ -154,18 +189,22 @@ function useTurns(
 function Shown({
   ref,
   fresh,
+  alone = false,
+  turns,
   onLayout,
   children
 }: {
   ref: React.RefObject<Node | null>
   fresh: boolean
+  alone?: boolean
+  turns?: boolean
   onLayout?: (event: LayoutChangeEvent) => void
   children: React.ReactNode
 }): React.ReactElement {
   return fresh ? (
-    <FadesIn ref={ref} onLayout={onLayout}>
+    <Fresh ref={ref} alone={alone} turns={turns} onLayout={onLayout}>
       {children}
-    </FadesIn>
+    </Fresh>
   ) : (
     <View ref={ref} onLayout={onLayout}>
       {children}
@@ -173,29 +212,52 @@ function Shown({
   )
 }
 
+function Fresh({
+  alone,
+  ...rest
+}: React.ComponentProps<typeof FadesIn> & {
+  alone: boolean
+}): React.ReactElement {
+  const { ref, onLayout, children } = rest
+  return useSnaps() && alone ? (
+    <View ref={ref} onLayout={onLayout}>
+      {children}
+    </View>
+  ) : (
+    <FadesIn {...rest} />
+  )
+}
+
 /** Fades out under the new children, out of the layout. */
 function FadingOut({
   name,
   place,
+  turns = false,
   onGone,
   children
 }: {
   name: number
   place: ViewStyle
+  /** Has gone before what takes its place comes (`FadesIn`). */
+  turns?: boolean
   onGone: (name: number) => void
   children: React.ReactNode
 }): React.ReactElement {
   const opacity = useSharedValue(1)
-  useEffect(() => {
+  const snaps = useSnaps()
+  useFadeStart(() => {
     opacity.value = fromFirstFrame(
-      withTiming(0, LEAVE, done => {
+      withTiming(0, turns ? MOVE_OUT : LEAVE, done => {
         if (done === true) scheduleOnRN(onGone, name)
       })
     )
-  }, [name, onGone, opacity])
+  })
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
-    <Animated.View aria-hidden style={[styles.leaving, place, style]}>
+    <Animated.View
+      aria-hidden
+      style={[styles.leaving, place, snaps && styles.within, style]}
+    >
       {children}
     </Animated.View>
   )
@@ -214,7 +276,8 @@ function InPlace({
   'pinned' | 'room' | 'atOnce' | 'size'
 >): React.ReactElement {
   const shown = useRef<Node>(null)
-  const { count, leaving, gone } = useTurns(id, children, shown)
+  const { count, alone, leaving, gone } = useTurns(id, children, shown)
+  const turns = rewraps && Platform.OS !== 'web'
   const drawn = (
     <>
       {leaving.map(each => (
@@ -224,20 +287,33 @@ function InPlace({
           place={
             each.width == null ? styles.across : { left: 0, width: each.width }
           }
+          turns={turns}
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0}>
+        <Shown
+          key={count}
+          ref={shown}
+          fresh={count > 0}
+          alone={alone}
+          turns={turns}
+        >
           {children}
         </Shown>
       )}
     </>
   )
   return resizes ? (
-    <Reveal resizes rewraps={rewraps} style={style} testID={testID}>
+    <Reveal
+      resizes
+      rewraps={rewraps}
+      overhang={Math.max(0, ...leaving.map(({ width = 0 }) => width))}
+      style={style}
+      testID={testID}
+    >
       <View>{drawn}</View>
     </Reveal>
   ) : (
@@ -268,6 +344,7 @@ function AtOnce({
   const shown = useRef<Node>(null)
   const { count, leaving, gone } = useTurns(id, children, shown)
   const width = useRoom(room)
+  const turns = Platform.OS !== 'web'
   return (
     <View testID={testID} style={[styles.box, styles.untouched, style]}>
       {leaving.map(each => (
@@ -275,13 +352,14 @@ function AtOnce({
           key={`leaving ${each.key}`}
           name={each.key}
           place={{ ...styles[pinned], width }}
+          turns={turns}
           onGone={gone}
         >
           {each.children}
         </FadingOut>
       ))}
       {id != null && (
-        <Shown key={count} ref={shown} fresh={count > 0}>
+        <Shown key={count} ref={shown} fresh={count > 0} turns={turns}>
           {children}
         </Shown>
       )}
@@ -391,6 +469,7 @@ function sizeOf(id: string | null, size: BoxSize | undefined): BoxSize {
 const styles = StyleSheet.create({
   leaving: { position: 'absolute', top: 0, pointerEvents: 'none' },
   across: { left: 0, right: 0 },
+  within: { bottom: 0, overflow: 'hidden' },
   box: { flexShrink: 0 },
   untouched: { pointerEvents: 'none' },
   room: { position: 'absolute', pointerEvents: 'none' },

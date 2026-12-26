@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
@@ -15,6 +15,7 @@ import {
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import { laidOut } from '../../test/laidOut'
+import { movesOf } from '../../test/reanimatedMoves'
 import { Reveal } from '../components/Reveal'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -1206,6 +1207,45 @@ describe('the box score of a game that is reopened and ended', function () {
     await wait(350)
     expect(container.querySelector('[data-testid="frozen-names"]')).equals(null)
   })
+
+  for (const os of ['web', 'ios'])
+    it(`with Reduce Motion on has a new batter, and all below him, in place at once ${os === 'web' ? 'in a browser' : 'on a phone'}`, async function () {
+      const kept = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', { ...kept, value: os })
+      try {
+        const container = await show(counted, everyone, {}, true)
+        const seen = (name: string): number => {
+          let all = 1
+          let at: HTMLElement | null = frozen(container, name)[0]
+          for (; at != null; at = at.parentElement)
+            if (at.style.opacity !== '') all *= Number(at.style.opacity)
+          return all
+        }
+        const names = ['Casey M', 'Drew', 'Alex L', 'Blair']
+        expect(names.map(seen)).deep.equals([1, 1, 1, 1])
+        // Home stands first: his line moves its pitchers and all of away's.
+        await show(counted, {
+          ...everyone,
+          batting: [
+            ...everyone.batting,
+            {
+              ...batter('home', 'Robin S'),
+              userId: userIdOfGumbo(13),
+              gumboIds: [13]
+            }
+          ]
+        })
+        for (const name of [...names, 'Robin S'])
+          expect(seen(name), name).equals(1)
+        if (os === 'ios')
+          for (const name of [...names, 'Robin S'])
+            expect(movesOf(frozen(container, name)[0]), name).deep.equals([])
+        for (let turn = 0; turn < 12; turn++) await wait(25)
+        expect(names.map(seen)).deep.equals([1, 1, 1, 1])
+      } finally {
+        Object.defineProperty(Platform, 'OS', kept)
+      }
+    })
 
   it('with Reduce Motion on only fades, side by side too, where no column cuts a table that goes', async function () {
     const container = await show(counted, everyone, { sideBySide: true }, true)

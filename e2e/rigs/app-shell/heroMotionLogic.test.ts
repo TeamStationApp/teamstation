@@ -7,7 +7,7 @@ import {
   type MotionFlag,
   type MotionSamples
 } from '../../core/motion'
-import { drawnTooSlowly } from './heroMotionLogic'
+import { drawnTooSlowly, movedUnseen, tableLineLeft } from './heroMotionLogic'
 
 const whole = (top: number, opacity = 1): Box => [0, top, 100, 20, opacity, 1]
 
@@ -263,5 +263,59 @@ describe('a flag raised by a machine too slow to draw the motion', function () {
       expect(back.length).greaterThan(0)
       expect(back.every(flag => drawnTooSlowly(flag, samples))).equals(slow)
     }
+  })
+})
+
+describe('a flag a spec accepts for one reason', function () {
+  const left = (label: string, at = 100): MotionFlag => ({
+    kind: 'pop-out',
+    elements: [label],
+    frames: [5, 6],
+    times: [at - 16, at],
+    detail: ''
+  })
+
+  it('names a line of a stats table that closes, and nothing else that leaves with it', function () {
+    const all = [
+      left('Freddie F'),
+      left('Freddie F, AB, 3'),
+      left('Freddie F, AVG, .333'),
+      left('Totals'),
+      left('Totals, H, 7'),
+      left('ticker-text'),
+      left('ticker-text-content', 140),
+      left('Harbor Hawks'),
+      left('FINAL'),
+      { ...left('Freddie F, AB, 3'), kind: 'snap' as const }
+    ]
+    expect(
+      all.filter(flag => tableLineLeft(flag, all)).map(f => f.elements[0])
+    ).deep.equals([
+      'Freddie F',
+      'Freddie F, AB, 3',
+      'Freddie F, AVG, .333',
+      'Totals',
+      'Totals, H, 7',
+      'ticker-text'
+    ])
+    expect(tableLineLeft(left('Freddie F'), [left('Freddie F')])).equals(false)
+  })
+
+  it('names what moved while it was faded out', function () {
+    const moved = (before: number, after: number): boolean =>
+      movedUnseen(
+        { ...left('Score'), kind: 'backwards', frames: [1], times: [16] },
+        drawn(
+          [
+            [0, whole(100, before)],
+            [16, whole(140, after)]
+          ],
+          9
+        )
+      )
+    expect(moved(0, 0)).equals(true)
+    expect(moved(0.08, 0)).equals(true)
+    expect(moved(1, 0)).equals(false)
+    expect(moved(0, 0.3)).equals(false)
   })
 })

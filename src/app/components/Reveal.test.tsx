@@ -9,7 +9,8 @@ import {
   LinearTransition
 } from 'react-native-reanimated'
 
-import { useMovedTransition } from './presenceMotion'
+import { movesOf } from '../../test/reanimatedMoves'
+import { FADE_IN, FADE_OUT, useMovedTransition } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -159,6 +160,44 @@ describe('Reveal, moving', () => {
     expect(heightOf()).equals('auto')
     expect(opacityOf()).equals(1)
     expect(outer()!.getAttribute('aria-hidden')).equals(null)
+  })
+
+  it('asked to, fades in no further than its edge has come, and goes as any other', async () => {
+    await prefer(false)
+    const view = (shown: boolean): React.ReactElement => (
+      <>
+        <Reveal testID="r" shown={shown} fadesEvenly>
+          <Text>Keep game</Text>
+        </Reveal>
+        <Reveal testID="other" shown={shown}>
+          <Text>Field 1</Text>
+        </Reveal>
+      </>
+    )
+    await render(view(false))
+    await render(view(true))
+    await layOut(200)
+    await layOut(200, 'other')
+    let between = 0
+    for (let i = 0; i < 12; i++) {
+      await wait(15)
+      const height = parseFloat(heightOf())
+      if (Number.isNaN(height) || height <= 0 || height >= 200) continue
+      between++
+      expect(opacityOf()).lessThan(height / 200)
+      expect(opacityOf('other')).greaterThan(opacityOf())
+    }
+    expect(between).greaterThan(0)
+    await wait(300)
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+    await render(view(false))
+    await wait(50)
+    expect(opacityOf()).lessThan(1)
+    expect(opacityOf()).closeTo(opacityOf('other'), 0.05)
+    await render(view(true))
+    await wait(400)
+    expect(opacityOf()).equals(1)
   })
 
   it('grows from nothing on the web when motion comes back after it was first drawn with Reduce Motion on', async () => {
@@ -517,6 +556,137 @@ describe('Reveal, on the phones', () => {
     expect(heightOf()).equals('auto')
   })
 
+  /** Tells how the box around it is drawn in the commit that draws it. */
+  function Mounted({
+    seen
+  }: {
+    seen: (box: CSSStyleDeclaration) => void
+  }): React.ReactElement {
+    const text = React.useRef<React.ComponentRef<typeof Text>>(null)
+    React.useLayoutEffect(() => {
+      seen(outer()!.style)
+    }, [seen])
+    return <Text ref={text}>Row</Text>
+  }
+
+  it('comes at nothing in the commit that draws it, first drawn gone, come back, or with a height known only later, and always ends whole', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const mounts: string[] = []
+    const seen = ({ height, opacity }: CSSStyleDeclaration): void => {
+      mounts.push(`${height} ${opacity}`)
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Mounted seen={seen} />
+      </Reveal>
+    )
+    const whole = async (): Promise<void> => {
+      await wait(350)
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+    }
+    await render(view(false))
+    await render(view(true))
+    await whole()
+    await render(view(false))
+    await wait(350)
+    expect(outer()).equals(null)
+    // No layout yet, as on a screen not on show: it waits for one.
+    Reflect.deleteProperty(heights, 'r')
+    await render(view(true))
+    await wait(60)
+    expect(heightOf()).equals('0px')
+    await layOut(40)
+    await whole()
+    // Gone at once, never having had a height, and back.
+    await render(<Reveal key="other" testID="r" shown={false} />)
+    await render(view(true))
+    await render(view(false))
+    await render(view(true))
+    heights.r = 40
+    await layOut(40)
+    await whole()
+    // Going and coming before either is over.
+    for (const shown of [false, true, false, true]) {
+      await render(view(shown))
+      await wait(50)
+    }
+    await whole()
+    // The first standing one was drawn so; every other came from nothing.
+    expect(mounts.length).greaterThan(3)
+    expect(new Set(mounts.filter(each => each !== 'auto 1')).size).equals(1)
+    expect(mounts[0]).equals('0px 0')
+  })
+
+  it('first drawn on show, stands whole from the first', async () => {
+    await prefer(false)
+    restore = onPhone()
+    const mounts: string[] = []
+    const seen = ({ height, opacity }: CSSStyleDeclaration): void => {
+      mounts.push(`${height} ${opacity}`)
+    }
+    await render(
+      <Reveal testID="r">
+        <Mounted seen={seen} />
+      </Reveal>
+    )
+    await wait(60)
+    expect(mounts).deep.equals(['auto 1'])
+    expect(heightOf()).equals('auto')
+    expect(opacityOf()).equals(1)
+  })
+
+  it('comes and goes whole when Reduce Motion is turned on and off while it draws nothing', async () => {
+    const heights: Record<string, number> = { r: 40 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    let reduced = false
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    const turn = async (on: boolean): Promise<void> => {
+      reduced = on
+      await act(async () => {
+        for (const hear of heard) hear(on)
+      })
+      await wait(60)
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Row</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await wait(0)
+    for (const on of [true, false, true]) {
+      await turn(on)
+      await render(view(true))
+      await wait(350)
+      expect(heightOf()).equals('auto')
+      expect(opacityOf()).equals(1)
+      await render(view(false))
+      await wait(350)
+      expect(outer()).equals(null)
+    }
+  })
+
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
     const drawn = laidOutAsDrawn(heights)
@@ -545,7 +715,8 @@ describe('Reveal, on the phones', () => {
     await render(view('One line'))
     await wait(40)
     expect(heightOf()).equals('40px')
-    expect(outer()!.style.overflowY).equals('hidden')
+    // Cut off, and what it holds still laid out at its own height.
+    expect(outer()!.style.overflowY).equals('scroll')
     reduced = true
     await act(async () => {
       for (const hear of heard) hear(true)
@@ -558,6 +729,184 @@ describe('Reveal, on the phones', () => {
     await render(view('Three lines'))
     await wait(40)
     expect(heightOf()).equals('auto')
+  })
+})
+
+describe('Reveal, on the phones with Reduce Motion on', () => {
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
+  })
+  for (const still of [true, false])
+    for (const snaps of [true, false])
+      it(`${still ? 'still, ' : ''}${snaps ? 'asked to, comes and goes at once' : 'fades as it comes and goes'}`, async () => {
+        await prefer(true)
+        restore = onPhone()
+        let gone = 0
+        const view = (shown: boolean): React.ReactElement => (
+          <Reveal
+            testID="r"
+            still={still}
+            snaps={snaps}
+            shown={shown}
+            onGone={() => {
+              gone++
+            }}
+          >
+            <Text>Field 1</Text>
+          </Reveal>
+        )
+        await render(view(false))
+        gone = 0
+        await render(view(true))
+        expect(movesOf(outer('r')!)).deep.equals(
+          snaps ? [] : [FADE_IN, FADE_OUT]
+        )
+        if (snaps) expect(opacityOf()).equals(1)
+        await render(view(false))
+        if (snaps) expect(outer()).equals(null)
+        expect(gone).equals(1)
+      })
+
+  it('asked to come at once, stands there whole though the setting was turned on while it was away', async () => {
+    await prefer(false)
+    restore = onPhone()
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" snaps shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await prefer(true)
+    await render(view(false))
+    await wait(100)
+    await render(view(true))
+    await wait(100)
+    expect(opacityOf()).equals(1)
+  })
+
+  for (const snaps of [true, false])
+    it(`${snaps ? 'asked to go at once' : 'fading as it goes'}, is not drawn again when the setting is turned off once it has gone`, async () => {
+      await prefer(false)
+      const drawn = laidOutAsDrawn({ r: 40 })
+      const web = onPhone()
+      restore = () => {
+        web()
+        drawn()
+      }
+      const heard: Array<(reduced: boolean) => void> = []
+      AccessibilityInfo.isReduceMotionEnabled = async () => false
+      AccessibilityInfo.addEventListener = ((
+        _event: string,
+        hear: (reduced: boolean) => void
+      ) => {
+        heard.push(hear)
+        return { remove: () => undefined }
+      }) as unknown as typeof AccessibilityInfo.addEventListener
+      let mounts = 0
+      let gone = 0
+      const Row = (): React.ReactElement => {
+        React.useEffect(() => {
+          mounts++
+        }, [])
+        return <Text>Field 1</Text>
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal
+          testID="r"
+          snaps={snaps}
+          shown={shown}
+          onGone={() => {
+            gone++
+          }}
+        >
+          <Row />
+        </Reveal>
+      )
+      const turn = async (on: boolean): Promise<void> => {
+        await act(async () => {
+          for (const hear of heard) hear(on)
+        })
+      }
+      // It goes with the setting on, or is on its way when that is turned on.
+      for (const goingFirst of [false, true]) {
+        await render(view(true))
+        await wait(350)
+        mounts = 0
+        gone = 0
+        if (!goingFirst) await turn(true)
+        await render(view(false))
+        if (goingFirst) {
+          await wait(40)
+          expect(outer(), 'still going').not.equals(null)
+          await turn(true)
+        }
+        expect(outer()).equals(null)
+        expect(gone).equals(1)
+        await wait(60)
+        await turn(false)
+        expect(outer()).equals(null)
+        await wait(350)
+        expect(outer()).equals(null)
+        expect([mounts, gone]).deep.equals([0, 1])
+        // And it comes back by growing, with motion on.
+        await render(view(true))
+        expect(heightOf()).equals('0px')
+      }
+      await wait(350)
+      expect([heightOf(), opacityOf()]).deep.equals(['auto', 1])
+    })
+
+  it('grows as it comes when the setting was turned on and off again within two frames, while it was away', async () => {
+    await prefer(false)
+    const drawn = laidOutAsDrawn({ r: 40 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const heard: Array<(reduced: boolean) => void> = []
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    AccessibilityInfo.addEventListener = ((
+      _event: string,
+      hear: (reduced: boolean) => void
+    ) => {
+      heard.push(hear)
+      return { remove: () => undefined }
+    }) as unknown as typeof AccessibilityInfo.addEventListener
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await wait(60)
+    const { requestAnimationFrame: frame } = globalThis
+    const next: FrameRequestCallback[] = []
+    try {
+      globalThis.requestAnimationFrame = call => next.push(call)
+      const draw = async (): Promise<void> => {
+        await act(async () => {
+          for (const call of next.splice(0)) call(performance.now())
+        })
+      }
+      await act(async () => {
+        for (const hear of heard) hear(true)
+      })
+      await draw()
+      expect(next, 'a frame it waits for').not.deep.equals([])
+      await act(async () => {
+        for (const hear of heard) hear(false)
+      })
+      await draw()
+      await draw()
+    } finally {
+      globalThis.requestAnimationFrame = frame
+    }
+    await render(view(true))
+    expect(heightOf()).equals('0px')
+    await wait(350)
+    expect([heightOf(), opacityOf()]).deep.equals(['auto', 1])
   })
 })
 
@@ -838,5 +1187,20 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+
+  it('on a phone with Reduce Motion on, gives one whatever changed', async () => {
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    const record = (moved: BaseAnimationBuilder | undefined): void => {
+      seen.push(moved)
+    }
+    await prefer(true)
+    const web = onPhone()
+    try {
+      await render(<Moved arrangement="a" seen={record} />)
+    } finally {
+      web()
+    }
+    expect(seen.at(-1)).not.equals(undefined)
   })
 })

@@ -14,8 +14,6 @@ import {
 } from 'react-native'
 import Animated, {
   type AnimatedStyle,
-  type BaseAnimationBuilder,
-  Easing,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -25,20 +23,8 @@ import Animated, {
 } from 'react-native-reanimated'
 
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT, useMovedTransition } from './presenceMotion'
+import { JUMP, MOVE_IN, MOVE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
-
-/**
- * Out where it was, then in where it goes: 160 ms in all, as `FADE_IN`. So
- * short, each on `EASE_OUT` would be all but over in its first frame.
- */
-export const MOVE_OUT = {
-  duration: 70,
-  easing: Easing.out(Easing.quad),
-  reduceMotion: ReduceMotion.Never
-}
-export const MOVE_IN = { ...MOVE_OUT, duration: 90 }
-const JUMP = { duration: 0, reduceMotion: ReduceMotion.Never }
 
 type Node = React.ComponentRef<typeof View>
 
@@ -55,38 +41,27 @@ const Around = createContext<Place | null>(null)
 const rectOf = (node: RefObject<Node | null>): DOMRect | undefined =>
   (node.current as unknown as HTMLElement | null)?.getBoundingClientRect()
 
-interface Moved {
+interface Move {
   node: RefObject<Node | null>
   place: Place
-  layout: BaseAnimationBuilder | undefined
   style: AnimatedStyle<ViewStyle> | undefined
 }
 
 /**
  * What an `Animated.View` that is moved by what comes and goes above it
- * carries. With Reduce Motion on, it fades out where it was and in where it
- * goes whenever `arrangement`, which names what is above it, changes.
- * Otherwise it goes along through the layout.
+ * carries. On the web with Reduce Motion on, it fades out where it was and in
+ * where it goes whenever `arrangement`, which names what is above it, changes.
+ * Otherwise, and on the phones always, it goes along through the layout.
  *
- * The phones do that with `useMovedTransition`. The web's version of that
- * transition stretches a view whose own size changed too, and moves one
- * inside another twice, so here it is drawn from its old place by the
+ * `useMovedTransition` would stretch a view whose own size changed too, and
+ * move one inside another twice, so here it is drawn from its old place by the
  * distance it moved in the view around it.
- *
- * `carried` is for one that keeps its own place in a parent that moves, as in
- * a pinned band. The phones then see no move of it, and it fades in by
- * itself.
  *
  * `held` says that the page keeps it where it is, moving with what is above
  * (`PinnedHead.holds`), as the browser lays that out: it then makes no move.
  */
-export function useMoved(
-  arrangement: string,
-  carried = false,
-  held?: () => boolean
-): Moved {
+export function useMoved(arrangement: string, held?: () => boolean): Move {
   const web = Platform.OS === 'web'
-  const transition = useMovedTransition(arrangement)
   const reduced = useMotionPreference(true)
   const around = useContext(Around)
   const node = useRef<Node>(null)
@@ -104,15 +79,7 @@ export function useMoved(
     was.current = undefined
     if (last.current === arrangement) return
     last.current = arrangement
-    if (!reduced) return
-    if (!web) {
-      if (!carried) return
-      opacity.value = 0
-      opacity.value = fromFirstFrame(
-        withTiming(1, { ...MOVE_IN, duration: 160, easing: EASE_OUT })
-      )
-      return
-    }
+    if (!reduced || !web) return
     const element = node.current as unknown as HTMLElement | null
     if (from == null || element == null) return
     // Its place now, without what was left of an earlier move.
@@ -129,7 +96,16 @@ export function useMoved(
       dx -= outer.was.current.left - taken.left
       dy -= outer.was.current.top - taken.top
     }
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
+      // Back where it was before an earlier move had carried it off: that
+      // move is over, and it is seen again where it stands.
+      if (x.value !== 0 || y.value !== 0) {
+        x.value = 0
+        y.value = 0
+        opacity.value = fromFirstFrame(withTiming(1, MOVE_IN))
+      }
+      return
+    }
     // What Reanimated is given now, the web draws only in its next frame.
     element.style.transform = `translateX(${dx}px) translateY(${dy}px)`
     x.value = dx
@@ -159,34 +135,30 @@ export function useMoved(
   return {
     node,
     place,
-    layout: web || carried ? undefined : transition,
-    style: reduced && (web || carried) ? animated : undefined
+    style: reduced && web ? animated : undefined
   }
 }
 
 /** A view that what comes and goes above it moves (`useMoved`). */
 export function MovedView({
   arrangement,
-  carried,
   held,
   style,
   testID,
   children
 }: {
   arrangement: string
-  carried?: boolean
   held?: () => boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
 }): React.ReactElement {
-  const moved = useMoved(arrangement, carried, held)
+  const moved = useMoved(arrangement, held)
   return (
     <Around.Provider value={moved.place}>
       <Animated.View
         ref={moved.node}
         testID={testID}
-        layout={moved.layout}
         style={[style, moved.style]}
       >
         {children}

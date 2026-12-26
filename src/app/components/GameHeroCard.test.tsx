@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform } from 'react-native'
 
 import { laidOut } from '../../test/laidOut'
+import { movesOf } from '../../test/reanimatedMoves'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { GameHeroCard, type GameHeroCardProps } from './GameHeroCard'
@@ -641,6 +642,113 @@ describe('GameHeroCard', function () {
         pane = null
       })
 
+    describe('on the phones with Reduce Motion on', function () {
+      const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      afterEach(() => {
+        pane = null
+        Object.defineProperty(Platform, 'OS', os)
+      })
+      /** How much of a view is seen, in all that holds it. */
+      const seen = (view: HTMLElement): number => {
+        let all = 1
+        for (
+          let at: HTMLElement | null = view;
+          at != null;
+          at = at.parentElement
+        )
+          if (at.style.opacity !== '') all *= Number(at.style.opacity)
+        return all
+      }
+
+      it('has every row, the date, the status, a star and a name in place at once', async function () {
+        for (const width of [430, 1200]) {
+          pane = { x: 0, y: 0, width, height: 900 }
+          await show({ ...final, testID: `phone ${width}` }, true)
+          Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+          // As a phone first draws it, before what changes.
+          const playing = {
+            ...open,
+            live: false,
+            status: 'IN PROGRESS'
+          }
+          const shows = [final, open, playing, final].map(each => ({
+            ...each,
+            testID: `phone ${width}, drawn there`
+          }))
+          await show(shows[0])
+          for (const next of shows.slice(1)) {
+            await show(next)
+            const said = [
+              next.awayName,
+              next.homeName,
+              'SUN, OCT 4',
+              ...(next.live === true ? [] : [next.status]),
+              next.actions == null ? 'Runs' : 'Score'
+            ]
+            for (const words of said) {
+              const drawn = [...host!.querySelectorAll<HTMLElement>('*')]
+                .filter(
+                  node =>
+                    node.children.length === 0 && node.textContent === words
+                )
+                .map(seen)
+              if (words !== 'Runs')
+                expect(drawn, `${words} at ${width}`).not.deep.equals([])
+              for (const each of drawn) expect(each, words).equals(1)
+            }
+            // No second date, status or row on its way out.
+            expect(leaf(host!, 'Score') != null).equals(next.actions != null)
+            for (const star of host!.querySelectorAll(
+              '[data-testid="game-hero-star"]'
+            ))
+              expect(
+                star.querySelector('[aria-hidden="true"] [aria-hidden]')
+              ).equals(null)
+            for (const name of [next.awayName, next.homeName])
+              expect(movesOf(leaf(host!, name)!)).deep.equals([])
+          }
+          Object.defineProperty(Platform, 'OS', os)
+        }
+      })
+
+      it('cross-fades only Live and Replay, in the one box they share', async function () {
+        pane = { x: 0, y: 0, width: 430, height: 900 }
+        await show(final, true)
+        Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+        await show({ ...final, testID: 'phone' })
+        const row = found('game-hero-replay-row')!
+        await show({ ...open, testID: 'phone' })
+        expect(found('game-hero-replay-row')).equals(row)
+        const [was, is] = ['Replay', 'Live'].map(label => leaf(row, label)!)
+        expect(seen(is)).lessThan(1)
+        // What goes is cut at the end of what comes, and says nothing.
+        const going = was.closest<HTMLElement>('[aria-hidden="true"]')!
+        const { position, bottom, overflowY } = getComputedStyle(going)
+        expect([position, bottom, overflowY]).deep.equals([
+          'absolute',
+          '0px',
+          'hidden'
+        ])
+        await wait(300)
+        expect(row.textContent).equals('Live')
+        expect(seen(leaf(row, 'Live')!)).equals(1)
+      })
+
+      it('has the row of Live or Replay come and go at once', async function () {
+        pane = { x: 0, y: 0, width: 430, height: 900 }
+        await show(final, true)
+        Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+        await show({ ...open, testID: 'phone', replay: undefined })
+        expect(found('game-hero-replay-row')).equals(null)
+        await show({ ...open, testID: 'phone' })
+        const row = found('game-hero-replay-row')!
+        expect(seen(leaf(row, 'Live')!)).equals(1)
+        expect(movesOf(leaf(row, 'Live')!)).deep.equals([])
+        await show({ ...open, testID: 'phone', replay: undefined })
+        expect(found('game-hero-replay-row')).equals(null)
+      })
+    })
+
     it('cross-fades a side’s record as the standings change it', async function () {
       const container = await show(final)
       expect(leaf(container, 'Home · 1–0')).not.equals(undefined)
@@ -801,29 +909,6 @@ describe('GameHeroCard', function () {
             expect(view.style.transform).not.includes('px')
           pane = null
         })
-
-      it('on a phone with Reduce Motion on, says that the time was wrapped anew', async function () {
-        const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
-        let said = 0
-        const onRewrapped = (): void => {
-          said++
-        }
-        try {
-          Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
-          pane = { x: 0, y: 0, width: 430, height: 900 }
-          await show({ ...lines, onRewrapped }, true)
-          wrapping()
-          await show({ ...lines, onRewrapped })
-          said = 0
-          await show({ ...lines, onRewrapped })
-          expect(said).equals(0)
-          await show({ ...longer, onRewrapped })
-          expect(said).equals(1)
-        } finally {
-          Object.defineProperty(Platform, 'OS', os)
-          pane = null
-        }
-      })
     })
 
     it('cross-fades the status over a poster, and with no date between the two sides', async function () {

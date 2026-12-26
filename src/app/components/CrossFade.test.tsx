@@ -206,6 +206,143 @@ describe('CrossFade', () => {
   })
 })
 
+describe('CrossFade, on the phones', () => {
+  it('asked to resize, leaves words on their way out the width they had, whatever width the new ones take', async () => {
+    await prefer(false)
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    Object.defineProperty(
+      window.HTMLElement.prototype,
+      'getBoundingClientRect',
+      {
+        configurable: true,
+        value: () => new window.DOMRect(0, 0, 300, 20)
+      }
+    )
+    restore = () => {
+      Object.defineProperty(Platform, 'OS', os)
+      Reflect.deleteProperty(
+        window.HTMLElement.prototype,
+        'getBoundingClientRect'
+      )
+    }
+    const view = (id: string): React.ReactElement => (
+      <CrossFade id={id} resizes testID="words">
+        <Text>{id}</Text>
+      </CrossFade>
+    )
+    const box = (): HTMLElement =>
+      host.querySelector<HTMLElement>('[data-testid="words"]')!
+    const rights = (): string[] => [
+      getComputedStyle(box()).marginRight,
+      getComputedStyle(box().firstElementChild!).paddingRight
+    ]
+    await render(view('one'))
+    expect(rights()).deep.equals(['-8px', '8px'])
+    await render(view('two'))
+    // Past the box's right edge, and as far back inside it.
+    expect(rights()).deep.equals(['-308px', '308px'])
+    await wait(300)
+    expect(rights()).deep.equals(['-8px', '8px'])
+  })
+})
+
+describe('CrossFade, on the phones with Reduce Motion on', () => {
+  const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+  const onPhone = (): void => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    const before = restore
+    restore = () => {
+      Object.defineProperty(Platform, 'OS', os)
+      before()
+    }
+  }
+  /** Whether any of what it shows is still on its way. */
+  const faint = (): boolean =>
+    [...place().querySelectorAll('*')].some(node => fadesIn(node))
+
+  it('where it changes in place, fades one over the other, what goes no taller than what comes', async () => {
+    await prefer(true)
+    laidOut()
+    onPhone()
+    await render(saying('Replay'))
+    await render(saying('Live'))
+    const [old] = leaving()
+    expect(old.textContent).equals('Replay')
+    const at = getComputedStyle(old)
+    expect([at.top, at.bottom, at.overflowY]).deep.equals([
+      '0px',
+      '0px',
+      'hidden'
+    ])
+    // As wide as it was, whatever width the new one takes.
+    expect(at.width).equals('60px')
+    let together = 0
+    for (let frame = 0; frame < 30; frame++) {
+      const [old] = leaving()
+      const now = Number(
+        (place().lastElementChild as HTMLElement).style.opacity
+      )
+      if (old != null && Number(old.style.opacity) > 0 && now > 0) together++
+      await wait(8)
+    }
+    expect(together).greaterThan(0)
+    expect(leaving()).length(0)
+    expect(faint()).equals(false)
+  })
+
+  it('comes where nothing was at once', async () => {
+    await prefer(true)
+    onPhone()
+    await render(saying(null))
+    await render(saying('1 out'))
+    expect(words()).equals('1 out')
+    expect(faint()).equals(false)
+    // What goes to nothing has no room to be seen in.
+    await render(saying(null))
+    expect(words()).equals('')
+    expect(getComputedStyle(leaving()[0]).bottom).equals('0px')
+    await wait(200)
+    expect(place().childElementCount).equals(0)
+  })
+
+  for (const [name, props] of [
+    ['asked to resize', { resizes: true, rewraps: true }],
+    ['pinned', { pinned: 'end', room: 16 }],
+    ['pinned and at once', { pinned: 'start', room: 16, atOnce: true }]
+  ] as const)
+    it(`${name}, changes in the render that changes it, in its row’s own layout`, async () => {
+      await prefer(true)
+      laidOut()
+      onPhone()
+      await render(saying('FINAL', props))
+      for (const text of ['IN PROGRESS', null, 'FINAL']) {
+        await render(saying(text, props))
+        expect(words()).equals(text ?? '')
+        expect(leaving()).length(0)
+        expect(faint()).equals(false)
+        expect(place().style.width).equals('')
+        expect(getComputedStyle(place()).position).not.equals('absolute')
+        for (const node of place().querySelectorAll('*'))
+          expect(getComputedStyle(node).position).not.equals('absolute')
+      }
+    })
+
+  it('pinned, keeps the height its children always have while it shows none', async () => {
+    await prefer(true)
+    onPhone()
+    const size = { width: 30, height: 24 }
+    await render(saying(null, { pinned: 'end', size }))
+    const { width, height } = place().style
+    expect([width, height]).deep.equals(['0px', '24px'])
+    await render(saying('>', { pinned: 'end', size }))
+    expect([place().style.width, place().style.height]).deep.equals([
+      '30px',
+      '24px'
+    ])
+  })
+})
+
 describe('CrossFade, pinned to an edge', () => {
   const rem = (value: number): string => `${tsBallpark.rem(value)}px`
   const inner = (): HTMLElement => place().firstElementChild as HTMLElement
@@ -433,27 +570,24 @@ describe('MovedView, beside a CrossFade', () => {
     expect(Number(at('outer').style.opacity)).equals(1)
   })
 
-  it('on a phone with Reduce Motion on, fades in by itself only where a parent carries it', async () => {
+  it('on a phone with Reduce Motion on, is in its new place at once, wholly seen', async () => {
     await prefer(true)
+    placed()
     const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    const before = restore
     restore = () => {
       Object.defineProperty(Platform, 'OS', os)
+      before()
     }
-    const both = (arrangement: string): React.ReactElement => (
-      <>
-        <MovedView arrangement={arrangement} carried testID="carried" />
-        <MovedView arrangement={arrangement} testID="own" />
-      </>
-    )
-    await render(both('rows'))
-    expect(Number(at('carried').style.opacity)).equals(1)
-    await render(both(''))
-    await wait(30)
-    expect(Number(at('carried').style.opacity)).lessThan(1)
-    expect(at('own').style.opacity).equals('')
-    await wait(250)
-    expect(Number(at('carried').style.opacity)).equals(1)
+    await render(view('rows'))
+    for (const arrangement of ['', 'rows']) {
+      await render(view(arrangement))
+      for (const id of ['outer', 'inner']) {
+        expect(at(id).style.transform).equals('')
+        expect(at(id).style.opacity).equals('')
+      }
+    }
   })
 
   it('moving, goes along with the layout and carries nothing of its own', async () => {

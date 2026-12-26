@@ -116,7 +116,8 @@ function onlySpoken({ kind, elements }: MotionFlag): boolean {
 export type Accepts = (
   name: string,
   flag: MotionFlag,
-  all: readonly MotionFlag[]
+  all: readonly MotionFlag[],
+  samples: MotionSamples
 ) => boolean
 
 /**
@@ -182,7 +183,7 @@ export async function watchChange(
       if (
         !onlySpoken(flag) &&
         !drawnTooSlowly(flag, samples) &&
-        more.accepts?.(name, flag, report.flags) !== true
+        more.accepts?.(name, flag, report.flags, samples) !== true
       )
         flags.push(`${name}: ${flag.detail}`)
   })

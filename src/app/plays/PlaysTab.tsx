@@ -45,7 +45,7 @@ import { Emblem } from '../components/Emblem'
 import { fromFirstFrame } from '../components/fromFirstFrame'
 import { MovedReveal } from '../components/MovedReveal'
 import { PersonEmblem } from '../components/PersonEmblem'
-import { EASE_OUT } from '../components/presenceMotion'
+import { EASE_OUT, useSnaps } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, plural, sprintf } from '../locales/strings'
@@ -917,10 +917,12 @@ function Disclosure(props: {
     if (props.open) ease?.(full * (1 - now), OPEN_MS)
     else ease?.(-full * now, SHUT_MS)
   }, [props.open, reduced, progress, height, ease])
+  // With Reduce Motion on, it takes its height at once and the web cuts
+  // nothing: a pitch that goes fades where it stood, past its new end. The
+  // phones give it that height some frames after its pitches are drawn.
+  const cuts = !reduced || Platform.OS !== 'web'
   return (
-    // With Reduce Motion on, it takes its height at once and cuts nothing: a
-    // pitch that goes fades where it stood, past its new end.
-    <Animated.View style={[!reduced && { overflow: 'hidden' }, style]}>
+    <Animated.View style={[cuts && { overflow: 'hidden' }, style]}>
       <View
         style={!there && APART}
         onLayout={event => {
@@ -1349,6 +1351,7 @@ function Rows(props: {
     [rows]
   )
   const { entries, gone } = useLeaving(items, keyOfRow)
+  const snaps = useSnaps()
   return (
     <View
       style={rows.length > 0 && styles.rows}
@@ -1358,6 +1361,7 @@ function Rows(props: {
         <Reveal
           key={key}
           still
+          snaps={snaps}
           shown={shown}
           onGone={() => {
             gone(key)

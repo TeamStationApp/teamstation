@@ -4,6 +4,7 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Platform, StyleSheet } from 'react-native'
 
+import { movesOf } from '../../test/reanimatedMoves'
 import { pillPadding } from '../theme/pill'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -1485,6 +1486,24 @@ describe('the glass tab strip, whose tabs ease', function () {
     expect(seen.at(-1)).deep.equals([0, 1, 1])
     // Videos did not move, so it does not fade.
     expect(opacity(box('Videos'))).equals(1)
+    expect(placed()).deep.equals(under(270, 60))
+  })
+
+  it('on a phone with Reduce Motion on has each tab, one that joins and the pill in place at once', async function () {
+    onIos()
+    reduceMotion()
+    freshStrips()
+    await render(strip([BOX, VIDEOS, INFO], 'info'))
+    await layOut(document, widths())
+    await rerender(strip([BOX, VIDEOS, PLAYS, INFO], 'info'))
+    await layOut(document, widths())
+    for (const label of ['Box score', 'Videos', 'Plays', 'Info']) {
+      expect(shift(label), label).equals(0)
+      expect(opacity(box(label)), label).equals(1)
+      expect(movesOf(box(label)), label).deep.equals([])
+    }
+    expect(opacity(pill())).equals(1)
+    await settle(300)
     expect(placed()).deep.equals(under(270, 60))
   })
 
