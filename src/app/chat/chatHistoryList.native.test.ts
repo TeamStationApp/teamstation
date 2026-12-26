@@ -813,6 +813,7 @@ describe('the Android history’s end', function () {
     })
     expect(phone.list().freeze.value).equals(false)
     phone.history().holdKeyboardInset!()
+    await phone.run()
     expect(phone.list().freeze.value).equals(true)
     phone.history().scrollToEnd(phone.handle(), true)
     expect(phone.writes).deep.equals(['library'])

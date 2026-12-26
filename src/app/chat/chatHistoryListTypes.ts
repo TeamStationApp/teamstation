@@ -99,7 +99,7 @@ export interface ChatHistoryKeyboardOptions {
   keyboardOffset: number
   /** Whether this conversation owns the keyboard (shown, no overlay scene). */
   active: boolean
-  /** On Android, the composer's lift (`ComposerLift.history`): the end follows it. */
+  /** The composer's lift (`ComposerLift.history`): the end follows it. */
   lift?: unknown
 }
 

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import {
+  easeOut,
   hideKeyboard,
   largestMove,
   openPhone,
@@ -17,7 +18,7 @@ const RAISED = 308
 const GUESSED = 272
 /** The most an ease over `distance` moves in one frame. */
 const easeStep = (distance: number, duration: number): number =>
-  Math.abs(distance) * (1 - (1 - 10 / duration) ** 3) + 0.01
+  Math.abs(distance) * easeOut(10 / duration) + 0.01
 
 const feet = (steps: Step[]): number[] => steps.map(step => step.foot)
 
@@ -672,9 +673,10 @@ describe('the iPhone composer’s lift', function () {
     await phone.run(20)
     const closed = phone.nativeId('band')
     expect(closed).not.equals(landed)
-    // The drawer is put in place after the commit that opens it.
     await phone.set({ panel: true })
-    await phone.run(20)
+    await phone.run(100)
+    expect(phone.nativeId('band'), 'the drawer on its way').equals(closed)
+    await phone.run(200)
     expect(phone.nativeId('band')).not.equals(closed)
   })
 
@@ -744,7 +746,7 @@ describe('the iPhone composer’s lift', function () {
     phone = await openPhone({ os: 'ios' })
     await showKeyboard(phone)
     await phone.set({ panel: true, handoff: true })
-    expect(phone.step()).include({ foot: RAISED, panelTop: RAISED })
+    expect(await phone.frame(10)).include({ foot: RAISED, panelTop: RAISED })
     await tell('onStart', 0, RAISED)
     await phone.set({ keyboard: undefined })
     await tell('onEnd', 0, RAISED)
@@ -760,13 +762,184 @@ describe('the iPhone composer’s lift', function () {
     await tell('onStart', 0, REST)
   })
 
-  it('opens and closes the drawer in one step, the field held for its keyboard', async function () {
+  /** The last row is as far from the field in every step as at rest. */
+  const expectRows = (steps: Step[], why = ''): void => {
+    let low = 0
+    for (const { rows, foot, listTop } of steps) {
+      expect(rows - foot, `the rows with the field ${why}`).closeTo(68, 0.05)
+      // The list takes its step the frame after it hears of the drawer closing;
+      // until then its top edge is that much lower, mostly under the header.
+      low = listTop > 60 ? low + 1 : 0
+      expect(low, `no strip that stays above the list ${why}`).at.most(1)
+    }
+  }
+  /** The list is the library's again, its room the composer's at rest. */
+  const expectHandedBack = (): void => {
+    expect(phone.list().freeze.value).equals(false)
+    expect(phone.list().contentInsetEndAdjustment.value).closeTo(168, 0.02)
+    expect(phone.step().listTop).closeTo(0, 0.05)
+  }
+
+  it('eases the drawer up and down, field, panel and rows in one piece', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    expectRows([phone.step()])
+    await phone.set({ panel: true })
+    const up = [phone.step(), ...(await phone.run(400))]
+    expect(up[0].foot).equals(REST)
+    expectTravel(up, REST, RAISED)
+    expectRows(up, 'on the way up')
+    expect(largestMove(up)).at.most(easeStep(208, 200))
+    expect(phone.step()).include({ drawer: 300, listTop: 0 })
+    await phone.set({ panel: false })
+    expect(phone.step()).include({ leaving: true, drawer: 300 })
+    const down = [phone.step(), ...(await phone.run(400))]
+    expectTravel(down, RAISED, REST)
+    expectRows(down, 'on the way down')
+    expect(largestMove(down)).at.most(easeStep(208, 150))
+    expect(phone.step()).include({ leaving: false, drawer: 0 })
+    expectHandedBack()
+  })
+
+  /** Opens or closes the drawer over frames of a real phone's length. */
+  const toggle = async (panel: boolean, first: number): Promise<Step[]> => {
+    await phone.set({ panel })
+    const steps = [phone.step(), await phone.frame(first)]
+    for (let at = 0; at < 24; at++) steps.push(await phone.frame(1000 / 60))
+    return steps
+  }
+
+  // The list hears of a drawer with the ease's first step already made: a few
+  // points or all of the way, as late as the first frame is.
+  for (const first of [1, 28.8, 120, 400])
+    it(`has the rows on the field from the first eased frame, ${first} ms in, each time`, async function () {
+      // An iPhone 15's travel: 173.2 points.
+      phone = await openPhone({ os: 'ios', state: { dock: 265.2 } })
+      for (const time of ['first', 'second']) {
+        const up = await toggle(true, first)
+        expectRows(up, `opening, ${time}`)
+        expect(up.at(-1)!.foot - REST).closeTo(173.2, 0.01)
+        expect(up.at(-1)!.listTop).closeTo(0, 0.05)
+        const down = await toggle(false, first)
+        expectRows(down, `closing, ${time}`)
+        expect(down.at(-1)!.foot).closeTo(REST, 0.01)
+        expectHandedBack()
+      }
+    })
+
+  it('has the rows on the field after messages came, before and while the drawer is open', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    const messages = async (content: number): Promise<void> => {
+      await phone.set({ content })
+      await phone.drag(Infinity)
+      await phone.run(50)
+      expectRows([phone.step()], `at ${content}`)
+    }
+    await messages(2300)
+    expectRows(await toggle(true, 28.8), 'opening')
+    await messages(2420)
+    expectRows(await toggle(false, 28.8), 'closing')
+    expectHandedBack()
+    await messages(2500)
+    expectRows(await toggle(true, 28.8), 'opening again')
+  })
+
+  it('takes the list’s step and the rows’ own in one frame while Reanimated’s display link runs', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    phone.busy(true)
+    for (const panel of [true, false])
+      expectRows(await toggle(panel, 28.8), `open: ${panel}`)
+  })
+
+  it('eases the drawer in one piece while React holds a commit', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    for (const [panel, from, to] of [
+      [true, REST, RAISED],
+      [false, RAISED, REST]
+    ] as const) {
+      await phone.set({ panel })
+      phone.hold()
+      const steps = await phone.run(300)
+      steps.push(phone.release(), ...(await phone.run(300)))
+      expectRows(steps, `held, open: ${panel}`)
+      expect(steps[29].foot).closeTo(to, 0.01)
+      expect(Math.abs(steps[5].foot - from)).greaterThan(50)
+    }
+    expectHandedBack()
+  })
+
+  it('leaves a reader who scrolled up where they are', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    await phone.drag(400)
+    const { rows } = phone.step()
+    for (const [panel, from, to] of [
+      [true, REST, RAISED],
+      [false, RAISED, REST]
+    ] as const) {
+      await phone.set({ panel })
+      const steps = [phone.step(), ...(await phone.run(400))]
+      expectTravel(steps, from, to)
+      for (const step of steps) expect(step.rows).equals(rows)
+    }
+    expect(phone.offset()).equals(400)
+    expectHandedBack()
+  })
+
+  it('turns back from where it is when the drawer is closed as it opens, and opened as it closes', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    const steps: Step[] = [phone.step()]
+    for (const [panel, ms] of [
+      [true, 60],
+      [false, 50],
+      [true, 400],
+      [false, 40],
+      [true, 30],
+      [false, 400]
+    ] as const) {
+      await phone.set({ panel })
+      steps.push(phone.step(), ...(await phone.run(ms)))
+    }
+    expectRows(steps)
+    expect(largestMove(steps)).at.most(easeStep(208, 150))
+    expect(phone.step().foot).closeTo(REST, 0.01)
+    expectHandedBack()
+  })
+
+  it('moves a history shorter than the screen only as far as it has to', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300, content: 700 } })
+    const { rows } = phone.step()
+    await phone.set({ panel: true })
+    const up = [phone.step(), ...(await phone.run(400))]
+    // 100 points of screen were free below its last row, less the composer.
+    expect(up.at(-1)!.rows).closeTo(376, 0.05)
+    await phone.set({ panel: false })
+    const down = [phone.step(), ...(await phone.run(400))]
+    expect(down.at(-1)!.rows).closeTo(rows, 0.05)
+    for (const { rows: at, foot } of [...up, ...down])
+      expect(at - foot, 'never under the field').at.least(67.9)
+  })
+
+  it('cross-fades the drawer with Reduce Motion, the rows too', async function () {
+    phone = await openPhone({ os: 'ios', reduced: true, state: { dock: 300 } })
+    for (const panel of [true, false]) {
+      await phone.set({ panel })
+      const steps = [phone.step(), ...(await phone.run(400))]
+      expectRows(steps, `faded, open: ${panel}`)
+      const moved = steps.findIndex(
+        (step, at) => at > 0 && Math.abs(step.foot - steps[at - 1].foot) > 1
+      )
+      expect(steps[moved].opacity).at.most(0.4)
+      for (const step of steps) expect(step.historyOpacity).equals(step.opacity)
+      expect(feet(steps).filter(foot => foot > 101 && foot < 307)).deep.equals(
+        []
+      )
+      expect(steps.at(-1)!.opacity).equals(1)
+    }
+  })
+
+  it('holds field and rows for a keyboard that takes over from the drawer', async function () {
     phone = await openPhone({ os: 'ios', state: { dock: 300 } })
     await phone.set({ panel: true })
-    expect(phone.step()).include({ foot: RAISED, panelTop: RAISED })
-    await phone.set({ panel: false })
-    expect(phone.step()).include({ foot: REST, leaving: false, drawer: 0 })
-    await phone.set({ panel: true })
+    await phone.run(400)
     phone.lift().expectKeyboard()
     await phone.set({ panel: false, returning: true })
     await tell('onStart', 300, RAISED)
@@ -775,28 +948,89 @@ describe('the iPhone composer’s lift', function () {
     expect(phone.step()).include({ foot: RAISED, drawer: 4 })
     await tell('onEnd', 300, RAISED)
     await phone.set({ returning: false })
-    expectStill([phone.step(), ...(await phone.run(700))], RAISED)
+    const steps = [phone.step(), ...(await phone.run(700))]
+    expectStill(steps, RAISED)
+    expectRows(steps)
+    expectHandedBack()
+    // The library has the rows again: down with this keyboard, and up.
+    for (const [height, foot] of [
+      [0, REST],
+      [300, RAISED]
+    ] as const) {
+      await tell('onStart', height, foot)
+      await phone.set({ keyboard: height > 0 ? height : undefined })
+      await phone.keyboard('onEnd', height)
+      expectRows([phone.step()], `keyboard at ${height}`)
+    }
   })
 
-  it('does not wait in mid-air for a keyboard that has not started', async function () {
+  it('eases a drawer away that took over from a keyboard, and rides the next one', async function () {
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    expectRows([phone.step()], 'over the keyboard')
+    phone.history().holdKeyboardInset!()
+    // React has the drawer to draw before it puts the keyboard away.
+    await phone.run()
+    await phone.set({ panel: true, handoff: true })
+    await tell('onStart', 0, RAISED)
+    await phone.set({ keyboard: undefined })
+    await phone.keyboard('onMove', 0)
+    await tell('onEnd', 0, RAISED)
+    expectRows([phone.step(), ...(await phone.run(100))], 'over the drawer')
+    await phone.set({ panel: false, handoff: false })
+    const down = [phone.step(), ...(await phone.run(400))]
+    expectTravel(down, RAISED, REST)
+    expectRows(down, 'on the way down')
+    expectHandedBack()
+    await tell('onStart', 300, RAISED)
+    expectRows([phone.step()], 'over the next keyboard')
+  })
+
+  it('goes with a composer that grows over its drawer', async function () {
+    phone = await openPhone({ os: 'ios', state: { dock: 300 } })
+    await phone.set({ panel: true })
+    await phone.run(400)
+    await phone.set({ controls: 92 })
+    await phone.run(30)
+    expect(phone.step().rows - phone.step().foot).closeTo(108, 0.05)
+    await phone.set({ panel: false })
+    for (const step of await phone.run(400))
+      expect(step.rows - step.foot).closeTo(108, 0.05)
+  })
+
+  it('starts down when no keyboard has started, and meets one that does', async function () {
     phone = await openPhone({ os: 'ios' })
     await phone.set({ panel: true })
+    await phone.run(400)
     expect(phone.step().foot).closeTo(GUESSED, 0.01)
     phone.lift().expectKeyboard()
     await phone.set({ panel: false })
-    expect(phone.step().foot).equals(REST)
+    const steps = await phone.run(50)
+    expect(steps.at(-1)!.foot).lessThan(GUESSED - 20)
+    expectRows(steps)
     await tell('onStart', 300, RAISED)
+    await phone.set({ keyboard: 300, dock: 300 })
+    await phone.run(200)
+    await phone.keyboard('onMove', 300)
+    await tell('onEnd', 300, RAISED)
+    await phone.run(200)
+    expectRows([phone.step()])
+    expectHandedBack()
   })
 
   it('keeps the drawer’s place until a keyboard already rising has landed', async function () {
     phone = await openPhone({ os: 'ios' })
     await phone.set({ panel: true })
+    await phone.run(400)
     phone.lift().expectKeyboard()
     await tell('onStart', 240, GUESSED)
     await phone.set({ panel: false, keyboard: 240, dock: 240 })
     expect(phone.step().foot).closeTo(GUESSED, 0.01)
-    await tell('onEnd', 240, 248)
-    expectStill(await phone.run(700), 248)
+    await phone.keyboard('onMove', 240)
+    const down = [await phone.keyboard('onEnd', 240), ...(await phone.run(400))]
+    expectTravel(down, GUESSED, 248)
+    expectRows(down)
+    expectHandedBack()
   })
 
   it('stands where the keyboard is on a conversation left and returned to', async function () {
@@ -811,7 +1045,7 @@ describe('the iPhone composer’s lift', function () {
     await phone.set({ keyboard: 300 })
     await phone.run(200)
     await phone.set({ active: true })
-    expectStill([phone.step(), ...(await phone.run(700))], RAISED)
+    expectStill(await phone.run(700), RAISED)
     await tell('onStart', 0, REST)
   })
 
@@ -845,7 +1079,7 @@ describe('the iPhone composer’s lift', function () {
 
   it('leaves the history to its own list, and clears its timers', async function () {
     phone = await openPhone({ os: 'ios' })
-    expect(phone.lift()).include({ history: undefined, fade: undefined })
+    expectHandedBack()
     const { contentBottom } = phone.lift()
     await showKeyboard(phone)
     expect(phone.lift().contentBottom - contentBottom).equals(RAISED - REST)

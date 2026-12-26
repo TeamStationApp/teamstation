@@ -36,6 +36,11 @@ import {
   settledLift,
   strayed
 } from './composerLiftModel'
+import {
+  type DrawerEnd,
+  type DrawerLift,
+  useDrawerEnd
+} from './drawerEnd.native'
 
 const OPEN_MS = 200
 const CLOSE_MS = 150
@@ -49,6 +54,11 @@ const CHECK_MS = 600
 const HOLD_MS = 500
 
 const android = Platform.OS === 'android'
+
+/** Android's list follows the lift's end, with a drawer as with a keyboard. */
+const useDrawer: (lift: DrawerLift) => DrawerEnd | undefined = android
+  ? () => undefined
+  : useDrawerEnd
 
 /** What React says, as one value: its parts reach the screen in one frame. */
 interface Places {
@@ -162,6 +172,8 @@ export interface HistoryLift {
   peak: SharedValue<number>
   /** Counts what may open under a reader: a drawer or a keyboard. */
   opened: SharedValue<number>
+  /** iPhone only, where the list follows nothing else of the lift. */
+  drawer?: DrawerEnd
 }
 
 /** The lift's own logic, all of it on the UI thread. */
@@ -265,12 +277,6 @@ function liftWorklets(
     const running = goal.value
     if (running?.floor === next.floor && running.slide === next.slide) return
     goal.value = next
-    // The iPhone's history is not the lift's to move, so its drawer still
-    // opens and closes in one step, field and rows alike.
-    if (!android) {
-      arrive()
-      return
-    }
     if (places.value.reduced) {
       crossFade()
       return
@@ -545,7 +551,7 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
 
   // A drawer that should go stays drawn until the UI thread has put it away.
   const [shown, setShown] = useState(false)
-  if (android && drawn && !shown) setShown(true)
+  if (drawn && !shown) setShown(true)
   const drawerLeaving = shown && !drawn
   const measuredHeight = Math.max(
     0,
@@ -764,11 +770,14 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
     if (mending.value) top = Math.max(top, now.settled)
     return endOf(controls.value, gap, top)
   })
+  const drawerEnd = useDrawer({ end, floor, goal, lift, places })
+  const rows = drawerEnd?.rows
   const [history] = useState((): HistoryLift => ({
     end,
     running,
     peak,
-    opened
+    opened,
+    drawer: drawerEnd
   }))
 
   const landed = useLandings(() => {
@@ -776,6 +785,7 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
     const still =
       !running.value &&
       fade.value === 1 &&
+      (rows == null || Math.abs(rows.value) < 0.5) &&
       Math.abs(height.value - target.value) < 0.5
     return { still, lift: lift.value, slide: slide.value }
   })
@@ -784,7 +794,7 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
   const [motions] = useState(() => ({
     raised: { y, opacity: fade, landed },
     panel: { y: slide },
-    fade: { opacity: fade }
+    fade: { opacity: fade, y: rows }
   }))
   const onBandLayout = useCallback(
     (event: LayoutChangeEvent, share: number) => {
@@ -816,18 +826,18 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
  * iPhone: the same transform, set once to the keyboard's end as it starts, and
  * carried there by UIKit with the keyboard itself (`start`). The history stays
  * with keyboard-controller's own list, which sets its inset and offset in the
- * same call.
+ * same call. The drawer eases as on Android, and the rows with it
+ * (`useDrawerEnd`).
  */
 function useIosLift(options: ComposerLiftOptions): ComposerLift {
-  const { composerBottom, contentBottom, restBottom } = options.viewport
+  const { composerBottom, restBottom } = options.viewport
+  const lift = useKeyboardLift(options)
   return {
-    ...useKeyboardLift(options),
+    ...lift,
     // A key bar shorter than the clearance leaves the composer at rest.
     contentBottom:
-      contentBottom +
-      (options.drawn ? 0 : Math.max(0, restBottom - composerBottom)),
-    fade: undefined,
-    history: undefined
+      lift.contentBottom +
+      (options.drawn ? 0 : Math.max(0, restBottom - composerBottom))
   }
 }
 
@@ -875,12 +885,11 @@ function LandingView(props: LiftedViewProps): React.ReactElement {
 /** A view the lift raises: the composer band, its drawer, what stands above. */
 export const LiftedView = LandingView as React.ComponentType<LiftedViewProps>
 
-/** The history, which only a cross-fade under Reduce Motion touches. */
+/** The history: its cross-fade, and on iPhone its ease with the drawer. */
 export function FadedHistory(props: {
   fade: LiftMotion | undefined
   children: React.ReactElement
 }): React.ReactElement {
-  if (!android) return props.children
   return (
     <LiftedView lift={props.fade} style={{ flex: 1, minHeight: 0 }}>
       {props.children}
