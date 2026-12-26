@@ -14,8 +14,13 @@ import { ScoringSession } from '../../common/scoring/session'
 import type { Side } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import {
+  coachFades,
   coachHeaderBand,
   coachLine,
+  coachParts,
+  drawCoachFades,
+  endCoachFades,
+  holdReads,
   layOutCoachHeader,
   shownToast
 } from '../../test/coachNotices'
@@ -1165,6 +1170,59 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       expect(phone.rereads()).equals(1)
       expect(coachLine()).equals('')
     })
+
+    for (const asked of ['the server’s copy', 'a queue notice'])
+      it(`cross-fades the editor and the spinner as ${asked} reads the game again (U15)`, async function () {
+        const undraw = drawCoachFades()
+        try {
+          const phone = await openCoach()
+          const reads = holdReads(phone.client)
+          const name = coachHeaderBand().querySelector('[role="heading"]')
+          const crossFades = async (
+            going: string,
+            coming: string
+          ): Promise<void> => {
+            for (let i = 0; i < 50 && coachFades().coming.length === 0; i++)
+              await settle(10)
+            expect(coachFades()).deep.equals({
+              coming: [coming],
+              going: [going]
+            })
+            await endCoachFades()
+            await settle()
+            expect(coachParts()).deep.equals([coming])
+            expect(coachHeaderBand().querySelector('[role="heading"]')).equals(
+              name
+            )
+          }
+          await endCoachFades()
+          await settle()
+          expect(coachParts()).deep.equals(['editor'])
+          if (asked === 'a queue notice') {
+            reads.hold()
+            await phone.tell({ gameId: 'g1', message: NEWER_LINEUP_MESSAGE })
+          } else {
+            await phone.queue(REFUSED)
+            phone.client.discardGame = async () => true
+            await click('Unsent changes')
+            reads.hold()
+            await click(USE_SERVER_COPY)
+          }
+          await crossFades('editor', 'spinner')
+          if (asked === 'a queue notice') {
+            // A read that fails, and the next notice's over its message.
+            await reads.release(new Error('unreachable'))
+            await crossFades('spinner', 'message')
+            reads.hold()
+            await phone.tell({ gameId: 'g1', message: NEWER_LINEUP_MESSAGE })
+            await crossFades('message', 'spinner')
+          }
+          await reads.release()
+          await crossFades('spinner', 'editor')
+        } finally {
+          undraw()
+        }
+      })
 
     for (const message of [
       NEWER_LINEUP_MESSAGE,

@@ -5,6 +5,7 @@
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
 - changed: The scoring screen's notices ease in, out and from one message to the next
 - changed: Coach Game's notices show over the screen instead of pushing the roster down
+- changed: Coach Game fades between the roster and its loading spinner when it reads the game again
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through
 - fixed: In a chat, holding a message while the keyboard is open shows every action, Delete included, on phones with a tall keyboard; when the actions still do not fit, their list scrolls and shows its scroll bar
 - added: Test infrastructure: `npm run e2e -- stack up --services viewport-probe` puts the viewport probe pages in the stack's web build, for the tests that read a phone browser's layout through them

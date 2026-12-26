@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { BackHandler, Platform } from 'react-native'
@@ -34,8 +34,13 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import {
+  coachFades,
   coachHeaderBand,
   coachLine,
+  coachParts,
+  drawCoachFades,
+  endCoachFades,
+  holdReads,
   layOutCoachHeader,
   shownToast
 } from '../../test/coachNotices'
@@ -3134,6 +3139,101 @@ describe('a game swapped under the coach screen', function () {
     await waitFor(() => coachLine() === '', 'the line gone')
     await settle()
     expect(opens, 'read once').equals(2)
+  })
+
+  describe('drawn as the game is read', function () {
+    let undraw: () => void
+    beforeEach(function () {
+      undraw = drawCoachFades()
+    })
+    afterEach(function () {
+      undraw()
+    })
+    const teamName = (): Element | null =>
+      coachHeaderBand().querySelector('[role="heading"]')
+    /** One part takes another's place, and is alone once both have faded. */
+    async function crossFades(
+      going: string[],
+      coming: string[],
+      left: string
+    ): Promise<void> {
+      const wanted = JSON.stringify({ coming, going })
+      await waitFor(
+        () => JSON.stringify(coachFades()) === wanted,
+        `the cross-fade ${wanted}, not ${JSON.stringify(coachFades())}`
+      )
+      await endCoachFades()
+      await settle()
+      expect(coachParts()).deep.equals([left])
+      expect(coachFades()).deep.equals({ coming: [], going: [] })
+    }
+
+    it('fades the editor and the team’s name in as the spinner goes, and both back under a name that stays (U15)', async function () {
+      const held = server()
+      const changes = new FakeChanges()
+      const reads = holdReads(held.client)
+      reads.hold()
+      await render(
+        <CoachGameScreen
+          client={held.client}
+          gameId="g1"
+          teamId="home"
+          onExit={() => undefined}
+          socket={changes}
+        />
+      )
+      await crossFades([], ['spinner'], 'spinner')
+      expect(teamName()).equals(null)
+      await reads.release()
+      await crossFades(['spinner'], ['editor', 'name'], 'editor')
+      const name = teamName()
+      expect(name?.textContent).equals('Hawks')
+      await layOutCoachHeader()
+
+      await stageChange()
+      held.game = swappedGame(held)
+      await notice(changes)
+      await waitFor(() => coachLine() !== '', 'the swap notice')
+      reads.hold()
+      await click('Read the game again')
+      await crossFades(['editor'], ['spinner'], 'spinner')
+      expect(teamName()).equals(name)
+      await reads.release()
+      await crossFades(['spinner'], ['editor'], 'editor')
+      expect(teamName()).equals(name)
+      expect(name?.textContent).equals('Hawks')
+    })
+
+    it('fades what could not be read into the spinner’s place, the team’s name staying (U15)', async function () {
+      const held = server()
+      const changes = new FakeChanges()
+      const reads = holdReads(held.client)
+      await coach(held, { socket: changes })
+      await crossFades(['spinner'], ['editor', 'name'], 'editor')
+      const name = teamName()
+      reads.hold()
+      held.game = swappedGame(held)
+      await notice(changes)
+      await crossFades(['editor'], ['spinner'], 'spinner')
+      await reads.release(new Error('offline'))
+      await crossFades(['spinner'], ['message'], 'message')
+      expect(document.body.textContent).includes(lstrings.coach_load_failed)
+      expect(teamName()).equals(name)
+    })
+
+    it('does not fade an editor drawn again over the game it shows (U15)', async function () {
+      const held = server()
+      await coach(held)
+      await crossFades(['spinner'], ['editor', 'name'], 'editor')
+      await stageChange()
+      const container = coachHeaderBand().nextElementSibling
+      const drawn = editorTop()
+      await click('Save Rosters')
+      await waitFor(() => editorTop() !== drawn, 'the editor drawn again')
+      await settle(20)
+      expect(coachHeaderBand().nextElementSibling).equals(container)
+      expect(coachFades()).deep.equals({ coming: [], going: [] })
+    })
   })
 
   it('names a swap and a reset that came together', async function () {
