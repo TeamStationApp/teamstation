@@ -130,6 +130,8 @@ describe('the setting rows', () => {
     await press('Demo League B')
     expect(find('Choice, Demo League B')).equals(row)
     expect(document.activeElement).equals(row)
+    // Known by one id under either name, so its new name is no swap of the row.
+    expect(row.getAttribute('data-testid')).equals('setting-choice')
     await animationsEnd()
     expect(document.activeElement).equals(row)
   })

@@ -38,6 +38,9 @@ export function SettingChoiceRow<Id extends string | number>({
       <ListRow
         title={label}
         titleNumberOfLines={0}
+        // It is known by this as its name changes with the choice: the motion
+        // check then follows the row, and judges the words that cross in it.
+        testID="setting-choice"
         accessibilityLabel={chosen == null ? label : `${label}, ${chosen}`}
         detailContent={
           chosen != null && (
