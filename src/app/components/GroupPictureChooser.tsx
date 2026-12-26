@@ -8,6 +8,7 @@ import type { AvailablePicture } from '../../common/pictureCatalog'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { EasedSwap } from './EasedSwap'
 import { GroupEmblem } from './GroupEmblem'
 import { personInitialsOf } from './initials'
 import { InPlaceFade } from './InPlaceFade'
@@ -83,7 +84,10 @@ export function GroupPictureChooser({
   name: string
   fitInitials?: boolean
   allowCatalog?: boolean
-  /** The photo, the initials and an error grow in and collapse out. */
+  /**
+   * The photo, the initials and an error grow in and collapse out, and the
+   * sports pictures fade in as they are read.
+   */
   animated?: boolean
   value?: GroupPicture
   onChange: (picture: GroupPicture) => void
@@ -150,19 +154,29 @@ export function GroupPictureChooser({
       style={styles.preview}
     />
   )
+  const pictures = (
+    <PhotoGrid
+      entries={entries}
+      selectedId={value?.catalogId}
+      eased={animated}
+      onSelect={catalogId => {
+        onChange({ catalogId })
+      }}
+      onUpload={() => {
+        upload().catch(() => undefined)
+      }}
+    />
+  )
   const actions = (
     <>
       {allowCatalog ? (
-        <PhotoGrid
-          entries={entries}
-          selectedId={value?.catalogId}
-          onSelect={catalogId => {
-            onChange({ catalogId })
-          }}
-          onUpload={() => {
-            upload().catch(() => undefined)
-          }}
-        />
+        animated ? (
+          <EasedSwap id={entries.length === 0 ? 'none' : 'pictures'}>
+            {pictures}
+          </EasedSwap>
+        ) : (
+          pictures
+        )
       ) : (
         <Button
           label="Add Photo"

@@ -12,14 +12,16 @@ import { ROLE_FLAGS } from '../../common/roles'
 import { lstrings, sprintf } from '../locales/strings'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { ActionList, ActionRow } from './ActionRow'
+import { ActionRow, CardThemeScope } from './ActionRow'
 import { Badge } from './Badge'
 import { ButtonIcon } from './ButtonIcon'
+import { EasedHeader } from './EasedHeader'
+import { EasedSwap } from './EasedSwap'
 import { GroupEmblem } from './GroupEmblem'
+import { MotionListCard } from './MotionListCard'
 import { PersonEmblem } from './PersonEmblem'
 import { positionLabel } from './roleLabels'
 import { useSceneReveals } from './sceneShown'
-import { SectionHeader } from './SectionHeader'
 import { useConfirmedAction } from './useConfirmedAction'
 
 export interface AffiliationListProps {
@@ -52,13 +54,16 @@ export function affiliationPills(group: AccountAffiliationGroup): string[] {
  * belongs to directly, then each player they guard, one row each with a
  * chevron that opens it. A group they only follow carries a Following pill
  * instead of pills, which stops the follow once confirmed.
+ *
+ * A letter typed in a field of the Account page does not draw it again.
  */
-export function AffiliationList(
+export const AffiliationList = React.memo(function AffiliationList(
   props: AffiliationListProps
 ): React.ReactElement {
   const { client, onOpenGroup, onOpenPlayer } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
   const [answer, setAnswer] = useState<AccountAffiliations | undefined>()
   const [error, setError] = useState<string | undefined>()
   const confirmation = useConfirmedAction(client, 'affiliations')
@@ -237,37 +242,48 @@ export function AffiliationList(
 
   return (
     <View style={styles.section} testID="account-affiliations">
-      <SectionHeader
+      <EasedHeader
         title={lstrings.affiliations_title}
         note={count == null ? undefined : String(count)}
       />
-      {answer == null ? (
-        <Text
-          accessibilityRole={error == null ? undefined : 'alert'}
-          style={styles.muted}
-        >
-          {error ?? lstrings.common_loading}
+      {/* A reload that failed: the rows below are from the last read. */}
+      <EasedSwap
+        id={error ?? ''}
+        open={answer != null && error != null}
+        gap={gap}
+      >
+        <Text accessibilityRole="alert" style={styles.muted}>
+          {error}
         </Text>
-      ) : (
-        <>
-          {/* A reload that failed: the rows below are from the last read. */}
-          {error != null && (
-            <Text accessibilityRole="alert" style={styles.muted}>
-              {error}
-            </Text>
-          )}
-          {count !== 0 && (
-            <ActionList bounded>
-              {answer.groups.map(groupRow)}
-              {answer.players.map(playerRow)}
-            </ActionList>
-          )}
-        </>
-      )}
+      </EasedSwap>
+      <EasedSwap
+        id={answer != null ? 'listed' : error == null ? 'loading' : 'failed'}
+        // The card closes with its last row still in it.
+        open={count !== 0}
+        gap={gap}
+      >
+        {answer == null ? (
+          <Text
+            accessibilityRole={error == null ? undefined : 'alert'}
+            style={styles.muted}
+          >
+            {error ?? lstrings.common_loading}
+          </Text>
+        ) : (
+          <CardThemeScope>
+            <MotionListCard quiet>
+              {[
+                ...answer.groups.map(groupRow),
+                ...answer.players.map(playerRow)
+              ]}
+            </MotionListCard>
+          </CardThemeScope>
+        )}
+      </EasedSwap>
       {confirmation.sheet}
     </View>
   )
-}
+})
 
 function Pills({ labels }: { labels: string[] }): React.ReactElement {
   const styles = getStyles(useTheme())

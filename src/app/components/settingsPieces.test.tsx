@@ -6,11 +6,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { TeamStationClient } from '../../common/api'
 import type { GroupPicture } from '../../common/groupCreation'
 import { copyOf } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { DangerText } from './DangerText'
 import { HeroCard } from './HeroCard'
 import { PictureSheet } from './PictureSheet'
+import { StateCrossFade } from './StateCrossFade'
 
 let root: Root | undefined
 async function render(element: React.ReactElement): Promise<void> {
@@ -183,6 +186,63 @@ describe('photo sheet saves and recovery', () => {
       await press('Save photo')
       expect(closes).equals(1)
     })
+  it('eases its errors, its preview and the sports pictures', async () => {
+    let refuse = true
+    const catalog = {
+      pictures: async () => {
+        if (refuse) throw new Error('offline')
+        return [
+          {
+            id: 'ball',
+            label: 'Baseball',
+            kind: 'photo',
+            url: 'data:image/png;base64,AAAA'
+          }
+        ]
+      }
+    } as unknown as TeamStationClient
+    let unreadable = true
+    await render(
+      <PictureSheet
+        client={catalog}
+        name="Babe Ruth"
+        person={{ userId: 'usr_ruth' }}
+        allowCatalog
+        pickPhoto={async () => {
+          if (unreadable) throw new Error('That file is not a picture')
+          return { contentType: 'image/png', base64: 'placeholder' }
+        }}
+        onSave={async () => {}}
+        onClose={() => {}}
+      />
+    )
+    await motionSettled()
+    const words = (): string => document.body.textContent ?? ''
+    expect(words()).includes('Sports pictures could not load')
+    refuse = false
+    await press('Retry pictures')
+    // The grid with the pictures fades in over the one without.
+    const grids = propsOf<{ id: string }>(StateCrossFade).map(({ id }) => id)
+    expect(grids).includes('pictures').and.not.includes('none')
+    await motionSettled()
+    expect(words()).not.includes('could not load')
+    expect(button('Baseball')).not.equals(undefined)
+    await press('Add Photo')
+    await motionSettled()
+    expect(words()).includes('That file is not a picture')
+    unreadable = false
+    await press('Add Photo')
+    await motionSettled()
+    expect(words()).includes('Your photo is selected.')
+    expect(words()).not.includes('That file is not a picture')
+    await press('Use initials')
+    expect(words()).includes('Initials selected.')
+    await motionSettled()
+    expect(words()).not.includes('Your photo is selected.')
+    await press('Baseball')
+    await motionSettled()
+    expect(words()).not.includes('Initials selected.')
+  })
   it('cancels without saving', async () => {
     let saves = 0
     let closes = 0

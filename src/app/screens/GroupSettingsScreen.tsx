@@ -19,6 +19,7 @@ import {
 } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
+import { EasedSwap } from '../components/EasedSwap'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { LocationRow } from '../components/LocationRow'
 import {
@@ -91,7 +92,7 @@ export function GroupSettingsScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const pageGap = theme.rem(PAGE_GAP_REM)
+  const gap = theme.rem(PAGE_GAP_REM)
   const { kind, id } = groupRef
   const [read, setDetail] = useState<GroupDetail>()
   const [name, setName] = useState('')
@@ -301,6 +302,16 @@ export function GroupSettingsScreen({
     setSeasonError('')
     setChoosingSeason(true)
   }
+  // The cards a reader may no longer see go in the render that takes the
+  // right to them away, never fading.
+  const manages = detail?.canManage
+  const right = useRef({ held: manages, lost: 0 })
+  if (right.current.held !== manages)
+    right.current = {
+      held: manages,
+      lost: right.current.lost + (right.current.held === true ? 1 : 0)
+    }
+  const { locality } = detail?.group ?? {}
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -309,48 +320,54 @@ export function GroupSettingsScreen({
             {title}
           </Text>
         </View>
-        {detail == null ? (
-          <Text style={styles.hint}>Loading…</Text>
-        ) : !detail.canManage ? (
-          <>
-            {/* A roster manager who is not an administrator adds and
+        <EasedSwap
+          holdsEased
+          key={right.current.lost}
+          id={
+            detail == null ? 'loading' : manages === true ? 'admin' : 'roster'
+          }
+        >
+          {detail == null ? (
+            <Text style={styles.hint}>Loading…</Text>
+          ) : !detail.canManage ? (
+            <View style={styles.page}>
+              {/* A roster manager who is not an administrator adds and
                 creates the team's players, and nothing else here. */}
-            <ManagementCard
-              detail={detail}
-              disabled={busy}
-              onAddPlayer={onAddPlayer}
-              onCreatePlayer={onCreatePlayer}
-            />
-            <Text style={styles.hint}>
-              Only a current administrator can change these settings.
-            </Text>
-          </>
-        ) : (
-          <>
-            <HeroCard
-              group={{
-                kind: detail.group.kind,
-                id: detail.group.id,
-                leagueId: detail.group.leagueId,
-                leagueUri: detail.group.leaguePictureUrl
-              }}
-              name={detail.group.name}
-              uri={detail.group.imageUrl}
-              slug={detail.slug}
-              secondary={
-                kind === 'division'
-                  ? dates
-                  : detail.group.locality == null
-                    ? 'Location not set'
-                    : `${detail.group.locality.city}, ${detail.group.locality.region}`
-              }
-              disabled={busy}
-              onEdit={() => {
-                setPhoto(true)
-              }}
-            />
-            {
-              // Kept while hidden, so it leaves along the path it came by.
+              <ManagementCard
+                detail={detail}
+                disabled={busy}
+                onAddPlayer={onAddPlayer}
+                onCreatePlayer={onCreatePlayer}
+              />
+              <Text style={styles.hint}>
+                Only a current administrator can change these settings.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.page}>
+              <HeroCard
+                group={{
+                  kind: detail.group.kind,
+                  id: detail.group.id,
+                  leagueId: detail.group.leagueId,
+                  leagueUri: detail.group.leaguePictureUrl
+                }}
+                name={detail.group.name}
+                uri={detail.group.imageUrl}
+                slug={detail.slug}
+                secondary={
+                  kind === 'division'
+                    ? dates
+                    : detail.group.locality == null
+                      ? 'Location not set'
+                      : `${detail.group.locality.city}, ${detail.group.locality.region}`
+                }
+                disabled={busy}
+                onEdit={() => {
+                  setPhoto(true)
+                }}
+              />
+              {/* Kept while hidden, so it leaves along the path it came by. */}
               <PictureSheet
                 visible={photo}
                 fitInitials
@@ -368,273 +385,294 @@ export function GroupSettingsScreen({
                   setPhoto(false)
                 }}
               />
-            }
-            <Animated.View style={[styles.page, fade]}>
-              <View style={styles.section}>
-                <SectionHeader
-                  title={`${detail.group.kind[0].toUpperCase()}${detail.group.kind.slice(1)} Details`}
-                />
-                <ListCard>
-                  <View style={styles.nameForm}>
-                    <TextField
-                      label="Name"
-                      value={name}
-                      onChangeText={text => {
-                        setName(text)
-                        setNameError(undefined)
-                      }}
-                      error={nameSaid?.why}
-                      announceError
+              <Animated.View style={[styles.page, fade]}>
+                <View style={styles.section}>
+                  <SectionHeader
+                    title={`${detail.group.kind[0].toUpperCase()}${detail.group.kind.slice(1)} Details`}
+                  />
+                  <ListCard>
+                    <View style={styles.nameForm}>
+                      <TextField
+                        label="Name"
+                        value={name}
+                        onChangeText={text => {
+                          setName(text)
+                          setNameError(undefined)
+                        }}
+                        error={nameSaid?.why}
+                        announceError
+                        disabled={busy}
+                      />
+                      <Button
+                        label="Save name"
+                        style={{ alignSelf: 'flex-start' }}
+                        disabled={
+                          busy ||
+                          name.trim() === '' ||
+                          (name.trim() === detail.group.name && !nameInDoubt)
+                        }
+                        onPress={() => {
+                          update({ name }, why => {
+                            // As the server would store it.
+                            setNameError({ name: asStored(name), why })
+                          }).catch(() => undefined)
+                        }}
+                      />
+                    </View>
+                    {kind !== 'division' && (
+                      <EasedSwap
+                        id={
+                          locality == null
+                            ? ''
+                            : `${locality.city}\n${locality.region}\n${locality.country}`
+                        }
+                        sequential
+                      >
+                        <LocationRow
+                          value={detail.group.locality}
+                          onPress={
+                            onLocation == null
+                              ? undefined
+                              : () => {
+                                  onLocation({
+                                    kind: detail.group.kind,
+                                    id: detail.group.id
+                                  })
+                                }
+                          }
+                        />
+                      </EasedSwap>
+                    )}
+                    {kind === 'division' && detail.canChangeSeason && (
+                      <View>
+                        {/* The row's words cross-fade when the division moves. */}
+                        <Animated.View
+                          key={inSeason ? 'remove' : 'add'}
+                          entering={FADE_IN}
+                          exiting={FADE_OUT}
+                        >
+                          <ListRow
+                            title={
+                              inSeason ? 'Remove from season' : 'Add to season'
+                            }
+                            subtitle={
+                              detail.group.season == null
+                                ? 'Reports to its league with no season'
+                                : `${detail.group.season.name} • Season`
+                            }
+                            disabled={busy}
+                            onPress={chooseSeason}
+                          />
+                        </Animated.View>
+                        <RowError message={seasonError} />
+                      </View>
+                    )}
+                    {kind === 'division' && (
+                      <View>
+                        {/* The season's note grows in and collapses out in the row. */}
+                        <DateRangeRow
+                          title="Time frame"
+                          seasons
+                          animated
+                          startsOn={detail.group.startsOn}
+                          endsOn={detail.group.endsOn}
+                          emptyText="Not set"
+                          busy={busy}
+                          notes={[
+                            ...(detail.group.season != null &&
+                            detail.group.datesOverridden !== true
+                              ? [
+                                  'From the season. Dates chosen here are this division’s own.'
+                                ]
+                              : []),
+                            'Editing this reference time frame does not move scheduled games.'
+                          ]}
+                          // A division of a season takes its season's dates until
+                          // dates chosen here set its own (the server marks them
+                          // overridden).
+                          onChoose={range => {
+                            update(range, setFrameError).catch(() => undefined)
+                          }}
+                        />
+                        <RowError message={frameError} />
+                      </View>
+                    )}
+                    {kind === 'division' &&
+                      takeBack.entries.map(entry => (
+                        <Reveal
+                          key="take-back"
+                          shown={entry.shown}
+                          appear={entry.fresh}
+                          onGone={() => {
+                            takeBack.gone(entry.key)
+                          }}
+                        >
+                          <ListRow
+                            title="Use the season’s dates"
+                            subtitle={entry.item}
+                            disabled={busy}
+                            onPress={() => {
+                              update(
+                                { datesOverridden: false },
+                                setFrameError
+                              ).catch(() => undefined)
+                            }}
+                          />
+                        </Reveal>
+                      ))}
+                    {detail.group.kind === 'league' && (
+                      <EasedSwap
+                        key={detail.group.id}
+                        id={detail.group.leagueAgeCutoff ?? ''}
+                        sequential
+                      >
+                        <LeagueAgeCutoffRow
+                          eased
+                          value={detail.group.leagueAgeCutoff ?? null}
+                          suggestedYear={new Date().getUTCFullYear()}
+                          disabled={busy}
+                          onSave={async leagueAgeCutoff => {
+                            await update({ leagueAgeCutoff })
+                          }}
+                        />
+                      </EasedSwap>
+                    )}
+                    <PlayerNamePrivacyRow
+                      detail={detail}
                       disabled={busy}
-                    />
-                    <Button
-                      label="Save name"
-                      style={{ alignSelf: 'flex-start' }}
-                      disabled={
-                        busy ||
-                        name.trim() === '' ||
-                        (name.trim() === detail.group.name && !nameInDoubt)
-                      }
-                      onPress={() => {
-                        update({ name }, why => {
-                          // As the server would store it.
-                          setNameError({ name: asStored(name), why })
-                        }).catch(() => undefined)
+                      onChoose={playerNamePrivacy => {
+                        update({ playerNamePrivacy }).catch(() => undefined)
                       }}
                     />
-                  </View>
-                  {kind !== 'division' && (
-                    <LocationRow
-                      value={detail.group.locality}
-                      onPress={
-                        onLocation == null
-                          ? undefined
-                          : () => {
-                              onLocation({
+                    {detail.group.kind !== 'league' && (
+                      <EasedSwap id={playingTimeRowDetail(detail)} sequential>
+                        <ListRow
+                          title={lstrings.playing_time_title}
+                          subtitle={playingTimeRowDetail(detail)}
+                          disabled={busy}
+                          onPress={() => {
+                            if (detail.group.kind !== 'league')
+                              onOpenPlayingTime?.({
                                 kind: detail.group.kind,
                                 id: detail.group.id
                               })
-                            }
-                      }
-                    />
-                  )}
-                  {kind === 'division' && detail.canChangeSeason && (
-                    <View>
-                      {/* The row's words cross-fade when the division moves. */}
-                      <Animated.View
-                        key={inSeason ? 'remove' : 'add'}
-                        entering={FADE_IN}
-                        exiting={FADE_OUT}
-                      >
-                        <ListRow
-                          title={
-                            inSeason ? 'Remove from season' : 'Add to season'
-                          }
-                          subtitle={
-                            detail.group.season == null
-                              ? 'Reports to its league with no season'
-                              : `${detail.group.season.name} • Season`
-                          }
-                          disabled={busy}
-                          onPress={chooseSeason}
-                        />
-                      </Animated.View>
-                      <RowError message={seasonError} />
-                    </View>
-                  )}
-                  {kind === 'division' && (
-                    <View>
-                      {/* The season's note grows in and collapses out in the row. */}
-                      <DateRangeRow
-                        title="Time frame"
-                        seasons
-                        animated
-                        startsOn={detail.group.startsOn}
-                        endsOn={detail.group.endsOn}
-                        emptyText="Not set"
-                        busy={busy}
-                        notes={[
-                          ...(detail.group.season != null &&
-                          detail.group.datesOverridden !== true
-                            ? [
-                                'From the season. Dates chosen here are this division’s own.'
-                              ]
-                            : []),
-                          'Editing this reference time frame does not move scheduled games.'
-                        ]}
-                        // A division of a season takes its season's dates until
-                        // dates chosen here set its own (the server marks them
-                        // overridden).
-                        onChoose={range => {
-                          update(range, setFrameError).catch(() => undefined)
-                        }}
-                      />
-                      <RowError message={frameError} />
-                    </View>
-                  )}
-                  {kind === 'division' &&
-                    takeBack.entries.map(entry => (
-                      <Reveal
-                        key="take-back"
-                        shown={entry.shown}
-                        appear={entry.fresh}
-                        onGone={() => {
-                          takeBack.gone(entry.key)
-                        }}
-                      >
-                        <ListRow
-                          title="Use the season’s dates"
-                          subtitle={entry.item}
-                          disabled={busy}
-                          onPress={() => {
-                            update(
-                              { datesOverridden: false },
-                              setFrameError
-                            ).catch(() => undefined)
                           }}
                         />
-                      </Reveal>
-                    ))}
-                  {detail.group.kind === 'league' && (
-                    <LeagueAgeCutoffRow
-                      key={detail.group.id}
-                      value={detail.group.leagueAgeCutoff ?? null}
-                      suggestedYear={new Date().getUTCFullYear()}
-                      disabled={busy}
-                      onSave={async leagueAgeCutoff => {
-                        await update({ leagueAgeCutoff })
-                      }}
-                    />
-                  )}
-                  <PlayerNamePrivacyRow
-                    detail={detail}
-                    disabled={busy}
-                    onChoose={playerNamePrivacy => {
-                      update({ playerNamePrivacy }).catch(() => undefined)
-                    }}
-                  />
-                  {detail.group.kind !== 'league' && (
-                    <ListRow
-                      title={lstrings.playing_time_title}
-                      subtitle={playingTimeRowDetail(detail)}
-                      disabled={busy}
-                      onPress={() => {
-                        if (detail.group.kind !== 'league')
-                          onOpenPlayingTime?.({
-                            kind: detail.group.kind,
-                            id: detail.group.id
-                          })
-                      }}
-                    />
-                  )}
-                </ListCard>
-              </View>
-              <ManagementCard
-                detail={detail}
-                disabled={busy}
-                onPromote={onPromote}
-                onAddPeople={onAddPeople}
-                onInvites={onInvites}
-                onAddPlayer={onAddPlayer}
-                onCreatePlayer={onCreatePlayer}
-              />
-              {!detail.group.external && (
-                <InvitationsWaiting
-                  client={client}
-                  scopeKind={detail.group.kind}
-                  scopeId={detail.group.id}
-                  onChanged={onChanged}
+                      </EasedSwap>
+                    )}
+                  </ListCard>
+                </View>
+                <ManagementCard
+                  detail={detail}
+                  disabled={busy}
+                  onPromote={onPromote}
+                  onAddPeople={onAddPeople}
+                  onInvites={onInvites}
+                  onAddPlayer={onAddPlayer}
+                  onCreatePlayer={onCreatePlayer}
                 />
-              )}
-              {kind === 'league' && (
-                <SafesportRow
-                  client={client}
-                  leagueId={id}
-                  onMoves={() => {
-                    setSafesportMoves(count => count + 1)
-                  }}
-                />
-              )}
-              {kind === 'league' && onUmpires != null && (
-                <Animated.View layout={umpiresMoved}>
-                  <UmpireSettingsCard
+                {!detail.group.external && (
+                  <InvitationsWaiting
                     client={client}
-                    league={id}
-                    onOpen={onUmpires}
+                    scopeKind={detail.group.kind}
+                    scopeId={detail.group.id}
                     onChanged={onChanged}
+                    onNotice={onNotice}
+                    gap={gap}
+                  />
+                )}
+                {kind === 'league' && (
+                  <SafesportRow
+                    client={client}
+                    leagueId={id}
+                    gap={gap}
                     onMoves={() => {
-                      setUmpireMoves(count => count + 1)
+                      setSafesportMoves(count => count + 1)
                     }}
                   />
-                </Animated.View>
-              )}
-              {kind === 'league' && onSponsors != null && (
-                <Animated.View layout={sponsorsMoved}>
-                  <SponsorFeaturesCard onOpen={onSponsors} />
-                </Animated.View>
-              )}
-              {detail.group.kind === 'team' && onRequest != null && (
-                <GroupGameSchedule
-                  client={client}
-                  groupRef={{ kind: 'team', id: detail.group.id }}
-                  onRequest={onRequest}
-                  disabled={busy}
-                />
-              )}
-              {detail.group.kind === 'team' && (
-                <DivisionParticipations
-                  key={detail.group.id}
-                  client={client}
-                  teamId={detail.group.id}
-                  teamName={detail.group.name}
-                  divisions={detail.participatingDivisions}
-                  managedIds={idsOf(detail.parents)}
-                  gapBefore={pageGap}
-                  disabled={busy}
-                  onLeft={() => {
-                    setRevision(value => value + 1)
-                    onChanged?.()
-                  }}
-                />
-              )}
-              {detail.group.kind === 'division' && (
-                <ParticipationList
-                  key={detail.group.id}
-                  client={client}
-                  owner={{
-                    kind: 'division',
-                    id: detail.group.id,
-                    name: detail.group.name
-                  }}
-                  groups={detail.competingTeams}
-                  managedIds={idsOf(detail.children)}
-                  gapBefore={pageGap}
-                  disabled={busy}
-                  onLeft={() => {
-                    setRevision(value => value + 1)
-                    onChanged?.()
-                  }}
-                />
-              )}
-              {detail.group.kind === 'team' && (
-                <ParentOrganizations
-                  client={client}
-                  teamId={detail.group.id}
-                  teamName={detail.group.name}
-                  parents={detail.parents}
-                  gapBefore={pageGap}
-                  refused={parentError}
-                  onRefused={setParentError}
-                  onLeft={() => {
-                    setRevision(value => value + 1)
-                    onChanged?.()
-                  }}
-                />
-              )}
-            </Animated.View>
-          </>
-        )}
-        <Reveal shown={error !== ''} gapBefore={pageGap} style={styles.page}>
+                )}
+                {kind === 'league' && onUmpires != null && (
+                  <Animated.View layout={umpiresMoved}>
+                    <UmpireSettingsCard
+                      client={client}
+                      league={id}
+                      onOpen={onUmpires}
+                      onChanged={onChanged}
+                      onMoves={() => {
+                        setUmpireMoves(count => count + 1)
+                      }}
+                    />
+                  </Animated.View>
+                )}
+                {kind === 'league' && onSponsors != null && (
+                  <Animated.View layout={sponsorsMoved}>
+                    <SponsorFeaturesCard onOpen={onSponsors} />
+                  </Animated.View>
+                )}
+                {detail.group.kind === 'team' && onRequest != null && (
+                  <GroupGameSchedule
+                    client={client}
+                    groupRef={{ kind: 'team', id: detail.group.id }}
+                    onRequest={onRequest}
+                    disabled={busy}
+                    gap={gap}
+                  />
+                )}
+                {detail.group.kind === 'team' && (
+                  <DivisionParticipations
+                    key={detail.group.id}
+                    client={client}
+                    teamId={detail.group.id}
+                    teamName={detail.group.name}
+                    divisions={detail.participatingDivisions}
+                    managedIds={idsOf(detail.parents)}
+                    gapBefore={gap}
+                    disabled={busy}
+                    onLeft={() => {
+                      setRevision(value => value + 1)
+                      onChanged?.()
+                    }}
+                  />
+                )}
+                {detail.group.kind === 'division' && (
+                  <ParticipationList
+                    key={detail.group.id}
+                    client={client}
+                    owner={{
+                      kind: 'division',
+                      id: detail.group.id,
+                      name: detail.group.name
+                    }}
+                    groups={detail.competingTeams}
+                    managedIds={idsOf(detail.children)}
+                    gapBefore={gap}
+                    disabled={busy}
+                    onLeft={() => {
+                      setRevision(value => value + 1)
+                      onChanged?.()
+                    }}
+                  />
+                )}
+                {detail.group.kind === 'team' && (
+                  <ParentOrganizations
+                    client={client}
+                    teamId={detail.group.id}
+                    teamName={detail.group.name}
+                    parents={detail.parents}
+                    gapBefore={gap}
+                    refused={parentError}
+                    onRefused={setParentError}
+                    onLeft={() => {
+                      setRevision(value => value + 1)
+                      onChanged?.()
+                    }}
+                  />
+                )}
+              </Animated.View>
+            </View>
+          )}
+        </EasedSwap>
+        <Reveal shown={error !== ''} gapBefore={gap} style={styles.page}>
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>

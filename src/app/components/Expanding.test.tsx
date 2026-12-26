@@ -7,8 +7,11 @@ import { Platform, Text, type View } from 'react-native'
 import { preferMotion } from '../../test/gameFormDom'
 import { onSteadyClock } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { ContentEase } from './contentEase'
 import {
   Expanding,
+  measuringHeight,
+  measuringOn,
   MOST_EASED,
   useBulkChanges,
   useKept,
@@ -45,11 +48,15 @@ async function draw(node: React.ReactElement): Promise<void> {
   })
 }
 
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+
 /** Lets a collapse, or a grow, run to its end. */
 async function settle(): Promise<void> {
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, REDUCED_MS + 80))
-  })
+  await wait(REDUCED_MS + 80)
 }
 
 /** The node drawn with `testID`, or null. */
@@ -78,6 +85,62 @@ async function seenPartWay(id: string): Promise<void> {
 
 describe('a view that grows open and collapses shut', function () {
   onSteadyClock()
+
+  it('together, grows in once its content has laid out, or all the same when it never does', async function () {
+    const opacity = (): number => Number(drawn('grows')!.style.opacity)
+    for (const lays of [true, false]) {
+      const from = performance.now()
+      await draw(
+        <Expanding testID="grows" key={String(lays)} open appear together>
+          <Text>Row</Text>
+        </Expanding>
+      )
+      await settle()
+      const waits = opacity()
+      // On a machine this slow it has stopped waiting, as it should.
+      if (performance.now() - from < STALL_MS)
+        expect(waits, 'waits for its height').eq(0)
+      if (lays) {
+        const { onLayout } = propsWith(
+          drawn('grows')!.firstElementChild!,
+          'onLayout'
+        ) as {
+          onLayout: (event: {
+            nativeEvent: { layout: { width: number; height: number } }
+          }) => void
+        }
+        act(() => {
+          onLayout({ nativeEvent: { layout: { width: 90, height: 40 } } })
+        })
+      } else await wait(STALL_MS)
+      const until = performance.now() + 3 * STALL_MS
+      while (
+        (opacity() < 1 || clip('grows') === 'hidden') &&
+        performance.now() < until
+      )
+        await wait(20)
+      expect(opacity()).eq(1)
+      expect(clip('grows')).not.eq('hidden')
+    }
+  })
+
+  it('takes no focus while a quiet one shuts, so nothing scrolls it', async function () {
+    const view = (open: boolean, quiet = true): React.ReactElement => (
+      <Expanding testID="shuts" open={open} quiet={quiet}>
+        <Text>Row</Text>
+      </Expanding>
+    )
+    await draw(view(true))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(false)
+    await draw(view(false))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(true)
+    await draw(view(true))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(false)
+    // One that is not quiet is left as it was.
+    await draw(view(false, false))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(false)
+  })
+
   it('draws what the screen first shows at once, and keeps it drawn while it collapses', async function () {
     const view = (open: boolean, label: string): React.ReactElement => (
       <Expanding testID="grows" open={open} gap={10}>
@@ -276,6 +339,64 @@ describe('a view with its own clock, or that eases its own height', function () 
     expect(parseFloat(height('sized'))).within(20.01, 79.99)
     await settle()
     expect(height('sized')).eq('20px')
+  })
+
+  it('tells the pinned head above it each change as it starts, once, and nothing of one that only follows its content', async function () {
+    const told: number[][] = []
+    const view = (open: boolean, ms?: number): React.ReactElement => (
+      <ContentEase.Provider
+        value={(change, lasts) => {
+          told.push([change, lasts])
+          return undefined
+        }}
+      >
+        <Expanding key={ms} testID="told" open={open} resize gap={8} ms={ms}>
+          <Text>Line</Text>
+        </Expanding>
+      </ContentEase.Provider>
+    )
+    await draw(view(true))
+    layOut('told', 40)
+    await settle()
+    expect(told).deep.equals([])
+    layOut('told', 100)
+    await settle()
+    expect(told).deep.equals([[60, REDUCED_MS]])
+    await draw(view(false))
+    await settle()
+    expect(told.slice(1)).deep.equals([[-108, REDUCED_MS]])
+    await draw(view(true))
+    await settle()
+    expect(told.at(-1)![0]).least(0)
+    expect(told).length(3)
+    // As the box around rows that ease has it.
+    await draw(view(true, 1))
+    layOut('told', 40)
+    await settle()
+    layOut('told', 110)
+    await settle()
+    expect(told).length(3)
+  })
+
+  it('lays its content out as tall as it is on a phone, clear of its shadows', function () {
+    for (const os of ['ios', 'android'] as const) {
+      const style = measuringOn(os)
+      expect(style?.overflow).equals('scroll')
+      // Its edges are outside the content's, which stays where it was.
+      expect(style?.padding).greaterThan(24)
+      expect(style?.margin).equals(-Number(style?.padding))
+      // What is beside it keeps its presses.
+      expect(style?.pointerEvents).equals('box-none')
+    }
+    expect(measuringOn('web')).equals(undefined)
+  })
+
+  it('on a phone, clips no lower than the height it is drawn at, so a taller content that leaves is never cut', function () {
+    const room = 2 * Number(measuringOn('ios')?.padding)
+    expect(measuringHeight(600)).equals(600 + room)
+    expect(measuringHeight(0)).equals(room)
+    // Not laid out yet.
+    expect(measuringHeight(-1)).equals(room)
   })
 
   describe('with `resizeOn`', function () {

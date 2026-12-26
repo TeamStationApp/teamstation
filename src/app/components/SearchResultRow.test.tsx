@@ -11,13 +11,14 @@ import type {
 import { userIdOfGumbo } from '../../common/userId'
 import { steadily } from '../../test/steadyClock'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { clearOf } from './easedToggle'
 import {
-  clearOf,
   FOLLOW_HEIGHT_REM,
   FOLLOW_SLOP,
   kindLabel,
   nameLines,
   nameWords,
+  pillsUnderName,
   resultLines,
   SearchResultRow
 } from './SearchResultRow'
@@ -253,7 +254,9 @@ describe('a search result row', function () {
       expect(name.getAttribute('style')).includes('-webkit-line-clamp: 2')
       expect(getComputedStyle(name).textOverflow).equals('ellipsis')
       expect(getComputedStyle(name.parentElement!).flexGrow).equals('1')
-      expect(getComputedStyle(name.parentElement!).minWidth).equals('0px')
+      // Never less than a short word's: the pills go beneath it instead.
+      expect(getComputedStyle(name.parentElement!).minWidth).equals('56px')
+      expect(getComputedStyle(top).flexWrap).equals('wrap')
       expect(getComputedStyle(pills).flexShrink).equals('0')
       // The city and association lines are beneath the name's line, outside
       // the pills' container, one line each: the city cut off, the
@@ -706,6 +709,14 @@ describe('a search result row', function () {
     expect(nameLines(name, [50, undefined, 150, 230], 200)).equals(null)
   })
 
+  it('puts the pills beneath a name they leave less than its least room, once all is measured', function () {
+    expect(pillsUnderName(null, 140, 70, 8)).equals(null)
+    expect(pillsUnderName(240, null, 70, 8)).equals(null)
+    // Exactly enough room is enough.
+    expect(pillsUnderName(218, 140, 70, 8)).equals(false)
+    expect(pillsUnderName(217, 140, 70, 8)).equals(true)
+  })
+
   it('draws the rest of a measured name on its own full-width line, and keeps what fits beside the pills', async function () {
     const division: SearchGroupResult = {
       ...team,
@@ -754,12 +765,71 @@ describe('a search result row', function () {
       document.querySelector('[data-testid="search-result-name-rest"]')!
         .textContent
     ).equals('2024 0ecc1009')
+    // The line wraps by itself until the row and its pills are measured.
+    expect(getComputedStyle(top).flexWrap).equals('wrap')
+    const pills = document.querySelector('[data-testid="search-result-pills"]')!
+    await lay(pills, 140)
+    await lay(top, 240)
+    expect(getComputedStyle(top).flexWrap).equals('nowrap')
+    expect(top.textContent).equals('Hawks SpringDivisionFollow')
+    // Its first word is short: it keeps the least room a name is left.
+    expect(getComputedStyle(name).minWidth).equals('56px')
+    // One the pills leave just enough room for stays beside them.
+    await lay(runs[0], 91)
+    expect(getComputedStyle(name).minWidth).equals('92px')
+    expect(getComputedStyle(top).flexWrap).equals('nowrap')
+    // One a point wider sends them beneath the name, which has the line alone
+    // and breaks where it likes. The pills only move, so nothing reports them.
+    await lay(runs[0], 92)
+    expect(getComputedStyle(top).flexWrap).equals('wrap')
+    expect(getComputedStyle(name).flexBasis).equals('100%')
+    expect(top.textContent).equals(`${division.name}DivisionFollow`)
+    expect(
+      document.querySelector('[data-testid="search-result-name-rest"]')
+    ).equals(null)
+    // A wider row takes them back, and a narrower one drops them again.
+    await lay(top, 300)
+    expect(getComputedStyle(top).flexWrap).equals('nowrap')
+    expect(top.textContent).equals('Hawks SpringDivisionFollow')
+    await lay(top, 240)
+    expect(getComputedStyle(name).flexBasis).equals('100%')
+    expect(top.textContent).equals(`${division.name}DivisionFollow`)
+    // One wider than the row has the row, and breaks there.
+    await lay(runs[0], 400)
+    expect(getComputedStyle(name).minWidth).equals('240px')
+    await lay(runs[0], 50)
     // Wide enough for the whole name: one block again.
     await lay(name, 300)
     expect(top.textContent).equals(`${division.name}DivisionFollow`)
     expect(
       document.querySelector('[data-testid="search-result-name-rest"]')
     ).equals(null)
+  })
+
+  it('leaves room for a name of one long word too', async function () {
+    await mount(
+      <SearchResultRow
+        result={{ ...team, name: 'Northsiders' }}
+        accessibilityLabel="Open it"
+        onPress={() => {}}
+        follow="follow"
+      />
+    )
+    const at = (id: string): Element =>
+      document.querySelector(`[data-testid="${id}"]`)!
+    const lay = async (node: Element, width: number): Promise<void> => {
+      await act(async () => {
+        ;(
+          node as Element & { __reactLayoutHandler: (event: object) => void }
+        ).__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width, height: 20 } }
+        })
+      })
+    }
+    await lay(at('search-result-top'), 240)
+    await lay(at('search-result-name-runs').children[0], 88)
+    expect(getComputedStyle(at('search-result-name')).minWidth).equals('89px')
+    expect(at('search-result-top').textContent).equals('NorthsidersTeamFollow')
   })
 
   it('presses a row that only opens without animating it, and asks nothing of the motion preference', async function () {

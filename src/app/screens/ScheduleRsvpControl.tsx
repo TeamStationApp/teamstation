@@ -10,6 +10,7 @@ import {
 import { PersonEmblem } from '../components'
 import { RSVP_COLORS } from '../components/eventRsvpPosition'
 import { PlayerRsvpCounts } from '../components/PlayerRsvpCounts'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -118,73 +119,91 @@ export function ScheduleRsvpControl({
   )
   const upcoming = canScheduleRsvp(game, now)
   const responded = rows.some(row => row.response != null)
+  // The row stays as tall once the button has gone, as the game starts.
+  const tall = useRef(upcoming)
+  if (upcoming) tall.current = true
+  const replies = !upcoming
+    ? 'started'
+    : responded
+      ? rows.map(row => `${row.userId} ${row.response ?? ''}`).join('\n')
+      : 'ask'
   return (
-    <View style={styles.footer} testID={`schedule-rsvps-${game.id}`}>
-      {upcoming && (
-        <Pressable
-          testID={`schedule-rsvp-control-${game.id}`}
-          accessibilityRole="button"
-          hitSlop={8}
-          accessibilityLabel={`RSVP: ${label}`}
-          accessibilityHint={
-            responded
-              ? rows
-                  .map(
-                    row =>
-                      `${row.name}: ${row.response === 'yes' ? 'Yes' : row.response === 'no' ? 'No' : row.response === 'maybe' ? 'Maybe' : 'No reply'}`
-                  )
-                  .join(', ')
-              : 'Respond for yourself and your players'
-          }
-          onPress={() => {
-            generation.current++
-            modalVisit.current++
-            setOpen(true)
-          }}
-          style={styles.target}
-        >
-          {responded ? (
-            <View style={styles.avatars} testID="schedule-rsvp-avatars">
-              {rows.map(row => (
-                <View
-                  key={row.userId}
-                  testID={`schedule-rsvp-avatar-${row.userId}`}
-                  style={[
-                    styles.avatar,
-                    {
-                      borderColor:
-                        RSVP_COLORS[
-                          row.response === 'yes'
-                            ? 0
-                            : row.response === 'no'
-                              ? 2
-                              : 1
-                        ]
-                    }
-                  ]}
-                >
-                  <PersonEmblem
-                    userId={row.userId}
-                    name={row.name}
-                    uri={row.avatarUrl}
-                    size={1.5}
-                  />
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View
-              style={[styles.button, { height: avatarDiameter }]}
-              testID="schedule-rsvp-button"
-            >
-              <Text style={styles.label}>RSVP</Text>
-            </View>
-          )}
-        </Pressable>
-      )}
-      <View style={styles.counts}>
+    <View
+      style={[styles.footer, tall.current && styles.tall]}
+      testID={`schedule-rsvps-${game.id}`}
+    >
+      <StateCrossFade id={replies} sequential style={styles.replies}>
+        {upcoming && (
+          <Pressable
+            testID={`schedule-rsvp-control-${game.id}`}
+            accessibilityRole="button"
+            hitSlop={8}
+            accessibilityLabel={`RSVP: ${label}`}
+            accessibilityHint={
+              responded
+                ? rows
+                    .map(
+                      row =>
+                        `${row.name}: ${row.response === 'yes' ? 'Yes' : row.response === 'no' ? 'No' : row.response === 'maybe' ? 'Maybe' : 'No reply'}`
+                    )
+                    .join(', ')
+                : 'Respond for yourself and your players'
+            }
+            onPress={() => {
+              generation.current++
+              modalVisit.current++
+              setOpen(true)
+            }}
+            style={styles.target}
+          >
+            {responded ? (
+              <View style={styles.avatars} testID="schedule-rsvp-avatars">
+                {rows.map(row => (
+                  <View
+                    key={row.userId}
+                    testID={`schedule-rsvp-avatar-${row.userId}`}
+                    style={[
+                      styles.avatar,
+                      {
+                        borderColor:
+                          RSVP_COLORS[
+                            row.response === 'yes'
+                              ? 0
+                              : row.response === 'no'
+                                ? 2
+                                : 1
+                          ]
+                      }
+                    ]}
+                  >
+                    <PersonEmblem
+                      userId={row.userId}
+                      name={row.name}
+                      uri={row.avatarUrl}
+                      size={1.5}
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View
+                style={[styles.button, { height: avatarDiameter }]}
+                testID="schedule-rsvp-button"
+              >
+                <Text style={styles.label}>RSVP</Text>
+              </View>
+            )}
+          </Pressable>
+        )}
+      </StateCrossFade>
+      <StateCrossFade
+        id={`${counts.yes} ${counts.unknown} ${counts.no}`}
+        // They stand at the row's end: out, then in, so none moves with it.
+        sequential
+        style={styles.counts}
+      >
         <PlayerRsvpCounts counts={counts} diameter={avatarDiameter} />
-      </View>
+      </StateCrossFade>
       {open && upcoming && (
         <EventRsvpModal
           client={client}
@@ -216,10 +235,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(0.5),
     marginTop: theme.rem(0.5)
   },
+  tall: { minHeight: theme.rem(2.75) },
+  replies: { flexShrink: 1 },
   target: {
     minHeight: theme.rem(2.75),
-    justifyContent: 'center',
-    flexShrink: 1
+    justifyContent: 'center'
   },
   button: {
     borderRadius: theme.radiusPill,
