@@ -136,4 +136,36 @@ describe('a phone’s tab strip', function () {
       await pillBehind(phone(undefined), NAMES, path.join(dir, 'strip.png'))
     ).equals(undefined)
   })
+
+  it('finds the pill of a small strip on Android, whose boxes are in pixels', async function () {
+    const WIDE = 1080
+    // 100 dp a tab, whose pill starts 4 dp inside it.
+    const box = (index: number): HierarchyNode => ({
+      text: ['Majors', 'Minors'][index],
+      bounds: { x: 40 + index * 262, y: 20, width: 262, height: 116 }
+    })
+    const android = (chosen?: number): PillPhone => ({
+      hierarchy: async () => ({ children: [box(0), box(1)] }),
+      platformInfo: async () => ({ platform: 'android', screenWidth: WIDE }),
+      takeScreenshot: async (file: string) => {
+        const png = new PNG({ width: WIDE, height: 160 })
+        png.data.fill(245)
+        if (chosen != null) {
+          const { x, width } = box(chosen).bounds!
+          for (let y = 36; y < 120; y++)
+            png.data.fill(
+              120,
+              (y * WIDE + x + 12) * 4,
+              (y * WIDE + x + width - 12) * 4
+            )
+        }
+        writeFileSync(file, PNG.sync.write(png))
+      }
+    })
+    const file = path.join(dir, 'strip.png')
+    const names = ['Majors', 'Minors']
+    expect(await pillBehind(android(0), names, file)).equals('Majors')
+    expect(await pillBehind(android(1), names, file)).equals('Minors')
+    expect(await pillBehind(android(), names, file)).equals(undefined)
+  })
 })

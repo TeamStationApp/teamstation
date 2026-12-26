@@ -4,7 +4,8 @@ import {
   type Bounds,
   flatten,
   type HierarchyNode,
-  label
+  label,
+  unitsPerPoint
 } from '../people/pinnedHeadLogic'
 import { pause } from '../people/pinnedHeadPhone'
 import { decodePng } from '../streaming/surfaces/regions'
@@ -79,11 +80,24 @@ export async function pillBehind(
   const nodes = flatten(await readHierarchy<HierarchyNode>(phone))
   await phone.takeScreenshot(file)
   const info = (await phone.platformInfo().catch(() => ({}))) as {
+    platform?: string
     screenWidth?: number
   }
+  const width = info.screenWidth ?? nodes[0]?.bounds?.width ?? 0
+  // Android gives its boxes in pixels.
+  const android = String(info.platform ?? '').toLowerCase() === 'android'
+  const unit = unitsPerPoint(!android, width)
   return tabWithPill(
     decodePng(readFileSync(file)),
-    stripTabs(nodes, names),
-    info.screenWidth ?? nodes[0]?.bounds?.width ?? 0
+    stripTabs(nodes, names).map(({ name, box }) => ({
+      name,
+      box: {
+        x: box.x / unit,
+        y: box.y / unit,
+        width: box.width / unit,
+        height: box.height / unit
+      }
+    })),
+    width / unit
   )
 }

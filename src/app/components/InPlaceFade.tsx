@@ -72,12 +72,14 @@ const FRAMES_MS = 50
 const SPARE_PIXEL = Platform.OS === 'web' ? 0 : 1 / PixelRatio.get()
 
 /**
- * A copy that fills the box is a whole page, with glass in it, such as a tab
- * strip's pill. iOS never draws glass made under a transparent parent, not
- * even once that parent is opaque, so there the new page is never
- * transparent: it stands at once, and the old one fades out over it.
+ * Whether what comes stands at once, rather than fading in, given whether it
+ * holds glass, such as a tab strip's pill. iOS never draws glass made under a
+ * transparent parent, not even once that parent is opaque, so there what holds
+ * some is never transparent as it comes: what it takes the place of fades out
+ * over it. Everything that fades in with a strip in it asks this.
  */
-const standsAtOnce = (fill: boolean): boolean => fill && Platform.OS === 'ios'
+export const standsAtOnce = (glass: boolean): boolean =>
+  glass && Platform.OS === 'ios'
 
 type Anchor = 'stretch' | 'start' | 'end' | 'center'
 
@@ -166,8 +168,8 @@ const FadingCopy = React.memo(function FadingCopy({
  * in growing while they cross: the new copy fades in in the flow while the
  * old one, drawn over it out of the flow (`position: 'absolute'`), fades out.
  * `id` names what is drawn; a new `id` starts the swap. The first draw stands
- * at once unless it `appear`s, and so on iOS does every copy that fills the
- * box (`standsAtOnce`).
+ * at once unless it `appear`s, and so on iOS does every copy that holds glass
+ * or fills the box (`standsAtOnce`).
  */
 export function InPlaceFade({
   id,
@@ -175,6 +177,7 @@ export function InPlaceFade({
   anchor = 'stretch',
   hold = false,
   fill = false,
+  glass = false,
   stays = false,
   style,
   children
@@ -197,10 +200,15 @@ export function InPlaceFade({
   hold?: boolean
   /**
    * Its copies fill it, for a body with `flex: 1` that scrolls inside; else
-   * each is as tall as what it draws. On iOS a new one stands at once, under
-   * the old one fading out.
+   * each is as tall as what it draws. A page of its own, it may hold glass,
+   * and comes as one that does.
    */
   fill?: boolean
+  /**
+   * There is glass in it, such as a tab strip's pill: on iOS a new copy stands
+   * at once, under the old one fading out (`standsAtOnce`).
+   */
+  glass?: boolean
   /**
    * The old copy fades out where it stood in the window, though what is above
    * the box moves it in the same render. Not for one that `fill`s it.
@@ -211,7 +219,7 @@ export function InPlaceFade({
 }): React.ReactElement {
   const now = Date.now()
   const drawn = (joins: boolean): Copy => {
-    const enters = joins && !standsAtOnce(fill)
+    const enters = joins && !standsAtOnce(fill || glass)
     return {
       id,
       node: children,

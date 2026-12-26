@@ -13,6 +13,7 @@ import {
   refuseLocation,
   sqlRows
 } from '../../../rigs/schedule/divisionStages'
+import { previewPillsShow } from '../../../rigs/schedule/previewPills'
 import {
   divisionOf,
   type LeagueKey,
@@ -24,8 +25,7 @@ import {
 
 /**
  * The Auto-Scheduler's screens in the phone apps, on the `run-leagues` world:
- * each opens once, shows what it holds, and is photographed. What they do is
- * the web specs' to prove; here nothing is clipped, overlapping or blank.
+ * each opens once, whole, and is photographed. The web specs prove the rest.
  */
 
 /** The app on the phone, signed in as the leagues' admin. */
@@ -201,8 +201,12 @@ async function practiceSteps(ctx: HarnessContext): Promise<void> {
   await photograph('practice-steps')
 }
 
+/**
+ * The build's window over the scheduler, then the preview it opens, whose
+ * chosen tabs can be read.
+ */
 async function buildWindow(ctx: HarnessContext): Promise<void> {
-  const { m, world, open, photograph } = await phoneOf(ctx)
+  const { m, world, platform, open, photograph } = await phoneOf(ctx)
   await open(schedulerPath(world))
   await m.scrollUntilVisible({
     element: { text: 'Build schedule' },
@@ -216,6 +220,9 @@ async function buildWindow(ctx: HarnessContext): Promise<void> {
     'built',
     { expect: [{ text: 'Schedule preview', timeout: 180_000 }] },
     m
+  )
+  await previewPillsShow(m, ['Majors', 'Minors'], strip =>
+    ctx.artifact(`phone-${platform}-preview-${strip}.png`)
   )
 }
 

@@ -940,6 +940,10 @@ export function SchedulePreviewScreen({
     view.standing
   ].join('|')
   const gap = theme.rem(1)
+  const offers =
+    !published && preview.blocking == null && preview.options.length > 1
+  // The calendar has its size, and what is under it can come with it.
+  const measured = tab !== 'schedule' || paneWidth != null
   const about = [
     preview.mode === 'partial' ? 'Some teams placed again' : 'Every team',
     ...(preview.replacing > 0
@@ -985,7 +989,7 @@ export function SchedulePreviewScreen({
         part={pinned.pillBand}
         above={[title, about, preview.status].join('|')}
       >
-        <Reveal still appear>
+        <Reveal still appear glass>
           {/* Fairness has fewer rows: the band, and all under it, ease to them.
             The rows are measured at once, for the weeks' headers. */}
           <Reveal resizes>
@@ -1002,7 +1006,7 @@ export function SchedulePreviewScreen({
                 onSelect={choose}
                 size="compact"
               />
-              <InPlaceFade id={tab}>
+              <InPlaceFade id={tab} glass>
                 <View style={styles.filterStack}>
                   {tab === 'schedule' ? (
                     <>
@@ -1021,7 +1025,7 @@ export function SchedulePreviewScreen({
                       />
                       {/* Other pills come with other games: with Reduce Motion on,
                     their row fades as one, as the calendar does. */}
-                      <CardSwap holds={named(choices.teams)}>
+                      <CardSwap holds={named(choices.teams)} glass>
                         <PillTabs
                           accessibilityLabel="Teams"
                           size="small"
@@ -1039,7 +1043,7 @@ export function SchedulePreviewScreen({
                           }}
                         />
                       </CardSwap>
-                      <CardSwap holds={named(choices.fields)}>
+                      <CardSwap holds={named(choices.fields)} glass>
                         <PillTabs
                           accessibilityLabel="Fields"
                           size="small"
@@ -1081,9 +1085,13 @@ export function SchedulePreviewScreen({
         index={TABS.findIndex(item => item.id === tab)}
       >
         <PinnedContent key={tab} part={pinned.content}>
-          <Reveal still appear={reduced || !turned}>
+          <Reveal still appear={reduced || !turned} glass={offers}>
             {/* A line above moves all of the page, an option what is under it. */}
-            <CardSwap holds={[error, notice, preview.status].join('|')} stays>
+            <CardSwap
+              holds={[error, notice, preview.status].join('|')}
+              stays
+              glass={offers}
+            >
               <View style={styles.page}>
                 <Line text={error} role="alert" style={styles.error} />
                 <Line text={notice} waits={!publishes} style={styles.notice} />
@@ -1095,11 +1103,7 @@ export function SchedulePreviewScreen({
                   </View>
                 ) : (
                   <>
-                    <Reveal
-                      shown={!published && preview.options.length > 1}
-                      holdsPage
-                      gapAfter={gap}
-                    >
+                    <Reveal shown={offers} holdsPage gapAfter={gap} glass>
                       <PillTabs
                         accessibilityLabel="Options"
                         tabs={preview.options.map((_, index) => ({
@@ -1232,70 +1236,74 @@ export function SchedulePreviewScreen({
                             </Reveal>
                           )
                         )}
-                        {tab === 'schedule' && (open || published) && (
-                          <Button
-                            label="Add game"
-                            kind="secondary"
-                            disabled={busy}
-                            onPress={() => {
-                              adding.handleOpen()
-                            }}
-                          />
+                        {measured && (
+                          <>
+                            {tab === 'schedule' && (open || published) && (
+                              <Button
+                                label="Add game"
+                                kind="secondary"
+                                disabled={busy}
+                                onPress={() => {
+                                  adding.handleOpen()
+                                }}
+                              />
+                            )}
+                            <Line
+                              below
+                              text={
+                                rejectedHere > 0
+                                  ? `${plural(rejectedHere, 'game')} rejected. Recalculate to place them again; everything else stays.`
+                                  : ''
+                              }
+                              style={styles.meta}
+                            />
+                            <Reveal
+                              shown={open && shownOption != null}
+                              holdsPage
+                              gapBefore={gap}
+                            >
+                              <Button
+                                label="Publish this option"
+                                busy={publishing}
+                                disabled={busy}
+                                onPress={() => {
+                                  setPublishing(true)
+                                  run(async () => {
+                                    const result =
+                                      await client.publishSchedulePreview(
+                                        preview.id,
+                                        option
+                                      )
+                                    markChanged()
+                                    setPreview(result.preview)
+                                    // It comes as the options go: later, what is
+                                    // under both would go up, then back down.
+                                    setSaid({
+                                      publishes: true,
+                                      notice:
+                                        [
+                                          `${plural(result.scheduled, 'game')} scheduled`,
+                                          result.awaiting > 0
+                                            ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
+                                            : '',
+                                          result.removed > 0
+                                            ? `${plural(result.removed, 'game')} replaced`
+                                            : ''
+                                        ]
+                                          .filter(part => part !== '')
+                                          .join(', ') +
+                                        '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
+                                    })
+                                  })
+                                    .catch(() => undefined)
+                                    .finally(() => {
+                                      setPublishing(false)
+                                    })
+                                }}
+                              />
+                            </Reveal>
+                          </>
                         )}
-                        <Line
-                          below
-                          text={
-                            rejectedHere > 0
-                              ? `${plural(rejectedHere, 'game')} rejected. Recalculate to place them again; everything else stays.`
-                              : ''
-                          }
-                          style={styles.meta}
-                        />
-                        <Reveal
-                          shown={open && shownOption != null}
-                          holdsPage
-                          gapBefore={gap}
-                        >
-                          <Button
-                            label="Publish this option"
-                            busy={publishing}
-                            disabled={busy}
-                            onPress={() => {
-                              setPublishing(true)
-                              run(async () => {
-                                const result =
-                                  await client.publishSchedulePreview(
-                                    preview.id,
-                                    option
-                                  )
-                                markChanged()
-                                setPreview(result.preview)
-                                // It comes as the options go: later, what is
-                                // under both would go up, then back down.
-                                setSaid({
-                                  publishes: true,
-                                  notice:
-                                    [
-                                      `${plural(result.scheduled, 'game')} scheduled`,
-                                      result.awaiting > 0
-                                        ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
-                                        : '',
-                                      result.removed > 0
-                                        ? `${plural(result.removed, 'game')} replaced`
-                                        : ''
-                                    ]
-                                      .filter(part => part !== '')
-                                      .join(', ') +
-                                    '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
-                                })
-                              })
-                                .catch(() => undefined)
-                                .finally(() => {
-                                  setPublishing(false)
-                                })
-                            }}
-                          />
-                        </Reveal>
                       </View>
                     </CardSwap>
                   </>

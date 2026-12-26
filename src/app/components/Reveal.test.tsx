@@ -23,6 +23,7 @@ import {
 } from 'react-native-reanimated'
 
 import { copyOf } from '../../test/fadingCopy'
+import { motionAbove } from '../../test/fiberProps'
 import {
   FRAME_MS,
   type FrameClock,
@@ -3521,4 +3522,86 @@ describe('withPacedTiming', () => {
       [100, true]
     ])
   })
+})
+
+describe('Reveal, with glass in it', () => {
+  let restore: () => void = () => undefined
+  afterEach(() => {
+    restore()
+    restore = () => undefined
+  })
+
+  /** Runs as on `phone`, its children laid out 40 tall as they are drawn. */
+  function drawnOn(phone: 'ios' | 'android' | 'web'): void {
+    const drawn = laidOutAsDrawn({ r: 40 })
+    const web = phone === 'web' ? undefined : onPhone(phone)
+    restore = () => {
+      web?.()
+      drawn()
+    }
+  }
+
+  for (const phone of ['ios', 'android', 'web'] as const) {
+    const stands = phone === 'ios'
+
+    it(`still, on ${phone}, ${stands ? 'stands at once' : 'fades in'}`, async () => {
+      await prefer(false)
+      drawnOn(phone)
+      await render(
+        <Reveal testID="r" still appear glass>
+          <Text>All teams</Text>
+        </Reveal>
+      )
+      const { entering } = motionAbove(outer()!.firstElementChild!).props
+      expect(entering == null).equals(stands)
+    })
+
+    it(`with Reduce Motion on, on ${phone}, ${stands ? 'stands at once' : 'fades in'} each time it comes`, async () => {
+      await prefer(true)
+      drawnOn(phone)
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} glass>
+          <Text>Option 1</Text>
+        </Reveal>
+      )
+      await render(view(false))
+      for (const time of ['first', 'second']) {
+        await render(view(true))
+        const { entering } = motionAbove(outer()!.firstElementChild!).props
+        expect(entering == null, `the ${time} time`).equals(stands)
+        await render(view(false))
+      }
+    })
+
+    it(`growing, on ${phone}, ${stands ? 'is never transparent' : 'fades in'} from its first draw, each time it comes, and fades out`, async () => {
+      await prefer(false)
+      drawnOn(phone)
+      const seen: Array<{ height: string; opacity: number }> = []
+      const read = (height: string, opacity: number): void => {
+        seen.push({ height, opacity })
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <Reveal testID="r" shown={shown} glass>
+          <AsDrawn read={read} />
+        </Reveal>
+      )
+      await render(view(false))
+      for (const time of ['first', 'second']) {
+        seen.length = 0
+        await render(view(true))
+        expect(seen[0].opacity, `the ${time} time`).equals(stands ? 1 : 0)
+        // It takes its room from nothing all the same.
+        expect(parseFloat(heightOf()), `the ${time} time`).lessThan(20)
+        expect(opacityOf() === 1).equals(stands)
+        await wait(400)
+        expect(heightOf()).equals('auto')
+        expect(opacityOf()).equals(1)
+        await render(view(false))
+        await wait(80)
+        expect(opacityOf()).lessThan(1)
+        await wait(400)
+        expect(outer()).equals(null)
+      }
+    })
+  }
 })

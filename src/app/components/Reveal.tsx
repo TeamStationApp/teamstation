@@ -30,7 +30,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
-import { FADE_IN_MS } from './InPlaceFade'
+import { FADE_IN_MS, standsAtOnce } from './InPlaceFade'
 import { useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced as byFrames, standStill } from './pacedMotion'
 import {
@@ -310,6 +310,12 @@ export interface RevealProps {
    */
   still?: boolean
   /**
+   * There is glass in it, such as a tab strip's pill: on iOS it comes at full
+   * strength (`standsAtOnce`), still growing from nothing unless it is
+   * `still`. It fades out as any other.
+   */
+  glass?: boolean
+  /**
    * With Reduce Motion on too, eases a change of its children's height, by a
    * line or so: for one that is always on show.
    */
@@ -443,6 +449,7 @@ function MovingReveal({
   shown = true,
   appear = false,
   still = false,
+  glass = false,
   eases = false,
   resizes = false,
   gentle = false,
@@ -535,7 +542,10 @@ function MovingReveal({
     },
     [height, least]
   )
-  const opacity = useSharedValue(appear && moving ? 0 : 1)
+  // How it is drawn as it comes, before any fade in.
+  const whole = standsAtOnce(glass)
+  const faint = whole ? 1 : 0
+  const opacity = useSharedValue(appear && moving ? faint : 1)
   // On the phones its style stays on while it only fades, as tall as its
   // children: Reanimated keeps drawing what it last gave a view it no longer
   // styles. Its height and opacity are put back first, and a frame later the
@@ -811,7 +821,7 @@ function MovingReveal({
         start.drop()
         waiting.current = false
         height.value = least
-        opacity.value = 0
+        opacity.value = faint
       }
       // Gone at once, it has gone.
       if (was?.drawn === true && !out) gone()
@@ -830,7 +840,7 @@ function MovingReveal({
       growing.current = true
       pin(inner.current, 0, cut, 0)
       height.value = least
-      opacity.value = 0
+      opacity.value = faint
       if (now != null) grow(now)
       return
     }
@@ -992,7 +1002,7 @@ function MovingReveal({
       // fight the opacity it eases. A `layout` given while it moves only
       // slides it (it is given in the render that reorders, when its height
       // stands).
-      entering={!moving && coming ? FADE_IN : undefined}
+      entering={!moving && coming && !whole ? FADE_IN : undefined}
       exiting={exits ? FADE_OUT : undefined}
       layout={layout}
       aria-hidden={!shown}

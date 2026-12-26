@@ -15,6 +15,7 @@ import { useMotionPreference } from './useMotionPreference'
 export function CardSwap({
   holds,
   fill,
+  glass,
   stays,
   style,
   children
@@ -23,6 +24,8 @@ export function CardSwap({
   holds: string
   /** It is as tall as the box `style` gives it (`InPlaceFade`). */
   fill?: boolean
+  /** There is glass in it, such as a tab strip's pill (`InPlaceFade`). */
+  glass?: boolean
   /** What is above it can move it in the same render (`InPlaceFade`). */
   stays?: boolean
   style?: StyleProp<ViewStyle>
@@ -36,6 +39,7 @@ export function CardSwap({
     <InPlaceFade
       id={String(card.current.swaps)}
       fill={fill}
+      glass={glass}
       stays={stays}
       style={style}
     >
