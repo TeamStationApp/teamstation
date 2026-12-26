@@ -85,24 +85,15 @@ import {
  *   division row scrolls the Season screen and Umpire requirements, for an
  *   administrator and for a visitor, and in Sort it does not.
  * - `sort-drops-land`: in Sort on the Season screen and Umpire requirements,
-<<<<<<< origin/develop
  *   with a mouse, a division dropped on a row's upper half lands before it,
  *   on its lower half after it, and below the last row at the end, wherever
  *   the row is drawn once the lifted one has closed.
  * - `sort-drops-land-touch`: the same drops with a finger.
-=======
- *   with a mouse and with a finger, a division dropped on a row's upper half
- *   lands before it, on its lower half after it, and below the last row at
- *   the end, wherever the row is drawn once the lifted one has closed.
- * - `season-add-existing`: the Season screen's Add Division pill, Add
- *   existing division's "In Riverside LL" section and its search, Sort, and
- *   Lakeside LL's See more.
  * - `joined-row-takes-tap`: with Reduce Motion on, a tap on a division that
  *   joined the Season screen above another opens it, while the other still
  *   lies over it unseen on its way down.
->>>>>>> paul/schedulingImprovements
  *
- * Each but the last three has a sibling ending `-motion`, which takes the same
+ * Each but the last four has a sibling ending `-motion`, which takes the same
  * steps with every state change in `checkMotion`, each report and its strip in
  * the run directory's `motion`; those of `league-teams`,
  * `add-and-remove-season` and `long-season-list` go once more with Reduce
@@ -288,7 +279,7 @@ const LAKESIDE_TEAM_NAMES = [
 async function joinedRowTakesTap(ctx: HarnessContext): Promise<void> {
   const w = await seasonlessOf(ctx)
   const { ids, n } = w
-  const s = await session(ctx, 'leagueAdmin', PHONE, true)
+  const s = await session(w, 'leagueAdmin', PHONE, { reduced: true })
   const { web } = s
   await open(s, `/seasons/${ids.spring2027}`, n('12U'))
   await pressNamed(web, `Open ${n('12U')}`)
@@ -1834,7 +1825,6 @@ export default defineHarness({
   faults: ['api-500', 'wrong-data', 'hidden-element', 'blank-screen'],
   manual: false,
   scenarios: {
-<<<<<<< origin/develop
     'league-lists-seasonless': unchecked(leagueListsSeasonless),
     'league-lists-seasonless-motion': withMotion(leagueListsSeasonless),
     'league-teams': unchecked(leagueTeams),
@@ -1849,19 +1839,9 @@ export default defineHarness({
     'create-in-league-motion': withMotion(createInLeague),
     'season-add-existing': unchecked(seasonAddExisting),
     'season-add-existing-motion': withMotion(seasonAddExisting),
+    'joined-row-takes-tap': joinedRowTakesTap,
     'long-season-list': unchecked(longSeasonList),
     'long-season-list-motion': withMotion(longSeasonList),
-=======
-    'league-lists-seasonless': leagueListsSeasonless,
-    'league-teams': leagueTeams,
-    'add-and-remove-season': addAndRemoveSeason,
-    'orgs-tabs': orgsTabs,
-    'home-seasons': homeSeasons,
-    'create-in-league': createInLeague,
-    'season-add-existing': seasonAddExisting,
-    'joined-row-takes-tap': joinedRowTakesTap,
-    'long-season-list': longSeasonList,
->>>>>>> paul/schedulingImprovements
     'rows-scroll-by-touch': rowsScrollByTouch,
     'sort-drops-land': async ctx => {
       await sortDropsLand(ctx, 'mouse')

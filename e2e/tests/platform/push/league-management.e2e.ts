@@ -2,10 +2,6 @@ import { readFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-<<<<<<< origin/develop
-import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { exists } from '../../../core/webReads'
-=======
 import {
   checkMotion,
   type MotionReport,
@@ -17,7 +13,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
->>>>>>> paul/schedulingImprovements
+import { exists } from '../../../core/webReads'
 import { stableGolden } from '../../../rigs/platform/groupPages'
 import {
   type CapturedPush,

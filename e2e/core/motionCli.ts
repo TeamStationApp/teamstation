@@ -2,15 +2,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-<<<<<<< origin/develop
 import { localChrome } from './browserCdp'
-import { checkMotion, type MotionReport } from './motion'
-import type { Page } from './web'
-=======
-import type { Page } from 'puppeteer'
-
 import { type Accepted, checkMotion, type MotionReport } from './motion'
->>>>>>> paul/schedulingImprovements
+import type { Page } from './web'
 
 /**
  * Runs a motion job in a local Chrome: `npm run -s motion-check -- <job.ts>

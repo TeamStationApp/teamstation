@@ -169,15 +169,7 @@ export default defineHarness({
         'Umpire schedule'
       ])
         expect(await disabled(web, label)).equals('true')
-<<<<<<< origin/develop
-      expect(
-        await evaluate(
-          web,
-          (css: string) =>
-            document.querySelector<HTMLInputElement>(css)!.disabled,
-          '[aria-label="Enable Team Credits"]'
-        )
-      ).equals(true)
+      expect(await disabled(web, 'Enable Team Credits')).equals('true')
       const muted = await evaluate(
         web,
         (css: string) =>
@@ -185,12 +177,6 @@ export default defineHarness({
             document.querySelector(css)!.firstElementChild!.firstElementChild!
           ).color,
         '[aria-label="Manage Umpire Levels"]'
-=======
-      expect(await disabled(web, 'Enable Team Credits')).equals('true')
-      const muted = await web.page.$eval(
-        '[aria-label="Manage Umpire Levels"]',
-        n => getComputedStyle(n.firstElementChild!.firstElementChild!).color
->>>>>>> paul/schedulingImprovements
       )
       expect(muted).not.equals(layout.rowColor)
       await tapCss(web, toggle)
@@ -202,18 +188,10 @@ export default defineHarness({
             .getAttribute('aria-disabled') !== 'true'
       )
       expect(
-<<<<<<< origin/develop
-        await evaluate(
-          web,
-          (css: string) =>
-            document.querySelector<HTMLInputElement>(css)!.checked,
-          '[aria-label="Enable Team Credits"]'
-=======
         await attribute(
           web,
           '[aria-label="Enable Team Credits"]',
           'aria-checked'
->>>>>>> paul/schedulingImprovements
         )
       ).equals('true')
       // E2: the level editor, narrow.

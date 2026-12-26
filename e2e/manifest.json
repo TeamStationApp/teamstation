@@ -60214,7 +60214,7 @@
         "src/server/groups/publicSummary.ts",
         "src/server/groups/createGroup.ts",
         "src/server/home/*",
-        "src/migrate/migrations/144thinSeasons.ts",
+        "src/migrate/migrations/157thinSeasons.ts",
         "src/server/dev/fixtures/seasonlessLeague.ts",
         "e2e/faults/requestRules.ts"
       ],

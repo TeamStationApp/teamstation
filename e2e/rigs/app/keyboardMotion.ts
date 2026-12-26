@@ -71,7 +71,6 @@ export function fieldTopPerFrame(all: Frame[], start: number): number[] {
 }
 
 /**
-<<<<<<< origin/develop
  * Where a thing that moves down the picture stands in each frame: the row,
  * from `from` to `to`, at which the frame looks most like `patch`, the thing
  * itself cut from a frame. Followed by its look and not by one edge, it is
@@ -111,7 +110,9 @@ export function patchOf(frame: Frame, top: number, height: number): Frame {
     height,
     data: frame.data.subarray(top * frame.width, (top + height) * frame.width)
   }
-=======
+}
+
+/**
  * The mean brightness of each line of a frame, across all but its sides'
  * twentieths: a line crossing most of the screen reads the same while its
  * page slides a little sideways.
@@ -334,7 +335,6 @@ export function rowMove(
     if (y < to - SHIMMER) places.add(y)
   }
   return answer('unproven', 'the recording has no frame of where it stood')
->>>>>>> paul/schedulingImprovements
 }
 
 /** What one run of positions did between its two places. */

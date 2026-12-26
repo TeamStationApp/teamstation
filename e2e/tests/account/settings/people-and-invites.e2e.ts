@@ -386,16 +386,11 @@ export default defineHarness({
         web,
         'Change saved. This person is no longer available in this group.'
       )
-<<<<<<< origin/develop
-      expect(await labelled(web, 'Confirm removal')).equals(false)
-      expect(await exists(web, '[role="switch"]')).equals(false)
-=======
       // Its sheet leaves the way it came, over the page that says so.
       await eventually(async () => {
         expect(await labelled(web, 'Confirm removal')).equals(false)
       })
-      expect(await web.page.$('[role="switch"]')).equals(null)
->>>>>>> paul/schedulingImprovements
+      expect(await exists(web, '[role="switch"]')).equals(false)
       await ctx.checkpoint('final-membership-removed', {
         expect: [{ text: '.*no longer available in this group.*' }],
         readBack: async () => {

@@ -8,18 +8,14 @@ import {
   lineLevels,
   motionFile,
   motionOf,
-<<<<<<< origin/develop
   patchOf,
   patchTopPerFrame,
-  restRow
-=======
   restRow,
   type RowMove,
   rowMove,
   rowPicture,
   rowShows,
   rowTopPerFrame
->>>>>>> paul/schedulingImprovements
 } from './keyboardMotion'
 
 /** A frame dark above `edge` and light from it down, with a little noise. */

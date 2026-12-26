@@ -217,37 +217,18 @@ function band(
 }
 
 /**
- * Whether the division's section strip lies over a point this far down the
- * screen: docked under the header, it covers what scrolls beneath it, which
- * the hierarchy lists all the same.
- */
-function underStrip(nodes: Node[], y: number): boolean {
-  const strip = nodes.find(
-    n => n.id === DIVISION_SECTIONS.id && n.bounds != null
-  )?.bounds
-  return strip != null && y > strip.y - 24 && y < strip.y + strip.height + 24
-}
-
-/**
  * Taps `text` once it sits clear of the header, the docked section strip and
  * the tab bar; with `scope`, only the `text` inside that container (a
  * division tab, never the tab bar's item of the same name).
  */
-async function nativeTap(
-  m: any,
-  text: string,
-  scope?: Scope,
-  search: { maxScrolls: number; timeout: number } = {
-    maxScrolls: 6,
-    timeout: 7000
-  }
-): Promise<void> {
+async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
   const element = scope == null ? { text } : { text, childOf: scope }
   try {
     await m.scrollUntilVisible({
       element,
       centerElement: true,
-      ...search
+      maxScrolls: 6,
+      timeout: 7000
     })
   } catch {
     await m.scrollUntilVisible({
@@ -266,7 +247,7 @@ async function nativeTap(
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
     const { top, bottom } = band(nodes, scope)
     const center = node.bounds.y + node.bounds.height / 2
-    if (center < top + 24 || (scope == null && underStrip(nodes, center))) {
+    if (center < top + 24) {
       await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
       continue
     }
@@ -296,7 +277,6 @@ async function nativeTap(
 async function openPlaceholderForm(m: any): Promise<void> {
   let missed: unknown
   for (let tap = 1; tap <= 2; tap++) {
-<<<<<<< origin/develop
     // Under every suggested team, further than `nativeTap` looks.
     await m.scrollUntilVisible({
       element: { text: 'Create Placeholder Team' },
@@ -305,13 +285,6 @@ async function openPlaceholderForm(m: any): Promise<void> {
       timeout: 120000
     })
     await nativeTap(m, 'Create Placeholder Team')
-=======
-    // Under up to 50 suggested teams, a card each.
-    await nativeTap(m, 'Create Placeholder Team', undefined, {
-      maxScrolls: 50,
-      timeout: 90000
-    })
->>>>>>> paul/schedulingImprovements
     try {
       await m.assertVisible({ text: 'TEAM NAME', timeout: 15000 })
       return
@@ -452,7 +425,10 @@ export default defineHarness({
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockDivisionStrip(m)
       // Docked right under the header, whatever its height on this phone.
-      const header = band(flatten(await m.hierarchy())).top
+      const header = band(
+        flatten(await m.hierarchy()),
+        DIVISION_SECTIONS
+      ).top
       expect(header).greaterThan(0)
       expect(docked.bounds.y).at.least(header - 1)
       expect(docked.bounds.y - header).lessThan(docked.bounds.height / 2)

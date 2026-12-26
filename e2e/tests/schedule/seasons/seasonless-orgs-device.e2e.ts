@@ -7,22 +7,15 @@ import type { HarnessContext } from '../../../core/spec'
 import { defineHarness } from '../../../core/spec'
 import {
   contactSheet,
-<<<<<<< origin/develop
-  frames,
-  type GrayFrame,
-=======
   decodeFirstFrame,
   eachGrayFrame,
+  frames,
   frameTimes,
->>>>>>> paul/schedulingImprovements
+  type GrayFrame,
   recordScreen,
   STRIP,
   videoSize
 } from '../../../core/video'
-<<<<<<< origin/develop
-import { pillBehind } from '../../../rigs/app/tabPillPhone'
-import { tapAt } from '../../../rigs/app-shell/longListsPhone'
-=======
 import {
   type Band,
   lineLevels,
@@ -32,7 +25,8 @@ import {
   rowShows,
   rowTopPerFrame
 } from '../../../rigs/app/keyboardMotion'
->>>>>>> paul/schedulingImprovements
+import { pillBehind } from '../../../rigs/app/tabPillPhone'
+import { tapAt } from '../../../rigs/app-shell/longListsPhone'
 import {
   type Bounds,
   flatten,
@@ -60,18 +54,13 @@ import { apiAs } from '../divisions/divisionWeb'
  *
  * `season-row-joins`: on Spring 2027, Add Division, Add existing division,
  * Majors under "In Riverside LL": back on the season, Majors grows in below
-<<<<<<< origin/develop
- * 12U. The phone's screen is recorded around the tap, and Majors' emblem,
- * read back from where it rests, comes in over frames, from its top down:
- * never in one.
-=======
  * 12U and the Auto-Scheduler row moves down with it. The phone's screen is
- * recorded around the tap, and the row, known in every frame by how it
- * looked before, passes through at least three places between where it stood
- * and where it rests, none farther from the next than the app's ease goes in
- * the time between them: never one jump. A recording that cannot tell blocks
- * the scenario.
->>>>>>> paul/schedulingImprovements
+ * recorded around the tap. Majors' emblem, read back from where it rests,
+ * comes in over frames, from its top down: never in one. And the
+ * Auto-Scheduler row, known in every frame by how it looked before, passes
+ * through at least three places between where it stood and where it rests,
+ * none farther from the next than the app's ease goes in the time between
+ * them: never one jump. A recording that cannot tell blocks the scenario.
  *
  * `copy-picks-season`: on a season with no divisions, Add Division, Copy
  * divisions from a previous season: the season picker comes up as the sheet
@@ -218,7 +207,6 @@ function boxStarting(
 }
 
 /**
-<<<<<<< origin/develop
  * How a row's emblem came into the picture, in the frames just before it
  * rests (the last ones): how dark a band near its top and one near its foot
  * are, of what each is at rest. Read back until neither is there, so the
@@ -247,7 +235,9 @@ function emblemArrives(
     if (last?.top !== top || last.foot !== foot) arriving.push({ top, foot })
   }
   return arriving
-=======
+}
+
+/**
  * Scrolls the page up where the row whose label starts with `start` is under
  * the tab bar, or would be once another row as tall as `above`'s joins above
  * it: as far as that, or as the page goes.
@@ -273,7 +263,6 @@ async function clearOfTabBar(
     duration: 600
   })
   await pause(1500)
->>>>>>> paul/schedulingImprovements
 }
 
 export default defineHarness({
@@ -562,21 +551,21 @@ export default defineHarness({
           await seen(phone, holding('Auto-Scheduler')),
           'Spring 2027 shows its Auto-Scheduler row'
         )
-<<<<<<< origin/develop
-=======
         await clearOfTabBar(phone, 'Auto-Scheduler', `Open ${n('12U')}`)
         const before = await nodesOf(phone)
-        const twelve = boxStarting(before, `Open ${n('12U')}`)
+        // The season's Players row stands between the list and this one.
+        const over =
+          boxStarting(before, 'Players') ??
+          boxStarting(before, `Open ${n('12U')}`)
         const standing = boxStarting(before, 'Auto-Scheduler')
         check(
           phone,
-          twelve != null && standing != null,
-          'the 12U and Auto-Scheduler rows are on screen'
+          over != null && standing != null,
+          'the Auto-Scheduler row and the one above it are on screen'
         )
         // How the row looks with nothing over it, to know it by afterwards.
         const still = ctx.artifact(`row-stands-${platform}.png`)
         await m.takeScreenshot(still)
->>>>>>> paul/schedulingImprovements
         await m.tapOn({ text: exactly('Add Division') })
         check(
           phone,
@@ -624,12 +613,13 @@ export default defineHarness({
           )
         }
         const nodes = await nodesOf(phone)
+        const auto = boxStarting(nodes, 'Auto-Scheduler')
         const majors = boxStarting(nodes, `Open ${n('Majors')}`)
         const twelveNow = boxStarting(nodes, `Open ${n('12U')}`)
         check(
           phone,
-          majors != null && twelveNow != null,
-          'the Majors and 12U rows are on screen'
+          auto != null && majors != null && twelveNow != null,
+          'the Auto-Scheduler, Majors and 12U rows are on screen'
         )
         check(phone, majors!.y > twelveNow!.y, 'Majors is listed below 12U')
         const size = videoSize(file)
@@ -638,7 +628,6 @@ export default defineHarness({
           ctx.artifact(`season-row-joins-${platform}-strip.png`)
         )
         const screen = screenHeight(nodes)
-<<<<<<< origin/develop
         // Majors' own emblem, which nothing stands over (the notice that it
         // was added floats over the row below), down the middle of it: it
         // stands as far in from the row's edge as from its top.
@@ -663,7 +652,7 @@ export default defineHarness({
           phone,
           arriving.length >= (ios ? 3 : 2),
           'Majors comes in over frames, never in one'
-=======
+        )
         const lines = (points: number): number =>
           Math.round((points * size.height) / screen)
         const rest = restRow(auto!.y, screen, size.height)
@@ -674,8 +663,8 @@ export default defineHarness({
           lineLevels({ ...size, data }),
           stood,
           lines(standing!.height),
-          // The page's gap over the row, short of the list above it.
-          lines((standing!.y - twelve!.y - twelve!.height) * 0.7)
+          // The page's gap over the row, short of the card above it.
+          lines((standing!.y - over!.y - over!.height) * 0.7)
         )
         // What floats over the page, with its shadow: the message that
         // Majors was added, and the tab bar.
@@ -712,7 +701,6 @@ export default defineHarness({
           phone,
           move.verdict === 'moved',
           `the Auto-Scheduler row moves down over frames, never in one: ${move.why}`
->>>>>>> paul/schedulingImprovements
         )
         // Its height grows too, from its top down: a row whose height jumps
         // only fades, its emblem's top and foot alike.
