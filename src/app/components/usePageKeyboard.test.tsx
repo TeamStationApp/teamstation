@@ -585,7 +585,8 @@ describe('a page’s side of Android’s keyboard', function () {
 
     // U7
     it('makes no room for a keyboard that covers none of the page', async () => {
-      await mount({ low: { y: 700, h: 48 } })
+      // Clear of the tab bar too, for which it would be scrolled.
+      await mount({ low: { y: 600, h: 48 } })
       await focus('low')
       await show(VIEWPORT)
       await show(VIEWPORT + 40)
@@ -1246,6 +1247,16 @@ describe('a page’s side of Android’s keyboard', function () {
       await focus('high')
       expect(fields.high.y - scroller().scrollTop).equals(HEADER + 60)
       expect(roomHeight()).equals(0)
+    })
+
+    it('reveals it for a keyboard that comes after the focus and covers nothing', async () => {
+      await mount({ low: { y: 1000, h: 48 } })
+      await focus('low')
+      expect(asked).deep.equals([])
+      await show(VIEWPORT)
+      expect(foot('low')).closeTo(barTop(), 1)
+      expect(roomHeight()).equals(0)
+      expect(follows()).equals(true)
     })
 
     it('leaves a field to the keyboard that comes for it, and drops one left before', async () => {

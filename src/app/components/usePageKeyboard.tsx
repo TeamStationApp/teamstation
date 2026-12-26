@@ -555,7 +555,7 @@ function pageKeys(parts: Parts): {
   let pending = false
   /** The room was last made smaller, and has not been laid out so yet. */
   let lowered = false
-  /** The field is to be revealed with no keyboard, if none comes. */
+  /** A field just focused is to be revealed with no keyboard, if none comes. */
   let bare: ReturnType<typeof setTimeout> | undefined
   /** Whether Android scrolls the page to a focus or a cursor itself. */
   let following = false
@@ -692,6 +692,12 @@ function pageKeys(parts: Parts): {
     }, ms)
   }
 
+  /** The field just focused waits for no keyboard any more. */
+  const drop = (): void => {
+    clearTimeout(bare)
+    bare = undefined
+  }
+
   const arrive = (): void => {
     clearTimeout(arriving)
     if (!pending) return
@@ -717,14 +723,15 @@ function pageKeys(parts: Parts): {
    * Measures what the keyboard covers of the page, and makes the room that.
    * The field is revealed for a new focus or a keyboard no shorter.
    */
-  const cover = (focused: boolean): void => {
+  const cover = (): void => {
     page.scroller.current?.measureInWindow((_x, y, _width, tallness) => {
       const screenY = Keyboard.metrics()?.screenY
       if (held() == null || screenY == null) return
       const over = y + tallness - screenY
       // A floating or a hardware keyboard covers nothing.
       const covered = over < 1 ? 0 : over
-      clearTimeout(bare)
+      const focused = bare != null
+      drop()
       if (covered === 0 && focused) alone()
       viewport.value = tallness
       const go = (free: number): void => {
@@ -988,7 +995,7 @@ function pageKeys(parts: Parts): {
   }
   /** No keyboard came for the field: a hardware one types in it. */
   function alone(): void {
-    clearTimeout(bare)
+    drop()
     const field = held()
     if (field == null) return
     show(field, () => held() === field)
@@ -1054,7 +1061,7 @@ function pageKeys(parts: Parts): {
       return
     }
     if (!belongsTo(field, page.column)) return
-    clearTimeout(bare)
+    drop()
     input = field
     tall = undefined
     stood = undefined
@@ -1063,9 +1070,10 @@ function pageKeys(parts: Parts): {
     field.measureInWindow((_x, _y, _width, now) => {
       if (input !== field) return
       size(now)
+      drop()
+      bare = setTimeout(alone, KEYBOARD_LATEST_MS)
       // No keyboardDidShow follows a focus with the keyboard already up.
-      if (Keyboard.isVisible()) cover(true)
-      else bare = setTimeout(alone, KEYBOARD_LATEST_MS)
+      if (Keyboard.isVisible()) cover()
     })
   }
 
@@ -1096,7 +1104,7 @@ function pageKeys(parts: Parts): {
     pending = false
     tap = undefined
     clearTimeout(arriving)
-    clearTimeout(bare)
+    drop()
     // Still in the field with the keyboard put away: a hardware one may type.
     follow(held() != null)
     want = 0
@@ -1117,7 +1125,7 @@ function pageKeys(parts: Parts): {
         follow(following)
       })
       const shown = Keyboard.addListener('keyboardDidShow', () => {
-        if (held() != null) cover(false)
+        if (held() != null) cover()
       })
       const hidden = Keyboard.addListener('keyboardDidHide', hide)
       return () => {
@@ -1131,7 +1139,7 @@ function pageKeys(parts: Parts): {
         hidden.remove()
         turn.value += 1
         trip.value += 1
-        clearTimeout(bare)
+        drop()
         clearTimeout(settling)
         clearTimeout(arriving)
         stop()
