@@ -949,9 +949,22 @@ describe('a page’s side of Android’s keyboard', function () {
       await focus('low')
       await show(500)
       seen.splice(0, seen.length, colour())
+      // The room's height is not sent again with them: that is a layout each.
+      const { style } = room()!
+      const { height } = style
+      let resized = 0
+      Object.defineProperty(style, 'height', {
+        configurable: true,
+        get: () => height,
+        set: () => {
+          resized++
+        }
+      })
       await scrolled(300)
       await scrolled(320)
       await scrolled(340)
+      Reflect.deleteProperty(style, 'height')
+      expect(resized).equals(0)
       expect(seen).length(4)
       // Never a colour that shows.
       for (const one of seen) expect(one).matches(/, 0\)$/)

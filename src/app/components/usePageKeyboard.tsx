@@ -380,15 +380,14 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
   }, [keys, opening])
   // Reanimated only queues `setNativeProps`, and sends it to Android with the
   // next change of a style. So the room has one that changes with each: a
-  // colour for a border it does not have.
-  const style = useAnimatedStyle(() => ({
-    height: height.value,
-    borderTopColor: unseen(nudge.value)
-  }))
+  // colour for a border it does not have. Apart from the height, which would
+  // go with it each time, and a height is laid out again though it is the same.
+  const style = useAnimatedStyle(() => ({ height: height.value }))
+  const sent = useAnimatedStyle(() => ({ borderTopColor: unseen(nudge.value) }))
   return (
     <Animated.View
       testID="page-keyboard-room"
-      style={[ROOM, style]}
+      style={[ROOM, style, sent]}
       onLayout={opening > 0 ? keys.laidOut : undefined}
     >
       {!lines.has(lineKey) && (
