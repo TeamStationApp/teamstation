@@ -847,39 +847,42 @@ function pageKeys(parts: Parts): {
     }
     requestAnimationFrame(step)
   }
-  /** Takes the page there while it is out. */
-  const swapTo = (to: number): void => {
-    fade(() => {
-      scheduleOnUI(ride, to, true, latest.current.lead)
-    })
-  }
   /**
    * Moves the page if what must show does not, judged where the page is, or
-   * is going, as this runs.
+   * is going, as this runs. A fade is asked of `out`, which looks again.
    */
   const seek = (
     aim: Aim & Way,
-    lead: SharedValue<number | undefined> | undefined
+    lead: SharedValue<number | undefined> | undefined,
+    out: () => void
   ): void => {
     'worklet'
     const to = placeFor(aim, going.value ?? offset.value)
     if (to == null) return
-    if (aim.by === 'fade') scheduleOnRN(swapTo, to)
+    if (aim.by === 'fade') scheduleOnRN(out)
     // What is above the field grows frame by frame, and a new move for each
     // would never get under way.
     else if (aim.by === 'step' && going.value != null) going.value = to
     else ride(to, aim.by === 'step', lead)
   }
 
-  /** `view`'s place in the page, and what shows of the page, then `seek`. */
+  /**
+   * `view`'s place in the page, and what shows of the page, then `seek`. A
+   * move that fades is made by `again`, once the page is out: by then the
+   * view may stand elsewhere, or the keyboard may have gone.
+   */
   const look = (
     view: Host | Input,
     aimed: (tall: number) => Omit<Aim, 'y' | 'pageTop' | 'end'> & Way,
-    still: () => boolean
+    still: () => boolean,
+    again: () => void
   ): void => {
     const scroller = page.scroller.current
     const inner = scroller?.getInnerViewRef()
     if (scroller == null || inner == null) return
+    const out = (): void => {
+      fade(again)
+    }
     scroller.measureInWindow((_x, pageTop, _wide, tallness) => {
       inner.measureInWindow((_left, _top, _width, content) => {
         view.measureLayout(inner, (_atX, y, _across, tall) => {
@@ -895,7 +898,8 @@ function pageKeys(parts: Parts): {
               limit: Math.min(aim.limit, pageTop + tallness),
               end: Math.max(0, content - tallness)
             },
-            latest.current.lead
+            latest.current.lead,
+            out
           )
         })
       })
@@ -928,9 +932,9 @@ function pageKeys(parts: Parts): {
    * Scrolls the page so the field, or in one too tall for the space the line
    * being typed, stands clear of the keyboard and of the header; `change` is
    * the field's own change of height, and `was` where it stood before what is
-   * above it moved it.
+   * above it moved it. The page is `out` for the move, or it is still to fade.
    */
-  function reveal(change?: number, was?: number): void {
+  function reveal(change?: number, was?: number, out = false): void {
     flush()
     const field = held()
     const limit = Keyboard.metrics()?.screenY
@@ -949,7 +953,7 @@ function pageKeys(parts: Parts): {
           // goes with it. One that grows by a line keeps its foot in place: a
           // fade would blink the text being typed.
           by:
-            was != null
+            was != null || out
               ? 'step'
               : !latest.current.reduced
                 ? 'motion'
@@ -957,7 +961,10 @@ function pageKeys(parts: Parts): {
                   ? 'step'
                   : 'fade'
         }),
-        () => held() === field
+        () => held() === field,
+        () => {
+          reveal(change, undefined, true)
+        }
       )
       // Only Android knows where the keyboard's arrows take a cursor. In a
       // field that fits, its own scroll would be against this one.
@@ -967,7 +974,11 @@ function pageKeys(parts: Parts): {
   }
 
   /** Whatever took focus, in the page with no keyboard over it. */
-  const show = (view: Host | Input, still: () => boolean): void => {
+  const show = (
+    view: Host | Input,
+    still: () => boolean,
+    out = false
+  ): void => {
     const { bottom = 0, headerHeight, reduced } = latest.current
     const mine = view === input
     // A button can stand in what is pinned itself.
@@ -988,10 +999,13 @@ function pageKeys(parts: Parts): {
             under: over,
             limit,
             nearest: true,
-            by: reduced ? 'fade' : 'motion'
+            by: out ? 'step' : reduced ? 'fade' : 'motion'
           }
         },
-        still
+        still,
+        () => {
+          show(view, still, true)
+        }
       )
     })
   }

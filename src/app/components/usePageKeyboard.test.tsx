@@ -1958,6 +1958,60 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(foot('low')).lessThanOrEqual(400 - GAP)
     })
 
+    it('goes by where the field stands once the page is out', async () => {
+      reduced = true
+      await mount({ low: { y: 700, h: 48 } })
+      await focus('low')
+      keyboardTop = 500
+      await tell('keyboardDidShow')
+      for (let turn = 0; turn < 200 && opacity() === 1; turn++) await run(4)
+      // The page is on its way out as what is above the field grows.
+      fields.low = { ...fields.low, y: 760 }
+      content += 60
+      await rest(600)
+      expect(foot('low')).equals(500 - GAP)
+      expect(fades.at(-1)).equals(1)
+    })
+
+    it('makes no move for a keyboard that has gone by the time the page is out', async () => {
+      reduced = true
+      fields = { low: { y: 700, h: 48 } }
+      const fadeRef: React.RefObject<FadeWith | undefined> = {
+        current: undefined
+      }
+      const Page = (): React.ReactElement => {
+        const { scrollRef, frame, room } = usePageKeyboard<
+          React.ComponentRef<typeof ScrollView>
+        >(undefined, {}, fadeRef)
+        return (
+          <ScrollView ref={scrollRef}>
+            {frame(
+              <View>
+                <TextInput testID="low" />
+              </View>
+            )}
+            {room}
+          </ScrollView>
+        )
+      }
+      await draw(<Page />)
+      standIn()
+      await focus('low')
+      let gone = false
+      // The content's own move is made in the same fade, before the reveal's.
+      fadeRef.current!(() => {
+        gone = true
+        keyboardTop = undefined
+        for (const listener of listeners.keyboardDidHide) listener()
+      })
+      await show(500, 900)
+      expect(gone).equals(true)
+      expect(asked).deep.equals([])
+      expect(scroller().scrollTop).equals(0)
+      expect(roomHeight()).equals(0)
+      expect(fades.at(-1)).equals(1)
+    })
+
     it('makes a move of the content’s own in the reveal’s fade, or in one by itself', async () => {
       reduced = true
       fields = { low: { y: 700, h: 48 }, clear: { y: 500, h: 48 } }
