@@ -1,8 +1,8 @@
 import {
   buildPracticeSteps,
   type PracticeInput,
-  practiceWeekJson,
-  type PracticeWeekDone
+  type PracticeWeekDone,
+  practiceWeekJson
 } from '../common/practiceScheduler/buildPractices'
 import type { PracticeResult } from '../common/practiceScheduler/types'
 import { readPracticeWeek } from '../common/practiceScheduler/wire'
