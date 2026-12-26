@@ -27,6 +27,7 @@ import {
   useDeviceApprovals
 } from '../chat/DeviceApprovalPrompt'
 import { Button, Card, Screen } from '../components'
+import { EasedButton } from '../components/EasedButton'
 import { EasingRow } from '../components/EasingRow'
 import { Expanding, type Kept, useKept } from '../components/Expanding'
 import { HeldWidth, HeldWidths } from '../components/HeldWidth'
@@ -365,22 +366,14 @@ export function NotificationsScreen({
         </View>
         <View style={styles.tabs}>
           {(['pending', 'sent', 'history'] as const).map(value => (
-            // Faded out and in again rather than one over the other: the pill
-            // stays the same view, so it keeps the focus.
-            <StateCrossFade
+            <EasedButton
               key={value}
-              sequential
-              id={mode === value ? 'selected' : 'other'}
-            >
-              <Button
-                compact
-                kind={mode === value ? 'primary' : 'secondary'}
-                label={value[0].toUpperCase() + value.slice(1)}
-                onPress={() => {
-                  setMode(value)
-                }}
-              />
-            </StateCrossFade>
+              kind={mode === value ? 'primary' : 'secondary'}
+              label={value[0].toUpperCase() + value.slice(1)}
+              onPress={() => {
+                setMode(value)
+              }}
+            />
           ))}
         </View>
         <Text style={styles.hint}>
