@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -386,6 +387,12 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
     })
   )
   useLayoutEffect(() => keys.attach(), [keys])
+  // React attaches the scroller's ref only after the layout effects of what is
+  // in it: from one of those, the page would be told by a ref that still holds
+  // nothing, which on Android throws.
+  useEffect(() => {
+    keys.placed()
+  }, [keys])
   // After the commit that attached `onLayout`, so the layout the reveal waits
   // for is always reported.
   useLayoutEffect(() => {
@@ -510,6 +517,8 @@ interface Aim {
 /** One page's keyboard: what it holds between events, and what each does. */
 function pageKeys(parts: Parts): {
   attach: () => () => void
+  /** The scroller's ref is attached: the page can be told things. */
+  placed: () => void
   opened: () => void
   laidOut: (event: LayoutChangeEvent) => void
 } {
@@ -1171,7 +1180,6 @@ function pageKeys(parts: Parts): {
       const reader = watchScreenReader(() => {
         follow(following)
       })
-      if (screenReaderOn()) follow(true)
       const shown = Keyboard.addListener('keyboardDidShow', () => {
         if (held() != null) cover(false)
       })
@@ -1196,6 +1204,9 @@ function pageKeys(parts: Parts): {
         if (frame != null) cancelAnimationFrame(frame)
         holdHeaderGlass(page, false)
       }
+    },
+    placed: () => {
+      if (screenReaderOn()) follow(true)
     },
     opened: () => {
       if (want === 0) close()

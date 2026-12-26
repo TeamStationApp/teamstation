@@ -1153,6 +1153,76 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(follows()).equals(true)
     })
 
+    it('tells a page opened with the reader already on, once its scroller’s ref is attached', async () => {
+      reader = true
+      fields = { low: { y: 700, h: 48 } }
+      // The page beneath stays mounted, as in a stack.
+      const pages = (over?: React.ReactElement): React.ReactElement => (
+        <View>
+          <Screen>
+            <TextInput testID="low" />
+          </Screen>
+          {over}
+        </View>
+      )
+      await draw(pages())
+      expect(follows()).equals(true)
+      // On a phone what is told before the ref is attached finds no page, and
+      // throws. Here the UI thread's queue waits for a microtask and a frame, so
+      // until the second page's ref is attached both are run at once.
+      const order: string[] = []
+      const queue = globalThis.queueMicrotask
+      const frame = globalThis.requestAnimationFrame
+      const restore = (): void => {
+        globalThis.queueMicrotask = queue
+        globalThis.requestAnimationFrame = frame
+      }
+      const Early = (): null => {
+        // Before the room's own layout effect, which stands after it.
+        React.useLayoutEffect(() => {
+          globalThis.queueMicrotask = task => {
+            task()
+          }
+          globalThis.requestAnimationFrame = step => {
+            order.push('told no page')
+            step(performance.now())
+            return 0
+          }
+          return restore
+        }, [])
+        return null
+      }
+      let second: HTMLElement | undefined
+      const attached = (node: unknown): void => {
+        if (node == null || second != null) return
+        restore()
+        second = node as HTMLElement
+        order.push('ref')
+        let on: unknown
+        Object.defineProperty(second.style, 'scrollsChildToFocus', {
+          configurable: true,
+          get: () => on,
+          set: (next: unknown) => {
+            on = next
+            order.push(`told ${String(next)}`)
+          }
+        })
+      }
+      try {
+        await draw(
+          pages(
+            <Screen scrollRef={attached}>
+              <Early />
+            </Screen>
+          )
+        )
+        await run(60)
+      } finally {
+        restore()
+      }
+      expect(order).deep.equals(['ref', 'told true'])
+    })
+
     it('tells the page’s own height, without the room', async () => {
       const sizes: number[] = []
       await mount(
