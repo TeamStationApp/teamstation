@@ -18,7 +18,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { useLeavingCopy } from './leavingCopy'
 import { FADE_EASE, fromFirstFrame } from './presenceMotion'
-import { scrollerOf } from './scrollAnchoring'
+import { pulledBack, scrollerOf } from './scrollAnchoring'
 
 /** One thing drawn, under the `id` that named it. */
 interface Copy {
@@ -38,29 +38,6 @@ const topOf = (
   box: React.ComponentRef<typeof View> | null
 ): number | undefined =>
   (box as unknown as HTMLElement | null)?.getBoundingClientRect().top
-
-/**
- * The same once its page has taken the height the new copy gives it: one that
- * leaves, taller and not in its place yet, would hold up the page's end.
- */
-function topWithout(
-  box: React.ComponentRef<typeof View> | null
-): number | undefined {
-  if (Platform.OS !== 'web' || box == null) return topOf(box)
-  const leaving = Array.from((box as unknown as HTMLElement).children).slice(
-    1
-  ) as HTMLElement[]
-  for (const { style } of leaving) {
-    style.height = '0'
-    style.overflow = 'hidden'
-  }
-  const top = topOf(box)
-  for (const { style } of leaving) {
-    style.height = ''
-    style.overflow = ''
-  }
-  return top
-}
 
 /** What the copy around it draws. */
 const CopyNode = createContext<React.ReactNode>(null)
@@ -236,27 +213,25 @@ export function CrossFade({
     const was = stood.current
     stood.current = undefined
     if (was == null) return
-    const at = topWithout(box.current) ?? was
-    if (Math.abs(at - was) >= 0.5)
-      setCopies(list =>
-        list.map((copy, index) =>
-          index === 0
-            ? copy
-            : { ...copy, leavesAt: (copy.leavesAt ?? 0) - (at - was) }
+    if (Platform.OS !== 'web') {
+      const by = (topOf(box.current) ?? was) - was
+      if (Math.abs(by) >= 0.5)
+        setCopies(list =>
+          list.map((copy, index) =>
+            index === 0
+              ? copy
+              : { ...copy, leavesAt: (copy.leavesAt ?? 0) - by }
+          )
         )
-      )
-    if (Platform.OS !== 'web' || typeof ResizeObserver === 'undefined') return
-    // The render may have made the page shorter, which scrolls one at its end
-    // back, and before that is painted `usePinnedHead` puts it where it was:
-    // as it hears of that scroll, or else from its observer. A listener and an
-    // observer made now hear after its own.
+      return
+    }
     const node = box.current as unknown as HTMLElement
-    const page = scrollerOf(node)
-    let last = at
-    const settle = (): void => {
-      const now = node.getBoundingClientRect().top
-      const moved = now - last
-      last = now
+    // The old copies stand in the page as they did, though the box in it has
+    // moved by so much.
+    let last = was
+    const moveTo = (top: number): void => {
+      const moved = top - last
+      last = top
       if (Math.abs(moved) < 0.5) return
       // Straight onto the views: a render would come after the paint.
       latest.current.forEach((copy, index) => {
@@ -265,6 +240,19 @@ export function CrossFade({
         const view = node.children[index] as HTMLElement
         view.style.top = `${copy.leavesAt}px`
       })
+    }
+    // Until they do, a page at its end may be pulled back. Put back at once,
+    // before `usePinnedHead` hears of a scroll nobody made.
+    const pulled = pulledBack(node)
+    moveTo(node.getBoundingClientRect().top - (pulled?.by ?? 0))
+    pulled?.putBack()
+    if (typeof ResizeObserver === 'undefined') return
+    // What moves the page after this and before it is painted, as
+    // `usePinnedHead` does from its observer, or as it hears of a scroll, moves
+    // them too. A listener and an observer made now hear after its own.
+    const page = scrollerOf(node)
+    const settle = (): void => {
+      moveTo(node.getBoundingClientRect().top)
     }
     const observer = new ResizeObserver(() => {
       unwatch.current?.()
