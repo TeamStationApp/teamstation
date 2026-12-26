@@ -2,8 +2,10 @@ import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import { Button, Card, TextField } from '../components'
+import { Card, TextField } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { EasedSwap } from '../components/EasedSwap'
+import { SteadyButton } from '../components/SteadyButton'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -21,6 +23,8 @@ export interface GuardianInviteProps {
   playerUserId: string
   /** The player's short name, for the sentence that says what a guardian is. */
   playerName: string
+  /** Its error or its note came or went, called in the step that draws it so. */
+  onArranged?: () => void
 }
 
 /**
@@ -36,8 +40,10 @@ export interface GuardianInviteProps {
  * is retried under the same one, so a slow network never sends two.
  */
 export function GuardianInvite(props: GuardianInviteProps): React.ReactElement {
-  const { client, teamId, playerUserId, playerName } = props
-  const styles = getStyles(useTheme())
+  const { client, teamId, playerUserId, playerName, onArranged } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -50,6 +56,7 @@ export function GuardianInvite(props: GuardianInviteProps): React.ReactElement {
     setBusy(true)
     setError(undefined)
     setNote(undefined)
+    if (error != null || note != null) onArranged?.()
     const fields = {
       kind: 'guardian' as const,
       playerUserId,
@@ -68,6 +75,7 @@ export function GuardianInvite(props: GuardianInviteProps): React.ReactElement {
       })
       attempt.current = undefined
       setNote(sprintf(lstrings.manage_invited, wanted))
+      onArranged?.()
       setEmail('')
     } catch (caught) {
       setError(
@@ -75,6 +83,7 @@ export function GuardianInvite(props: GuardianInviteProps): React.ReactElement {
           ? caught.message
           : lstrings.player_guardian_cannot_send
       )
+      onArranged?.()
     } finally {
       setBusy(false)
     }
@@ -96,13 +105,15 @@ export function GuardianInvite(props: GuardianInviteProps): React.ReactElement {
           send().catch(() => undefined)
         }}
       />
-      {error != null && (
+      <EasedSwap id={error ?? ''} open={error != null} gap={gap}>
         <Text accessibilityRole="alert" style={styles.error}>
           {error}
         </Text>
-      )}
-      {note != null && <Text style={styles.muted}>{note}</Text>}
-      <Button
+      </EasedSwap>
+      <EasedSwap id={note ?? ''} open={note != null} gap={gap}>
+        <Text style={styles.muted}>{note}</Text>
+      </EasedSwap>
+      <SteadyButton
         label={lstrings.player_guardian_send}
         busy={busy}
         disabled={email.trim() === ''}
@@ -138,7 +149,8 @@ export function GuardianRequest(
   props: GuardianRequestProps
 ): React.ReactElement {
   const { client, playerUserId, playerName, viewerId } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
@@ -173,7 +185,8 @@ export function GuardianRequest(
   return (
     <View style={styles.request}>
       <View style={styles.requestButton}>
-        <Button
+        <SteadyButton
+          labels={REQUEST_LABELS}
           label={
             sent
               ? lstrings.player_guardian_request_sent
@@ -188,11 +201,15 @@ export function GuardianRequest(
           }}
         />
       </View>
-      {error != null && (
+      <EasedSwap
+        id={error ?? ''}
+        open={error != null}
+        gap={theme.rem(theme.spaceXsRem)}
+      >
         <Text accessibilityRole="alert" style={styles.error}>
           {error}
         </Text>
-      )}
+      </EasedSwap>
       {asking && (
         <ChoiceSheet
           title={sprintf(lstrings.player_guardian_request_title, playerName)}
@@ -216,6 +233,12 @@ export function GuardianRequest(
     </View>
   )
 }
+
+/** Every word the request's button shows. */
+const REQUEST_LABELS = [
+  lstrings.player_guardian_request,
+  lstrings.player_guardian_request_sent
+]
 
 const getStyles = cacheStyles((theme: Theme) => ({
   form: {
