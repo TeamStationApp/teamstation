@@ -1323,6 +1323,11 @@ export interface SchedulePreviewsTable {
   mode: 'full' | 'partial'
   /** The snapshot the engine ran on (`src/server/autoScheduler/snapshot.ts`). */
   input: ColumnType<unknown, string, string>
+  /**
+   * The leagues of its snapshot's run, to find a preview by without reading
+   * the snapshot; null for its own league alone.
+   */
+  run_league_ids: string[] | null
   /** The engine's options (`src/common/autoScheduler/types.ts`). */
   options: ColumnType<unknown, string | undefined, string>
   /** Why no option could be built, when none could. */
