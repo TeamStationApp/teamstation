@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { asGameSummary, TeamStationClient } from '../../common/api'
 import { asEventInfo, type EventInfo } from '../../common/eventInfo'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -233,6 +234,7 @@ describe('quick event RSVP and player pills', () => {
         .find(node => node.textContent === 'Retry RSVPs')!
         .click()
     })
+    await motionSettled()
     expect(document.body.textContent).not.includes('Load unavailable')
     expect(
       document.querySelector(

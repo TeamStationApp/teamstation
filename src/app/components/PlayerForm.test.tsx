@@ -4,6 +4,7 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { emptyPlayerForm, type PlayerFormValue } from '../../common/playerForm'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PlayerForm, type PlayerFormFields } from './PlayerForm'
 
@@ -21,10 +22,12 @@ const EVERYTHING: PlayerFormFields = {
 function Harness({
   fields,
   disabled,
+  eased,
   start
 }: {
   fields: PlayerFormFields
   disabled?: boolean
+  eased?: boolean
   start: PlayerFormValue
 }): React.ReactElement {
   const [value, setValue] = useState(start)
@@ -33,6 +36,7 @@ function Harness({
       value={value}
       fields={fields}
       disabled={disabled}
+      eased={eased}
       onChange={next => {
         latest = next
         setValue(next)
@@ -44,8 +48,9 @@ async function show(
   fields: PlayerFormFields = EVERYTHING,
   {
     disabled = false,
+    eased,
     start = emptyPlayerForm()
-  }: { disabled?: boolean; start?: PlayerFormValue } = {}
+  }: { disabled?: boolean; eased?: boolean; start?: PlayerFormValue } = {}
 ): Promise<void> {
   latest = undefined
   const host = document.createElement('div')
@@ -54,7 +59,12 @@ async function show(
   await act(async () => {
     root!.render(
       <ThemeProvider>
-        <Harness fields={fields} disabled={disabled} start={start} />
+        <Harness
+          fields={fields}
+          disabled={disabled}
+          eased={eased}
+          start={start}
+        />
       </ThemeProvider>
     )
   })
@@ -82,6 +92,10 @@ function propsWith(label: string, name: string): Record<string, any> {
     fiber = fiber.return
   return fiber?.memoizedProps ?? {}
 }
+
+/** A fill as it shows: one at no opacity is none. */
+const solid = (color: string): string =>
+  color === 'transparent' || /, 0(?:\.0+)?\)$/.test(color) ? 'none' : color
 
 describe('PlayerForm', function () {
   afterEach(async () => {
@@ -181,6 +195,44 @@ describe('PlayerForm', function () {
     expect(document.querySelector('[data-testid="Position field"]')).equals(
       null
     )
+  })
+
+  it('chooses a hand and a position at once without `eased`, and settles in the same look with it', async () => {
+    const look = (label: string): string => {
+      const choice = node(label)!
+      const inks = getComputedStyle(choice.firstElementChild!).color
+      return `${solid(getComputedStyle(choice).backgroundColor)} ${inks}`
+    }
+    const labels = ['Throws Right', 'Throws Left', 'Player position SS']
+    const looks = async (eased: boolean): Promise<string[]> => {
+      await show(EVERYTHING, { eased })
+      const before = labels.map(look)
+      const views = document.querySelectorAll('*').length
+      const nodes = labels.map(node)
+      await click('Throws Left')
+      await click('Player position SS')
+      // What it says changes at the press, whatever its colours do.
+      expect(node('Throws Left')!.getAttribute('aria-checked')).equals('true')
+      expect(node('Player position SS')!.getAttribute('aria-selected')).equals(
+        'true'
+      )
+      if (eased) await motionSettled()
+      expect(labels.map(node)).deep.equals(nodes)
+      expect(document.querySelectorAll('*').length).equals(views)
+      const after = labels.map(look)
+      await act(async () => {
+        root?.unmount()
+      })
+      document.body.innerHTML = ''
+      return [...before, ...after]
+    }
+    const plain = await looks(false)
+    // Right was chosen, and Left is.
+    expect(plain[0]).not.equals(plain[3])
+    expect(plain[4]).equals(plain[0])
+    expect(plain[3]).equals(plain[1])
+    expect(plain[2]).not.equals(plain[5])
+    expect(await looks(true)).deep.equals(plain)
   })
 
   it('takes no edit while disabled', async () => {

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Text, View } from 'react-native'
 import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import {
@@ -18,10 +18,14 @@ import {
   type PlayerSettings
 } from '../../common/playerSettings'
 import { Button, Card, SectionHeader } from '../components'
+import { EasedChoice } from '../components/EasedChoice'
+import { EasedSwap } from '../components/EasedSwap'
 import { GuardiansModal, kindLabel } from '../components/GuardiansModal'
 import { PlayerForm, type PlayerFormFields } from '../components/PlayerForm'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { SteadyButton } from '../components/SteadyButton'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { readWithRetry } from '../retryRead'
@@ -380,6 +384,7 @@ function SettingsForm(props: {
           value={formValueOf(draft)}
           fields={fields}
           disabled={busy}
+          eased
           onChange={next => {
             edit({
               ...(draft.name == null
@@ -405,7 +410,7 @@ function SettingsForm(props: {
         />
 
         <Animated.View layout={movedByLines}>
-          <Button
+          <SteadyButton
             label={lstrings.player_settings_save}
             accessibilityLabel={lstrings.player_settings_save}
             busy={busy}
@@ -559,6 +564,7 @@ function BirthMonthSection(props: {
   const thisYear = new Date().getUTCFullYear()
   const changed =
     month != null && (saved?.month !== month || saved?.year !== year)
+  const chooses = mayClear || band === 'minor' || band === 'under13'
   const send = (birth: BirthMonth | null): void => {
     setBusy(true)
     setError(undefined)
@@ -628,94 +634,100 @@ function BirthMonthSection(props: {
          * guardian may move it to (13 to 17 and under 13); a site
          * administrator changes any.
          */}
-        {mayClear || band === 'minor' || band === 'under13' ? (
-          <>
-            <Text style={styles.label}>
-              {lstrings.player_birth_month.toUpperCase()}
-            </Text>
-            <View
-              style={styles.chips}
-              accessibilityRole="radiogroup"
-              accessibilityLabel={lstrings.player_birth_month}
-            >
-              {MONTHS.map(number => (
-                <Chip
-                  key={number}
-                  label={monthName(number).slice(0, 3)}
-                  accessibilityLabel={`${lstrings.player_birth_month} ${monthName(number)}`}
-                  role="radio"
-                  on={month === number}
-                  disabled={busy}
-                  onPress={() => {
-                    choose({ month: number })
-                  }}
-                />
-              ))}
-            </View>
-
-            <Text style={styles.label}>
-              {lstrings.player_birth_year.toUpperCase()}
-            </Text>
-            <View style={styles.stepper}>
-              <Chip
-                label="−"
-                accessibilityLabel={lstrings.player_birth_year_earlier}
-                role="button"
-                on={false}
-                disabled={busy || year <= EARLIEST_YEAR}
-                onPress={() => {
-                  choose({ year: year - 1 })
-                }}
-              />
-              <Text
-                style={styles.year}
-                accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
-              >
-                {year}
+        <EasedSwap
+          id={chooses ? 'choices' : band === 'unknown' ? 'unknown' : 'fixed'}
+        >
+          {chooses ? (
+            <View style={styles.form}>
+              <Text style={styles.label}>
+                {lstrings.player_birth_month.toUpperCase()}
               </Text>
-              <Chip
-                label="+"
-                accessibilityLabel={lstrings.player_birth_year_later}
-                role="button"
-                on={false}
-                disabled={busy || year >= thisYear}
-                onPress={() => {
-                  choose({ year: year + 1 })
-                }}
-              />
-            </View>
+              <View
+                style={styles.chips}
+                accessibilityRole="radiogroup"
+                accessibilityLabel={lstrings.player_birth_month}
+              >
+                {MONTHS.map(number => (
+                  <Chip
+                    key={number}
+                    label={monthName(number).slice(0, 3)}
+                    accessibilityLabel={`${lstrings.player_birth_month} ${monthName(number)}`}
+                    role="radio"
+                    on={month === number}
+                    disabled={busy}
+                    onPress={() => {
+                      choose({ month: number })
+                    }}
+                  />
+                ))}
+              </View>
 
-            <Lines error={error} note={note} gapBefore={gap} />
-            <Animated.View layout={moved} style={styles.form}>
-              <Button
-                label={lstrings.player_birth_save}
-                accessibilityLabel={lstrings.player_birth_save}
-                busy={busy}
-                disabled={!changed}
-                onPress={() => {
-                  if (month != null) send({ year, month })
-                }}
-              />
-              {mayClear && (
-                <Button
-                  label={lstrings.player_birth_clear}
-                  accessibilityLabel={lstrings.player_birth_clear}
-                  kind="text"
-                  disabled={busy || band === 'unknown'}
+              <Text style={styles.label}>
+                {lstrings.player_birth_year.toUpperCase()}
+              </Text>
+              <View style={styles.stepper}>
+                <Chip
+                  label="−"
+                  accessibilityLabel={lstrings.player_birth_year_earlier}
+                  role="button"
+                  on={false}
+                  disabled={busy || year <= EARLIEST_YEAR}
                   onPress={() => {
-                    send(null)
+                    choose({ year: year - 1 })
                   }}
                 />
-              )}
-            </Animated.View>
-          </>
-        ) : (
-          <Text style={styles.muted}>
-            {band === 'unknown'
-              ? lstrings.player_birth_unknown
-              : lstrings.player_birth_adult_fixed}
-          </Text>
-        )}
+                <StateCrossFade id={String(year)}>
+                  <Text
+                    style={styles.year}
+                    accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
+                  >
+                    {year}
+                  </Text>
+                </StateCrossFade>
+                <Chip
+                  label="+"
+                  accessibilityLabel={lstrings.player_birth_year_later}
+                  role="button"
+                  on={false}
+                  disabled={busy || year >= thisYear}
+                  onPress={() => {
+                    choose({ year: year + 1 })
+                  }}
+                />
+              </View>
+
+              <Lines error={error} note={note} gapBefore={gap} />
+              <Animated.View layout={moved} style={styles.form}>
+                <SteadyButton
+                  label={lstrings.player_birth_save}
+                  accessibilityLabel={lstrings.player_birth_save}
+                  busy={busy}
+                  disabled={!changed}
+                  onPress={() => {
+                    if (month != null) send({ year, month })
+                  }}
+                />
+                {mayClear && (
+                  <Button
+                    label={lstrings.player_birth_clear}
+                    accessibilityLabel={lstrings.player_birth_clear}
+                    kind="text"
+                    disabled={busy || band === 'unknown'}
+                    onPress={() => {
+                      send(null)
+                    }}
+                  />
+                )}
+              </Animated.View>
+            </View>
+          ) : (
+            <Text style={styles.muted}>
+              {band === 'unknown'
+                ? lstrings.player_birth_unknown
+                : lstrings.player_birth_adult_fixed}
+            </Text>
+          )}
+        </EasedSwap>
       </Card>
     </Reveal>
   )
@@ -967,9 +979,10 @@ function Chip(props: {
   onPress: () => void
 }): React.ReactElement {
   const { label, role, on, disabled, onPress } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   return (
-    <Pressable
+    <EasedChoice
       accessibilityRole={role}
       accessibilityLabel={props.accessibilityLabel ?? label}
       accessibilityState={{
@@ -983,12 +996,13 @@ function Chip(props: {
       aria-pressed={role === 'button' ? on : undefined}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.chip, on ? styles.chipOn : styles.chipOff]}
-    >
-      <Text style={[styles.chipLabel, on ? styles.chipLabelOn : undefined]}>
-        {label}
-      </Text>
-    </Pressable>
+      on={on}
+      fill={[theme.pillBackground, theme.pillActiveBackground]}
+      ink={[theme.pillTextColor, theme.pillActiveTextColor]}
+      label={label}
+      style={styles.chip}
+      labelStyle={styles.chipLabel}
+    />
   )
 }
 
@@ -1041,20 +1055,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center',
     borderRadius: theme.radiusPill
   },
-  chipOff: {
-    backgroundColor: theme.pillBackground
-  },
-  chipOn: {
-    backgroundColor: theme.pillActiveBackground
-  },
   chipLabel: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
-    fontWeight: '600',
-    color: theme.pillTextColor
-  },
-  chipLabelOn: {
-    color: theme.pillActiveTextColor
+    fontWeight: '600'
   },
   muted: {
     fontFamily: theme.regularTextFont,

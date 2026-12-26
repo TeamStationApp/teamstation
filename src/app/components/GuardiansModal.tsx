@@ -11,7 +11,11 @@ import { HttpError } from '../../common/errors'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { EasedChoice } from './EasedChoice'
+import { EasedSwap } from './EasedSwap'
+import { KeptRows } from './KeptRows'
 import { Modal } from './Modal'
+import { SteadyButton } from './SteadyButton'
 import { TextField } from './TextField'
 
 export interface GuardiansModalProps {
@@ -41,7 +45,9 @@ const KINDS: Array<{ id: RelativeKind; label: string }> = [
  */
 export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
   const { client, teamId, playerId, playerName, onClose, onChanged } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceSmRem)
 
   const [guardians, setGuardians] = useState<Guardian[] | undefined>(undefined)
   const [team, setTeam] = useState<RosterEntry[]>([])
@@ -168,34 +174,41 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
           <Text style={styles.detail}>{lstrings.guardians_detail}</Text>
 
           <View accessibilityLabel={lstrings.guardians_title}>
-            {guardians == null ? null : guardians.length === 0 ? (
-              <Text style={styles.detail}>{lstrings.guardians_none}</Text>
-            ) : (
-              guardians.map(guardian => (
-                <View key={guardian.userId} style={styles.row}>
-                  <View style={styles.rowText}>
-                    <Text style={styles.name}>{guardian.name}</Text>
-                    <Text style={styles.detail}>
-                      {[kindLabel(guardian.kind), guardian.email]
-                        .filter(item => item != null)
-                        .join(' · ')}
-                    </Text>
-                  </View>
-                  <Button
-                    label={lstrings.guardians_remove}
-                    accessibilityLabel={sprintf(
-                      lstrings.guardians_remove_label,
-                      guardian.name
-                    )}
-                    kind="text"
-                    disabled={busy}
-                    onPress={() => {
-                      remove(guardian)
-                    }}
-                  />
-                </View>
-              ))
-            )}
+            <EasedSwap
+              id={guardians?.length === 0 ? 'none' : 'listed'}
+              open={guardians != null}
+            >
+              {guardians?.length === 0 ? (
+                <Text style={styles.detail}>{lstrings.guardians_none}</Text>
+              ) : (
+                <KeptRows>
+                  {(guardians ?? []).map(guardian => (
+                    <View key={guardian.userId} style={styles.row}>
+                      <View style={styles.rowText}>
+                        <Text style={styles.name}>{guardian.name}</Text>
+                        <Text style={styles.detail}>
+                          {[kindLabel(guardian.kind), guardian.email]
+                            .filter(item => item != null)
+                            .join(' · ')}
+                        </Text>
+                      </View>
+                      <Button
+                        label={lstrings.guardians_remove}
+                        accessibilityLabel={sprintf(
+                          lstrings.guardians_remove_label,
+                          guardian.name
+                        )}
+                        kind="text"
+                        disabled={busy}
+                        onPress={() => {
+                          remove(guardian)
+                        }}
+                      />
+                    </View>
+                  ))}
+                </KeptRows>
+              )}
+            </EasedSwap>
           </View>
 
           <Text style={styles.heading}>{lstrings.guardians_add}</Text>
@@ -207,7 +220,7 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
             {KINDS.map(choice => {
               const on = kind === choice.id
               return (
-                <Pressable
+                <EasedChoice
                   key={choice.id}
                   accessibilityRole="radio"
                   accessibilityLabel={choice.label}
@@ -217,14 +230,13 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
                   onPress={() => {
                     setKind(choice.id)
                   }}
-                  style={[styles.kind, on ? styles.kindOn : styles.kindOff]}
-                >
-                  <Text
-                    style={[styles.kindLabel, on ? styles.kindLabelOn : null]}
-                  >
-                    {choice.label}
-                  </Text>
-                </Pressable>
+                  on={on}
+                  fill={[theme.pillBackground, theme.pillActiveBackground]}
+                  ink={[theme.pillTextColor, theme.pillActiveTextColor]}
+                  label={choice.label}
+                  labelStyle={styles.kindLabel}
+                  style={styles.kind}
+                />
               )
             })}
           </View>
@@ -242,34 +254,41 @@ export function GuardiansModal(props: GuardiansModalProps): React.ReactElement {
               if (byEmail && !busy) addEmail()
             }}
           />
-          {matches.map(entry => (
-            <View key={entry.userId} style={styles.row}>
-              <Text style={[styles.name, styles.rowText]}>
-                {entry.shortName}
-              </Text>
-              <Button
-                label={kindLabel(kind)}
-                accessibilityLabel={sprintf(
-                  lstrings.guardians_pick,
-                  entry.shortName
-                )}
-                kind="text"
-                disabled={busy}
-                onPress={() => {
-                  addPerson(entry)
-                }}
-              />
-            </View>
-          ))}
-          <Button
+          <KeptRows gap={gap}>
+            {matches.map(entry => (
+              <View key={entry.userId} style={styles.row}>
+                <Text style={[styles.name, styles.rowText]}>
+                  {entry.shortName}
+                </Text>
+                <SteadyButton
+                  label={kindLabel(kind)}
+                  labels={KINDS.map(choice => kindLabel(choice.id))}
+                  accessibilityLabel={sprintf(
+                    lstrings.guardians_pick,
+                    entry.shortName
+                  )}
+                  kind="text"
+                  disabled={busy}
+                  onPress={() => {
+                    addPerson(entry)
+                  }}
+                />
+              </View>
+            ))}
+          </KeptRows>
+          <SteadyButton
             label={lstrings.guardians_add_submit}
             accessibilityLabel={lstrings.guardians_add_submit}
             busy={busy}
             disabled={!byEmail}
             onPress={addEmail}
           />
-          {note != null && <Text style={styles.detail}>{note}</Text>}
-          {error != null && <Text style={styles.error}>{error}</Text>}
+          <EasedSwap id={note ?? ''} open={note != null} gap={gap}>
+            <Text style={styles.detail}>{note}</Text>
+          </EasedSwap>
+          <EasedSwap id={error ?? ''} open={error != null} gap={gap}>
+            <Text style={styles.error}>{error}</Text>
+          </EasedSwap>
           <Button
             label={lstrings.guardians_done}
             accessibilityLabel={lstrings.guardians_done}
@@ -385,19 +404,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center',
     borderRadius: theme.radiusPill
   },
-  kindOff: {
-    backgroundColor: theme.pillBackground
-  },
-  kindOn: {
-    backgroundColor: theme.pillActiveBackground
-  },
   kindLabel: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),
-    fontWeight: '600',
-    color: theme.pillTextColor
-  },
-  kindLabelOn: {
-    color: theme.pillActiveTextColor
+    fontWeight: '600'
   }
 }))

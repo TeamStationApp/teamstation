@@ -204,6 +204,23 @@ describe('the person profile', function () {
     expect(document.body.textContent).equals(before)
   })
 
+  it('draws what it opens with in place, and grows in what a later read brings', async function () {
+    const opening = (level: string): boolean => {
+      const box = document.querySelector<HTMLElement>(
+        `[data-testid="roles-${level}"]`
+      )!.parentElement!.parentElement!
+      return getComputedStyle(box).overflowY === 'hidden'
+    }
+    await render([
+      profile({ sections: [section('team')] }),
+      profile({ sections: [section('team'), section('league')] })
+    ])
+    expect(opening('team')).equals(false)
+    await coverAndReveal()
+    expect(opening('team')).equals(false)
+    expect(opening('league')).equals(true)
+  })
+
   it('puts the slug and the Message pill on the hero card’s last line, under the name’s row', async function () {
     await render([profile({ slug: 'patn-0a1b2c3d' })], { messages: true })
     const pill = document.querySelector<HTMLElement>(
@@ -214,10 +231,12 @@ describe('the person profile', function () {
       ...document.querySelectorAll<HTMLElement>('[role="heading"]')
     ].find(node => node.textContent === 'Pat Neshek')!
     // Not in the row with the photo and name, but in the same card, last.
-    const row = heading.parentElement!.parentElement!
-    expect(row.contains(pill)).equals(false)
     const line = pill!.closest('[data-testid="person-message-row"]')!
-    expect(line.parentElement).equals(row.parentElement)
+    const row = [...line.parentElement!.children].find(child =>
+      child.contains(heading)
+    )!
+    expect(row.contains(pill)).equals(false)
+    expect(row).not.equals(line)
     expect(line.nextElementSibling).equals(null)
     // The slug at its left, the pill at its right.
     const room = pill!.closest('[data-testid="person-message-room"]')!

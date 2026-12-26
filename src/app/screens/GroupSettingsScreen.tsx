@@ -17,6 +17,8 @@ import {
   TextField
 } from '../components'
 import { DateRangeRow } from '../components/DateRangeRow'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding } from '../components/Expanding'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { LocationRow } from '../components/LocationRow'
 import { useSceneReveals } from '../components/sceneShown'
@@ -42,6 +44,7 @@ export function GroupSettingsScreen({
   client,
   groupRef,
   onChanged,
+  onNotice,
   onRequest,
   onLocation,
   onOpenPlayingTime,
@@ -56,6 +59,8 @@ export function GroupSettingsScreen({
   client: TeamStationClient
   groupRef: GroupRef
   onChanged?: () => void
+  /** Says over the page that a change was saved. */
+  onNotice?: (message: string) => void
   onRequest?: (id: string) => void
   onLocation?: (ref: GroupRef) => void
   /** A season's or team's Playing Time Rules row: opens the rules. */
@@ -69,7 +74,9 @@ export function GroupSettingsScreen({
   onAddPlayer?: ManagementCardProps['onAddPlayer']
   onCreatePlayer?: ManagementCardProps['onCreatePlayer']
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(PAGE_GAP_REM)
   const { kind, id } = groupRef
   const [detail, setDetail] = useState<GroupDetail>()
   const [name, setName] = useState('')
@@ -78,7 +85,6 @@ export function GroupSettingsScreen({
   const [error, setError] = useState('')
   // A refused time frame, said under its row rather than at the foot.
   const [frameError, setFrameError] = useState('')
-  const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const lastName = useRef<string | undefined>(undefined)
   const lastGroup = useRef<string | undefined>(undefined)
@@ -137,7 +143,6 @@ export function GroupSettingsScreen({
     setBusy(true)
     setError('')
     setFrameError('')
-    setNotice('')
     try {
       await client.updateGroup(
         { kind: detail.group.kind, id: detail.group.id },
@@ -146,7 +151,7 @@ export function GroupSettingsScreen({
       if (current()) {
         onChanged?.()
         setRevision(value => value + 1)
-        if (fields.name != null) setNotice('Name saved')
+        if (fields.name != null) onNotice?.('Name saved')
       }
     } catch (error) {
       if (current())
@@ -170,6 +175,16 @@ export function GroupSettingsScreen({
     group?.startsOn ?? null,
     group?.endsOn ?? null
   )
+  // The cards a reader may no longer see go in the render that takes the
+  // right to them away, never fading.
+  const manages = detail?.canManage
+  const right = useRef({ held: manages, lost: 0 })
+  if (right.current.held !== manages)
+    right.current = {
+      held: manages,
+      lost: right.current.lost + (right.current.held === true ? 1 : 0)
+    }
+  const { locality } = detail?.group ?? {}
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -178,256 +193,289 @@ export function GroupSettingsScreen({
             {title}
           </Text>
         </View>
-        {detail == null ? (
-          <Text style={styles.hint}>Loading…</Text>
-        ) : !detail.canManage ? (
-          <>
-            {/* A roster manager who is not an administrator adds and
+        <EasedSwap
+          key={right.current.lost}
+          id={
+            detail == null ? 'loading' : manages === true ? 'admin' : 'roster'
+          }
+        >
+          {detail == null ? (
+            <Text style={styles.hint}>Loading…</Text>
+          ) : !detail.canManage ? (
+            <View style={styles.page}>
+              {/* A roster manager who is not an administrator adds and
                 creates the team's players, and nothing else here. */}
-            <ManagementCard
-              detail={detail}
-              disabled={busy}
-              onAddPlayer={onAddPlayer}
-              onCreatePlayer={onCreatePlayer}
-            />
-            <Text style={styles.hint}>
-              Only a current administrator can change these settings.
-            </Text>
-          </>
-        ) : (
-          <>
-            <HeroCard
-              group={{
-                kind: detail.group.kind,
-                id: detail.group.id,
-                leagueId: detail.group.leagueId,
-                leagueUri: detail.group.leaguePictureUrl
-              }}
-              name={detail.group.name}
-              uri={detail.group.imageUrl}
-              slug={detail.slug}
-              secondary={
-                kind === 'season'
-                  ? dates
-                  : detail.group.locality == null
-                    ? 'Location not set'
-                    : `${detail.group.locality.city}, ${detail.group.locality.region}`
-              }
-              disabled={busy}
-              onEdit={() => {
-                setPhoto(true)
-              }}
-            />
-            {photo && (
-              <PictureSheet
-                fitInitials
+              <ManagementCard
+                detail={detail}
+                disabled={busy}
+                onAddPlayer={onAddPlayer}
+                onCreatePlayer={onCreatePlayer}
+              />
+              <Text style={styles.hint}>
+                Only a current administrator can change these settings.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.page}>
+              <HeroCard
                 group={{
                   kind: detail.group.kind,
                   id: detail.group.id,
-                  leagueId: detail.group.leagueId
+                  leagueId: detail.group.leagueId,
+                  leagueUri: detail.group.leaguePictureUrl
                 }}
-                client={client}
                 name={detail.group.name}
-                onSave={async picture => {
-                  await update({ picture })
-                }}
-                onClose={() => {
-                  setPhoto(false)
+                uri={detail.group.imageUrl}
+                slug={detail.slug}
+                secondary={
+                  kind === 'season'
+                    ? dates
+                    : detail.group.locality == null
+                      ? 'Location not set'
+                      : `${detail.group.locality.city}, ${detail.group.locality.region}`
+                }
+                disabled={busy}
+                onEdit={() => {
+                  setPhoto(true)
                 }}
               />
-            )}
-            <View style={styles.section}>
-              <SectionHeader
-                title={`${detail.group.kind[0].toUpperCase()}${detail.group.kind.slice(1)} Details`}
-              />
-              <ListCard>
-                <View style={styles.nameForm}>
-                  <TextField
-                    label="Name"
-                    value={name}
-                    onChangeText={setName}
+              {photo && (
+                <PictureSheet
+                  fitInitials
+                  group={{
+                    kind: detail.group.kind,
+                    id: detail.group.id,
+                    leagueId: detail.group.leagueId
+                  }}
+                  client={client}
+                  name={detail.group.name}
+                  onSave={async picture => {
+                    await update({ picture })
+                  }}
+                  onClose={() => {
+                    setPhoto(false)
+                  }}
+                />
+              )}
+              <View style={styles.section}>
+                <SectionHeader
+                  title={`${detail.group.kind[0].toUpperCase()}${detail.group.kind.slice(1)} Details`}
+                />
+                <ListCard>
+                  <View style={styles.nameForm}>
+                    <TextField
+                      label="Name"
+                      value={name}
+                      onChangeText={setName}
+                      disabled={busy}
+                    />
+                    <Button
+                      label="Save name"
+                      style={{ alignSelf: 'flex-start' }}
+                      disabled={
+                        busy ||
+                        name.trim() === '' ||
+                        name.trim() === detail.group.name
+                      }
+                      onPress={() => {
+                        update({ name }).catch(() => undefined)
+                      }}
+                    />
+                  </View>
+                  {kind !== 'season' && (
+                    <EasedSwap
+                      id={
+                        locality == null
+                          ? ''
+                          : `${locality.city}\n${locality.region}\n${locality.country}`
+                      }
+                      sequential
+                    >
+                      <LocationRow
+                        value={detail.group.locality}
+                        onPress={
+                          onLocation == null
+                            ? undefined
+                            : () => {
+                                onLocation({
+                                  kind: detail.group.kind,
+                                  id: detail.group.id
+                                })
+                              }
+                        }
+                      />
+                    </EasedSwap>
+                  )}
+                  {kind === 'season' && (
+                    <>
+                      <EasedSwap id={dates ?? ''} sequential>
+                        <DateRangeRow
+                          eased
+                          title="Time frame"
+                          seasons
+                          startsOn={detail.group.startsOn}
+                          endsOn={detail.group.endsOn}
+                          emptyText="Not set"
+                          busy={busy}
+                          onChoose={range => {
+                            update(range, setFrameError).catch(() => undefined)
+                          }}
+                        />
+                      </EasedSwap>
+                      <EasedSwap id={frameError} open={frameError !== ''}>
+                        {/* The card pads nothing: its content brings its inset. */}
+                        <CardContent>
+                          <Text accessibilityRole="alert" style={styles.error}>
+                            {frameError}
+                          </Text>
+                        </CardContent>
+                      </EasedSwap>
+                      <Text style={styles.hint}>
+                        Editing this reference time frame does not move
+                        scheduled games.
+                      </Text>
+                    </>
+                  )}
+                  {detail.group.kind === 'league' && (
+                    <EasedSwap
+                      key={detail.group.id}
+                      id={detail.group.leagueAgeCutoff ?? ''}
+                      sequential
+                    >
+                      <LeagueAgeCutoffRow
+                        eased
+                        value={detail.group.leagueAgeCutoff ?? null}
+                        suggestedYear={new Date().getUTCFullYear()}
+                        disabled={busy}
+                        onSave={async leagueAgeCutoff => {
+                          await update({ leagueAgeCutoff })
+                        }}
+                      />
+                    </EasedSwap>
+                  )}
+                  <PlayerNamePrivacyRow
+                    detail={detail}
                     disabled={busy}
-                  />
-                  <Button
-                    label="Save name"
-                    style={{ alignSelf: 'flex-start' }}
-                    disabled={
-                      busy ||
-                      name.trim() === '' ||
-                      name.trim() === detail.group.name
-                    }
-                    onPress={() => {
-                      update({ name }).catch(() => undefined)
+                    onChoose={playerNamePrivacy => {
+                      update({ playerNamePrivacy }).catch(() => undefined)
                     }}
                   />
-                  {notice !== '' && (
-                    <Text accessibilityLiveRegion="polite" style={styles.hint}>
-                      {notice}
-                    </Text>
-                  )}
-                </View>
-                {kind !== 'season' && (
-                  <LocationRow
-                    value={detail.group.locality}
-                    onPress={
-                      onLocation == null
-                        ? undefined
-                        : () => {
-                            onLocation({
+                  {detail.group.kind !== 'league' && (
+                    <EasedSwap id={playingTimeRowDetail(detail)} sequential>
+                      <ListRow
+                        title={lstrings.playing_time_title}
+                        subtitle={playingTimeRowDetail(detail)}
+                        disabled={busy}
+                        onPress={() => {
+                          if (detail.group.kind !== 'league')
+                            onOpenPlayingTime?.({
                               kind: detail.group.kind,
                               id: detail.group.id
                             })
-                          }
-                    }
-                  />
-                )}
-                {kind === 'season' && (
-                  <>
-                    <DateRangeRow
-                      title="Time frame"
-                      seasons
-                      startsOn={detail.group.startsOn}
-                      endsOn={detail.group.endsOn}
-                      emptyText="Not set"
-                      busy={busy}
-                      onChoose={range => {
-                        update(range, setFrameError).catch(() => undefined)
-                      }}
-                    />
-                    {frameError !== '' && (
-                      // The card pads nothing: its content brings its inset.
-                      <CardContent>
-                        <Text accessibilityRole="alert" style={styles.error}>
-                          {frameError}
-                        </Text>
-                      </CardContent>
-                    )}
-                    <Text style={styles.hint}>
-                      Editing this reference time frame does not move scheduled
-                      games.
-                    </Text>
-                  </>
-                )}
-                {detail.group.kind === 'league' && (
-                  <LeagueAgeCutoffRow
-                    key={detail.group.id}
-                    value={detail.group.leagueAgeCutoff ?? null}
-                    suggestedYear={new Date().getUTCFullYear()}
-                    disabled={busy}
-                    onSave={async leagueAgeCutoff => {
-                      await update({ leagueAgeCutoff })
-                    }}
-                  />
-                )}
-                <PlayerNamePrivacyRow
-                  detail={detail}
-                  disabled={busy}
-                  onChoose={playerNamePrivacy => {
-                    update({ playerNamePrivacy }).catch(() => undefined)
-                  }}
-                />
-                {detail.group.kind !== 'league' && (
-                  <ListRow
-                    title={lstrings.playing_time_title}
-                    subtitle={playingTimeRowDetail(detail)}
-                    disabled={busy}
-                    onPress={() => {
-                      if (detail.group.kind !== 'league')
-                        onOpenPlayingTime?.({
-                          kind: detail.group.kind,
-                          id: detail.group.id
-                        })
-                    }}
-                  />
-                )}
-              </ListCard>
-            </View>
-            <ManagementCard
-              detail={detail}
-              disabled={busy}
-              onPromote={onPromote}
-              onAddPeople={onAddPeople}
-              onInvites={onInvites}
-              onAddPlayer={onAddPlayer}
-              onCreatePlayer={onCreatePlayer}
-            />
-            {!detail.group.external && (
-              <InvitationsWaiting
-                client={client}
-                scopeKind={detail.group.kind}
-                scopeId={detail.group.id}
-                onChanged={onChanged}
-              />
-            )}
-            {kind === 'league' && (
-              <SafesportRow client={client} leagueId={id} />
-            )}
-            {kind === 'league' && onUmpires != null && (
-              <UmpireSettingsCard
-                client={client}
-                league={id}
-                onOpen={onUmpires}
-                onChanged={onChanged}
-              />
-            )}
-            {kind === 'league' && onSponsors != null && (
-              <SponsorFeaturesCard onOpen={onSponsors} />
-            )}
-            {detail.group.kind === 'team' && onRequest != null && (
-              <GroupGameSchedule
-                client={client}
-                groupRef={{ kind: 'team', id: detail.group.id }}
-                onRequest={onRequest}
+                        }}
+                      />
+                    </EasedSwap>
+                  )}
+                </ListCard>
+              </View>
+              <ManagementCard
+                detail={detail}
                 disabled={busy}
+                onPromote={onPromote}
+                onAddPeople={onAddPeople}
+                onInvites={onInvites}
+                onAddPlayer={onAddPlayer}
+                onCreatePlayer={onCreatePlayer}
               />
-            )}
-            {detail.group.kind === 'team' && (
-              <SeasonParticipations
-                key={detail.group.id}
-                client={client}
-                teamId={detail.group.id}
-                seasons={detail.participatingSeasons}
-                disabled={busy}
-                onLeft={() => {
-                  setRevision(value => value + 1)
-                  onChanged?.()
-                }}
-              />
-            )}
-            {detail.group.kind === 'season' && (
-              <View style={styles.section}>
-                <ParticipationList
+              {!detail.group.external && (
+                <InvitationsWaiting
                   client={client}
-                  owner={{
-                    kind: 'season',
-                    id: detail.group.id,
-                    name: detail.group.name
-                  }}
-                  groups={detail.competingTeams}
+                  scopeKind={detail.group.kind}
+                  scopeId={detail.group.id}
+                  onChanged={onChanged}
+                  onNotice={onNotice}
+                  gap={gap}
+                />
+              )}
+              {kind === 'league' && (
+                <SafesportRow client={client} leagueId={id} gap={gap} />
+              )}
+              {kind === 'league' && onUmpires != null && (
+                <UmpireSettingsCard
+                  client={client}
+                  league={id}
+                  onOpen={onUmpires}
+                  onChanged={onChanged}
+                />
+              )}
+              {kind === 'league' && onSponsors != null && (
+                <SponsorFeaturesCard onOpen={onSponsors} />
+              )}
+              {detail.group.kind === 'team' && onRequest != null && (
+                <GroupGameSchedule
+                  client={client}
+                  groupRef={{ kind: 'team', id: detail.group.id }}
+                  onRequest={onRequest}
                   disabled={busy}
+                  gap={gap}
+                />
+              )}
+              {detail.group.kind === 'team' && (
+                <SeasonParticipations
+                  key={detail.group.id}
+                  client={client}
+                  teamId={detail.group.id}
+                  seasons={detail.participatingSeasons}
+                  disabled={busy}
+                  gap={gap}
                   onLeft={() => {
                     setRevision(value => value + 1)
                     onChanged?.()
                   }}
                 />
-              </View>
-            )}
-            {detail.group.kind === 'team' && (
-              <ParentOrganizations
-                client={client}
-                teamId={detail.group.id}
-                teamName={detail.group.name}
-                parents={detail.parents}
-                onLeft={() => {
-                  setRevision(value => value + 1)
-                  onChanged?.()
-                }}
-              />
-            )}
-          </>
-        )}
-        {error !== '' && (
-          <>
+              )}
+              {detail.group.kind === 'season' && (
+                <Expanding
+                  quiet
+                  open={detail.competingTeams.length > 0}
+                  gap={gap}
+                >
+                  <View style={styles.section}>
+                    <ParticipationList
+                      client={client}
+                      owner={{
+                        kind: 'season',
+                        id: detail.group.id,
+                        name: detail.group.name
+                      }}
+                      groups={detail.competingTeams}
+                      disabled={busy}
+                      onLeft={() => {
+                        setRevision(value => value + 1)
+                        onChanged?.()
+                      }}
+                    />
+                  </View>
+                </Expanding>
+              )}
+              {detail.group.kind === 'team' && (
+                <ParentOrganizations
+                  client={client}
+                  teamId={detail.group.id}
+                  teamName={detail.group.name}
+                  parents={detail.parents}
+                  gap={gap}
+                  onLeft={() => {
+                    setRevision(value => value + 1)
+                    onChanged?.()
+                  }}
+                />
+              )}
+            </View>
+          )}
+        </EasedSwap>
+        <EasedSwap id={error} open={error !== ''} gap={gap}>
+          <View style={styles.page}>
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
@@ -438,12 +486,15 @@ export function GroupSettingsScreen({
                 setRevision(value => value + 1)
               }}
             />
-          </>
-        )}
+          </View>
+        </EasedSwap>
       </View>
     </Screen>
   )
 }
+/** The space between the page's cards. */
+const PAGE_GAP_REM = 1.25
+
 /** The detail line of the Playing Time Rules row: whose rules apply. */
 export function playingTimeRowDetail(detail: GroupDetail): string {
   if (detail.playingTimeRules != null)
@@ -465,7 +516,7 @@ export function settingsTitle(kind: GroupRef['kind']): string {
       : 'Team Settings'
 }
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
+  page: { gap: theme.rem(PAGE_GAP_REM) },
   section: { gap: theme.rem(0.75) },
   card: { gap: theme.rem(0.75) },
   nameForm: { gap: theme.rem(0.75), padding: theme.rem(1) },

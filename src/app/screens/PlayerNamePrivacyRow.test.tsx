@@ -5,9 +5,18 @@ import React, { act } from 'react'
 import { TeamStationClient } from '../../common/api'
 import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  find,
+  mount,
+  press,
+  rerender,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
-import { privacyRowText } from './PlayerNamePrivacyRow'
+import { PlayerNamePrivacyRow, privacyRowText } from './PlayerNamePrivacyRow'
 
 const detailOf = (
   fields: Partial<
@@ -171,6 +180,54 @@ describe('the Player Name Privacy row', function () {
     await settle()
     expect(calls).deep.equals([])
     expect(text()).not.include('Show players as')
+  })
+
+  it('keeps the wheel’s dialog up until it has closed', async function () {
+    await screen(detailOf())
+    await press('Player Name Privacy, Default, First name, last initial')
+    await settle()
+    await stop(3)
+    expect(
+      document
+        .querySelector('[aria-label^="Show players as: "]')
+        ?.getAttribute('aria-label')
+    ).equals('Show players as: First initial, last initial')
+    await press('Use')
+    expect(document.querySelector('[aria-modal="true"]')).not.equals(null)
+    await motionSettled()
+    expect(document.querySelector('[aria-modal="true"]')).equals(null)
+  })
+
+  it('stays one mounted row, with its chevron, while a save runs and as its words change', async function () {
+    const row = (
+      detail: GroupDetail,
+      disabled: boolean
+    ): React.ReactElement => (
+      <PlayerNamePrivacyRow
+        detail={detail}
+        disabled={disabled}
+        onChoose={() => undefined}
+      />
+    )
+    await mount(row(detailOf(), false))
+    const mounted = find('Player Name Privacy')!
+    const views = mounted.querySelectorAll('*').length
+    await rerender(row(detailOf(), true))
+    expect(find('Player Name Privacy')).equals(mounted)
+    expect(mounted.getAttribute('aria-disabled')).equals('true')
+    expect(mounted.querySelectorAll('*').length).equals(views)
+    await rerender(
+      row(
+        detailOf({
+          playerNamePrivacy: 'full',
+          playerNamePrivacyFormat: 'full'
+        }),
+        false
+      )
+    )
+    await motionSettled()
+    expect(find('Player Name Privacy, Full name')).equals(mounted)
+    expect(isLeaving(mounted)).equals(false)
   })
 
   it('is not offered to anybody but an administrator', async function () {

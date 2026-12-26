@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { userIdOfGumbo } from '../../common/userId'
 import { heroSlugLines } from '../../test/heroSlugTesting'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { HeroCard } from './HeroCard'
 
@@ -69,6 +70,78 @@ describe('a hero card', function () {
         first: 'copy'
       }
     ])
+  })
+
+  for (const [kind, before, after] of [
+    [
+      'group',
+      <HeroCard
+        key="card"
+        group={{ kind: 'team', id: 'tem_hawks' }}
+        name="Demo Hawks"
+        secondary="Team"
+      />,
+      <HeroCard
+        key="card"
+        group={{ kind: 'team', id: 'tem_hawks' }}
+        name="Demo Owls"
+        secondary="Team, 12U"
+      />
+    ],
+    [
+      'person',
+      <HeroCard
+        key="card"
+        person={{ userId: userIdOfGumbo(101) }}
+        name="Demo Hawks"
+        secondary="Team"
+      />,
+      <HeroCard
+        key="card"
+        person={{ userId: userIdOfGumbo(101) }}
+        name="Demo Owls"
+        secondary="Team, 12U"
+      />
+    ]
+  ] as const)
+    it(`cross-fades a ${kind}’s saved name, second line and initials in place`, async () => {
+      await draw(before)
+      await act(async () => {
+        root!.render(<ThemeProvider>{after}</ThemeProvider>)
+      })
+      const leaving = (words: string): boolean[] =>
+        [...document.querySelectorAll('*')]
+          .filter(
+            node => node.children.length === 0 && node.textContent === words
+          )
+          .map(isLeaving)
+      expect(leaving('Demo Hawks'), 'the old name').deep.equals([true])
+      expect(leaving('Demo Owls'), 'the new name').deep.equals([false])
+      expect(leaving('Team')).deep.equals([true])
+      expect(leaving('Team, 12U')).deep.equals([false])
+      expect(leaving('DH'), 'the old initials').deep.equals([true])
+      expect(leaving('DO'), 'the new initials').deep.equals([false])
+      await motionSettled()
+      expect(document.body.textContent).not.contains('Demo Hawks')
+      expect(leaving('DO')).deep.equals([false])
+    })
+
+  it('opens and closes its second line', async () => {
+    const card = (secondary?: string): React.ReactElement => (
+      <HeroCard
+        person={{ userId: userIdOfGumbo(101) }}
+        name="Mookie Betts"
+        secondary={secondary}
+      />
+    )
+    await draw(card('demo@ghosts.example.test'))
+    await act(async () => {
+      root!.render(<ThemeProvider>{card()}</ThemeProvider>)
+    })
+    // Still drawn while it closes.
+    expect(document.body.textContent).contains('demo@ghosts.example.test')
+    await motionSettled()
+    expect(document.body.textContent).not.contains('demo@ghosts.example.test')
   })
 
   it('has no such line for a league or a season', async () => {

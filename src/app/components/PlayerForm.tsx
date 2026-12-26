@@ -4,6 +4,7 @@ import { Pressable, Text, type TextInput, View } from 'react-native'
 import type { PlayerFormValue } from '../../common/playerForm'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import { EasedChoice } from './EasedChoice'
 import { PositionFieldPicker } from './PositionFieldPicker'
 import { TextField } from './TextField'
 
@@ -39,12 +40,15 @@ export function PlayerForm({
   onChange,
   fields,
   disabled = false,
+  eased = false,
   firstRef
 }: {
   value: PlayerFormValue
   onChange: (value: PlayerFormValue) => void
   fields: PlayerFormFields
   disabled?: boolean
+  /** Eases a hand's and a position's colours as it is chosen (`EasedChoice`). */
+  eased?: boolean
   /** First Name, for a screen that returns focus to it. */
   firstRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>
 }): React.ReactElement {
@@ -130,25 +134,42 @@ export function PlayerForm({
           >
             {choices.map(choice => {
               const on = hand === choice
-              return (
+              const radio = {
+                accessibilityRole: 'radio',
+                accessibilityLabel: `${title} ${HAND_WORDS[choice]}`,
+                accessibilityState: { checked: on, disabled },
+                // react-native-web does not render `aria-checked` from
+                // `accessibilityState`, so the web says it directly.
+                'aria-checked': on,
+                disabled,
+                onPress: () => {
+                  pick(choice)
+                }
+              } as const
+              const place = {
+                flex: 1,
+                minHeight: 36,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: theme.radiusPill
+              } as const
+              return eased ? (
+                <EasedChoice
+                  key={choice}
+                  {...radio}
+                  on={on}
+                  fill={['transparent', theme.pillActiveBackground]}
+                  ink={[theme.pillTextColor, theme.pillActiveTextColor]}
+                  label={HAND_LETTERS[choice]}
+                  style={place}
+                  labelStyle={{ fontFamily: theme.semiBoldTextFont }}
+                />
+              ) : (
                 <Pressable
                   key={choice}
-                  accessibilityRole="radio"
-                  accessibilityLabel={`${title} ${HAND_WORDS[choice]}`}
-                  accessibilityState={{ checked: on, disabled }}
-                  // react-native-web does not render `aria-checked` from
-                  // `accessibilityState`, so the web says it directly.
-                  aria-checked={on}
-                  disabled={disabled}
-                  onPress={() => {
-                    pick(choice)
-                  }}
+                  {...radio}
                   style={{
-                    flex: 1,
-                    minHeight: 36,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderRadius: theme.radiusPill,
+                    ...place,
                     backgroundColor: on
                       ? theme.pillActiveBackground
                       : 'transparent'
@@ -268,6 +289,7 @@ export function PlayerForm({
           <PositionFieldPicker
             positions={value.positions}
             disabled={disabled}
+            eased={eased}
             onToggle={position => {
               set({
                 positions: value.positions.includes(position)

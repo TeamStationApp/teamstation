@@ -11,6 +11,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GuardiansModal } from './GuardiansModal'
 
@@ -209,6 +210,9 @@ describe('GuardiansModal', function () {
     expect(text()).includes('Family')
     await press('Remove Gale Guardian')
     expect(removed).deep.equals([userIdOfGumbo(11)])
+    // The row stays drawn as it closes, out of reach.
+    expect(isLeaving(labelled('Remove Gale Guardian'))).equals(true)
+    await motionSettled()
     expect(text()).not.includes('Gale Guardian')
     expect(changes.at(-1)?.map(guardian => guardian.userId)).deep.equals([
       userIdOfGumbo(12)
@@ -228,7 +232,17 @@ describe('GuardiansModal', function () {
     )
     expect(text()).includes('Nobody is linked yet.')
     expect(disabled('Add by e-mail')).equals(true)
+    // The kind also names the button beside each match.
+    await type('E-mail address or name', 'bla')
+    const add = labelled('Add Blair B')
+    expect(add.textContent).equals('Guardian')
+    const kind = labelled('Adult family member')
     await press('Adult family member')
+    expect(kind.getAttribute('aria-checked')).equals('true')
+    expect(labelled('Guardian').getAttribute('aria-checked')).equals('false')
+    await motionSettled()
+    expect(labelled('Add Blair B')).equals(add)
+    expect(add.textContent).equals('Family')
     await type('E-mail address or name', 'aunt@x')
     expect(disabled('Add by e-mail')).equals(false)
     await press('Add by e-mail')
@@ -253,6 +267,9 @@ describe('GuardiansModal', function () {
     expect(document.querySelector('[aria-label="Add Blair B"]')).equals(null)
     await type('E-mail address or name', 'Bl')
     expect(document.querySelector('[aria-label="Add Pat P"]')).equals(null)
+    await type('E-mail address or name', 'Blai')
+    expect(isLeaving(labelled('Add Blake C'))).equals(true)
+    expect(isLeaving(labelled('Add Blair B'))).equals(false)
     await type('E-mail address or name', 'Pa')
     expect(document.querySelector('[aria-label="Add Pat P"]')).equals(null)
     await type('E-mail address or name', 'bla')
@@ -261,7 +278,9 @@ describe('GuardiansModal', function () {
       { who: { userId: userIdOfGumbo(20) }, kind: 'guardian' }
     ])
     expect(text()).includes('Blair B is linked.')
+    await motionSettled()
     await type('E-mail address or name', 'bla')
+    await motionSettled()
     expect(document.querySelector('[aria-label="Add Blair B"]')).equals(null)
     expect(document.querySelector('[aria-label="Add Blake C"]')).not.equals(
       null
@@ -282,6 +301,7 @@ describe('GuardiansModal', function () {
     await press('Add by e-mail')
     expect(text()).includes('That person has no way to sign in.')
     await type('E-mail address or name', 'broken@x')
+    await motionSettled()
     await press('Add by e-mail')
     expect(text()).includes('Something went wrong')
   })

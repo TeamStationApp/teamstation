@@ -12,6 +12,7 @@ import { HttpError } from '../../common/errors'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import { heroSlugLines } from '../../test/heroSlugTesting'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -58,6 +59,8 @@ async function mount(el: React.ReactElement): Promise<void> {
     )
     await new Promise(resolve => setTimeout(resolve, 20))
   })
+  // The tab's content comes once "Loading…" has faded out.
+  await motionSettled(250)
 }
 async function press(label: string): Promise<void> {
   const n = [
@@ -260,6 +263,7 @@ describe('restored access-aware team presentation', () => {
       null
     )
     await press('Schedule')
+    await motionSettled()
     expect(document.body.textContent).includes('No games scheduled.')
     await press('Team')
     expect(document.body.textContent).includes('Standalone team')
@@ -468,6 +472,7 @@ describe('restored access-aware team presentation', () => {
       notices.notifyNow()
       await new Promise(resolve => setTimeout(resolve, 20))
     })
+    await motionSettled()
     expect(document.body.textContent).includes(
       'No game has a video attached yet.'
     )

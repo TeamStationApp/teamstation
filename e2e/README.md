@@ -175,20 +175,56 @@ await ctx.stack.control.call('DELETE', `rules/${rule.id}`)
 
 A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdMs?, status?, code? }`. `class` names the request (`REQUEST_CLASSES`):
 
-| Class            | Request                                                                                  |
-| ---------------- | ---------------------------------------------------------------------------------------- |
-| `send`           | `POST /api/v1/chat/conversations/:c/messages`                                            |
-| `history`        | `GET /api/v1/chat/conversations/:c/messages`, any query                                  |
-| `history-page`   | the same with a `before` query, an older page; `beforeAtMost` narrows it to `before ≤ n` |
-| `preferences`    | `PATCH /api/v1/chat/conversations/:c/preferences`                                        |
-| `epochs`         | `GET /api/v1/chat/conversations/:c/epochs` with `boxesAfter`                             |
-| `epoch-post`     | `POST /api/v1/chat/conversations/:c/epochs`                                              |
-| `attachment`     | `GET /api/v1/chat/attachments/:id`                                                       |
-| `person-by-slug` | `GET /api/v1/users` with `slug`: the mention picker's lookup of a whole slug             |
-| `player`         | `GET /api/v1/players/:id`, any query: the read behind a Player page                      |
-| `dm-reach`       | `GET /api/v1/chat/dm-reach`: whether the reader may message a person                     |
-| `dm-start`       | `POST /api/v1/chat/dms`: a conversation started from a Message pill or New message       |
-| `socket`         | the upgrade of `/socket`; it takes only `fail`                                           |
+| Class                          | Request                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------- |
+| `send`                         | `POST /api/v1/chat/conversations/:c/messages`                                            |
+| `history`                      | `GET /api/v1/chat/conversations/:c/messages`, any query                                  |
+| `history-page`                 | the same with a `before` query, an older page; `beforeAtMost` narrows it to `before ≤ n` |
+| `preferences`                  | `PATCH /api/v1/chat/conversations/:c/preferences`                                        |
+| `epochs`                       | `GET /api/v1/chat/conversations/:c/epochs` with `boxesAfter`                             |
+| `epoch-post`                   | `POST /api/v1/chat/conversations/:c/epochs`                                              |
+| `attachment`                   | `GET /api/v1/chat/attachments/:id`                                                       |
+| `person-by-slug`               | `GET /api/v1/users` with `slug`: the mention picker's lookup of a whole slug             |
+| `player`                       | `GET /api/v1/players/:id`, any query: the read behind a Player page                      |
+| `dm-reach`                     | `GET /api/v1/chat/dm-reach`: whether the reader may message a person                     |
+| `dm-start`                     | `POST /api/v1/chat/dms`: a conversation started from a Message pill or New message       |
+| `roles`                        | `GET /api/v1/me/roles`, which decides the Player page's gear and Walk-up                 |
+| `player-guardians`             | `GET`, `POST` and `DELETE` under `/api/v1/teams/:id/players/:user/guardians`             |
+| `event-replies`                | `GET /api/v1/events/:id/info`                                                            |
+| `event-reply`                  | `PUT /api/v1/events/:id/rsvps/:user`                                                     |
+| `sponsor-rows`                 | `GET /api/v1/sponsor-rows`                                                               |
+| `player-highlights`            | `GET /api/v1/players/:id/highlights`                                                     |
+| `player-stats`                 | `GET /api/v1/players/:id/stats`                                                          |
+| `player-save`                  | `PUT /api/v1/teams/:id/players/:user/settings` and `/api/v1/players/:user/settings`      |
+| `person-age`                   | `PUT /api/v1/people/:user/age`, which saves a birth month                                |
+| `group`                        | `GET /api/v1/teams/:id`, `/seasons/:id` or `/leagues/:id`, not `/teams/search`           |
+| `person-page`                  | the same with `/people/:user`                                                            |
+| `team-games`                   | `GET /api/v1/teams/:id/games`                                                            |
+| `standings`                    | `GET /api/v1/seasons/:id/standings`                                                      |
+| `scope-invites`                | `GET /api/v1/invites`                                                                    |
+| `follows`                      | `GET /api/v1/me/follows`                                                                 |
+| `follow`, `unfollow`           | `PUT` and `DELETE /api/v1/me/follows/:kind/:id`                                          |
+| `role-give`                    | `PUT /api/v1/manage/:kind/:id/people/:user/roles/:role`                                  |
+| `group-save`                   | `PUT /api/v1/groups/:kind/:id`                                                           |
+| `group-people`                 | `GET /api/v1/manage/:kind/:id`                                                           |
+| `game-requests`                | `GET /api/v1/game-requests`                                                              |
+| `safesport-save`               | `PUT /api/v1/manage/league/:id/safesport`                                                |
+| `umpire-save`                  | `PUT /api/v1/leagues/:id/umpire-settings`                                                |
+| `person-remove`                | `DELETE /api/v1/manage/:kind/:id/people/:user`                                           |
+| `participation-end`            | `DELETE /api/v1/seasons/:id/memberships/:team`                                           |
+| `parent-leave`                 | `PUT /api/v1/parent-links`                                                               |
+| `relationship-request`         | `POST /api/v1/relationship-requests`                                                     |
+| `account`                      | `GET /api/v1/me/account`                                                                 |
+| `account-save`                 | `PUT /api/v1/me/account/name`, `/photo`, `/password` and `/emails/primary`               |
+| `account-code`                 | `POST /api/v1/me/account/password/reset`, `/emails/request` and `/emails/confirm`        |
+| `account-delete`               | `DELETE /api/v1/me/account`                                                              |
+| `chat-blocks`, `chat-unblock`  | `GET /api/v1/chat/blocks`; `DELETE /api/v1/chat/blocks/:user`                            |
+| `affiliations`                 | `GET /api/v1/me/affiliations`                                                            |
+| `api-keys`, `api-key-delete`   | `GET /api/v1/me/api-keys`; `DELETE /api/v1/me/api-keys/:id`                              |
+| `user-directory`               | `GET /api/v1/users` with `view`                                                          |
+| `user-administration`          | `GET /api/v1/users/:id/administration`                                                   |
+| `node-logins`, `node-sessions` | `GET /api/v1/node/logins`; `GET /api/v1/node/sessions`                                   |
+| `socket`                       | the upgrade of `/socket`; it takes only `fail`                                           |
 
 - `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute; requests with the same credential that arrive while it asks share that one question. A request it could not name (the API refused, failed or timed out) has no person and meets no person's rule. `conversation` matches only that conversation's path.
 - `action`: `fail` answers `status` (400–599, 503 by default) with `{ code, message }`, `code` an API error code (`internal` by default, as a real server failure reads); `empty` answers 200 `[]` (`history` and `history-page` only); `defer` holds the request until the rule is released or cleared, then forwards it; `hold-then-release` holds it for `holdMs`, or until released or cleared, then forwards it; `hold-then-fail` holds it the same way, then fails it.

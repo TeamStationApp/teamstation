@@ -5,10 +5,11 @@ import type { TeamStationClient } from '../../common/api'
 import type { GroupPicture } from '../../common/groupCreation'
 import type { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { Button } from './Button'
 import { CancelAction } from './CancelAction'
+import { EasedSwap } from './EasedSwap'
 import { GroupPictureChooser, type PictureOwner } from './GroupPictureChooser'
 import { Modal } from './Modal'
+import { SteadyButton } from './SteadyButton'
 
 export function PictureSheet({
   client,
@@ -29,7 +30,8 @@ export function PictureSheet({
   onSave: (choice: GroupPicture) => Promise<void>
   onClose: () => void
 } & PictureOwner): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const [choice, setChoice] = useState<GroupPicture>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -72,6 +74,7 @@ export function PictureSheet({
           </Text>
           <ScrollView keyboardShouldPersistTaps="handled" style={styles.body}>
             <GroupPictureChooser
+              eased
               client={client}
               name={name}
               {...(person != null ? { person } : { group })}
@@ -87,12 +90,16 @@ export function PictureSheet({
             />
             <Text style={styles.hint}>JPEG, PNG or WebP, up to 10 MB.</Text>
           </ScrollView>
-          {error !== '' && (
+          <EasedSwap
+            id={error}
+            open={error !== ''}
+            gap={theme.rem(SHEET_GAP_REM)}
+          >
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
-          )}
-          <Button
+          </EasedSwap>
+          <SteadyButton
             label="Save photo"
             block
             busy={busy}
@@ -107,6 +114,9 @@ export function PictureSheet({
     </Modal>
   )
 }
+
+const SHEET_GAP_REM = 0.75
+
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: {
     flex: 1,
@@ -124,7 +134,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.cardBackgroundColor,
     maxHeight: '90%' as const,
     padding: theme.rem(1.25),
-    gap: theme.rem(0.75),
+    gap: theme.rem(SHEET_GAP_REM),
     borderTopLeftRadius: theme.rem(1.5),
     borderTopRightRadius: theme.rem(1.5)
   },

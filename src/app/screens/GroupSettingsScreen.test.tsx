@@ -18,6 +18,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { heroSlugLines } from '../../test/heroSlugTesting'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -232,6 +233,13 @@ describe('a season’s time frame', () => {
     expect(timeFrame()).equals('Time frame: Spring 2027')
     expect(timeFrameRow()!.getAttribute('aria-disabled')).not.equals('true')
     expect(changed).equals(0)
+    // The next save closes the line it opened.
+    await press('Time frame: Spring 2027')
+    await chooseSeason('Fall 2027')
+    await press('Use this range')
+    expect(isLeaving(alerts[0])).equals(true)
+    await motionSettled()
+    expect(document.querySelectorAll('[role="alert"]')).length(0)
   })
 })
 
@@ -264,6 +272,7 @@ describe('the league age cutoff in settings', () => {
     await press('Use date')
     await clickId('league-age-cutoff-save')
     expect(calls).deep.includes([ref, { leagueAgeCutoff: '0004-02-29' }])
+    await motionSettled()
     await clickId('league-age-cutoff-row')
     await clickId('league-age-cutoff-date')
     await fill('Year', '0005')
@@ -294,6 +303,7 @@ describe('the league age cutoff in settings', () => {
     await clickId('league-age-cutoff-suggest')
     expect(calls).length(0)
     await clickId('league-age-cutoff-save')
+    await motionSettled()
     await clickId('league-age-cutoff-row')
     await clickId('league-age-cutoff-date')
     await press('Cancel date picker')
@@ -301,6 +311,7 @@ describe('the league age cutoff in settings', () => {
     await press('Choose ' + year + '-08-15')
     await press('Use date')
     await clickId('league-age-cutoff-save')
+    await motionSettled()
     await clickId('league-age-cutoff-row')
     await clickId('league-age-cutoff-clear')
     await press('Cancel')
@@ -313,6 +324,7 @@ describe('the league age cutoff in settings', () => {
       [ref, { leagueAgeCutoff: year + '-08-15' }],
       [ref, { leagueAgeCutoff: null }]
     ])
+    await motionSettled()
     expect(text()).includes('Not set')
   })
 
@@ -512,6 +524,7 @@ describe('group settings identity and individual saves', () => {
     expect(text()).includes('People could not load')
     f.client.managePage = load
     await press('Retry people')
+    await motionSettled()
     expect(text()).not.includes('People could not load')
     expect(find('Retry people')).equals(undefined)
   })
@@ -699,10 +712,14 @@ describe('group settings identity and individual saves', () => {
       const f = fixture(kind)
       const opened: GroupRef[] = []
       let changed = 0
+      const notices: string[] = []
       await mount(
         <GroupSettingsScreen
           client={f.client}
           groupRef={{ kind, id: 'alias' }}
+          onNotice={message => {
+            notices.push(message)
+          }}
           onLocation={ref => {
             opened.push(ref)
           }}
@@ -727,7 +744,10 @@ describe('group settings identity and individual saves', () => {
         [{ kind, id: 'canonical' }, { name: 'Wrens' }]
       ])
       expect(changed).equals(1)
-      expect(text()).includes('Name saved').and.includes('Wrens')
+      // Said over the page: nothing in it moves for it.
+      expect(notices).deep.equals(['Name saved'])
+      expect(text()).not.includes('Name saved')
+      expect(text()).includes('Wrens')
       if (kind === 'season') {
         expect(text()).not.includes('Toronto')
         // The row reads the season, and nothing is open until it is tapped.
@@ -794,10 +814,14 @@ describe('group settings identity and individual saves', () => {
   })
   it('keeps failed name saves recoverable and refuses blank names', async () => {
     const f = fixture()
+    const notices: string[] = []
     await mount(
       <GroupSettingsScreen
         client={f.client}
         groupRef={{ kind: 'team', id: 'alias' }}
+        onNotice={message => {
+          notices.push(message)
+        }}
       />
     )
     await settle()
@@ -811,7 +835,28 @@ describe('group settings identity and individual saves', () => {
     f.controls.fail = false
     await press('Save name')
     await settle()
-    expect(text()).includes('Name saved')
+    expect(notices).deep.equals(['Name saved'])
+    await motionSettled()
+    expect(text()).not.includes('Save unavailable')
+  })
+  it('takes the administrator’s cards away at once with the right to them', async () => {
+    const f = fixture()
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'team', id: 'alias' }}
+      />
+    )
+    await fill('Name', 'Wrens')
+    f.controls.fail = true
+    await press('Save name')
+    await settle()
+    f.controls.fail = false
+    f.controls.allowed = false
+    await press('Retry settings')
+    await settle(0)
+    expect(text()).includes('Only a current administrator')
+    expect(find('Save name')).equals(undefined)
   })
   it('does not expose administrative controls to a viewer and retries loading errors', async () => {
     const f = fixture()
@@ -1001,6 +1046,59 @@ describe('a league’s SafeSport switch', () => {
     }
     await show(refused)
     expect(toggle()).equals(null)
+  })
+
+  it('opens above the cards below it, which stay mounted, and its refusal opens and closes', async () => {
+    const { f, failNext } = league(true)
+    const page = await f.client.managePage('league', 'canonical')
+    let answer: () => void = () => undefined
+    f.client.managePage = async () =>
+      await new Promise(resolve => {
+        answer = () => {
+          resolve(page)
+        }
+      })
+    f.client.umpireSettings = async () => ({ management: true, credits: true })
+    f.client.umpireTypes = async () => []
+    f.client.umpireLevels = async () => []
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'league', id: 'canonical' }}
+        onUmpires={() => undefined}
+      />
+    )
+    await settle()
+    const umpires = document.querySelector(
+      '[aria-label="Enable umpire management"]'
+    )
+    expect(umpires).not.equals(null)
+    expect(toggle()).equals(null)
+    await act(async () => {
+      answer()
+    })
+    await settle(0)
+    expect(toggle()).not.equals(null)
+    expect(
+      document.querySelector('[aria-label="Enable umpire management"]')
+    ).equals(umpires)
+    const refusal = (): Element | undefined =>
+      [...document.querySelectorAll('[role="alert"], div')].find(
+        node =>
+          node.childElementCount === 0 &&
+          node.textContent?.includes('That didn’t save.') === true
+      )
+    failNext.value = true
+    await flip()
+    await settle(0)
+    const line = refusal()
+    expect(line).not.equals(undefined)
+    failNext.value = false
+    await flip()
+    await settle(0)
+    expect(isLeaving(line)).equals(true)
+    await motionSettled()
+    expect(refusal()).equals(undefined)
   })
 
   it('is off by default, and asks before it turns on; Cancel leaves it off', async () => {

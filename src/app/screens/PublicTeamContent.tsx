@@ -14,9 +14,11 @@ import {
   SectionHeader
 } from '../components'
 import { listGap } from '../components/listGap'
+import { listState } from '../components/listStates'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { PersonRow } from '../components/PeopleList'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -24,6 +26,7 @@ import { videoCountLabel } from '../locales/strings'
 import {
   isSponsored,
   keyWithSponsored,
+  sponsoredRowsKey,
   type WithSponsored,
   withSponsoredRows
 } from '../sponsors/sponsoredRows'
@@ -233,24 +236,28 @@ function PublicVideos(props: {
     [onOpenGame]
   )
   return (
-    <View style={styles.section}>
-      <SectionHeader
-        title="Game video library"
-        note={counts == null ? undefined : `${counts.withVideo} with video`}
-      />
-      <PagedList
-        data={rows}
-        keyOf={gameId}
-        renderItem={renderRow}
-        estimatedItemSize={ROW_HEIGHT.videos}
-        separator={ROW_GAP}
-        empty={<NoRows list={list} none="No game has a video attached yet." />}
-        footer={<PagedListEnd list={list} />}
-        onEndReached={() => {
-          loadMore().catch(() => undefined)
-        }}
-      />
-    </View>
+    <StateCrossFade id={listState(list)} sequential>
+      <View style={styles.section}>
+        <SectionHeader
+          title="Game video library"
+          note={counts == null ? undefined : `${counts.withVideo} with video`}
+        />
+        <PagedList
+          data={rows}
+          keyOf={gameId}
+          renderItem={renderRow}
+          estimatedItemSize={ROW_HEIGHT.videos}
+          separator={ROW_GAP}
+          empty={
+            <NoRows list={list} none="No game has a video attached yet." />
+          }
+          footer={<PagedListEnd list={list} />}
+          onEndReached={() => {
+            loadMore().catch(() => undefined)
+          }}
+        />
+      </View>
+    </StateCrossFade>
   )
 }
 
@@ -298,22 +305,26 @@ function PublicSchedule(props: {
     [onOpenGame]
   )
   return (
-    <View style={styles.section}>
-      <SectionHeader title="Schedule and results" />
-      <PagedList
-        data={items}
-        keyOf={scheduleKey}
-        renderItem={renderRow}
-        estimatedItemSize={ROW_HEIGHT.schedule}
-        separator={ROW_GAP}
-        onViewableKeys={rowViews}
-        empty={<NoRows list={list} none="No games scheduled." />}
-        footer={<PagedListEnd list={list} />}
-        onEndReached={() => {
-          loadMore().catch(() => undefined)
-        }}
-      />
-    </View>
+    <StateCrossFade id={listState(list)} sequential>
+      <View style={styles.section}>
+        <SectionHeader title="Schedule and results" />
+        <StateCrossFade id={sponsoredRowsKey(sponsored.rows)} sequential>
+          <PagedList
+            data={items}
+            keyOf={scheduleKey}
+            renderItem={renderRow}
+            estimatedItemSize={ROW_HEIGHT.schedule}
+            separator={ROW_GAP}
+            onViewableKeys={rowViews}
+            empty={<NoRows list={list} none="No games scheduled." />}
+            footer={<PagedListEnd list={list} />}
+            onEndReached={() => {
+              loadMore().catch(() => undefined)
+            }}
+          />
+        </StateCrossFade>
+      </View>
+    </StateCrossFade>
   )
 }
 

@@ -31,6 +31,64 @@ const MESSAGES = /^\/api\/v1\/chat\/conversations\/([^/]+)\/messages$/
 const EPOCHS = /^\/api\/v1\/chat\/conversations\/([^/]+)\/epochs$/
 
 /**
+ * What the pages with a hero card, their settings and their sheets ask: each
+ * request's class, its method and its path under `/api/v1`, where `:` is one
+ * id or name, with the query parameter it must carry last. A class of
+ * several requests has a row for each.
+ */
+const PAGES: Array<
+  [name: string, method: string, path: string, query?: string]
+> = [
+  ['roles', 'GET', '/me/roles'],
+  ['player-guardians', 'GET', '/teams/:/players/:/guardians'],
+  ['player-guardians', 'POST', '/teams/:/players/:/guardians'],
+  ['player-guardians', 'DELETE', '/teams/:/players/:/guardians/:'],
+  ['event-replies', 'GET', '/events/:/info'],
+  ['event-reply', 'PUT', '/events/:/rsvps/:'],
+  ['sponsor-rows', 'GET', '/sponsor-rows'],
+  ['player-highlights', 'GET', '/players/:/highlights'],
+  ['player-stats', 'GET', '/players/:/stats'],
+  ['player-save', 'PUT', '/teams/:/players/:/settings'],
+  ['player-save', 'PUT', '/players/:/settings'],
+  ['person-age', 'PUT', '/people/:/age'],
+  ['group', 'GET', '/(?:teams(?!/search$)|seasons|leagues)/:'],
+  ['person-page', 'GET', '/(?:teams|seasons|leagues)/:/people/:'],
+  ['team-games', 'GET', '/teams/:/games'],
+  ['standings', 'GET', '/seasons/:/standings'],
+  ['scope-invites', 'GET', '/invites'],
+  ['follows', 'GET', '/me/follows'],
+  ['follow', 'PUT', '/me/follows/:/:'],
+  ['unfollow', 'DELETE', '/me/follows/:/:'],
+  ['role-give', 'PUT', '/manage/:/:/people/:/roles/:'],
+  ['group-save', 'PUT', '/groups/:/:'],
+  ['group-people', 'GET', '/manage/:/:'],
+  ['game-requests', 'GET', '/game-requests'],
+  ['safesport-save', 'PUT', '/manage/league/:/safesport'],
+  ['umpire-save', 'PUT', '/leagues/:/umpire-settings'],
+  ['person-remove', 'DELETE', '/manage/:/:/people/:'],
+  ['participation-end', 'DELETE', '/seasons/:/memberships/:'],
+  ['parent-leave', 'PUT', '/parent-links'],
+  ['relationship-request', 'POST', '/relationship-requests'],
+  ['account', 'GET', '/me/account'],
+  ['account-save', 'PUT', '/me/account/(?:name|photo|password|emails/primary)'],
+  [
+    'account-code',
+    'POST',
+    '/me/account/(?:password/reset|emails/(?:request|confirm))'
+  ],
+  ['account-delete', 'DELETE', '/me/account'],
+  ['chat-blocks', 'GET', '/chat/blocks'],
+  ['chat-unblock', 'DELETE', '/chat/blocks/:'],
+  ['affiliations', 'GET', '/me/affiliations'],
+  ['api-keys', 'GET', '/me/api-keys'],
+  ['api-key-delete', 'DELETE', '/me/api-keys/:'],
+  ['user-directory', 'GET', '/users', 'view'],
+  ['user-administration', 'GET', '/users/:/administration'],
+  ['node-logins', 'GET', '/node/logins'],
+  ['node-sessions', 'GET', '/node/sessions']
+]
+
+/**
  * The request classes, narrower ones before the classes they narrow, so the
  * first row a request fits is its class. chatRelay adds its classes here.
  */
@@ -70,6 +128,12 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
   },
   { name: 'dm-reach', method: 'GET', path: /^\/api\/v1\/chat\/dm-reach$/ },
   { name: 'dm-start', method: 'POST', path: /^\/api\/v1\/chat\/dms$/ },
+  ...PAGES.map(([name, method, path, query]) => ({
+    name,
+    method,
+    path: new RegExp(`^/api/v1${path.replace(/:(?=\/|$)/g, '[^/]+')}$`),
+    query
+  })),
   { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] }
 ]
 
@@ -193,7 +257,7 @@ export function ruleProblem(
   if (unknown.length > 0) return `a rule has no ${unknown.join(', ')}`
   const row = classes.find(one => one.name === rule.class)
   if (row == null)
-    return `class is one of ${classes.map(one => one.name).join(', ')}`
+    return `class is one of ${[...new Set(classes.map(one => one.name))].join(', ')}`
   if (!RULE_ACTIONS.includes(rule.action as RuleAction))
     return `action is one of ${RULE_ACTIONS.join(', ')}`
   const action = rule.action as RuleAction

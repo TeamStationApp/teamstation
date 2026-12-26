@@ -5,7 +5,12 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Platform, type StyleProp, type ViewStyle } from 'react-native'
+import {
+  Platform,
+  type StyleProp,
+  type ViewProps,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   Easing,
   measure,
@@ -49,6 +54,8 @@ export function Expanding({
   resize = false,
   gentleClose = false,
   gentle = false,
+  quiet = false,
+  together = false,
   style,
   testID,
   children
@@ -96,6 +103,18 @@ export function Expanding({
    * up as they move and neither cuts off a line in its first frame.
    */
   gentle?: boolean
+  /**
+   * Out of reach while it shuts: hidden from assistive tech, and it takes no
+   * touch, so a control that is going cannot be pressed.
+   */
+  quiet?: boolean
+  /**
+   * Whether, first drawn growing in, it starts once its content has laid out
+   * and not as it is drawn: a sibling's `resize` in the same change starts
+   * then too, so the two heights add up on one clock and what sits below
+   * goes one way.
+   */
+  together?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   children?: React.ReactNode
@@ -129,6 +148,9 @@ export function Expanding({
   const [resizing, setResizing] = useState(false)
   const settled = useRef(open && !appear)
   const first = useRef(true)
+  const laidOut = useRef<number | undefined>(undefined)
+  /** With `together`, what starts the opening once it has laid out. */
+  const waiting = useRef<(() => void) | undefined>(undefined)
   /** Which opening or collapse is running, so one replaced ends nothing. */
   const moving = useRef(0)
   const moved = useCallback((which: number, opened: boolean): void => {
@@ -156,43 +178,53 @@ export function Expanding({
         if (box != null) natural.value = box.height
       })
     const duration = open ? enterMs : exitMs
-    if (fades)
-      fade.value = steadyTiming(open ? 1 : 0, {
-        duration,
-        // Opening, `gentle` fades in with the height: a line it uncovers
-        // half-way shows half, never whole in one frame. Under Reduce Motion,
-        // where its short change reads as a cross-fade, it fades in on a
-        // straight line: a busy web page that drops a frame or two still
-        // draws it part-way, where an ease in and out would go from nothing
-        // to whole between two frames.
-        easing:
-          open && gentle
-            ? motion.reducedMotion
-              ? Easing.linear
-              : easeInOutCubic
-            : easeOutCubic
-      })
-    progress.value = steadyTiming(
-      open ? 1 : 0,
-      {
-        duration,
-        easing: (open ? gentle : fades) ? easeInOutCubic : easeOutCubic
-      },
-      finished => {
-        'worklet'
-        if (finished === true) scheduleOnRN(moved, which, open)
-      }
-    )
-    const timer = setTimeout(() => {
-      moved(which, open)
-    }, duration + STALL_MS)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const start = (): void => {
+      waiting.current = undefined
+      clearTimeout(timer)
+      if (fades)
+        fade.value = steadyTiming(open ? 1 : 0, {
+          duration,
+          // Opening, `gentle` fades in with the height: a line it uncovers
+          // half-way shows half, never whole in one frame. Under Reduce Motion,
+          // where its short change reads as a cross-fade, it fades in on a
+          // straight line: a busy web page that drops a frame or two still
+          // draws it part-way, where an ease in and out would go from nothing
+          // to whole between two frames.
+          easing:
+            open && gentle
+              ? motion.reducedMotion
+                ? Easing.linear
+                : easeInOutCubic
+              : easeOutCubic
+        })
+      progress.value = steadyTiming(
+        open ? 1 : 0,
+        {
+          duration,
+          easing: (open ? gentle : fades) ? easeInOutCubic : easeOutCubic
+        },
+        finished => {
+          'worklet'
+          if (finished === true) scheduleOnRN(moved, which, open)
+        }
+      )
+      timer = setTimeout(() => {
+        moved(which, open)
+      }, duration + STALL_MS)
+    }
+    if (together && open && appear && laidOut.current === undefined) {
+      waiting.current = start
+      // A content that never lays out opens all the same.
+      timer = setTimeout(start, STALL_MS)
+    } else start()
     return () => {
+      waiting.current = undefined
       clearTimeout(timer)
     }
     // Only a change of `open` moves it; `appear` counts at the first draw.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
-  const laidOut = useRef<number | undefined>(undefined)
   /** Which resize is running, as `moving`. */
   const sizing = useRef(0)
   const resized = useCallback((which: number): void => {
@@ -219,7 +251,13 @@ export function Expanding({
   return (
     <Animated.View
       testID={testID}
-      style={[style, (clipped || resizing) && clipping, sized]}
+      {...(quiet && unreachable(!open))}
+      style={[
+        style,
+        (clipped || resizing) && clipping,
+        sized,
+        quiet && !open && { pointerEvents: 'none' }
+      ]}
     >
       <Animated.View
         ref={inner}
@@ -233,6 +271,7 @@ export function Expanding({
                 const was = laidOut.current
                 laidOut.current = height
                 natural.value = height
+                waiting.current?.()
                 if (!resizes) return
                 if (!settled.current || was === undefined) {
                   held.value = height
@@ -284,6 +323,20 @@ export const clipping = { overflow: web ? 'hidden' : 'scroll' } as const
  * than a pixel.
  */
 export const LEAST_HEIGHT = web ? 0 : 0.1
+
+/** Hidden from assistive tech, for what is still drawn while it shuts. */
+function unreachable(
+  hidden: boolean
+): Pick<
+  ViewProps,
+  'aria-hidden' | 'accessibilityElementsHidden' | 'importantForAccessibility'
+> {
+  return {
+    'aria-hidden': hidden,
+    accessibilityElementsHidden: hidden,
+    importantForAccessibility: hidden ? 'no-hide-descendants' : 'auto'
+  }
+}
 
 /** One item of `useKept`: shut while it collapses after it was taken away. */
 export interface Kept<T> {

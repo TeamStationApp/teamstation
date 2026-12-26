@@ -7,8 +7,10 @@ import {
   type TeamStationClient,
   type TeamSummary
 } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { Button, Screen } from '../components'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -60,6 +62,11 @@ export function TeamPage({
     detail?: GroupDetail
     error: string
   }>()
+  /**
+   * Counts the times the page on show was refused: what the reader may no
+   * longer see goes in that render, never fading.
+   */
+  const [refusals, setRefusals] = useState(0)
   const currentResult =
     result?.id === id && result.client === client ? result : undefined
   const detail = currentResult?.detail
@@ -100,6 +107,12 @@ export function TeamPage({
     } catch (error) {
       stored.answered()
       if (!current()) return
+      if (
+        shown.current != null &&
+        error instanceof HttpError &&
+        ['forbidden', 'notFound'].includes(error.code)
+      )
+        setRefusals(count => count + 1)
       setResult({
         id,
         client,
@@ -109,8 +122,19 @@ export function TeamPage({
     }
   }, [client, id, begin])
   useNoticedRead(useScreenScope(load, client))
+  // The loading line, its failure and the page cross-fade, one from the other;
+  // another team's page starts afresh.
+  const fading = (
+    shows: 'loading' | 'failed' | 'page',
+    children: React.ReactElement
+  ): React.ReactElement => (
+    <StateCrossFade key={`${id} ${refusals}`} id={shows} fill>
+      {children}
+    </StateCrossFade>
+  )
   if (detail == null)
-    return (
+    return fading(
+      error === '' ? 'loading' : 'failed',
       <Screen>
         <Text
           accessibilityRole={error === '' ? undefined : 'alert'}
@@ -130,7 +154,7 @@ export function TeamPage({
       </Screen>
     )
   const group = detail.group
-  const team = asTeamSummary({
+  const summary = asTeamSummary({
     ...hint,
     id: group.id,
     name: group.name,
@@ -145,11 +169,12 @@ export function TeamPage({
   // one. The same page however the team was reached: Search, a follow, a
   // game or a link.
   const full = detail.canViewPrivate || detail.nonMemberView
-  return (
+  return fading(
+    'page',
     <TeamScreen
       key={`${group.id}:${detail.canViewPrivate}:${detail.nonMemberView}`}
       client={client}
-      team={team}
+      team={summary}
       slug={detail.slug}
       {...presentation}
       refreshRevision={refreshRevision}

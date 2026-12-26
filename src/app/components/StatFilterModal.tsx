@@ -6,6 +6,7 @@ import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CancelAction } from './CancelAction'
+import { EasedChoice } from './EasedChoice'
 import { Modal } from './Modal'
 import { RadioMark } from './RadioMark'
 
@@ -145,20 +146,24 @@ function Choice(props: {
   onPress: () => void
 }): React.ReactElement {
   const { label, detail, on, onPress } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   return (
-    <Pressable
+    <EasedChoice
       accessibilityRole="radio"
       accessibilityState={{ selected: on }}
-      style={[styles.choice, on && styles.choiceOn]}
+      on={on}
+      fill={['transparent', theme.containerBackgroundColor]}
+      edge={[theme.defaultBorderColor, theme.activeColor]}
+      style={styles.choice}
       onPress={onPress}
     >
-      <RadioMark on={on} />
+      <RadioMark on={on} eased />
       <View style={styles.choiceText}>
         <Text style={styles.choiceLabel}>{label}</Text>
         {detail != null && <Text style={styles.detail}>{detail}</Text>}
       </View>
-    </Pressable>
+    </EasedChoice>
   )
 }
 
@@ -220,12 +225,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(theme.spaceSmRem),
     padding: theme.rem(theme.spaceSmRem),
     borderRadius: theme.rem(theme.radiusRem),
-    borderWidth: 1,
-    borderColor: theme.defaultBorderColor
-  },
-  choiceOn: {
-    borderColor: theme.activeColor,
-    backgroundColor: theme.containerBackgroundColor
+    borderWidth: 1
   },
   choiceText: {
     flex: 1,

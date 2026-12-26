@@ -3,11 +3,21 @@ import { Pressable, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Card } from './Card'
+import { EasedSwap } from './EasedSwap'
 import { EditBadge } from './EditBadge'
 import { GroupEmblem } from './GroupEmblem'
 import { HeroSlug } from './HeroSlug'
+import { personInitialsOf } from './initials'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
-import type { GroupTileSource } from './teamTile'
+import { StateCrossFade } from './StateCrossFade'
+import { groupTile, type GroupTileSource } from './teamTile'
+
+/**
+ * The card at the top of a settings screen: a person's or a group's picture,
+ * name and second line. A save that changes one of them cross-fades it in
+ * place; a line that starts or stops wrapping eases its own height, and what
+ * stands beside and below it moves with it (`ui-state-animation`).
+ */
 
 export function HeroCard({
   name,
@@ -56,12 +66,23 @@ export function HeroCard({
   const theme = useTheme()
   const styles = getStyles(theme)
   const { person, group } = identity
-  const emblem =
-    person != null ? (
-      <PersonEmblem key={uri} {...person} name={name} uri={uri} size={3.5} />
-    ) : (
-      <GroupEmblem {...group} name={name} uri={uri} size={3.5} />
-    )
+  const tile = group == null ? undefined : groupTile({ ...group, name, uri })
+  const picture = tile == null ? uri : tile.uri
+  const emblem = (
+    <StateCrossFade
+      id={
+        picture == null || picture === ''
+          ? (tile?.initials ?? personInitialsOf(name))
+          : picture
+      }
+    >
+      {person != null ? (
+        <PersonEmblem {...person} name={name} uri={uri} size={3.5} />
+      ) : (
+        <GroupEmblem {...group} name={name} uri={uri} size={3.5} />
+      )}
+    </StateCrossFade>
+  )
   const label = `${uri == null || uri === '' ? 'Add' : 'Change'} ${person != null ? 'photo' : 'picture'}`
   return (
     <Card style={styles.card}>
@@ -82,10 +103,16 @@ export function HeroCard({
           </Pressable>
         )}
         <View style={styles.identity}>
-          <Text style={styles.name}>{name}</Text>
-          {secondary != null && (
+          <EasedSwap id={name}>
+            <Text style={styles.name}>{name}</Text>
+          </EasedSwap>
+          <EasedSwap
+            id={secondary ?? ''}
+            open={secondary != null}
+            gap={theme.rem(LINE_GAP_REM)}
+          >
             <Text style={styles.secondary}>{secondary}</Text>
-          )}
+          </EasedSwap>
         </View>
         {end}
       </View>
@@ -99,6 +126,10 @@ export function HeroCard({
     </Card>
   )
 }
+
+/** The space between the name and the second line. */
+const LINE_GAP_REM = 0.25
+
 const getStyles = cacheStyles((theme: Theme) => ({
   card: { gap: theme.rem(theme.spaceMdRem) },
   top: {
@@ -108,7 +139,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   emblem: { position: 'relative' as const },
   pencil: { right: -theme.rem(0.125), bottom: -theme.rem(0.125) },
-  identity: { flex: 1, gap: theme.rem(0.25) },
+  identity: { flex: 1, gap: theme.rem(LINE_GAP_REM) },
   name: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1.375),

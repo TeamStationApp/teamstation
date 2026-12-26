@@ -11,6 +11,7 @@ import {
   type PublicGame
 } from '../../common/publicGroups'
 import { expectSpacedRows } from '../../test/listGaps'
+import { motionSettled } from '../../test/motionTesting'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { countsOf, pageOf } from '../../test/pageOf'
 import { Screen } from '../components'
@@ -119,6 +120,8 @@ async function show(
       </ThemeProvider>
     )
   })
+  // "Loading" fades out before what has come fades in.
+  await motionSettled()
 }
 describe('minimal public team information', () => {
   it('opens public video and schedule rows without autoplay and keeps staff inert', async () => {
@@ -317,6 +320,7 @@ describe('minimal public team information', () => {
       await act(async () => {
         document.querySelector<HTMLElement>('[role="button"]')!.click()
       })
+      await motionSettled()
       expect(document.querySelector('[role="alert"]')).equals(null)
       expect(document.body.textContent).includes('Demo Away')
     })
@@ -349,9 +353,7 @@ describe('U34 a public team’s sponsored rows', () => {
       }
     })
     await show('schedule', { games }, undefined, client)
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 20))
-    })
+    await motionSettled()
     expect(rowsAsked).deep.equals([{ team: 'demo', public: true }])
     const page = document.body.textContent ?? ''
     const places = ['Field One', 'Harbor Bakery', 'Field Two'].map(each =>

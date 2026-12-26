@@ -1,10 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { View } from 'react-native'
 
 import type { PlayerPosition } from '../../common/playerSettings'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   FIELD_HEIGHT,
@@ -24,15 +25,20 @@ async function show(
   positions: PlayerPosition[] = [],
   onToggle: (position: PlayerPosition) => void = () => undefined
 ): Promise<void> {
+  await mount(
+    <PositionFieldPicker positions={positions} onToggle={onToggle} />,
+    width
+  )
+}
+
+async function mount(picker: React.ReactElement, width: number): Promise<void> {
   const host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   await act(async () => {
     root!.render(
       <ThemeProvider>
-        <View style={{ width }}>
-          <PositionFieldPicker positions={positions} onToggle={onToggle} />
-        </View>
+        <View style={{ width }}>{picker}</View>
       </ThemeProvider>
     )
   })
@@ -92,5 +98,49 @@ describe('PositionFieldPicker', function () {
     expect(toggle('SS').getAttribute('aria-selected')).equals('true')
     expect(toggle('CF').getAttribute('aria-selected')).equals('true')
     expect(toggle('C').getAttribute('aria-selected')).equals('false')
+  })
+
+  it('marks a position at once without `eased`, and settles in the same look with it', async () => {
+    function Choices({ eased }: { eased: boolean }): React.ReactElement {
+      const [positions, setPositions] = useState<PlayerPosition[]>(['CF'])
+      return (
+        <PositionFieldPicker
+          positions={positions}
+          eased={eased}
+          onToggle={position => {
+            setPositions([position])
+          }}
+        />
+      )
+    }
+    const look = (position: string): string =>
+      [
+        getComputedStyle(toggle(position)).backgroundColor,
+        getComputedStyle(toggle(position).firstElementChild!).color
+      ].join(' ')
+    const looks = async (eased: boolean): Promise<string[]> => {
+      await mount(<Choices eased={eased} />, 200)
+      const spots = [toggle('SS'), toggle('CF')]
+      const before = [look('SS'), look('CF')]
+      await act(async () => {
+        toggle('SS').click()
+      })
+      // What it says changes at the press, whatever its colours do.
+      expect(toggle('SS').getAttribute('aria-selected')).equals('true')
+      expect(toggle('CF').getAttribute('aria-selected')).equals('false')
+      if (eased) await motionSettled()
+      expect([toggle('SS'), toggle('CF')]).deep.equals(spots)
+      const after = [look('SS'), look('CF')]
+      await act(async () => {
+        root?.unmount()
+      })
+      document.body.innerHTML = ''
+      return [...before, ...after]
+    }
+    const plain = await looks(false)
+    expect(plain[2]).equals(plain[1])
+    expect(plain[3]).equals(plain[0])
+    expect(plain[0]).not.equals(plain[1])
+    expect(await looks(true)).deep.equals(plain)
   })
 })

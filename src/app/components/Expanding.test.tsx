@@ -42,11 +42,15 @@ async function draw(node: React.ReactElement): Promise<void> {
   })
 }
 
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+
 /** Lets a collapse, or a grow, run to its end. */
 async function settle(): Promise<void> {
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, REDUCED_MS + 80))
-  })
+  await wait(REDUCED_MS + 80)
 }
 
 /** The node drawn with `testID`, or null. */
@@ -66,6 +70,35 @@ function propsWith(node: Element, name: string): Record<string, unknown> {
 }
 
 describe('a view that grows open and collapses shut', function () {
+  it('together, grows in once its content has laid out, or all the same when it never does', async function () {
+    const opacity = (): number => Number(drawn('grows')!.style.opacity)
+    for (const lays of [true, false]) {
+      await draw(
+        <Expanding testID="grows" key={String(lays)} open appear together>
+          <Text>Row</Text>
+        </Expanding>
+      )
+      await settle()
+      expect(opacity(), 'waits for its height').eq(0)
+      if (lays) {
+        const { onLayout } = propsWith(
+          drawn('grows')!.firstElementChild!,
+          'onLayout'
+        ) as {
+          onLayout: (event: {
+            nativeEvent: { layout: { width: number; height: number } }
+          }) => void
+        }
+        act(() => {
+          onLayout({ nativeEvent: { layout: { width: 90, height: 40 } } })
+        })
+      } else await wait(STALL_MS)
+      await settle()
+      expect(opacity()).eq(1)
+      expect(clip('grows')).not.eq('hidden')
+    }
+  })
+
   it('draws what the screen first shows at once, and keeps it drawn while it collapses', async function () {
     const view = (open: boolean, label: string): React.ReactElement => (
       <Expanding testID="grows" open={open} gap={10}>

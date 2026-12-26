@@ -11,8 +11,10 @@ import {
 import type { GroupDetail } from '../../common/publicGroups'
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
+import { EasedSwap } from '../components/EasedSwap'
 import { ListRow } from '../components/ListRow'
 import { PickerDialog } from '../components/PickerDialog'
+import { useLastDefined } from '../components/stateMotion'
 import { Wheel } from '../components/Wheel'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -60,28 +62,34 @@ export function PlayerNamePrivacyRow(props: {
   const { detail, disabled = false, onChoose } = props
   const styles = getStyles(useTheme())
   const [stop, setStop] = useState<number>()
+  // The wheel goes on showing the last choice while its dialog leaves.
+  const shown = useLastDefined(stop)
   const text = privacyRowText(detail)
   const opening = (): void => {
     setStop(PLAYER_NAME_PRIVACY_STOPS.indexOf(detail.playerNamePrivacy))
   }
   return (
     <>
-      <ListRow
-        title={TITLE}
-        subtitle={text.subtitle}
-        // Two tied seasons can run long: this line wraps rather than cuts.
-        detailContent={
-          text.detail == null ? undefined : (
-            <Text style={styles.detail}>{text.detail}</Text>
-          )
-        }
-        accessibilityLabel={[TITLE, text.subtitle, text.detail]
-          .filter(line => line != null)
-          .join(', ')}
-        onPress={disabled ? undefined : opening}
-      />
-      {stop != null && (
+      <EasedSwap id={`${text.subtitle}\n${text.detail ?? ''}`} sequential>
+        <ListRow
+          title={TITLE}
+          subtitle={text.subtitle}
+          // Two tied seasons can run long: this line wraps rather than cuts.
+          detailContent={
+            text.detail == null ? undefined : (
+              <Text style={styles.detail}>{text.detail}</Text>
+            )
+          }
+          accessibilityLabel={[TITLE, text.subtitle, text.detail]
+            .filter(line => line != null)
+            .join(', ')}
+          disabled={disabled}
+          onPress={opening}
+        />
+      </EasedSwap>
+      {shown != null && (
         <PickerDialog
+          visible={stop != null}
           onClose={() => {
             setStop(undefined)
           }}
@@ -93,7 +101,7 @@ export function PlayerNamePrivacyRow(props: {
             <Wheel
               label="Show players as"
               options={PLAYER_NAME_PRIVACY_STOPS.map((_, index) => index)}
-              value={stop}
+              value={shown}
               onChange={setStop}
               format={labelOf}
               testID="player-name-privacy"
@@ -103,7 +111,7 @@ export function PlayerNamePrivacyRow(props: {
               label="Use"
               onPress={() => {
                 setStop(undefined)
-                onChoose(PLAYER_NAME_PRIVACY_STOPS[stop] ?? null)
+                onChoose(PLAYER_NAME_PRIVACY_STOPS[shown] ?? null)
               }}
             />
             <CancelAction

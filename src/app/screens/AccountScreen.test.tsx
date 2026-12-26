@@ -11,6 +11,7 @@ import { newDeviceKeys } from '../../common/chatCrypto/keys'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import { heroSlugLines } from '../../test/heroSlugTesting'
+import { motionSettled } from '../../test/motionTesting'
 import {
   testPasswordCosts,
   testPasswordParameters
@@ -301,10 +302,10 @@ function fixture(
     if (route === '/me/account/emails/primary')
       state = {
         ...state,
-        emails: state.emails.map(e => ({
-          ...e,
-          isPrimary: e.id === body.emailId
-        })),
+        // The primary first, as the server lists them.
+        emails: state.emails
+          .map(e => ({ ...e, isPrimary: e.id === body.emailId }))
+          .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)),
         user: {
           ...state.user,
           email: state.emails.find(e => e.id === body.emailId)!.email
@@ -892,9 +893,11 @@ describe('Account settings screen', () => {
     expect(refused.asked).equals(1)
     expect(toggle(RSVP_EVENTS)?.checked).equals(true)
     expect(text()).includes(BLOCKED)
+    await motionSettled()
     expect(button(ALLOW)).equals(undefined)
     // With both off, there is nothing to block.
     await flip(RSVP_EVENTS)
+    await motionSettled()
     expect(text()).not.includes(BLOCKED)
   })
   it('offers to allow notifications in a browser that has not asked yet', async () => {
@@ -911,6 +914,7 @@ describe('Account settings screen', () => {
     // its switches.
     expect(browser.through).equals(f.client)
     expect(browser.given).deep.equals([['enable']])
+    await motionSettled()
     expect(button(ALLOW)).equals(undefined)
     expect(text()).not.includes(BLOCKED)
     // A device already refused, with a switch on, shows the line at once.
@@ -1058,12 +1062,14 @@ describe('Account settings screen', () => {
     const f = fixture()
     f.controls.loadFailures = 1
     const users: string[] = []
+    const notices: string[] = []
     let signedOut = false
     let pick: 'cancel' | 'error' | 'photo' = 'cancel'
     await render(
       <AccountScreen
         {...f}
         onAccountChanged={user => users.push(user.displayName)}
+        onNotice={message => notices.push(message)}
         onSignOut={() => {
           signedOut = true
         }}
@@ -1081,7 +1087,10 @@ describe('Account settings screen', () => {
     await change('Name', 'Mookie Betts')
     await press('Save name')
     expect(users).deep.equals(['Mookie Betts'])
-    expect(text()).includes('Name saved')
+    // Said over the page, which has no "Saving…" line either.
+    expect(notices).deep.equals(['Name saved'])
+    expect(text()).not.includes('Name saved')
+    expect(text()).not.includes('Saving…')
     await press('Add photo')
     await press('Add Photo')
     expect(f.calls.filter(c => c.endsWith('/photo'))).length(0)
@@ -1095,7 +1104,7 @@ describe('Account settings screen', () => {
     expect(text()).includes('Please try again')
     f.controls.fail = ''
     await press('Save photo')
-    expect(text()).includes('Photo saved')
+    expect(notices).deep.equals(['Name saved', 'Photo saved'])
     expect(button('Change photo')).not.equals(undefined)
     await press('Sign out')
     expect(signedOut).equals(true)
@@ -1113,18 +1122,29 @@ describe('Account settings screen', () => {
     await press('Verify email and set password')
     expect(text()).includes('Please try again')
     f.controls.fail = ''
+    await motionSettled()
     await press('Verify email and set password')
     expect(text()).includes('Enter the code sent')
+    await motionSettled()
     await press('Resend password code')
+    await motionSettled()
     await change('Password reset code', '123456')
     await change('New password', 'invented reset password')
     await change('Confirm new password', 'invented reset password')
     await press('Save password')
-    expect(text()).includes('Password saved')
+    await motionSettled()
     await press('Change password')
+    expect(
+      document.querySelector('[aria-label="Current password"]')
+    ).not.equals(null)
     await press('Reset with an email code')
     expect(text()).includes('Enter the code sent')
+    await motionSettled()
+    expect(document.querySelector('[aria-label="Current password"]')).equals(
+      null
+    )
     await press('Cancel password change')
+    await motionSettled()
     await press('Change password')
     expect(document.querySelector('[aria-label="Password reset code"]')).equals(
       null
@@ -1132,7 +1152,14 @@ describe('Account settings screen', () => {
   })
   it('sets and changes passwords, validates confirmation, cancels and recovers from errors', async () => {
     const f = fixture()
-    await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+    const notices: string[] = []
+    await render(
+      <AccountScreen
+        {...f}
+        onNotice={message => notices.push(message)}
+        onSignOut={() => undefined}
+      />
+    )
     await press('Set password')
     expect(document.querySelector('[aria-label="Current password"]')).equals(
       null
@@ -1146,9 +1173,12 @@ describe('Account settings screen', () => {
     await press('Save password')
     expect(text()).includes('Please try again')
     f.controls.fail = ''
+    await motionSettled()
     await press('Save password')
-    expect(text()).includes('Password saved')
+    expect(notices).deep.equals(['Password saved'])
+    await motionSettled()
     await press('Change password')
+    await motionSettled()
     expect(
       document.querySelector('[aria-label="Current password"]')
     ).not.equals(null)
@@ -1156,7 +1186,9 @@ describe('Account settings screen', () => {
     await change('New password', 'another invented password')
     await change('Confirm new password', 'another invented password')
     await press('Save password')
+    await motionSettled()
     await press('Change password')
+    await motionSettled()
     expect(
       document.querySelector<HTMLInputElement>(
         '[aria-label="Current password"]'
@@ -1174,6 +1206,7 @@ describe('Account settings screen', () => {
       document.querySelector(`[aria-label="${label}"]`)
     expect(requirement('At least 8 characters: Required')).not.equals(null)
     await change('New password', 'Abcdefg1')
+    await motionSettled()
     for (const label of [
       'At least 8 characters',
       'An uppercase letter',
@@ -1193,6 +1226,10 @@ describe('Account settings screen', () => {
     )
     await change('Confirm new password', 'Abcdefg1')
     expect(text()).includes('Passwords match')
+    // The two texts change places by a cross-fade.
+    expect(text()).includes('Passwords do not match')
+    await motionSettled()
+    expect(text()).not.includes('Passwords do not match')
     expect(button('Save password')!.getAttribute('aria-disabled')).not.equals(
       'true'
     )
@@ -1205,8 +1242,10 @@ describe('Account settings screen', () => {
       'true'
     )
     await change('New password', 'a'.repeat(16))
+    await motionSettled()
     expect(requirement('An uppercase letter: Required')).not.equals(null)
     await change('New password', 'a'.repeat(17))
+    await motionSettled()
     expect(
       requirement(
         'An uppercase letter: Not required with 17 or more characters'
@@ -1224,6 +1263,11 @@ describe('Account settings screen', () => {
     expect(button('Save password')!.getAttribute('aria-disabled')).equals(
       'true'
     )
+    await change('New password', 'Abcdefg1')
+    await change('Confirm new password', '')
+    await motionSettled()
+    expect(text()).not.includes('at most 1024 UTF-8 bytes')
+    expect(text()).not.includes('Passwords do not match')
   })
   it('starts password preparation on entry and waits before a single save', async () => {
     const f = fixture()
@@ -1243,8 +1287,12 @@ describe('Account settings screen', () => {
     expect(text()).includes('You can keep typing')
     await change('New password', 'invented valid password')
     await change('Confirm new password', 'invented valid password')
+    const save = button('Save password')!
     await press('Save password')
+    await motionSettled()
+    // The same button, its label given way to a spinner.
     const saving = button('Saving password')!
+    expect(saving).equals(save)
     expect(saving.getAttribute('aria-busy')).equals('true')
     expect(saving.getAttribute('aria-disabled')).equals('true')
     expect(saving.lastElementChild!.getAttribute('role')).equals('progressbar')
@@ -1255,7 +1303,8 @@ describe('Account settings screen', () => {
       await delay()
     })
     expect(f.calls.filter(c => c.endsWith('/password'))).length(1)
-    expect(text()).includes('Password saved')
+    await motionSettled()
+    expect(button('Change password')).not.equals(undefined)
   })
   it('handles password preparation failure, retries and ignores completion after closing the editor', async () => {
     const f = fixture()
@@ -1276,13 +1325,16 @@ describe('Account settings screen', () => {
       await delay()
     })
     expect(text()).includes('Preparation unavailable')
+    await motionSettled()
     await press('Retry password preparation')
     expect(count).equals(2)
     await press('Cancel password change')
+    await motionSettled()
     await act(async () => {
       finishPreparation(testPasswordCosts)
       await delay()
     })
+    await motionSettled()
     expect(text()).not.includes('Preparation unavailable')
     await press('Set password')
     await act(async () => {
@@ -1295,10 +1347,13 @@ describe('Account settings screen', () => {
       finishPreparation(testPasswordCosts)
       await delay()
     })
+    await motionSettled()
     expect(text()).not.includes('You can keep typing')
     await press('Cancel password change')
+    await motionSettled()
     await press('Set password')
     await press('Cancel password change')
+    await motionSettled()
     await act(async () => {
       failPreparation(new Error('stale'))
       await delay()
@@ -1337,36 +1392,65 @@ describe('Account settings screen', () => {
   })
   it('adds, resends, confirms, replaces and selects primary email addresses', async () => {
     const f = fixture()
-    await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+    const notices: string[] = []
+    await render(
+      <AccountScreen
+        {...f}
+        onNotice={message => notices.push(message)}
+        onSignOut={() => undefined}
+      />
+    )
     await press('Add email address')
+    await motionSettled()
     await change('New email address', 'new@example.com')
     await press('Send confirmation code')
+    await motionSettled()
     expect(text()).includes('not active yet')
     await press('Resend code')
+    await motionSettled()
     expect(f.calls.filter(c => c.endsWith('/request'))).length(2)
     await change('Confirmation code', 'invented')
     f.controls.fail = '/me/account/emails/confirm'
     await press('Confirm email')
+    await motionSettled()
     expect(text()).includes('Please try again')
     f.controls.fail = ''
     await press('Confirm email')
-    expect(text()).includes('Email address confirmed')
+    await motionSettled()
+    expect(notices).deep.equals([
+      'A code was sent to new@example.com',
+      'A code was sent to new@example.com',
+      'Email address confirmed'
+    ])
     await press('Make new@example.com primary')
-    expect(text()).includes('Primary email updated')
+    await motionSettled()
+    // Its words alone change: no row trades places with another.
+    expect(text().indexOf('alex@example.com')).lessThan(
+      text().indexOf('new@example.com · Primary')
+    )
+    expect(notices.at(-1)).equals('Primary email updated')
     await press('Change new@example.com')
+    await motionSettled()
     expect(text()).includes('It stays active')
     await change('New email address', 'changed@example.com')
     await press('Send confirmation code')
+    await motionSettled()
     await change('Confirmation code', 'invented')
     await press('Confirm email')
+    await motionSettled()
     expect(text()).includes('changed@example.com · Primary')
     await press('Add email address')
+    await motionSettled()
     await press('Cancel email change')
+    await motionSettled()
     expect(button('Add email address')).not.equals(undefined)
     await press('Change alex@example.com')
+    await motionSettled()
     await change('New email address', 'cancel@example.com')
     await press('Send confirmation code')
+    await motionSettled()
     await press('Cancel email change')
+    await motionSettled()
     expect(text()).not.includes('cancel@example.com')
   })
   it('keeps submissions single while a save is pending', async () => {
@@ -1630,6 +1714,7 @@ describe('Account settings screen', () => {
       'Add another administrator to Demo Owls before deleting your account'
     )
     expect(deleted).equals(0)
+    await motionSettled()
     expect(slider('knob')?.style.transform).includes('translateX(3px)')
     expect((await keyStore.load(f.session.user.id))?.deviceId).equals(
       'cdv_delete'
@@ -1696,6 +1781,7 @@ describe('Account settings screen', () => {
       )
     )
     expect(text()).not.includes('could not be deleted')
+    await motionSettled()
     expect(slider('track')).equals(null)
     expect(left).equals(0)
     expect((await keyStore.load(f.session.user.id))?.deviceId).equals(

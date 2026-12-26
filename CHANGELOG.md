@@ -156,6 +156,7 @@
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - added: Every team and every person has a slug, a short unique code such as `sandiego-4f8m` or `moob-7k2q9xwd`, at the bottom of the card on their page, in Team settings, Account and User management, with a button that copies it. Pasted whole into any field that searches for teams or people, it finds that one team or person
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
+- changed: On a team's, a player's and a person's page, in the settings of teams, leagues and seasons, and in Account and User management, everything that appears, leaves or changes now eases into place instead of jumping, a button that saves keeps its width while it waits, and "Saved" notices show at the top of the screen
 
 ## 1.6.2 (2026-12-18)
 

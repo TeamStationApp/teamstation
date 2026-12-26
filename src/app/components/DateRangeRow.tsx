@@ -97,6 +97,8 @@ interface DateRangeChoice extends StoredDateRange {
   onNoEnd?: (startsOn: string) => void
   /** Offers `Clear dates`. */
   onClear?: () => void
+  /** Eases what a choice in the calendar changes (`DateRangePicker`). */
+  eased?: boolean
 }
 
 /**
@@ -111,6 +113,7 @@ export function DateRangeCalendar({
   onChoose,
   onNoEnd,
   onClear,
+  eased,
   onClose
 }: DateRangeChoice & { onClose: () => void }): React.ReactElement {
   // A lone date opens its month with nothing chosen: seeded as the start, the
@@ -143,6 +146,7 @@ export function DateRangeCalendar({
       now={lone == null ? now : new Date(lone + 'T12:00:00')}
       seasons={seasons}
       other={other}
+      eased={eased}
       onChoose={range => {
         onClose()
         onChoose(range)
@@ -173,6 +177,11 @@ export interface DateRangeRowProps extends DateRangeChoice {
   disabled?: boolean
   /** A request is out: the row looks as it did and does not press. */
   busy?: boolean
+  /**
+   * Also keeps the row's dialog drawn while it closes: it scales from its
+   * centre as it opens, and back.
+   */
+  eased?: boolean
   /** Opens the host's own dialog in place of the row's. */
   onOpen?: () => void
 }
@@ -189,6 +198,9 @@ export function DateRangeRow({
 }: DateRangeRowProps): React.ReactElement {
   const styles = getStyles(useTheme())
   const [open, setOpen] = useState(false)
+  const close = (): void => {
+    setOpen(false)
+  }
   const value = dateRangeText(range, emptyText, range.seasons)
   const name = accessibilityLabel ?? `${title}: ${value}`
   const end = (
@@ -225,13 +237,12 @@ export function DateRangeRow({
           })
         }
       />
-      {open && (
-        <DateRangeDialog
-          {...range}
-          onClose={() => {
-            setOpen(false)
-          }}
-        />
+      {range.eased === true ? (
+        <PickerDialog visible={open} onClose={close}>
+          <DateRangeCalendar {...range} onClose={close} />
+        </PickerDialog>
+      ) : (
+        open && <DateRangeDialog {...range} onClose={close} />
       )}
     </>
   )

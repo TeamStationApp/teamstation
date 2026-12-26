@@ -43,7 +43,9 @@ async function referenceCard(
       leave == null
         ? null
         : leave.closest('[data-testid="relationship-action-row"]')
-    const card = row == null ? null : row.parentElement
+    // Each row is in a view that opens and closes with it, two deep.
+    let card = row
+    for (let out = 0; out < 3 && card != null; out++) card = card.parentElement
     if (card == null) throw new Error('No Parent Organizations card')
     const css = getComputedStyle(card)
     return { surface: css.backgroundColor, radius: css.borderTopLeftRadius }
@@ -252,7 +254,7 @@ export default defineHarness({
           radius: getComputedStyle(card).borderTopLeftRadius,
           rows: card.querySelectorAll('[data-testid="relationship-action-row"]')
             .length,
-          // Rows and the dividers between them, flush to the card's edge.
+          // Each row, with the divider above it, flush to the card's edge.
           children: card.children.length,
           padding: getComputedStyle(card).padding
         })
@@ -260,7 +262,7 @@ export default defineHarness({
       expect(participants).deep.equals({
         ...reference,
         rows: 2,
-        children: 3,
+        children: 2,
         padding: '0px'
       })
       await ctx.checkpoint('season-participants', {

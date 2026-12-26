@@ -19,6 +19,13 @@ export async function mount(element: React.ReactElement): Promise<void> {
   await settle()
 }
 
+/** Draws the mounted page again, as its owner would with other props. */
+export async function rerender(element: React.ReactElement): Promise<void> {
+  await act(async () => {
+    root!.render(<ThemeProvider>{element}</ThemeProvider>)
+  })
+}
+
 export async function unmount(): Promise<void> {
   await act(async () => root?.unmount())
   root = undefined

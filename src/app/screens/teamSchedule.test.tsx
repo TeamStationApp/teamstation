@@ -15,6 +15,7 @@ import type {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import {
   listProps,
@@ -126,6 +127,8 @@ async function mount(
     )
     await delay(20)
   })
+  // "Loading…" fades out before the tab is drawn.
+  await motionSettled(250)
   return opened
 }
 
@@ -867,6 +870,30 @@ describe('a team’s tabs, each started under the pills', function () {
     expect(scrollTop).equals(8 * ROW)
   })
 
+  it('opens the schedule at its next game when it was chosen from Chats before the games came', async function () {
+    const client = fixtureClient('normal')
+    const reads = client.teamGamesPage.bind(client)
+    let release = (): void => {}
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    client.teamGamesPage = async (id, query) => {
+      await gate
+      return await reads(id, query)
+    }
+    await mount('normal', 'chats', client)
+    await tap('Schedule')
+    expect(rows()).length(0)
+    await act(async () => {
+      release()
+      await delay(20)
+    })
+    // It slides in, then "Loading…" fades out, each in a commit of its own.
+    await motionSettled(350)
+    await motionSettled(250)
+    expect(scrollTop).equals(8 * ROW)
+  })
+
   it('opens a finished season toward its last game, with no room under it', async function () {
     await mount('over', 'schedule')
     // The last game is the anchor, but the page stops where that game rests
@@ -1023,6 +1050,7 @@ describe('TeamScreen’s lists, a page at a time', function () {
         reachEnd()
         await delay(10)
       })
+      await motionSettled(250)
       expect(loadingNow()).greaterThan(0)
     })
 
@@ -1221,6 +1249,7 @@ describe('a team opened before, with every request held', function () {
         )
         await delay(50)
       })
+      await motionSettled(250)
     }
     const close = async (): Promise<void> => {
       await act(async () => {
@@ -1233,6 +1262,14 @@ describe('a team opened before, with every request held', function () {
     const pills = (): string[] =>
       [...document.querySelectorAll<HTMLElement>('[role="tab"]')].map(
         tab => tab.textContent ?? ''
+      )
+    // Not the opening line on its way out.
+    const loading = (): boolean =>
+      [...document.querySelectorAll('*')].some(
+        node =>
+          node.children.length === 0 &&
+          node.textContent === 'Loading…' &&
+          !isLeaving(node)
       )
     const players = (): boolean =>
       document.body.textContent?.includes('Nobody has been added') === false
@@ -1258,14 +1295,14 @@ describe('a team opened before, with every request held', function () {
     expect(net.settled).equals(settledBefore)
     expect(client.offline).equals(false)
     expect(pills()).deep.equals(onlinePills)
-    expect(document.body.textContent).not.includes('Loading…')
+    expect(loading()).equals(false)
     expect(rows().map(linesOf)).deep.equals(online)
     await close()
 
     // The roster the phone stored shows on Team, its read still out.
     await open('team')
     expect(players()).equals(true)
-    expect(document.body.textContent).not.includes('Loading…')
+    expect(loading()).equals(false)
     await close()
   })
 })

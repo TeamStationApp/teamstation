@@ -5,6 +5,7 @@ import { Platform } from 'react-native'
 
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import { getTheme } from '../theme/ThemeContext'
 import {
   DateRangeRow,
@@ -197,6 +198,29 @@ describe('a Dates row', function () {
     await press(dates)
     expect(document.querySelector('[role="tab"]')).equals(null)
   })
+
+  for (const eased of [false, true])
+    it(`takes its dialog away ${eased ? 'only once it has closed, with `eased`' : 'at once without `eased`'}, and saves the range`, async function () {
+      await open({ ...MARCH, eased })
+      const row = find(`Dates: ${marchText}`)
+      await press(`Dates: ${marchText}`)
+      await press('2027-03-05')
+      await press('2027-03-06')
+      // Eased, a chosen day fades in; the calendar is the same one.
+      await press('Use this range')
+      expect(saved).deep.equals([
+        { startsOn: '2027-03-05', endsOn: '2027-03-06' }
+      ])
+      if (eased) {
+        expect(document.querySelector('[aria-modal="true"]')).not.equals(null)
+        await motionSettled()
+      }
+      expect(find('Use this range')).equals(undefined)
+      expect(document.querySelector('[aria-modal="true"]')).equals(null)
+      expect(
+        find(`Dates: ${formatDateRange('2027-03-05', '2027-03-06')}`)
+      ).equals(row)
+    })
 
   it('calls the host’s own opening, and shows no dialog', async function () {
     let opened = 0
