@@ -6643,8 +6643,7 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone",
-                "appearance"
+                "android-phone"
               ],
               "simulator": "never"
             }
@@ -6697,8 +6696,7 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone",
-                "appearance"
+                "android-phone"
               ],
               "simulator": "never"
             }
@@ -6751,8 +6749,7 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone",
-                "appearance"
+                "android-phone"
               ],
               "simulator": "never"
             }

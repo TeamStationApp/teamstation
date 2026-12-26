@@ -2,7 +2,6 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
-  animationsSwitch,
   between,
   clearOf,
   columnOf,
@@ -21,7 +20,8 @@ import {
   screenBoxOf,
   shiftBetween,
   shownFrame,
-  wentBack
+  wentBack,
+  withoutMotion
 } from './pageKeyboard'
 
 const box = (x: number, y: number, width: number, height: number): any => ({
@@ -135,36 +135,64 @@ describe('what a phone’s tree says of a page', function () {
     expect(named(nodes, 'Nothing')).equals(undefined)
     expect(() => screenBoxOf([])).to.throw('no boxes')
   })
+})
 
-  describe('Settings’ Remove animations switch', function () {
-    const row = (checked?: unknown): any[] => [
-      {
-        type: 'TextView',
-        text: 'Color inversion',
-        bounds: box(80, 300, 500, 60)
-      },
-      { type: 'Switch', checked: true, bounds: box(900, 300, 120, 80) },
-      {
-        type: 'TextView',
-        text: 'Remove animations',
-        bounds: box(80, 600, 500, 60)
-      },
-      { type: 'TextView', checked: true, bounds: box(80, 660, 500, 40) },
-      { type: 'Switch', checked, bounds: box(900, 610, 120, 80) }
-    ]
-    it('reads it on and off, with where to tap', () => {
-      for (const on of [true, false])
-        for (const said of [on, String(on)])
-          expect(animationsSwitch(row(said))).deep.equals({
-            on,
-            point: '960,650'
-          })
+describe('a phone with its animations removed', function () {
+  const phone = (
+    fail?: (name: string) => Error | undefined
+  ): { calls: string[]; command: (n: string, a: object) => Promise<void> } => {
+    const calls: string[] = []
+    return {
+      calls,
+      command: async (name, args) => {
+        calls.push(`${name} ${JSON.stringify(args)}`)
+        const error = fail?.(name)
+        if (error != null) throw error
+      }
+    }
+  }
+  const SET =
+    'setDeviceEmulation {"mediaFeatures":{"prefers-reduced-motion":"reduce"}}'
+  const RESET = 'resetDeviceEmulation {}'
+  const thrownBy = async (run: Promise<void>): Promise<unknown> =>
+    await run.then(
+      () => undefined,
+      (error: unknown) => error
+    )
+
+  it('has them removed for the action, and put back after it', async () => {
+    const m = phone()
+    await withoutMotion(m, async () => {
+      m.calls.push('action')
     })
-    it('answers nothing where the page shows none', () => {
-      expect(animationsSwitch([])).equals(undefined)
-      expect(animationsSwitch(row())).equals(undefined)
-      expect(animationsSwitch(row(true).slice(0, 3))).equals(undefined)
+    expect(m.calls).deep.equals([SET, 'action', RESET])
+  })
+  it('puts them back after an action, or a setting, that failed', async () => {
+    const m = phone()
+    const lost = new Error('lost')
+    const failed = withoutMotion(m, async () => {
+      throw lost
     })
+    expect(await thrownBy(failed)).equals(lost)
+    expect(m.calls).deep.equals([SET, RESET])
+    const late = new Error('timed out')
+    const slow = phone(name =>
+      name === 'setDeviceEmulation' ? late : undefined
+    )
+    const unset = withoutMotion(slow, async () => {
+      slow.calls.push('action')
+    })
+    expect(await thrownBy(unset)).equals(late)
+    expect(slow.calls).deep.equals([SET, RESET])
+  })
+  it('says so when they were not put back', async () => {
+    const stuck = new Error('stuck')
+    const m = phone(name =>
+      name === 'resetDeviceEmulation' ? stuck : undefined
+    )
+    expect(await thrownBy(withoutMotion(m, async () => undefined))).equals(
+      stuck
+    )
   })
 })
 

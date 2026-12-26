@@ -13,7 +13,6 @@ import {
   proveLog
 } from '../../../rigs/app/keyboardDock'
 import {
-  animationsSwitch,
   between,
   clearOf,
   contrastOf,
@@ -31,7 +30,8 @@ import {
   screenBoxOf,
   shiftBetween,
   unlike,
-  wentBack
+  wentBack,
+  withoutMotion
 } from '../../../rigs/app/pageKeyboard'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { endFacts } from '../../../rigs/app-shell/listEndLogic'
@@ -97,9 +97,15 @@ async function settled(m: any): Promise<Node[]> {
   return expect.fail('the screen never settled')
 }
 
-async function stageOf(ctx: HarnessContext): Promise<Stage> {
+async function phoneOf(ctx: HarnessContext): Promise<any> {
   const appId = ctx.app('teamstation-android')
-  const m = await ctx.attach('phone', { platform: 'android', appId })
+  return await ctx.attach('phone', { platform: 'android', appId })
+}
+
+/** The app started again on the phone, attached here if it is not yet. */
+async function stageOf(ctx: HarnessContext, attached?: any): Promise<Stage> {
+  const appId = ctx.app('teamstation-android')
+  const m = attached ?? (await phoneOf(ctx))
   await m.launchApp({ appId })
   const { screenWidth } = (await m.platformInfo()) as { screenWidth?: number }
   const screen = screenBoxOf(await nodesOf(m))
@@ -1200,53 +1206,15 @@ async function growingField(ctx: HarnessContext): Promise<void> {
   }
 }
 
-/** Android Settings' "Remove animations", open on its page and read. */
-async function openAnimations(m: any): Promise<{ on: boolean; point: string }> {
-  const settings = 'com.android.settings'
-  await m.stopApp({ appId: settings })
-  await m.launchApp({ appId: settings })
-  for (const page of ['Accessibility', 'Color and motion']) {
-    await m.scrollUntilVisible({
-      element: { text: page },
-      direction: 'DOWN',
-      timeout: 20000
-    })
-    await m.tapOn({ text: page })
-    await pause(1000)
-  }
-  await m.scrollUntilVisible({
-    element: { text: 'Remove animations' },
-    direction: 'DOWN',
-    timeout: 20000
-  })
-  const found = animationsSwitch(await settled(m))
-  if (found == null)
-    throw new BlockedError('Settings shows no Remove animations switch')
-  return found
-}
-
-/** Runs `action` with Remove animations on, and puts the switch back. */
+/** Runs `action` in the app started with Remove animations on. */
 async function withoutAnimations(
-  stage: Stage,
-  action: () => Promise<void>
+  ctx: HarnessContext,
+  action: (stage: Stage) => Promise<void>
 ): Promise<void> {
-  const { m, appId } = stage
-  const set = async (on: boolean): Promise<void> => {
-    const found = await openAnimations(m)
-    if (found.on !== on) await m.tapOn({ point: found.point })
-    await pause(1000)
-    const now = animationsSwitch(await settled(m))
-    expect(now?.on, 'Remove animations').equals(on)
-  }
-  const before = await openAnimations(m)
-  try {
-    await set(true)
-    await m.launchApp({ appId, stopApp: false })
-    await action()
-  } finally {
-    await set(before.on)
-    await m.launchApp({ appId, stopApp: false })
-  }
+  const m = await phoneOf(ctx)
+  await withoutMotion(m, async () => {
+    await action(await stageOf(ctx, m))
+  })
 }
 
 /**
@@ -1265,36 +1233,33 @@ function faded(
   expect(read.astray, `${what}: frames out of place`).deep.equals([])
 }
 
-async function removeAnimations(ctx: HarnessContext): Promise<void> {
-  const stage = await stageOf(ctx)
-  const { m } = stage
+async function removeAnimations(stage: Stage): Promise<void> {
+  const { ctx, m } = stage
   await openForm(stage)
   let keyboard: Box | undefined
   try {
-    await withoutAnimations(stage, async () => {
-      // The tap asks for the very place the page was given for the Tab.
-      const low = await confirmByTab(stage, 'remove-animations-next.png')
-      const recording = await record(stage, 'remove-animations', async mark => {
-        mark('before')
-        await tapBox(m, low)
-        await keyboardFrame(m)
-        await pause(REST_MS)
-        mark('raised')
-        keyboard = await expectConfirmClear(
-          stage,
-          'tapped',
-          'remove-animations.png'
-        )
-        await drag(stage, -60)
-        await keyboardGone(m)
-        await toPageEnd(stage)
-      })
-      expectAtEnd(stage, await settled(m), 'after the drag')
-      const rows = pageRows(stage, recording, keyboard!.y)
-      faded(stage, framesOf(recording, 'before', 'raised'), rows, 'the way up')
-      await ctx.checkpoint('faded-back', {
-        expect: [{ text: 'Account' }]
-      })
+    // The tap asks for the very place the page was given for the Tab.
+    const low = await confirmByTab(stage, 'remove-animations-next.png')
+    const recording = await record(stage, 'remove-animations', async mark => {
+      mark('before')
+      await tapBox(m, low)
+      await keyboardFrame(m)
+      await pause(REST_MS)
+      mark('raised')
+      keyboard = await expectConfirmClear(
+        stage,
+        'tapped',
+        'remove-animations.png'
+      )
+      await drag(stage, -60)
+      await keyboardGone(m)
+      await toPageEnd(stage)
+    })
+    expectAtEnd(stage, await settled(m), 'after the drag')
+    const rows = pageRows(stage, recording, keyboard!.y)
+    faded(stage, framesOf(recording, 'before', 'raised'), rows, 'the way up')
+    await ctx.checkpoint('faded-back', {
+      expect: [{ text: 'Account' }]
     })
   } finally {
     keep(stage, 'remove-animations')
@@ -1302,112 +1267,102 @@ async function removeAnimations(ctx: HarnessContext): Promise<void> {
 }
 
 /** A field too tall for the space cleared: the page fades to the empty one. */
-async function removeAnimationsClear(ctx: HarnessContext): Promise<void> {
-  const stage = await stageOf(ctx)
-  const { m } = stage
+async function removeAnimationsClear(stage: Stage): Promise<void> {
+  const { ctx, m } = stage
   const { under, field, pastTop } = await openEmails(stage)
   const { dp } = stage
   try {
-    await withoutAnimations(stage, async () => {
-      const empty = await field()
-      await m.tapOn({ point: at(empty.x + 60 * dp, empty.y + 24 * dp) })
-      const keyboard = await keyboardFrame(m)
-      const tall = await pastTop()
-      expect(tall.y, 'the top is behind the header').lessThan(under)
-      const recording = await record(
-        stage,
-        'remove-animations-clear',
-        async mark => {
-          mark('clearing')
-          await m.tapOn({ text: 'Clear E-mail addresses' })
-          await pause(REST_MS)
-          mark('cleared')
-        }
-      )
-      const now = await field()
-      stage.log.push(
-        `keyboard ${JSON.stringify(keyboard)}, field ${JSON.stringify(tall)}, cleared ${JSON.stringify(now)}`
-      )
-      await prove(ctx, m, 'remove-animations-clear.png')
-      expect(now.y, 'the empty field shows').greaterThanOrEqual(under - 2 * dp)
-      expect(clearOf(now, keyboard), 'all of it').equals(true)
-      const rows = pageRows(stage, recording, keyboard.y)
-      const read = fadeRead(framesOf(recording, 'clearing', 'cleared'), rows)
-      stage.log.push(`the clear: ${JSON.stringify(read)}`)
-      expect(read.least, 'the page is out as it moves').lessThan(0.1)
-      await type(m, 'demo')
-      await ctx.checkpoint('typed-after-faded-clear', {
-        expect: [{ text: 'demo' }]
-      })
+    const empty = await field()
+    await m.tapOn({ point: at(empty.x + 60 * dp, empty.y + 24 * dp) })
+    const keyboard = await keyboardFrame(m)
+    const tall = await pastTop()
+    expect(tall.y, 'the top is behind the header').lessThan(under)
+    const recording = await record(
+      stage,
+      'remove-animations-clear',
+      async mark => {
+        mark('clearing')
+        await m.tapOn({ text: 'Clear E-mail addresses' })
+        await pause(REST_MS)
+        mark('cleared')
+      }
+    )
+    const now = await field()
+    stage.log.push(
+      `keyboard ${JSON.stringify(keyboard)}, field ${JSON.stringify(tall)}, cleared ${JSON.stringify(now)}`
+    )
+    await prove(ctx, m, 'remove-animations-clear.png')
+    expect(now.y, 'the empty field shows').greaterThanOrEqual(under - 2 * dp)
+    expect(clearOf(now, keyboard), 'all of it').equals(true)
+    const rows = pageRows(stage, recording, keyboard.y)
+    const read = fadeRead(framesOf(recording, 'clearing', 'cleared'), rows)
+    stage.log.push(`the clear: ${JSON.stringify(read)}`)
+    expect(read.least, 'the page is out as it moves').lessThan(0.1)
+    await type(m, 'demo')
+    await ctx.checkpoint('typed-after-faded-clear', {
+      expect: [{ text: 'demo' }]
     })
   } finally {
     keep(stage, 'remove-animations-clear')
   }
 }
 
-async function removeAnimationsHeads(ctx: HarnessContext): Promise<void> {
-  const stage = await stageOf(ctx)
-  const { m } = stage
-  await m.setDarkMode({ enabled: false })
+async function removeAnimationsHeads(stage: Stage): Promise<void> {
   const note = await openLastNote(stage)
   const { dp } = stage
   try {
-    await withoutAnimations(stage, async () => {
-      let read: { keyboard: Box; heads: Box } | undefined
-      const recording = await record(
-        stage,
-        'remove-animations-heads',
-        async mark => {
-          read = await writeNote(stage, note, mark)
-        }
-      )
-      const { keyboard, heads } = read!
-      const page = {
-        ...pageRows(stage, recording, keyboard.y),
-        top: Math.round((heads.y + heads.height + 2) * recording.scale)
+    let read: { keyboard: Box; heads: Box } | undefined
+    const recording = await record(
+      stage,
+      'remove-animations-heads',
+      async mark => {
+        read = await writeNote(stage, note, mark)
       }
-      // The cell was cut short, so the table goes sideways too: in the same
-      // fade, its column labels with it.
-      const up = framesOf(recording, 'before', 'raised')
-      faded(stage, up, page, 'the way up')
-      faded(stage, up, labelRows(recording, heads), 'the column labels')
-      // The finger still has the page as it comes back, so no place is asked.
-      const down = fadeRead(framesOf(recording, 'dragging', 'after'), page)
-      stage.log.push(`the way down: ${JSON.stringify(down)}`)
-      expect(down.least, 'the way down: the page is out').lessThan(0.1)
-      // The header's own rows, just over its foot and clear of its title.
-      const foot = Math.round(heads.y * recording.scale)
-      const strip = {
-        top: foot - Math.round(8 * dp * recording.scale),
-        bottom: foot - Math.round(3 * dp * recording.scale)
-      }
-      const read1 = framesOf(recording, 'before', 'after')
-      const fill = (picture: Picture): number[] =>
-        picture.columns.map(column => column[strip.top])
-      // By the pills: the table is all but empty for a frame going sideways.
-      const pills = pillRows(recording, heads)
-      const whole = contrastOf(read1[0], pills) * 0.5
-      const before = fill(read1[0])
-      const off = Math.max(
-        ...read1.map(picture =>
-          Math.max(...fill(picture).map((v, i) => Math.abs(v - before[i])))
-        )
+    )
+    const { keyboard, heads } = read!
+    const page = {
+      ...pageRows(stage, recording, keyboard.y),
+      top: Math.round((heads.y + heads.height + 2) * recording.scale)
+    }
+    // The cell was cut short, so the table goes sideways too: in the same
+    // fade, its column labels with it.
+    const up = framesOf(recording, 'before', 'raised')
+    faded(stage, up, page, 'the way up')
+    faded(stage, up, labelRows(recording, heads), 'the column labels')
+    // The finger still has the page as it comes back, so no place is asked.
+    const down = fadeRead(framesOf(recording, 'dragging', 'after'), page)
+    stage.log.push(`the way down: ${JSON.stringify(down)}`)
+    expect(down.least, 'the way down: the page is out').lessThan(0.1)
+    // The header's own rows, just over its foot and clear of its title.
+    const foot = Math.round(heads.y * recording.scale)
+    const strip = {
+      top: foot - Math.round(8 * dp * recording.scale),
+      bottom: foot - Math.round(3 * dp * recording.scale)
+    }
+    const read1 = framesOf(recording, 'before', 'after')
+    const fill = (picture: Picture): number[] =>
+      picture.columns.map(column => column[strip.top])
+    // By the pills: the table is all but empty for a frame going sideways.
+    const pills = pillRows(recording, heads)
+    const whole = contrastOf(read1[0], pills) * 0.5
+    const before = fill(read1[0])
+    const off = Math.max(
+      ...read1.map(picture =>
+        Math.max(...fill(picture).map((v, i) => Math.abs(v - before[i])))
       )
-      stage.log.push(`the header's fill moves by at most ${off} levels`)
-      expect(off, 'the header keeps its fill in every frame').lessThanOrEqual(6)
-      const out = read1.filter(picture => contrastOf(picture, pills) < whole)
-      const lined = out.filter(({ columns }) => {
-        const line = Array.from(columns[3].slice(foot - 4, foot + 4))
-        return Math.max(...line) - Math.min(...line) >= 3
-      })
-      stage.log.push(
-        `${lined.length} of ${out.length} faded frames have a line`
-      )
-      expect(lined.length, 'the header’s line while the page is out').equals(
-        out.length
-      )
-      await expectSaved(stage, note)
+    )
+    stage.log.push(`the header's fill moves by at most ${off} levels`)
+    expect(off, 'the header keeps its fill in every frame').lessThanOrEqual(6)
+    const out = read1.filter(picture => contrastOf(picture, pills) < whole)
+    const lined = out.filter(({ columns }) => {
+      const line = Array.from(columns[3].slice(foot - 4, foot + 4))
+      return Math.max(...line) - Math.min(...line) >= 3
     })
+    stage.log.push(`${lined.length} of ${out.length} faded frames have a line`)
+    expect(lined.length, 'the header’s line while the page is out').equals(
+      out.length
+    )
+    await expectSaved(stage, note)
   } finally {
     keep(stage, 'remove-animations-heads')
   }
@@ -1435,13 +1390,6 @@ export default defineHarness({
       devices: [{ role: 'phone', needs: ['android-phone'], simulator: 'never' }]
     }
   },
-  // Blocked on every phone until the mesh has one that lists `appearance`: no
-  // emulator stands in, as the keyboard has to be a real one.
-  scenarioNeeds: {
-    'remove-animations': ['appearance'],
-    'remove-animations-clear': ['appearance'],
-    'remove-animations-heads': ['appearance']
-  },
   services: [],
   apps: ['teamstation-android'],
   secrets: [],
@@ -1459,8 +1407,14 @@ export default defineHarness({
     'keyboard-height': keyboardHeight,
     'growing-field': growingField,
     'tall-field': tallField,
-    'remove-animations': removeAnimations,
-    'remove-animations-clear': removeAnimationsClear,
-    'remove-animations-heads': removeAnimationsHeads
+    'remove-animations': async ctx => {
+      await withoutAnimations(ctx, removeAnimations)
+    },
+    'remove-animations-clear': async ctx => {
+      await withoutAnimations(ctx, removeAnimationsClear)
+    },
+    'remove-animations-heads': async ctx => {
+      await withoutAnimations(ctx, removeAnimationsHeads)
+    }
   }
 })

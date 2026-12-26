@@ -1,3 +1,4 @@
+import { masonCommand } from '../../core/masonGap'
 import { eachGrayFrame, frameTimes, videoSize } from '../../core/video'
 import { type Box, boxOf, flatten, type Node } from './keyboardDock'
 
@@ -131,37 +132,37 @@ export function named(nodes: Node[], text: string): Box | undefined {
   )
 }
 
-const checkedOf = (node: Node): boolean | undefined => {
-  const { checked } = node as { checked?: unknown }
-  if (typeof checked === 'boolean') return checked
-  if (checked === 'true') return true
-  return checked === 'false' ? false : undefined
+/** The phone as `withoutMotion` asks it: a Mason command by its name. */
+export interface MotionDevice {
+  command: (name: string, args: object) => Promise<unknown>
 }
 
 /**
- * Android's "Remove animations" switch, read from the tree of Settings'
- * Color and motion page: the first checkable node level with its title.
- * Undefined when the page shows no such row.
+ * Runs `action` with Android's Remove animations on, as Mason sets it on the
+ * phone this session has leased (`setDeviceEmulation`), and puts it back
+ * after, whatever came of it. Mason puts it back as the lease ends too. No
+ * phone lists `appearance` for it, so a Mason that cannot blocks the row here.
  */
-export function animationsSwitch(
-  nodes: Node[]
-): { on: boolean; point: string } | undefined {
-  const title = named(nodes, 'Remove animations')
-  if (title == null) return undefined
-  const middle = title.y + title.height / 2
-  for (const node of nodes) {
-    const box = boxOf(node)
-    const on = checkedOf(node)
-    if (box == null || on == null) continue
-    if (!/Switch|Toggle|CheckBox/i.test(node.type ?? '')) continue
-    // The switch is centred on its row, whose title may have a line under it.
-    if (Math.abs(box.y + box.height / 2 - middle) > title.height * 2) continue
-    return {
-      on,
-      point: `${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`
-    }
+export async function withoutMotion(
+  m: MotionDevice,
+  action: () => Promise<void>
+): Promise<void> {
+  const commands = ['setDeviceEmulation', 'resetDeviceEmulation']
+  const send = async (name: string, args: object): Promise<void> => {
+    await masonCommand(
+      'appearance',
+      { commands },
+      async () => await m.command(name, args)
+    )
   }
-  return undefined
+  try {
+    await send(commands[0], {
+      mediaFeatures: { 'prefers-reduced-motion': 'reduce' }
+    })
+    await action()
+  } finally {
+    await send(commands[1], {})
+  }
 }
 
 /** A stretch of the picture's rows. */
