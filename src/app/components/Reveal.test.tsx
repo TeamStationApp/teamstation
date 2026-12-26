@@ -541,6 +541,74 @@ describe('Reveal, on a page laid out as it is drawn', () => {
     expect(parseFloat(heightOf())).greaterThan(100)
   })
 
+  it('shrinking on a page at its end, leaves the page where it was scrolled to', async () => {
+    await prefer(false)
+    const page = document.createElement('div')
+    page.style.overflowY = 'auto'
+    let tall = 60
+    let top = 0
+    // A page of 1000 and the box in it, in a window of 500, that keeps its
+    // place no further than its end each time it is laid out.
+    const laidOut = (): number => {
+      const box = parseFloat(outer()?.style.height ?? '')
+      const length = 1000 + (Number.isNaN(box) ? tall : box)
+      top = Math.min(top, length - 500)
+      return length
+    }
+    Object.defineProperties(page, {
+      clientHeight: { value: 500 },
+      scrollHeight: { get: laidOut },
+      scrollTop: {
+        get: () => {
+          laidOut()
+          return top
+        },
+        set: (to: number) => {
+          top = to
+          laidOut()
+        }
+      }
+    })
+    const asBefore = laidOutAsDrawn({
+      get r() {
+        laidOut()
+        return tall
+      }
+    })
+    restore = () => {
+      asBefore()
+      page.remove()
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r">
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('24 games scheduled. Choose Send notifications.'))
+    document.body.append(page)
+    page.append(host)
+    const scrollTo = (to: number): void => {
+      page.scrollTop = to
+      page.dispatchEvent(new window.Event('scroll'))
+    }
+    scrollTo(560)
+    tall = 22
+    await render(view('Game rejected.'))
+    expect(heightOf()).equals('60px')
+    expect(top).equals(560)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    expect(page.scrollTop).equals(522)
+    // Away from its end, a page is left as it is.
+    tall = 60
+    await render(view('24 games scheduled. Choose Send notifications.'))
+    await wait(400)
+    scrollTo(300)
+    tall = 22
+    await render(view('Game rejected.'))
+    expect(top).equals(300)
+  })
+
   for (const how of ['resizes', 'swaps'])
     it(`${how} to a taller card by the time that has faded in`, async () => {
       await prefer(false)

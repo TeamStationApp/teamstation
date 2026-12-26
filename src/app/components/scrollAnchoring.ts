@@ -40,3 +40,35 @@ export function holdScrollThisRender(view: HTMLElement): void {
     goOn()
   })
 }
+
+/** Where each page stood as it last told of a scroll. */
+const places = new WeakMap<EventTarget, number>()
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'scroll',
+    ({ target }) => {
+      if (target instanceof HTMLElement) places.set(target, target.scrollTop)
+    },
+    { capture: true, passive: true }
+  )
+
+/**
+ * For a view just measured `lost` shorter, and about to be drawn at its old
+ * height to ease from: measuring laid it out shorter, and a page at its end
+ * was pulled back by that. The function returned, called once the view has its
+ * old height again, puts the page back; none if it was not pulled.
+ */
+export function pulledBack(
+  view: HTMLElement,
+  lost: number
+): (() => void) | undefined {
+  const page = scrollerOf(view)
+  const place = page == null ? undefined : places.get(page)
+  if (page == null || place == null) return undefined
+  const at = page.scrollTop
+  if (at >= place || at < page.scrollHeight - page.clientHeight - 1)
+    return undefined
+  return () => {
+    page.scrollTop = Math.min(place, at + lost)
+  }
+}

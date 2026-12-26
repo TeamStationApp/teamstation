@@ -38,7 +38,7 @@ import {
   withFirstFrameTiming,
   withPacedTiming
 } from './presenceMotion'
-import { holdScrollThisRender } from './scrollAnchoring'
+import { holdScrollThisRender, pulledBack } from './scrollAnchoring'
 import { useMotionPreference } from './useMotionPreference'
 
 /** The height of a view that stands at its children's own. */
@@ -713,7 +713,12 @@ export function Reveal({
       if (before == null || Math.abs(now - before) < 1) return
       if (Platform.OS !== 'web') return
       sizing.current = true
+      const putBack =
+        now < before
+          ? pulledBack(inner.current as unknown as HTMLElement, before - now)
+          : undefined
       pin(inner.current, before, cut)
+      putBack?.()
       height.value = before
       if (swaps && now < before) fadedAt.current = Date.now() + HIDE.duration
       ease(now)
