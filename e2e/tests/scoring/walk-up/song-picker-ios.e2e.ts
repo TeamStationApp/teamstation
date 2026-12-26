@@ -9,6 +9,7 @@ import {
   type Node,
   openCoachApp
 } from '../../../rigs/coach/coachApp'
+import { tapSection } from '../../../rigs/platform/existingPlayerNative'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -70,7 +71,7 @@ function walkUpPhone(m: any): {
       await sleep(400)
     }
     await tap(node => node.type === 'Button' && textOf(node) === 'Tigers')
-    await tap(node => textOf(node) === 'Team')
+    await tapSection(m, 'Team')
     await tap(
       node => node.type === 'Button' && textOf(node).startsWith('Blake B'),
       3500

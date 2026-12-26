@@ -49,11 +49,13 @@ export default defineHarness({
   scenarios: {
     'preparing-while-typing': async ctx => {
       // The form calibrates the device's costs as it opens (local work, no
-      // request): the line shows until that ends, four frames (about 67 ms)
-      // on an iPhone 15, far less than one read of the screen. So the screen
-      // is recorded from before the tap on "Set password" through the first
-      // keys in "New password", and the line is read from every frame of the
-      // recording's first PREPARING_SECONDS.
+      // request), and the line shows until that ends. An Android phone is
+      // still at it once the form has eased open; an iPhone 15 is done in
+      // about 67 ms, before its form can be read, and never needs the line.
+      // So the screen is recorded from before the tap on "Set password"
+      // through the first keys in "New password", the line is read from
+      // every frame of the recording's first PREPARING_SECONDS, and an
+      // iPhone that shows none must have finished preparing.
       const { m } = await openPasswordForm(ctx, { open: false })
       // The line sits under "Confirm new password": with "Set password" low
       // on the screen the form opens under the floating tab bar and the line
@@ -83,15 +85,23 @@ export default defineHarness({
       const seen = frames.find(frame =>
         frame.lines.some(line => line.includes('Preparing password security'))
       )
-      if (seen == null)
+      if (seen == null && ctx.surface !== 'ios-app')
         throw new Error(
           `No frame of the first ${PREPARING_SECONDS} s of preparing.mp4 (${frames.length} read, ${PREPARING_FPS} a second) shows "Preparing password security"`
         )
-      const said = `"Preparing password security" read at ${seen.atSec.toFixed(2)} s of preparing.mp4`
+      const said =
+        seen == null
+          ? 'prepared before the form had opened: no frame shows the line'
+          : `"Preparing password security" read at ${seen.atSec.toFixed(2)} s of preparing.mp4`
       writeFileSync(ctx.artifact('preparing.txt'), `${said}\n`)
       console.log(said)
       await ctx.checkpoint('preparing', {
-        expect: [{ text: 'New password' }, { text: 'Confirm new password' }]
+        expect: [
+          { text: 'New password' },
+          { text: 'Confirm new password' },
+          { text: 'Preparing password security.*', absent: true },
+          { text: 'Retry password preparation', absent: true }
+        ]
       })
     }
   }
