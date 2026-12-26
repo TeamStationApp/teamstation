@@ -15,7 +15,7 @@ import {
 } from './stadiumBoundary'
 import { StadiumDetails } from './StadiumDetails'
 import type { useSurfaceTextures } from './surfaceTextures'
-import type { FieldTeams } from './teamUniform'
+import type { FieldTeam, FieldTeams } from './teamUniform'
 import { groundDepth, TERRAIN } from './terrain'
 
 function sector(radius: number, inner = 0, angle = Math.PI / 4): Shape {
@@ -162,13 +162,18 @@ function Box({
  * reconciling the whole park each time cost a phone part of every tap.
  */
 export const Ballpark = React.memo(BallparkView, sameBallpark)
+/** By its two strings: a logo may be a whole picture, and is not read. */
+function sameTeam(a?: FieldTeam, b?: FieldTeam): boolean {
+  return a?.name === b?.name && a?.logoUrl === b?.logoUrl
+}
 export function sameBallpark(
   a: Parameters<typeof BallparkView>[0],
   b: Parameters<typeof BallparkView>[0]
 ): boolean {
   return (
     a.textures === b.textures &&
-    JSON.stringify(a.teams) === JSON.stringify(b.teams) &&
+    sameTeam(a.teams?.away, b.teams?.away) &&
+    sameTeam(a.teams?.home, b.teams?.home) &&
     JSON.stringify(a.scoreboard) === JSON.stringify(b.scoreboard)
   )
 }

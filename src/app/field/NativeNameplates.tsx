@@ -149,7 +149,7 @@ function Nameplate({
   const moved = useAnimatedStyle(() => {
     const spot = spots.value[id]
     return {
-      opacity: spot?.visible ? 1 : 0,
+      opacity: spot?.visible ? (spot.opacity ?? 1) : 0,
       transform: [{ translateX: spot?.x ?? 0 }, { translateY: spot?.y ?? 0 }]
     }
   })
@@ -170,7 +170,20 @@ function Nameplate({
       : { left: 0, top: 0, ...size }
   return (
     <Animated.View
-      testID={size == null ? 'field-nameplate' : 'scoring-catcher-face'}
+      testID={
+        face.leaving === true
+          ? undefined
+          : size == null
+            ? 'field-nameplate'
+            : 'scoring-catcher-face'
+      }
+      {...(face.leaving === true
+        ? {
+            'aria-hidden': true,
+            accessibilityElementsHidden: true,
+            importantForAccessibility: 'no-hide-descendants'
+          }
+        : {})}
       accessible={size == null ? undefined : true}
       accessibilityLabel={
         size == null

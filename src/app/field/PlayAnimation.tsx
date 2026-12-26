@@ -1,7 +1,13 @@
 /* eslint-disable react/no-unknown-property -- React Three Fiber scene elements. */
 import { useFrame, useThree } from '@react-three/fiber'
 import React, { useEffect, useRef, useState } from 'react'
-import { type Mesh, MeshBasicMaterial, SphereGeometry } from 'three'
+import {
+  type Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  SphereGeometry,
+  type Texture
+} from 'three'
 
 import { scoringAudio } from '../scoring/scoringAudio'
 import {
@@ -261,16 +267,21 @@ export function PlayAnimation({
 }
 
 /**
- * Draws the pitched ball, see-through, on the field's first two frames on the
- * pitch's path, then leaves. Its shader is compiled and its pixels first drawn
- * with the field (a software GPU builds them on the first draw), so the first
- * pitch after the screen opens starts as fast as every later one. `onDrawn`
- * hears once the frame without it has been drawn.
+ * Draws the pitched ball, and a player's plain and cloth parts, see-through,
+ * on the field's first two frames on the pitch's path, then leaves. A player
+ * who fades is see-through, which takes shaders of its own. The shaders are
+ * compiled and their pixels first drawn with the field (a software GPU builds
+ * them on the first draw), so the first pitch after the screen opens starts as
+ * fast as every later one, and the first player to fade waits for none.
+ * `onDrawn` hears once the frame without them has been drawn.
  */
 export function BallWarmup({
-  onDrawn
+  onDrawn,
+  cloth
 }: {
   onDrawn?: () => void
+  /** The players' cloth. */
+  cloth?: Texture
 }): React.ReactElement | null {
   const frames = useRef(0)
   const [drawn, setDrawn] = useState(false)
@@ -294,17 +305,45 @@ export function BallWarmup({
     }
   }, [drawn, invalidate])
   if (drawn) return null
+  const { shape, warmup } = ballParts()
   return (
-    <mesh
-      name="ball-warmup"
-      position={[0, 3, -9]}
-      frustumCulled={false}
-      geometry={ballShape()}
-      material={ballParts().warmup}
-      // Shared parts, never disposed (see `ballParts`).
-      dispose={null}
-    />
+    <>
+      {[
+        { name: 'ball-warmup', material: warmup },
+        ...fadingLooks(cloth).map((material, index) => ({
+          name: `player-warmup-${index}`,
+          material
+        }))
+      ].map(({ name, material }) => (
+        <mesh
+          key={name}
+          name={name}
+          position={[0, 3, -9]}
+          frustumCulled={false}
+          geometry={shape}
+          material={material}
+          // Shared parts, never disposed (see `ballParts`).
+          dispose={null}
+        />
+      ))}
+    </>
   )
+}
+
+/**
+ * A fading player's looks with nothing showing: never disposed, so that their
+ * shaders stay for the figures that use them.
+ */
+const fading: MeshStandardMaterial[] = []
+function fadingLooks(cloth?: Texture): MeshStandardMaterial[] {
+  if (fading.length === 0)
+    for (const map of [null, cloth ?? null])
+      fading.push(
+        new MeshStandardMaterial({ map, transparent: true, opacity: 0 })
+      )
+  // Each field makes its own cloth.
+  if (cloth != null) fading[1].map = cloth
+  return fading
 }
 
 interface BallParts {

@@ -61,6 +61,23 @@ describe('the park', function () {
     })
     expect(sameBallpark(park(1), park(1))).equals(true)
     expect(sameBallpark(park(1), park(2))).equals(false)
+    // A logo may be a whole picture: the teams are compared, not written out.
+    const named = (name: string, logoUrl: string | null): Park => {
+      const team = {
+        name,
+        logoUrl,
+        toJSON: () => {
+          throw new Error('written out')
+        }
+      }
+      return { ...park(1), teams: { away: team, home: team } }
+    }
+    const logo = 'data:image/png;base64,AAAA'
+    const herons = named('Herons', logo)
+    expect(sameBallpark(herons, named('Herons', logo))).equals(true)
+    expect(sameBallpark(herons, named('Herons', null))).equals(false)
+    expect(sameBallpark(herons, named('Foxes', logo))).equals(false)
+    expect(sameBallpark(herons, park(1))).equals(false)
     const other: Park['textures'] = Object.create(null)
     expect(sameBallpark(park(1), { ...park(1), textures: other })).equals(false)
   })
