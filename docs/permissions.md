@@ -502,6 +502,8 @@ A team **competes in** a division when it is on that division's schedule and sta
 
 The rule goes one way. A team with a parent division always competes in it, but a team can compete in a division it has no parent link to (the Falcons in [section 1](#1-leagues-divisions-and-teams)), and competing alone never makes the division its parent.
 
+Teams linked before this rule were made to compete by the upgrade that brought it. It skipped a team that competes in another division of the same season, and one that two divisions of a season are parents of. A site admin finds those under `managedOnly` in `GET /node/ownership-preflight`, and settles each by ending the other participation and adding the team to its division again, or by breaking the parent link.
+
 **Ending the participation of a team the division manages ends both.** An admin of either side does it, and the confirmation says so: "10U also stops managing Tigers, and its administrators lose their access to the team. Scheduled games stay as they are." It is refused when the team would be left with no administrator. Otherwise the admins of both get a notice, "Parent relationships updated". Rosters, games and results stay, and the Auto-Scheduler no longer schedules the team in that division.
 
 **Participation grants bounded scheduling consent.** A division's administrators,

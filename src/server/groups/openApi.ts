@@ -481,7 +481,69 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         summary:
           'Node admin privately reviews ownership, custody and direct-admin cutover conflicts',
         security: [{ bearer: [] }],
-        responses
+        responses: {
+          ...responses,
+          200: {
+            description:
+              'The conflicts and parents of the cutover, and `managedOnly`: each team a division manages that does not play in it, because it has another division of that season. An administrator settles one by ending the other participation and adding the team to its division again, or by removing the management. It never affects `ready`.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['ready', 'conflicts', 'parents', 'managedOnly'],
+                  properties: {
+                    ready: { type: 'boolean' },
+                    conflicts: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['kind', 'id', 'reason'],
+                        properties: {
+                          kind: { type: 'string' },
+                          id: { type: 'string' },
+                          reason: { type: 'string' }
+                        }
+                      }
+                    },
+                    parents: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['teamId', 'divisionId', 'leagueId'],
+                        properties: {
+                          teamId: { type: 'string' },
+                          divisionId: { type: 'string' },
+                          leagueId: { type: ['string', 'null'] }
+                        }
+                      }
+                    },
+                    managedOnly: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: [
+                          'teamId',
+                          'divisionId',
+                          'playsInDivisionIds'
+                        ],
+                        properties: {
+                          teamId: { type: 'string' },
+                          divisionId: { type: 'string' },
+                          playsInDivisionIds: {
+                            type: 'array',
+                            description:
+                              'The division of the same season the team plays in. Empty when two divisions of that season manage it and it plays in neither.',
+                            items: { type: 'string' }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       },
       post: {
         summary:

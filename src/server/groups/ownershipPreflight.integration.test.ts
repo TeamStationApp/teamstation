@@ -3,11 +3,14 @@ import { after, before, describe, it } from 'mocha'
 
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
+import { atomic } from '../db/atomic'
 import {
   analyzeOwnership,
+  type ManagedOnly,
   type OwnershipInput,
   ownershipPreflight
 } from './ownershipPreflight'
+import { addManagement, endParticipation } from './participation'
 
 function fixture(): OwnershipInput {
   return {
@@ -319,6 +322,84 @@ describe('ownership cutover in PostgreSQL', function () {
     expect(await ownershipPreflight(h.db, { dryRun: true })).deep.include({
       ready: true,
       conflicts: []
+    })
+  })
+  it('lists a managed team that does not play until it is settled, and stays ready', async () => {
+    const teamId = 'tem_account'
+    const listed = async (): Promise<ManagedOnly[]> => {
+      const report = await ownershipPreflight(h.db, { dryRun: true })
+      expect(report).deep.include({ ready: true, conflicts: [] })
+      return report.managedOnly
+    }
+    // Both divisions of the season manage it, and it plays in Demo Spring.
+    expect(await listed()).deep.equals([
+      { teamId, divisionId: 's10u', playsInDivisionIds: ['s'] }
+    ])
+    // Playing in neither, it is listed for both, with nowhere to end.
+    const plays = async (active: boolean): Promise<void> => {
+      await h.db
+        .updateTable('division_teams')
+        .set({ active })
+        .where('team_id', '=', teamId)
+        .where('division_id', '=', 's')
+        .execute()
+    }
+    await plays(false)
+    expect(await listed()).deep.equals([
+      { teamId, divisionId: 's', playsInDivisionIds: [] },
+      { teamId, divisionId: 's10u', playsInDivisionIds: [] }
+    ])
+    await plays(true)
+    // A division of another season it plays in is not one to end.
+    await h.db
+      .insertInto('division_teams')
+      .values({ team_id: teamId, division_id: 'guest' })
+      .execute()
+    expect(await listed()).deep.equals([
+      { teamId, divisionId: 's10u', playsInDivisionIds: ['s'] }
+    ])
+    // Neither a merged team nor a placeholder is anybody's to settle.
+    await h.db
+      .insertInto('teams')
+      .values([
+        {
+          id: 'tem_merged',
+          name: 'Demo Merged',
+          league_id: 'l',
+          merged_into: teamId
+        },
+        {
+          id: 'tem_guest',
+          name: 'Demo Guests',
+          league_id: 'l',
+          kind: 'external',
+          custodian_type: 'league',
+          custodian_id: 'l'
+        }
+      ])
+      .execute()
+    await h.db
+      .insertInto('division_team_parents')
+      .values([
+        { team_id: 'tem_merged', division_id: 's' },
+        { team_id: 'tem_guest', division_id: 's' }
+      ])
+      .execute()
+    expect(await listed()).length(1)
+    // Its play in Demo Spring ends, and Demo 10U takes it: settled.
+    await atomic(h.db, async trx => {
+      await endParticipation(
+        trx,
+        { teamId, divisionId: 's' },
+        userIdOfGumbo(101)
+      )
+      await addManagement(trx, [{ teamId, divisionId: 's10u' }])
+    })
+    expect(await listed()).deep.equals([])
+    // Applying again reports it the same way.
+    expect(await ownershipPreflight(h.db, { dryRun: false })).deep.include({
+      alreadyApplied: true,
+      managedOnly: []
     })
   })
 })
