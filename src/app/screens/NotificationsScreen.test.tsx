@@ -2629,6 +2629,43 @@ describe('motion on the Notifications list', function () {
     expect(expandings(card('link')!)).equals(0)
     expect(expandings(card('b')!)).equals(0)
   })
+
+  it('takes no answer to a device approval whose card is leaving', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('b'), row('link', { type: 'chatDeviceApproval' })]
+    const { controller, publish, pressed } = approvalsOf()
+    let decided = 0
+    await mount(
+      <DeviceApprovalContext.Provider value={controller}>
+        <NotificationsScreen
+          client={inbox.client}
+          onOpen={() => undefined}
+          onDecided={() => {
+            decided++
+          }}
+        />
+      </DeviceApprovalContext.Provider>
+    )
+    await publish(waiting('link'))
+    await pageStill()
+    inbox.rows.pending = [row('b')]
+    await refresh()
+    expect(held().map(one => one.open)).deep.equals([true, false])
+    // Drawn while it leaves, and in reach of the keyboard.
+    const buttons = card('link')!.querySelectorAll<HTMLElement>(
+      '[data-testid="notification-approval"] [role="button"]'
+    )
+    expect(buttons).has.length(2)
+    for (const node of buttons)
+      await act(async () => {
+        node.click()
+        await delay(5)
+      })
+    expect(pressed).deep.equals([])
+    expect(decided).equals(0)
+    await pageStill()
+    expect(cards()).deep.equals(['b'])
+  })
 })
 
 describe('words that can grow, on a phone', function () {
@@ -3147,6 +3184,16 @@ describe('motion on a single notice', function () {
       'notice-error moving'
     ])
     expect(deaf('notice-approval')).equals(true)
+    // The keyboard can still press what has the focus.
+    const buttons = block().querySelectorAll<HTMLElement>('[role="button"]')
+    expect(buttons).has.length(2)
+    for (const node of buttons)
+      await act(async () => {
+        node.click()
+        await delay(5)
+      })
+    expect(pressed).deep.equals([])
+    expect(notice.changed).equals(0)
     await pageStill()
     expect(parts()).deep.equals(['notice-error'])
     notice.unread = undefined

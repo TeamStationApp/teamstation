@@ -1,6 +1,7 @@
 import React, {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -24,9 +25,10 @@ import {
 } from '../../common/notifications'
 import {
   DeviceApprovalActions,
+  DeviceApprovalContext,
   useDeviceApprovals
 } from '../chat/DeviceApprovalPrompt'
-import type { ApprovalState } from '../chat/deviceApprovals'
+import type { ApprovalState, DeviceApprovals } from '../chat/deviceApprovals'
 import { Button, Card, Screen } from '../components'
 import { EasedButton } from '../components/EasedButton'
 import { EasingRow } from '../components/EasingRow'
@@ -196,8 +198,9 @@ export function NotificationsScreen({
   const list = lists[mode]
   const { rows, refreshHeld: load, loadMore } = list
   /** Whether it is still listed: its card stays drawn while it collapses. */
-  const listed = (item: Notification): boolean =>
+  const listed = useStableCallback((item: Notification): boolean =>
     rows.some(row => row.requestId === item.requestId)
+  )
   useNoticedRead(load)
   // The person's bell says when what Notifications lists changed.
   useUserTopic('badge', load, undefined, { readNow: false })
@@ -334,6 +337,7 @@ export function NotificationsScreen({
         onDecide={decide}
         onOpen={open}
         onOpenApproval={openApproval}
+        listed={listed}
         onApprovalDecided={approvalDecided}
       />
     ),
@@ -343,6 +347,7 @@ export function NotificationsScreen({
       deciding,
       dismiss,
       dismissing,
+      listed,
       mode,
       open,
       openApproval,
@@ -658,6 +663,8 @@ function NotificationRow(props: {
   onDecide: (item: Notification, action: Deciding['action']) => Promise<void>
   onOpen: (item: Notification) => void
   onOpenApproval: (item: Notification) => void
+  /** Whether it is still in the list, and not a card on its way out. */
+  listed: (item: Notification) => boolean
   onApprovalDecided: () => void
 }): React.ReactElement {
   const { item, mode, dismissing, deciding } = props
@@ -682,6 +689,7 @@ function NotificationRow(props: {
         {item.canAct && (
           <CardApproval
             id={item.requestId}
+            allowed={() => props.listed(item)}
             onDecided={props.onApprovalDecided}
           />
         )}
@@ -917,9 +925,10 @@ function NotificationRow(props: {
 /** A device approval's actions on its card, whose height follows theirs. */
 function CardApproval(props: {
   id: string
+  allowed: () => boolean
   onDecided: () => void
 }): React.ReactElement {
-  const { id, onDecided } = props
+  const { id, allowed, onDecided } = props
   const { state } = useDeviceApprovals()
   return (
     <Expanding
@@ -928,8 +937,40 @@ function CardApproval(props: {
       resize
       style={wordsAlone(state, id) && roomToGrow()}
     >
-      <DeviceApprovalActions id={id} onDecided={onDecided} />
+      <GuardedApproval id={id} allowed={allowed} onDecided={onDecided} />
     </Expanding>
+  )
+}
+
+/**
+ * A device approval's actions where they can be on their way out. A button
+ * that leaves may still have the keyboard's focus, so Approve and Decline ask
+ * `allowed` as they are pressed, and without it do nothing.
+ */
+function GuardedApproval(props: {
+  id: string
+  allowed: () => boolean
+  onDecided: () => void
+}): React.ReactElement {
+  const { id, onDecided } = props
+  const allowed = useStableCallback(props.allowed)
+  const controller = useContext(DeviceApprovalContext)
+  const guarded = useMemo((): DeviceApprovals | undefined => {
+    if (controller == null) return undefined
+    const decide: DeviceApprovals['decide'] = async (which, decision) => {
+      // Rejected, not resolved: nothing was decided, so nobody is told.
+      if (!allowed()) throw new Error('No longer open to an answer')
+      await controller.decide(which, decision)
+    }
+    // The same controller in all else.
+    return Object.create(controller, {
+      decide: { value: decide }
+    }) as DeviceApprovals
+  }, [allowed, controller])
+  return (
+    <DeviceApprovalContext.Provider value={guarded}>
+      <DeviceApprovalActions id={id} onDecided={onDecided} />
+    </DeviceApprovalContext.Provider>
   )
 }
 
@@ -1132,6 +1173,9 @@ function NotificationDetail({
       if (allowed === true) decide(action).catch(() => undefined)
     }
   )
+  const approvable = useStableCallback(
+    (): boolean => item?.canAct === true && !readUnavailable
+  )
   const retry = useStableCallback((): void => {
     if (error !== '') load().catch(() => undefined)
   })
@@ -1181,8 +1225,9 @@ function NotificationDetail({
                   wordsAlone={wordsAlone(approvals, item.requestId)}
                   open={item.canAct && !readUnavailable}
                 >
-                  <DeviceApprovalActions
+                  <GuardedApproval
                     id={item.requestId}
+                    allowed={approvable}
                     onDecided={() => {
                       load().catch(() => undefined)
                       onChanged()
