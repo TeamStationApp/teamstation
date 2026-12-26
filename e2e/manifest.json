@@ -58068,10 +58068,12 @@
       "title": "The pills on a league, season, division or team card are level with its gear and evenly spaced",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroTop.tsx",
         "src/app/components/HeroControls.tsx",
         "src/app/components/SlideSlot.tsx",
         "src/app/components/FollowButton.tsx",
         "src/app/components/useMayManage.ts",
+        "src/app/components/StatGrid.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/SeasonScreen.tsx",
         "src/app/screens/DivisionPresentation.tsx",
@@ -58102,7 +58104,50 @@
         "hidden-element"
       ],
       "manual": false,
-      "sendsNoMail": true,
+      "spec": "schedule/seasons/hero-pills",
+      "file": "e2e/tests/schedule/seasons/hero-pills.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/hero-pills#arrivals-motion",
+      "title": "The pills on a league, season, division or team card are level with its gear and evenly spaced",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroTop.tsx",
+        "src/app/components/HeroControls.tsx",
+        "src/app/components/SlideSlot.tsx",
+        "src/app/components/FollowButton.tsx",
+        "src/app/components/useMayManage.ts",
+        "src/app/components/StatGrid.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
       "spec": "schedule/seasons/hero-pills",
       "file": "e2e/tests/schedule/seasons/hero-pills.e2e.ts"
     },
@@ -58111,6 +58156,7 @@
       "title": "On a phone, the pills on a league, season, division or team card are level with its gear and evenly spaced",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroTop.tsx",
         "src/app/components/HeroControls.tsx",
         "src/app/components/SlideSlot.tsx",
         "src/app/components/FollowButton.tsx",
@@ -58139,6 +58185,68 @@
           ]
         },
         "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/hero-pills-device",
+      "file": "e2e/tests/schedule/seasons/hero-pills-device.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/hero-pills-device#arrivals",
+      "title": "On a phone, the pills on a league, season, division or team card are level with its gear and evenly spaced",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroTop.tsx",
+        "src/app/components/HeroControls.tsx",
+        "src/app/components/SlideSlot.tsx",
+        "src/app/components/FollowButton.tsx",
+        "src/app/components/useMayManage.ts",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
           "devices": [
             {
               "role": "phone",

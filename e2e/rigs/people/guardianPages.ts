@@ -7,6 +7,7 @@ import { isWaitTimeout } from '../../core/masonPage'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, StackControl, WebSession } from '../../core/spec'
 import { waitForCss } from '../../core/webReads'
+import { teamHeroRests } from '../app/heroPage'
 import { centreButtonScript } from './guardianPagesLogic'
 
 /**
@@ -498,6 +499,7 @@ export async function cardColumn(
   if (drawn.width !== size.width || drawn.height !== size.height)
     await session.resize(size)
   await settle(session)
+  await teamHeroRests(session)
   return await session.web.evaluate((team: string) => {
     // The card on top: a covered screen keeps its own card in the DOM. The
     // name sits beside the column, or below it on a narrow card.
