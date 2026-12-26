@@ -27,7 +27,7 @@ import { b64 } from '../chat/keyRecord'
 import { EasingRow } from '../components/EasingRow'
 import { Expanding } from '../components/Expanding'
 import { HeaderSlotProvider } from '../components/headerSlot'
-import { ENTER_MS, STALL_MS } from '../components/stateMotion'
+import { easeInOutCubic, ENTER_MS, STALL_MS } from '../components/stateMotion'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
@@ -2646,8 +2646,10 @@ describe('motion on a single notice', function () {
     await wait(20)
     const share = parseFloat(drawn('notice')!.style.height) / 300
     expect(share).within(0.00001, 0.99999)
-    // What it uncovers is as faint as it is short.
-    expect(Number(drawn('notice')!.style.opacity)).closeTo(share, 0.001)
+    // Under Reduce Motion, as here, it fades in on a straight line while its
+    // height eases in and out.
+    const opacity = Number(drawn('notice')!.style.opacity)
+    expect(easeInOutCubic(opacity)).closeTo(share, 0.001)
     await pageStill()
     expect(text()).includes(invitation.title)
     expect(drawn('invitation-loading')).equals(null)
