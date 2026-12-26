@@ -24,6 +24,7 @@ import {
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { steadily } from '../../test/steadyClock'
 import { initialsOf } from '../components/initials'
+import { SCREENFUL } from '../components/useScreenful'
 import { HOME_LIST_EXPANDED_KEY } from './homeListExpanded'
 import { HomeScreen } from './HomeScreen'
 
@@ -503,8 +504,8 @@ describe('Home Seasons section', () => {
         rowsOn().filter(label => label.startsWith('Majors ')).length
       expect(drawn()).equals(5)
       await press('More divisions')
-      // Thirteen: the five there, and eight that grow in below them.
-      expect(drawn()).equals(13)
+      // The five there, and a screenful that grows in below them.
+      expect(drawn()).equals(5 + SCREENFUL)
       await settle(400)
       expect(drawn()).equals(60)
       await unmount()

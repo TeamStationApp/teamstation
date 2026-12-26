@@ -214,6 +214,34 @@ describe('a view that cross-fades in place when what it shows changes', function
   )
 
   it(
+    'with `sequential`, says which id its layer holds as each is drawn, the new one only once the old has faded out',
+    steadily(async function () {
+      const said: string[] = []
+      const sequence = (id: string): React.ReactElement => (
+        <StateCrossFade
+          id={id}
+          sequential
+          onShown={drawn => {
+            said.push(drawn)
+          }}
+        >
+          <Text>{id}</Text>
+        </StateCrossFade>
+      )
+      await draw(sequence('a'))
+      expect(said).deep.eq(['a'])
+      await draw(sequence('b'))
+      expect(said).deep.eq(['a'])
+      await settle()
+      expect(said).deep.eq(['a', 'b'])
+      // The same id again is nothing new.
+      await draw(sequence('b'))
+      await settle()
+      expect(said).deep.eq(['a', 'b'])
+    })
+  )
+
+  it(
     'with `sequential`, swaps its content in the layer that stays, so what the two share keeps its view and its focus',
     steadily(async function () {
       const list = (id: string, names: string[]): React.ReactElement => (
@@ -260,6 +288,40 @@ describe('a view that cross-fades in place when what it shows changes', function
       await settle()
       expect(row('Bo')).eq(rows[1])
       expect(row('Ann')).eq(null)
+    })
+  )
+
+  it(
+    'with `sequential`, never switches off on a phone what leaves in its place: iOS would take the focus, and the keyboard, from a field in it',
+    steadily(async function () {
+      const os = Platform.OS
+      try {
+        for (const platform of ['web', 'ios', 'android'] as const) {
+          Platform.OS = platform
+          const step = (id: string): React.ReactElement => (
+            <StateCrossFade
+              key={platform}
+              id={id}
+              sequential
+              layerTestID={() => 'layer-only'}
+            >
+              <Text>{id}</Text>
+            </StateCrossFade>
+          )
+          await draw(step('address'))
+          await draw(step('code'))
+          const leaving = layer('only')
+          expect(leaving.textContent).eq('address')
+          expect(leaving.getAttribute('aria-hidden')).eq('true')
+          expect(leaving.style.pointerEvents === 'none', platform).eq(
+            platform === 'web'
+          )
+          await settle()
+          await settle()
+        }
+      } finally {
+        Platform.OS = os
+      }
     })
   )
 

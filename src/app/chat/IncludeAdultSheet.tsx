@@ -3,8 +3,13 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import type { IncludedAdult, TeamStationClient } from '../../common/api'
 import { Button, TextField } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding, useKept } from '../components/Expanding'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
+import { Reveal } from '../components/Reveal'
+import { useStateMotion } from '../components/stateMotion'
+import { SteadyButton } from '../components/SteadyButton'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { getChatStyles } from './chatStyles'
@@ -77,6 +82,13 @@ export function IncludeAdultSheet(
     )
   }
 
+  const { layout } = useStateMotion()
+  const keptPicks = useKept(picked, adult => adult.userId)
+  const heading =
+    asked === ''
+      ? lstrings.chat_include_suggestions
+      : lstrings.chat_include_results
+
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
       <View style={shared.scrim}>
@@ -98,68 +110,96 @@ export function IncludeAdultSheet(
             value={query}
             onChangeText={setQuery}
           />
-          {picked.length > 0 && (
+          <Expanding
+            quiet
+            open={picked.length > 0}
+            gap={theme.rem(theme.spaceSmRem)}
+            resize
+          >
             <View style={shared.actions}>
-              {picked.map(adult => (
-                <Button
-                  key={adult.userId}
-                  label={adult.shortName}
-                  accessibilityLabel={sprintf(
-                    lstrings.chat_include_unpick,
-                    adult.shortName
-                  )}
-                  kind="secondary"
-                  compact
-                  onPress={() => {
-                    toggle(adult)
-                  }}
-                />
-              ))}
-            </View>
-          )}
-          <Text style={shared.sectionLabel}>
-            {asked === ''
-              ? lstrings.chat_include_suggestions
-              : lstrings.chat_include_results}
-          </Text>
-          {failed ? (
-            <Text style={shared.error}>{lstrings.chat_new_failed}</Text>
-          ) : adults == null ? (
-            <Text style={shared.muted}>{lstrings.common_loading}</Text>
-          ) : adults.length === 0 ? (
-            <Text style={shared.muted}>{lstrings.chat_include_none}</Text>
-          ) : (
-            <View accessibilityLabel={lstrings.chat_include_results}>
-              {adults.map(adult => (
-                <Pressable
-                  key={adult.userId}
-                  accessibilityRole="button"
-                  accessibilityLabel={sprintf(
-                    isPicked(adult)
-                      ? lstrings.chat_include_unpick
-                      : lstrings.chat_include_pick,
-                    adult.shortName
-                  )}
-                  accessibilityState={{ selected: isPicked(adult) }}
-                  onPress={() => {
-                    toggle(adult)
-                  }}
-                  style={shared.row}
+              {keptPicks.map(({ key, item: adult, open, appear }) => (
+                // One that leaves fades where it stood, and those after it
+                // ease into its place.
+                <Reveal
+                  key={key}
+                  shown={open}
+                  appear={appear}
+                  still
+                  layout={layout}
                 >
-                  <View style={shared.rowText}>
-                    <Text style={shared.name}>{adult.shortName}</Text>
-                    <Text style={shared.small}>{adult.label}</Text>
-                  </View>
-                  {isPicked(adult) && (
-                    <Icon name="star" color={theme.activeColor} />
-                  )}
-                </Pressable>
+                  <Button
+                    label={adult.shortName}
+                    accessibilityLabel={sprintf(
+                      lstrings.chat_include_unpick,
+                      adult.shortName
+                    )}
+                    kind="secondary"
+                    compact
+                    onPress={() => {
+                      toggle(adult)
+                    }}
+                  />
+                </Reveal>
               ))}
             </View>
-          )}
+          </Expanding>
+          <EasedSwap id={heading}>
+            <Text style={shared.sectionLabel}>{heading}</Text>
+          </EasedSwap>
+          <EasedSwap
+            id={
+              failed
+                ? 'failed'
+                : adults == null
+                  ? 'loading'
+                  : adults.map(adult => adult.userId).join(' ')
+            }
+          >
+            {failed ? (
+              <Text style={shared.error}>{lstrings.chat_new_failed}</Text>
+            ) : adults == null ? (
+              <Text style={shared.muted}>{lstrings.common_loading}</Text>
+            ) : adults.length === 0 ? (
+              <Text style={shared.muted}>{lstrings.chat_include_none}</Text>
+            ) : (
+              <View accessibilityLabel={lstrings.chat_include_results}>
+                {adults.map(adult => (
+                  <EasedSwap
+                    key={adult.userId}
+                    id={isPicked(adult) ? 'picked' : 'not picked'}
+                    sequential
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={sprintf(
+                        isPicked(adult)
+                          ? lstrings.chat_include_unpick
+                          : lstrings.chat_include_pick,
+                        adult.shortName
+                      )}
+                      accessibilityState={{ selected: isPicked(adult) }}
+                      onPress={() => {
+                        toggle(adult)
+                      }}
+                      style={shared.row}
+                    >
+                      <View style={shared.rowText}>
+                        <Text style={shared.name}>{adult.shortName}</Text>
+                        <Text style={shared.small}>{adult.label}</Text>
+                      </View>
+                      {isPicked(adult) && (
+                        <Icon name="star" color={theme.activeColor} />
+                      )}
+                    </Pressable>
+                  </EasedSwap>
+                ))}
+              </View>
+            )}
+          </EasedSwap>
           <View style={shared.actions}>
-            <Button
+            <SteadyButton
               label={lstrings.chat_include_submit}
+              labels={[lstrings.chat_include_submit]}
               kind="primary"
               busy={props.busy}
               disabled={picked.length === 0 || props.busy === true}

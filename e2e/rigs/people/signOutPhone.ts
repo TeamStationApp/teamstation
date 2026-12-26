@@ -24,7 +24,12 @@ export async function signOutFromAccount(m: any): Promise<void> {
         timeout: 60000,
         maxScrolls: 60
       })
-    else await m.swipe({ start: '50%, 60%', end: '50%, 45%', duration: 800 })
+    else
+      await m.swipe({
+        start: next.far ? '50%, 75%' : '50%, 60%',
+        end: next.far ? '50%, 35%' : '50%, 45%',
+        duration: 800
+      })
     await m.waitForAnimationToEnd()
   }
   expect.fail('Sign out never stood clear of the tab bar')

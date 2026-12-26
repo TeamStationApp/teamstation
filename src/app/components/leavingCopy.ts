@@ -1,4 +1,4 @@
-import { Platform } from 'react-native'
+import { Platform, type ViewProps } from 'react-native'
 
 /**
  * For the view of something that is drawn while it goes: on the web it is
@@ -9,4 +9,18 @@ import { Platform } from 'react-native'
  */
 export function useLeavingCopy(leaving: boolean): { inert?: true } {
   return leaving && Platform.OS === 'web' ? { inert: true } : {}
+}
+
+/** Hidden from assistive tech, for what is still drawn while it leaves. */
+export function outOfReach(
+  hidden: boolean
+): Pick<
+  ViewProps,
+  'aria-hidden' | 'accessibilityElementsHidden' | 'importantForAccessibility'
+> {
+  return {
+    'aria-hidden': hidden,
+    accessibilityElementsHidden: hidden,
+    importantForAccessibility: hidden ? 'no-hide-descendants' : 'auto'
+  }
 }

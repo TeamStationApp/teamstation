@@ -11,6 +11,7 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import webMusic, {
   type PlaybackState,
@@ -50,6 +51,7 @@ async function render(props: Partial<WalkUpTabProps> = {}): Promise<void> {
     )
     await delay(20)
   })
+  await motionSettled()
 }
 
 const buttons = (): HTMLElement[] => [
@@ -71,6 +73,7 @@ async function press(label: string): Promise<void> {
     found.click()
     await delay(20)
   })
+  await motionSettled()
 }
 const text = (): string => document.body.textContent ?? ''
 const never = new Promise<RosterEntry[]>(() => undefined)
@@ -363,6 +366,7 @@ describe('the Walk-up tab on a phone', function () {
       music.emit({ kind: 'idle' })
       await delay(5)
     })
+    await motionSettled()
     expect(labels()).includes('Preview')
 
     // And a failure says why.
@@ -371,6 +375,7 @@ describe('the Walk-up tab on a phone', function () {
       music.emit({ kind: 'error', message: 'Playback failed' })
       await delay(5)
     })
+    await motionSettled()
     expect(text()).includes('Playback failed')
     expect(labels()).includes('Preview')
   })
@@ -390,6 +395,7 @@ describe('the Walk-up tab on a phone', function () {
     await coverAndReveal(() => {
       expect(music.stops).deep.equals([0])
     })
+    await motionSettled()
     expect(reads).deep.equals(['t1'])
     expect(labels()).includes('Preview')
   })

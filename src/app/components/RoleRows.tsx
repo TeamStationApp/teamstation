@@ -1,13 +1,20 @@
 import React from 'react'
-import { Animated, Pressable, Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import type { ProfileSection } from '../../common/api'
 import { impliedRoles, type Role, ROLES } from '../../common/roles'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { EasedSwap } from './EasedSwap'
+import { useEasedToggle } from './easedToggle'
 import { ListCard } from './ListCard'
 import { flagLabel } from './RolesModal'
 import { useConfirmedAction } from './useConfirmedAction'
+import { useMotionPreference } from './useMotionPreference'
 
 /** What a row of a person's roles can be given or lose. */
 export type RoleRowKind = Role | 'member' | 'headCoach'
@@ -152,6 +159,18 @@ export function RoleRows(props: RoleRowsProps): React.ReactElement {
             (row !== 'member' || !held || !holdsAdmin || viewer.admin) &&
             (row === 'member' || held || canHoldRoles)
           const label = labelOf(row)
+          const status =
+            impliedBy != null
+              ? sprintf(lstrings.profile_with, labelOf(impliedBy))
+              : playerRow
+                ? lstrings.profile_player
+                : row === 'follower'
+                  ? held
+                    ? lstrings.profile_following
+                    : lstrings.profile_not_following
+                  : held
+                    ? lstrings.profile_held
+                    : lstrings.profile_not_held
           return (
             <View
               key={row}
@@ -159,95 +178,99 @@ export function RoleRows(props: RoleRowsProps): React.ReactElement {
               style={styles.row}
             >
               <Text style={styles.label}>{label}</Text>
-              {changeable && row !== 'follower' ? (
-                <RoleToggle
-                  testID={`role-${section.level}-${row}-switch`}
-                  on={held}
-                  label={label}
-                  disabled={busy || confirmation.busy}
-                  onPress={() => {
-                    if (held)
+              {/* A switch is taller than words: the row's height eases, and
+                  the rows below follow. */}
+              <EasedSwap
+                id={
+                  changeable && row !== 'follower'
+                    ? 'switch'
+                    : canStepDown
+                      ? 'step down'
+                      : status
+                }
+                sequential
+                style={styles.right}
+              >
+                {changeable && row !== 'follower' ? (
+                  <RoleToggle
+                    testID={`role-${section.level}-${row}-switch`}
+                    on={held}
+                    label={label}
+                    disabled={busy || confirmation.busy}
+                    onPress={() => {
+                      if (held)
+                        confirmation.open({
+                          title: `Remove ${label} from ${props.ownerLabel ?? 'this person'}?`,
+                          detail:
+                            row === 'member'
+                              ? `They leave ${section.groups.map(g => g.name).join(', ')} and lose every role held directly there. Roles inherited elsewhere remain.`
+                              : `Their ${label} role on ${section.groups.map(g => g.name).join(', ')} will be removed. Other memberships remain.`,
+                          label: 'Remove',
+                          accessibilityLabel: 'Confirm removal',
+                          run: async () => {
+                            await onRemove(row)
+                          }
+                        })
+                      else if (row === 'headCoach' && section.headCoach != null)
+                        confirmation.open({
+                          title: 'Replace Manager/Head Coach?',
+                          detail: `${props.ownerLabel ?? 'This person'} will replace ${section.headCoach.name}, who will remain a Coach.`,
+                          label: 'Replace',
+                          accessibilityLabel: 'Confirm replacement',
+                          run: async () => {
+                            await onAdd(row)
+                          }
+                        })
+                      else Promise.resolve(onAdd(row)).catch(() => undefined)
+                    }}
+                  />
+                ) : canStepDown ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Step down as ${label}`}
+                    disabled={busy || confirmation.busy}
+                    onPress={() => {
+                      const names = section.groups
+                        .map(group => group.name)
+                        .join(', ')
                       confirmation.open({
-                        title: `Remove ${label} from ${props.ownerLabel ?? 'this person'}?`,
+                        title:
+                          row === 'member'
+                            ? `Leave ${names}?`
+                            : `Step down as ${label}?`,
                         detail:
                           row === 'member'
-                            ? `They leave ${section.groups.map(g => g.name).join(', ')} and lose every role held directly there. Roles inherited elsewhere remain.`
-                            : `Their ${label} role on ${section.groups.map(g => g.name).join(', ')} will be removed. Other memberships remain.`,
-                        label: 'Remove',
-                        accessibilityLabel: 'Confirm removal',
+                            ? `You leave ${names} and lose every role held directly there. An administrator, a coach, or an assistant has to give this back.`
+                            : 'An administrator, a coach, or an assistant has to give this back.',
+                        label: 'Step Down',
+                        accessibilityLabel: 'Step Down',
                         run: async () => {
-                          await onRemove(row)
+                          if (row === 'member') await onLeave?.()
+                          else if (
+                            row === 'coach' ||
+                            row === 'videographer' ||
+                            row === 'scorekeeper' ||
+                            row === 'songkeeper'
+                          )
+                            await onStepDown?.(row)
                         }
                       })
-                    else if (row === 'headCoach' && section.headCoach != null)
-                      confirmation.open({
-                        title: 'Replace Manager/Head Coach?',
-                        detail: `${props.ownerLabel ?? 'This person'} will replace ${section.headCoach.name}, who will remain a Coach.`,
-                        label: 'Replace',
-                        accessibilityLabel: 'Confirm replacement',
-                        run: async () => {
-                          await onAdd(row)
-                        }
-                      })
-                    else Promise.resolve(onAdd(row)).catch(() => undefined)
-                  }}
-                />
-              ) : canStepDown ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Step down as ${label}`}
-                  disabled={busy || confirmation.busy}
-                  onPress={() => {
-                    const names = section.groups
-                      .map(group => group.name)
-                      .join(', ')
-                    confirmation.open({
-                      title:
-                        row === 'member'
-                          ? `Leave ${names}?`
-                          : `Step down as ${label}?`,
-                      detail:
-                        row === 'member'
-                          ? `You leave ${names} and lose every role held directly there. An administrator, a coach, or an assistant has to give this back.`
-                          : 'An administrator, a coach, or an assistant has to give this back.',
-                      label: 'Step Down',
-                      accessibilityLabel: 'Step Down',
-                      run: async () => {
-                        if (row === 'member') await onLeave?.()
-                        else if (
-                          row === 'coach' ||
-                          row === 'videographer' ||
-                          row === 'scorekeeper' ||
-                          row === 'songkeeper'
-                        )
-                          await onStepDown?.(row)
-                      }
-                    })
-                  }}
-                >
-                  <Text style={styles.stepDown}>Step Down</Text>
-                </Pressable>
-              ) : (
-                <Text
-                  style={
-                    held || impliedBy != null || playerRow
-                      ? styles.held
-                      : styles.notHeld
-                  }
-                >
-                  {impliedBy != null
-                    ? sprintf(lstrings.profile_with, labelOf(impliedBy))
-                    : playerRow
-                      ? lstrings.profile_player
-                      : row === 'follower'
-                        ? held
-                          ? lstrings.profile_following
-                          : lstrings.profile_not_following
-                        : held
-                          ? lstrings.profile_held
-                          : lstrings.profile_not_held}
-                </Text>
-              )}
+                    }}
+                  >
+                    <Text style={styles.stepDown}>Step Down</Text>
+                  </Pressable>
+                ) : (
+                  <Text
+                    style={
+                      held || impliedBy != null || playerRow
+                        ? styles.held
+                        : styles.notHeld
+                    }
+                  >
+                    {status}
+                  </Text>
+                )}
+              </EasedSwap>
             </View>
           )
         })}
@@ -272,18 +295,30 @@ function RoleToggle(props: {
   const { testID, on, label, disabled, onPress } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const [position] = React.useState(() => new Animated.Value(on ? 1 : 0))
-  React.useEffect(() => {
-    const slide = Animated.timing(position, {
-      toValue: on ? 1 : 0,
-      duration: 150,
-      useNativeDriver: false
-    })
-    slide.start()
-    return () => {
-      slide.stop()
-    }
-  }, [on, position])
+  // The thumb and the track go by one value. With Reduce Motion on, the thumb
+  // fades out at one end and in at the other as the colour changes.
+  const flipped = useEasedToggle(on)
+  const reduced = useMotionPreference(true)
+  const { dangerColor: off, successColor: lit } = theme
+  const track = useAnimatedStyle(
+    () => ({
+      backgroundColor: interpolateColor(flipped.value, [0, 1], [off, lit])
+    }),
+    [off, lit]
+  )
+  const thumb = useAnimatedStyle(
+    () => ({
+      opacity: reduced ? Math.abs(1 - 2 * flipped.value) : 1,
+      transform: [
+        {
+          translateX:
+            (reduced ? Math.round(flipped.value) : flipped.value) *
+            (TRACK_WIDTH - THUMB_SIZE - 2 * THUMB_INSET)
+        }
+      ]
+    }),
+    [reduced]
+  )
   return (
     <Pressable
       testID={testID}
@@ -296,28 +331,9 @@ function RoleToggle(props: {
       onPress={onPress}
       style={[styles.toggle, disabled && styles.disabled]}
     >
-      <View
-        style={[
-          styles.track,
-          { backgroundColor: on ? theme.successColor : theme.dangerColor }
-        ]}
-      >
-        <Animated.View
-          style={[
-            styles.thumb,
-            {
-              transform: [
-                {
-                  translateX: position.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0, TRACK_WIDTH - THUMB_SIZE - 2 * THUMB_INSET]
-                  })
-                }
-              ]
-            }
-          ]}
-        />
-      </View>
+      <Animated.View style={[styles.track, track]}>
+        <Animated.View style={[styles.thumb, thumb]} />
+      </Animated.View>
     </Pressable>
   )
 }
@@ -339,6 +355,7 @@ function labelOf(row: RoleRowKind | 'follower'): string {
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  right: { alignItems: 'flex-end', marginLeft: 'auto' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -347,7 +364,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     padding: theme.rem(theme.cardContentInsetRem)
   },
   label: {
-    flex: 1,
+    // As wide as its words: what changes beside it moves nothing.
+    flexShrink: 1,
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1),
     fontWeight: '600',

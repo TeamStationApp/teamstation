@@ -17,7 +17,8 @@ afterEach(async () => {
 })
 async function settle(): Promise<void> {
   await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 40))
+    // Long enough for the button's own look to have changed over.
+    await new Promise(resolve => setTimeout(resolve, 450))
   })
 }
 function control(label: string): HTMLElement | undefined {
