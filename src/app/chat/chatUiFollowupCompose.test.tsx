@@ -18,6 +18,7 @@ import * as browserFiles from './chatFiles'
 import type {
   ChatDropTargetProps,
   PickedFile,
+  PrepareFiles,
   StagedFile
 } from './chatFileTypes'
 import { ChatListScreen } from './ChatListScreen'
@@ -204,16 +205,20 @@ describe('chat desktop file drop target', function () {
   it('shows one translucent white TeamStation overlay with exact copy for file-only drags', async function () {
     await render(<ChatDropTarget {...dropProps()} />)
     expect((await drag('dragenter', transfer())).defaultPrevented).equals(true)
-    expect(overlay()?.textContent).equals('Attaching file to chat')
+    expect(overlay()?.textContent).equals('Drop to attach')
     expect(
       document.querySelectorAll('[data-testid="chat-drop-overlay"]')
     ).length(1)
     expect(document.querySelector('[aria-label="TeamStation"]')).not.equals(
       null
     )
-    expect(getComputedStyle(overlay()!).backgroundColor).equals(
-      'rgba(255, 255, 255, 0.82)'
-    )
+    // The theme's card, seen through; the words on it are not.
+    const card = getComputedStyle(overlay()!.firstElementChild!)
+    expect([card.backgroundColor, card.opacity]).deep.equals([
+      'rgb(255, 255, 255)',
+      '0.92'
+    ])
+    expect(getComputedStyle(overlay()!).opacity).equals('1')
     const data = transfer()
     expect((await drag('dragover', data)).defaultPrevented).equals(true)
     expect(data.dropEffect).equals('copy')
@@ -318,7 +323,7 @@ describe('chat desktop file drop target', function () {
   })
 
   it('prepares ordered files without sending and rejects blocked drops with current props while preventing navigation', async function () {
-    const works: Array<(remaining: number) => Promise<PickedFile[]>> = []
+    const works: Array<Parameters<PrepareFiles>[0]> = []
     const rejected: string[] = []
     const props = dropProps({
       onPrepare: work => works.push(work),
@@ -330,10 +335,11 @@ describe('chat desktop file drop target', function () {
         .defaultPrevented
     ).equals(true)
     expect(works).length(1)
-    expect((await works[0](2)).map(chosen => chosen.fileName)).deep.equals([
-      'first.pdf',
-      'second.pdf'
-    ])
+    expect(
+      (await works[0](2, new AbortController().signal)).map(
+        chosen => chosen.fileName
+      )
+    ).deep.equals(['first.pdf', 'second.pdf'])
     expect(overlay()).equals(null)
     await render(
       <ChatDropTarget
@@ -450,7 +456,16 @@ describe('chat composer current send state', function () {
     })
     expect(sends).equals(1)
     for (const patch of [
-      { preparing: true },
+      {
+        preparations: [
+          {
+            id: 1,
+            status: 'running' as const,
+            retry: () => {},
+            cancel: () => {}
+          }
+        ]
+      },
       { sending: true },
       { enabled: false }
     ]) {
@@ -2368,9 +2383,7 @@ describe('chat conversation shared file preparation and sending', function () {
         })
       ])
     )
-    expect(document.body.textContent).contains(
-      'That attachment could not be opened.'
-    )
+    expect(document.body.textContent).contains('Could not open file.')
     expect(
       document.querySelector('[data-testid="chat-attachment-chip"]')
     ).equals(null)
@@ -2384,9 +2397,7 @@ describe('chat conversation shared file preparation and sending', function () {
     })
     await press('Attach')
     await press('File')
-    expect(document.body.textContent).contains(
-      'That attachment could not be opened.'
-    )
+    expect(document.body.textContent).contains('Could not open file.')
     expect(engine.calls).deep.equals([])
   })
 
@@ -2403,9 +2414,7 @@ describe('chat conversation shared file preparation and sending', function () {
     expect(
       document.querySelector('[data-testid="chat-attachment-chip"]')
     ).equals(null)
-    expect(document.body.textContent).not.contains(
-      'That attachment could not be opened.'
-    )
+    expect(document.body.textContent).not.contains('Could not open file.')
     for (const composer of ['closed', 'readOnly', 'locked'] as const) {
       await act(async () => {
         engine.update('cnv_aurora', { composer })
@@ -2881,9 +2890,7 @@ describe('review3 started picker stale lifetime', function () {
       expect(input().value).equals('Next screen caption')
       expect(button('Attach').getAttribute('aria-disabled')).not.equals('true')
       expect(button('Send').getAttribute('aria-disabled')).not.equals('true')
-      expect(document.body.textContent).not.contains(
-        'That attachment could not be opened.'
-      )
+      expect(document.body.textContent).not.contains('Could not open file.')
     } finally {
       process.removeListener('unhandledRejection', capture)
     }

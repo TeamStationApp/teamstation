@@ -6,6 +6,7 @@ import {
 import { PermissionsAndroid, Platform } from 'react-native'
 import ReactNativeBlobUtil from 'react-native-blob-util'
 import {
+  type Asset,
   type ImagePickerResponse,
   launchCamera,
   launchImageLibrary
@@ -50,9 +51,29 @@ async function readBytes(uri: string, fileName: string): Promise<Uint8Array> {
   return toByteArray(base64)
 }
 
+/**
+ * What a picker names a file whose own name it does not tell: the iPhone's an
+ * identifier, Android's the number of its row in the library.
+ */
+const MADE_UP =
+  /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d+)(\.[a-z0-9]+)?$/i
+
+/**
+ * What a picked photo or video is called: its own name, or "Photo" or "Video"
+ * where the picker has none. iOS would tell a photo's name only to an app that
+ * may read the whole library.
+ */
+function nameOf({ fileName, type, duration }: Asset): string {
+  const madeUp = fileName == null ? undefined : MADE_UP.exec(fileName)
+  if (fileName != null && madeUp == null) return fileName
+  const video = type?.startsWith('video/') === true || duration != null
+  return `${video ? lstrings.chat_video_label : lstrings.chat_photo_label}${madeUp?.[1] ?? ''}`
+}
+
 async function pickedMedia(
   answer: ImagePickerResponse,
-  remaining: number
+  remaining: number,
+  signal: AbortSignal | undefined
 ): Promise<PickedFile[]> {
   if (answer.didCancel === true) return []
   if (answer.errorCode != null)
@@ -62,7 +83,7 @@ async function pickedMedia(
     answer.assets
       .filter(asset => asset.uri != null)
       .map(asset => ({
-        fileName: asset.fileName ?? 'photo',
+        fileName: nameOf(asset),
         size: asset.fileSize ?? 0
       })),
     remaining
@@ -70,10 +91,11 @@ async function pickedMedia(
   if (problem != null) throw new Error(problem)
   const picked: PickedFile[] = []
   for (const asset of answer.assets) {
+    if (signal?.aborted === true) return []
     if (asset.uri == null) continue
     if (asset.uri.trim() === '')
       throw new Error(lstrings.chat_attachment_failed)
-    const fileName = asset.fileName ?? 'photo'
+    const fileName = nameOf(asset)
     picked.push({
       bytes: await readBytes(asset.uri, fileName),
       contentType: contentTypeOf(fileName, asset.type),
@@ -88,7 +110,10 @@ async function pickedMedia(
   return picked
 }
 
-async function fromFiles(remaining: number): Promise<PickedFile[]> {
+async function fromFiles(
+  remaining: number,
+  signal: AbortSignal | undefined
+): Promise<PickedFile[]> {
   let documents: DocumentPickerResponse[]
   try {
     documents = await pick({ allowMultiSelection: false })
@@ -107,6 +132,7 @@ async function fromFiles(remaining: number): Promise<PickedFile[]> {
   if (problem != null) throw new Error(problem)
   const picked: PickedFile[] = []
   for (const document of documents) {
+    if (signal?.aborted === true) return []
     const fileName = document.name ?? 'file'
     const [copy] = await keepLocalCopy({
       files: [{ uri: document.uri, fileName: safeFileName(fileName) }],
@@ -129,15 +155,16 @@ async function fromFiles(remaining: number): Promise<PickedFile[]> {
 /** Opens Photos, Camera or File and returns an empty list on cancellation. */
 export async function pickFiles(
   source: PickSource,
-  remaining = MAX_ATTACHMENTS
+  remaining = MAX_ATTACHMENTS,
+  signal?: AbortSignal
 ): Promise<PickedFile[]> {
-  if (source === 'files') return await fromFiles(remaining)
+  if (source === 'files') return await fromFiles(remaining, signal)
   if (source === 'photos') {
     const result = await launchImageLibrary({
       mediaType: 'mixed',
       selectionLimit: 1
     })
-    return await pickedMedia(result, remaining)
+    return await pickedMedia(result, remaining, signal)
   }
   if (Platform.OS === 'android') {
     const permission = await PermissionsAndroid.request(
@@ -151,9 +178,10 @@ export async function pickFiles(
     throw new Error(lstrings.chat_camera_permission)
   if (result.errorCode === 'camera_unavailable')
     throw new Error(lstrings.chat_camera_unavailable)
-  const captured = await pickedMedia(result, remaining)
+  const captured = await pickedMedia(result, remaining, signal)
   if (
     result.didCancel !== true &&
+    signal?.aborted !== true &&
     (captured.length !== 1 || captured[0].bytes.length === 0)
   )
     throw new Error(lstrings.chat_attachment_failed)

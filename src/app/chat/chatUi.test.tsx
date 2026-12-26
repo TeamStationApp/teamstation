@@ -1529,8 +1529,8 @@ describe('a conversation', function () {
           image.getAttribute('src')?.startsWith('blob:photo.jpg') === true
       )
     )
-    expect(text()).contains('That attachment could not be opened.')
-    expect(text()).contains('19.6 MB')
+    expect(text()).contains('Could not open file.')
+    expect(text()).contains('clip.mp4')
     await press('Open clip.mp4')
     await until('the video', () => document.querySelector('video') != null)
     expect(document.querySelector('video')?.getAttribute('src')).equals(
@@ -1541,7 +1541,7 @@ describe('a conversation', function () {
     await press('Save broken.pdf')
     await until(
       'the failure',
-      () => text().split('That attachment could not be opened.').length === 3
+      () => text().split('Could not open file.').length === 3
     )
     expect(engine.calls).includes('openAttachment clip.mp4')
     await act(async () => {
@@ -2522,7 +2522,7 @@ describe('an attachment on its own', function () {
         attachment={attachment()}
         engine={engine}
         files={fakeFiles(log)}
-        maxWidth={320}
+        side={130}
       />
     )
     const box = labelled('photo.jpg')
