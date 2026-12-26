@@ -170,12 +170,18 @@ describe('the division page', () => {
       relationship: 'participation'
     })
     await press('Add team')
+    expect(document.body.textContent).includes(
+      "Demo Spring becomes the team's parent: its administrators manage the team, and the team plays in Demo Spring."
+    )
     await press('Team this division manages')
     expect(links.at(-1)).deep.include({
       targetKind: 'team',
       relationship: 'parent'
     })
     await press('Create team')
+    expect(document.body.textContent).includes(
+      'A team managed by Demo Spring that plays in it.'
+    )
     await press('Team')
     expect(created.at(-1)).equals('team')
     await press('Create team')

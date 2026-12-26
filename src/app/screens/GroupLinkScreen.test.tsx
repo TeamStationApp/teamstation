@@ -388,6 +388,81 @@ describe('what the link screen is called', () => {
     expect(document.body.textContent).not.includes('Competition memberships')
   })
 
+  it('says a team a division manages plays in it, from either side, and of no other link', async () => {
+    const PLAYS =
+      "The division's administrators manage the team, and the team plays in the division. Games stay unchanged."
+    const team = { kind: 'team' as const, id: 'tem_demo' }
+    const division = { kind: 'division' as const, id: standalone.id }
+    for (const [subject, targetKind, direction] of [
+      [division, 'team', 'children'],
+      [team, 'division', 'parents']
+    ] as const) {
+      await mount(linkClient([]), {
+        subject,
+        targetKind,
+        direction,
+        relationship: 'parent'
+      })
+      expect(heading()).equals('Add a management relationship')
+      expect(shownText()).includes(PLAYS)
+      expect(shownText()).not.includes(ROLES)
+      await act(async () => root?.unmount())
+    }
+    for (const [subject, targetKind, direction] of [
+      [team, 'league', 'parents'],
+      [division, 'league', 'parents'],
+      [{ kind: 'league', id: league.id }, 'team', 'children']
+    ] as const) {
+      await mount(linkClient([]), {
+        subject,
+        targetKind,
+        direction,
+        relationship: 'parent'
+      })
+      expect(shownText()).includes(
+        `${ROLES} Competition memberships and games stay unchanged.`
+      )
+      expect(shownText()).not.includes(PLAYS)
+      await act(async () => root?.unmount())
+    }
+  })
+
+  it("shows the server's review of a team that joins a division, line for line", async () => {
+    const api = linkClient([])
+    const owls = asPublicGroup({
+      kind: 'team',
+      id: 'tem_owls',
+      name: 'Owls',
+      imageUrl: null,
+      locality: null
+    })
+    api.ownGroups = async () => [owls]
+    const lines = [
+      'Add Demo Standalone as parent of Owls',
+      'Owls also plays in Demo Standalone.',
+      'Rosters, games and results are preserved.'
+    ]
+    api.parentPreview = async actions => ({
+      actions,
+      effects: actions,
+      expected: {},
+      explanation: lines
+    })
+    await mount(api, {
+      subject: { kind: 'division', id: standalone.id },
+      targetKind: 'team',
+      relationship: 'parent',
+      direction: 'children'
+    })
+    await press('Choose Owls')
+    const shown = shownText()
+    // The change itself is also listed among the batch's changes, below.
+    for (const [index, line] of lines.entries())
+      expect(shown.split(line).length - 1, line).equals(index === 0 ? 2 : 1)
+    expect(shown.indexOf(lines[1])).greaterThan(shown.indexOf(lines[0]))
+    expect(shown.indexOf(lines[2])).greaterThan(shown.indexOf(lines[1]))
+  })
+
   it('says on the review card that joining the league shares roles, in a season or in none', async () => {
     const joins =
       'Joining Demo League shares roles and permissions: its administrators can manage Demo Standalone.'
@@ -429,11 +504,13 @@ describe('what the link screen is called', () => {
   })
 
   it('keeps Add a management relationship for every other parent', async () => {
-    for (const [kind, targetKind, direction] of [
-      ['league', 'team', 'children'],
-      ['division', 'team', 'children'],
-      ['division', 'league', 'parents'],
-      ['team', 'division', 'parents']
+    const PLAYS =
+      "The division's administrators manage the team, and the team plays in the division."
+    for (const [kind, targetKind, direction, about] of [
+      ['league', 'team', 'children', ROLES],
+      ['division', 'team', 'children', PLAYS],
+      ['division', 'league', 'parents', ROLES],
+      ['team', 'division', 'parents', PLAYS]
     ] as const) {
       await mount(linkClient([]), {
         subject: { kind, id: 'subject' },
@@ -443,7 +520,7 @@ describe('what the link screen is called', () => {
       })
       const name = `${kind} ${direction} ${targetKind}`
       expect(heading(), name).equals('Add a management relationship')
-      expect(document.body.textContent, name).includes(ROLES)
+      expect(document.body.textContent, name).includes(about)
       await act(async () => root?.unmount())
       document.body.replaceChildren()
     }

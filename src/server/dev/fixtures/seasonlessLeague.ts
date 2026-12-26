@@ -1,4 +1,6 @@
 import { makeId } from '../../../common/ids'
+import { atomic } from '../../db/atomic'
+import { addManagement } from '../../groups/participation'
 import { coordinateColumns } from '../../location/places'
 import { grantStartingCredits } from '../../sponsors/credits'
 import {
@@ -350,13 +352,12 @@ export async function runSeasonlessLeague(
   await plays(ids.tigers, [ids.twelveU, ids.minors])
   await plays(ids.owls, [ids.tenU, ids.twelveU])
   // Each reports to a division of its league.
-  await db
-    .insertInto('division_team_parents')
-    .values([
-      { team_id: ids.tigers, division_id: ids.twelveU },
-      { team_id: ids.owls, division_id: ids.tenU }
+  await atomic(db, async trx => {
+    await addManagement(trx, [
+      { teamId: ids.tigers, divisionId: ids.twelveU },
+      { teamId: ids.owls, divisionId: ids.tenU }
     ])
-    .execute()
+  })
 
   // Labor Day Classic, in no league.
   ids.laborDay = await division(

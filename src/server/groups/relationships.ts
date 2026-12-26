@@ -19,11 +19,18 @@ import { supersedeDatedRequests } from '../seasons/dates'
 import { refuseSeasonConflict } from '../seasons/divisionConflict'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { effectiveAdminIds, requireAdministrator } from './adminGuard'
+import {
+  addManagement,
+  refuseManagementConflict,
+  type TeamDivision
+} from './participation'
 import { canAdminister, currentActor } from './rights'
 
 interface Graph {
   teams: Map<string, { leagueId: string | null; parents: Set<string> }>
   divisions: Map<string, string | null>
+  /** The season each division is in, null for none. */
+  divisionSeasons: Map<string, string | null>
   ranges: Map<
     string,
     { startsOn: string | null; endsOn: string | null; timezone: string }
@@ -50,7 +57,14 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
     .execute()
   const divisions = await db
     .selectFrom('divisions')
-    .select(['id', 'league_id', 'starts_on', 'ends_on', 'timezone'])
+    .select([
+      'id',
+      'league_id',
+      'starts_on',
+      'ends_on',
+      'timezone',
+      'season_id'
+    ])
     .execute()
   const leagues = await db.selectFrom('leagues').select('id').execute()
   const seasons = await db
@@ -76,6 +90,7 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
       ])
     ),
     divisions: new Map(divisions.map(row => [row.id, row.league_id])),
+    divisionSeasons: new Map(divisions.map(row => [row.id, row.season_id])),
     ranges: new Map(
       divisions.map(row => [
         row.id,
@@ -153,11 +168,79 @@ function byIdentity(a: ParentEffect, b: ParentEffect): number {
   )
 }
 
-/** Preview includes every implied removal/adoption; no competition or game table is touched. */
+/** The groups' names, by `groupKey`: one query for each kind. */
+async function groupNames(
+  db: Kysely<Database>,
+  refs: readonly GroupRef[]
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>()
+  for (const [kind, table] of [
+    ['league', 'leagues'],
+    ['division', 'divisions'],
+    ['team', 'teams']
+  ] as const) {
+    const ids = refs.filter(ref => ref.kind === kind).map(ref => ref.id)
+    if (ids.length === 0) continue
+    const rows = await db
+      .selectFrom(table)
+      .select(['id', 'name'])
+      .where('id', 'in', ids)
+      .execute()
+    for (const { id, name } of rows) names.set(groupKey({ kind, id }), name)
+  }
+  return names
+}
+
+/**
+ * The season a batch puts a division in as this effect brings it into a
+ * league: the one its attach names, or none.
+ */
+function seasonJoined(
+  actions: readonly ParentAction[],
+  { child, parent }: ParentEffect
+): string | null {
+  return (
+    actions.find(
+      action =>
+        action.operation === 'attach' &&
+        action.child.id === child.id &&
+        action.parent.id === parent.id
+    )?.seasonId ?? null
+  )
+}
+
+/** A batch of parent changes worked out: its preview, and what it means for play. */
+interface ParentPlan {
+  preview: ParentPreview
+  /**
+   * The teams and divisions an attach joins, and still does once the whole
+   * batch is applied. Each team plays in its division from then on, also
+   * where the division managed it before and it did not play.
+   */
+  managed: TeamDivision[]
+  /**
+   * The participations that end: the batch takes the team out of the division
+   * and attaches it to another of the same season.
+   */
+  left: TeamDivision[]
+}
+
+/**
+ * The preview includes every implied removal and adoption, and refuses a
+ * batch that would have a team play in two divisions of one season. It
+ * writes nothing.
+ */
 export async function previewParents(
   db: Kysely<Database>,
   actions: ParentAction[]
 ): Promise<ParentPreview> {
+  return (await planParents(db, actions)).preview
+}
+
+async function planParents(
+  db: Kysely<Database>,
+  actions: ParentAction[]
+): Promise<ParentPlan> {
   const original = await graph(db)
   // A copy, never a second read: a group made between two reads would be in
   // one and not the other.
@@ -168,6 +251,8 @@ export async function previewParents(
   const seasons = new Map<string, string>()
   /** Each division joining a season here, with that season's id. */
   const joining = new Map<string, string>()
+  /** Each team and division an attach joins, whatever comes after it. */
+  const attached = new Map<string, TeamDivision>()
   for (const action of actions) {
     state(original, action.child)
     state(original, action.parent)
@@ -217,6 +302,10 @@ export async function previewParents(
           const league = proposed.divisions.get(action.parent.id)!
           team.leagueId ??= league
           team.parents.add(action.parent.id)
+          attached.set(`${action.child.id} ${action.parent.id}`, {
+            teamId: action.child.id,
+            divisionId: action.parent.id
+          })
         } else team.parents.delete(action.parent.id)
       } else if (action.operation === 'attach') {
         if (team.leagueId != null && team.leagueId !== action.parent.id)
@@ -285,41 +374,53 @@ export async function previewParents(
     )
   }
   effects.sort(byIdentity)
-  const groupName = async (ref: GroupRef): Promise<string> =>
-    (
-      await db
-        .selectFrom(
-          ref.kind === 'league'
-            ? 'leagues'
-            : ref.kind === 'division'
-              ? 'divisions'
-              : 'teams'
-        )
-        .select('name')
-        .where('id', '=', ref.id)
-        .executeTakeFirstOrThrow()
-    ).name
-  const descriptions = await Promise.all(
-    effects.map(
-      async effect =>
-        `${effect.operation === 'detach' ? 'Remove' : 'Add'} ${await groupName(effect.parent)} as parent of ${await groupName(effect.child)}`
-    )
+  const { managed, left, joined, seasonsChanged } = await planPlay(db, {
+    actions,
+    effects,
+    // Those the team still has once every action is applied, in order.
+    managed: [...attached.values()].filter(({ teamId, divisionId }) =>
+      proposed.teams.get(teamId)!.parents.has(divisionId)
+    ),
+    seasons: original.divisionSeasons
+  })
+  const divisionsAffected = [...affected.values()].filter(
+    ref => ref.kind === 'division'
   )
-  const periods = await Promise.all(
-    [...affected.values()]
-      .filter(ref => ref.kind === 'division')
-      .map(async ref => {
-        // One joining a season takes its dates, which accepting gives it.
-        const seasonId = joining.get(ref.id)
-        if (seasonId != null) {
-          const season = original.seasons.get(seasonId)!
-          return `${await groupName(ref)} takes ${season.name}’s dates: ${formatDateRange(season.startsOn, season.endsOn)} (${season.timezone}).`
-        }
-        const range = original.ranges.get(ref.id)!
-        return `${await groupName(ref)} reference time frame: ${formatDateRange(range.startsOn, range.endsOn)} (${range.timezone}).`
-      })
+  // Every team and division that starts or stops playing is in the batch.
+  const names = await groupNames(db, [
+    ...effects.flatMap(effect => [effect.child, effect.parent]),
+    ...affected.values()
+  ])
+  const groupName = (ref: GroupRef): string => names.get(groupKey(ref))!
+  const pairNames = (pair: TeamDivision): [team: string, division: string] => [
+    groupName({ kind: 'team', id: pair.teamId }),
+    groupName({ kind: 'division', id: pair.divisionId })
+  ]
+  const descriptions = effects.map(
+    effect =>
+      `${effect.operation === 'detach' ? 'Remove' : 'Add'} ${groupName(effect.parent)} as parent of ${groupName(effect.child)}`
   )
-  return {
+  const plays = [
+    ...left.map(pair => {
+      const [team, division] = pairNames(pair)
+      return `${team} stops playing in ${division}.`
+    }),
+    ...joined.map(pair => {
+      const [team, division] = pairNames(pair)
+      return `${team} also plays in ${division}.`
+    })
+  ]
+  const periods = divisionsAffected.map(ref => {
+    // One joining a season takes its dates, which accepting gives it.
+    const seasonId = joining.get(ref.id)
+    if (seasonId != null) {
+      const season = original.seasons.get(seasonId)!
+      return `${groupName(ref)} takes ${season.name}’s dates: ${formatDateRange(season.startsOn, season.endsOn)} (${season.timezone}).`
+    }
+    const range = original.ranges.get(ref.id)!
+    return `${groupName(ref)} reference time frame: ${formatDateRange(range.startsOn, range.endsOn)} (${range.timezone}).`
+  })
+  const preview: ParentPreview = {
     actions,
     effects,
     expected: Object.fromEntries(
@@ -332,23 +433,128 @@ export async function previewParents(
     // `effects.length` leading lines as the changes being decided.
     explanation: [
       ...descriptions,
-      ...(effects.some(
-        effect =>
-          effect.child.kind === 'division' && effect.parent.kind === 'league'
-      )
-        ? [
-            'Changing a division’s league clears its umpire requirements, assignments, credits and custom umpire notes. Competition memberships, rosters, games and results are preserved.'
-          ]
-        : [
-            'Only management permissions change. Competition memberships, rosters, games and results are preserved.'
-          ]),
+      ...notes(seasonsChanged.size > 0, plays),
       ...periods
     ]
   }
+  return { preview, managed, left }
 }
 
 /**
- * Applies a preview the actors may make. A division joining a league's season
+ * What a batch does to who plays where. Refuses one that would have a team
+ * play in two divisions of a season.
+ */
+async function planPlay(
+  db: Kysely<Database>,
+  batch: {
+    actions: readonly ParentAction[]
+    effects: readonly ParentEffect[]
+    managed: TeamDivision[]
+    /** The season each division is in before the batch. */
+    seasons: ReadonlyMap<string, string | null>
+  }
+): Promise<
+  Pick<ParentPlan, 'managed' | 'left'> & {
+    /** The managed teams that do not play in their division yet. */
+    joined: TeamDivision[]
+    /** Each division whose league changes, with the season it will have. */
+    seasonsChanged: ReadonlyMap<string, string | null>
+  }
+> {
+  const { actions, effects, managed, seasons } = batch
+  const seasonsChanged = new Map<string, string | null>()
+  for (const effect of effects)
+    if (effect.child.kind === 'division') {
+      // One that changes leagues has a removal here too: the attach decides.
+      if (effect.operation === 'attach')
+        seasonsChanged.set(effect.child.id, seasonJoined(actions, effect))
+      else if (!seasonsChanged.has(effect.child.id))
+        seasonsChanged.set(effect.child.id, null)
+    }
+  const seasonOf = (divisionId: string): string | null | undefined =>
+    seasonsChanged.has(divisionId)
+      ? seasonsChanged.get(divisionId)
+      : seasons.get(divisionId)
+  const playing = await activeDivisions(
+    db,
+    managed.map(pair => pair.teamId)
+  )
+  const plays = ({ teamId, divisionId }: TeamDivision): boolean =>
+    playing.get(teamId)?.has(divisionId) === true
+  // The seasons each team is attached in: leaving a division of one is a move.
+  const attachedSeasons = new Set(
+    managed.map(pair => `${pair.teamId} ${seasonOf(pair.divisionId) ?? ''}`)
+  )
+  const left = effects
+    .filter(
+      effect =>
+        effect.parent.kind === 'division' && effect.operation === 'detach'
+    )
+    .map(effect => ({ teamId: effect.child.id, divisionId: effect.parent.id }))
+    .filter(pair => {
+      const season = seasonOf(pair.divisionId)
+      return (
+        season != null &&
+        plays(pair) &&
+        attachedSeasons.has(`${pair.teamId} ${season}`)
+      )
+    })
+  await refuseManagementConflict(db, managed, {
+    leaving: left,
+    seasons: seasonsChanged
+  })
+  return {
+    managed,
+    left,
+    joined: managed.filter(pair => !plays(pair)),
+    seasonsChanged
+  }
+}
+
+const LEAGUE_NOTE =
+  'Changing a division’s league clears its umpire requirements, assignments, credits and custom umpire notes.'
+
+/**
+ * What a batch leaves as it is, after what it does to who plays where: `plays`,
+ * a line for each participation it ends or starts. A batch that does neither
+ * says that memberships are preserved.
+ */
+function notes(leagueChanges: boolean, plays: readonly string[]): string[] {
+  if (plays.length > 0)
+    return [
+      ...(leagueChanges ? [LEAGUE_NOTE] : []),
+      ...plays,
+      'Rosters, games and results are preserved.'
+    ]
+  return [
+    `${leagueChanges ? LEAGUE_NOTE : 'Only management permissions change.'} Competition memberships, rosters, games and results are preserved.`
+  ]
+}
+
+/** The divisions each of the teams plays in. */
+async function activeDivisions(
+  db: Kysely<Database>,
+  teamIds: readonly string[]
+): Promise<Map<string, Set<string>>> {
+  const playing = new Map<string, Set<string>>()
+  if (teamIds.length === 0) return playing
+  const rows = await db
+    .selectFrom('division_teams')
+    .select(['team_id', 'division_id'])
+    .where('team_id', 'in', teamIds)
+    .where('active', '=', true)
+    .execute()
+  for (const row of rows) {
+    const divisions = playing.get(row.team_id) ?? new Set<string>()
+    playing.set(row.team_id, divisions.add(row.division_id))
+  }
+  return playing
+}
+
+/**
+ * Applies a preview the actors may make. A team that gets a division for its
+ * parent plays in it from then on, and one moved between two divisions of a
+ * season stops playing in the one it leaves. A division joining a league's season
  * takes the season's dates, and the pending requests that carried its old
  * ones are superseded `at` the caller's time.
  */
@@ -394,7 +600,11 @@ export async function applyParents(
           'This relationship needs current administrator authorization on its required sides'
         )
     }
-    const current = await previewParents(trx, preview.actions)
+    const {
+      preview: current,
+      managed,
+      left
+    } = await planParents(trx, preview.actions)
     // Stored effects keep the order they were stored in: a request from
     // before the rename to divisions sorted a team's league effect first.
     if (
@@ -416,6 +626,24 @@ export async function applyParents(
     const administered: GroupRef[] = []
     for (const ref of affected.values())
       if ((await effectiveAdminIds(trx, ref)).length > 0) administered.push(ref)
+    // Before any division's league or season is written: a team that moves
+    // between two divisions of a season never plays in both.
+    if (left.length > 0)
+      await trx
+        .updateTable('division_teams')
+        .set({ active: false })
+        .where(eb =>
+          eb.or(
+            left.map(pair =>
+              eb.and([
+                eb('team_id', '=', pair.teamId),
+                eb('division_id', '=', pair.divisionId)
+              ])
+            )
+          )
+        )
+        .execute()
+    for (const pair of left) noteScopeChange(trx, pair)
     for (const effect of current.effects.filter(
       effect =>
         effect.parent.kind === 'division' && effect.operation === 'detach'
@@ -477,13 +705,8 @@ export async function applyParents(
         }
         const seasonId =
           operation === 'attach' && effect.child.kind === 'division'
-            ? preview.actions.find(
-                action =>
-                  action.operation === 'attach' &&
-                  action.child.id === effect.child.id &&
-                  action.parent.id === effect.parent.id
-              )?.seasonId
-            : undefined
+            ? seasonJoined(preview.actions, effect)
+            : null
         if (seasonId != null) {
           // Into a season the league already has: its league and its season
           // in one write, which gives it the season's dates.
@@ -510,15 +733,7 @@ export async function applyParents(
           .where('id', '=', effect.child.id)
           .execute()
       }
-    for (const effect of current.effects.filter(
-      effect =>
-        effect.parent.kind === 'division' && effect.operation === 'attach'
-    ))
-      await trx
-        .insertInto('division_team_parents')
-        .values({ team_id: effect.child.id, division_id: effect.parent.id })
-        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
-        .execute()
+    await addManagement(trx, managed)
     // A group administered only through a parent loses it with that link.
     for (const ref of administered)
       await requireAdministrator(

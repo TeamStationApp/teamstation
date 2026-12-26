@@ -299,6 +299,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/groups/noticePolicy.js',
   'server/groups/openApi.js',
   'server/groups/ownershipPreflight.js',
+  'server/groups/participation.js',
   'server/groups/playerNamePrivacy.js',
   'server/groups/publicSummary.js',
   'server/groups/relatedTeams.js',
