@@ -228,9 +228,15 @@ export function asPreviewEditsBody(raw: unknown): {
 
 /** What was cleaned, without its optional keys that were not sent. */
 function sent<T extends object>(cleaned: T): Sent<T> {
-  return Object.fromEntries(
-    Object.entries(cleaned).filter(([, value]) => value !== undefined)
-  ) as Sent<T>
+  // An answer has thousands of these, so none makes a list of its entries,
+  // and one that lacks nothing is not copied.
+  let whole = true
+  for (const key in cleaned) if (cleaned[key] === undefined) whole = false
+  if (whole) return cleaned as unknown as Sent<T>
+  const present: Record<string, unknown> = {}
+  for (const key in cleaned)
+    if (cleaned[key] !== undefined) present[key] = cleaned[key]
+  return present as unknown as Sent<T>
 }
 /** Each key a cleaner may answer undefined for, left out instead. */
 type Sent<T> = {
