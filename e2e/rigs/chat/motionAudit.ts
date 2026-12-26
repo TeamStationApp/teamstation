@@ -1386,12 +1386,14 @@ export function rowsThatTurn(samples: MotionSamples): string[] {
         return comesBack(
           boxes.map((box, i) => {
             const before = boxes[i - 1]
-            const seen = [before, box].some(
-              one => one != null && one[1] < height && one[1] + one[3] > 0
-            )
-            return before == null || box == null || !seen
-              ? undefined
-              : box[1] - before[1]
+            if (before == null || box == null) return undefined
+            const sides = [before, box]
+            // Off the page on both, or faded out on one: with Reduce Motion on
+            // the rows take their new places so.
+            const seen =
+              sides.some(one => one[1] < height && one[1] + one[3] > 0) &&
+              sides.every(one => one[4] >= HARDLY)
+            return seen ? box[1] - before[1] : undefined
           })
         )
       })

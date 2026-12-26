@@ -38,10 +38,21 @@ const IN_THE_CONVERSATION =
  * gone: their fade of 75 ms, and the frames either side of it.
  */
 const HIDDEN_BY_MS = 175
-const TWELVE_LINES = Array.from(
-  { length: 12 },
-  (_, line) => `Line ${line + 1} of the field directions`
-).join('\n')
+/** No two lines alike: a recording tells how far rows went by their words. */
+const TWELVE_LINES = [
+  'Park by the north gate',
+  'Cross the bridge, then keep left along the creek to the',
+  'far field',
+  'Bats and the big net are in the shed',
+  'Code 4417',
+  'Warm up on the grass and leave the infield alone',
+  'Water',
+  'Coach has the first aid kit and the spare helmets',
+  'Two groups',
+  'Pitchers throw behind the third base dugout',
+  'We end at six',
+  'Bring back every ball you can find in the trees'
+].join('\n')
 
 interface Rule {
   class: string

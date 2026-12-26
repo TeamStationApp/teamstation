@@ -12,6 +12,7 @@ import {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { afterDrawn } from '../components/presenceMotion'
 import { eased, easedOn } from './chatMotion'
 
 type HostView = React.ComponentRef<typeof View>
@@ -164,18 +165,29 @@ export function useHistoryMotion(): HistoryMotion {
         }
         list(phone.list)
         inner(phone.content)
-        scheduleOnUI(() => {
+        const start = (): void => {
           'worklet'
-          if (turn.value !== own) return
-          const underWay = rides.value
-          if (!underWay) {
+          const goingOn = rides.value
+          if (!goingOn) {
             const [pane, rows] = [measure(list), measure(inner)]
             offset.value =
               pane == null || rows == null ? from : pane.pageY - rows.pageY
           }
           rides.value = true
-          offset.value = withTiming(to, underWay ? goesOn : begins, ended)
-        })
+          offset.value = withTiming(to, goingOn ? goesOn : begins, ended)
+        }
+        const holds = (): boolean => {
+          'worklet'
+          return turn.value === own
+        }
+        // The row it rides to is new: Android draws that first, for a tall one
+        // through a good part of the ride.
+        if (Platform.OS === 'android' && !underWay) afterDrawn(holds, start)
+        else
+          scheduleOnUI(() => {
+            'worklet'
+            if (holds()) start()
+          })
       },
       stop: () => {
         easing.current = undefined

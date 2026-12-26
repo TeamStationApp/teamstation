@@ -784,6 +784,25 @@ describe('the motion audit of a phone’s recording', () => {
     expect(
       rows(i => 500 - 155 * eased(i - 5) + 35 * eased(i - 9))
     ).to.have.length(1)
+    // Faded out, as with Reduce Motion on, they may; half seen, not.
+    const faded = (least: number): string[] =>
+      rowsThatTurn(
+        trace(
+          {
+            row: i => [
+              0,
+              i < 12 ? 500 : i < 14 ? 70 : 90,
+              390,
+              60,
+              i < 10 || i > 15 ? 1 : least,
+              1
+            ]
+          },
+          { row: { label: 'chat-message-row-msg_1' } }
+        )
+      )
+    expect(faded(0)).to.deep.equal([])
+    expect(faded(0.5)).to.have.length(1)
   })
 
   const recording = (over: Partial<Recording>): Recording => {
