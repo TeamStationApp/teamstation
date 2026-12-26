@@ -57,6 +57,7 @@ export function StateCrossFade({
   layerTestID,
   sequential = false,
   glass = false,
+  onShown,
   children
 }: {
   /** What it shows, as one key: a change of it cross-fades. */
@@ -71,6 +72,8 @@ export function StateCrossFade({
   sequential?: boolean
   /** Holds glass: on iOS a new layer is never drawn transparent. */
   glass?: boolean
+  /** With `sequential`, told the id its layer holds as each is drawn, unseen. */
+  onShown?: (id: string) => void
   children?: React.ReactNode
 }): React.ReactElement {
   const stands = glass && Platform.OS === 'ios'
@@ -127,6 +130,12 @@ export function StateCrossFade({
       clearTimeout(timer)
     }
   }, [sequential, id, shown, exitMs])
+  const report = useRef(onShown)
+  report.current = onShown
+  const holds = held.current
+  useEffect(() => {
+    if (sequential) report.current?.(holds)
+  }, [sequential, holds])
   useEffect(() => {
     if (sequential || nodes.current.size < 2) return
     const timer = setTimeout(() => {

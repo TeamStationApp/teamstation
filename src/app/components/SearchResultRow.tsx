@@ -25,6 +25,7 @@ import { Badge } from './Badge'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
+import { clearOf } from './easedToggle'
 import { GroupEmblem } from './GroupEmblem'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { PersonEmblem } from './PersonEmblem'
@@ -32,26 +33,6 @@ import { RemoveBadge } from './RemoveBadge'
 import { useStateMotion } from './stateMotion'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
-
-/**
- * `color` with no alpha, so a fill fading in from nothing stays its own hue
- * rather than passing through a grey. A colour it cannot read is
- * `transparent`.
- */
-export function clearOf(color: string): string {
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1]
-  if (hex != null) {
-    const full =
-      hex.length === 3
-        ? hex.replace(/./g, digit => digit + digit)
-        : hex.slice(0, 6)
-    const [r, g, b] = [0, 2, 4].map(at => parseInt(full.slice(at, at + 2), 16))
-    return `rgba(${r}, ${g}, ${b}, 0)`
-  }
-  const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(color)
-  if (rgb != null) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)`
-  return 'transparent'
-}
 
 const KIND_LABELS = {
   league: 'League',
@@ -111,6 +92,23 @@ export function nameLines(
 }
 
 /**
+ * Whether the pills stand on a line of their own beneath the name: what is
+ * left of them, past `gap`, is narrower than `least`, the least room the name
+ * is given. Null until the row and its pills are measured. Worked out from
+ * the widths: a browser reports a view's layout only when its size changes,
+ * so pills that only moved would say nothing.
+ */
+export function pillsUnderName(
+  topWidth: number | null,
+  pillsWidth: number | null,
+  least: number,
+  gap: number
+): boolean | null {
+  if (topWidth == null || pillsWidth == null) return null
+  return least + gap + pillsWidth > topWidth
+}
+
+/**
  * One row of the Search tab's results, in its own card (`docs/ui-rules.md`,
  * "Cards and collections"): the group's or person's tile, the name, the lines
  * `resultLines` gives, and a chevron. The kind pill (compact), with the
@@ -124,7 +122,9 @@ export function nameLines(
  * run the full width up to the chevron: a group's city on one line, cut
  * off at its end, then the associations on one line that pans, as a ticker,
  * when it overflows (`PersonAffiliationLine`). So a row is never taller than
- * its name and one line each for the city and the associations.
+ * its name and one line each for the city and the associations. Where the
+ * name's first word does not fit beside the pills, on a narrow card or with a
+ * large text, they stand on a line of their own beneath the name.
  *
  * The kind pill shows only where the search can answer more than one kind
  * (`kindPill`, `searchShowsKinds`); without it the name's first line takes
@@ -216,7 +216,30 @@ export const SearchResultRow = memo(function SearchResultRow({
     []
   )
   const words = nameWords(result.name)
-  const split = nameLines(result.name, prefixWidths, firstLine)
+  /** The width the name and the pills share. */
+  const [topWidth, setTopWidth] = useState<number | null>(null)
+  // A browser reports a width rounded, and a word one pixel short of room
+  // breaks. No wider than the row: a longer word breaks there.
+  const firstWord =
+    topWidth == null || prefixWidths[0] == null
+      ? 0
+      : Math.min(prefixWidths[0] + 1, topWidth)
+  const hasPills = kindPill || (follow != null && result.kind !== 'person')
+  const [pillsWidth, setPillsWidth] = useState<number | null>(null)
+  /**
+   * Whether the pills go beneath the name, which then has the line alone; null
+   * until it is known, when the line wraps by itself.
+   */
+  const pillsBelow = hasPills
+    ? pillsUnderName(
+        topWidth,
+        pillsWidth,
+        Math.max(firstWord, theme.rem(LEAST_NAME_REM)),
+        theme.rem(PILLS_GAP_REM)
+      )
+    : false
+  const split =
+    pillsBelow === true ? null : nameLines(result.name, prefixWidths, firstLine)
   const measured =
     (at: number) =>
     (event: LayoutChangeEvent): void => {
@@ -280,10 +303,27 @@ export const SearchResultRow = memo(function SearchResultRow({
           )}
         </View>
         <View style={[styles.text, styles.through]}>
-          <View style={[styles.top, styles.through]} testID="search-result-top">
+          <View
+            style={[
+              styles.top,
+              pillsBelow === false && styles.oneLine,
+              styles.through
+            ]}
+            testID="search-result-top"
+            onLayout={event => {
+              setTopWidth(event.nativeEvent.layout.width)
+            }}
+          >
             <View
               {...spoken}
-              style={[styles.name, styles.inert]}
+              style={[
+                styles.name,
+                firstWord > theme.rem(LEAST_NAME_REM) && {
+                  minWidth: firstWord
+                },
+                pillsBelow === true && styles.wholeLine,
+                styles.inert
+              ]}
               testID="search-result-name"
               onLayout={event => {
                 const { width } = event.nativeEvent.layout
@@ -294,10 +334,13 @@ export const SearchResultRow = memo(function SearchResultRow({
                 {split == null ? result.name : split[0]}
               </Text>
             </View>
-            {(kindPill || (follow != null && result.kind !== 'person')) && (
+            {hasPills && (
               <View
                 style={[styles.pills, styles.through]}
                 testID="search-result-pills"
+                onLayout={event => {
+                  setPillsWidth(event.nativeEvent.layout.width)
+                }}
               >
                 {/* Badge sits at its parent's start; held here, it centres
                     on Follow, and a tap on it opens the row. */}
@@ -324,7 +367,7 @@ export const SearchResultRow = memo(function SearchResultRow({
               </View>
             )}
           </View>
-          {words.length > 1 && (
+          {words.length > 0 && (
             <View
               {...drawn}
               style={[styles.probes, styles.inert]}
@@ -482,6 +525,12 @@ function FadingTarget({
   )
 }
 
+/** The least room the pills leave a name, until its first word is measured. */
+const LEAST_NAME_REM = 3.5
+
+/** Between the name and the pills beside it. */
+const PILLS_GAP_REM = 0.5
+
 /** The Follow pill's height, in rem: the compact kind pill's 20 points. */
 export const FOLLOW_HEIGHT_REM = COMPACT_PILL_REM
 
@@ -508,13 +557,18 @@ const getStyles = cacheStyles((theme: Theme) => ({
     padding: theme.rem(theme.cardContentInsetRem)
   },
   text: { flex: 1, minWidth: 0, gap: theme.rem(0.125) },
-  // The pills keep their width at the top of the name's first line.
+  // The pills keep their width at the top of the name's first line, or
+  // beneath the name where they would leave it too little to be read.
   top: {
     flexDirection: 'row' as const,
+    flexWrap: 'wrap' as const,
     alignItems: 'flex-start' as const,
-    gap: theme.rem(0.5)
+    columnGap: theme.rem(PILLS_GAP_REM),
+    rowGap: theme.rem(0.25)
   },
-  name: { flex: 1, minWidth: 0 },
+  oneLine: { flexWrap: 'nowrap' as const },
+  wholeLine: { flexBasis: '100%' as const },
+  name: { flex: 1, minWidth: theme.rem(LEAST_NAME_REM) },
   title: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1),

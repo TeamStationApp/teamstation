@@ -7,6 +7,7 @@ import type { ChatBlock } from '../../common/api'
 import type { ChatSocketListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
 import { rowTextColor } from '../../test/gameFormDom'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { fakeWindowSize } from '../../test/windowSize'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
@@ -114,7 +115,11 @@ describe('block and report controls', () => {
     await render(React.cloneElement(node, { key: 'retry' }))
     await click('Block')
     expect(document.body.textContent).contains('Check your connection')
+    await motionSettled()
     await click('Block')
+    // The line it opened closes, and the button, busy, takes no other press.
+    await motionSettled()
+    expect(document.body.textContent).not.contains('Check your connection')
     await click('Block')
     await click('Cancel')
     expect(writes).equals(2)
@@ -367,6 +372,12 @@ describe('block and report controls', () => {
     })
     expect(reads).equals(3)
     expect(document.body.textContent).contains('You have not blocked anyone')
+    expect(
+      isLeaving(
+        document.querySelector(`[aria-label="Unblock ${person.shortName}"]`)
+      )
+    ).equals(true)
+    await motionSettled()
     expect(document.body.textContent).not.contains(person.shortName)
   })
   it('keeps blocked people and the profile row readable on a dark card', async () => {

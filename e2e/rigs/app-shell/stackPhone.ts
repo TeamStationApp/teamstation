@@ -8,6 +8,7 @@ import type { HarnessContext } from '../../core/spec'
 import { decodeFirstFrame } from '../../core/video'
 import { navTab } from '../app/navTab'
 import { appLink, openInApp } from '../app/pointAtStack'
+import { tapSection } from '../platform/existingPlayerNative'
 import { darkAt, flatten, topOf, type ViewNode } from './stackMotionLogic'
 
 /**
@@ -139,7 +140,8 @@ export async function navigationPhone(
     },
     openPlayer: async () => {
       await phone.openTeam()
-      await tap('Team')
+      // The Team tab: the hero card's kind pill reads Team as well.
+      await tapSection(m, 'Team')
       // Clear of the tab bar, and of Android's own buttons under it.
       await m.scrollUntilVisible({
         element: { text: ids.playerName },

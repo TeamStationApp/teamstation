@@ -19,6 +19,7 @@ import {
 } from '../../test/gameFormDom'
 import { heroSlugLines } from '../../test/heroSlugTesting'
 import { expectSpacedRows } from '../../test/listGaps'
+import { motionSettled } from '../../test/motionTesting'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import type { UserManagementTab } from '../navigation/routes'
@@ -308,13 +309,14 @@ describe('user management', function () {
     await fill('Find a person', 'ruth')
     expect(f.searches).deep.equals([])
     await settle(600)
+    await motionSettled()
     expect(f.searches).deep.equals(['ruth'])
     expect(text())
       .includes('Babe Ruth')
       .and.includes('ruth.second@example.com')
       .and.includes('Demo Hawks')
     await press('Babe Ruth')
-    await settle(0)
+    await motionSettled()
     expect(f.opened).deep.equals([ruth])
     expect(lower()).includes('email addresses').and.includes('affiliations')
     expect(text())
@@ -329,9 +331,11 @@ describe('user management', function () {
     // Typing again brings the results back.
     await fill('Find a person', 'ruth s')
     await settle(600)
+    await motionSettled()
     expect(lower()).not.includes('affiliations')
     await press('Clear')
     await settle(600)
+    await motionSettled()
     expect(text()).includes('Type a name or an email address')
   })
 
@@ -342,9 +346,10 @@ describe('user management', function () {
     await open(f, { tab: 'users' })
     await fill('Find a person', 'ruth')
     await settle(600)
+    await motionSettled()
     expect(heroSlugLines()).deep.equals([])
     await press('Babe Ruth')
-    await settle(0)
+    await motionSettled()
     expect(heroSlugLines()).deep.equals([
       {
         slug: 'babr-0a1b2c3d',
@@ -368,17 +373,25 @@ describe('user management', function () {
     await open(f, { tab: 'users' })
     await fill('Find a person', 'nobody')
     await settle(600)
+    await motionSettled()
     expect(text()).includes('No people match.')
     await fill('Find a person', 'ruth')
     await settle(600)
+    await motionSettled()
     expect(text()).includes('Search is down')
     fail = false
     await press('Retry')
     await settle(0)
+    // What it showed goes on showing until it has faded out.
+    expect(text()).includes('Search is down')
+    expect(text()).not.includes('ruth.second@example.com')
+    await motionSettled()
     expect(text()).includes('ruth.second@example.com')
+    expect(text()).not.includes('Search is down')
     await press('Babe Ruth')
-    await settle(0)
+    await motionSettled()
     expect(text()).includes('Person is down')
+    expect(text()).not.includes('ruth.second@example.com')
     // Retry reads the person again, and not the search.
     const searched = f.searches.length
     await press('Retry')

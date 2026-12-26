@@ -17,6 +17,7 @@ import {
 } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import { layOutAll, preferMotion, settle } from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import { steadily } from '../../test/steadyClock'
 import { EXIT_MS } from '../components/stateMotion'
@@ -420,6 +421,7 @@ describe('a division’s People tab, and a team’s roster, through the group pa
         }}
       />
     )
+    await motionSettled()
     await tapRow('Tim R')
     expect(persons).deep.equals([
       [{ kind: 'team', id: 'team_canonical' }, userIdOfGumbo(106)]
