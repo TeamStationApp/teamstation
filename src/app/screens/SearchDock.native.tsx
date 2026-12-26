@@ -1,5 +1,5 @@
 import React from 'react'
-import { Platform } from 'react-native'
+import { Keyboard, Platform } from 'react-native'
 import {
   KeyboardController,
   useReanimatedKeyboardAnimation
@@ -17,8 +17,8 @@ import type { SearchDockProps } from './searchDockTypes'
  * window's foot; open, its lower edge sits `gap` above the keyboard.
  *
  * On Android the keyboard controller is held on while the screen is
- * `active` (on show): only then does the keyboard report its frames rather
- * than resize the window, which every other screen still relies on.
+ * `active` (on show): only then does the keyboard report its frames. Every
+ * other page makes room for the keyboard itself (`usePageKeyboard`).
  */
 export function SearchDock(props: SearchDockProps): React.ReactElement {
   useKeyboardControllerOwner(props.active)
@@ -62,10 +62,11 @@ export function dockShift(
 }
 
 /**
- * The keyboard's height under the last result, on Android: the window no
- * longer shrinks for it there, so the list needs the room to scroll its last
- * row clear of the raised dock. iOS insets the scroll view by the keyboard
- * itself (`automaticallyAdjustKeyboardInsets` on `Screen`): nothing here.
+ * The keyboard's height under the last result, on Android: the window does
+ * not shrink for it, and the page makes no room for a field outside it, so
+ * the list needs the room to scroll its last row clear of the raised dock.
+ * iOS insets the scroll view by the keyboard itself
+ * (`automaticallyAdjustKeyboardInsets` on `Screen`): nothing here.
  */
 export function KeyboardSpacer(): React.ReactElement | null {
   return Platform.OS === 'android' ? <AndroidKeyboardSpacer /> : null
@@ -78,7 +79,16 @@ function AndroidKeyboardSpacer(): React.ReactElement {
   return <Animated.View testID="search-keyboard-spacer" style={style} />
 }
 
-/** Puts the keyboard away with its own animation, the dock following it. */
+/**
+ * Puts the keyboard away with its own animation, the dock following it.
+ *
+ * On Android by React Native's own blur as well. The controller's dismiss
+ * goes to the last field it heard of, which need not be the one with the
+ * keyboard: missed, the search field took its keyboard along as its page
+ * went, and Android gave the next field the focus (Add Player's search, then
+ * Jersey number).
+ */
 export function dismissKeyboard(): void {
+  if (Platform.OS === 'android') Keyboard.dismiss()
   KeyboardController.dismiss().catch(() => undefined)
 }

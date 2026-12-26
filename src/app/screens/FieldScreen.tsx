@@ -35,7 +35,6 @@ import {
 import { CheckRow } from '../components/CheckRow'
 import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
@@ -47,6 +46,7 @@ import { useKeptDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import { Reveal } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'

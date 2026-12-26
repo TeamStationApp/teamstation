@@ -35,15 +35,12 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { copyChatText } from '../chat/chatClipboard'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardThemeScope } from './ActionRow'
-import {
-  revealAboveKeyboard,
-  selectAllAfterFocus,
-  useHeldOpenCell
-} from './GridNumberCell'
+import { selectAllAfterFocus, useHeldOpenCell } from './GridNumberCell'
 import { InPlaceFade } from './InPlaceFade'
 import { useMovedAround, useNudge } from './Moved'
 import { EASE_OUT, useReorderedRows, withPacedTiming } from './presenceMotion'
 import { Reveal, useLeaving } from './Reveal'
+import { revealAboveKeyboard } from './revealAboveKeyboard'
 import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
 import { useTextRem } from './useTextRem'
@@ -515,10 +512,11 @@ function OpenField({
       if (field.current === cell) field.current = undefined
     }
   }, [field, keyed])
-  // A phone's keyboard covers the bottom of the screen; the field there
-  // scrolls up above it once it is up, or at once when it already is.
+  // An iPhone's keyboard covers the bottom of the screen; the field there
+  // scrolls up above it once it is up, or at once when it already is. On
+  // Android the page does it for every field (`usePageKeyboard`).
   useEffect(() => {
-    if (Platform.OS === 'web' || scrollToKeyboard == null) return
+    if (Platform.OS !== 'ios' || scrollToKeyboard == null) return
     const reveal = (): void => {
       revealAboveKeyboard(input.current, scrollToKeyboard)
     }

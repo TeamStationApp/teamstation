@@ -30,4 +30,10 @@ describe('edge scrolling', function () {
     expect(edgeScrollVelocity(70, 100, 300)).equals(-94)
     expect(edgeScrollVelocity(-100, 100, 300)).equals(-150)
   })
+
+  it('goes no further than the content, and pulls back no page already past it', () => {
+    expect(advanceEdgeScroll(990, 150, 100, 1000)).equals(1000)
+    expect(advanceEdgeScroll(1200, 150, 16, 1000)).equals(1200)
+    expect(advanceEdgeScroll(1200, -150, 100, 1000)).closeTo(1185, 1e-9)
+  })
 })

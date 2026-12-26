@@ -25,7 +25,6 @@ import {
   sameJson
 } from '../components/DateWindowsEditor'
 import { FieldRowsCard } from '../components/FieldRowsCard'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
@@ -37,6 +36,7 @@ import { NameLine } from '../components/NameLine'
 import { useKeptDialog } from '../components/PickerDialog'
 import { PreferredTimesTable } from '../components/PreferredTimesTable'
 import { Reveal } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { SettingStepperRow } from '../components/settings/SettingStepperRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'

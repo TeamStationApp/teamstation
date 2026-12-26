@@ -12,7 +12,6 @@ import type {
   SetupDivision
 } from '../../common/divisionScheduling'
 import { Button, Screen, StepHeader } from '../components'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope } from '../components/Moved'
 import { NameLine } from '../components/NameLine'
@@ -22,6 +21,7 @@ import {
   type RankFocus
 } from '../components/PriorityRankTable'
 import { Reveal } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import {
   markLeagueChanged,

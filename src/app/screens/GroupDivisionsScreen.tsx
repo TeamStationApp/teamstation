@@ -38,7 +38,6 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { BluePillButton } from '../components/BluePillButton'
 import { DangerText } from '../components/DangerText'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { GroupEmblem } from '../components/GroupEmblem'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Moved, MoveScope, useNudge } from '../components/Moved'
@@ -48,6 +47,7 @@ import {
   withFirstFrameTiming
 } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import {
   PHONE_NAMES_REM,
   SpreadsheetCell,

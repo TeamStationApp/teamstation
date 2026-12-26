@@ -304,12 +304,14 @@ export default defineHarness({
             84
           )
         } else {
-          // Behind the keyboard it stands at about 0.87 of the window, and
-          // lifted twice at about 0.25.
+          // Its foot is 112 points above the keyboard: at 0.42 of the window
+          // over a tall one, with a row of numbers and a toolbar. Behind the
+          // keyboard it stands at about 0.87, and lifted twice at 0.25 or
+          // less.
           const window = Math.max(
             ...nodes.map(node => node.bounds?.height ?? 0)
           )
-          expect(foot / window, 'its place in the window').within(0.45, 0.75)
+          expect(foot / window, 'its place in the window').within(0.35, 0.6)
         }
       }, 15000)
       if (!ios) {

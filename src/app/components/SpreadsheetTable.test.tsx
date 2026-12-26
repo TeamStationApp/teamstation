@@ -321,7 +321,7 @@ describe('a table typed in place', () => {
     expect(frame.style.height).equals('55px')
   })
 
-  it('scrolls an open cell above a phone’s keyboard', async () => {
+  it('scrolls an open cell above an iPhone’s keyboard', async () => {
     Platform.OS = 'ios'
     const was = Object.getOwnPropertyDescriptors(Keyboard)
     const scrolled: number[] = []
@@ -342,6 +342,33 @@ describe('a table typed in place', () => {
       )
       await open('Hawks', 'F1')
       expect(scrolled).deep.equals([16])
+    } finally {
+      Object.defineProperties(Keyboard, was)
+    }
+  })
+
+  it('leaves the keyboard to the page on Android', async () => {
+    Platform.OS = 'android'
+    const was = Object.getOwnPropertyDescriptors(Keyboard)
+    const scrolled: number[] = []
+    try {
+      Keyboard.isVisible = () => true
+      Keyboard.metrics = () => ({
+        screenX: 0,
+        screenY: -10,
+        width: 375,
+        height: 300
+      })
+      await mount(
+        <Numbers
+          scrollToKeyboard={(_input, gap) => {
+            scrolled.push(gap)
+          }}
+        />
+      )
+      await open('Hawks', 'F1')
+      expect(field()).not.equals(null)
+      expect(scrolled).deep.equals([])
     } finally {
       Object.defineProperties(Keyboard, was)
     }

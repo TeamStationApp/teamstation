@@ -68,7 +68,6 @@ import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { EasedHolds } from '../components/EasedHolds'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
@@ -89,6 +88,7 @@ import {
   useReorderedRows
 } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { useSceneReveals } from '../components/sceneShown'
 import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'

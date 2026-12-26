@@ -11,6 +11,8 @@ import { useSyncExternalStore } from 'react'
  * browser from its paint, the phone from the animation thread's reaction.
  */
 const pinned = new Set<object>()
+/** Pages mid cross-fade, under which the header draws its own glass. */
+const holds = new Set<object>()
 const listeners = new Set<() => void>()
 /** Whether the last change was a handback, which fades (`glassHandback`). */
 let handback = false
@@ -27,6 +29,24 @@ export function markPinned(key: object, on: boolean, handover = false): void {
   if (on) pinned.add(key)
   else pinned.delete(key)
   handback = handover
+  for (const listener of listeners) listener()
+}
+
+/**
+ * While on, the header draws its own glass and line whatever is pinned: a
+ * page that fades out where it was and in where it goes (`usePageKeyboard`,
+ * with Reduce Motion on) takes its bands' panes with it, and the header must
+ * not go bare meanwhile. The bands do not read it (`usePinned`), so their
+ * panes stay as they are and fade with the page. Both changes are handbacks,
+ * which fade.
+ */
+export function holdHeaderGlass(key: object, on: boolean): void {
+  if (holds.has(key) === on) return
+  if (on) holds.add(key)
+  else holds.delete(key)
+  // Nothing pinned: the header has its own glass either way.
+  if (pinned.size === 0) return
+  handback = true
   for (const listener of listeners) listener()
 }
 
@@ -57,14 +77,15 @@ export function usePinned(key?: object): boolean {
 const ignore = (): (() => void) => () => undefined
 
 /**
- * Whether any band carries the header's glass, for the shell's header only:
- * with `watch` false it neither subscribes nor reads, and answers false, so
- * a header of an overlay keeps its own glass over whatever is pinned.
+ * Whether any band carries the header's glass, and no fading page has the
+ * header hold its own (`holdHeaderGlass`), for the shell's header only: with
+ * `watch` false it neither subscribes nor reads, and answers false, so a
+ * header of an overlay keeps its own glass over whatever is pinned.
  */
 export function useGlassCarried(watch: boolean): boolean {
   return useSyncExternalStore(
     watch ? subscribe : ignore,
-    () => watch && pinned.size > 0,
+    () => watch && pinned.size > 0 && holds.size === 0,
     () => false
   )
 }

@@ -38,7 +38,6 @@ import { ChoiceSheet, type ChoiceSheetProps } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { FieldRowsCard } from '../components/FieldRowsCard'
-import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
 import {
   dateArrangement,
@@ -48,6 +47,7 @@ import {
 } from '../components/Moved'
 import { useKeptDialog } from '../components/PickerDialog'
 import { Reveal } from '../components/Reveal'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'

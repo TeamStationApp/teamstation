@@ -305,7 +305,7 @@ describe('team settings Create Player', function () {
     expect(document.activeElement).equals(node('First name'))
   })
 
-  it('sends that focus a frame after the form is back, never in its commit', async () => {
+  it('sends that focus two frames after the form is back, never in its commit or with it', async () => {
     onPhone()
     const frames = heldFrames()
     const { create, answer } = pending()
@@ -320,7 +320,9 @@ describe('team settings Create Player', function () {
     await answer()
     expect(field.value).equals('')
     expect(field.readOnly).equals(false)
-    expect(taken, 'before the frame').deep.equals([])
+    expect(taken, 'before a frame').deep.equals([])
+    await frames.run()
+    expect(taken, 'in the frame that brings it back').deep.equals([])
     await frames.run()
     expect(taken).deep.equals([true])
   })
@@ -353,7 +355,7 @@ describe('team settings Create Player', function () {
     await pause(50)
     expect(plain).deep.equals([])
 
-    // Gone with the frame still waiting.
+    // Gone with a frame still waiting, the first or the second.
     const frames = heldFrames()
     await type('First name', 'Max')
     const waiting = focuses()
@@ -362,7 +364,20 @@ describe('team settings Create Player', function () {
       root!.unmount()
     })
     await frames.run()
+    await frames.run()
     expect(waiting).deep.equals([])
+
+    document.body.innerHTML = ''
+    await open()
+    await type('First name', 'Max')
+    const second = focuses()
+    await click('Create Player and Add Another')
+    await frames.run()
+    await act(async () => {
+      root!.unmount()
+    })
+    await frames.run()
+    expect(second).deep.equals([])
 
     // Gone with the request still out.
     document.body.innerHTML = ''
@@ -375,6 +390,7 @@ describe('team settings Create Player', function () {
       root!.unmount()
     })
     await answer()
+    await frames.run()
     await frames.run()
     expect(out).deep.equals([])
   })
@@ -403,6 +419,7 @@ describe('team settings Create Player', function () {
       const taken = focuses()
       await click('Create Player and Add Another')
       await under(over)
+      await frames.run()
       await frames.run()
       expect(taken).deep.equals([])
     })
