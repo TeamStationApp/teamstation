@@ -518,6 +518,9 @@ describe('ScheduleBuildModal', function () {
         ) => void)
       | undefined
     let running = false
+    /** How many times the screen behind the modal has been drawn. */
+    let draws = 0
+    let drawsModal = true
 
     const built = async (
       _leagueId: string,
@@ -539,6 +542,7 @@ describe('ScheduleBuildModal', function () {
 
     function Harness(): React.ReactElement {
       const build = useScheduleBuild(fake, 'lea_1')
+      draws++
       running = build.running
       runner = (request, over) => {
         const run: Promise<{ id: string } | undefined> = Array.isArray(request)
@@ -549,7 +553,7 @@ describe('ScheduleBuildModal', function () {
           (error: unknown) => outcome.push(`threw ${String(error)}`)
         )
       }
-      return <>{build.modal}</>
+      return <>{drawsModal && build.modal}</>
     }
 
     async function start(
@@ -603,6 +607,52 @@ describe('ScheduleBuildModal', function () {
       expect(outcome).deep.equals(['nothing', 'spv_built'])
       expect(modalShown()).equals(false)
       expect(running).equals(false)
+    })
+
+    it('draws the screen behind it as the build starts and ends, not for a line of its log', async function () {
+      await start()
+      const started = draws
+      for (let week = 1; week <= 5; week++)
+        await act(async () => {
+          session?.onProgress?.({ kind: 'phase-start', phase: 'targets' })
+          session?.onProgress?.({ kind: 'phase', phase: 'targets', ms: week })
+        })
+      expect(shown()).includes('0:00')
+      await act(async () => {
+        session
+          ?.onLimit?.({
+            kind: 'limit',
+            stage: 'targets',
+            bestGames: 330,
+            boundGames: 338,
+            solvedMs: 3000
+          })
+          .catch(() => undefined)
+      })
+      expect(shown()).includes('Time limit reached')
+      await act(async () => {
+        press('Continue processing')
+      })
+      expect(shown()).includes('Building schedule')
+      expect(draws).equals(started)
+      await act(async () => {
+        finish?.(PREVIEW)
+      })
+      expect(running).equals(false)
+      expect(draws).equals(started + 1)
+    })
+
+    it('hands a preview back on a screen that does not draw the modal', async function () {
+      drawsModal = false
+      try {
+        await start()
+        await act(async () => {
+          finish?.(PREVIEW)
+        })
+        expect(outcome).deep.equals(['spv_built'])
+      } finally {
+        drawsModal = true
+      }
     })
 
     it('shows the upload’s end before closing, so a finished build’s full log ends with it', async function () {
