@@ -1,12 +1,13 @@
 import type { Kysely } from 'kysely'
 
-import { badRequest } from '../../common/errors'
+import { badRequest, gone } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import {
   asPracticeSettings,
   asSubmittedPracticeSettings,
   checkPracticeHorizon,
   filledPracticeSettings,
+  losesDivisionWide,
   type PracticeSettings,
   type SubmittedPracticeSettings,
   type TeamPreferences
@@ -213,10 +214,15 @@ export async function savePracticeSettings(
       throw error
     }
     await lockKeys(trx, [`schedule-setup:${leagueId}`])
-    let settings = filledPracticeSettings(
-      sent,
-      leavesOut(sent) ? await practiceSettingsOf(trx, divisionId) : undefined
-    )
+    const stored = leavesOut(sent)
+      ? await practiceSettingsOf(trx, divisionId)
+      : undefined
+    // Refused, as an older app's build is, rather than answered as saved.
+    if (stored != null && losesDivisionWide(sent, stored))
+      throw gone(
+        'Update the app or open TeamStation on the web to change how long practices are, their day or how many teams share them. Each date window has its own now.'
+      )
+    let settings = filledPracticeSettings(sent, stored)
     settings = {
       ...settings,
       teamPreferences: await ownPreferences(

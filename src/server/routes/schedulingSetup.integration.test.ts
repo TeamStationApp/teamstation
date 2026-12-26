@@ -10,7 +10,10 @@ import type {
   ScheduleSetup
 } from '../../common/divisionScheduling'
 import { makeId } from '../../common/ids'
-import type { PracticeSettings } from '../../common/practiceSettings'
+import {
+  type PracticeSettings,
+  WINDOW_PRACTICE
+} from '../../common/practiceSettings'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration111ScheduleWeekParts } from '../../migrate/migrations/111scheduleWeekParts'
@@ -141,7 +144,8 @@ describe('scheduling setup routes', function () {
       blackouts: [],
       timedBlackouts: [],
       teamPreferences: {},
-      fieldRanks: {}
+      fieldRanks: {},
+      ...WINDOW_PRACTICE
     }
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
@@ -171,15 +175,22 @@ describe('scheduling setup routes', function () {
       teamPreferences: {},
       fieldRanks: { [fieldId]: 4.9 }
     }
+    // Beside each window's own, the first one's values for an older app.
+    const answered = {
+      ...saved,
+      practiceMinutes: 60,
+      sameSlot: false,
+      shareTeams: 2
+    }
     expect(await json(await f.h.request('PUT', path, saved, 101))).deep.equals(
-      saved
+      answered
     )
     const { selectedFields, ...read } = await json<
       PracticeSettings & {
         selectedFields: Array<{ id: string; sizes: string[] }>
       }
     >(await f.h.request('GET', path, undefined, 101))
-    expect(read).deep.equals(saved)
+    expect(read).deep.equals(answered)
     expect(
       await f.h.db
         .selectFrom('division_practice_settings')
@@ -266,9 +277,8 @@ describe('scheduling setup routes', function () {
         path,
         {
           fieldIds: [],
-          practiceMinutes: 60,
-          sameSlot: true,
-          shareTeams: 1,
+          // As it was answered for the division: its first window's.
+          ...own,
           blocks: [sent, later]
         },
         101
@@ -276,8 +286,20 @@ describe('scheduling setup routes', function () {
     )
     expect(older.blocks).deep.equals([
       { ...sent, ...own },
-      { ...later, practiceMinutes: 60, sameSlot: true, shareTeams: 1 }
+      { ...later, ...own }
     ])
+    expect(older).include(own)
+    // Changing one would be lost, and says so.
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          path,
+          { fieldIds: [], ...own, practiceMinutes: 60, blocks: [sent, later] },
+          101
+        )
+      ).status
+    ).equals(410)
     expect(older.teamPreferences).deep.equals(saved.teamPreferences)
     const { selectedFields, ...read } = await json<
       PracticeSettings & { selectedFields: unknown[] }
@@ -1685,6 +1707,19 @@ describe('scheduling setup routes', function () {
     expect(
       (await scheduleSetup(f.h.db, west.league)).crossSchedule
     ).deep.equals(run)
+    // Another change by somebody who is not shown them keeps them saved.
+    await json(
+      await f.h.request('PUT', path, {
+        crossSchedule: { ...(await read(west.now)), countInBoth: true },
+        seasonId: west.now
+      })
+    )
+    const { crossSchedule } = await scheduleSetup(f.h.db, west.league)
+    expect(crossSchedule).deep.include({
+      leagues: run.leagues,
+      countInBoth: true
+    })
+    expect(crossSchedule.groups).have.deep.members(run.groups)
     for (const bad of [
       { crossSchedule: { ...run, leagues: ['x'] } },
       { crossSchedule: run, avoidHeadCoachConflicts: true }
@@ -1707,19 +1742,6 @@ describe('scheduling setup routes', function () {
       const [first] = args
       const text =
         typeof first === 'string' ? first : (first as { text: string }).text
-    // Another change by somebody who is not shown them keeps them saved.
-    await json(
-      await f.h.request('PUT', path, {
-        crossSchedule: { ...(await read(west.now)), countInBoth: true },
-        seasonId: west.now
-      })
-    )
-    const { crossSchedule } = await scheduleSetup(f.h.db, west.league)
-    expect(crossSchedule).deep.include({
-      leagues: run.leagues,
-      countInBoth: true
-    })
-    expect(crossSchedule.groups).have.deep.members(run.groups)
       if (
         !/^(begin|commit|rollback|start transaction|insert into "audit_log")/i.test(
           text

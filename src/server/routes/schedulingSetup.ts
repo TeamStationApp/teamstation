@@ -8,6 +8,11 @@ import {
 } from '../../common/divisionScheduling'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import {
+  divisionWidePractice,
+  type PracticeSettings,
+  type WindowPractice
+} from '../../common/practiceSettings'
 import { asVenueUseChoice } from '../../common/venues'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -60,6 +65,17 @@ const seasonOf = (value: unknown): string | null | undefined =>
 const param = (value: unknown): string => {
   if (typeof value !== 'string' || value === '') throw notFound()
   return value
+}
+
+/**
+ * Practice settings as an app from before each window had its own length,
+ * same day and sharing also reads them: with its first window's beside the
+ * rest. The current app's cleaner ignores those.
+ */
+function forInstalledApps(
+  settings: PracticeSettings
+): PracticeSettings & WindowPractice {
+  return { ...settings, ...divisionWidePractice(settings) }
 }
 
 /**
@@ -163,6 +179,7 @@ export function schedulingSetupRoutes(
         res.json({
           crossSchedule: await saveCrossSchedule(
             db,
+            actor(req),
             leagueId,
             choice.crossSchedule,
             choice.seasonId
@@ -180,7 +197,6 @@ export function schedulingSetupRoutes(
       res.json(setup)
     })
   )
-            actor(req),
   // A league uses a venue it does not own through its fields: a write of
   // the league's own list, so the league's route rather than the venue's.
   // It takes the fields turned on and off, never the venue's whole list.
@@ -226,7 +242,7 @@ export function schedulingSetupRoutes(
         { venueIds: [], fieldIds: settings.fieldIds, addedFieldIds: [] },
         clock
       )
-      res.json({ ...settings, selectedFields })
+      res.json({ ...forInstalledApps(settings), selectedFields })
     })
   )
   router.put(
@@ -234,12 +250,14 @@ export function schedulingSetupRoutes(
     requireActor,
     withAsync(async (req, res) => {
       res.json(
-        await savePracticeSettings(
-          db,
-          actor(req),
-          param(req.params.divisionId),
-          req.body,
-          clock
+        forInstalledApps(
+          await savePracticeSettings(
+            db,
+            actor(req),
+            param(req.params.divisionId),
+            req.body,
+            clock
+          )
         )
       )
     })

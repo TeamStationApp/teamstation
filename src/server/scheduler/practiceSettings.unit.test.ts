@@ -165,11 +165,12 @@ describe('practice settings storage', () => {
   it('fills what an older app leaves out from the stored window with the same first day, else from its division-wide values, and keeps the stored preferred times', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     const later = { ...bare, from: '2027-03-01', until: '2027-03-31' }
+    // As it was answered: the first window's values, for the division.
     const old = {
       fieldIds: [],
-      practiceMinutes: 60,
-      sameSlot: true,
-      shareTeams: 1,
+      practiceMinutes: 120,
+      sameSlot: false,
+      shareTeams: 2,
       blocks: [bare, later]
     }
     /** The last save's write. */
@@ -202,7 +203,7 @@ describe('practice settings storage', () => {
     expect(reads).equals(1)
     expect(filled.blocks).deep.equals([
       chosen.blocks[0],
-      { ...later, practiceMinutes: 60, sameSlot: true, shareTeams: 1 }
+      { ...later, practiceMinutes: 120, sameSlot: false, shareTeams: 2 }
     ])
     expect(filled.teamPreferences).deep.equals(chosen.teamPreferences)
     // It sends no field priorities: the stored ones are answered, unwritten.
@@ -210,6 +211,27 @@ describe('practice settings storage', () => {
     expect(written)
       .includes('"team_preferences"')
       .and.not.includes('field_ranks')
+    // A change of one would be lost on the stored window, so it is refused.
+    written = ''
+    for (const change of [
+      { practiceMinutes: 60 },
+      { sameSlot: true },
+      { shareTeams: 0 },
+      { shareTeams: 0, blocks: [] }
+    ])
+      await assert.rejects(save({ ...old, ...change }), (error: Error) => {
+        expect(error).includes({ status: 410 })
+        expect(error.message).includes('Update the app')
+        return true
+      })
+    expect(written).equals('')
+    // For windows that are all new it is used.
+    const [renewed] = await save({
+      ...old,
+      practiceMinutes: 60,
+      blocks: [later]
+    })
+    expect(renewed.blocks[0].practiceMinutes).equals(60)
     // With nothing sent for the division either, a new window has the defaults.
     const [fresh] = await save({ blocks: [later] })
     expect(fresh.blocks).deep.equals([

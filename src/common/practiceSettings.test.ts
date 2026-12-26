@@ -7,9 +7,11 @@ import {
   asSubmittedPracticeSettings,
   asTeamPreferences,
   checkPracticeHorizon,
+  divisionWidePractice,
   filledPracticeSettings,
   MAX_SHARE_TEAMS,
-  PRACTICE_MINUTES
+  PRACTICE_MINUTES,
+  WINDOW_PRACTICE
 } from './practiceSettings'
 
 /** A window as an older app sends it: with no practice values of its own. */
@@ -70,6 +72,13 @@ describe('a division’s practice settings', () => {
     expect(asPracticeSettings(older).blocks).deep.equals([
       { ...bare, practiceMinutes: 120, sameSlot: false, shareTeams: 2 }
     ])
+    // Answered to one, they are the first window's, or a window's defaults.
+    expect(divisionWidePractice(asPracticeSettings(older))).deep.equals({
+      practiceMinutes: 120,
+      sameSlot: false,
+      shareTeams: 2
+    })
+    expect(divisionWidePractice({ blocks: [] })).deep.equals(WINDOW_PRACTICE)
     // A window's own value stands over the division's.
     expect(
       asPracticeSettings({ ...older, blocks: [block] }).blocks

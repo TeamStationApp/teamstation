@@ -65,6 +65,16 @@ const windowPractice = {
   }
 }
 
+/** The same values for the whole division, as older apps read and send them. */
+function divisionWide(description: string): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(windowPractice).map(([name, schema]) => [
+      name,
+      { ...schema, deprecated: true, description }
+    ])
+  )
+}
+
 const practiceSettings = {
   type: 'object',
   properties: {
@@ -145,16 +155,8 @@ const sentPractices = {
   ...practiceSettings,
   properties: {
     ...practiceSettings.properties,
-    ...Object.fromEntries(
-      Object.entries(windowPractice).map(([name, schema]) => [
-        name,
-        {
-          ...schema,
-          deprecated: true,
-          description:
-            'From apps before each window had its own: for the windows that leave it out and are new.'
-        }
-      ])
+    ...divisionWide(
+      'From apps before each window had its own: for the windows that leave it out and are new.'
     )
   }
 }
@@ -378,18 +380,28 @@ export function schedulingSetupPaths(
       byVenue: { type: 'boolean' }
     }
   }
-  const practiceResponse = (schema: unknown): unknown => ({
+  const practiceResponse = (schema: unknown): Record<number, unknown> => ({
     200: {
       description: 'The division’s saved practice settings.',
       content: { 'application/json': { schema } }
     },
     ...errors
   })
-  const practiceReadResponse = practiceResponse({
+  const answered = {
     ...savedPractices,
-    required: [...savedPractices.required, 'selectedFields'],
+    required: [...savedPractices.required, ...Object.keys(windowPractice)],
     properties: {
       ...practiceSettings.properties,
+      ...divisionWide(
+        'For apps from before each window had its own: the first window’s.'
+      )
+    }
+  }
+  const practiceReadResponse = practiceResponse({
+    ...answered,
+    required: [...answered.required, 'selectedFields'],
+    properties: {
+      ...answered.properties,
       selectedFields: {
         type: 'array',
         items: savedField,
@@ -525,7 +537,7 @@ export function schedulingSetupPaths(
         summary: 'Replace a division’s practice settings',
         security: [{ bearer: [] }],
         description:
-          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it. A window that leaves out its practice length, same day or sharing keeps those of the stored window with the same first day, else takes the division-wide value sent, else the default; teamPreferences and fieldRanks left out stay as stored.',
+          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it. A window that leaves out its practice length, same day or sharing keeps those of the stored window with the same first day, else takes the division-wide value sent, else the default; teamPreferences and fieldRanks left out stay as stored. A division-wide value that differs from the one answered and would change no window is refused with 410, “Update the app or open TeamStation on the web…”.',
         parameters: [pathId('divisionId')],
         requestBody: jsonBody({
           ...sentPractices,
@@ -539,7 +551,7 @@ export function schedulingSetupPaths(
             }
           }
         }),
-        responses: practiceResponse(savedPractices)
+        responses: { ...practiceResponse(answered), 410: errorResponse }
       }
     },
     '/divisions/{divisionId}/schedule-settings': {

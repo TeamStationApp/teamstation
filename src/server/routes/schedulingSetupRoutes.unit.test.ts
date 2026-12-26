@@ -23,6 +23,7 @@ import {
   asScheduleSetup
 } from '../../common/divisionScheduling'
 import { conflict, forbidden } from '../../common/errors'
+import { WINDOW_PRACTICE } from '../../common/practiceSettings'
 import { asFieldSize } from '../../common/venues'
 import { withQueryReplies } from '../../test/queryReplies'
 import { type StoredRow, venueClaimsStore } from '../../test/venueClaimsStore'
@@ -285,7 +286,6 @@ describe('a league’s schedule setup by season', () => {
       })
       expect(save.mock.calls[0].arguments[2]).deep.equals(choice)
       expect(saveRun.mock.callCount()).equals(1)
-    })
       await request(
         router,
         'PUT',
@@ -299,6 +299,7 @@ describe('a league’s schedule setup by season', () => {
         [admin, 'league', run, undefined],
         [admin, 'league', run, 'szn_a']
       ])
+    })
   })
 })
 
@@ -616,9 +617,25 @@ describe('division practice settings HTTP routes', () => {
   })
   it('authenticates reads and sends the submitted settings and actor to the write service', async () => {
     const path = '/divisions/division/practice-settings'
+    const own = { practiceMinutes: 120, sameSlot: false, shareTeams: 2 }
+    const window = {
+      from: '2027-02-02',
+      until: '2027-03-06',
+      hours: [],
+      weekdayPractices: 1,
+      weekendPractices: 0
+    }
     const settings = {
       fieldIds: [],
-      blocks: [],
+      blocks: [
+        { ...window, ...own },
+        {
+          ...window,
+          from: '2027-03-07',
+          until: '2027-04-03',
+          ...WINDOW_PRACTICE
+        }
+      ],
       blackouts: [],
       timedBlackouts: [],
       teamPreferences: {}
@@ -639,15 +656,17 @@ describe('division practice settings HTTP routes', () => {
       async db => {
         const router = schedulingSetupRoutes(db)
         expect(await request(router, 'GET', undefined, true, path)).deep.equals(
-          { ...settings, selectedFields: [] }
+          // An older app reads its first window's values for the division.
+          { ...settings, ...own, selectedFields: [] }
         )
         expect(check.mock.calls[0].arguments.slice(1)).deep.equals([
           admin,
           { kind: 'league', id: 'league' }
         ])
-        expect(await request(router, 'PUT', settings, true, path)).deep.equals(
-          settings
-        )
+        expect(await request(router, 'PUT', settings, true, path)).deep.equals({
+          ...settings,
+          ...own
+        })
         expect(save.mock.calls[0].arguments.slice(1, 4)).deep.equals([
           admin,
           'division',

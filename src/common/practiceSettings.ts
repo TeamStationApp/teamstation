@@ -289,6 +289,39 @@ export function filledPracticeSettings(
   }
 }
 
+/**
+ * The values an app from before each window had its own reads and sends for
+ * the whole division: its first window's.
+ */
+export function divisionWidePractice({
+  blocks
+}: Pick<PracticeSettings, 'blocks'>): WindowPractice {
+  const { practiceMinutes, sameSlot, shareTeams } = blocks[0] ?? WINDOW_PRACTICE
+  return { practiceMinutes, sameSlot, shareTeams }
+}
+
+/**
+ * Whether a save changes a division-wide value that `filledPracticeSettings`
+ * would not use: one other than was answered, for a window that keeps what it
+ * has, or for no window at all.
+ */
+export function losesDivisionWide(
+  sent: SubmittedPracticeSettings,
+  stored: PracticeSettings
+): boolean {
+  const answered = divisionWidePractice(stored)
+  const kept = new Set(stored.blocks.map(block => block.from))
+  return (['practiceMinutes', 'sameSlot', 'shareTeams'] as const).some(
+    key =>
+      sent[key] !== undefined &&
+      sent[key] !== answered[key] &&
+      (sent.blocks.length === 0 ||
+        sent.blocks.some(
+          block => block[key] === undefined && kept.has(block.from)
+        ))
+  )
+}
+
 /** A division's whole practice settings, each window's values its own. */
 export function asPracticeSettings(raw: unknown): PracticeSettings {
   return filledPracticeSettings(asSubmittedPracticeSettings(raw))
