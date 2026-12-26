@@ -638,7 +638,10 @@ function pageKeys(parts: Parts): {
     }
     requestAnimationFrame(step)
   }
-  /** The field is looked at again: a shorter keyboard ended a move on its way. */
+  /**
+   * The field is looked at again: a shorter keyboard ended a move on its way,
+   * or the field has a message to show with it (`showWith`).
+   */
   const resume = (): void => {
     if (held() == null || want === 0) return
     pending = true
@@ -894,8 +897,9 @@ function pageKeys(parts: Parts): {
 
   /**
    * `view`'s place in the page, how far its message hangs below it, and what
-   * shows of the page, then `seek`. A move that fades is made by `again`, once the page is out: by then the
-   * view may stand elsewhere, or the keyboard may have gone.
+   * shows of the page, then `seek`. A move that fades is made by `again`, once
+   * the page is out: by then the view may stand elsewhere, or the keyboard may
+   * have gone.
    */
   const look = (
     view: Host | Input,
@@ -968,9 +972,9 @@ function pageKeys(parts: Parts): {
   /**
    * Scrolls the page so the field, or in one too tall for the space the line
    * being typed, stands clear of the keyboard and of the header, its message
-   * with it; `change` is
-   * the field's own change of height, and `was` where it stood before what is
-   * above it moved it. The page is `out` for the move, or it is still to fade.
+   * with it. `change` is the field's own change of height, and `was` where it
+   * stood before what is above it moved it. The page is `out` for the move, or
+   * it is still to fade.
    */
   function reveal(change?: number, was?: number, out = false): void {
     flush()

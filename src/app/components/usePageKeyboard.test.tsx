@@ -1984,7 +1984,6 @@ describe('a page’s side of Android’s keyboard', function () {
     })
   })
 
-  // U15
   describe('under a week’s field, a refused time’s message', function () {
     const START = 'week-start-mon'
     const END = 'week-end-mon'
@@ -2131,6 +2130,7 @@ describe('a page’s side of Android’s keyboard', function () {
     })
   })
 
+  // U15
   describe('with Reduce Motion', function () {
     /** The column went out and came back, the room changing once between. */
     const crossFaded = (
