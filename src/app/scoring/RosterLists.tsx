@@ -29,8 +29,8 @@ type Team = GameState['liveData']['boxscore']['teams']['home']
 /**
  * The complete field takes priority when a wrapping error leaves less list room.
  * The field's least is its 60-point viewport plus the row Help and Clear take
- * above a field that short. On the scoring screen the sheet ends above the
- * notice band, which is always reserved, whether or not a notice shows, so
+ * above a field that short. On the scoring screen the sheet's content ends
+ * above the notice band, whether or not a notice shows, so
  * in a short window the roster's scroll area is what gives way: shorter by
  * the band, it ends above Cancel and Save Rosters instead of running under
  * them.

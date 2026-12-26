@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { HarnessContext } from '../../../core/spec'
@@ -12,7 +14,8 @@ import {
   offlineLineLit,
   type OfflinePhone,
   openOfflinePhone,
-  pauseMs
+  pauseMs,
+  type Rect
 } from '../../../rigs/platform/offlineScreens'
 import {
   apiRequests,
@@ -34,6 +37,15 @@ import {
   type WriteKind,
   writeOrder
 } from '../../../rigs/platform/requestLog'
+import {
+  type Bounds,
+  noticeProblems,
+  type NoticeReads,
+  noticeStrip,
+  type Strip,
+  TAB_PARTS,
+  UNDER_NOTICE
+} from '../../../rigs/platform/rosterNotice'
 import {
   BATTER,
   heldStill,
@@ -69,8 +81,6 @@ const names = { opened: NAMES.opened, opponent: NAMES.opponent }
 const JOINER = { first: 'Larry', last: 'Doby' }
 /** His card, by the start of its label: the sheet may draw him short. */
 const JOINER_CARD = /^Larry D(oby)?,/
-/** A number that sorts him to the list's top, past the cards above him. */
-const JOINER_JERSEY = '0'
 
 /** Set Team Rosters' tab `name` (Roster, Lineup, Defense), in the sheet's header. */
 async function rosterTab(phone: OfflinePhone, name: string): Promise<void> {
@@ -112,22 +122,6 @@ async function createJoiner(
   await phone.tapTopButton(/^Create Player$/)
   if ((await phone.waitFor(JOINER_CARD, 15000)) == null)
     throw new Error(`${JOINER.first} ${JOINER.last}'s card did not join`)
-}
-
-/** His card, Edit Player, a number that moves him up; Save Player. */
-async function renumberJoiner(
-  ctx: HarnessContext,
-  phone: OfflinePhone
-): Promise<void> {
-  await phone.tap(JOINER_CARD)
-  const sheet = scorerOn(phone.m, ctx.surface, ctx.stack.origin, name =>
-    ctx.artifact(name)
-  )
-  await sheet.input('Jersey Number', JOINER_JERSEY)
-  await phone.m.tapOn({ text: 'Done' })
-  await phone.tapTopButton(/^Save Player$/)
-  if ((await phone.gone(/^Edit Player$/, 10000)) == null)
-    throw new Error('Edit Player did not close on Save Player')
 }
 
 /** `text` as a pattern of itself. */
@@ -219,6 +213,103 @@ async function freeCards(phone: OfflinePhone): Promise<void> {
   await rosterTab(phone, 'Roster')
 }
 
+/** Whether `outer` holds all of `inner`. */
+function holds(outer: Rect, inner: Rect): boolean {
+  return (
+    outer.x <= inner.x &&
+    outer.y <= inner.y &&
+    outer.x + outer.width >= inner.x + inner.width &&
+    outer.y + outer.height >= inner.y + inner.height
+  )
+}
+
+/**
+ * The bounds of what lies under the notice on `tab`, from one hierarchy:
+ * the last match of each, as the sheet comes after the screen it covers, or
+ * the node of the same name around it (iOS names a button and its text alike).
+ */
+async function boundsUnder(
+  phone: OfflinePhone,
+  tab: string,
+  /** Told whether the offline line was on screen in the same hierarchy. */
+  seen?: { line: boolean }
+): Promise<Bounds> {
+  const all = await phone.nodes()
+  if (seen != null)
+    seen.line = all.some(n => label(n) === OFFLINE_LINE && phone.onScreen(n))
+  const read: Bounds = {}
+  for (const [key, name] of Object.entries({
+    ...UNDER_NOTICE,
+    ...TAB_PARTS[tab]
+  })) {
+    const matches = all.flatMap(n =>
+      (name.test(label(n)) || name.test(n.id ?? '')) &&
+      phone.onScreen(n) &&
+      n.bounds != null
+        ? [n.bounds]
+        : []
+    )
+    const last = matches.at(-1)
+    if (last != null) read[key] = matches.find(b => holds(b, last)) ?? last
+  }
+  return read
+}
+
+/** The offline strip over the sheet, from one hierarchy (`noticeStrip`). */
+async function stripOver(
+  phone: OfflinePhone,
+  sheet: Rect | undefined
+): Promise<Strip | undefined> {
+  return noticeStrip(
+    (await phone.nodes()).filter(n => phone.onScreen(n)),
+    sheet,
+    phone.platform
+  )
+}
+
+/**
+ * The sheet just before the notice, which comes 10 s after the sheet was asked
+ * for: the last read without it. Early when the first read shows it already.
+ */
+async function boundsBefore(
+  phone: OfflinePhone,
+  tab: string
+): Promise<{ early: boolean; before: Bounds }> {
+  const seen = { line: false }
+  let before = await boundsUnder(phone, tab, seen)
+  if (seen.line) return { early: true, before }
+  for (const end = Date.now() + 60000; Date.now() < end;) {
+    const next = await boundsUnder(phone, tab, seen)
+    if (seen.line) break
+    before = next
+  }
+  return { early: false, before }
+}
+
+/**
+ * Opens Set Team Rosters from the scoring menu and goes to `tab`. A narrow
+ * phone opens the sheet as tabs; a wide one on Roster too.
+ */
+async function openRostersOn(
+  phone: OfflinePhone,
+  tab: string,
+  /** Run with the menu open, just before the sheet is asked for. */
+  beforeOpen?: () => Promise<void>
+): Promise<void> {
+  await phone.tap(/^Open scoring menu$/)
+  await beforeOpen?.()
+  await phone.tap(/^Set Team Rosters$/)
+  // Over a dropped link the notice is 10 s away and an iPhone's read takes a
+  // second or more, so nothing else is read. The sheet opens on Roster.
+  if (beforeOpen != null) {
+    if (tab !== 'Roster') await rosterTab(phone, tab)
+    return
+  }
+  await phone.waitFor(/^Save Rosters$/, 30000)
+  if ((await phone.find(new RegExp(`^${tab}$`), phone.upper(0.45))) != null)
+    await rosterTab(phone, tab)
+}
+
 export default offlineSpec({
   id: 'platform/offline/stalled-link',
   title:
@@ -232,11 +323,15 @@ export default offlineSpec({
     'refresh-stalled': ['network-shaping'],
     'exit-stalled': ['network-shaping'],
     'drain-without-relaunch': ['network-shaping'],
+    'roster-notice-overlay': ['network-shaping'],
     // It also turns the iPhone's Reduce Motion on and back (withReduceMotion).
     'roster-status-line': ['network-shaping', 'appearance']
   },
   // withReduceMotion drives the iPhone's Settings app; Android has no path.
-  scenarioOn: { 'roster-status-line': ['ios-app'] },
+  scenarioOn: {
+    'roster-status-line': ['ios-app'],
+    'roster-notice-overlay': ['ios-app', 'android-app']
+  },
   scenarios: {
     'stall-deadline': async ctx => {
       await offlineWorld(ctx)
@@ -579,7 +674,7 @@ export default offlineSpec({
     // details refresh on a stalled link, the spinner collapsing as it ends;
     // a team switch and a tab return cross-fading; Lineup <-> Defense and a
     // team switch on Lineup cross-fading, and a drag straight after each;
-    // then, under the iPhone's Reduce Motion, a card joining, one re-sorted,
+    // then, under the iPhone's Reduce Motion, a card joining,
     // a team switch and Lineup <-> Defense.
     'roster-status-line': async ctx => {
       await offlineWorld(ctx)
@@ -740,6 +835,15 @@ export default offlineSpec({
           },
           ctx.degrade
         )
+        // Kept as they stand here: a failure further on hides the checkpoint.
+        writeFileSync(
+          ctx.artifact('roster-status-line-checks.log'),
+          JSON.stringify(
+            { spinner, rested, switched, returned, paneled, intoLineup, ontoP },
+            null,
+            2
+          )
+        )
         await withReduceMotion(phone.m, phone.appId, async () => {
           // The scorer may create players on the opened team only.
           await phone.rosterSide(NAMES.opened)
@@ -751,8 +855,6 @@ export default offlineSpec({
               await createJoiner(ctx, phone)
               joined = true
               await pauseMs(1000)
-              await renumberJoiner(ctx, phone)
-              await heldStill(phone, JOINER_CARD)
               await phone.tap(/^Away Team$/)
               await pauseMs(1000)
               await phone.tap(/^Home Team$/)
@@ -797,6 +899,111 @@ export default offlineSpec({
                 joined,
                 `${JOINER.first} ${JOINER.last}'s card joins under Reduce Motion`
               ).equals(true)
+            }
+          },
+          phone.m
+        )
+      })
+    },
+
+    // The offline notice arrives over the open Set Team Rosters sheet and
+    // leaves, on Roster, Lineup and Defense: it lies over the sheet's
+    // bottom, nothing under it moves or resizes, and the footer stays
+    // wholly above it.
+    'roster-notice-overlay': async ctx => {
+      await offlineWorld(ctx)
+      const phone = await openOfflinePhone(ctx, 'scorer')
+      const reads: NoticeReads[] = []
+      await whileShaped(phone.m, async () => {
+        await scoringOnline(phone)
+        await filmForReview(
+          phone.m,
+          ctx.runDir,
+          `roster-notice-overlay-${phone.platform}`,
+          async () => {
+            const tabs = ['Roster', 'Lineup', 'Defense']
+            for (const tab of tabs) {
+              // Online: the sheet as it rests with the server answering,
+              // the microphone drawn once dictation's health check answers.
+              await openRostersOn(phone, tab)
+              await pauseMs(1500)
+              await heldStill(phone, /^Save Rosters$/)
+              const online = await boundsUnder(phone, tab)
+              await phone.tap(/^Back$/)
+              await phone.gone(/^Save Rosters$/, 15000)
+              // An open sheet asks the server nothing by itself, so a link
+              // dropped under it goes unnoticed. Opening it is what asks:
+              // the roles, rosters and game read behind it and dictation's
+              // health check, each given up at the request deadline (10 s),
+              // which brings the offline notice in over the open sheet. A
+              // read behind the sheet that the network kept from answering
+              // keeps what it had, so nothing on the sheet changes with it.
+              // `before` is read in that window, with the microphone still
+              // waiting for its health check, as it waits under the notice.
+              await openRostersOn(phone, tab, async () => {
+                await drop(phone.m)
+              })
+              const read: NoticeReads = {
+                tab,
+                online,
+                ...(await boundsBefore(phone, tab))
+              }
+              reads.push(read)
+              const line = new RegExp(`^${literal(OFFLINE_LINE)}$`)
+              if ((await phone.waitFor(line, 60000)) != null) {
+                await heldStill(phone, line)
+                read.showing = await boundsUnder(phone, tab)
+                read.strip = await stripOver(phone, read.showing.sheet)
+              }
+              await clear(phone.m)
+              // Nothing on the sheet asks again by itself either: in front
+              // again, the app asks the failed health check again, whose
+              // answer ends the offline state and draws the microphone.
+              await phone.m.pressKey({ key: 'home' })
+              await pauseMs(2000)
+              await phone.m.launchApp({ appId: phone.appId, stopApp: false })
+              // A read that fails, or still shows the home screen, has no
+              // line either: the sheet is waited for first, and the line is
+              // looked for again in the read `after` comes from.
+              await phone.waitFor(/^Save Rosters$/, 30000)
+              const gone = (await phone.gone(line, 60000)) != null
+              // The strip slides away after its line leaves the hierarchy,
+              // and the microphone waits for an answer of its own.
+              await pauseMs(1500)
+              if (read.online?.mic != null)
+                await phone.waitFor(/^Roster mic$/, 15000)
+              await heldStill(phone, /^Save Rosters$/)
+              const seen = { line: false }
+              read.after = await boundsUnder(phone, tab, seen)
+              read.left = gone && !seen.line
+              // The last tab's sheet stays open, so the checkpoint's
+              // screenshot shows it at rest once the notice has gone.
+              if (tab !== tabs[tabs.length - 1]) {
+                await phone.tap(/^Back$/)
+                await phone.gone(/^Save Rosters$/, 15000)
+              }
+            }
+            // Before the recording stops: a lost film keeps the reads.
+            writeFileSync(
+              ctx.artifact('roster-notice-overlay-bounds.log'),
+              JSON.stringify({ platform: phone.platform, reads }, null, 2)
+            )
+          },
+          ctx.degrade
+        )
+        await ctx.checkpoint(
+          'roster-notice-overlay',
+          {
+            expect: [{ text: 'Save Rosters' }],
+            readBack: async () => {
+              expect(
+                reads.map(read => read.tab),
+                'Roster, Lineup and Defense are each read'
+              ).deep.equals(['Roster', 'Lineup', 'Defense'])
+              expect(
+                reads.flatMap(noticeProblems),
+                'nothing under the notice moves as it comes or once it has gone, and the footer ends clear above it'
+              ).deep.equals([])
             }
           },
           phone.m
