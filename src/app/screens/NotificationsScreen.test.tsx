@@ -28,6 +28,7 @@ import { b64 } from '../chat/keyRecord'
 import { EasingRow } from '../components/EasingRow'
 import { Expanding } from '../components/Expanding'
 import { HeaderSlotProvider } from '../components/headerSlot'
+import { SceneShownProvider } from '../components/sceneShown'
 import { easeInOutCubic, ENTER_MS, STALL_MS } from '../components/stateMotion'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
@@ -2237,6 +2238,17 @@ describe('motion on the Notifications list', function () {
         await pageStill()
         expect(cards()).has.length(1)
         expect(drawn('error-words')?.textContent).equals(words)
+        // The bell says one was taken, and the list is read again.
+        const reads = inbox.reads
+        inbox.rows.pending = inbox.rows.pending.filter(
+          one => one.requestId === cards()[0]
+        )
+        await refresh()
+        expect(inbox.reads).above(reads)
+        expect(moving('notifications-error')).equals(false)
+        await pageStill()
+        expect(cards()).has.length(1)
+        expect(drawn('error-words')?.textContent).equals(words)
         // Taken in its turn, it closes its own.
         await tap(first)
         await answered(first)
@@ -2245,6 +2257,140 @@ describe('motion on the Notifications list', function () {
         expect(drawn('notifications-error')).equals(null)
         expect(cards()).deep.equals([])
       })
+
+  /** An open refusal to accept the one card there is. */
+  async function refused(
+    inbox: Inbox,
+    element: React.ReactElement = screen(inbox)
+  ): Promise<void> {
+    inbox.rows.pending = [row('p')]
+    await mount(element)
+    inbox.refusal = new Error('The request is busy')
+    await press('Accept Title p.')
+    inbox.refusal = undefined
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+  }
+
+  it('keeps a refusal that opened while the list was being read', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    let answer: () => void = () => undefined
+    inbox.client.decideRelationship = async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      throw new Error('The request is busy')
+    }
+    await mount(screen(inbox))
+    await tap('Accept Title p.')
+    inbox.hold()
+    await refresh()
+    await act(async () => {
+      answer()
+      await delay(20)
+    })
+    await pageStill()
+    await inbox.release()
+    await pageStill()
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+  })
+
+  it('closes a refused read’s error with the next good read, whoever asked for it', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    await mount(screen(inbox))
+    for (const refusal of [
+      new Error('The inbox went away'),
+      new HttpError('forbidden', 'You were signed out')
+    ]) {
+      inbox.refusal = refusal
+      await refresh()
+      await pageStill()
+      expect(drawn('error-words')?.textContent).equals(refusal.message)
+      inbox.refusal = undefined
+      await refresh()
+      await pageStill()
+      expect(drawn('notifications-error'), refusal.message).equals(null)
+      expect(cards()).deep.equals(['p'])
+    }
+  })
+
+  it('keeps a refusal over a failed read’s error when the next read is good', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    await mount(screen(inbox))
+    inbox.refusal = new Error('The inbox went away')
+    await refresh()
+    inbox.refusal = new Error('The request is busy')
+    await press('Accept Title p.')
+    inbox.refusal = undefined
+    await refresh()
+    await pageStill()
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+  })
+
+  it('closes a refusal once Retry has read the list, not before', async function () {
+    const inbox = new Inbox()
+    await refused(inbox)
+    inbox.hold()
+    await press('Retry notifications')
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+    await inbox.release()
+    await pageStill()
+    expect(drawn('notifications-error')).equals(null)
+    expect(cards()).deep.equals(['p'])
+  })
+
+  it('closes a refusal on a change of list', async function () {
+    const inbox = new Inbox()
+    inbox.rows.sent = [row('s')]
+    await refused(inbox)
+    await press('Sent')
+    expect(drawn('notifications-error')).equals(null)
+    await press('Pending')
+    expect(drawn('notifications-error')).equals(null)
+    expect(cards()).deep.equals(['p'])
+  })
+
+  it('closes a refusal when the reader comes back to the screen', async function () {
+    const inbox = new Inbox()
+    let show: (shown: boolean) => void = () => undefined
+    function Scene(): React.ReactElement {
+      const [shown, setShown] = React.useState(true)
+      show = setShown
+      return (
+        <SceneShownProvider value={shown}>{screen(inbox)}</SceneShownProvider>
+      )
+    }
+    await refused(inbox, <Scene />)
+    for (const shown of [false, true]) {
+      expect(drawn('error-words')?.textContent).equals('The request is busy')
+      await act(async () => {
+        show(shown)
+        await delay(20)
+      })
+    }
+    await pageStill()
+    expect(drawn('notifications-error')).equals(null)
+  })
+
+  it('says why a card went until Retry, though it was the last', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    inbox.client.decideRelationship = async id => ({ id, status: 'declined' })
+    await mount(screen(inbox))
+    await press('Accept Title p.')
+    inbox.rows.pending = []
+    await refresh()
+    await pageStill()
+    expect(cards()).deep.equals([])
+    expect(drawn('error-words')?.textContent).equals(
+      'Somebody else already declined this.'
+    )
+    await press('Retry notifications')
+    expect(drawn('notifications-error')).equals(null)
+    expect(drawn('notifications-none')).not.equals(null)
+  })
 
   it('closes an error on an ease in and out, fading from the first frame', async function () {
     const inbox = new Inbox()

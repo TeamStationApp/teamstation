@@ -114,6 +114,11 @@ const failureOf = (error: unknown, otherwise: string): string =>
 /** An error the list says: its own each time, though the words be the same. */
 interface Said {
   words: string
+  /**
+   * Whether a read that succeeds closes it: a failed read's error, or a
+   * refusal once the reader has asked for the list again.
+   */
+  untilRead: boolean
 }
 
 /** The approval being decided on its card, and how. */
@@ -157,8 +162,9 @@ export function NotificationsScreen({
   const page = useHeldPage(mode)
   const [said, setSaid] = useState<Said | undefined>()
   const error = said?.words ?? ''
-  const setError = (words: string): void => {
-    setSaid(words === '' ? undefined : { words })
+  /** Says why an action was refused. */
+  const refuse = (words: string): void => {
+    setSaid({ words, untilRead: false })
   }
   /** Closes `open`, the error a press found, and none that opened since. */
   const closeError = (open: Said | undefined): void => {
@@ -176,13 +182,18 @@ export function NotificationsScreen({
         sent: which === 'sent',
         ...(cursor == null ? {} : { cursor })
       })
-      setError('')
+      // The bell has the list read again within a second of any answer: a
+      // refusal is still to be read then.
+      setSaid(now => (now?.untilRead === true ? undefined : now))
       // An inbox page has only a next cursor, and nothing else a list's has.
       return { ...EMPTY_PAGE, items: page.items, nextCursor: page.nextCursor }
     } catch (caught) {
       // Whatever each list held is no longer theirs to see.
       if (accessRefused(caught)) {
-        setError(failureOf(caught, 'Notifications could not load. Retry.'))
+        setSaid({
+          words: failureOf(caught, 'Notifications could not load. Retry.'),
+          untilRead: true
+        })
         for (const list of Object.values(lists))
           list.apply(EMPTY_PAGE).catch(() => undefined)
       }
@@ -201,7 +212,17 @@ export function NotificationsScreen({
   const listed = useStableCallback((item: Notification): boolean =>
     rows.some(row => row.requestId === item.requestId)
   )
-  useNoticedRead(load)
+  /**
+   * Reads for the reader: on a change of list, on coming back to the screen
+   * and on Retry. Once it succeeds, an open refusal closes too.
+   */
+  const readAgain = useCallback(async (): Promise<void> => {
+    setSaid(now =>
+      now == null || now.untilRead ? now : { ...now, untilRead: true }
+    )
+    await load()
+  }, [load])
+  useNoticedRead(readAgain)
   // The person's bell says when what Notifications lists changed.
   useUserTopic('badge', load, undefined, { readNow: false })
   useEffect(() => {
@@ -228,9 +249,7 @@ export function NotificationsScreen({
         settled(item)
         onDismissed?.()
       } catch (error) {
-        setError(
-          failureOf(error, 'The reminder could not be dismissed. Retry.')
-        )
+        refuse(failureOf(error, 'The reminder could not be dismissed. Retry.'))
       } finally {
         setDismissing(undefined)
       }
@@ -252,11 +271,11 @@ export function NotificationsScreen({
             : await client.decideRelationship(item.requestId, action)
         const stale = staleAnswer(item, action, answer.status)
         if (stale == null) closeError(said)
-        else setError(stale)
+        else refuse(stale)
         settled(item)
         onDecided?.()
       } catch (error) {
-        setError(failureOf(error, 'The request could not be decided. Retry.'))
+        refuse(failureOf(error, 'The request could not be decided. Retry.'))
       } finally {
         setDeciding(undefined)
       }
@@ -415,7 +434,7 @@ export function NotificationsScreen({
               label="Retry notifications"
               kind="secondary"
               onPress={() => {
-                load().catch(() => undefined)
+                readAgain().catch(() => undefined)
               }}
             />
           </View>

@@ -808,17 +808,18 @@ async function readerRefused(
 /**
  * An open error whose words change for longer ones and for shorter ones, on
  * the list and on one notice: what is below moves with their height, and an
- * answer refused again leaves it open. An answer that is taken closes the
- * list's, whose Retry fades with the rest. As the notice's saved line opens
- * above its buttons, none of them is cut off. Then `readerRefused`. The
- * list's closing and `readerRefused` run under Reduce Motion too.
+ * answer refused again leaves it open, as does a read the bell asks for. An
+ * answer that is taken closes the list's, whose Retry fades with the rest. As
+ * the notice's saved line opens above its buttons, none of them is cut off.
+ * Then `readerRefused`. The list's closing and `readerRefused` run under
+ * Reduce Motion too.
  */
 async function errorWords(ctx: HarnessContext): Promise<void> {
   const person = await reader(ctx, 'paged')
-  const [asked, other, third, fourth] = await person.pending()
-  expect([asked, other, third, fourth].map(({ canAct }) => canAct)).deep.equals(
-    [true, true, true, true]
-  )
+  const [asked, other, third, fourth, fifth] = await person.pending()
+  expect(
+    [asked, other, third, fourth, fifth].map(({ canAct }) => canAct)
+  ).deep.equals([true, true, true, true, true])
   await clearSignInLimits(ctx)
   const session = await ctx.browser(PHONE_WINDOW)
   const inbox = inboxOf(ctx, session)
@@ -903,7 +904,12 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await until('[data-testid="notifications-error"]', true)
     await m.tapOn({ css: accept })
     await says('Not now.')
+    // The bell has the list read again, and the refusal is still to be read.
+    await until(row(third.requestId))
+    await person.decline(third.requestId)
+    await until(row(third.requestId), true)
     await m.waitForAnimationToEnd()
+    await says('Not now.')
     const listRetry = await topOf(session, 'Retry notifications')
     await refuseAccept(LONG)
     stayedWhole(
@@ -976,7 +982,7 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await until(row(asked.requestId))
     await hideScrollbar(session)
     await readerRefused(inbox, 'notice', asked.requestId, async () => {
-      await person.decline(third.requestId)
+      await person.decline(fifth.requestId)
     })
     await openReduced(m, web, ctx.stack.origin, '/notifications')
     await until(row(asked.requestId))
