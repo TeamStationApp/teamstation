@@ -460,8 +460,9 @@ describe('scheduleUi.test.tsx', () => {
       let at = (node as any)[
         Object.keys(node).find(k => k.startsWith('__reactFiber'))!
       ]
-      while (at.memoizedProps?.scrollsChildToFocus == null) at = at.return
-      return at.memoizedProps.scrollsChildToFocus
+      // The scroll view's own instance, which holds what it was last given.
+      while (at.stateNode?.props?.scrollsChildToFocus == null) at = at.return
+      return at.stateNode.props.scrollsChildToFocus
     }
     try {
       Platform.OS = 'android'
