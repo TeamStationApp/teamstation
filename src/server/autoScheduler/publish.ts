@@ -350,16 +350,17 @@ export async function publishPreview(
       // listed. A partial build resolves the listed games it places again: one
       // listed game for each game of the same two teams, whether the engine
       // placed it or an admin added it by hand.
-      const inRun = new Set(snap.divisions.map(division => division.id))
       const builtWith = new Set(
         snap.reschedules.map(ref => `${ref.previewId}\u0000${ref.gameKey}`)
       )
       const resolve =
         row.mode === 'full'
-          ? (await gamesToReschedule(trx, leagueIds, clock)).filter(
-              game =>
-                inRun.has(game.divisionId) &&
-                builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
+          ? (
+              await gamesToReschedule(trx, leagueIds, clock, {
+                divisionIds: snap.divisions.map(division => division.id)
+              })
+            ).filter(game =>
+              builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
             )
           : await placedAgain(trx, snap.reschedules, games)
       await resolveListed(trx, resolve, clock)

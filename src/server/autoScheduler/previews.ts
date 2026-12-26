@@ -608,11 +608,13 @@ export async function preparePreview(
     // `runOf` has checked every league of a run.
     if (run == null) await requireSeason(trx, leagueId)
     if (request.mode === 'partial' && existing == null) existing = 'replace'
+    const divisionIds =
+      earlier != null
+        ? []
+        : (run?.leagues.flatMap(league => league.divisionIds) ??
+          (await chosenDivisionIds(trx, leagueId)))
     if (existing == null) {
       const now = clock.now()
-      const divisionIds =
-        run?.leagues.flatMap(league => league.divisionIds) ??
-        (await chosenDivisionIds(trx, leagueId))
       const ahead = (await runGames(trx, divisionIds)).filter(game =>
         upcoming(game, now)
       )
@@ -622,20 +624,26 @@ export async function preparePreview(
         })
       existing = 'workAround'
     }
-    const listed = (
-      await gamesToReschedule(
-        trx,
-        run?.leagues.map(league => league.leagueId) ?? [leagueId],
-        clock
-      )
-    ).filter(
-      game =>
-        teamIds == null ||
-        (teamIds.includes(game.homeTeamId) && teamIds.includes(game.awayTeamId))
-    )
     // A recalculation places again only its rejected games, so it carries
     // the listed games the build it recalculates was made with; one listed
-    // since was placed by neither.
+    // since was placed by neither. A build carries those of its divisions:
+    // it could place no other league's, division's or season's.
+    const listed =
+      earlier != null
+        ? []
+        : (
+            await gamesToReschedule(
+              trx,
+              run?.leagues.map(league => league.leagueId) ?? [leagueId],
+              clock,
+              { divisionIds }
+            )
+          ).filter(
+            game =>
+              teamIds == null ||
+              (teamIds.includes(game.homeTeamId) &&
+                teamIds.includes(game.awayTeamId))
+          )
     const reschedules: RescheduleRef[] =
       earlier != null
         ? snapshotOf(earlier).reschedules

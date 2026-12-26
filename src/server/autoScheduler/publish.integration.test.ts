@@ -3083,6 +3083,74 @@ describe('publishing a run of several leagues', function () {
     ])
   })
 
+  it('lists and carries only the games to reschedule of the season a build is for', async () => {
+    const w = await world('seasons', { leagues: ['Westside', 'Eastside'] })
+    const { ids, db } = w
+    await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+    const now = await rainOut(db, ids.westsideCurrentMinors)
+    const past = await rainOut(db, ids.westsideCurrentMajors)
+    // As one that the season before published, and never placed again.
+    await db
+      .updateTable('schedule_preview_games')
+      .set({ division_id: ids.westsidePastMajors })
+      .where('game_id', '=', past.id)
+      .execute()
+    const of = async (
+      within?: Parameters<typeof gamesToReschedule>[3]
+    ): Promise<string[]> =>
+      (await gamesToReschedule(db, [ids.westsideLeague], w.clock, within)).map(
+        game => game.divisionId
+      )
+    // An app that names no season reads the league's, as it did.
+    expect(await of()).have.members([
+      ids.westsideCurrentMinors,
+      ids.westsidePastMajors
+    ])
+    expect(await of({ seasonId: ids.westsideCurrentSeason })).deep.equals([
+      ids.westsideCurrentMinors
+    ])
+    expect(await of({ seasonId: ids.westsidePastSeason })).deep.equals([
+      ids.westsidePastMajors
+    ])
+    expect(await of({ seasonId: null })).deep.equals([])
+    const reschedules = async (
+      request: Parameters<typeof preparePreview>[3]
+    ): Promise<{ listed: number; required: string[] }> => {
+      const { id, input } = await preparePreview(
+        db,
+        w.actor,
+        ids.westsideLeague,
+        {
+          existing: 'replace',
+          run: runOf(ids, ['westside'], false),
+          ...request
+        },
+        w.clock
+      )
+      const stored = await db
+        .selectFrom('schedule_previews')
+        .select('input')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+      return {
+        listed: (stored.input as { reschedules: unknown[] }).reschedules.length,
+        required: (input.required ?? [])
+          .filter(({ key }) => !key.startsWith('replaced:'))
+          .map(({ divisionId }) => divisionId)
+      }
+    }
+    expect(await reschedules({ mode: 'full' })).deep.equals({
+      listed: 1,
+      required: []
+    })
+    expect(
+      await reschedules({
+        mode: 'partial',
+        teamIds: [...now.teams, ...past.teams]
+      })
+    ).deep.equals({ listed: 1, required: [ids.westsideCurrentMinors] })
+  })
+
   it('places a game between two leagues again as one, though no group joins them any more', async () => {
     const w = await world('ungrouped', { leagues: ['Westside', 'Eastside'] })
     const { ids, db } = w

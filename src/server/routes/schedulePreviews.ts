@@ -38,6 +38,7 @@ import { requireGroupAdmin } from '../groups/rights'
 import { scheduleResultBody } from '../jsonBody'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { seasonOf } from './schedulingSetup'
 
 function actor(req: Request): Actor {
   if (req.actor == null) throw unauthorized()
@@ -263,7 +264,9 @@ export function schedulePreviewRoutes(
     withAsync(async (req, res) => {
       const leagueId = param(req.params.leagueId)
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
-      const listed = await gamesToReschedule(db, [leagueId], clock)
+      const listed = await gamesToReschedule(db, [leagueId], clock, {
+        seasonId: seasonOf(req.query.seasonId)
+      })
       res.json({
         items: listed.map(({ crossover: _filing, ...game }) => game)
       })

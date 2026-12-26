@@ -7053,12 +7053,15 @@ export class TeamStationClient {
     )
   }
 
-  /** The league's published games that need rescheduling. */
-  async gamesToReschedule(leagueId: string): Promise<GameToReschedule[]> {
+  /** The published games of one of the league's seasons that need rescheduling. */
+  async gamesToReschedule(
+    leagueId: string,
+    seasonId: string
+  ): Promise<GameToReschedule[]> {
     return (
       await this.request(
         'GET',
-        `/leagues/${encodeURIComponent(leagueId)}/games-to-reschedule`,
+        `/leagues/${encodeURIComponent(leagueId)}/games-to-reschedule?seasonId=${encodeURIComponent(seasonId)}`,
         asObject({ items: asArray(asGameToReschedule) })
       )
     ).items

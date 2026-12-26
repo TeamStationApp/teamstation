@@ -31,11 +31,11 @@ describe('rescheduling published games', function () {
     )
     expect(sent.status).equals(200)
   }
-  const listed = async (): Promise<GameToReschedule[]> => {
+  const listed = async (query = ''): Promise<GameToReschedule[]> => {
     const answer = await w.call<{ items: GameToReschedule[] }>(
       101,
       'GET',
-      `/leagues/${w.fx.f.leagueA}/games-to-reschedule`
+      `/leagues/${w.fx.f.leagueA}/games-to-reschedule${query}`
     )
     expect(answer.status).equals(200)
     return answer.body.items
@@ -137,6 +137,15 @@ describe('rescheduling published games', function () {
       ).status
     ).equals(200)
     expect((await listed()).map(game => game.reason)).deep.equals(['declined'])
+    // Of one season alone where it is named, as the current app names it.
+    const { season_id: seasonId } = await w.fx.f.h.db
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', w.fx.f.divisionA)
+      .executeTakeFirstOrThrow()
+    expect(await listed(`?seasonId=${seasonId}`)).deep.equals(await listed())
+    for (const other of ['szn_other', 'none'])
+      expect(await listed(`?seasonId=${other}`)).deep.equals([])
     expect(await attention()).equals(1)
     const notice = await w.fx.f.h.db
       .selectFrom('notification_events')
