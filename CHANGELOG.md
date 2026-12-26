@@ -391,6 +391,7 @@
 - changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
 - changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
 - fixed: In Game Settings, the confirmation of a withdrawal or a reopening opens in view above the tab bar, the page moving with it, and a failure while it is open is brought into view and stays until the next attempt is answered
+- fixed: On a phone, opening a game being scored at its Plays tab always starts at the newest play, with the pills at the top of the page, instead of sometimes stopping near the top of the page with the pills out of sight
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Merging two people into one, by an operator's script as well, moves the leagues and seasons the closed one follows, where only its teams moved
