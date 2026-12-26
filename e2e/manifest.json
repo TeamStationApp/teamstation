@@ -74869,6 +74869,42 @@
       "file": "e2e/tests/scoring/plays/all-plays.e2e.ts"
     },
     {
+      "id": "scoring/plays/hung-socket#pitch-arrives",
+      "title": "A pitch reaches a member's open game page whose first connection attempt gets no answer",
+      "kind": "e2e",
+      "covers": [
+        "src/common/gameSocket.ts",
+        "src/app/plays/usePlays.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "plays-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "socket-drop"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/plays/hung-socket",
+      "file": "e2e/tests/scoring/plays/hung-socket.e2e.ts"
+    },
+    {
       "id": "scoring/plays/live-follow#follows-scorer",
       "title": "A game's Plays tab follows the scorer live at its end, holds still once scrolled up, and drops its pill with the only pitch",
       "kind": "e2e",

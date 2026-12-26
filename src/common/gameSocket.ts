@@ -514,6 +514,24 @@ export type WebSocketConstructor = new (
 export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000]
 
 /**
+ * How long a connection attempt may go unanswered before it is let go and
+ * made again. The first limit holds until one attempt has been let go since
+ * the socket last opened or started afresh (a new token, an idle spell), then
+ * the second, and so on; the last one repeats. Without a limit, an attempt
+ * whose replies are lost on the way hangs until the platform gives up, 30
+ * seconds in Chrome. A handshake takes about 0.2 s. The first limit leaves
+ * room for two lost packets, sent again after about 1 and 3 s, and for a
+ * server that waits 5 s for a database connection before it refuses.
+ */
+export const CONNECT_LIMITS_MS = [6000, 10000, 20000, 30000]
+
+/** The retry after a limit waits up to this much more, so clients spread. */
+export const CONNECT_SPREAD_MS = 1000
+
+/** How many attempts let go may still be pending before no more are let go. */
+const LET_GO_CAP = 3
+
+/**
  * How long to wait before asking again for a game the server failed to
  * subscribe (`internal`), then the last one for ever.
  */
@@ -739,6 +757,8 @@ export interface GameSocketOptions {
   clearTimer?: (timer: unknown) => void
   /** In milliseconds, for the typing interval. */
   now?: () => number
+  /** From 0 up to 1, for the spread of retries. `Math.random` by default. */
+  random?: () => number
 }
 
 /**
@@ -748,6 +768,17 @@ export interface GameSocketOptions {
  * the last goes, it closes until the next. It reconnects after 1, 2, 4 and 8
  * seconds and then every 15, and after each reconnect subscribes every game
  * again and tells every game and chat listener to `resync`.
+ *
+ * An attempt to connect that gets no answer is let go after 6 seconds, the
+ * next after 10, then 20, and every later one after 30, until the socket
+ * opens or starts afresh. The time it was given counts toward the wait to
+ * reconnect: the next attempt follows after what is left of that wait, if
+ * any, plus up to a second. When a limit is the first failure since the
+ * socket last opened it is quiet: the scope and the topics hear
+ * `unreachable` only at the next failure. An attempt let go may stay pending
+ * where the platform ignores the close of a socket that never opened (React
+ * Native on Android). While three do, the current attempt runs on past its
+ * limit, and is let go when one of the three ends.
  *
  * A subscribe the server refuses as `internal` (its own failure) is asked
  * again on the same timings, for as long as the game is still wanted and the
@@ -779,6 +810,7 @@ export class GameSocket {
   private readonly listeners = new Map<string, Set<GameSocketListener>>()
   private readonly chatListeners = new Set<ChatSocketListener>()
   private readonly now: () => number
+  private readonly random: () => number
   /** Which conversation each outstanding typing hint was for, by its id. */
   private readonly typing = new Map<string, string>()
   /** When the last typing hint went, or -Infinity. */
@@ -799,6 +831,7 @@ export class GameSocket {
   /**
    * Counts outages: it moves when a connection that had opened is lost, or
    * the first attempt since one opened fails, and holds through the retries.
+   * A first attempt let go at its limit moves it only when the next fails.
    */
   private outages = 0
   /** Whether the current outage has been counted. */
@@ -818,6 +851,20 @@ export class GameSocket {
   private interrupted = false
   private attempt = 0
   private timer: unknown
+  /** The current attempt's limit, until it opens, ends or is let go. */
+  private limitTimer: unknown
+  /** The current attempt's limit in ms, once it has passed at the cap. */
+  private overdue: number | undefined
+  /**
+   * Attempts let go at a limit since the socket last opened or started
+   * afresh.
+   */
+  private hung = 0
+  /**
+   * Attempts let go that have neither opened nor ended yet, since the socket
+   * last opened or started afresh.
+   */
+  private readonly letGo = new Set<WebSocketLike>()
   private nextId = 1
 
   /**
@@ -838,6 +885,7 @@ export class GameSocket {
         globalThis.clearTimeout(timer as ReturnType<typeof setTimeout>)
       })
     this.now = options.now ?? (() => Date.now())
+    this.random = options.random ?? Math.random
   }
 
   /**
@@ -928,12 +976,7 @@ export class GameSocket {
     else if (this.open) this.requestScope(held)
     else if (this.socket == null && this.timer == null) this.connect()
     // Not a first connect on its way: one that failed, or a wait to retry.
-    if (
-      !this.scopeRefused &&
-      !this.scopeStopped &&
-      !this.open &&
-      this.interrupted
-    )
+    if (!this.scopeRefused && !this.scopeStopped && this.unreachable())
       listener({ type: 'unreachable', outage: this.outages })
     return () => {
       if (this.screen !== held) return
@@ -980,6 +1023,8 @@ export class GameSocket {
     if (this.closed) return
     this.hangUp()
     this.attempt = 0
+    this.hung = 0
+    this.letGo.clear()
     if (
       this.screen != null ||
       this.listeners.size > 0 ||
@@ -1024,7 +1069,7 @@ export class GameSocket {
     }
     held.listeners.add(listener)
     if (held.unsupported) listener({ type: 'unsupported' })
-    else if (!this.open && this.interrupted)
+    else if (this.unreachable())
       listener({ type: 'unreachable', outage: this.outages })
     if (this.socket == null && this.timer == null) this.connect()
     let listening = true
@@ -1070,6 +1115,7 @@ export class GameSocket {
     this.closed = true
     if (this.timer != null) this.clearTimer(this.timer)
     this.timer = undefined
+    this.stopLimit()
     this.stopRetries()
     const socket = this.socket
     this.socket = undefined
@@ -1106,6 +1152,7 @@ export class GameSocket {
       return
     if (this.timer != null) this.clearTimer(this.timer)
     this.timer = undefined
+    this.stopLimit()
     this.stopRetries()
     this.requests.clear()
     this.topicRequests.clear()
@@ -1113,6 +1160,8 @@ export class GameSocket {
     this.interrupted = false
     this.outageCounted = false
     this.attempt = 0
+    this.hung = 0
+    this.letGo.clear()
     const socket = this.socket
     this.socket = undefined
     if (socket != null) {
@@ -1145,8 +1194,18 @@ export class GameSocket {
             headers: { Authorization: `Bearer ${this.token}` }
           })
     this.socket = socket
+    const limit =
+      CONNECT_LIMITS_MS[Math.min(this.hung, CONNECT_LIMITS_MS.length - 1)]
+    this.limitTimer = this.setTimer(() => {
+      this.limitTimer = undefined
+      this.unanswered(socket, limit)
+    }, limit)
     socket.onopen = () => {
+      this.stopLimit()
       this.attempt = 0
+      this.hung = 0
+      // A platform that never says one ended must not count it for ever.
+      this.letGo.clear()
       this.requests.clear()
       this.scopeRequests.clear()
       this.typing.clear()
@@ -1184,7 +1243,57 @@ export class GameSocket {
     }
   }
 
-  private dropped(socket: WebSocketLike, event?: unknown): void {
+  /**
+   * An attempt had `limit` ms and no answer: it is let go as a drop is, and
+   * made again. With `LET_GO_CAP` let go and still pending it runs on, until
+   * it opens or ends by itself, or one of those ends and makes room.
+   */
+  private unanswered(socket: WebSocketLike, limit: number): void {
+    if (this.letGo.size >= LET_GO_CAP) {
+      this.overdue = limit
+      return
+    }
+    this.hung++
+    this.dropped(socket, undefined, limit)
+    const ended = (): void => {
+      // One forgotten since (the socket opened, or started afresh) frees no
+      // room, and its end is nothing to the attempt running now.
+      if (!this.letGo.delete(socket)) return
+      if (this.socket != null && this.overdue != null)
+        this.unanswered(this.socket, this.overdue)
+    }
+    this.letGo.add(socket)
+    // Android ignores the close below, and can open this one later.
+    socket.onopen = () => {
+      socket.close(1000, 'late')
+      ended()
+    }
+    socket.onclose = ended
+    socket.onerror = ended
+    socket.close(1000, 'unanswered')
+  }
+
+  private stopLimit(): void {
+    if (this.limitTimer != null) this.clearTimer(this.limitTimer)
+    this.limitTimer = undefined
+    this.overdue = undefined
+  }
+
+  /**
+   * Whether a listener that comes now is told the socket is down: it was
+   * lost or refused, and not only let go at a first, quiet limit.
+   */
+  private unreachable(): boolean {
+    const quiet = this.attempt > 0 && !this.outageCounted
+    return !this.open && this.interrupted && !quiet
+  }
+
+  /** `limit` is how long the attempt had, when it was let go for no answer. */
+  private dropped(
+    socket: WebSocketLike,
+    event?: unknown,
+    limit?: number
+  ): void {
     if (this.socket !== socket) return
     // A socket that had opened and is closed for its token: the scope waits
     // for a new one. One closed before it opened cannot be told from a
@@ -1200,7 +1309,9 @@ export class GameSocket {
       this.topics.size === 0
     )
       return
-    if (!this.outageCounted) {
+    // The first failure since the socket opened, and a limit: told to nobody.
+    const quiet = limit != null && this.attempt === 0 && !this.outageCounted
+    if (!quiet && !this.outageCounted) {
       this.outageCounted = true
       this.outages++
     }
@@ -1209,9 +1320,15 @@ export class GameSocket {
         Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)
       ]
     this.attempt++
-    this.timer = this.setTimer(() => {
-      this.connect()
-    }, delay)
+    this.timer = this.setTimer(
+      () => {
+        this.connect()
+      },
+      limit == null
+        ? delay
+        : Math.max(0, delay - limit) + this.random() * CONNECT_SPREAD_MS
+    )
+    if (quiet) return
     // The screen does not wait out the retry for its acknowledgement.
     if (this.scopeAsked())
       this.screen?.listener({ type: 'unreachable', outage: this.outages })
@@ -1225,6 +1342,7 @@ export class GameSocket {
     socket.onclose = null
     socket.onerror = null
     this.socket = undefined
+    this.stopLimit()
     this.interrupted = true
     // The reconnect subscribes every game again.
     this.stopRetries()
