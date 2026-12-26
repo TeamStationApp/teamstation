@@ -1394,7 +1394,7 @@ export function AutoSchedulerScreen({
               <ListRow
                 title="Count interdivision games in both divisions"
                 titleNumberOfLines={0}
-                subtitle="Interdivision and interleague games count in both teams’ records and stats"
+                subtitle="Interdivision and interleague games count in both teams’ records and stats. When off, the visitors’ division doesn’t show them."
                 subtitleNumberOfLines={0}
                 toggle
                 checked={run.countInBoth}

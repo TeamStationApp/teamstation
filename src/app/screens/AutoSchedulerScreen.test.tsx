@@ -1968,7 +1968,7 @@ describe('the Auto-Scheduler setup', () => {
       expect(switchOf(COUNT).getAttribute('aria-checked')).equals('true')
       expect(switchOf(COUNT).textContent).not.includes('chevron')
       expect(text()).includes(
-        'Interdivision and interleague games count in both teams’ records and stats'
+        'Interdivision and interleague games count in both teams’ records and stats. When off, the visitors’ division doesn’t show them.'
       )
       await act(async () => {
         switchOf(COUNT).click()
