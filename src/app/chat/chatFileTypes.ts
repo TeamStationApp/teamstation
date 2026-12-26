@@ -20,10 +20,24 @@ export type PickedFile = OutgoingFile
  */
 export type StagedFile = PickedFile & { stagedId: string }
 
+/**
+ * Reads files into the draft: `work` is told how many more it may take, and
+ * when to stop.
+ */
+export type PrepareFiles = (
+  work: (remaining: number, signal: AbortSignal) => Promise<PickedFile[]>,
+  asked?: {
+    /** Opens a system picker, which must be done in the turn that asked. */
+    picker?: boolean
+    /** The first file's name, where it is known already. */
+    name?: string
+  }
+) => void
+
 export interface ChatDropTargetProps {
   children: React.ReactNode
   disabledReason?: string
-  onPrepare: (work: (remaining: number) => Promise<PickedFile[]>) => void
+  onPrepare: PrepareFiles
   onReject: (message: string) => void
 }
 
