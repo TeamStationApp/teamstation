@@ -6,9 +6,7 @@ import React, {
   useState
 } from 'react'
 import {
-  Animated,
   BackHandler,
-  Image,
   Keyboard,
   Platform,
   Pressable,
@@ -25,31 +23,32 @@ import Reanimated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { Icon } from '../components'
+import { MAX_ATTACHMENTS } from '../../common/chatContent'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { useBackOverride } from '../components/headerSlot'
-import { FADE_IN, useMovedTransition } from '../components/presenceMotion'
-import { Reveal, useLeaving } from '../components/Reveal'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { AttachmentTray } from './AttachmentTray'
 import type { ChatFileOps } from './AttachmentView'
 import { sendAllowed } from './chatComposeModel'
 import { ChatComposerRow } from './ChatComposerRow'
 import { ChatCrossfade } from './ChatCrossfade'
 import * as platformFiles from './chatFiles'
-import type { PickedFile, PickSource, StagedFile } from './chatFileTypes'
+import type { PickSource, PrepareFiles, StagedFile } from './chatFileTypes'
 import type { ChatHold } from './chatHold'
 import {
   type ComposerChange,
   type ComposerSelection,
   textEdit
 } from './chatMentionsModel'
-import { eased, useDrawn, useSlide, useToneStyle } from './chatMotion'
+import { eased, useDrawn, useToneStyle } from './chatMotion'
 import { ChatScale } from './ChatScale'
-import { ChatSlide } from './ChatSlide'
 import {
   bindAttachmentMenu,
+  bindAttachmentPaste,
   bindComposerKeys,
   setComposerSelection,
   sizeComposerText,
@@ -60,6 +59,8 @@ import { LiftedView } from './ComposerLift'
 import type { LiftMotion } from './composerLiftModel'
 import { EmojiPicker } from './EmojiPicker'
 import { HeldContent } from './HeldContent'
+import { ToneIcon } from './ToneIcon'
+import type { Preparation } from './usePreparations'
 
 export type ComposerPicker = 'attachments' | 'emoji' | undefined
 
@@ -71,7 +72,10 @@ export interface ComposerProps {
   /** Not on show, sliding off or covered: it takes nothing, and looks as it was. */
   asleep?: boolean
   sending: boolean
-  preparing?: boolean
+  /** The files on their way into the draft. */
+  preparations?: readonly Preparation[]
+  /** Takes files pasted into the field. */
+  onPrepare?: PrepareFiles
   /** "Replying to <name>" with its snippet, or the edit being made. */
   context:
     | {
@@ -114,6 +118,13 @@ export interface ComposerProps {
   registerFocus?: (focus: (selection?: ComposerSelection) => void) => () => void
 }
 
+/** What the tray asks of the composer. */
+interface TrayActs {
+  handleRemove: (index: number) => void
+  handleAdd: () => void
+  handleScrolled: () => void
+}
+
 /** Whether files can be attached, and so whether the drawer is drawn. */
 export function canAttachFiles(state: {
   enabled: boolean
@@ -122,112 +133,6 @@ export function canAttachFiles(state: {
   editing: boolean
 }): boolean {
   return state.enabled && !state.sending && !state.preparing && !state.editing
-}
-
-function DraftPhoto({
-  file,
-  files
-}: {
-  file: PickedFile
-  files: Pick<ChatFileOps, 'bytesUri' | 'releaseUri'>
-}): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const [preview, setPreview] = useState<{ file: PickedFile; uri: string }>()
-  useEffect(() => {
-    let live = true
-    let made: string | undefined
-    files
-      .bytesUri(file.bytes, file.contentType, file.fileName)
-      .then(uri => {
-        if (live) {
-          made = uri
-          setPreview({ file, uri })
-        } else files.releaseUri(uri).catch(() => undefined)
-      })
-      .catch(() => {})
-    return () => {
-      live = false
-      if (made != null) files.releaseUri(made).catch(() => undefined)
-    }
-  }, [file, files])
-  // Its box is there from the chip's first frame, so the chip keeps its size.
-  return (
-    <View style={styles.draftPhoto}>
-      {preview?.file === file && (
-        <Reanimated.View entering={FADE_IN}>
-          <Image
-            testID="chat-draft-photo"
-            accessibilityLabel={file.fileName}
-            source={{ uri: preview.uri }}
-            resizeMode="cover"
-            style={styles.draftPhoto}
-          />
-        </Reanimated.View>
-      )}
-    </View>
-  )
-}
-
-/**
- * One staged file's chip. On the web it slides over as one before it comes or
- * goes; the phones move it through its layout (`useSlide`).
- */
-function Chip(props: {
-  row: React.RefObject<React.ComponentRef<typeof View> | null>
-  children: React.ReactNode
-}): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const chip = (
-    <View testID="chat-attachment-chip" style={styles.file}>
-      {props.children}
-    </View>
-  )
-  return Platform.OS === 'web' ? (
-    <ChatSlide container={props.row} standing>
-      {chip}
-    </ChatSlide>
-  ) : (
-    chip
-  )
-}
-
-/**
- * A control's glyph, whose colour runs to a new one: the new is drawn over
- * the old as it fades in, in the same place.
- */
-function ToneIcon(props: {
-  name: 'add' | 'mood' | 'send'
-  color: string
-}): React.ReactElement {
-  const { name, color } = props
-  const [tones, setTones] = useState<{ now: string; before?: string }>({
-    now: color
-  })
-  if (tones.now !== color) setTones({ now: color, before: tones.now })
-  useEffect(() => {
-    if (tones.before == null) return
-    const timer = setTimeout(() => {
-      setTones(({ now }) => ({ now }))
-    }, 200)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [tones])
-  return (
-    <View>
-      {tones.before != null && (
-        <View style={StyleSheet.absoluteFill}>
-          <ButtonIcon name={name} color={tones.before} />
-        </View>
-      )}
-      <Reanimated.View
-        key={color}
-        entering={tones.before == null ? undefined : FADE_IN}
-      >
-        <ButtonIcon name={name} color={color} />
-      </Reanimated.View>
-    </View>
-  )
 }
 
 /** The empty field's old words, fading out over the placeholder that comes. */
@@ -355,7 +260,7 @@ function SendSlotBody(props: {
   }, [shown, reduced, full, width, opacity, onGone])
   return (
     <Reanimated.View
-      testID="chat-send-slot"
+      testID="chat-button-room"
       aria-hidden={!shown}
       style={[
         styles.sendSlot,
@@ -371,7 +276,7 @@ function SendSlotBody(props: {
 /**
  * Where a message is written: the words, an emoji picker, an attachment
  * panel for photos, camera and files on supported devices, with a
- * chip for each picked file, and a chip for the message being replied to or
+ * tile for each picked file, and a chip for the message being replied to or
  * edited.
  */
 export function Composer(props: ComposerProps): React.ReactElement {
@@ -385,8 +290,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
     attachments,
     registerFocus,
     picker,
-    onPickerChange: setPicker
+    onPickerChange: setPicker,
+    preparations = NO_PREPARATIONS
   } = props
+  const preparing = isPreparing(props)
   const theme = useTheme()
   const styles = getStyles(theme)
   const latest = useRef(props)
@@ -401,7 +308,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
   const offersAttach = canAttachFiles({
     enabled,
     sending,
-    preparing: props.preparing === true,
+    preparing,
     editing: context?.kind === 'edit'
   })
   const canAttach = offersAttach && !asleep
@@ -418,24 +325,16 @@ export function Composer(props: ComposerProps): React.ReactElement {
   useEffect(() => {
     if (choosing && !web) Keyboard.dismiss()
   }, [choosing, web])
-  const angle = useRef(new Animated.Value(0)).current
+  // Attach's "+" turns to a "×" while its sources are open.
+  const angle = useSharedValue(0)
   const reduced = useMotionPreference()
   useEffect(() => {
-    const target = choosing ? 1 : 0
-    if (reduced) {
-      angle.setValue(target)
-      return
-    }
-    const animation = Animated.timing(angle, {
-      toValue: target,
-      duration: 150,
-      useNativeDriver: Platform.OS !== 'web'
-    })
-    animation.start()
-    return () => {
-      animation.stop()
-    }
+    const target = choosing ? 45 : 0
+    angle.value = reduced ? target : withTiming(target, eased(150))
   }, [choosing, angle, reduced])
+  const turned = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${angle.value}deg` }]
+  }))
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
   useLayoutEffect(() => {
     if (web) sizeComposerText(input.current)
@@ -445,6 +344,11 @@ export function Composer(props: ComposerProps): React.ReactElement {
   }, [web])
   const toggleRef = useRef<React.ComponentRef<typeof View>>(null)
   const panelRef = useRef<React.ComponentRef<typeof View>>(null)
+  const addTile = useRef<React.ComponentRef<typeof View>>(null)
+  const rowRef = useRef<React.ComponentRef<typeof View>>(null)
+  // The control that opened the sources, over which the web's menu stands.
+  const opener = useRef<'attach' | 'tile'>('attach')
+  const [menuPlace, setMenuPlace] = useState<{ left: number; bottom: number }>()
   const focusingField = useRef(false)
   const resumeKeyboard = props.returnToKeyboard
   const returnToField = useCallback(() => {
@@ -476,7 +380,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
     if (web) {
       const unbind = bindAttachmentMenu(
         panelRef.current,
-        toggleRef.current,
+        opener.current === 'tile' ? addTile.current : toggleRef.current,
         returnToField,
         closePickers
       )
@@ -497,7 +401,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
   const canSend = sendAllowed({
     enabled,
     sending,
-    preparing: props.preparing === true,
+    preparing,
     text,
     attachments,
     editingCaption: context?.kind === 'edit' && context.hasAttachments === true
@@ -507,11 +411,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
     attachments.length > 0 ||
     (context?.kind === 'edit' && context.hasAttachments === true)
   const acceptsShortcut =
-    takes &&
-    props.preparing !== true &&
-    props.shortcutsActive === true &&
-    !emoji &&
-    !choosing
+    takes && !preparing && props.shortcutsActive === true && !emoji && !choosing
   const shortcut =
     acceptsShortcut && context?.kind === 'edit' && context.saving !== true
       ? 'Escape'
@@ -575,6 +475,13 @@ export function Composer(props: ComposerProps): React.ReactElement {
   }, [text, takes, caretRevision])
   useEffect(
     () =>
+      bindAttachmentPaste(input.current, (work, asked) => {
+        latest.current.onPrepare?.(work, asked)
+      }),
+    []
+  )
+  useEffect(
+    () =>
       bindComposerKeys(
         input.current,
         () => {
@@ -583,7 +490,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
             sendAllowed({
               enabled: current.enabled && current.asleep !== true,
               sending: current.sending,
-              preparing: current.preparing === true,
+              preparing: isPreparing(current),
               text: current.text,
               attachments: current.attachments,
               editingCaption:
@@ -599,13 +506,37 @@ export function Composer(props: ComposerProps): React.ReactElement {
     []
   )
 
+  const placeMenu = (): void => {
+    const tile = addTile.current?.getBoundingClientRect()
+    const row = rowRef.current?.getBoundingClientRect()
+    if (opener.current !== 'tile' || tile == null || row == null) {
+      setMenuPlace(undefined)
+      return
+    }
+    const most = Math.max(0, row.width - theme.rem(MENU_REM))
+    setMenuPlace({
+      left: Math.min(most, Math.max(0, tile.left - row.left)),
+      bottom: row.bottom - tile.top
+    })
+  }
+  const toggleSources = (from: 'attach' | 'tile'): void => {
+    if (choosing) {
+      returnToField()
+      return
+    }
+    opener.current = from
+    if (web) placeMenu()
+    else props.onOpenAttachments?.()
+    setPicker('attachments')
+  }
+
   const attach = (source: PickSource): void => {
     const current = latest.current
     if (
       !current.enabled ||
       current.asleep === true ||
       current.sending ||
-      current.preparing === true ||
+      isPreparing(current) ||
       current.context?.kind === 'edit'
     )
       return
@@ -669,15 +600,6 @@ export function Composer(props: ComposerProps): React.ReactElement {
       ? ('auto' as const)
       : ('no-hide-descendants' as const)
   }
-  const filesRow = useRef<React.ComponentRef<typeof View>>(null)
-  const chips = useLeaving(attachments, stagedIdOf)
-  const slide = useSlide(attachments.map(stagedIdOf).join(' '))
-  // Chips that come with their row come as part of it, and a restored
-  // draft's stand at once.
-  const rowStood = useRef(false)
-  useEffect(() => {
-    rowStood.current = attachments.length > 0
-  })
   // A long draft gone at once, as it is sent, leaves the field one line: it
   // closes to that from the height it had, and what stands over it with it.
   const rowHeight = useRef(0)
@@ -713,6 +635,23 @@ export function Composer(props: ComposerProps): React.ReactElement {
     theme.placeholderTextColor
   )
   const gap = theme.rem(theme.spaceXsRem)
+  // The tray is given the same three at every render, and is not drawn again
+  // for them; they do what this render's would.
+  const trayNow = useRef<TrayActs>(undefined)
+  trayNow.current = {
+    handleRemove: props.onRemoveAttachment,
+    handleAdd: () => {
+      toggleSources('tile')
+    },
+    handleScrolled: () => {
+      if (web && choosing) placeMenu()
+    }
+  }
+  const [trayActs] = useState<TrayActs>(() => ({
+    handleRemove: index => trayNow.current?.handleRemove(index),
+    handleAdd: () => trayNow.current?.handleAdd(),
+    handleScrolled: () => trayNow.current?.handleScrolled()
+  }))
   // With Reduce Motion on the row takes its place over the picker at once.
   const lifted = useMovedTransition(String(emoji))
   const contextTitle =
@@ -724,7 +663,8 @@ export function Composer(props: ComposerProps): React.ReactElement {
   const contextDetail = context?.kind === 'reply' ? context.snippet : undefined
 
   return (
-    <View style={styles.composer}>
+    // What it leaves blank lies over the history, whose buttons take the press.
+    <View style={styles.composer} pointerEvents="box-none">
       <Reveal brisk shown={context != null} resizes gapAfter={gap}>
         <View style={styles.chip}>
           <View style={styles.chipText}>
@@ -766,58 +706,30 @@ export function Composer(props: ComposerProps): React.ReactElement {
           </Pressable>
         </View>
       </Reveal>
-      <Reveal brisk shown={attachments.length > 0} resizes gapAfter={gap}>
-        <View ref={filesRow} style={styles.files}>
-          {chips.entries.map(({ key, item: file, shown, fresh }) => (
-            <Reveal
-              brisk
-              key={key}
-              still
-              shown={shown}
-              appear={fresh && rowStood.current}
-              layout={slide}
-              onGone={() => {
-                chips.gone(key)
-              }}
-            >
-              <Chip row={filesRow}>
-                {file.contentType.startsWith('image/') ? (
-                  <DraftPhoto
-                    file={file}
-                    files={props.files ?? platformFiles}
-                  />
-                ) : (
-                  <Icon
-                    name="attach_file"
-                    size={0.875}
-                    color={theme.secondaryTextColor}
-                  />
-                )}
-                <Text style={styles.fileName} numberOfLines={1}>
-                  {file.fileName}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={sprintf(
-                    lstrings.chat_remove_attachment,
-                    file.fileName
-                  )}
-                  onPress={() => {
-                    props.onRemoveAttachment(attachments.indexOf(file))
-                  }}
-                >
-                  <ButtonIcon
-                    name="close"
-                    size={0.875}
-                    color={theme.secondaryTextColor}
-                  />
-                </Pressable>
-              </Chip>
-            </Reveal>
-          ))}
-        </View>
+      <Reveal
+        brisk
+        shown={attachments.length > 0 || preparations.length > 0}
+        gapAfter={gap}
+        letsThrough
+      >
+        <AttachmentTray
+          attachments={attachments}
+          preparations={preparations}
+          files={props.files ?? platformFiles}
+          onRemove={trayActs.handleRemove}
+          adds={
+            props.sources.length > 0 && attachments.length < MAX_ATTACHMENTS
+          }
+          canAdd={canAttach}
+          looksAble={offersAttach}
+          choosing={choosing}
+          addRef={addTile}
+          onAdd={trayActs.handleAdd}
+          onScrolled={trayActs.handleScrolled}
+        />
       </Reveal>
       <Reanimated.View
+        ref={rowRef}
         layout={web ? lifted : undefined}
         onLayout={event => {
           rowHeight.current = event.nativeEvent.layout.height
@@ -831,7 +743,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               shown={showSources}
               from={0.95}
               fadesIn
-              style={styles.webMenu}
+              style={[styles.webMenu, menuPlace]}
             >
               <View {...panelProps} style={styles.menuRows}>
                 {sourceButtons}
@@ -851,26 +763,11 @@ export function Composer(props: ComposerProps): React.ReactElement {
               accessibilityState={{ disabled: !canAttach, expanded: choosing }}
               disabled={!canAttach}
               onPress={() => {
-                if (choosing) returnToField()
-                else {
-                  if (!web) props.onOpenAttachments?.()
-                  setPicker('attachments')
-                }
+                toggleSources('attach')
               }}
               style={({ pressed }) => [styles.icon, pressed && styles.pressed]}
             >
-              <Animated.View
-                style={{
-                  transform: [
-                    {
-                      rotate: angle.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: ['0deg', '45deg']
-                      })
-                    }
-                  ]
-                }}
-              >
+              <Reanimated.View testID="chat-attachment-turn" style={turned}>
                 <ToneIcon
                   name="add"
                   color={
@@ -879,7 +776,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
                       : theme.tertiaryTextColor
                   }
                 />
-              </Animated.View>
+              </Reanimated.View>
             </Pressable>
           )}
           <Reanimated.View
@@ -1081,7 +978,13 @@ function ClosingRoom(props: {
   )
 }
 
-const stagedIdOf = (file: StagedFile): string => file.stagedId
+const NO_PREPARATIONS: readonly Preparation[] = []
+export const isPreparing = (
+  props: Pick<ComposerProps, 'preparations'>
+): boolean => props.preparations?.some(one => one.status === 'running') === true
+
+/** The web menu's width, in rem. */
+const MENU_REM = 11
 
 /** Send's side, and the row's gap, in rem. */
 const SEND_REM = 2.75
@@ -1196,46 +1099,20 @@ const getStyles = cacheStyles((theme: Theme) => ({
   chipClose: {
     padding: theme.rem(0.25)
   },
-  files: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.rem(theme.spaceXsRem)
-  },
-  file: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.rem(0.25),
-    maxWidth: theme.rem(14),
-    borderRadius: theme.rem(1),
-    backgroundColor: theme.containerBackgroundColor,
-    paddingHorizontal: theme.rem(0.625),
-    paddingVertical: theme.rem(0.25)
-  },
-  fileName: {
-    flexShrink: 1,
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.8125),
-    color: theme.primaryTextColor
-  },
-  draftPhoto: {
-    width: theme.rem(3),
-    height: theme.rem(3),
-    borderRadius: theme.rem(0.5)
-  },
   webMenu: {
     position: 'absolute',
     // Attach is bottom-aligned in the row even when the text field grows.
     bottom: theme.rem(2.75),
     left: 0,
     marginBottom: theme.rem(0.375),
-    width: theme.rem(11),
+    width: theme.rem(MENU_REM),
     maxWidth: '100%',
     zIndex: 1,
     borderWidth: 1,
     borderColor: theme.inputBorderColor,
     borderRadius: theme.rem(0.875),
     backgroundColor: theme.cardBackgroundColor,
-    // It comes from Attach, under its corner.
+    // It comes from Attach, or from the add tile, under its corner.
     transformOrigin: 'left bottom'
   },
   menuRows: { padding: theme.rem(0.25) },

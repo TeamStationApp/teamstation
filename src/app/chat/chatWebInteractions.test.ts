@@ -10,6 +10,7 @@ import { attachmentProblem, sendAllowed } from './chatComposeModel'
 import { pickFiles, readPicked } from './chatFiles'
 import type { PickedFile } from './chatFileTypes'
 import {
+  bindAttachmentPaste,
   bindComposerKeys,
   bindUserScroll,
   readDocumentActive,
@@ -18,6 +19,7 @@ import {
   watchReadDocumentActive
 } from './chatWebInteractions'
 import {
+  bindAttachmentPaste as bindNativeAttachmentPaste,
   bindComposerKeys as bindNativeComposerKeys,
   bindMessageHover as bindNativeMessageHover,
   bindUserScroll as bindNativeUserScroll,
@@ -460,6 +462,94 @@ describe('chat desktop file preparation', function () {
     expect(String(failure)).contains('Read unavailable')
   })
 
+  it('reads three files at a time, in their order, and none after it is stopped', async function () {
+    const waiting: Array<() => void> = []
+    let most = 0
+    let now = 0
+    const slow = (name: string): File =>
+      file(name, 1, async () => {
+        most = Math.max(most, ++now)
+        await new Promise<void>(resolve => waiting.push(resolve))
+        now -= 1
+        return new Uint8Array([1]).buffer
+      })
+    const names = ['a', 'b', 'c', 'd', 'e'].map(name => `${name}.pdf`)
+    const letGo = async (): Promise<void> => {
+      // The last first: the order is the picker's all the same.
+      for (const go of waiting.splice(0).reverse()) go()
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const read = readPicked(names.map(slow))
+    await letGo()
+    await letGo()
+    await letGo()
+    expect((await read).map(chosen => chosen.fileName)).deep.equals(names)
+    expect(most).equals(3)
+    const stop = new AbortController()
+    const stopped = readPicked(names.map(slow), undefined, 10, stop.signal)
+    const failed = stopped.then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    stop.abort()
+    await letGo()
+    expect(await failed).not.equals(undefined)
+    expect(waiting, 'no further file is read').deep.equals([])
+  })
+
+  it('lets a picker go that is stopped while it is open', async function () {
+    const stop = new AbortController()
+    const chosen = pickFiles('photos', 10, stop.signal)
+    stop.abort()
+    expect(await chosen).deep.equals([])
+    expect(document.querySelector('input[type="file"]')).equals(null)
+  })
+
+  it('takes pasted files, but words where there are any', async function () {
+    const field = document.createElement('textarea')
+    document.body.append(field)
+    const taken: string[][] = []
+    const stop = bindAttachmentPaste(field, (work, asked) => {
+      taken.push([asked?.name ?? ''])
+      work(10, new AbortController().signal).then(
+        files => {
+          taken.push(files.map(chosen => chosen.fileName))
+        },
+        () => {}
+      )
+    })
+    const paste = (files: File[], words = ''): boolean => {
+      const event = new window.Event('paste', { cancelable: true })
+      Object.defineProperty(event, 'clipboardData', {
+        value: { files, getData: () => words }
+      })
+      field.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const pasted = (name: string): File =>
+      file(name, 1, async () => new Uint8Array([1]).buffer)
+    const photo = pasted('photo.pdf')
+    expect(paste([], 'Bring water')).equals(false)
+    expect(paste([photo], 'Monday\t5 pm')).equals(false)
+    expect(taken).deep.equals([])
+    expect(paste([photo])).equals(true)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(taken).deep.equals([['photo.pdf'], ['photo.pdf']])
+    expect(paste([photo, pasted('b.pdf')], 'photo.pdf\r\nb.pdf')).equals(true)
+    stop()
+    expect(paste([photo])).equals(false)
+    const nativeStop = bindNativeAttachmentPaste(field, () => {
+      taken.push(['on a phone'])
+    })
+    expect(paste([photo]), 'a phone’s files come from its pickers').equals(
+      false
+    )
+    nativeStop()
+    expect(taken).not.deep.include(['on a phone'])
+    field.remove()
+    bindAttachmentPaste(undefined, () => {})()
+  })
+
   it('applies the same remaining-count validation through the browser attachment picker and cleans up on cancel', async function () {
     let reads = 0
     const selected = [
@@ -484,7 +574,7 @@ describe('chat desktop file preparation', function () {
     expect(String(failure)).contains('up to 10 attachments')
     expect(reads).equals(0)
     expect(document.querySelector('input[type="file"]')).equals(null)
-    const cancelled = pickFiles('files', document)
+    const cancelled = pickFiles('files')
     document
       .querySelector('input[type="file"]')!
       .dispatchEvent(new window.Event('cancel'))
