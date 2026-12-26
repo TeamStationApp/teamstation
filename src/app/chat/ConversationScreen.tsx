@@ -4373,7 +4373,7 @@ export function ConversationScreen(
       content: scrolled.current.content
     }
     // On Android a report can be of a step the end has already gone past, so
-    // there only their own scroll says so, which ends it by itself.
+    // there only their own drag or wheel says so, which ends it by itself.
     if (
       growing.current != null &&
       Platform.OS !== 'android' &&
@@ -5081,10 +5081,13 @@ export function ConversationScreen(
                   Platform.OS === 'android' &&
                   !nativeMomentumFromDrag.current &&
                   movedUp.current &&
-                  !scrolled.current.followNewest
+                  scrolled.current.offset + scrolled.current.height <
+                    scrolled.current.content - FOLLOW_THRESHOLD
                 ) {
                   endGrowth()
+                  scrolled.current.followNewest = false
                   atBottom.current = false
+                  onDraftChange?.(currentDraft())
                   syncLiveEdge()
                 }
                 if (
