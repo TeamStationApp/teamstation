@@ -491,7 +491,10 @@ async function applyRow(
   const opponentId =
     row.opponent == null
       ? undefined
-      : await resolveRowOpponent(trx, context, resolved.id, row, known)
+      : ((externalId == null
+          ? undefined
+          : await crossoverOpponent(trx, teamId, resolved.id, row)) ??
+        (await resolveRowOpponent(trx, context, resolved.id, row, known)))
   // The opponent's division in the same season. Every row with an id looks
   // there for its twin whatever the caller's rights: Counts in may have moved
   // the game there. A row that names no division also files a new away game
@@ -514,7 +517,9 @@ async function applyRow(
   if (externalId != null && opponentId != null) {
     // The other team of the game may have scheduled it already, under its
     // own id: the same two teams, the same moment, in either team's division,
-    // the only two Counts in may put it in.
+    // the only two Counts in may put it in; or a crossover the Auto-Scheduler
+    // filed in the opponent's, of whatever season and league, beside the
+    // row's.
     const twin = await trx
       .selectFrom('games')
       .select([
@@ -527,12 +532,19 @@ async function applyRow(
         'status',
         'fence_distance_ft',
         'exhibition',
-        'timezone'
+        'timezone',
+        'cross_division_id',
+        'counts_in_both'
       ])
-      .where('division_id', 'in', [
-        resolved.id,
-        ...(otherDivision == null ? [] : [otherDivision])
-      ])
+      .where(eb =>
+        eb.or([
+          eb('division_id', 'in', [
+            resolved.id,
+            ...(otherDivision == null ? [] : [otherDivision])
+          ]),
+          eb('cross_division_id', '=', resolved.id)
+        ])
+      )
       .where('start_at', '=', startAt)
       .where(eb =>
         eb.or([
@@ -560,20 +572,27 @@ async function applyRow(
     // keeps no id of theirs. A row naming its division that would change the
     // twin is refused: the game counts elsewhere. Otherwise the row goes on,
     // and the hosting division's consent decides; none makes a second game.
+    // A crossover, wherever it is filed, takes an administrator of both its
+    // divisions, and one that counts in both counts in the row's too.
     // The answer names only the game's id and status, which the caller sees
     // already: whoever may schedule this team sees its games.
     const administersTwin =
       context.rights.siteAdmin ||
-      context.rights.divisionIds.has(twin?.division_id ?? '')
+      [twin?.division_id ?? '', twin?.cross_division_id]
+        .filter(id => id != null)
+        .every(id => context.rights.divisionIds.has(id))
     if (
       twin != null &&
-      twin.division_id !== resolved.id &&
+      (twin.division_id !== resolved.id || twin.cross_division_id != null) &&
       (row.divisionId != null || !administersTwin)
     ) {
       const changes = await rowChangesGame(trx, twin, row)
       if (!changes && !administersTwin)
         return { result: 'unchanged', gameId: twin.id, status: twin.status }
-      if (changes && row.divisionId != null) {
+      const countsHere =
+        twin.division_id === resolved.id ||
+        (twin.cross_division_id === resolved.id && twin.counts_in_both)
+      if (changes && row.divisionId != null && !countsHere) {
         const name =
           (
             await trx
@@ -985,14 +1004,11 @@ async function changeOpponent(
   // opponent stays, and the row is answered by its other fields. Asked
   // before the row's opponent is found, so no team is made for nothing.
   if ((await scoredInTeamStation(trx, [game.id])).has(game.id)) return false
-  const named = await resolveRowOpponent(
-    trx,
-    context,
-    held.division_id,
-    row,
-    known,
-    { byName }
-  )
+  const named =
+    (await crossoverOpponent(trx, teamId, held.division_id, row)) ??
+    (await resolveRowOpponent(trx, context, held.division_id, row, known, {
+      byName
+    }))
   if (named === opponentId) return false
   // This legacy identity correction is atomic and audited by the batch
   // bridge only when the actor represents every old/new team and host.
@@ -1137,9 +1153,10 @@ async function renameExternal(
 
 /**
  * Refuses to move a game onto a full team that already plays the scheduling
- * team in the same division at either moment the game has — its own, or the
- * row's — as the twin a new game would land on: two rows of one game would
- * both count, and a full team's game never moves back.
+ * team in the same division, a crossover filed in the other team's included,
+ * at either moment the game has — its own, or the row's — as the twin a new
+ * game would land on: two rows of one game would both count, and a full
+ * team's game never moves back.
  */
 async function mustHaveNoTwin(
   trx: Transaction<Database>,
@@ -1154,7 +1171,14 @@ async function mustHaveNoTwin(
     .selectFrom('games')
     .select('id')
     .where('id', '!=', gameId)
-    .where('division_id', divisionId == null ? 'is' : '=', divisionId)
+    .where(eb =>
+      divisionId == null
+        ? eb('division_id', 'is', null)
+        : eb.or([
+            eb('division_id', '=', divisionId),
+            eb('cross_division_id', '=', divisionId)
+          ])
+    )
     .where('start_at', 'in', moments)
     .where(eb =>
       eb.or([
@@ -1265,6 +1289,54 @@ async function repointOpponent(
  */
 interface ResolveOptions {
   byName?: boolean
+}
+
+/**
+ * The opponent a row names, when it is the other team of a crossover the
+ * scheduling team plays at the row's moment, one of whose divisions is
+ * `divisionId`. That team may play in another league, where a name alone
+ * finds nobody, and the row would file the game again against a new team.
+ */
+async function crossoverOpponent(
+  trx: Transaction<Database>,
+  teamId: string,
+  divisionId: string | null,
+  row: ScheduleGameRow
+): Promise<string | undefined> {
+  const { opponent } = row
+  if (divisionId == null || opponent == null || !('name' in opponent))
+    return undefined
+  const others = await trx
+    .selectFrom('games')
+    .innerJoin('teams', join =>
+      join.on(eb =>
+        eb.and([
+          eb.or([
+            eb('teams.id', '=', eb.ref('games.home_team_id')),
+            eb('teams.id', '=', eb.ref('games.away_team_id'))
+          ]),
+          eb('teams.id', '!=', teamId)
+        ])
+      )
+    )
+    .select(['teams.id', 'teams.name'])
+    .where('games.start_at', '=', new Date(row.startAt))
+    .where(eb =>
+      eb.or([
+        eb('games.home_team_id', '=', teamId),
+        eb('games.away_team_id', '=', teamId)
+      ])
+    )
+    .where('games.cross_division_id', 'is not', null)
+    .where(eb =>
+      eb.or([
+        eb('games.division_id', '=', divisionId),
+        eb('games.cross_division_id', '=', divisionId)
+      ])
+    )
+    .execute()
+  const wanted = teamNameKey(opponent.name)
+  return others.find(team => teamNameKey(team.name) === wanted)?.id
 }
 
 async function resolveRowOpponent(
