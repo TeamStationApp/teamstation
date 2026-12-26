@@ -273,7 +273,7 @@ describe('the run of a league’s next schedule', () => {
     await pause()
     expect(league()).deep.equals({
       name: `Named ${EAST}`,
-      detail: 'Demo City, OH',
+      detail: 'Demo City, Ohio, US',
       read: true
     })
   })
@@ -290,7 +290,9 @@ describe('the run of a league’s next schedule', () => {
           say = resolve
         })
       )
-      // A screen of the run opened meanwhile waits for the same read.
+      await pause()
+      expect(reads).deep.equals([`${WEST} szn_now`])
+      // A screen of the run opened while it is out waits for the same read.
       const opened = has ? openSchedulerRun(client, WEST, 'szn_now') : undefined
       await pause(20)
       expect(reads).deep.equals([`${WEST} szn_now`])
