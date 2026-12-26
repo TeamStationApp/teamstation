@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 
 import { hierarchyReady } from '../access'
 import { lockKeys } from '../db/advisoryLocks'
@@ -46,6 +46,24 @@ export interface OwnershipReport {
     leagueId: string | null
   }>
   alreadyApplied?: boolean
+}
+
+/**
+ * A division that manages a team that does not play in it. A managed team
+ * always plays there, so only those the upgrade skipped are left
+ * (`160managedTeamsPlay`): `playsInDivisionIds` holds the division of the same
+ * season the team plays in, and is empty where two divisions of that season
+ * manage it and it plays in neither.
+ */
+export interface ManagedOnly {
+  teamId: string
+  divisionId: string
+  playsInDivisionIds: string[]
+}
+
+export interface NodeOwnership extends OwnershipReport {
+  /** For an administrator to settle. It holds nothing up: `ready` ignores it. */
+  managedOnly: ManagedOnly[]
 }
 
 /** A report contains identifiers, not names, emails or credentials. Keep it private. */
@@ -206,8 +224,43 @@ export function analyzeOwnership(
   return { ready: conflicts.length === 0, conflicts, parents }
 }
 
+/** The managed teams that do not play in their division, as they are now. */
+async function managedOnly(db: Kysely<Database>): Promise<ManagedOnly[]> {
+  const { rows } = await sql<ManagedOnly>`
+    select p.team_id as "teamId", p.division_id as "divisionId",
+      array(
+        select plays.division_id
+        from division_teams plays
+        join divisions o on o.id = plays.division_id
+        where plays.team_id = p.team_id and plays.active
+          and o.season_id = d.season_id
+        order by plays.division_id
+      ) as "playsInDivisionIds"
+    from division_team_parents p
+    join teams t on t.id = p.team_id
+      and t.kind = 'full' and t.merged_into is null
+    join divisions d on d.id = p.division_id
+    where not exists (
+      select 1 from division_teams mine
+      where mine.division_id = p.division_id
+        and mine.team_id = p.team_id and mine.active
+    )
+    order by p.team_id, p.division_id`.execute(db)
+  return rows
+}
+
 /** Cutover is explicit and atomic; ambiguous lineages never get guessed. */
 export async function ownershipPreflight(
+  db: Kysely<Database>,
+  options: { dryRun: boolean; choices?: OwnershipChoice[] }
+): Promise<NodeOwnership> {
+  return await atomic(db, async trx => {
+    const report = await cutOver(trx, options)
+    return { ...report, managedOnly: await managedOnly(trx) }
+  })
+}
+
+async function cutOver(
   db: Kysely<Database>,
   options: { dryRun: boolean; choices?: OwnershipChoice[] }
 ): Promise<OwnershipReport> {
