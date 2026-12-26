@@ -42,6 +42,7 @@ import {
   SENT_MS,
   STILL_MS
 } from './composerLiftModel'
+import { type ComposerRide, NO_TAG, tagOf } from './composerRide.native'
 import type { DrawerEnd } from './drawerEnd.native'
 
 export type { ChatHistoryHandle } from './chatHistoryListTypes'
@@ -88,8 +89,10 @@ export function ChatHistoryList<T>(
   const end = keys?.end
   const drawer = keys?.drawer
   useLayoutEffect(() => {
-    end?.mounted()
-    end?.view(scroll())
+    if (end == null) return
+    end.mounted()
+    end.view(scroll())
+    end.tag.value = tagOf(scroll())
   }, [end])
   useLayoutEffect(() => {
     if (drawer == null) return
@@ -286,8 +289,9 @@ function readerEvents<T>(
 
 /** What the list tells the end that follows the composer's lift. */
 interface HistoryEnd {
-  /** The list's native scroll view. */
+  /** The list's native scroll view, and its tag. */
   view: AnimatedRef<any>
+  tag: SharedValue<number>
   offset: SharedValue<number>
   content: SharedValue<number>
   viewport: SharedValue<number>
@@ -324,10 +328,14 @@ interface EndFrame {
 
 interface EndValues {
   view: AnimatedRef<any>
+  tag: SharedValue<number>
   offset: SharedValue<number>
   /** The offset the list opened at, read until its first scroll event. */
   openedAt: SharedValue<number>
+  /** The end inset the list has. */
   inset: SharedValue<number>
+  /** The room under the last row on screen, less than that under a finger. */
+  room: SharedValue<number>
   frame: SharedValue<EndFrame | null>
   /** How far from the end a followed reader stays; null follows nobody. */
   distance: SharedValue<number | null>
@@ -343,7 +351,10 @@ interface EndValues {
 }
 
 /** The history's end on Android, all of it on the UI thread. */
-function endWorklets(values: EndValues): {
+function endWorklets(
+  values: EndValues,
+  ride: ComposerRide | undefined
+): {
   step: (now: EndFrame) => void
   dragged: () => void
   letGo: () => void
@@ -356,11 +367,14 @@ function endWorklets(values: EndValues): {
   beginJump: (id: number) => void
   endJump: (id: number) => void
 } {
+  const rideScroll = ride?.scroll
   const {
     view,
+    tag,
     offset,
     openedAt,
     inset,
+    room,
     frame,
     distance,
     drag,
@@ -374,6 +388,19 @@ function endWorklets(values: EndValues): {
   const offsetNow = (): number => {
     'worklet'
     return lastScroll.value === 0 ? openedAt.value : offset.value
+  }
+
+  /**
+   * The room under the last row, on screen with the frame's own scroll. The
+   * list itself works its rows out again for each inset it is given, so it is
+   * told of `most` instead where the room can be placed without it.
+   */
+  const setInset = (next: number, most = next): void => {
+    'worklet'
+    if (next === room.value && most === inset.value) return
+    room.value = next
+    const placed = rideScroll?.(tag.value, next, -1) === true
+    inset.value = placed ? most : next
   }
 
   /** A reader near enough to the end to be kept where they are from it. */
@@ -410,7 +437,8 @@ function endWorklets(values: EndValues): {
     const target = scrollOf({ ...now, distance: followed ?? 0 })
     // Anyone else is only brought back from past the end: the native view
     // keeps its offset when its padding shrinks.
-    if (followed != null || offsetNow() > target + 0.5)
+    if (followed == null && offsetNow() <= target + 0.5) return
+    if (rideScroll?.(tag.value, room.value, target) !== true)
       scrollTo(view, 0, target, false)
   }
 
@@ -430,7 +458,7 @@ function endWorklets(values: EndValues): {
     const before = frame.value
     frame.value = now
     if (before == null) {
-      inset.value = now.end
+      setInset(now.end)
       return
     }
     if (
@@ -451,17 +479,14 @@ function endWorklets(values: EndValues): {
       (began || (moved && !now.running && !ended))
     )
       record(before)
-    // The room for a motion is there from its start: the list hears of its
-    // inset at the ends of a motion, and on each frame only under a finger or
-    // in a scroll of its own, which go as far as there is room.
+    // The room for a motion is there from its start, and the list hears of its
+    // inset at the ends of one. Only a finger and the list's own scroll, which
+    // go as far as there is room, have it end with the composer on each frame.
+    const most = now.running
+      ? Math.max(now.end, now.peak, began ? before.end : inset.value)
+      : now.end
     const moving = drag.value !== 'none' || isScrolling()
-    if (!now.running || moving) inset.value = now.end
-    else
-      inset.value = Math.max(
-        now.end,
-        now.peak,
-        began ? before.end : inset.value
-      )
+    setInset(moving ? now.end : most, most)
     if (!now.running && !ended && !moved) return
     place()
     if (!now.running || now.content !== before.content) placeAgain()
@@ -475,7 +500,7 @@ function endWorklets(values: EndValues): {
     latest.value = 0
     jumping.value = 0
     sentAt.value = 0
-    if (frame.value != null) inset.value = frame.value.end
+    if (frame.value != null) setInset(frame.value.end, inset.value)
   }
 
   const letGo = (): void => {
@@ -490,7 +515,7 @@ function endWorklets(values: EndValues): {
     const now = frame.value
     if (now?.running !== true) return
     record(now)
-    inset.value = Math.max(now.end, now.peak)
+    setInset(Math.max(now.end, now.peak))
     place()
   }
 
@@ -532,7 +557,7 @@ function endWorklets(values: EndValues): {
     jumping.value = 0
     drag.value = 'none'
     distance.value = null
-    if (frame.value != null) inset.value = frame.value.end
+    if (frame.value != null) setInset(frame.value.end, inset.value)
   }
 
   const endLatest = (id: number): void => {
@@ -552,7 +577,7 @@ function endWorklets(values: EndValues): {
     drag.value = 'none'
     distance.value = null
     sentAt.value = 0
-    if (frame.value != null) inset.value = frame.value.end
+    if (frame.value != null) setInset(frame.value.end, inset.value)
   }
 
   const endJump = (id: number): void => {
@@ -598,9 +623,11 @@ function useLiftedEnd(
 } {
   const values: EndValues = {
     view: useAnimatedRef<any>(),
+    tag: useSharedValue(NO_TAG),
     offset: useSharedValue(0),
     openedAt: useSharedValue(0),
     inset: useSharedValue(closedClearance),
+    room: useSharedValue(closedClearance),
     frame: useSharedValue<EndFrame | null>(null),
     distance: useSharedValue<number | null>(null),
     drag: useSharedValue<'none' | 'finger' | 'momentum'>('none'),
@@ -615,9 +642,10 @@ function useLiftedEnd(
   const viewport = useSharedValue(0)
   const jumps = useRef(0)
   const [ui] = useState(() => {
-    const worklets = endWorklets(values)
+    const worklets = endWorklets(values, lift?.ride)
     const list: HistoryEnd = {
       view: values.view,
+      tag: values.tag,
       offset,
       content,
       viewport,

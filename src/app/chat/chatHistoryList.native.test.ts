@@ -80,7 +80,11 @@ describe('native virtualized chat history', function () {
   }
 
   before(async function () {
-    stand('react-native', { Platform: platform })
+    stand('react-native', {
+      Platform: platform,
+      findNodeHandle: () => null,
+      TurboModuleRegistry: { get: () => null }
+    })
     stand('react-native-reanimated', {
       useSharedValue: (initial: unknown) =>
         React.useRef({ value: initial }).current,
@@ -648,7 +652,7 @@ describe('the Android history’s end', function () {
     phone.writes.length = 0
     await phone.drag(phone.offset() - 90)
     await phone.run(30)
-    expect(phone.insets.at(-1), 'the inset is the end').closeTo(
+    expect(phone.native.room(), 'the room is the end').closeTo(
       phone.step().foot + ABOVE,
       0.01
     )
@@ -936,6 +940,61 @@ describe('the Android history’s end', function () {
               }
             }
           })
+
+  for (const module of [undefined, 'missing', 'refuses'] as const)
+    it(`ends the room with the composer under a finger, the list told ${module == null ? 'at the ends of a motion' : `on each frame, with the module ${module}`}`, async function () {
+      phone = await openPhone({ module })
+      const expectRoom = (steps: Step[], rooms: number[]): void => {
+        for (const [at, { foot }] of steps.entries())
+          expect(rooms[at], `step ${at}`).closeTo(foot + ABOVE, 0.01)
+      }
+      const watch = async (
+        steps: number,
+        turn: (at: number) => Promise<Step>
+      ): Promise<void> => {
+        const seen: Step[] = []
+        const rooms: number[] = []
+        for (let at = 0; at < steps; at++) {
+          seen.push(await turn(at))
+          rooms.push(phone.native.room())
+        }
+        // Without the module the commit that brings it can be a frame late.
+        if (module == null) expectRoom(seen, rooms)
+      }
+      touch.begin()
+      touch.lift()
+      for (const [open, height] of [
+        [true, 300],
+        [false, 0]
+      ] as const) {
+        phone.insets.splice(0)
+        await phone.keyboard('onStart', height)
+        await phone.set({ keyboard: open ? 300 : undefined, dock: 300 })
+        await watch(10, async at => {
+          const way = open ? at + 1 : 9 - at
+          return await phone.keyboard('onMove', way * 30, way / 10)
+        })
+        await phone.keyboard('onEnd', height)
+        await phone.run(50)
+        expectRoom([phone.step()], [phone.native.room()])
+        expect(phone.list().contentInsetEndAdjustment.value).closeTo(
+          phone.step().foot + ABOVE,
+          0.01
+        )
+        // At its start, and at its end.
+        if (module == null)
+          expect(phone.insets.length, `up: ${open}`).at.most(2)
+        else expect(phone.insets.length).greaterThan(5)
+      }
+      for (const panel of [true, false]) {
+        phone.insets.length = 0
+        await phone.set({ panel })
+        await watch(30, async () => (await phone.run())[0])
+        expectRoom([phone.step()], [phone.native.room()])
+        if (module == null)
+          expect(phone.insets.length, `drawer: ${panel}`).at.most(2)
+      }
+    })
 
   it('goes by where the list opened when that sent no scroll', async function () {
     for (const opener of ['keyboard', 'drawer'] as const) {
