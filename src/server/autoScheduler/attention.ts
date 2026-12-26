@@ -21,8 +21,6 @@ const CAUSES: Record<AttentionCause, string> = {
 interface AttentionGame {
   previewId: string
   gameId: string | null
-  /** The division it is filed in, whose league places it again. */
-  divisionId: string | null
   homeTeamId: string
   awayTeamId: string
   startAt: string
@@ -31,9 +29,8 @@ interface AttentionGame {
 }
 
 /**
- * Tells the admins of the game's league that a game the Auto-Scheduler
- * published needs rescheduling. It is then listed under Needs rescheduling
- * in that league, whichever league's run published it.
+ * Tells the league's admins that a game the Auto-Scheduler published needs
+ * rescheduling. It is then listed under Needs rescheduling.
  */
 async function notice(
   db: Kysely<Database>,
@@ -43,17 +40,10 @@ async function notice(
 ): Promise<void> {
   const preview = await db
     .selectFrom('schedule_previews')
-    .leftJoin('divisions', join =>
-      join.on('divisions.id', '=', game.divisionId)
-    )
-    .select([
-      'schedule_previews.league_id as built_for',
-      'divisions.league_id as league_id'
-    ])
-    .where('schedule_previews.id', '=', game.previewId)
+    .select('league_id')
+    .where('id', '=', game.previewId)
     .executeTakeFirst()
   if (preview == null) return
-  const leagueId = preview.league_id ?? preview.built_for
   const teams = new Map(
     (
       await db
@@ -67,12 +57,12 @@ async function notice(
     type: 'scheduleNeedsAttention',
     actorId,
     recipients: await adminRecipients(db, [
-      { kind: 'league', id: leagueId }
+      { kind: 'league', id: preview.league_id }
     ]),
     title: 'A scheduled game needs rescheduling',
     description: `${teams.get(game.awayTeamId) ?? 'Away'} at ${teams.get(game.homeTeamId) ?? 'Home'} ${CAUSES[cause]} (${eventLocalRange(game.startAt, game.endAt ?? undefined, game.timezone ?? 'UTC')} ${zoneName(game.startAt, game.timezone ?? 'UTC')}). Open the Auto-Scheduler to recalculate.`,
     // It opens the league's Auto-Scheduler, where the game is listed.
-    metadata: { leagueId, previewId: game.previewId }
+    metadata: { leagueId: preview.league_id, previewId: game.previewId }
   })
 }
 
@@ -88,7 +78,6 @@ export async function gameNeedsAttention(
     .select([
       'id',
       'schedule_preview_id',
-      'division_id',
       'home_team_id',
       'away_team_id',
       'start_at',
@@ -103,7 +92,6 @@ export async function gameNeedsAttention(
     {
       previewId: game.schedule_preview_id,
       gameId: game.id,
-      divisionId: game.division_id,
       homeTeamId: game.home_team_id,
       awayTeamId: game.away_team_id,
       startAt: game.start_at.toISOString(),
@@ -133,7 +121,6 @@ export async function requestNeedsAttention(
     {
       previewId: terms.schedulePreviewId,
       gameId: request.game_id ?? terms.gameId,
-      divisionId: terms.game.divisionId ?? null,
       homeTeamId: terms.game.homeTeamId,
       awayTeamId: terms.game.awayTeamId,
       startAt: terms.game.startAt,
