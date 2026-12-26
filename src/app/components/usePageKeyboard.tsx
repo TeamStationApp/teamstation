@@ -973,7 +973,7 @@ function pageKeys(parts: Parts): {
     stay()
   }
 
-  /** Whatever took focus, in the page with no keyboard over it. */
+  /** Reveals what took focus and has no keyboard of its own: a button too. */
   const show = (
     view: Host | Input,
     still: () => boolean,
@@ -986,27 +986,33 @@ function pageKeys(parts: Parts): {
     page.scroller.current?.measureInWindow((_x, y, _wide, tallness) => {
       // Here and not before: the content measures for its own move first.
       flush()
-      const limit = y + tallness - bottom
-      look(
-        view,
-        whole => {
-          const space = limit - over
-          return {
-            ...(whole <= space || (mine && line != null)
-              ? part(whole, space)
-              : { top: 0, foot: Math.min(whole, latest.current.line) }),
-            gap: 0,
-            under: over,
-            limit,
-            nearest: true,
-            by: out ? 'step' : reduced ? 'fade' : 'motion'
+      // A key can take the focus from a field with its keyboard still up.
+      const keyboard = Keyboard.metrics()?.screenY ?? Infinity
+      const limit = Math.min(y + tallness - bottom, keyboard)
+      view.measureInWindow((_left, at, _width, high) => {
+        // Only the window says where a view stands that a transform pins.
+        if (at >= over && at + high <= limit) return
+        look(
+          view,
+          whole => {
+            const space = limit - over
+            return {
+              ...(whole <= space || (mine && line != null)
+                ? part(whole, space)
+                : { top: 0, foot: Math.min(whole, latest.current.line) }),
+              gap: 0,
+              under: over,
+              limit,
+              nearest: true,
+              by: out ? 'step' : reduced ? 'fade' : 'motion'
+            }
+          },
+          still,
+          () => {
+            show(view, still, true)
           }
-        },
-        still,
-        () => {
-          show(view, still, true)
-        }
-      )
+        )
+      })
     })
   }
   /** No keyboard came for the field: a hardware one types in it. */

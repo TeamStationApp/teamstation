@@ -45,6 +45,8 @@ interface Field {
   /** Its top in the scroll content, and its height. */
   y: number
   h: number
+  /** Its top in the window, where a transform pins it. */
+  pinned?: number
 }
 
 type Listener = () => void
@@ -190,7 +192,7 @@ describe('a page’s side of Android’s keyboard', function () {
         const field = fields[this.dataset.testid ?? '']
         if (field != null)
           return {
-            top: field.y - scroller().scrollTop,
+            top: field.pinned ?? field.y - scroller().scrollTop,
             left: 0,
             width: 300,
             height: field.h
@@ -1375,6 +1377,46 @@ describe('a page’s side of Android’s keyboard', function () {
         HEADER,
         barTop() - LINE
       )
+    })
+
+    /** A key takes the focus to the button `id`, from whatever has it. */
+    const takeButton = async (id: string): Promise<void> => {
+      await act(async () => {
+        ;(document.activeElement as HTMLElement).blur()
+        ;(columnProp('onFocus') as (event: object) => void)({
+          target: byId(id)
+        })
+      })
+      await rest(60)
+    }
+
+    it('leaves the page for a button that shows where it is pinned', async () => {
+      fields = { pill: { y: 300, h: 40, pinned: 80 } }
+      await draw(
+        <Screen>
+          <View testID="pill" />
+        </Screen>
+      )
+      await act(async () => {
+        scrollTo(1000)
+      })
+      await takeButton('pill')
+      expect(asked).deep.equals([])
+    })
+
+    it('brings a button above the keyboard that is still up from a field', async () => {
+      fields = { low: { y: 300, h: 48 }, button: { y: 600, h: 48 } }
+      await draw(
+        <Screen>
+          <TextInput testID="low" />
+          <View testID="button" />
+        </Screen>
+      )
+      await focus('low')
+      await show(500)
+      expect(asked).deep.equals([])
+      await takeButton('button')
+      expect(foot('button')).equals(500)
     })
 
     it('tells the page’s own height, without the room', async () => {
