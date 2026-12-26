@@ -735,7 +735,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       if (pending.current != null || lastAnchor.current == null) return
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
       const following = followingEnd()
-      if (change < 0 && !following) setSpace(spaceNow.current - change)
+      // Added to what another box told in the same commit.
+      if (change < 0 && !following) setSpace(now => now - change)
       if (following) {
         // A release's re-sends would take the page back to the end it knew.
         clearTimers()
@@ -867,7 +868,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           measured.current.pinAt = at
           pinAt.value = at
           tryAnchor()
-          resizeRoom()
+          // Sized once the ease is over: until then the room it was given
+          // for a shrink would be taken back from under it.
+          if (!easingNow()) resizeRoom()
         }
       },
       content: {
