@@ -367,6 +367,8 @@ describe('native pinned schedule anchoring', () => {
      * has it now: it moves with the head's y and collapse.
      */
     pills: () => number
+    /** The same of the card. */
+    card: () => number
     /** A scroll event of any kind, at `y`. */
     event: (eventName: string, y: number) => Promise<void>
     sent: Array<{ y: number; animated?: boolean }>
@@ -427,6 +429,14 @@ describe('native pinned schedule anchoring', () => {
     }
     const room = (): number => (head.spacer.style as { height: number }).height
     const bottom = (): number => 72 + 260 + height + 30
+    const drawnBelow = (style: unknown): number =>
+      (
+        style as {
+          initial: {
+            updater: () => { transform: Array<{ translateY: number }> }
+          }
+        }
+      ).initial.updater().transform[0].translateY
     const wait = async (ms: number): Promise<void> => {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, ms))
@@ -482,14 +492,8 @@ describe('native pinned schedule anchoring', () => {
     return {
       head: () => head,
       renders: () => renders,
-      pills: () => {
-        const style = head.pillBand.style as unknown as {
-          initial: {
-            updater: () => { transform: Array<{ translateY: number }> }
-          }
-        }
-        return style.initial.updater().transform[0].translateY
-      },
+      pills: () => drawnBelow(head.pillBand.style),
+      card: () => drawnBelow(head.cardBand.style),
       event,
       sent,
       positions,
@@ -615,7 +619,18 @@ describe('native pinned schedule anchoring', () => {
       // Frame by frame no longer, but as ever while the room settles.
       expect(sentTo().length).at.most(40)
       await page.wait(500)
+      // The pills under the header, and the card gone up with the page.
       expect(page.pills()).equals(cut - 200)
+      expect(page.card()).equals(0)
+      for (const [y, pills] of [
+        [cut + 40, cut - 160],
+        [100, 0],
+        [cut, cut - 200]
+      ]) {
+        await page.scroll(y)
+        expect(page.pills()).equals(pills)
+        expect(page.card()).equals(0)
+      }
     } finally {
       await page.cleanup()
     }
