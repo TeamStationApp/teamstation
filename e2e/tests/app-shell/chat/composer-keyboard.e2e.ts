@@ -70,6 +70,8 @@ export default defineHarness({
     'src/app/chat/ComposerLift.native.tsx',
     'src/app/chat/composerLiftModel.ts',
     'src/app/chat/drawerEnd.native.ts',
+    'src/app/chat/composerRide.native.ts',
+    'android/app/src/main/java/app/teamstation/app/chat/ComposerRides.kt',
     'src/app/components/keyboardControllerOwner.native.ts'
   ],
   stack: 'isolated',

@@ -516,12 +516,57 @@ describe('the Android composer’s lift', function () {
     expect(phone.step().foot, 'the early ask is forgotten').lessThan(GUESSED)
   })
 
+  // React holds a commit for 100 ms, from just before the keyboard starts or
+  // the drawer eases, then mounts it with the places it began with.
+  const heldRide = async (module?: 'missing' | 'refuses'): Promise<Step[]> => {
+    phone = await openPhone({ module })
+    phone.hold()
+    const steps = [await phone.keyboard('onStart', 300)]
+    for (let at = 1; at <= 9; at++)
+      steps.push(await phone.keyboard('onMove', at * 20, at / 15))
+    steps.push(phone.release())
+    for (let at = 10; at <= 15; at++)
+      steps.push(await phone.keyboard('onMove', at * 20, at / 15))
+    steps.push(await phone.keyboard('onEnd', 300))
+    return steps
+  }
+
+  it('keeps the field, the controls and the rows on the keyboard’s edge while React holds a commit', async function () {
+    const steps = await heldRide()
+    const offset = REST - 8
+    const heights = [
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10, 11, 12, 13, 14, 15, 15
+    ]
+    expect(steps).length(heights.length)
+    heights.forEach((at, index) => {
+      const step = steps[index]
+      const foot = REST + Math.max(0, at * 20 - (offset * at) / 15)
+      expect(step.foot, `field ${index}`).closeTo(foot, 0.01)
+      expect(step.controls - step.foot, `controls ${index}`).closeTo(68, 0.01)
+      expect(step.rows - step.foot, `rows ${index}`).closeTo(68, 0.01)
+    })
+  })
+
+  for (const module of ['missing', 'refuses'] as const)
+    it(`goes by the styles and scrollTo when the module is or does: ${module}`, async function () {
+      const steps = await heldRide(module)
+      // Nine fifteenths of the way: the field's style does not wait for
+      // React's commit, the history's inset does.
+      const foot = REST + 180 - ((REST - 8) * 9) / 15
+      expect(steps[9].foot, 'the field keeps up').closeTo(foot, 0.01)
+      expect(steps[9].rows, 'the rows fall behind').lessThan(foot + 60)
+      expect(steps.at(-1)!.foot, 'and lets them go').closeTo(RAISED, 0.01)
+      expect(steps.at(-1)!.rows).closeTo(RAISED + 68, 0.01)
+      expect(phone.native.holds()).equals(false)
+      expect(phone.native.calls.length > 0).equals(module === 'refuses')
+    })
+
   for (const [way, from, to, last] of [
     ['up', 0, 300, RAISED],
     ['down', 300, 0, REST]
   ] as const)
-    it(`leaves the field in place when a commit begun on the way ${way} mounts after it`, async function () {
-      phone = await openPhone()
+    it(`leaves the field in place when a commit begun on the way ${way} mounts after it, with no module`, async function () {
+      phone = await openPhone({ module: 'missing' })
       if (from > 0) await showKeyboard(phone)
       await phone.keyboard('onStart', to)
       const move = async (at: number): Promise<Step> => {
@@ -543,8 +588,8 @@ describe('the Android composer’s lift', function () {
       }
     })
 
-  it('leaves the field on its drawer when a commit begun as it eased mounts after it', async function () {
-    phone = await openPhone()
+  it('leaves the field on its drawer when a commit begun as it eased mounts after it, with no module', async function () {
+    phone = await openPhone({ module: 'missing' })
     await phone.set({ panel: true })
     await phone.run(100)
     phone.hold()
@@ -555,6 +600,161 @@ describe('the Android composer’s lift', function () {
       expect(step.panelTop).closeTo(GUESSED, 0.01)
       expect(step.rows).closeTo(GUESSED + 68, 0.01)
     }
+  })
+
+  it('holds the last places until the styles have caught up, then lets go', async function () {
+    phone = await openPhone()
+    await phone.keyboard('onStart', 300)
+    for (let at = 1; at <= 8; at++)
+      await phone.keyboard('onMove', at * 30, at / 10)
+    phone.hold()
+    const steps = [
+      await phone.keyboard('onMove', 270, 0.9),
+      await phone.keyboard('onMove', 300, 1),
+      await phone.keyboard('onEnd', 300)
+    ].slice(1)
+    steps.push(...(await phone.run(50)))
+    expect(
+      phone.native.holds(),
+      'the motion is over, the styles are not'
+    ).equals(true)
+    // The commit mounts the places of 80 per cent of the way.
+    steps.push(phone.release())
+    expect(phone.native.holds()).equals(true)
+    steps.push(...(await phone.run()))
+    expect(phone.native.holds()).equals(false)
+    const told = phone.native.calls.length
+    steps.push(...(await phone.run(100)))
+    for (const step of steps) {
+      expect(step.foot).closeTo(RAISED, 0.01)
+      expect(step.controls).closeTo(RAISED + 68, 0.01)
+      expect(step.rows).closeTo(RAISED + 68, 0.01)
+    }
+    expect(phone.native.calls, 'nothing is told at rest').length(told)
+  })
+
+  it('asks nothing of the module at rest, and has it hold nothing once left', async function () {
+    phone = await openPhone()
+    const opened = phone.native.calls.length
+    await phone.run(100)
+    expect(phone.native.calls).length(opened)
+    expect(phone.native.holds()).equals(false)
+    await showKeyboard(phone)
+    // Left with its keyboard up, the composer still comes down with it.
+    await phone.set({ active: false })
+    let told = phone.native.calls.length
+    const down = await hideKeyboard(phone)
+    expect(phone.native.calls.length).greaterThan(told)
+    expectTravel(down, RAISED, REST)
+    expect(phone.native.holds()).equals(false)
+    await phone.run(30)
+    told = phone.native.calls.length
+    phone.hold()
+    await phone.set({ rest: REST + 30 })
+    expect(phone.native.calls.length, 'told, and written').greaterThan(told)
+    expect(phone.native.holds(), 'with nothing kept for a frame').equals(false)
+    expect(phone.step().foot).equals(REST + 30)
+    phone.release()
+    await phone.run(30)
+    expect(phone.step().foot).equals(REST + 30)
+    told = phone.native.calls.length
+    await phone.set({ active: true })
+    await phone.run()
+    await phone.set({ rest: REST })
+    await phone.run()
+    expect(phone.native.calls.length, 'and again on return').greaterThan(told)
+  })
+
+  it('has the module hold nothing for a conversation that is not on screen', async function () {
+    phone = await openPhone({ state: { active: false } })
+    phone.hold()
+    await phone.set({ rest: REST + 30 })
+    expect(phone.native.holds()).equals(false)
+    await phone.run(50)
+    expect(phone.native.holds()).equals(false)
+  })
+
+  it('leaves nothing at a place React never mounted and would not take back', async function () {
+    phone = await openPhone()
+    phone.hold()
+    await phone.set({ rest: REST + 30 })
+    await phone.run()
+    expect(phone.step().foot).equals(REST + 30)
+    await phone.set({ active: false })
+    await phone.run(50)
+    // Back where the last mount had it, while the ride still holds.
+    await phone.set({ rest: REST })
+    await phone.run()
+    phone.release()
+    await phone.run(50)
+    expect(phone.native.holds()).equals(false)
+    expect(phone.step().foot).equals(REST)
+    expect(phone.step().controls).equals(REST + 68)
+    expect(phone.step().rows).closeTo(REST + 68, 0.01)
+  })
+
+  it('lets go when the conversation is unmounted', async function () {
+    phone = await openPhone()
+    phone.hold()
+    await phone.keyboard('onStart', 300)
+    await phone.keyboard('onMove', 150, 0.5)
+    expect(phone.native.holds()).equals(true)
+    await phone.unmount()
+    expect(phone.native.calls.at(-1)).equals('release')
+    expect(phone.native.holds()).equals(false)
+  })
+
+  it('looks the module up by its name, once, on Android only', async function () {
+    phone = await openPhone()
+    await showKeyboard(phone)
+    expect(phone.native.looked).eql(['TSComposerRide'])
+    await phone.unmount()
+    phone.restore()
+    phone = await openPhone({ os: 'ios' })
+    await showKeyboard(phone)
+    await hideKeyboard(phone)
+    await phone.set({ panel: true })
+    await phone.run(250)
+    expect(phone.native.looked).eql([])
+    expect(phone.native.calls).eql([])
+  })
+
+  it('keeps the module out of what the browser loads', async function () {
+    phone = await openPhone()
+    const ride = require.resolve('./composerRide.native')
+    const web = require.resolve('./ComposerLift.tsx')
+    const lift = require.cache[web]
+    const native = require.cache[ride]
+    const { looked } = phone.native
+    looked.length = 0
+    Reflect.deleteProperty(require.cache, web)
+    Reflect.deleteProperty(require.cache, ride)
+    try {
+      const { useComposerLift } = require('./ComposerLift.tsx')
+      const { plainLift } = await import('./composerLiftModel')
+      expect(useComposerLift).equals(plainLift)
+      expect(require.cache[ride]).equals(undefined)
+      expect(looked).eql([])
+    } finally {
+      if (lift == null) Reflect.deleteProperty(require.cache, web)
+      else require.cache[web] = lift
+      if (native != null) require.cache[ride] = native
+    }
+  })
+
+  it('eases a drawer in one piece while React holds a commit', async function () {
+    phone = await openPhone()
+    await phone.set({ panel: true })
+    phone.hold()
+    const steps = await phone.run(100)
+    steps.push(phone.release(), ...(await phone.run(150)))
+    for (const step of steps) {
+      expect(step.controls - step.foot).closeTo(68, 0.01)
+      expect(step.rows - step.foot).closeTo(68, 0.01)
+    }
+    expect(largestMove(steps)).at.most(easeStep(GUESSED - REST, 200))
+    expect(steps[8].foot, 'moves while it is held').greaterThan(REST + 50)
+    expect(steps.at(-1)!.foot).closeTo(GUESSED, 0.01)
   })
 
   it('has React commit once, a frame after each motion, and never during one or at rest', async function () {

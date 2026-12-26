@@ -38,6 +38,7 @@ import type {
 } from './chatHistoryListTypes'
 import type { HistoryLift } from './ComposerLift.native'
 import { FOLLOW_THRESHOLD, scrollOf } from './composerLiftModel'
+import { type ComposerRide, NO_TAG, tagOf } from './composerRide.native'
 import type { DrawerEnd } from './drawerEnd.native'
 
 export type { ChatHistoryHandle } from './chatHistoryListTypes'
@@ -83,7 +84,9 @@ export function ChatHistoryList<T>(
   const liftedEnd = useRef(end)
   liftedEnd.current = end
   useLayoutEffect(() => {
-    end?.view(scroll())
+    if (end == null) return
+    end.view(scroll())
+    end.tag.value = tagOf(scroll())
   }, [end])
   useLayoutEffect(() => {
     drawer?.view(scroll())
@@ -244,8 +247,9 @@ const STILL_MS = 100
 
 /** What the list tells the end that follows the composer's lift. */
 interface HistoryEnd {
-  /** The list's native scroll view. */
+  /** The list's native scroll view, and its tag. */
   view: AnimatedRef<any>
+  tag: SharedValue<number>
   offset: SharedValue<number>
   content: SharedValue<number>
   viewport: SharedValue<number>
@@ -273,6 +277,7 @@ interface EndFrame {
 
 interface EndValues {
   view: AnimatedRef<any>
+  tag: SharedValue<number>
   offset: SharedValue<number>
   /** The offset the list opened at, read until its first scroll event. */
   openedAt: SharedValue<number>
@@ -288,7 +293,10 @@ interface EndValues {
 }
 
 /** The history's end on Android, all of it on the UI thread. */
-function endWorklets(values: EndValues): {
+function endWorklets(
+  values: EndValues,
+  ride: ComposerRide | undefined
+): {
   step: (now: EndFrame) => void
   dragged: () => void
   letGo: () => void
@@ -297,8 +305,10 @@ function endWorklets(values: EndValues): {
   beginLatest: (id: number) => void
   endLatest: (id: number) => void
 } {
+  const rideScroll = ride?.scroll
   const {
     view,
+    tag,
     offset,
     openedAt,
     inset,
@@ -313,6 +323,14 @@ function endWorklets(values: EndValues): {
   const offsetNow = (): number => {
     'worklet'
     return lastScroll.value === 0 ? openedAt.value : offset.value
+  }
+
+  /** The room under the last row, on screen with the frame's own scroll. */
+  const setInset = (next: number): void => {
+    'worklet'
+    if (next === inset.value) return
+    inset.value = next
+    rideScroll?.(tag.value, next, -1)
   }
 
   /** A reader near enough to the end to be kept where they are from it. */
@@ -335,7 +353,8 @@ function endWorklets(values: EndValues): {
     const target = scrollOf({ ...now, distance: followed ?? 0 })
     // Anyone else is only brought back from past the end: the native view
     // keeps its offset when its padding shrinks.
-    if (followed != null || offsetNow() > target + 0.5)
+    if (followed == null && offsetNow() <= target + 0.5) return
+    if (rideScroll?.(tag.value, inset.value, target) !== true)
       scrollTo(view, 0, target, false)
   }
 
@@ -355,7 +374,7 @@ function endWorklets(values: EndValues): {
     const before = frame.value
     frame.value = now
     if (before == null) {
-      inset.value = now.end
+      setInset(now.end)
       return
     }
     if (
@@ -377,13 +396,8 @@ function endWorklets(values: EndValues): {
       record(before)
     // The room for a motion is there from its start: the list hears of its
     // inset at the ends of a motion, and on each frame only under a finger.
-    if (!now.running || drag.value !== 'none') inset.value = now.end
-    else
-      inset.value = Math.max(
-        now.end,
-        now.peak,
-        began ? before.end : inset.value
-      )
+    if (!now.running || drag.value !== 'none') setInset(now.end)
+    else setInset(Math.max(now.end, now.peak, began ? before.end : inset.value))
     if (!now.running && !ended && !moved) return
     place()
     if (!now.running || now.content !== before.content) placeAgain()
@@ -395,7 +409,7 @@ function endWorklets(values: EndValues): {
     dragSince.value = Date.now()
     distance.value = null
     latest.value = 0
-    if (frame.value != null) inset.value = frame.value.end
+    if (frame.value != null) setInset(frame.value.end)
   }
 
   const letGo = (): void => {
@@ -410,7 +424,7 @@ function endWorklets(values: EndValues): {
     const now = frame.value
     if (now?.running !== true) return
     record(now)
-    inset.value = Math.max(now.end, now.peak)
+    setInset(Math.max(now.end, now.peak))
     place()
   }
 
@@ -456,6 +470,7 @@ function useLiftedEnd(
 } {
   const values: EndValues = {
     view: useAnimatedRef<any>(),
+    tag: useSharedValue(NO_TAG),
     offset: useSharedValue(0),
     openedAt: useSharedValue(0),
     inset: useSharedValue(closedClearance),
@@ -471,9 +486,10 @@ function useLiftedEnd(
   const viewport = useSharedValue(0)
   const jumps = useRef(0)
   const [ui] = useState(() => {
-    const worklets = endWorklets(values)
+    const worklets = endWorklets(values, lift?.ride)
     const list: HistoryEnd = {
       view: values.view,
+      tag: values.tag,
       offset,
       content,
       viewport,

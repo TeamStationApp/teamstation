@@ -80,7 +80,11 @@ describe('native virtualized chat history', function () {
   }
 
   before(async function () {
-    stand('react-native', { Platform: platform })
+    stand('react-native', {
+      Platform: platform,
+      findNodeHandle: () => null,
+      TurboModuleRegistry: { get: () => null }
+    })
     stand('react-native-reanimated', {
       useSharedValue: (initial: unknown) =>
         React.useRef({ value: initial }).current,
