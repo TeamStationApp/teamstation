@@ -59,18 +59,24 @@ const ACTIONS = '[data-testid="notification-approval"]'
 interface Accepted {
   /** The labels it may name, or how they start. */
   elements: string[]
-  /** The one kind of flag accepted on them; any when absent. */
-  kind?: MotionFlag['kind']
+  /** The kinds of flag accepted on them. */
+  kinds: ReadonlyArray<MotionFlag['kind']>
   why: string
 }
 
+/** Words or a dot replaced in one frame where they stand: never a move. */
+const IN_PLACE = ['pop-in', 'pop-out', 'swap'] as const
+
 const PRESSED: Accepted = {
-  elements: ['Dismiss', 'Accept invitation', SPINNER],
+  // On a card the button says Accept.
+  elements: ['Dismiss', 'Accept', SPINNER],
+  kinds: IN_PLACE,
   why: 'a busy Button swaps its label and its spinner (issue 686)'
 }
 
 const HEADER_DOT: Accepted = {
   elements: ['notification-pending-dot', 'Account, '],
+  kinds: IN_PLACE,
   why: 'the header’s dot for waiting notices'
 }
 
@@ -78,12 +84,12 @@ const HEADER_DOT: Accepted = {
 const LANDS_PLAIN: Accepted[] = [
   {
     elements: ['notifications-end', 'Loading'],
-    kind: 'snap',
+    kinds: ['snap'],
     why: 'a page read on lands plain, and its rows push the end down'
   },
   {
     elements: ['notification-row-'],
-    kind: 'pop-in',
+    kinds: ['pop-in'],
     why: 'a page read on lands plain'
   }
 ]
@@ -166,7 +172,7 @@ function inboxOf(ctx: HarnessContext, session: WebSession): Inbox {
         return (
           accepted.find(
             one =>
-              (one.kind === undefined || one.kind === flag.kind) &&
+              one.kinds.includes(flag.kind) &&
               drawn.every(name =>
                 one.elements.some(start => name.startsWith(start))
               )
@@ -221,6 +227,7 @@ async function reader(
 ): Promise<{
   pending: () => Promise<Notification[]>
   dismiss: (id: string) => Promise<void>
+  decline: (id: string) => Promise<void>
 }> {
   const world = await ctx.fixture('pending-history')
   const { signInTestAccount } =
@@ -231,6 +238,14 @@ async function reader(
     world.accounts[role]
   )
   const headers = { authorization: `Bearer ${token}` }
+  const send = async (method: string, path: string): Promise<void> => {
+    const answer = await fetch(`${origin}/api/v1${path}`, {
+      method,
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: '{}'
+    })
+    expect(answer.ok, `${method} ${path}: ${answer.status}`).equals(true)
+  }
   return {
     pending: async () =>
       (
@@ -239,12 +254,10 @@ async function reader(
         }
       ).items,
     dismiss: async id => {
-      const answer = await fetch(`${origin}${INBOX}/${id}/dismissed`, {
-        method: 'PUT',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: '{}'
-      })
-      expect(answer.ok, `dismissing ${id}: ${answer.status}`).equals(true)
+      await send('PUT', `/me/notifications/${id}/dismissed`)
+    },
+    decline: async id => {
+      await send('POST', `/relationship-requests/${id}/decline`)
     }
   }
 }
@@ -485,6 +498,7 @@ const APPROVAL_WORDS: Accepted = {
     'settings-pill-button',
     'Open this request on a device already approved for chat.'
   ],
+  kinds: IN_PLACE,
   why: 'the words inside the approval’s actions'
 }
 
@@ -685,6 +699,134 @@ async function singleNotice(ctx: HarnessContext): Promise<void> {
     await m.clearNetworkMocks()
   }
   await recordScreen(m, ctx.runDir, 'single-notice-motion', steps)
+  await session.close()
+}
+
+const LONG =
+  'Somebody else is answering this invitation at this very moment, so your answer was not taken. Read it again before you answer.'
+
+/** How much of the Decline button showed, in every sampled frame. */
+function declineShown(samples: MotionSamples, top: number): number[] {
+  return [...seriesOf(samples)]
+    .filter(
+      ([id, boxes]) =>
+        samples.tracks[id].label === 'settings-pill-button' &&
+        boxes[0] !== undefined &&
+        Math.abs(boxes[0][1] - top) < 1
+    )
+    .flatMap(([, boxes]) => boxes.map(box => (box === undefined ? 0 : box[5])))
+}
+
+/**
+ * An open error whose words change for longer ones and for shorter ones, on
+ * the list and on one notice: what is below moves with their height. As the
+ * notice's saved line opens above its buttons, none of them is cut off.
+ */
+async function errorWords(ctx: HarnessContext): Promise<void> {
+  const person = await reader(ctx, 'paged')
+  const [asked, other] = await person.pending()
+  expect([asked.canAct, other.canAct]).deep.equals([true, true])
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const inbox = inboxOf(ctx, session)
+  const { answers, check, says, until } = inbox
+  const { m, web } = session
+  const refuseAccept = async (message: string): Promise<void> => {
+    await m.clearNetworkMocks()
+    await m.mockNetwork({
+      url: '*/api/v1/relationship-requests/*/accept',
+      method: 'POST',
+      response: json(409, { code: 'conflict', message })
+    })
+  }
+  const height = async (): Promise<number> =>
+    await web.evaluate(
+      () =>
+        document
+          .querySelector('[data-testid="error-words"]')!
+          .getBoundingClientRect().height
+    )
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('paged', m)
+  await m.assertVisible({ text: 'Account, .*', timeout: 60000 })
+
+  const steps = async (): Promise<void> => {
+    // 1. The list: a refresh that failed, then an answer refused, twice.
+    await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+    await until(row(asked.requestId))
+    await hideScrollbar(session)
+    await m.waitForAnimationToEnd()
+    await answers([{ url: INBOX_READ, how: 'refuse' }])
+    // Answered elsewhere: the bell has the list read again.
+    await person.decline(other.requestId)
+    await says('The server answered 503')
+    await m.waitForAnimationToEnd()
+    const short = await height()
+    const accept = `${row(asked.requestId)} [data-testid="notification-accept"]`
+    await refuseAccept(LONG)
+    await check(
+      'list-longer-words',
+      async () => {
+        await m.tapOn({ css: accept })
+        await says(LONG)
+      },
+      PRESSED
+    )
+    expect(await height(), 'grown to the longer words').above(short + 15)
+    await refuseAccept('Not now.')
+    await check(
+      'list-shorter-words',
+      async () => {
+        await m.tapOn({ css: accept })
+        await says('Not now.')
+      },
+      PRESSED
+    )
+    expect(await height(), 'shrunk to the shorter words').closeTo(short, 1)
+
+    // 2. One notice: an answer refused, then its Retry with other words.
+    await refuseAccept(LONG)
+    await m.openLink({
+      link: `${ctx.stack.origin}/notifications/${asked.requestId}`
+    })
+    await until(part('answers'))
+    await hideScrollbar(session)
+    await m.waitForAnimationToEnd()
+    await m.tapOn({ text: '^Accept invitation$' })
+    await says(LONG)
+    await m.waitForAnimationToEnd()
+    const long = await height()
+    const top = await web.evaluate(
+      () =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="settings-pill-button"]'
+          )
+        ]
+          .find(node => node.textContent === 'Decline invitation')!
+          .getBoundingClientRect().top
+    )
+    await answers([
+      { url: `/me/notifications/${asked.requestId}$`, how: 'refuse' }
+    ])
+    const samples = await check('notice-shorter-words', async () => {
+      await m.tapOn({ text: '^Retry invitation$' })
+      await until(part('saved'))
+      await says('The server answered 503')
+    })
+    expect(await height(), 'shrunk to the shorter words').below(long - 15)
+    const shown = declineShown(samples, top)
+    expect(shown.length, 'frames of Decline').above(30)
+    expect(Math.min(...shown), 'the least of Decline that showed').above(0.99)
+    await answers([])
+    await check('notice-error-ends', async () => {
+      await m.tapOn({ text: '^Retry invitation$' })
+      await until(part('error'), true)
+      await until(part('saved'), true)
+    })
+    await m.clearNetworkMocks()
+  }
+  await recordScreen(m, ctx.runDir, 'error-words-motion', steps)
   await session.close()
 }
 
@@ -1001,6 +1143,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'change-while-scrolled': changeWhileScrolled,
+    'error-words': errorWords,
     'inbox-changes': inboxChanges,
     'single-notice': singleNotice
   }

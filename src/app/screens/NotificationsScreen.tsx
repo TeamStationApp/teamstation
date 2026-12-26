@@ -385,9 +385,7 @@ export function NotificationsScreen({
           gap={theme.rem(1)}
         >
           <View style={styles.page}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {shownError}
-            </Text>
+            <ErrorWords>{shownError}</ErrorWords>
             <Button
               label="Retry notifications"
               kind="secondary"
@@ -1078,11 +1076,18 @@ function NotificationDetail({
   return (
     <Screen>
       <Card style={styles.card}>
-        <Expanding testID="notice" open resize>
-          <StateCrossFade sequential id={item == null ? 'loading' : 'notice'}>
-            {item == null ? (
-              <Text style={styles.hint}>Loading invitation…</Text>
-            ) : item.type === CHAT_DEVICE_APPROVAL ? (
+        {/* No eased height around the notice: it would follow its parts a
+            few frames late, and cut off its last button meanwhile. */}
+        <View>
+          <Expanding testID="invitation-loading" open={item == null}>
+            <Text style={styles.hint}>Loading invitation…</Text>
+          </Expanding>
+          <Expanding
+            testID="notice"
+            open={item != null}
+            style={{ pointerEvents: item != null ? 'auto' : 'none' }}
+          >
+            {item == null ? null : item.type === CHAT_DEVICE_APPROVAL ? (
               <View style={styles.card}>
                 <Text style={styles.hint}>{inviteDate(item.sentAt)}</Text>
                 <Text style={styles.title}>{item.title}</Text>
@@ -1190,12 +1195,10 @@ function NotificationDetail({
                 </NoticePart>
               </View>
             )}
-          </StateCrossFade>
-        </Expanding>
+          </Expanding>
+        </View>
         <NoticePart testID="notice-error" open={error !== ''}>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
+          <ErrorWords>{error}</ErrorWords>
           <Button label="Retry invitation" kind="secondary" onPress={retry} />
         </NoticePart>
       </Card>
@@ -1227,6 +1230,24 @@ function NoticePart(props: {
       style={{ pointerEvents: open ? 'auto' : 'none' }}
     >
       <View style={styles.card}>{children}</View>
+    </Expanding>
+  )
+}
+
+/**
+ * What an error says. Other words fade in over the last ones, and the change
+ * in their height eases, so the Retry below them moves with it.
+ */
+function ErrorWords(props: { children: string }): React.ReactElement {
+  const { children: words } = props
+  const styles = getStyles(useTheme())
+  return (
+    <Expanding testID="error-words" open resize>
+      <StateCrossFade id={words}>
+        <Text accessibilityRole="alert" style={styles.error}>
+          {words}
+        </Text>
+      </StateCrossFade>
     </Expanding>
   )
 }

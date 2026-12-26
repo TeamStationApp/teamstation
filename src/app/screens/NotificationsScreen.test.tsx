@@ -132,6 +132,27 @@ function layOut(node: Element, width: number, height: number): void {
   })
 }
 
+/**
+ * An open error said `was` and now says `is`: one fades into the other, and
+ * the height between their two eases, with the Retry below in place.
+ */
+async function wordsChange(was: string, is: string): Promise<void> {
+  const said = (words: string): Element | undefined =>
+    [...drawn('error-words')!.querySelectorAll('[role="alert"]')].find(
+      node => node.textContent === words
+    )
+  expect(leaving(said(was)!)).equals(true)
+  expect(leaving(said(is)!)).equals(false)
+  layOut(drawn('error-words')!.firstElementChild!, 300, 60)
+  await wait(20)
+  expect(moving('error-words')).equals(true)
+  expect(parseFloat(drawn('error-words')!.style.height)).within(20.01, 59.99)
+  await pageStill()
+  expect(said(was)).equals(undefined)
+  expect(drawn('error-words')!.style.height).equals('60px')
+  expect(moving('error-words')).equals(false)
+}
+
 async function refresh(): Promise<void> {
   await act(async () => {
     notices.notifyNow()
@@ -2077,6 +2098,25 @@ describe('motion on the Notifications list', function () {
     expect(cards()).deep.equals(['p_0'])
   })
 
+  it('eases an open error from one failure’s words to another’s', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [reminder('r')]
+    await mount(screen(inbox))
+    inbox.refusal = new Error('The inbox went away')
+    await refresh()
+    layOut(drawn('error-words')!.firstElementChild!, 300, 20)
+    await pageStill()
+    const retry = button('Retry notifications')
+    inbox.refusal = new Error('Somebody else dismissed it a moment ago')
+    await tap('Dismiss')
+    expect(moving('notifications-error')).equals(false)
+    await wordsChange(
+      'The inbox went away',
+      'Somebody else dismissed it a moment ago'
+    )
+    expect(button('Retry notifications')).equals(retry)
+  })
+
   it('collapses a dismissed card with its gap, its pressed pill at its width, and takes no second press', async function () {
     const inbox = new Inbox()
     inbox.rows.pending = [reminder('a'), reminder('b'), reminder('c')]
@@ -2562,29 +2602,28 @@ describe('motion on a single notice', function () {
   const deaf = (id: string): boolean =>
     getComputedStyle(drawn(id)!).pointerEvents === 'none'
 
-  it('fades its loading line out, then the notice in, as the card’s height eases', async function () {
+  it('collapses its loading line as the notice grows open and fades in', async function () {
     const notice = new Notice(invitation)
     notice.hold()
     await notice.mount()
     expect(text()).equals('Loading invitation…')
-    layOut(drawn('notice')!.firstElementChild!, 300, 20)
+    expect(drawn('notice')).equals(null)
     await pageStill()
     await notice.release()
-    expect(text()).equals('Loading invitation…')
-    expect(leaving(drawn('notice')!.querySelector('[dir="auto"]')!)).equals(
-      true
-    )
-    await pageStill()
-    expect(text()).includes(invitation.title)
-    expect(text()).not.includes('Loading invitation…')
+    expect(moving('invitation-loading')).equals(true)
+    expect(moving('notice')).equals(true)
     // Its parts come with it: none grows open by itself.
     expect(parts()).deep.equals(['notice-until', 'notice-answers'])
     layOut(drawn('notice')!.firstElementChild!, 300, 300)
     await wait(20)
-    expect(moving('notice')).equals(true)
-    expect(parseFloat(drawn('notice')!.style.height)).within(20.01, 299.99)
+    expect(parseFloat(drawn('notice')!.style.height)).within(0.01, 299.99)
+    expect(Number(drawn('notice')!.style.opacity)).within(0.01, 0.99)
     await pageStill()
-    expect(drawn('notice')!.style.height).equals('300px')
+    expect(text()).includes(invitation.title)
+    expect(drawn('invitation-loading')).equals(null)
+    // From here on it is as high as what it holds, and cuts nothing off.
+    expect(moving('notice')).equals(false)
+    expect(drawn('notice')!.style.height).equals('auto')
   })
 
   it('opens a refusal, then collapses it and the answers once answered', async function () {
@@ -2682,6 +2721,11 @@ describe('motion on a single notice', function () {
       ...at,
       'notice-error moving'
     ])
+    // What holds the parts never clips the last of them.
+    layOut(drawn('notice')!.firstElementChild!, 300, 348)
+    await wait(20)
+    expect(moving('notice')).equals(false)
+    expect(drawn('notice')!.style.height).equals('auto')
     await pageStill()
     expect(parts()).deep.equals(both)
     await press('Withdraw invitation')
@@ -2704,14 +2748,37 @@ describe('motion on a single notice', function () {
     expect(parts()).deep.equals([])
   })
 
-  it('fades back to its loading line when it may no longer be read', async function () {
+  it('eases an open error from one failure’s words to another’s', async function () {
     const notice = new Notice(invitation)
     await notice.mount()
+    notice.refusal = new Error('The request is busy')
+    await tap('Accept invitation')
+    layOut(drawn('error-words')!.firstElementChild!, 300, 20)
+    await pageStill()
+    const retry = button('Retry invitation')
+    notice.unread = new Error('The notice went away')
+    await tap('Retry invitation')
+    await wordsChange('The request is busy', 'The notice went away')
+    expect(button('Retry invitation')).equals(retry)
+  })
+
+  it('collapses to its loading line when it may no longer be read', async function () {
+    const notice = new Notice(invitation)
+    await notice.mount()
+    const accept = button('Accept invitation')
     notice.unread = new HttpError('forbidden', 'You were signed out')
     await refresh()
-    expect(leaving(button('Accept invitation'))).equals(true)
+    expect(moving('notice')).equals(true)
+    expect(moving('invitation-loading')).equals(true)
+    // It keeps its words, and takes no press.
+    expect(text()).includes(invitation.title)
+    expect(deaf('notice')).equals(true)
+    act(() => {
+      accept.click()
+    })
+    expect(notice.asked).deep.equals([])
     await pageStill()
-    expect(text()).not.includes(invitation.title)
+    expect(drawn('notice')).equals(null)
     expect(text()).includes('Loading invitation…')
     expect(parts()).deep.equals(['notice-error'])
   })
