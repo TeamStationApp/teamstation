@@ -7,6 +7,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { afterDrawn } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { eased, useDrawn } from './chatMotion'
 
@@ -52,22 +53,33 @@ function Scaled(
       ? { opacity: opacity.value }
       : { opacity: opacity.value, transform: [{ scale: scale.value }] }
   )
+  // What it is on its way to, where its motions run.
+  const aim = useSharedValue(shown)
   const kept = useRef(props.children)
   if (shown) kept.current = props.children
   const wasShown = useRef(!comes)
   useLayoutEffect(() => {
     if (wasShown.current === shown) return
     wasShown.current = shown
-    if (shown) {
-      scale.value = withTiming(1, eased(160))
-      opacity.value = withTiming(1, eased(160))
-      return
-    }
-    if (!reduced) scale.value = withTiming(from, eased(120))
-    opacity.value = withTiming(0, eased(120), done => {
-      if (done === true) scheduleOnRN(onGone)
-    })
-  }, [shown, reduced, from, scale, opacity, onGone])
+    aim.value = shown
+    const timing = eased(shown ? 160 : 120)
+    // What makes it come or go can keep an Android phone from drawing for a
+    // few frames, in which most of so short a motion would be over.
+    afterDrawn(
+      () => {
+        'worklet'
+        return aim.value === shown
+      },
+      () => {
+        'worklet'
+        if (shown || !reduced)
+          scale.value = withTiming(shown ? 1 : from, timing)
+        opacity.value = withTiming(shown ? 1 : 0, timing, done => {
+          if (done === true && !shown) scheduleOnRN(onGone)
+        })
+      }
+    )
+  }, [shown, reduced, from, scale, opacity, aim, onGone])
   return (
     <Animated.View
       testID={props.testID}
