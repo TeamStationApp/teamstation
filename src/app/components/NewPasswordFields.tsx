@@ -6,6 +6,7 @@ import {
   samePassword
 } from '../../common/passwordProtocol'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { EasedSwap } from './EasedSwap'
 import { TextField } from './TextField'
 
 export interface NewPasswordFieldsProps {
@@ -13,15 +14,18 @@ export interface NewPasswordFieldsProps {
   confirmation: string
   onPassword: (value: string) => void
   onConfirmation: (value: string) => void
+  /** The gap its form puts between fields, for the line under the last. */
+  gap?: number
 }
 
 /** Shared by every flow that creates a new password; login uses saved policy. */
 export function NewPasswordFields(
   props: NewPasswordFieldsProps
 ): React.ReactElement {
-  const { password, confirmation, onPassword, onConfirmation } = props
+  const { password, confirmation, onPassword, onConfirmation, gap } = props
   const styles = getStyles(useTheme())
   const requirements = newPasswordRequirements(password)
+  const matches = samePassword(password, confirmation)
   const rows = [
     { label: 'At least 8 characters', met: requirements.length, waived: false },
     {
@@ -54,25 +58,30 @@ export function NewPasswordFields(
               ? 'Complete'
               : 'Required'
           return (
-            <Text
-              key={row.label}
-              accessibilityLabel={`${row.label}: ${status}`}
-              style={[styles.requirement, done && styles.complete]}
-            >
-              {done ? '✓' : '•'} {row.label}
-              {row.waived ? ' — not required' : ''}
-            </Text>
+            <EasedSwap key={row.label} id={status} sequential>
+              <Text
+                accessibilityLabel={`${row.label}: ${status}`}
+                style={[styles.requirement, done && styles.complete]}
+              >
+                {done ? '✓' : '•'} {row.label}
+                {row.waived ? ' — not required' : ''}
+              </Text>
+            </EasedSwap>
           )
         })}
         <Text style={styles.hint}>
           With 17 or more characters, only length matters. No special character
           is needed.
         </Text>
-        {requirements.tooLong && (
+        <EasedSwap
+          id="tooLong"
+          open={requirements.tooLong}
+          gap={REQUIREMENTS_GAP}
+        >
           <Text accessibilityLiveRegion="polite" style={styles.error}>
             Use at most 1024 UTF-8 bytes.
           </Text>
-        )}
+        </EasedSwap>
       </View>
       <TextField
         label="Confirm new password"
@@ -81,26 +90,26 @@ export function NewPasswordFields(
         secure
         autoComplete="new-password"
       />
-      {confirmation !== '' && (
+      <EasedSwap
+        id={matches ? 'match' : 'differ'}
+        open={confirmation !== ''}
+        gap={gap}
+      >
         <Text
           accessibilityLiveRegion="polite"
-          style={[
-            styles.requirement,
-            samePassword(password, confirmation)
-              ? styles.complete
-              : styles.error
-          ]}
+          style={[styles.requirement, matches ? styles.complete : styles.error]}
         >
-          {samePassword(password, confirmation)
-            ? '✓ Passwords match'
-            : 'Passwords do not match'}
+          {matches ? '✓ Passwords match' : 'Passwords do not match'}
         </Text>
-      )}
+      </EasedSwap>
     </>
   )
 }
+
+const REQUIREMENTS_GAP = 4
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  requirements: { gap: 4 },
+  requirements: { gap: REQUIREMENTS_GAP },
   requirement: {
     fontFamily: theme.regularTextFont,
     fontSize: 14,

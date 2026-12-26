@@ -306,16 +306,30 @@ export function highlightMarks(nodes: HierarchyNode[]): Record<string, number> {
   )
 }
 
-/** The node reading `name` nearest the strip at `stripY`: a pill, not the nav bar's. */
+/**
+ * The pill reading `name` in the `strip`, whose own box is any one pill's:
+ * undefined where the strip has scrolled its middle off a screen `width`
+ * wide (iOS still lists it there, Android does not), and never the nav bar's
+ * destination of the same name.
+ */
 export function pillNamed(
   nodes: HierarchyNode[],
   name: string,
-  stripY: number
+  strip: Bounds,
+  width: number
 ): Bounds | undefined {
   return nodes
-    .filter(n => label(n) === name && n.bounds != null)
+    .filter(
+      n =>
+        label(n) === name &&
+        n.bounds != null &&
+        Math.abs(n.bounds.y - strip.y) < Math.max(strip.height, 1) &&
+        n.bounds.x + n.bounds.width / 2 > 0 &&
+        n.bounds.x + n.bounds.width / 2 < width
+    )
     .sort(
-      (a, b) => Math.abs(a.bounds!.y - stripY) - Math.abs(b.bounds!.y - stripY)
+      (a, b) =>
+        Math.abs(a.bounds!.y - strip.y) - Math.abs(b.bounds!.y - strip.y)
     )[0]?.bounds
 }
 
