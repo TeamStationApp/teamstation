@@ -274,8 +274,11 @@ function RejectButton({
   )
 }
 
-/** One game's box, drawn again only when what it says changes. */
-const GameBox = memo(
+/**
+ * One game's box, drawn again only when what it says changes. Exported for
+ * its test.
+ */
+export const GameBox = memo(
   function GameBox({
     words,
     onReject
@@ -686,22 +689,14 @@ export function SchedulePreviewScreen({
       ? []
       : editedGames(shown, preview.edits, option)
   }, [preview, option])
-  const view = useMemo(() => {
+  // What each game's box says, whichever filter is chosen.
+  const boxes = useMemo(() => {
     if (preview == null) return undefined
     const away = awayDivisions(preview, games)
-    // What is drawn and applied: the filter put back to all of a row whose
-    // choice the division, the option or a reject no longer offers.
-    const { filter, choices } = normalizeFilter(chosen, preview, games, away)
     const zone = viewerTimezone()
-    const shown = filteredGames(games, filter, away)
     const states = new Map(
       preview.published.map(game => [game.gameKey, game.state])
     )
-    const stateLabels = new Map<string, string>()
-    for (const { key } of shown) {
-      const state = states.get(key)
-      if (state != null) stateLabels.set(key, STATE_LABELS[state])
-    }
     const fields = new Map(preview.fields.map(field => [field.id, field]))
     const places = fieldLabels(preview.fields)
     const names = new Map(preview.teams.map(team => [team.id, team.name]))
@@ -711,15 +706,15 @@ export function SchedulePreviewScreen({
     // Whether a game still stands where it was placed, to be rejected.
     const stands = (state: PublishedState | undefined): boolean =>
       state === 'scheduled' || state === 'awaiting'
-    // Each drawn game's words, worked out once rather than per render.
-    const wordsOf = (game: PlannedGame): GameWords => {
+    const write = (game: PlannedGame): GameWords => {
       const field = fields.get(game.fieldId)
       const home = names.get(game.homeTeamId) ?? 'A team'
       const visitor = names.get(game.awayTeamId) ?? 'A team'
       const awayDivision = away.get(game.key)
+      const state = states.get(game.key)
       const canReject =
         preview.status === 'open' ||
-        (preview.status === 'published' && stands(states.get(game.key)))
+        (preview.status === 'published' && stands(state))
       return {
         key: game.key,
         time: boxTimeLabel(game, field?.timezone, zone),
@@ -735,16 +730,34 @@ export function SchedulePreviewScreen({
         away: visitor,
         home,
         exhibition: game.exhibition,
-        state: stateLabels.get(game.key),
+        state: state == null ? undefined : STATE_LABELS[state],
         reject: canReject
           ? `Reject ${visitor} at ${home}, ${gameTimeLabel(game, field?.timezone, zone)}`
           : undefined
       }
     }
+    // Written as a game is first shown: a pill writes only what it adds.
+    const written = new Map<string, GameWords>()
+    const wordsOf = (game: PlannedGame): GameWords => {
+      const before = written.get(game.key)
+      if (before != null) return before
+      const words = write(game)
+      written.set(game.key, words)
+      return words
+    }
     const settled = ({ key }: PlannedGame): string => {
       const state = states.get(key)
       return state == null || stands(state) ? '' : ` ${state}`
     }
+    return { away, zone, fields, names, divisions, wordsOf, settled }
+  }, [preview, games])
+  const view = useMemo(() => {
+    if (preview == null || boxes == null) return undefined
+    const { away, zone, fields, names, divisions, wordsOf, settled } = boxes
+    // What is drawn and applied: the filter put back to all of a row whose
+    // choice the division, the option or a reject no longer offers.
+    const { filter, choices } = normalizeFilter(chosen, preview, games, away)
+    const shown = filteredGames(games, filter, away)
     return {
       filter,
       choices,
@@ -755,10 +768,15 @@ export function SchedulePreviewScreen({
       fields,
       names,
       // What the boxes say of where their games stand.
-      standing: [...stateLabels].join(' '),
+      standing: shown
+        .flatMap(game => {
+          const { state } = wordsOf(game)
+          return state == null ? [] : [`${game.key},${state}`]
+        })
+        .join(' '),
       divisions
     }
-  }, [preview, games, chosen])
+  }, [preview, games, boxes, chosen])
   // A choice put back to all stays put back: the field whose last game was
   // rejected does not come back chosen when a game returns to it.
   if (view != null && !sameFilter(view.filter, chosen)) setChosen(view.filter)

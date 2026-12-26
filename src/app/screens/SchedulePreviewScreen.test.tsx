@@ -24,6 +24,7 @@ import {
   standing,
   standingText
 } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
 import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
 import {
   mount,
@@ -49,6 +50,7 @@ import {
 import {
   boxTimeLabel,
   fairnessLine,
+  GameBox,
   gameTimeLabel,
   SchedulePreviewScreen
 } from './SchedulePreviewScreen'
@@ -1543,6 +1545,21 @@ describe('a schedule preview', () => {
       await tapText('All teams')
       expect(leaves(none)).equals(true)
       expect(shown()).not.equals(undefined)
+    })
+
+    it('keeps what a game’s box says from one pill to the next', async () => {
+      await show(fakeClient(together()).client)
+      const words = (): unknown[] =>
+        propsOf<{ words: unknown }>(GameBox).map(box => box.words)
+      const first = words()
+      expect(first).length(3)
+      await tapText('Demo Hawks')
+      await settle(400)
+      await tapText('All teams')
+      await settle(400)
+      const again = words()
+      expect(again).length(3)
+      expect(again.every((said, index) => said === first[index])).equals(true)
     })
 
     describe('as a game comes or goes, with motion on', () => {
