@@ -5,6 +5,7 @@ import { expect } from 'chai'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, StackControl, WebSession } from '../../core/spec'
+import { teamHeroRests } from '../app/heroPage'
 import { centreButtonScript } from './guardianPagesLogic'
 
 /**
@@ -468,6 +469,7 @@ export async function cardColumn(
 ): Promise<CardColumn> {
   await session.resize(size)
   await settle(session)
+  await teamHeroRests(session)
   return await session.page.evaluate(team => {
     // The card on top: a covered screen keeps its own card in the DOM. The
     // name sits beside the column, or below it on a narrow card.

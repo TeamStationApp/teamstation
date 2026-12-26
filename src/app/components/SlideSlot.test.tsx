@@ -248,6 +248,40 @@ describe('SlideSlot', function () {
       expect(child()).equals(false)
     })
 
+    it('keeps its whole height closed too, until it is no longer told to', async function () {
+      await prefer(false)
+      const slot = (shown: boolean, keepsHeight = true): React.ReactElement => (
+        <SlideSlot
+          shown={shown}
+          width={48}
+          height={40}
+          keepsHeight={keepsHeight}
+        >
+          <Text>box</Text>
+        </SlideSlot>
+      )
+      await render(slot(true))
+      await act(realFramesDone)
+      clock = installFrameClock(performance.now())
+      await render(slot(false))
+      await step(80)
+      expect(width()).greaterThan(0).and.lessThan(48)
+      expect(height()).equals(40)
+      await step(112)
+      expect(width()).equals(0)
+      expect(height()).equals(40)
+      await render(slot(false, false))
+      await step(80)
+      expect(width()).equals(0)
+      expect(height()).greaterThan(0).and.lessThan(40)
+      await step(112)
+      expect(height()).equals(0)
+      await render(slot(true))
+      await step(48)
+      expect(width()).greaterThan(0).and.lessThan(48)
+      expect(height()).equals(40)
+    })
+
     it('clips its child only while it moves, not once open', async function () {
       await prefer(false)
       await render(<Host shown={false} />)
@@ -263,6 +297,28 @@ describe('SlideSlot', function () {
       await render(<Host shown={false} />)
       await step(32)
       expect(outer().style.overflowX).equals('hidden')
+    })
+
+    it('at its row’s end, fades out where it stood under Reduce Motion', async function () {
+      await prefer(true)
+      const atEnd = (shown: boolean): React.ReactElement => (
+        <SlideSlot shown={shown} width={48} height={40} atRowEnd>
+          <Text>box</Text>
+        </SlideSlot>
+      )
+      await render(atEnd(true))
+      await render(atEnd(false))
+      await wait(20)
+      expect(width()).equals(0)
+      expect(outer().style.overflowX).equals('visible')
+      const drawn = getComputedStyle(outer().firstElementChild!)
+      expect(drawn.width).equals('48px')
+      expect(drawn.marginLeft).equals('-48px')
+      const fading = parseFloat(outer().style.opacity)
+      expect(fading).greaterThan(0).and.lessThan(1)
+      expect(outer().getAttribute('aria-hidden')).equals('true')
+      await wait(300)
+      expect(child()).equals(false)
     })
 
     it('is whole at once under Reduce Motion, and only fades', async function () {

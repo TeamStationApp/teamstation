@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import { Button } from './Button'
+import { InPlaceFade } from './InPlaceFade'
 
 /** What `useFollowing` answers, for the `FollowButton` that draws it. */
 export interface Follow {
@@ -10,6 +12,8 @@ export interface Follow {
   shown: boolean
   /** Whether they follow the group: undefined until the server has answered. */
   following?: boolean
+  /** The server has yet to answer that: not so once the request has failed. */
+  asking: boolean
   /** A press is waiting for the server. */
   busy: boolean
   press: () => void
@@ -38,8 +42,10 @@ export function useFollowing(
     id: string
     following: boolean
   }>()
+  const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
+    setFailed(false)
     if (!shown) {
       // Shown again, it is asked of the server again.
       setAnswer(undefined)
@@ -58,7 +64,9 @@ export function useFollowing(
             )
           })
       },
-      () => undefined
+      () => {
+        if (active) setFailed(true)
+      }
     )
     return () => {
       active = false
@@ -73,41 +81,79 @@ export function useFollowing(
     ;(following === true
       ? client.unfollow({ kind, id })
       : client.follow({ kind, id }).then(() => undefined)
-    )
-      .then(
-        () => {
-          // Only the answer that was pressed: another group's may have come.
-          setAnswer(was =>
-            was === answer && was != null
-              ? { ...was, following: !was.following }
-              : was
-          )
-        },
-        () => undefined
-      )
-      .finally(() => {
+    ).then(
+      () => {
+        // Only the answer that was pressed: another group's may have come.
+        setAnswer(was =>
+          was === answer && was != null
+            ? { ...was, following: !was.following }
+            : was
+        )
         setBusy(false)
-      })
+      },
+      () => {
+        setBusy(false)
+      }
+    )
   }
-  return { shown, following, busy, press, name }
+  const asking = shown && following == null && !failed
+  return { shown, following, asking, busy, press, name }
 }
 
-/** Follow, or Following to stop; nothing until the answer is known. */
+/**
+ * Follow, or Following to stop; nothing until the answer is known. Each pill,
+ * the one waiting for the server included, takes the last one's place through
+ * a fade, from the right edge they share. The waiting pill keeps the width of
+ * the one that was pressed, its spinner where the label was.
+ */
 export function FollowButton({
-  follow
+  follow,
+  style
 }: {
   follow: Follow
-}): React.ReactElement | null {
+  /** The look of what is around a pill, which comes and goes with it: its gap. */
+  style?: StyleProp<ViewStyle>
+}): React.ReactElement {
   const { shown, following, busy, press, name } = follow
-  if (!shown || following == null) return null
+  const label =
+    !shown || following == null ? '' : following ? 'Following' : 'Follow'
+  const state = busy && label !== '' ? `${label}, waiting` : label
+  const box = useRef<React.ComponentRef<typeof View>>(null)
+  // The pill's own width, as last laid out with its label.
+  const width = useRef<number | undefined>(undefined)
+  // On the web, the pill that held the keyboard's focus hands it to the one
+  // that takes its place: leaving, it is out of the keyboard's reach.
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return
+    const node = box.current as unknown as HTMLElement | null
+    if (node?.contains(document.activeElement) !== true) return
+    node
+      .querySelector<HTMLElement>('[role="button"]')
+      ?.focus({ preventScroll: true })
+  }, [state])
   return (
-    <Button
-      label={following ? 'Following' : 'Follow'}
-      accessibilityLabel={`${following ? 'Unfollow' : 'Follow'} ${name}`}
-      compact
-      kind={following ? 'secondary' : 'primary'}
-      busy={busy}
-      onPress={press}
-    />
+    <View ref={box}>
+      <InPlaceFade id={state} anchor="end" style={{ alignSelf: 'flex-end' }}>
+        {label !== '' && (
+          <View style={style}>
+            <View
+              onLayout={event => {
+                if (!busy) width.current = event.nativeEvent.layout.width
+              }}
+            >
+              <Button
+                label={label}
+                accessibilityLabel={`${following === true ? 'Unfollow' : 'Follow'} ${name}`}
+                compact
+                kind={following === true ? 'secondary' : 'primary'}
+                busy={busy}
+                onPress={press}
+                style={busy && { width: width.current }}
+              />
+            </View>
+          </View>
+        )}
+      </InPlaceFade>
+    </View>
   )
 }

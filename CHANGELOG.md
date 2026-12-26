@@ -3,6 +3,7 @@
 ## Unreleased
 
 - changed: On a league's, season's, division's and team's card, the pills line up with the top of the settings gear and are evenly spaced, and a card with no gear has its pill at the top
+- changed: On a league's, season's, division's and team's card, the gear, the place, Follow and the name move to their places when something arrives, instead of jumping there
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through
 - fixed: In a chat, holding a message while the keyboard is open shows every action, Delete included, on phones with a tall keyboard; when the actions still do not fit, their list scrolls and shows its scroll bar
 - added: Test infrastructure: `npm run e2e -- stack up --services viewport-probe` puts the viewport probe pages in the stack's web build, for the tests that read a phone browser's layout through them

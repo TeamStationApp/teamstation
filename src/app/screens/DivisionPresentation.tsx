@@ -54,6 +54,7 @@ import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { useFollowing } from '../components/FollowButton'
 import { HeroControls } from '../components/HeroControls'
+import { HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
@@ -813,6 +814,14 @@ export function DivisionPresentation(
           ).values()
         ]
 
+  const dates =
+    publicDetail == null
+      ? `${division.year}${division.term == null ? '' : ` · ${division.term}`}${division.ageGroup == null ? '' : ` · ${division.ageGroup}`}`
+      : seasonPeriodLabel(
+          publicDetail.group.startsOn,
+          publicDetail.group.endsOn
+        )
+
   return (
     <StickySectionLayout
       pagedList
@@ -821,29 +830,40 @@ export function DivisionPresentation(
       hero={
         <Card style={styles.identity} ref={handoff.ref}>
           <View style={styles.identityHead}>
-            <View style={styles.identityTop}>
-              <GroupEmblem
-                kind="division"
-                id={division.id}
-                leagueId={leagueId}
-                name={division.name}
-                uri={mark}
-                leagueUri={leagueMark}
-                size={2.25}
-              />
-              <Text style={styles.divisionName}>{division.name}</Text>
-              <HeroControls
-                kind="Division"
-                follow={follow}
-                gear={{
-                  shown:
-                    props.onSettings != null &&
-                    (publicDetail != null || mayManage),
-                  label: 'Division settings',
-                  onPress: props.onSettings
-                }}
-              />
-            </View>
+            <HeroTop
+              emblem={
+                <InPlaceFade
+                  id={`${division.name}\n${mark ?? leagueMark ?? ''}`}
+                  hold
+                >
+                  <GroupEmblem
+                    kind="division"
+                    id={division.id}
+                    leagueId={leagueId}
+                    name={division.name}
+                    uri={mark}
+                    leagueUri={leagueMark}
+                    size={2.25}
+                  />
+                </InPlaceFade>
+              }
+              name={division.name}
+              nameStyle={styles.divisionName}
+              gapRem={theme.spaceSmRem}
+              controls={
+                <HeroControls
+                  kind="Division"
+                  follow={follow}
+                  gear={{
+                    shown:
+                      props.onSettings != null &&
+                      (publicDetail != null || mayManage),
+                    label: 'Division settings',
+                    onPress: props.onSettings
+                  }}
+                />
+              }
+            />
             {/* A re-read that gives or takes the season grows it in or
               collapses it, the card's lines below moving with it. */}
             <Reveal
@@ -869,16 +889,12 @@ export function DivisionPresentation(
               )}
             </Reveal>
           </View>
-          <Text style={styles.divisionMeta}>
-            {publicDetail == null
-              ? `${division.year}${division.term == null ? '' : ` · ${division.term}`}${division.ageGroup == null ? '' : ` · ${division.ageGroup}`}`
-              : seasonPeriodLabel(
-                  publicDetail.group.startsOn,
-                  publicDetail.group.endsOn
-                )}
-          </Text>
-          {mayView && (
+          <InPlaceFade id={dates} hold>
+            <Text style={styles.divisionMeta}>{dates}</Text>
+          </InPlaceFade>
+          <Reveal shown={mayView} gapBefore={theme.rem(theme.spaceMdRem)}>
             <StatGrid
+              fadeValues
               columns={3}
               stats={[
                 {
@@ -897,7 +913,7 @@ export function DivisionPresentation(
                 }
               ]}
             />
-          )}
+          </Reveal>
         </Card>
       }
       sections={
@@ -1545,14 +1561,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   identity: { gap: theme.rem(theme.spaceMdRem) },
   // The card's own spacing, which the season row between them goes along.
   identityHead: { gap: theme.rem(theme.spaceMdRem) },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceSmRem)
-  },
   divisionName: {
-    flex: 1,
-    minWidth: 0,
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
     fontWeight: '700',

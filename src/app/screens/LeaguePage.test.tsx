@@ -8,6 +8,7 @@ import { asRosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
 import type { ParentAction, ParentPreview } from '../../common/groupLinks'
+import { asLocality } from '../../common/locality'
 import {
   asGroupDetail,
   asPublicGroup,
@@ -31,7 +32,7 @@ import {
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove } from '../../test/fiberProps'
 import { rowLeaf, rowTextColor } from '../../test/gameFormDom'
-import { heroRow } from '../../test/heroRow'
+import { heroCard, heroRow } from '../../test/heroRow'
 import type { ChatAccess } from '../chat/AgeGate'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { divisionTint } from '../components/teamTile'
@@ -482,6 +483,46 @@ describe('the league page', () => {
       await press(tab)
       expect(text(), tab).not.includes('Auto-Scheduler')
     }
+  })
+  it('fades a new name, tile and place in where the old ones were, by a re-read', async () => {
+    const api = leagueClient()
+    await mount(page(api, detail))
+    // The header names the league too: this is the card's own.
+    const leaf = (words: string): HTMLElement =>
+      [...heroCard().querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+        node => node.textContent === words
+      )!
+    const was = ['Demo League', 'DL', 'Location not set'].map(leaf)
+    await act(async () => {
+      root!.render(
+        // As `mount` draws it, in a theme of its own.
+        <ThemeProvider>
+          {page(api, {
+            ...detail,
+            group: {
+              ...detail.group,
+              name: 'Visiting Circuit',
+              locality: asLocality({
+                city: 'San Diego',
+                region: 'CA',
+                country: 'US',
+                timezone: 'America/Los_Angeles'
+              })
+            }
+          })}
+        </ThemeProvider>
+      )
+    })
+    const [name, tile] = ['Visiting Circuit', 'VC'].map(leaf)
+    const place = copyOf(was[2]).view.previousElementSibling!
+    for (const old of was)
+      expect(copyOf(old).leaving, old.textContent ?? '').equals(true)
+    for (const now of [name, tile]) expect(copyOf(now).opacity).lessThan(0.5)
+    expect(place.textContent).includes('San Diego')
+    expect(propsAbove<RevealProps>(name, Reveal)[0].resizes).equals(true)
+    await settle(300)
+    for (const old of was) expect(old.isConnected).equals(false)
+    expect(copyOf(name).opacity).equals(1)
   })
   it('opens on Seasons, with Create Season for its admins and no Add', async () => {
     const asked: Paging[] = []

@@ -54,7 +54,6 @@ import {
   TeamEmblem,
   useBreakpoint,
   useHeaderHandoff,
-  usePaneWidth,
   usePinnedHandoff,
   usePinnedTabs
 } from '../components'
@@ -62,6 +61,8 @@ import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { useFollowing } from '../components/FollowButton'
 import { HeroControls } from '../components/HeroControls'
+import { HeroTop } from '../components/HeroTop'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
@@ -281,8 +282,6 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     />
   )
   const { fontScale } = useWindowDimensions()
-  const width = usePaneWidth()
-  const [identityWidth, setIdentityWidth] = useState<number>()
 
   // The team's name slides up into the header as its card goes under, and
   // comes back down when it returns. The header carries no title for this
@@ -540,24 +539,6 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     team.id,
     onManage != null && publicDetail == null
   )
-  // Measure the card, since its reading-width cap can differ from the window.
-  const nameBelowControls = nameGoesBelowControls(
-    place != null,
-    onManage != null || follows,
-    identityWidth ?? width,
-    theme.rem(24) * fontScale
-  )
-  const identityWords = (
-    <View style={styles.identityText} testID="team-hero-words">
-      <Text style={styles.teamName}>{team.name}</Text>
-      {standing != null && (
-        <Text style={styles.teamMeta}>
-          {standing.w}–{standing.l}
-          {standing.t > 0 ? `–${standing.t}` : ''} · {standing.played} played
-        </Text>
-      )}
-    </View>
-  )
   // The whole list's, whichever of its rows are loaded.
   const counts = schedule.counts ?? videos.counts
 
@@ -614,42 +595,56 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
     <Screen {...pinned.screen} pagedList>
       <CardBand part={pinned.cardBand}>
         <Card style={styles.identity}>
-          <View
-            style={[
-              styles.identityTop,
-              nameBelowControls && styles.identityTopCompact
-            ]}
-            onLayout={event => {
-              setIdentityWidth(event.nativeEvent.layout.width)
+          <HeroTop
+            testID="team-hero-words"
+            emblem={
+              <InPlaceFade id={`${team.name}\n${team.logoUrl ?? ''}`} hold>
+                <TeamEmblem
+                  teamId={team.id}
+                  uri={team.logoUrl}
+                  name={team.name}
+                  size={3.5}
+                />
+              </InPlaceFade>
+            }
+            name={team.name}
+            nameStyle={styles.teamName}
+            second={{
+              words:
+                standing == null
+                  ? undefined
+                  : `${standing.w}–${standing.l}${standing.t > 0 ? `–${standing.t}` : ''} · ${standing.played} played`,
+              style: styles.teamMeta
             }}
-          >
-            <TeamEmblem
-              teamId={team.id}
-              uri={team.logoUrl}
-              name={team.name}
-              size={3.5}
-            />
-            {nameBelowControls ? (
-              <View style={styles.identitySpace} />
-            ) : (
-              identityWords
-            )}
-            <HeroControls
-              testID="team-card-end"
-              kind="Team"
-              place={place == null ? undefined : placeLabel(place)}
-              placeBeside={onManage != null}
-              follow={follow}
-              gear={{
-                shown: onManage != null && (publicDetail != null || mayManage),
-                label:
-                  publicDetail == null ? lstrings.manage_open : 'Team settings',
-                onPress: onManage,
-                testID: 'team-card-gear'
-              }}
-            />
-          </View>
-          {nameBelowControls && identityWords}
+            gapRem={theme.spaceMdRem}
+            goesBelow={cardWidth =>
+              nameGoesBelowControls(
+                place != null,
+                onManage != null || follows,
+                cardWidth,
+                theme.rem(24) * fontScale
+              )
+            }
+            controls={
+              <HeroControls
+                testID="team-card-end"
+                kind="Team"
+                place={place == null ? undefined : placeLabel(place)}
+                placeBeside={onManage != null}
+                follow={follow}
+                gear={{
+                  shown:
+                    onManage != null && (publicDetail != null || mayManage),
+                  label:
+                    publicDetail == null
+                      ? lstrings.manage_open
+                      : 'Team settings',
+                  onPress: onManage,
+                  testID: 'team-card-gear'
+                }}
+              />
+            }
+          />
         </Card>
       </CardBand>
 
@@ -1359,13 +1354,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   identity: {
     gap: theme.rem(theme.spaceMdRem)
   },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceMdRem)
-  },
-  identityTopCompact: { gap: theme.rem(theme.spaceSmRem) },
-  identitySpace: { flex: 1 },
   crest: {
     width: theme.rem(3.25),
     height: theme.rem(3.25),
@@ -1387,10 +1375,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.containerBackgroundColor
-  },
-  identityText: {
-    flex: 1,
-    gap: theme.rem(0.125)
   },
   teamName: {
     fontFamily: theme.boldTextFont,

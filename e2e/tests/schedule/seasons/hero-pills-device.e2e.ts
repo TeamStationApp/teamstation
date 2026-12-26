@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import { signedOutUnlessAs } from '../../../core/accountSession'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import {
   type Box,
   type HeroRow,
@@ -13,6 +14,7 @@ import {
   PLACE_REM,
   rowProblems
 } from '../../../rigs/app/heroPillsLogic'
+import { captureUnavailable } from '../../../rigs/app/keyboardDock'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { screenBox } from '../../../rigs/app-shell/screenBox'
 import {
@@ -43,6 +45,11 @@ import {
  * Every card is photographed before it is judged, and all are judged before
  * the scenario fails, so a run on a build with the row wrong still leaves
  * every picture.
+ *
+ * `arrivals` films the app from the tap or the link that opens a card until
+ * the card has rested, for its manager, a member and a visitor: the gear, the
+ * place, the record and Follow come as each is known. The films show how; the
+ * scenario judges where all of it rests.
  */
 
 /** A phone's margin beside a card, then the card's border and its padding. */
@@ -52,12 +59,13 @@ type Kind = 'League' | 'Season' | 'Division' | 'Team'
 
 interface Card {
   file: string
-  role: 'admin' | 'member'
+  role: 'admin' | 'member' | 'visitor'
   path: string
   name: string
   kind: Kind
   place?: 'beside' | 'under'
   gear?: string
+  follow?: string
   before?: () => Promise<unknown>
   after?: () => Promise<unknown>
 }
@@ -153,6 +161,8 @@ async function read(phone: Phone, card: Card): Promise<Drawn> {
   const place = pillReading(nodes, '1st Place', PLACE_REM, scale)
   const gear =
     card.gear == null ? undefined : reading(nodes, card.gear)[0]?.bounds
+  const follow =
+    card.follow == null ? undefined : reading(nodes, card.follow)[0]?.bounds
   // The tallest of its readings: the bar over the page says the name as well.
   const name: Box | undefined = reading(nodes, card.name)
     .map(node => node.bounds!)
@@ -163,7 +173,10 @@ async function read(phone: Phone, card: Card): Promise<Drawn> {
       row: [card.place === 'beside' ? place : undefined, kind].filter(
         pill => pill != null
       ),
-      under: card.place === 'under' && place != null ? [place] : [],
+      under: [
+        card.place === 'under' ? place : undefined,
+        follow == null ? undefined : { words: 'Follow', box: follow }
+      ].filter(pill => pill != null),
       target: gear,
       inner: {
         // The name beside the controls starts at the row's top.
@@ -175,7 +188,8 @@ async function read(phone: Phone, card: Card): Promise<Drawn> {
       kind != null &&
       name != null &&
       (place != null) === (card.place != null) &&
-      (gear != null) === (card.gear != null)
+      (gear != null) === (card.gear != null) &&
+      (follow != null) === (card.follow != null)
   }
 }
 
@@ -200,6 +214,7 @@ export default defineHarness({
     'On a phone, the pills on a league, season, division or team card are level with its gear and evenly spaced',
   kind: 'e2e',
   covers: [
+    'src/app/components/HeroTop.tsx',
     'src/app/components/HeroControls.tsx',
     'src/app/components/SlideSlot.tsx',
     'src/app/components/FollowButton.tsx',
@@ -234,7 +249,102 @@ export default defineHarness({
   faults: ['app-crash'],
   manual: false,
   sendsNoMail: true,
+  scenarioOn: { arrivals: ['ios-app', 'android-app'] },
   scenarios: {
+    arrivals: async ctx => {
+      const world = await ctx.fixture('settings-league')
+      const { ids, nonce } = world
+      await joinMember(ctx, world)
+      const phone = await phoneOf(ctx)
+      const { m, surface } = phone
+      const wolves = {
+        path: `/groups/team/${ids.teamA}`,
+        name: shortName(world),
+        kind: 'Team'
+      } as const
+      const league = `Willow Woods ${nonce}`
+      const fromHome = async (): Promise<void> => {
+        await m.tapOn({ text: `${exactly(wolves.name).slice(0, -1)}, .*` })
+      }
+      const cards: Array<Card & { tap?: () => Promise<void> }> = [
+        {
+          ...wolves,
+          file: 'arrivals-manager-team',
+          role: 'admin',
+          place: 'beside',
+          gear: 'Manage',
+          // Home knows the team, so its card is drawn before its page is read.
+          tap: fromHome
+        },
+        {
+          file: 'arrivals-manager-division',
+          role: 'admin',
+          path: `/divisions/${ids.divisionA}`,
+          name: `Winter Weekends ${nonce}`,
+          kind: 'Division',
+          gear: 'Division settings'
+        },
+        {
+          ...wolves,
+          file: 'arrivals-member-team',
+          role: 'member',
+          place: 'under',
+          tap: fromHome
+        },
+        {
+          file: 'arrivals-visitor-league',
+          role: 'visitor',
+          path: `/groups/league/${ids.leagueA}`,
+          name: league,
+          kind: 'League',
+          follow: `Follow ${league}`
+        }
+      ]
+      const problems: string[] = []
+      const readings: Record<string, Drawn> = {}
+      let signedIn: string | undefined
+      try {
+        for (const card of cards) {
+          if (signedIn !== card.role) {
+            if (signedIn != null) await signedOutUnlessAs(m, undefined)
+            await ctx.signIn(card.role, m)
+            signedIn = card.role
+          }
+          if (card.tap != null)
+            await m.assertVisible({
+              text: `${exactly(card.name).slice(0, -1)}, .*`,
+              timeout: 30000
+            })
+          let opened = false
+          const arrive = async (): Promise<void> => {
+            opened = true
+            await (card.tap?.() ?? phone.open(card.path))
+            await m.assertVisible({ text: exactly(card.name), timeout: 30000 })
+            readings[card.file] = await rested(phone, card)
+          }
+          try {
+            await recordScreen(m, ctx.runDir, `${card.file}-${surface}`, arrive)
+          } catch (error) {
+            if (opened || !captureUnavailable(error)) throw error
+            ctx.degrade('this phone’s screen cannot be recorded: no films')
+            await arrive()
+          }
+          await m.takeScreenshot(ctx.artifact(`${card.file}-${surface}.png`))
+          const { row, scale } = readings[card.file]
+          problems.push(
+            ...rowProblems(row, { scale }).map(
+              problem => `${card.file}: ${problem}`
+            )
+          )
+        }
+      } finally {
+        writeFileSync(
+          ctx.artifact(`arrivals-${surface}.json`),
+          `${JSON.stringify({ problems, readings }, null, 1)}\n`
+        )
+      }
+      expect(problems, 'the hero cards’ top rows').deep.equals([])
+    },
     aligned: async ctx => {
       const world = await ctx.fixture('settings-league')
       const other = await ctx.fixture('seasonless-league')
