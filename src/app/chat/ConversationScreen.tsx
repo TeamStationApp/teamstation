@@ -65,6 +65,7 @@ import { copyChatText } from './chatClipboard'
 import { attachmentProblem, sendAllowed } from './chatComposeModel'
 import { ChatConversationIdentity } from './ChatConversationIdentity'
 import { ChatCrossfade } from './ChatCrossfade'
+import { benchDrag, benchRest } from './ChatBench'
 import { ChatDropTarget } from './ChatDropTarget'
 import * as platformFiles from './chatFiles'
 import type { PickedFile, PickSource, StagedFile } from './chatFileTypes'
@@ -4925,6 +4926,7 @@ export function ConversationScreen(
                 keyboardDragStart.current = undefined
               }}
               onMomentumScrollEnd={event => {
+            benchRest(event.nativeEvent.contentOffset.y, scroller.current?.state?.() as never)
                 rememberNativeScroll(event, 'momentum')
               }}
               onMomentumScrollBegin={() => {
@@ -4961,6 +4963,7 @@ export function ConversationScreen(
                 }
               }}
               onScrollBeginDrag={event => {
+            benchDrag(event?.nativeEvent.contentOffset.y ?? 0, 0, scroller.current?.state?.() as never)
                 gestureGeneration.current += 1
                 if (
                   Platform.OS !== 'web' &&

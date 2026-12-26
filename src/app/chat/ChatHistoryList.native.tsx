@@ -26,6 +26,7 @@ import {
 // A phone-only module, so it takes the phone's owner by name.
 import { useKeyboardControllerOwner } from '../components/keyboardControllerOwner.native'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { ChatBench } from './ChatBench'
 import type {
   ChatHistoryHandle,
   ChatHistoryKeyboard,
@@ -296,6 +297,7 @@ export function ChatKeyboardProvider(props: {
   return (
     <KeyboardProvider enabled={Platform.OS !== 'android'}>
       {props.children}
+      <ChatBench />
     </KeyboardProvider>
   )
 }

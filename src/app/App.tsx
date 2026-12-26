@@ -524,6 +524,7 @@ function Shell(props: AppProps): React.ReactElement {
   const appleAge = useAppleAge()
   const analytics = useAnalytics()
   const apiBaseUrl = props.apiBaseUrl ?? '/api/v1'
+  Object.assign(globalThis, { benchApi: apiBaseUrl })
   const theme = useTheme()
   const styles = getStyles(theme)
   // The existing bar layout remains below the sidebar's window threshold.

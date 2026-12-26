@@ -19,6 +19,7 @@ import { useInsets } from '../platform/safeArea'
 import { lightHaptic } from '../scoring/lightHaptic'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ChatArrivalHost } from './ChatArrivalHost'
+import { benchPress } from './ChatBench'
 import { ChatAvatar } from './ChatAvatar'
 import { conversationIdentity } from './chatIdentityModel'
 import { pressPoint, pressStamp } from './chatInteractionModel'
@@ -1248,6 +1249,7 @@ function ConversationRow(props: {
             nativeStart.timestamp === held.current.nativeStart?.timestamp
           )
             return
+          benchPress(event.nativeEvent.timestamp)
           held.current = {
             x: point?.x ?? 0,
             y: point?.y ?? 0,
