@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
@@ -18,8 +18,18 @@ import { asGameScheduling } from '../../common/gameApprovals'
 import type { GroupRef } from '../../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { copyOf } from '../../test/fadingCopy'
+import { propsAbove } from '../../test/fiberProps'
+import {
+  type FrameClock,
+  installFrameClock,
+  realFramesDone
+} from '../../test/frameClock'
+import { preferMotion } from '../../test/gameFormDom'
+import { heightOf, heroTopWidths, layOutInside } from '../../test/miniLayout'
 import { pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -461,7 +471,8 @@ describe('the team card’s right-hand column', function () {
         return [inReach(node) ? 'gear' : 'closing gear']
       return node.children.length > 0 ||
         node.textContent === '' ||
-        node.closest('[data-testid="team-card-gear"]') != null
+        node.closest('[data-testid="team-card-gear"]') != null ||
+        !inReach(node)
         ? []
         : [node.textContent ?? '']
     })
@@ -516,7 +527,10 @@ describe('the team card’s right-hand column', function () {
     expect(end, viewer).not.equals(null)
     const hero = end!.parentElement!
     const placeLabels = [...hero.querySelectorAll('*')].filter(
-      node => node.children.length === 0 && node.textContent === '1st Place'
+      node =>
+        node.children.length === 0 &&
+        node.textContent === '1st Place' &&
+        inReach(node)
     )
     expect(
       placeLabels,
@@ -536,7 +550,7 @@ describe('the team card’s right-hand column', function () {
   it('has a manager’s place, Team pill and gear in one row, from its top', async function () {
     const { end, parts } = await card('admin')
     expect(parts).deep.equals(['1st Place', 'Team', 'gear'])
-    expect(end.children).length(3)
+    expect(end.children).length(2)
     const style = getComputedStyle(end)
     expect(style.flexDirection).equals('row')
     expect(style.alignItems).equals('flex-start')
@@ -553,26 +567,25 @@ describe('the team card’s right-hand column', function () {
     )
       expect(getComputedStyle(at).position).not.equals('absolute')
     // The team's name keeps the rest of the row.
-    const name = [...document.querySelectorAll<HTMLElement>('div')].find(
-      node => node.textContent === 'Demo Hawks'
-    )!
-    expect(getComputedStyle(name.parentElement!).flexGrow).equals('1')
+    const beside = getComputedStyle(end.previousElementSibling!)
+    expect(beside.flexGrow).equals('1')
+    expect(beside.minWidth).equals('0px')
   })
 
   it('stacks the place over Follow for a non-member, and the place alone for a member', async function () {
     const visitor = await card('non-member')
     expect(visitor.parts).deep.equals(['Team', '1st Place', 'Following'])
-    expect(stackOf(visitor.end).children).length(3)
     await clear()
     const member = await card('member')
     expect(member.parts).deep.equals(['Team', '1st Place'])
-    expect(stackOf(member.end).children).length(2)
   })
 
   it('keeps the Team pill at the top of a member’s card with no place', async function () {
     const { end, parts } = await card('member', { placed: false })
     expect(parts).deep.equals(['Team'])
-    expect(end.firstElementChild).equals(stackOf(end))
+    expect([...end.children].find(child => child.textContent !== '')).equals(
+      stackOf(end)
+    )
     expect(getComputedStyle(end).alignSelf).equals('flex-start')
     expect(getComputedStyle(end).alignItems).equals('flex-start')
   })
@@ -592,6 +605,300 @@ describe('the team card’s right-hand column', function () {
     expect(partsOf(member.end)).deep.equals(['Team', '1st Place'])
     expect(slot.isConnected).equals(true)
     expect(parseFloat(slot.style.width)).equals(0)
+  })
+})
+
+describe('the team card as things arrive', function () {
+  const TEAM = {
+    id: 'tem_hawks',
+    name: 'Demo Hawks',
+    shortName: null,
+    logoPath: null,
+    logoUrl: null,
+    record: null,
+    divisionCategory: 'unscheduled',
+    canViewPrivate: true,
+    kind: 'full'
+  } as const
+  type Viewer = 'admin' | 'member' | 'visitor'
+  interface Shown {
+    viewer: Viewer
+    placed: boolean
+    name: string
+  }
+
+  /** The copy a name comes to and leaves its place in, around its own. */
+  const outerCopy = (name: Element): ReturnType<typeof copyOf> =>
+    copyOf(copyOf(name).view)
+
+  let restoreMotion: () => void
+  let laid: ReturnType<typeof layOutInside> | undefined
+  let clock: FrameClock | undefined
+  let client: TeamStationClient
+  let placed = false
+  let revision = 0
+  let width = 0
+  beforeEach(async () => {
+    restoreMotion = preferMotion(false)
+    revision = 0
+    const made = nonMemberClient()
+    client = made.client
+    const [row] = await client.standings('sea_1')
+    Object.assign(client, {
+      invites: async () => ({ canInvite: true, invites: [] }),
+      teamStats: async () => [],
+      teamPitchingStats: async () => [],
+      standings: async () => (placed ? [row] : [])
+    })
+  })
+  afterEach(() => {
+    clock?.restore()
+    laid?.restore()
+    clock = laid = undefined
+    restoreMotion()
+  })
+
+  const end = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="team-card-end"]')!
+  const hero = (): HTMLElement => end().parentElement!.parentElement!
+  const words = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="team-hero-words"]')
+  ]
+  /** The name's spot beside the controls, and the one below them. */
+  const beside = (): HTMLElement => end().previousElementSibling as HTMLElement
+  const below = (): HTMLElement =>
+    end().parentElement!.nextElementSibling as HTMLElement
+  const leaves = (label: string): HTMLElement[] =>
+    [...hero().querySelectorAll<HTMLElement>('[dir="auto"]')].filter(
+      node => node.textContent === label
+    )
+  const reached = (label: string): HTMLElement[] =>
+    leaves(label).filter(node => node.closest('[aria-hidden="true"]') == null)
+  const box = (spot: Element): number => heightOf(spot.firstElementChild!)
+  const view = ({ viewer, name }: Shown): React.ReactElement => (
+    <TeamScreen
+      client={client}
+      team={{ ...TEAM, name, canViewPrivate: viewer !== 'visitor' }}
+      nonMemberView={viewer === 'visitor'}
+      onManage={viewer === 'admin' ? () => undefined : undefined}
+      refreshRevision={revision}
+      initialTab="team"
+      onOpenGame={() => undefined}
+    />
+  )
+  const MEMBER: Shown = { viewer: 'member', placed: false, name: TEAM.name }
+
+  async function open(shown: Partial<Shown> = {}, card = 340): Promise<void> {
+    const first = { ...MEMBER, ...shown }
+    placed = first.placed
+    width = card
+    laid = layOutInside(
+      () => (document.contains(end()) ? hero() : null),
+      heroTopWidths(width, () => (width === 340 ? 120 : 500))
+    )
+    await render(view(first))
+    await laid.tell()
+  }
+  /**
+   * Draws the card again as given, its team read again, and reads what `read`
+   * answers in that render and on every frame until all is at rest.
+   */
+  async function change<T>(shown: Partial<Shown>, read: () => T): Promise<T[]> {
+    const next = { ...MEMBER, ...shown }
+    placed = next.placed
+    revision++
+    await act(realFramesDone)
+    clock = installFrameClock(performance.now())
+    again = root
+    await render(view(next))
+    const reads = [read()]
+    for (let frame = 0; frame < 24; frame++) {
+      await act(async () => {
+        clock!.advance(16)
+      })
+      expect(words(), `frame ${frame}`).length(1)
+      reads.push(read())
+    }
+    clock.restore()
+    clock = undefined
+    return reads
+  }
+  const between = (reads: number[], low: number, high: number): number =>
+    reads.filter(at => at > low && at < high).length
+  const rising = (reads: number[]): void => {
+    expect(reads).deep.equals([...reads].sort((a, b) => a - b))
+  }
+
+  it('moves the name below as a manager’s place arrives, and back as it goes', async function () {
+    await open({ viewer: 'admin' })
+    expect(words()[0].contains(reached('Demo Hawks')[0])).equals(true)
+    expect(beside().contains(words()[0])).equals(true)
+    const { marginLeft } = getComputedStyle(beside())
+    for (const arrives of [true, false]) {
+      const [old] = reached('Demo Hawks')
+      const [from, to] = arrives ? [beside(), below()] : [below(), beside()]
+      const place = (): HTMLElement => leaves('1st Place')[0]
+      const badge = arrives ? undefined : place()
+      const reads = await change({ viewer: 'admin', placed: arrives }, () => {
+        const [name] = reached('Demo Hawks')
+        expect(reached('Demo Hawks')).length(1)
+        expect(to.contains(name)).equals(true)
+        expect(to.contains(words()[0])).equals(true)
+        expect(getComputedStyle(beside()).marginLeft).equals(marginLeft)
+        if (old.isConnected) {
+          const copy = outerCopy(old)
+          expect(copy.leaving).equals(true)
+          expect(copy.view.style.width).equals('100px')
+        }
+        const shown = badge ?? place()
+        return {
+          to: box(to),
+          from: box(from),
+          name: outerCopy(name).opacity,
+          old: old.isConnected ? outerCopy(old).opacity : 0,
+          place: shown.isConnected ? copyOf(shown).opacity : 0
+        }
+      })
+      expect(old.isConnected).equals(false)
+      // Beside the controls there is always the height of the tile.
+      const tile = heightOf(beside().previousElementSibling!)
+      expect(reads[0].to).closeTo(arrives ? 0 : tile, 1)
+      expect(reads.at(-1)!.from).closeTo(arrives ? tile : 0, 1)
+      const low = reads.map(read => (arrives ? read.to : read.from))
+      rising(arrives ? low : low.map(height => -height))
+      expect(between(low, 1, Math.max(...low) - 1)).greaterThan(3)
+      expect(
+        between(
+          reads.map(read => read.name),
+          0,
+          1
+        )
+      ).greaterThan(3)
+      expect(
+        between(
+          reads.map(read => read.old),
+          0,
+          1
+        )
+      ).greaterThan(3)
+      expect(
+        between(
+          reads.map(read => read.place),
+          0,
+          1
+        )
+      ).greaterThan(3)
+      expect(reached('1st Place')).length(arrives ? 1 : 0)
+      await laid!.tell()
+    }
+  })
+
+  it('fades a place from one spot to the other as a member becomes a manager, and back', async function () {
+    await open({ placed: true })
+    /** The Team pill, and the place where it is beside it. */
+    const level = (): Element =>
+      end().querySelector('[data-testid="hero-stack"]')!.firstElementChild!
+    expect(level().contains(reached('1st Place')[0])).equals(false)
+    expect(beside().contains(words()[0])).equals(true)
+    for (const viewer of ['admin', 'member'] as const) {
+      const [old] = reached('1st Place')
+      const reads = await change({ viewer, placed: true }, () => {
+        const [place] = reached('1st Place')
+        expect(reached('1st Place')).length(1)
+        expect(place).not.equals(old)
+        expect(level().contains(place)).equals(viewer === 'admin')
+        return {
+          came: copyOf(place).opacity,
+          went: old.isConnected ? copyOf(old).opacity : 0
+        }
+      })
+      expect(
+        between(
+          reads.map(read => read.came),
+          0,
+          1
+        )
+      ).greaterThan(3)
+      expect(
+        between(
+          reads.map(read => read.went),
+          0,
+          1
+        )
+      ).greaterThan(3)
+      const spot = viewer === 'admin' ? below() : beside()
+      expect(spot.contains(reached('Demo Hawks')[0])).equals(true)
+      await laid!.tell()
+    }
+  })
+
+  it('grows a visitor’s place above Follow, which only moves down', async function () {
+    await open({ viewer: 'visitor' })
+    const follow = reached('Following')[0]
+    const above = (): number => {
+      const boxes = [
+        ...end().querySelector('[data-testid="hero-stack"]')!.children
+      ]
+      const at = boxes.findIndex(child => child.contains(follow))
+      return boxes.slice(0, at).reduce((sum, child) => sum + heightOf(child), 0)
+    }
+    const tops = await change({ viewer: 'visitor', placed: true }, above)
+    rising(tops)
+    expect(between(tops, tops[0] + 1, tops.at(-1)! - 1)).greaterThan(3)
+    expect(copyOf(follow).opacity).equals(1)
+  })
+
+  it('brings the record in the name’s own box, and keeps the name on a wide card', async function () {
+    await open({ viewer: 'admin' }, 1200)
+    const [name] = reached('Demo Hawks')
+    const heights = await change({ viewer: 'admin', placed: true }, () =>
+      box(beside())
+    )
+    expect(reached('Demo Hawks')).deep.equals([name])
+    expect(copyOf(name).opacity).equals(1)
+    const [record] = reached('2–0 · 2 played')
+    expect(words()[0].contains(record)).equals(true)
+    // In the one box that eases, with none inside it.
+    expect(
+      propsAbove<RevealProps>(record, Reveal).filter(
+        ({ testID }) => testID === 'team-hero-words'
+      )
+    ).length(1)
+    expect(propsAbove<RevealProps>(record, Reveal)[0].testID).equals(
+      'team-hero-words'
+    )
+    // Both lines are no taller than the tile: nothing under the card moves.
+    for (const height of heights) expect(height).equals(56)
+  })
+
+  it('fades a new name in where the old one stands, and the tile’s initials with it', async function () {
+    await open()
+    const [old] = reached('Demo Hawks')
+    const [initials] = reached('DH')
+    const reads = await change({ name: 'Visiting Owls' }, () => ({
+      name: copyOf(reached('Visiting Owls')[0]).opacity,
+      tile: copyOf(reached('VO')[0]).opacity,
+      old: old.isConnected ? copyOf(old).opacity : 0,
+      initials: initials.isConnected ? copyOf(initials).opacity : 0
+    }))
+    for (const what of ['name', 'tile', 'old', 'initials'] as const)
+      expect(
+        between(
+          reads.map(read => read[what]),
+          0,
+          1
+        ),
+        what
+      ).greaterThan(3)
+    expect(beside().contains(reached('Visiting Owls')[0])).equals(true)
+    expect(old.isConnected || initials.isConnected).equals(false)
+  })
+
+  it('stands with its name and tile at the first draw', async function () {
+    clock = installFrameClock(performance.now())
+    await open({ viewer: 'admin' })
+    for (const drawn of ['Demo Hawks', 'DH'])
+      expect(copyOf(reached(drawn)[0]).opacity).equals(1)
   })
 })
 
