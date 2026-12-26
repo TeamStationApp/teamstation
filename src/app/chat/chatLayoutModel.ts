@@ -58,3 +58,18 @@ export function anchorAfterChromeChange(
     ? nextTop + positive(gap)
     : relativeY
 }
+
+/**
+ * The row a reader is held by: the first whose top is in a pane of a height,
+ * or the one that reaches into it from above.
+ */
+export function topRow<T extends { relativeY: number }>(
+  rows: readonly T[],
+  height: number
+): T | undefined {
+  const ordered = [...rows].sort((one, two) => one.relativeY - two.relativeY)
+  return (
+    ordered.find(row => row.relativeY >= 0 && row.relativeY < height) ??
+    ordered.filter(row => row.relativeY < 0).at(-1)
+  )
+}
