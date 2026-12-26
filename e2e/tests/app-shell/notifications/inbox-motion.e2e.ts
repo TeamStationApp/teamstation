@@ -37,8 +37,8 @@ import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
  * approval's actions replace one another in one frame. The header's dot for
  * waiting notices is the header's own, and goes in one frame with the last of
  * them. A page read on lands plain, also where the reader stands at the list's
- * end. Nor is it motion when the list draws a new card with the elements of
- * one far out of sight.
+ * end, its cards' words with them. Nor is it motion when the list draws a new
+ * card with the elements of one far out of sight.
  *
  * The page's scrollbar is hidden, so it lies over the page as in a phone's
  * browser. A desktop's takes 15 px from every page of the app the moment it
@@ -54,7 +54,9 @@ const SPINNER = '[progressbar]'
 /** The list's end while the next page is being read. */
 const READING_ON = '[data-testid="notifications-end"] [aria-label="Loading"]'
 
-const row = (id: string): string => `[data-testid="notification-row-${id}"]`
+/** How a card's name starts. */
+const CARD = 'notification-row-'
+const row = (id: string): string => `[data-testid="${CARD}${id}"]`
 const ACTIONS = '[data-testid="notification-approval"]'
 
 /** What may change in one frame at one step, and why. */
@@ -82,6 +84,8 @@ const HEADER_DOT: Accepted = {
   why: 'the header’s dot for waiting notices'
 }
 
+const LANDED = 'a page read on lands plain'
+
 /** For a reader who stands at the very end; most often it lands out of sight. */
 const LANDS_PLAIN: Accepted[] = [
   {
@@ -90,9 +94,9 @@ const LANDS_PLAIN: Accepted[] = [
     why: 'a page read on lands plain, and its rows push the end down'
   },
   {
-    elements: ['notification-row-'],
+    elements: [CARD],
     kinds: ['pop-in'],
-    why: 'a page read on lands plain'
+    why: LANDED
   }
 ]
 
@@ -133,6 +137,34 @@ function reused(samples: MotionSamples, f: MotionFlag): boolean {
       boxes[before].join() !== boxes[after].join()
   )
   return moved.length > 0 && moved.every(([, boxes]) => boxes[before]![5] === 0)
+}
+
+/**
+ * Whether what flag `f` names came in the same frame as a card, inside it: the
+ * words of a card the list drew with new elements.
+ */
+function inNewCard(samples: MotionSamples, f: MotionFlag): boolean {
+  const [before, after] = f.frames
+  const came = [...seriesOf(samples)].flatMap(([id, boxes]) => {
+    const box = boxes[after]
+    return boxes[before] === undefined && box !== undefined
+      ? [{ label: samples.tracks[id].label, box }]
+      : []
+  })
+  const cards = came.filter(({ label }) => label.startsWith(CARD))
+  const named = came.filter(({ label }) => f.elements.includes(label))
+  return (
+    named.length > 0 &&
+    named.every(({ box: [left, top, width, height] }) =>
+      cards.some(
+        ({ box: card }) =>
+          left >= card[0] &&
+          top >= card[1] &&
+          left + width <= card[0] + card[2] &&
+          top + height <= card[1] + card[3]
+      )
+    )
+  )
 }
 
 function inboxOf(ctx: HarnessContext, session: WebSession): Inbox {
@@ -181,7 +213,11 @@ function inboxOf(ctx: HarnessContext, session: WebSession): Inbox {
           )?.why ??
           (flag.kind === 'snap' && reused(samples, flag)
             ? 'a new card drawn with the elements of one out of sight'
-            : undefined)
+            : flag.kind === 'pop-in' &&
+                accepted.some(({ why }) => why === LANDED) &&
+                inNewCard(samples, flag)
+              ? `${LANDED}, its words with it`
+              : undefined)
         )
       }
       const flags = report.flags.filter(flag => why(flag) === undefined)
