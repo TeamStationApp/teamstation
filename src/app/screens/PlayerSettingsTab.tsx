@@ -24,6 +24,8 @@ import { useModalShown } from '../components/Modal'
 import { PlayerForm, type PlayerFormFields } from '../components/PlayerForm'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { SteadyButton } from '../components/SteadyButton'
 import { useEasedPill } from '../components/useEased'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
@@ -352,7 +354,13 @@ function SettingsForm(props: {
             .setPlayerSettings(teamId, userId, changes)
             .then(entry => ({ saved: entry, entry }))
     stored
-      .then(({ saved: now, entry }) => {
+      .then(({ saved: stored, entry }) => {
+        // The answer names the player in full to whoever may save, though the
+        // read did not to this reader: the form keeps the fields it opened with.
+        const now =
+          saved.nameDetails == null
+            ? { ...stored, nameDetails: undefined }
+            : stored
         setSaved(now)
         setDraft(draftOf(now))
         setDone(true)
@@ -414,7 +422,7 @@ function SettingsForm(props: {
 
         <Animated.View layout={movedByLines}>
           <DisabledFade disabled={busy || !changed || problem != null}>
-            <Button
+            <SteadyButton
               label={lstrings.player_settings_save}
               accessibilityLabel={lstrings.player_settings_save}
               busy={busy}
@@ -683,12 +691,14 @@ function BirthMonthSection(props: {
                 choose({ year: year - 1 })
               }}
             />
-            <Text
-              style={styles.year}
-              accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
-            >
-              {year}
-            </Text>
+            <StateCrossFade id={String(year)}>
+              <Text
+                style={styles.year}
+                accessibilityLabel={`${lstrings.player_birth_year} ${year}`}
+              >
+                {year}
+              </Text>
+            </StateCrossFade>
             <Chip
               label="+"
               accessibilityLabel={lstrings.player_birth_year_later}
@@ -704,7 +714,7 @@ function BirthMonthSection(props: {
           <Lines error={error} note={note} gapBefore={gap} />
           <Animated.View layout={moved} style={styles.form}>
             <DisabledFade disabled={busy || !changed}>
-              <Button
+              <SteadyButton
                 label={lstrings.player_birth_save}
                 accessibilityLabel={lstrings.player_birth_save}
                 busy={busy}

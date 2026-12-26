@@ -56,6 +56,8 @@ declare global {
     mayCopy: (on: boolean) => void
     /** The team's detail is read again, with its slug or, as an older server's, without. */
     teamHasSlug: (on: boolean) => void
+    /** Answers the read of the team's figures. */
+    figuresAnswer: () => void
   }
 }
 
@@ -316,6 +318,22 @@ function Team(): React.ReactElement {
   )
 }
 
+/**
+ * A team's Stats opened from the games a phone stored, before its figures are
+ * read: a browser stores none, so only this page shows it.
+ */
+const storedClient: Partial<TeamStationClient> = {
+  ...teamClient,
+  scheduleGames: async () => pageOfGames([]),
+  cached: async () => undefined,
+  teamStats: async () =>
+    await new Promise<never[]>(resolve => {
+      window.figuresAnswer = () => {
+        resolve([])
+      }
+    })
+}
+
 const SCREENS: Record<string, () => React.ReactElement> = {
   player: () => (
     <PlayerScreen
@@ -326,6 +344,14 @@ const SCREENS: Record<string, () => React.ReactElement> = {
     />
   ),
   team: () => <Team />,
+  stats: () => (
+    <TeamScreen
+      client={storedClient as TeamStationClient}
+      team={{ ...TEAM, canViewPrivate: true }}
+      initialTab="stats"
+      onOpenGame={ignore}
+    />
+  ),
   search: () => (
     <SearchScreen
       client={client as TeamStationClient}

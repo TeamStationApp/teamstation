@@ -19,6 +19,7 @@ import {
   settle,
   text
 } from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import {
   GroupRelationshipRow,
   relationshipDetails
@@ -229,8 +230,11 @@ describe('relationship list presentation and confirmation', () => {
     expect(card.contains(name)).equals(true)
     await press('End participation for Willow Woods Westward Wanderers')
     await press('Cancel')
-    expect(find('Confirm end participation')).equals(undefined)
+    // It stays drawn as it closes, taking no press.
+    await press('Confirm end participation')
     expect(writes).equals(0)
+    await motionSettled()
+    expect(find('Confirm end participation')).equals(undefined)
   })
   it('uses the team id’s tint and facts, without inventing absent details', async () => {
     expect(relationshipDetails(group('team'))).equals(undefined)
@@ -340,6 +344,8 @@ describe('relationship list presentation and confirmation', () => {
     await render(draw(false))
     await press('End participation for Demo one')
     await render(draw(true))
+    await press('Confirm end participation')
+    await motionSettled()
     expect(find('Confirm end participation')).equals(undefined)
     await render(draw(false))
     await press('End participation for Demo one')

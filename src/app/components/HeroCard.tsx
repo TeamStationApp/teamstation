@@ -1,15 +1,22 @@
-import React, { useEffect, useRef } from 'react'
+import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Card } from './Card'
+import { EasedSwap } from './EasedSwap'
 import { EditBadge } from './EditBadge'
 import { GroupEmblem } from './GroupEmblem'
 import { HeroSlug } from './HeroSlug'
+import { personInitialsOf } from './initials'
 import { InPlaceFade } from './InPlaceFade'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
-import { Reveal } from './Reveal'
 import type { GroupTileSource } from './teamTile'
+
+/**
+ * The card at the top of a settings screen: a person's or a group's picture,
+ * name and second line. What is drawn first stands; a changed name, line or
+ * picture (a rename, new dates) takes its place through a fade.
+ */
 
 export function HeroCard({
   name,
@@ -58,21 +65,25 @@ export function HeroCard({
   const theme = useTheme()
   const styles = getStyles(theme)
   const { person, group } = identity
-  // What is drawn first stands; a changed name, line or picture (a rename,
-  // new dates) takes its place through a fade, the card keeping its height.
-  const drawn = useRef(false)
-  useEffect(() => {
-    drawn.current = true
-  }, [])
-  // A renamed group's tile draws new initials.
-  const emblem =
-    person != null ? (
-      <PersonEmblem key={uri} {...person} name={name} uri={uri} size={3.5} />
-    ) : (
-      <InPlaceFade id={`${name}\n${uri ?? ''}`} hold>
+  // A renamed group's tile draws new initials, and so does a person's.
+  const emblem = (
+    <InPlaceFade
+      id={
+        person == null
+          ? `${name}\n${uri ?? ''}`
+          : uri == null || uri === ''
+            ? personInitialsOf(name)
+            : uri
+      }
+      hold
+    >
+      {person != null ? (
+        <PersonEmblem {...person} name={name} uri={uri} size={3.5} />
+      ) : (
         <GroupEmblem {...group} name={name} uri={uri} size={3.5} />
-      </InPlaceFade>
-    )
+      )}
+    </InPlaceFade>
+  )
   const label = `${uri == null || uri === '' ? 'Add' : 'Change'} ${person != null ? 'photo' : 'picture'}`
   return (
     <Card style={styles.card}>
@@ -92,17 +103,20 @@ export function HeroCard({
             <EditBadge style={styles.pencil} />
           </Pressable>
         )}
-        {/* A longer name that wraps is a real change of height: eased. */}
-        <Reveal resizes boxStyle={styles.identityBox} style={styles.identity}>
-          <InPlaceFade id={name} hold>
+        {/* A name that takes another line eases its own height, so the second
+            line moves with it; that line opens and closes as it comes and goes. */}
+        <View style={styles.identity}>
+          <EasedSwap id={name}>
             <Text style={styles.name}>{name}</Text>
-          </InPlaceFade>
-          {secondary != null && (
-            <InPlaceFade id={secondary} appear={drawn.current} hold>
-              <Text style={styles.secondary}>{secondary}</Text>
-            </InPlaceFade>
-          )}
-        </Reveal>
+          </EasedSwap>
+          <EasedSwap
+            id={secondary ?? ''}
+            open={secondary != null}
+            gap={theme.rem(LINE_GAP_REM)}
+          >
+            <Text style={styles.secondary}>{secondary}</Text>
+          </EasedSwap>
+        </View>
         {end}
       </View>
       <HeroSlug
@@ -115,6 +129,10 @@ export function HeroCard({
     </Card>
   )
 }
+
+/** The space between the name and the second line. */
+const LINE_GAP_REM = 0.25
+
 const getStyles = cacheStyles((theme: Theme) => ({
   card: { gap: theme.rem(theme.spaceMdRem) },
   top: {
@@ -124,8 +142,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   emblem: { position: 'relative' as const },
   pencil: { right: -theme.rem(0.125), bottom: -theme.rem(0.125) },
-  identityBox: { flex: 1 },
-  identity: { gap: theme.rem(0.25) },
+  identity: { flex: 1, gap: theme.rem(LINE_GAP_REM) },
   name: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1.375),

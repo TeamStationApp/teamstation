@@ -4,7 +4,15 @@ import React, { act } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import { asPublicGroup } from '../../common/publicGroups'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import {
+  find,
+  mount,
+  press,
+  redraw,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import {
   DivisionParticipations,
   participationExplanation
@@ -50,6 +58,28 @@ describe('confirmed division participation departure', () => {
     await press('Leave division Winter Weekends')
     expect(document.querySelector('[aria-label="Leave division"]')).equals(null)
   })
+  it('keeps a division that leaves drawn, out of reach, and closes with its last', async () => {
+    const api = client()
+    const draw = (shown: typeof divisions): React.ReactElement => (
+      <DivisionParticipations
+        client={api}
+        teamId="canonical"
+        divisions={shown}
+        onLeft={() => {}}
+      />
+    )
+    await mount(draw(divisions))
+    await redraw(draw(divisions.slice(1)))
+    expect(isLeaving(find('Leave division Winter Weekends'))).equals(true)
+    expect(isLeaving(find('Leave division Spring Playoffs'))).equals(false)
+    await motionSettled()
+    expect(find('Leave division Winter Weekends')).equals(undefined)
+    await redraw(draw([]))
+    expect(text()).includes('DIVISION PARTICIPATIONS')
+    expect(isLeaving(find('Leave division Spring Playoffs'))).equals(true)
+    await motionSettled()
+    expect(text()).equals('')
+  })
   it('keeps the explanation outside one card and dismisses without a write', async () => {
     const api = client()
     let writes = 0
@@ -75,6 +105,7 @@ describe('confirmed division participation departure', () => {
     await press('Leave division Winter Weekends')
     expect(text()).includes('Leave Winter Weekends?')
     await press('Cancel')
+    await motionSettled()
     expect(document.querySelector('[aria-label="Leave division"]')).equals(null)
     await press('Leave division Spring Playoffs')
     await press('Cancel division departure')
@@ -104,6 +135,7 @@ describe('confirmed division participation departure', () => {
     expect(refreshed).equals(0)
     await press('Leave Spring Playoffs')
     expect(refreshed).equals(1)
+    await motionSettled()
     expect(document.querySelector('[aria-label="Leave division"]')).equals(null)
   })
   it('guards duplicate taps, busy dismissal and a completion after unmount', async () => {
