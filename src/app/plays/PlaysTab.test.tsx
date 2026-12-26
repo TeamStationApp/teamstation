@@ -1024,6 +1024,8 @@ describe('the Plays tab stream, reopened and ended', function () {
   }
   const byId = (testID: string): HTMLElement | null =>
     document.querySelector<HTMLElement>(`[data-testid="${testID}"]`)
+  const shown = (): number => games.start.currentPlay!.about.atBatIndex
+  const next = (): number => games.stored.currentPlay!.about.atBatIndex
   /** Whether what is drawn there is on its way out. */
   const going = (node: Element | null): boolean =>
     node?.closest('[aria-hidden="true"]') != null
@@ -1398,6 +1400,26 @@ describe('the Plays tab stream, reopened and ended', function () {
       expect(seen(byId('plays-halves')!)).equals(1)
     })
 
+    /** At full strength, with room for all of it, and no fade of its own. */
+    const whole = (view: Element | null, name: string): void => {
+      expect(view, name).not.equals(null)
+      expect(seen(view as HTMLElement), name).equals(1)
+      expect(movesOf(view as HTMLElement), name).deep.equals([])
+      for (
+        let at = view as HTMLElement | null;
+        at != null;
+        at = at.parentElement
+      )
+        expect(at.style.height, name).not.equals('0px')
+    }
+    const wholeStream = (): void => {
+      const all = document.querySelectorAll(
+        '[data-testid="plays-stream"] [data-testid]'
+      )
+      expect(all.length).greaterThan(0)
+      for (const each of all) whole(each, each.getAttribute('data-testid')!)
+    }
+
     it('draws no fade in the words of any line, to outlast the line as it goes', async () => {
       await start(final)
       const words = document.querySelectorAll<HTMLElement>(
@@ -1405,6 +1427,61 @@ describe('the Plays tab stream, reopened and ended', function () {
       )
       expect(words.length).greaterThan(0)
       for (const each of words) expect(movesOf(each)).deep.equals([])
+    })
+
+    // Before anything has told the stream how tall what came is.
+    it('has the first play after none, and its pitches, whole in the draw that brings them', async () => {
+      const { become } = await start(emptied(final), 'inProgress')
+      await become(games.start)
+      whole(line(shown()), 'the at-bat')
+      expect(pitchesOf(shown())).length(1)
+      wholeStream()
+    })
+
+    it('has a pitch, the next at-bat and the next half whole in the draw that brings them, and a stored at-bat’s pitches gone in it', async () => {
+      const { become } = await start(games.start, 'inProgress')
+      await become(games.pitched)
+      expect(pitchesOf(shown())).length(2)
+      wholeStream()
+      await become(games.stored)
+      expect(pitchesOf(shown())).deep.equals([])
+      whole(line(next()), 'the next at-bat')
+      // Played on until the half ends.
+      const ended = await halfEnded(games.stored)
+      const halves = testIds('plays-half-').length
+      await become(ended)
+      expect(testIds('plays-half-')).length(halves + 1)
+      whole(
+        byId(testIds('plays-summary-').at(-1)!),
+        'the figures of the half that ended'
+      )
+      whole(byId(testIds('plays-half-').at(-1)!), 'the next half')
+      for (const pitch of document.querySelectorAll(
+        '[data-testid="plays-pitch"]'
+      ))
+        whole(pitch, 'a pitch')
+    })
+
+    it('opens the pitches of a stored at-bat at once as its play is undone, and still at a tap', async () => {
+      const { become } = await start(games.stored, 'inProgress')
+      const at = shown()
+      expect(pitchesOf(at)).deep.equals([])
+      const undone = async (): Promise<void> => {
+        await become(games.pitched)
+        expect(pitchesOf(at)).length(2)
+        for (const pitch of pitchesOf(at)) whole(pitch, 'a pitch')
+        await become({ ...games.stored, playsDigest: 'again' })
+        expect(pitchesOf(at)).deep.equals([])
+      }
+      await undone()
+      await tap(at)
+      await settle(400)
+      expect(pitchesOf(at)).length(3)
+      for (const pitch of pitchesOf(at)) whole(pitch, 'a pitch tapped open')
+      await tap(at)
+      await settle(400)
+      expect(pitchesOf(at)).deep.equals([])
+      await undone()
     })
   })
 
