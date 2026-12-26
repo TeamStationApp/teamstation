@@ -139,7 +139,10 @@ export function StickySectionLayout({
   useAnimatedReaction(
     () =>
       glassCarried(
-        { y: scrollY.value, collapse: sectionTop.value - headerHeight },
+        {
+          y: lead.value ?? scrollY.value,
+          collapse: sectionTop.value - headerHeight
+        },
         sectionTop.value - headerHeight,
         sectionHeight.value
       ),
@@ -147,12 +150,13 @@ export function StickySectionLayout({
       if (now !== before) scheduleOnRN(reportGrown, now)
     }
   )
-  // The pane of the header's glass, frame by frame with the page.
+  // The pane of the header's glass, frame by frame with the page, as the
+  // section itself (`pegStyle`).
   const glassStyle = useAnimatedStyle(() => {
     const pinAt = sectionTop.value - headerHeight
     const height = sectionHeight.value
     const { reach, progress } = glassGrowth(
-      { y: scrollY.value, collapse: pinAt },
+      { y: lead.value ?? scrollY.value, collapse: pinAt },
       pinAt,
       height
     )

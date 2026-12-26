@@ -497,6 +497,8 @@ describe('the native season layout', () => {
         }
         window.addEventListener('scroll', unheard, true)
         const pinned: Array<{ by: number; page: number }> = []
+        /** How far off its place the glass was, where it moves at all. */
+        const glass: number[] = []
         const watch = setInterval(() => {
           const { transform } = byId('sticky-season-sections').style
           // The phone puts the page at its end as it lays the room out.
@@ -506,6 +508,9 @@ describe('the native season layout', () => {
             by: parseFloat(transform.replace(/^.*translateY\(/, '')),
             page: Math.max(0, view.scrollTop - PIN_AT)
           })
+          const left = PIN_AT - view.scrollTop
+          if (left > 0 && left < 3 * SECTION)
+            glass.push(Math.abs(-parseFloat(pane().top) - HEADER - left))
         }, 4)
         up = false
         await act(async () => {
@@ -531,6 +536,9 @@ describe('the native season layout', () => {
           closing.filter(({ by }) => by > 0 && by < 500 - PIN_AT)
         ).length.greaterThan(1)
         expect(Math.min(...pinned.map(({ by }) => by))).equals(0)
+        // And its glass over the last of the way to its pin.
+        expect(glass).length.greaterThan(1)
+        expect(Math.max(...glass)).lessThan(1)
         // And goes by the scroll again, the room's last place never heard of:
         // that is waited for a few frames, no more.
         for (let turn = 0; turn < 5; turn++) await frames()
