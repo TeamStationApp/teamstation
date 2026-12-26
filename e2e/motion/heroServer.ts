@@ -26,6 +26,14 @@ const HAWKS = 'tem_hawks'
 const OWLS = 'tem_owls'
 const SPRING = 'sea_spring'
 const DEMO = 'lea_demo'
+const HARBOR = 'lea_harbor'
+const COVE = 'lea_cove'
+const SUMMER = 'ssn_summer'
+const MORNING = 'sea_morning'
+const EVENING = 'sea_evening'
+const LONE = 'sea_lone'
+const GULLS = 'tem_gulls'
+const TERNS = 'tem_terns'
 
 /** Who may read as whom; `null` is nobody signed in. */
 export type HeroReader = keyof HeroWorld['people']
@@ -48,6 +56,16 @@ export const HERO_WORLD: HeroWorld = {
     name: 'Demo League',
     place: 'Silverbrook, Demo Region, US'
   },
+  groups: {
+    harbor: { id: HARBOR, name: 'Demo Harbor League' },
+    season: { id: SUMMER, name: 'Summer 2027' },
+    morning: { id: MORNING, name: 'Morning Weekends' },
+    evening: { id: EVENING, name: 'Evening Weekends' },
+    gulls: { id: GULLS, name: 'Demo Gulls' },
+    terns: { id: TERNS, name: 'Demo Terns' },
+    cove: { id: COVE, name: 'Demo Cove League' },
+    lone: { id: LONE, name: 'Cove Weekends' }
+  },
   comingGame: 'gam_coming',
   finishedGame: 'gam_final',
   people: {
@@ -62,6 +80,7 @@ export const HERO_WORLD: HeroWorld = {
     teammate: { userId: at(105), name: 'Mookie Betts', short: 'Mookie B' },
     relative: { userId: at(106), name: 'Honus Wagner', short: 'Honus W' }
   },
+  firstSeason: 'Demo First Season',
   invited: 'demo.guest@example.test',
   noGames: SPRING,
   privacyRow: 'Player Name Privacy',
@@ -76,6 +95,26 @@ interface Row {
   method: string
   path: RegExp
   answer: Answer
+}
+
+/** The Demo League's seasons, the last to end first, a page at a time. */
+function demoSeasons(url: URL): Json {
+  const all = Array.from({ length: 21 }, (_, at) => 2000 + at).reverse()
+  const [offset, limit] = ['offset', 'limit'].map(name =>
+    Number(url.searchParams.get(name))
+  )
+  return {
+    seasons: all.slice(offset, offset + limit).map(year => ({
+      id: `szn_${year}`,
+      name: year === 2000 ? HERO_WORLD.firstSeason : `Demo Season ${year}`,
+      startsOn: `${year}-03-01`,
+      endsOn: `${year}-05-31`,
+      timezone: 'UTC',
+      leagueId: DEMO,
+      divisions: []
+    })),
+    more: offset + limit < all.length
+  }
 }
 
 /** An answer that is an error, as the API's are. */
@@ -102,6 +141,10 @@ function world(): {
   inDivision: boolean
   underLeague: boolean
   competing: string[]
+  /** The divisions of each other league, and the teams of the first of them. */
+  under: Record<string, string[]>
+  /** Who coaches the first of them. */
+  coaching: string[]
   safesport: boolean
   umpires: boolean
   following: boolean
@@ -125,6 +168,9 @@ function world(): {
       [OWLS]: HERO_WORLD.opponent.name,
       [SPRING]: HERO_WORLD.division.name,
       [DEMO]: HERO_WORLD.league.name,
+      ...Object.fromEntries(
+        Object.values(HERO_WORLD.groups).map(({ id, name }) => [id, name])
+      ),
       account: HERO_WORLD.people.manager.name
     },
     pictures: { [HAWKS]: PIXEL, account: PIXEL },
@@ -137,6 +183,12 @@ function world(): {
     inDivision: true,
     underLeague: true,
     competing: [HAWKS, OWLS],
+    under: {
+      [HARBOR]: [MORNING, EVENING],
+      [COVE]: [LONE],
+      [MORNING]: [GULLS, TERNS]
+    },
+    coaching: [at(102), at(106)],
     safesport: false,
     umpires: false,
     following: false,
@@ -319,8 +371,13 @@ export class HeroServer {
 
   private readonly group = (id: string): Record<string, Json> => {
     const { now } = this
-    const kind =
-      id === SPRING ? 'division' : id === DEMO ? 'league' : ('team' as const)
+    const kind = id.startsWith('sea_')
+      ? 'division'
+      : id.startsWith('lea_')
+        ? 'league'
+        : ('team' as const)
+    const season =
+      id === MORNING || id === EVENING ? HERO_WORLD.groups.season : null
     return {
       id,
       kind,
@@ -338,7 +395,15 @@ export class HeroServer {
             },
       startsOn: kind === 'division' ? now.dates[0] : null,
       endsOn: kind === 'division' ? now.dates[1] : null,
-      leagueId: kind === 'division' ? DEMO : null,
+      leagueId:
+        kind !== 'division'
+          ? null
+          : season != null
+            ? HARBOR
+            : id === LONE
+              ? COVE
+              : DEMO,
+      season,
       ...(kind === 'league' ? { leagueAgeCutoff: now.cutoff } : {})
     }
   }
@@ -347,18 +412,26 @@ export class HeroServer {
     const { now, group, member } = this
     const manages = this.reader === 'manager'
     const own = id === HAWKS
+    const under = (now.under[id] ?? []).map(group)
     return {
       group: group(id),
       slug: own ? 'demothunder-7k2q9xwdz' : undefined,
       parents:
-        id === SPRING || (own && now.underLeague && !now.inDivision)
-          ? [group(DEMO)]
-          : own && now.underLeague
+        id === MORNING || id === EVENING
+          ? [group(HARBOR)]
+          : id === SPRING || (own && now.underLeague && !now.inDivision)
             ? [group(DEMO)]
-            : [],
-      children: id === DEMO ? [group(SPRING)] : [],
+            : own && now.underLeague
+              ? [group(DEMO)]
+              : [],
+      children: id === DEMO ? [group(SPRING)] : under,
+      divisionTeams: (now.under[id] ?? []).map(divisionId => ({
+        divisionId,
+        teams: now.under[divisionId]?.length ?? 0
+      })),
       participatingDivisions: own && now.inDivision ? [group(SPRING)] : [],
-      competingTeams: id === SPRING ? now.competing.map(group) : [],
+      competingTeams:
+        id === SPRING ? now.competing.map(group) : id === MORNING ? under : [],
       staff: own
         ? [
             {
@@ -472,7 +545,7 @@ export class HeroServer {
     }
   }
 
-  private profile(kind: string, userId: string): Json {
+  private profile(kind: string, userId: string, group: string): Json {
     const { now } = this
     const reader =
       this.reader == null ? '' : HERO_WORLD.people[this.reader].userId
@@ -482,7 +555,12 @@ export class HeroServer {
     const section = (level: string, id: string): Json => ({
       level,
       groups: [{ id, name: now.names[id] }],
-      roles: level === 'team' ? (now.roles[userId] ?? []) : [],
+      roles:
+        level === 'team'
+          ? (now.roles[userId] ?? [])
+          : id === MORNING && now.coaching.includes(userId)
+            ? ['coach']
+            : [],
       ...(level === 'team'
         ? {
             headCoach: {
@@ -499,8 +577,8 @@ export class HeroServer {
     return {
       context: {
         kind,
-        id: kind === 'team' ? HAWKS : SPRING,
-        name: now.names[HAWKS]
+        id: group,
+        name: now.names[group]
       },
       person: {
         userId,
@@ -513,7 +591,7 @@ export class HeroServer {
       guardianOf: [],
       sections: [
         section('team', HAWKS),
-        section('division', SPRING),
+        section('division', group === MORNING ? MORNING : SPRING),
         section('league', DEMO)
       ],
       viewer: { manages, admin: this.reader === 'manager', self }
@@ -691,13 +769,36 @@ export class HeroServer {
             : {},
       guardianOf: this.reader === 'relative' ? [at(104)] : []
     }))
-    for (const list of [
-      '/teams',
-      '/divisions',
-      '/leagues',
-      '/chat/conversations'
-    ])
-      on('GET', list, () => [])
+    on('GET', '/chat/conversations', () => [])
+    // Nothing is listed; a search finds the groups its words are in.
+    on('GET', '/(teams|divisions|leagues)', ([kind], _body, url) => {
+      const words = url.searchParams.get('query')?.toLowerCase()
+      // The divisions the reader is in, by which a division's own page is found.
+      if (words == null && kind === 'divisions' && this.member)
+        return [
+          {
+            id: SPRING,
+            leagueId: DEMO,
+            name: this.now.names[SPRING],
+            year: 2027,
+            term: null,
+            ageGroup: null,
+            teams: this.now.competing.length,
+            games: 0,
+            videos: 0
+          }
+        ]
+      return words == null
+        ? []
+        : Object.keys(this.now.names)
+            .filter(id => id.includes('_') && id !== SUMMER)
+            .map(this.group)
+            .filter(
+              group =>
+                `${String(group.kind)}s` === kind &&
+                String(group.name).toLowerCase().includes(words)
+            )
+    })
 
     on('GET', '/me/account/age', () => ({
       band: 'adult',
@@ -759,6 +860,91 @@ export class HeroServer {
         runDifferential: 3
       }))
     )
+    // The Division and League pages, and the group links' search.
+    const divisionGames = (url: URL): Array<Record<string, Json>> => {
+      const when = url.searchParams.get('when')
+      const now = new Date().toISOString()
+      return (this.games() as Array<Record<string, any>>)
+        .filter(
+          game =>
+            when == null || (when === 'upcoming') === String(game.startAt) > now
+        )
+        .map(game => ({
+          ...game,
+          homeTeamExternal: false,
+          awayTeamExternal: false
+        }))
+    }
+    on('GET', '/events', (_, _body, url) => page(divisionGames(url)))
+    on('GET', '/divisions/:/games', (_, _body, url) =>
+      page(
+        divisionGames(url).map(game => ({
+          ...game,
+          homeTeam: { id: HAWKS, name: game.homeTeamName },
+          awayTeam: { id: OWLS, name: game.awayTeamName },
+          cancellationReason: null,
+          withdrawnByTeamId: null
+        }))
+      )
+    )
+    on('GET', '/divisions/:/teams', ([id]) =>
+      (id === SPRING ? this.now.competing : (this.now.under[id] ?? [])).map(
+        teamId => ({
+          id: teamId,
+          name: this.now.names[teamId],
+          shortName: null,
+          logoPath: null,
+          logoUrl: null,
+          record: null,
+          kind: 'full',
+          canViewPrivate: true,
+          divisionCategory: id === SPRING ? 'inSeason' : 'unscheduled'
+        })
+      )
+    )
+    on('GET', '/divisions/:/stats', ([divisionId]) => ({
+      divisionId,
+      batting: this.now.players.map(batting),
+      pitching: []
+    }))
+    on('GET', '/(?:divisions|leagues)/:/people', ([id]) => ({
+      people: (id === MORNING ? this.now.coaching : [at(102)]).map(userId => ({
+        ...(this.rosterRow(userId) as Record<string, Json>),
+        shortName: named(userId).short
+      })),
+      manages: true,
+      admin: true
+    }))
+    on('GET', '/seasons', (_, _body, url) => {
+      if (url.searchParams.get('league') === DEMO) return demoSeasons(url)
+      return {
+        seasons:
+          url.searchParams.get('league') !== HARBOR
+            ? []
+            : [
+                {
+                  ...HERO_WORLD.groups.season,
+                  startsOn: '2027-06-01',
+                  endsOn: '2027-08-31',
+                  timezone: 'UTC',
+                  leagueId: HARBOR,
+                  divisions: this.now.under[HARBOR].map(id => ({
+                    id,
+                    name: this.now.names[id],
+                    logoUrl: null,
+                    leaguePictureUrl: null,
+                    teams: this.now.under[id]?.length ?? 0
+                  }))
+                }
+              ],
+        more: false
+      }
+    })
+    on('GET', '/me/groups', () =>
+      [HAWKS, DEMO, HARBOR, COVE, SPRING, MORNING, EVENING, LONE].map(
+        this.group
+      )
+    )
     on('GET', '/invites', () => ({
       canInvite: this.reader === 'manager',
       invites: []
@@ -774,7 +960,7 @@ export class HeroServer {
         url: 'https://sponsor.example.test',
         textColor: 'white',
         // Among the games: the last that was played, and the next.
-        startsAt: new Date(BEGAN - 86_400_000).toISOString()
+        startsAt: new Date(BEGAN + 3_600_000).toISOString()
       }
     ])
     on('GET', '/me/follows', () =>
@@ -837,8 +1023,8 @@ export class HeroServer {
       this.now.guardians = this.now.guardians.filter(([one]) => one !== id)
       return { removed: true }
     })
-    on('GET', '/(teams|divisions|leagues)/:/people/:', ([kind, , userId]) =>
-      this.profile(kind.slice(0, -1), userId)
+    on('GET', '/(teams|divisions|leagues)/:/people/:', ([kind, id, userId]) =>
+      this.profile(kind.slice(0, -1), userId, id)
     )
     const held = (userId: string): Json => ({
       userId,
@@ -856,9 +1042,11 @@ export class HeroServer {
       else now.roles[userId] = [...(now.roles[userId] ?? []), role]
       return held(userId)
     })
-    on('DELETE', '/manage/:/:/people/:/roles/:', ([, , userId, role]) =>
-      drop(userId, role)
-    )
+    on('DELETE', '/manage/:/:/people/:/roles/:', ([, id, userId, role]) => {
+      if (id !== MORNING) return drop(userId, role)
+      this.now.coaching = this.now.coaching.filter(one => one !== userId)
+      return held(userId)
+    })
     on('DELETE', '/me/groups/:/:/roles/:', ([, , role]) =>
       drop(HERO_WORLD.people[this.reader!].userId, role)
     )
@@ -937,8 +1125,14 @@ export class HeroServer {
       expected: {},
       explanation: ['Its games stay on the schedule.']
     }))
-    on('PUT', '/parent-links', () => {
-      this.now.underLeague = false
+    on('PUT', '/parent-links', (_, { actions }) => {
+      const { now } = this
+      for (const { child, parent } of actions)
+        if (now.under[parent.id] == null) now.underLeague = false
+        else
+          now.under[parent.id] = now.under[parent.id].filter(
+            one => one !== child.id
+          )
       return { ok: true }
     })
     on('GET', '/locations', (_, _body, url) => ({

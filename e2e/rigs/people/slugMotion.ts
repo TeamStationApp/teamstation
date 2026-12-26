@@ -6,15 +6,15 @@ import type { Web } from '../../core/webReads'
 import { stackSql } from '../umpires/seed'
 
 /**
- * What the slug scenarios share: the slug of a team or person as the stack's
+ * What the slug scenarios share: the slug of a group or person as the stack's
  * database holds it, text put in a field in one go, as a paste does, and a
  * change watched frame by frame in a Mason browser.
  */
 
-/** The slug of a team or a person. */
+/** The slug of a group, a season or a person. */
 export async function slugIn(
   ctx: HarnessContext,
-  kind: 'team' | 'user',
+  kind: 'team' | 'league' | 'division' | 'season' | 'user',
   id: string
 ): Promise<string> {
   const { rows } = await stackSql(ctx)(
@@ -84,8 +84,15 @@ export async function movesWell(
   act: () => Promise<unknown>,
   {
     known = false,
+    dips = false,
     ...options
-  }: { maxMs?: number; ignore?: Array<string | RegExp>; known?: boolean } = {}
+  }: {
+    maxMs?: number
+    ignore?: Array<string | RegExp>
+    known?: boolean
+    /** What is below may go up a little before it goes down. */
+    dips?: boolean
+  } = {}
 ): Promise<void> {
   const report = await checkMotion(motionPageOf(web.m), label, act, {
     dir: ctx.artifact('motion'),
@@ -100,6 +107,7 @@ export async function movesWell(
   expect(
     report.flags
       .filter(flag => !known || !KNOWN.includes(flag.kind))
+      .filter(flag => !dips || flag.kind !== 'backwards')
       .map(flag => `${flag.kind}: ${flag.detail}`),
     `${label}: ${report.report}`
   ).deep.equals([])

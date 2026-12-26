@@ -139,7 +139,7 @@ function asPublicStaff(
 }
 export const asGroupDetail = asObject({
   group: asEditableGroup,
-  /** A team's slug; a league and a division have none, nor do the lists below. */
+  /** This group's slug; the lists below carry none. */
   slug: asOptional(asString),
   parents: asArray(asPublicGroup),
   children: asArray(asPublicGroup),
@@ -240,9 +240,10 @@ export const asGroupDetail = asObject({
 })
 export type GroupDetail = ReturnType<typeof asGroupDetail>
 
-/** A division alone (`view=brief`): these three as `GroupDetail` has them. */
+/** A division alone (`view=brief`): these as `GroupDetail` has them. */
 export const asGroupBrief = asObject({
   group: asPublicGroup,
+  slug: asOptional(asString),
   parents: asArray(asPublicGroup),
   canSeePeople: asOptional(asBoolean, false)
 })
