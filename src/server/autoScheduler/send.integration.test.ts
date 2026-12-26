@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import type { GameRequestTerms } from '../../common/gameApprovals'
 import {
   dropScratchDatabase,
   testDatabaseUrl
@@ -157,6 +158,31 @@ describe('sending a run of two leagues', function () {
       .orderBy('id')
       .executeTakeFirstOrThrow()
     // One more of the kind, which waits for a team's approval.
+    const terms: GameRequestTerms = {
+      kind: 'game',
+      gameId: null,
+      proposedGameId: 'gam_held_crossover',
+      replacesGameId: null,
+      expected: null,
+      previous: null,
+      consentTeamIds: [game.home_team_id, team],
+      affectedTeamIds: [game.home_team_id, team].sort(),
+      hostDivisionIds: [w.ids.westsideCurrentMajors],
+      schedulePreviewId: w.previewId,
+      crossDivisionId: w.ids.eastsideCurrentMajors,
+      countsInBoth: true,
+      game: {
+        divisionId: w.ids.westsideCurrentMajors,
+        homeTeamId: game.home_team_id,
+        awayTeamId: team,
+        startAt: game.start_at.toISOString(),
+        endAt: game.end_at?.toISOString() ?? null,
+        venue: game.venue,
+        outsideTournament: null,
+        timezone: 'UTC',
+        status: 'scheduled'
+      }
+    }
     await db
       .insertInto('group_requests')
       .values({
@@ -169,22 +195,7 @@ describe('sending a run of two leagues', function () {
         sender_scope_id: w.ids.westsideCurrentMajors,
         sent_at: w.clock.now(),
         expires_at: new Date(w.clock.now().getTime() + 7 * 86400000),
-        terms: JSON.stringify({
-          gameId: null,
-          proposedGameId: 'gam_held_crossover',
-          schedulePreviewId: w.previewId,
-          crossDivisionId: w.ids.eastsideCurrentMajors,
-          countsInBoth: true,
-          game: {
-            divisionId: w.ids.westsideCurrentMajors,
-            homeTeamId: game.home_team_id,
-            awayTeamId: team,
-            startAt: game.start_at.toISOString(),
-            endAt: game.end_at?.toISOString() ?? null,
-            timezone: 'UTC',
-            status: 'scheduled'
-          }
-        })
+        terms: JSON.stringify(terms)
       })
       .execute()
     const eastside = async (): Promise<{ released: number }> =>

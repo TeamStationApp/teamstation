@@ -66,9 +66,7 @@ async function notice(
   await recordNotice(db, {
     type: 'scheduleNeedsAttention',
     actorId,
-    recipients: await adminRecipients(db, [
-      { kind: 'league', id: leagueId }
-    ]),
+    recipients: await adminRecipients(db, [{ kind: 'league', id: leagueId }]),
     title: 'A scheduled game needs rescheduling',
     description: `${teams.get(game.awayTeamId) ?? 'Away'} at ${teams.get(game.homeTeamId) ?? 'Home'} ${CAUSES[cause]} (${eventLocalRange(game.startAt, game.endAt ?? undefined, game.timezone ?? 'UTC')} ${zoneName(game.startAt, game.timezone ?? 'UTC')}). Open the Auto-Scheduler to recalculate.`,
     // It opens the league's Auto-Scheduler, where the game is listed.

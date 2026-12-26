@@ -698,10 +698,13 @@ describe('the scheduler input of several leagues', () => {
   })
 
   it('remembers how the games between divisions it places again were filed, and tells the device nothing of it', async () => {
-    const moved = { ...crossover('gam_cross', 'sea_west'), counts_in_both: true }
+    const moved = {
+      ...crossover('gam_cross', 'sea_west'),
+      counts_in_both: true
+    }
     const filing = { crossDivisionId: 'sea_east', countsInBoth: true }
     const partial = {
-      existing: 'replace',
+      existing: 'replace' as const,
       teamIds: ['tem_hawks', 'tem_rays'],
       required: [],
       requireReplaced: true,
@@ -711,7 +714,7 @@ describe('the scheduler input of several leagues', () => {
         // Its other division has been deleted since.
         'listed:prv:gone': { ...filing, crossDivisionId: 'sea_gone' }
       }
-    } as const
+    }
     const { snap } = await multi(partial, [moved])
     expect(snap.engine.required?.map(({ key }) => key)).deep.equals([
       'replaced:gam_cross'

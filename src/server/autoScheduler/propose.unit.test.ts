@@ -74,7 +74,7 @@ describe('proposing a run’s games again', function () {
         )
       }
     )
-    const context = proposed.mock.calls[0].arguments.at(-1) as unknown as {
+    const context = proposed.mock.calls[0].arguments.at(-1) as {
       crossovers: Map<string, approvals.CrossoverFiling>
     }
     expect([...context.crossovers]).deep.equals([

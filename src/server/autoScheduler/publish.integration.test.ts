@@ -2928,7 +2928,7 @@ describe('publishing a run of several leagues', function () {
   })
 
   it('places a game between two leagues again as one, though no group joins them any more', async () => {
-    const w = await world('again', { leagues: ['Westside', 'Eastside'] })
+    const w = await world('ungrouped', { leagues: ['Westside', 'Eastside'] })
     const { ids, db } = w
     await publishPreview(db, w.actor, w.previewId, 0, w.clock)
     const game = await db
