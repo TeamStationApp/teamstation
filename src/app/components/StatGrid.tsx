@@ -2,6 +2,7 @@ import React from 'react'
 import { type DimensionValue, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { InPlaceFade } from './InPlaceFade'
 
 export interface Stat {
   label: string
@@ -14,6 +15,8 @@ export interface StatGridProps {
   stats: Stat[]
   /** How many across. Two reads well on a phone, four on a desktop. */
   columns?: number
+  /** A value that changes fades in where the old one fades out. */
+  fadeValues?: boolean
 }
 
 /**
@@ -24,7 +27,7 @@ export interface StatGridProps {
  * same width whatever the number turns out to be.
  */
 export function StatGrid(props: StatGridProps): React.ReactElement {
-  const { stats, columns = 2 } = props
+  const { stats, columns = 2, fadeValues = false } = props
   const styles = getStyles(useTheme())
   /**
    * A whole percent, rounded down, and never the exact fraction.
@@ -36,6 +39,12 @@ export function StatGrid(props: StatGridProps): React.ReactElement {
    */
   const basis: DimensionValue = `${Math.floor(100 / columns)}%`
 
+  const valueOf = (stat: Stat): React.ReactElement => (
+    <Text style={styles.value} numberOfLines={1}>
+      {stat.value}
+    </Text>
+  )
+
   return (
     <View style={styles.grid}>
       {stats.map(stat => (
@@ -46,9 +55,13 @@ export function StatGrid(props: StatGridProps): React.ReactElement {
           <Text style={styles.label} numberOfLines={1}>
             {stat.label.toUpperCase()}
           </Text>
-          <Text style={styles.value} numberOfLines={1}>
-            {stat.value}
-          </Text>
+          {fadeValues ? (
+            <InPlaceFade id={stat.value} anchor="start">
+              {valueOf(stat)}
+            </InPlaceFade>
+          ) : (
+            valueOf(stat)
+          )}
           {stat.note != null && (
             <Text style={styles.note} numberOfLines={1}>
               {stat.note}

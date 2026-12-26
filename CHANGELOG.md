@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- changed: On a league's, season's, division's and team's card, the gear, the place, Follow and the name move to their places when something arrives, instead of jumping there
 - changed: On a league's, season's, division's and team's card, the pills line up with the top of the settings gear and are evenly spaced, and a card with no gear has its pill at the top
 - fixed: Test infrastructure: `e2e validate --strict` passes again: the helper that sizes a chat test's framing drags is with the other rigs, instead of being read as a test that checks nothing
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
