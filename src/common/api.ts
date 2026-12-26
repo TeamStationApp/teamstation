@@ -6771,17 +6771,22 @@ export class TeamStationClient {
     )
   }
 
-  /** Saves what the league's next schedule takes in beside its own season. */
+  /**
+   * Saves what the league's next schedule takes in beside its own season.
+   * `seasonId` is the one its setup was read for: the server keeps what that
+   * read did not show.
+   */
   async saveCrossSchedule(
     leagueId: string,
-    crossSchedule: CrossSchedule
+    crossSchedule: CrossSchedule,
+    seasonId?: string
   ): Promise<CrossSchedule> {
     return (
       await this.request(
         'PUT',
         `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
         asObject({ crossSchedule: asCrossSchedule }),
-        { crossSchedule }
+        { crossSchedule, ...(seasonId !== undefined && { seasonId }) }
       )
     ).crossSchedule
   }

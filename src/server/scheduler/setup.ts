@@ -11,6 +11,8 @@ import {
   type CrossSchedule,
   defaultScheduleSettings,
   type DivisionScheduleSettings,
+  MAX_CROSS_GROUPS,
+  MAX_RUN_LEAGUES,
   type ScheduleSettings,
   type ScheduleSetup,
   type ScheduleSetupChoice,
@@ -775,7 +777,19 @@ export async function readableCrossSchedule(
   run: CrossSchedule,
   seasonId?: string | null
 ): Promise<CrossSchedule> {
-  if (run.leagues.length === 0 && run.groups.length === 0) return run
+  return (await readRun(db, actor, leagueId, run, seasonId)).shown
+}
+
+/** What a person is shown of a saved run, and its grouped divisions' leagues. */
+async function readRun(
+  db: Db,
+  actor: Actor,
+  leagueId: string,
+  run: CrossSchedule,
+  seasonId?: string | null
+): Promise<{ shown: CrossSchedule; leagueOf: Map<string, string | null> }> {
+  if (run.leagues.length === 0 && run.groups.length === 0)
+    return { shown: run, leagueOf: new Map() }
   const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
   const leagues = run.leagues.filter(
     league => scopes.isAdmin || scopes.leagueIds.has(league.leagueId)
@@ -803,36 +817,148 @@ export async function readableCrossSchedule(
       .map(division => division.id)
   )
   return {
-    ...run,
-    leagues,
-    groups: run.groups
-      .map(group => ({
-        ...group,
-        divisionIds: group.divisionIds.filter(id => inRun.has(id))
-      }))
-      .filter(group => group.divisionIds.length > 1)
+    shown: {
+      ...run,
+      leagues,
+      groups: run.groups
+        .map(group => ({
+          ...group,
+          divisionIds: group.divisionIds.filter(id => inRun.has(id))
+        }))
+        .filter(group => group.divisionIds.length > 1)
+    },
+    leagueOf: new Map(
+      divisions.map(division => [division.id, division.league_id])
+    )
   }
 }
 
 /**
- * Saves what a league's run takes in, alone. No other write reads that column
- * and writes it back, so it takes no lock: the last save stands.
+ * Saves what a league's run takes in, alone, and answers it as it was sent.
+ * What `readableCrossSchedule` did not show the person for `seasonId` is
+ * kept: another administrator's leagues, and the groups' divisions of other
+ * seasons. A league or group that was shown and is not sent is removed.
  */
 export async function saveCrossSchedule(
   db: Db,
+  actor: Actor,
   leagueId: string,
-  crossSchedule: CrossSchedule
+  crossSchedule: CrossSchedule,
+  seasonId?: string | null
 ): Promise<CrossSchedule> {
-  const value = JSON.stringify(crossSchedule)
-  const saved = await db
-    .insertInto('league_schedule_setups')
-    .values({ league_id: leagueId, cross_schedule: value })
-    .onConflict(oc =>
-      oc.column('league_id').doUpdateSet({ cross_schedule: value })
+  await atomic(db, async trx => {
+    // Two saves at once would each keep only what the other found.
+    await lockKeys(trx, [setupLock(leagueId, '')])
+    const row = await trx
+      .selectFrom('league_schedule_setups')
+      .select('cross_schedule')
+      .where('league_id', '=', leagueId)
+      .executeTakeFirst()
+    const stored = asCrossSchedule(row?.cross_schedule ?? {})
+    const { shown, leagueOf } = await readRun(
+      trx,
+      actor,
+      leagueId,
+      stored,
+      seasonId
     )
-    .returning('cross_schedule')
-    .executeTakeFirstOrThrow()
-  return asCrossSchedule(saved.cross_schedule)
+    const hidden = await standingLeagues(
+      trx,
+      stored.leagues.filter(
+        league => !shown.leagues.some(each => each.leagueId === league.leagueId)
+      )
+    )
+    const value = JSON.stringify(
+      withHidden(leagueId, crossSchedule, { stored, shown, hidden, leagueOf })
+    )
+    await trx
+      .insertInto('league_schedule_setups')
+      .values({ league_id: leagueId, cross_schedule: value })
+      .onConflict(oc =>
+        oc.column('league_id').doUpdateSet({ cross_schedule: value })
+      )
+      .execute()
+  })
+  return crossSchedule
+}
+
+/** These leagues of a run, but for one deleted, or whose season was. */
+async function standingLeagues(
+  db: Db,
+  leagues: CrossSchedule['leagues']
+): Promise<CrossSchedule['leagues']> {
+  if (leagues.length === 0) return []
+  const seasons = await db
+    .selectFrom('seasons')
+    .select(['id', 'league_id'])
+    .where(
+      'id',
+      'in',
+      leagues.map(league => league.seasonId)
+    )
+    .execute()
+  const leagueOf = new Map(seasons.map(row => [row.id, row.league_id]))
+  return leagues.filter(
+    ({ leagueId, seasonId }) => leagueOf.get(seasonId) === leagueId
+  )
+}
+
+/**
+ * A run as it was sent, with what its sender was not shown put back: the
+ * leagues in the places they had, and the divisions in the groups they were
+ * in. A division stays only while its league is in the run, in no second
+ * group, and a group those leave with fewer than two divisions goes.
+ */
+function withHidden(
+  leagueId: string,
+  sent: CrossSchedule,
+  saved: {
+    stored: CrossSchedule
+    shown: CrossSchedule
+    /** The stored leagues that were not shown and are still there. */
+    hidden: CrossSchedule['leagues']
+    /** The league of each division of the stored groups. */
+    leagueOf: Map<string, string | null>
+  }
+): CrossSchedule {
+  const { stored, shown, hidden, leagueOf } = saved
+  const leagues = sent.leagues.filter(
+    league => !hidden.some(each => each.leagueId === league.leagueId)
+  )
+  for (const league of hidden)
+    leagues.splice(stored.leagues.indexOf(league), 0, league)
+  if (hidden.length > 0 && leagues.length >= MAX_RUN_LEAGUES)
+    throw badRequest(
+      `Choose at most ${MAX_RUN_LEAGUES - 1} other leagues. ${hidden.length === 1 ? 'One' : hidden.length} you don’t administer ${hidden.length === 1 ? 'is' : 'are'} already in this schedule.`
+    )
+  const inRun = new Set<string | null | undefined>([
+    leagueId,
+    ...leagues.map(league => league.leagueId)
+  ])
+  const grouped = new Set(sent.groups.flatMap(group => group.divisionIds))
+  const groups = [...sent.groups]
+  for (const group of stored.groups) {
+    const seen = shown.groups.find(each => each.id === group.id)
+    const at = groups.findIndex(each => each.id === group.id)
+    if (seen != null && at < 0) continue
+    const kept = group.divisionIds.filter(
+      id =>
+        seen?.divisionIds.includes(id) !== true &&
+        !grouped.has(id) &&
+        inRun.has(leagueOf.get(id))
+    )
+    if (at >= 0)
+      groups[at] = {
+        ...groups[at],
+        divisionIds: [...groups[at].divisionIds, ...kept]
+      }
+    else if (kept.length > 1) groups.push({ ...group, divisionIds: kept })
+  }
+  if (groups.length > MAX_CROSS_GROUPS)
+    throw badRequest(
+      `Choose at most ${MAX_CROSS_GROUPS} division groups, those of this league’s other seasons included`
+    )
+  return { ...sent, leagues, groups }
 }
 
 /**

@@ -340,6 +340,10 @@ describe('what a run takes in beside its own season', () => {
     expect(() =>
       asScheduleSetupChoice({ crossSchedule, avoidHeadCoachConflicts: true })
     ).throws('on their own')
+    // Beside it, only the season it was read for.
+    expect(
+      asScheduleSetupChoice({ crossSchedule, seasonId: 'szn_a' })
+    ).deep.include({ seasonId: 'szn_a' })
   })
 
   it('refuses more than a run holds, a league or a division twice, and a group it cannot draw or pair', () => {

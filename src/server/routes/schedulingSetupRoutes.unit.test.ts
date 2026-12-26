@@ -262,7 +262,12 @@ describe('a league’s schedule setup by season', () => {
     const saveRun = mock.method(
       setup,
       'saveCrossSchedule',
-      async (_db: unknown, _leagueId: string, value: unknown) => value
+      async (
+        _db: unknown,
+        _actor: unknown,
+        _leagueId: string,
+        value: unknown
+      ) => value
     )
     const save = mock.method(setup, 'saveScheduleSetup', async () => ({
       leagueId: 'league',
@@ -281,6 +286,19 @@ describe('a league’s schedule setup by season', () => {
       expect(save.mock.calls[0].arguments[2]).deep.equals(choice)
       expect(saveRun.mock.callCount()).equals(1)
     })
+      await request(
+        router,
+        'PUT',
+        { crossSchedule: run, seasonId: 'szn_a' },
+        true,
+        path
+      )
+      expect(
+        saveRun.mock.calls.map(call => call.arguments.slice(1))
+      ).deep.equals([
+        [admin, 'league', run, undefined],
+        [admin, 'league', run, 'szn_a']
+      ])
   })
 })
 
