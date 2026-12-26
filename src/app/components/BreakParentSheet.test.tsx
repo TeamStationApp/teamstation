@@ -13,6 +13,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
+import { motionSettled } from '../../test/motionTesting'
 import { HeldSheet } from '../scoring/useHeldSheet'
 import { tsBallpark } from '../theme/tsBallpark'
 import { BreakParentSheet } from './BreakParentSheet'
@@ -46,6 +47,27 @@ describe('parent review cancellation', () => {
     await press('Cancel')
     expect(kept).equals(1)
     expect(broken).equals(0)
+  })
+  it('opens a refusal in the sheet, and closes it at the next try', async () => {
+    const draw = (error?: string): React.ReactElement => (
+      <BreakParentSheet
+        preview={preview}
+        error={error}
+        onKeep={() => {}}
+        onBreak={() => {}}
+      />
+    )
+    await mount(draw())
+    expect(document.querySelector('[role="alert"]')).equals(null)
+    await redraw(draw('The relationship could not be removed. Retry.'))
+    expect(document.querySelector('[role="alert"]')?.textContent).equals(
+      'The relationship could not be removed. Retry.'
+    )
+    await redraw(draw(''))
+    // Drawn as it was while it closes.
+    expect(text()).includes('could not be removed')
+    await motionSettled()
+    expect(text()).not.includes('could not be removed')
   })
   it('disables cancellation and dismissal during a write', async () => {
     let kept = 0

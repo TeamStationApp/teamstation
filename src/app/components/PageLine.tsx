@@ -2,7 +2,7 @@ import React from 'react'
 import { type StyleProp, Text, type TextStyle, View } from 'react-native'
 
 import { Expanding } from './Expanding'
-import { outOfReach } from './KeptRows'
+import { outOfReach } from './leavingCopy'
 import { StateCrossFade } from './StateCrossFade'
 
 /**
