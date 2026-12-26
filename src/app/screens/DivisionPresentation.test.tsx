@@ -27,6 +27,7 @@ import {
 } from '../../test/chatAgeTesting'
 import { leaves, standing, standingText } from '../../test/fadingCopy'
 import { FakeScopeSocket } from '../../test/fakeScreenScope'
+import { heroRow } from '../../test/heroRow'
 import { expectSpacedRows } from '../../test/listGaps'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { pageOfGames } from '../../test/pageOf'
@@ -366,6 +367,52 @@ describe('U34 a division’s sponsored rows', function () {
     )
     expect(asked).deep.equals([{ division: 'sea_spring', public: true }])
     expect(document.body.textContent).includes('Harbor Bakery')
+  })
+})
+
+describe("a division's settings gear", function () {
+  async function show(canInvite: boolean): Promise<void> {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const read = Object.assign(Object.create(client) as TeamStationClient, {
+      invites: async () => ({ canInvite, invites: [] })
+    })
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <DivisionPresentation
+            client={read}
+            division={division}
+            onOpenGame={() => undefined}
+            onOpenTeam={() => undefined}
+            onSettings={() => undefined}
+          />
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+    await act(async () => {
+      await delay(300)
+    })
+  }
+  const gear = (): Element | null =>
+    document.querySelector('[aria-label="Division settings"]')
+
+  it('is in the kind pill’s row for whoever the server lets manage it', async function () {
+    await show(true)
+    const { kind, slot } = heroRow()
+    expect(kind).equals('Division')
+    expect(slot.contains(gear())).equals(true)
+    expect(parseFloat(slot.style.width)).equals(48)
+  })
+
+  it('is absent, with no room for it, for anybody else', async function () {
+    await show(false)
+    const { kind, slot } = heroRow()
+    expect(kind).equals('Division')
+    expect(gear()).equals(null)
+    expect(parseFloat(slot.style.width)).equals(0)
   })
 })
 
