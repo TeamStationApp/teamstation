@@ -489,7 +489,8 @@ function belongsTo(input: Host | Input, column: HostNode | null): boolean {
 
 /**
  * How the page goes there. With Reduce Motion it fades, or, where the text
- * being typed would blink, is there at once: nothing glides.
+ * being typed would blink, is there by a step. A step is made at once, or in
+ * what is left of a move that is on its way.
  */
 interface Way {
   by: 'motion' | 'fade' | 'step'
@@ -767,14 +768,14 @@ function pageKeys(parts: Parts): {
    * and the head, told of it by the scroll's event, a frame after.
    */
   const ride = (
-    to: number,
+    goal: number,
     atOnce: boolean,
     lead: SharedValue<number | undefined> | undefined
   ): void => {
     'worklet'
     trip.value += 1
     const mine = trip.value
-    going.value = to
+    going.value = goal
     const before = touches.value
     let from = offset.value
     // Every place this has put the page. Heard anywhere else, a finger has
@@ -785,7 +786,9 @@ function pageKeys(parts: Parts): {
     let start: number | undefined
     let heard = 0
     const step = (now: number): void => {
-      if (trip.value !== mine) return
+      // Read each time: a step can take it on (`seek`).
+      const to = going.value
+      if (trip.value !== mine || to == null) return
       const at = offset.value
       const astray = !places.some(place => Math.abs(place - at) * density < 2)
       // The touch may be told of only after what it did to the page.
@@ -808,6 +811,7 @@ function pageKeys(parts: Parts): {
       const next = pixel / density
       if (!taken && next !== places[places.length - 1]) {
         places.push(next)
+        heard = 0
         nudge.value += 1
         given.value += 1
         setNativeProps(animated, {
@@ -855,6 +859,9 @@ function pageKeys(parts: Parts): {
     const to = placeFor(aim, going.value ?? offset.value)
     if (to == null) return
     if (aim.by === 'fade') scheduleOnRN(swapTo, to)
+    // What is above the field grows frame by frame, and a new move for each
+    // would never get under way.
+    else if (aim.by === 'step' && going.value != null) going.value = to
     else ride(to, aim.by === 'step', lead)
   }
 
@@ -932,13 +939,17 @@ function pageKeys(parts: Parts): {
           limit,
           nearest: false,
           was,
-          // A field that grows by a line, or is moved, keeps its foot in place
-          // on the screen: a fade would blink the text being typed.
-          by: !latest.current.reduced
-            ? 'motion'
-            : was != null || (change != null && change > 0)
+          // A field that is moved keeps its place on the screen, so the page
+          // goes with it. One that grows by a line keeps its foot in place: a
+          // fade would blink the text being typed.
+          by:
+            was != null
               ? 'step'
-              : 'fade'
+              : !latest.current.reduced
+                ? 'motion'
+                : change != null && change > 0
+                  ? 'step'
+                  : 'fade'
         }),
         () => held() === field
       )
@@ -1010,12 +1021,15 @@ function pageKeys(parts: Parts): {
     field.measureLayout(inner, (_x, y, _width, now) => {
       if (held() !== field) return
       const was = stood
-      stood = y
       const change = now - (tall ?? now)
       if (tall != null && Math.abs(change) < 0.5) {
-        if (was != null && Math.abs(y - was) >= 0.5) reveal(undefined, was)
+        // Less than that is kept for the next, or it would add up unseen.
+        if (was != null && Math.abs(y - was) < 0.5) return
+        stood = y
+        if (was != null) reveal(undefined, was)
         return
       }
+      stood = y
       // A line added or removed at the cursor moves the cursor with it, and
       // never out of the field.
       if (line != null)

@@ -791,6 +791,64 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(scroller().scrollTop).equals(0)
     })
 
+    /** What is above the field grows by `by` at each of `times` layouts. */
+    const growAbove = async (by: number, times: number): Promise<number[]> => {
+      const feet: number[] = []
+      for (let time = 0; time < times; time++) {
+        fields.low = { ...fields.low, y: fields.low.y + by }
+        content += by
+        await run(16)
+        feet.push(foot('low'))
+      }
+      return feet
+    }
+
+    it('keeps a field in place at each frame as what is above it eases taller', async () => {
+      await mount({ low: { y: 700, h: 48 } })
+      await focus('low')
+      await show(500)
+      const feet = await growAbove(10, 20)
+      // Never more than a few frames of the growth behind it.
+      expect(Math.max(...feet)).lessThanOrEqual(500 - GAP + 40)
+      await rest()
+      expect(foot('low')).closeTo(500 - GAP, 1)
+      // By less than half a point at a time, as an easing ends.
+      await growAbove(0.4, 10)
+      await rest()
+      expect(foot('low')).closeTo(500 - GAP, 1.1)
+      // Taken away from the field on the way, the page is left there.
+      await growAbove(10, 3)
+      await act(async () => {
+        ;(columnProp('onTouchStart') as () => void)()
+      })
+      for (const y of [300, 150, 0]) {
+        await act(async () => {
+          scrollTo(y)
+        })
+        await growAbove(10, 1)
+      }
+      await growAbove(10, 5)
+      await rest()
+      expect(scroller().scrollTop).equals(0)
+    })
+
+    it('takes a rise on its way on to where the field has been moved, without a jump', async () => {
+      await mount({ low: { y: 1200, h: 48 } })
+      await focus('low')
+      keyboardTop = 500
+      await tell('keyboardDidShow')
+      for (let turn = 0; turn < 60 && scroller().scrollTop < 40; turn++)
+        await run(4)
+      forget()
+      await growAbove(5, 2)
+      await rest()
+      expect(foot('low')).closeTo(500 - GAP, 1)
+      expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
+      expect(
+        strictlyBetween(offsets, offsets[0], offsets.at(-1)!)
+      ).length.greaterThan(3)
+    })
+
     // U14
     it('reveals though the phone lays the room out half a point short', async () => {
       await mount({ low: { y: 700, h: 48 } })
