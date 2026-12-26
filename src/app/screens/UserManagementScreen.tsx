@@ -25,7 +25,9 @@ import {
   useHeaderHandoff,
   useHeaderSlot
 } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
 import { listGap } from '../components/listGap'
+import { listState } from '../components/listStates'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { PersonSearchRow } from '../components/PersonSearchRow'
@@ -35,6 +37,7 @@ import {
   PinnedSpacer
 } from '../components/PinnedBands'
 import { useSceneReveals } from '../components/sceneShown'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { ActiveView, TabPages } from '../components/TabPages'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -75,6 +78,9 @@ const ROW_HEIGHT = { narrow: 104, wide: 60 }
 const ROW_GAP = listGap(theme => theme.spaceSmRem)
 /** How long typing pauses before the search is asked. */
 const SEARCH_PAUSE_MS = 500
+
+/** The space between a tab's parts. */
+const SECTION_GAP_REM = 0.75
 
 const rowId = (row: ActivityRow): string => row.id
 
@@ -223,7 +229,8 @@ function ActivityList(props: {
   note?: string
 }): React.ReactElement {
   const { kind, list, narrow, note } = props
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const { rows, loadMore } = list
   const renderRow = useCallback(
     (row: ActivityRow) => (
@@ -237,41 +244,53 @@ function ActivityList(props: {
   }, [loadMore])
   return (
     <View style={styles.section}>
-      {note != null && <Text style={styles.hint}>{note}</Text>}
-      {!narrow && rows.length > 0 && <ActivityHeader kind={kind} />}
-      <PagedList
-        data={rows}
-        keyOf={rowId}
-        renderItem={renderRow}
-        extraData={extraData}
-        estimatedItemSize={narrow ? ROW_HEIGHT.narrow : ROW_HEIGHT.wide}
-        separator={ROW_GAP}
-        empty={
-          <PagedListEmpty
-            list={list}
-            loadingLabel={
-              kind === 'logins' ? 'Loading logins' : 'Loading sessions'
+      <EasedSwap
+        id={note ?? ''}
+        open={note != null}
+        gap={theme.rem(SECTION_GAP_REM)}
+      >
+        <Text style={styles.hint}>{note}</Text>
+      </EasedSwap>
+      <StateCrossFade id={listState(list)} sequential>
+        <View style={styles.section}>
+          {!narrow && rows.length > 0 && <ActivityHeader kind={kind} />}
+          <PagedList
+            data={rows}
+            keyOf={rowId}
+            renderItem={renderRow}
+            extraData={extraData}
+            estimatedItemSize={narrow ? ROW_HEIGHT.narrow : ROW_HEIGHT.wide}
+            separator={ROW_GAP}
+            empty={
+              <PagedListEmpty
+                list={list}
+                loadingLabel={
+                  kind === 'logins' ? 'Loading logins' : 'Loading sessions'
+                }
+                spinnerStyle={styles.loading}
+                none={
+                  <Text style={styles.hint}>
+                    {kind === 'logins'
+                      ? 'No logins are recorded.'
+                      : 'No sessions are recorded yet.'}
+                  </Text>
+                }
+              />
             }
-            spinnerStyle={styles.loading}
-            none={
-              <Text style={styles.hint}>
-                {kind === 'logins'
-                  ? 'No logins are recorded.'
-                  : 'No sessions are recorded yet.'}
-              </Text>
+            footer={
+              <View>
+                <PagedListEnd list={list} />
+                {list.atEnd && rows.length > 0 && (
+                  <Text style={[styles.hint, styles.end]}>
+                    No older activity.
+                  </Text>
+                )}
+              </View>
             }
+            onEndReached={readOn}
           />
-        }
-        footer={
-          <View>
-            <PagedListEnd list={list} />
-            {list.atEnd && rows.length > 0 && (
-              <Text style={[styles.hint, styles.end]}>No older activity.</Text>
-            )}
-          </View>
-        }
-        onEndReached={readOn}
-      />
+        </View>
+      </StateCrossFade>
     </View>
   )
 }
@@ -341,6 +360,22 @@ function UserList(props: {
       })
   }, [chosen, personAttempt, reveals, client, beginPerson])
 
+  const shows =
+    chosen != null
+      ? personError !== ''
+        ? 'person failed'
+        : person == null
+          ? 'person loading'
+          : `person ${chosen}`
+      : asked === ''
+        ? 'hint'
+        : searchError !== ''
+          ? 'failed'
+          : found == null
+            ? 'looking'
+            : found.length === 0
+              ? 'none'
+              : 'results'
   return (
     <View style={styles.section}>
       <TextField
@@ -365,55 +400,70 @@ function UserList(props: {
               }
         }
       />
-      {chosen != null ? (
-        <PersonDetails
-          person={person}
-          error={personError}
-          onRetry={() => {
-            setPersonAttempt(value => value + 1)
-          }}
-          onEditAccount={onEditAccount}
-          onOpenGroup={onOpenGroup}
-        />
-      ) : asked === '' ? (
-        <Text style={styles.hint}>
-          Type a name or an email address to find a person.
-        </Text>
-      ) : searchError !== '' ? (
-        <View>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {searchError}
-          </Text>
-          <Button
-            label="Retry"
-            kind="text"
-            onPress={() => {
-              setSearchAttempt(value => value + 1)
-            }}
-          />
-        </View>
-      ) : found == null ? (
-        <Text style={styles.hint}>Looking for people…</Text>
-      ) : found.length === 0 ? (
-        <Text style={styles.hint}>No people match.</Text>
-      ) : (
-        <View style={styles.results}>
-          {found.map(row => (
-            <ListCard key={row.userId}>
-              <PersonSearchRow
-                userId={row.userId}
-                name={row.displayName}
-                avatarUrl={row.avatarUrl}
-                detail={row.email}
-                affiliations={row.affiliations}
+      <StateCrossFade id={shows} sequential>
+        {chosen != null ? (
+          personError !== '' ? (
+            <View>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {personError}
+              </Text>
+              <Button
+                label="Retry"
+                kind="text"
                 onPress={() => {
-                  setChosen(row.userId)
+                  setPersonAttempt(value => value + 1)
                 }}
               />
-            </ListCard>
-          ))}
-        </View>
-      )}
+            </View>
+          ) : person == null ? (
+            <Text style={styles.hint}>Loading…</Text>
+          ) : (
+            <PersonDetails
+              person={person}
+              onEditAccount={onEditAccount}
+              onOpenGroup={onOpenGroup}
+            />
+          )
+        ) : asked === '' ? (
+          <Text style={styles.hint}>
+            Type a name or an email address to find a person.
+          </Text>
+        ) : searchError !== '' ? (
+          <View>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {searchError}
+            </Text>
+            <Button
+              label="Retry"
+              kind="text"
+              onPress={() => {
+                setSearchAttempt(value => value + 1)
+              }}
+            />
+          </View>
+        ) : found == null ? (
+          <Text style={styles.hint}>Looking for people…</Text>
+        ) : found.length === 0 ? (
+          <Text style={styles.hint}>No people match.</Text>
+        ) : (
+          <View style={styles.results}>
+            {found.map(row => (
+              <ListCard key={row.userId}>
+                <PersonSearchRow
+                  userId={row.userId}
+                  name={row.displayName}
+                  avatarUrl={row.avatarUrl}
+                  detail={row.email}
+                  affiliations={row.affiliations}
+                  onPress={() => {
+                    setChosen(row.userId)
+                  }}
+                />
+              </ListCard>
+            ))}
+          </View>
+        )}
+      </StateCrossFade>
     </View>
   )
 }
@@ -450,24 +500,12 @@ function emailNote(row: {
 
 /** The chosen person: their card with its gear, addresses and affiliations. */
 function PersonDetails(props: {
-  person: PersonAdministration | undefined
-  error: string
-  onRetry: () => void
+  person: PersonAdministration
   onEditAccount: (userId: string) => void
   onOpenGroup: UserManagementScreenProps['onOpenGroup']
 }): React.ReactElement {
-  const { person, error, onRetry, onEditAccount, onOpenGroup } = props
+  const { person, onEditAccount, onOpenGroup } = props
   const styles = getStyles(useTheme())
-  if (error !== '')
-    return (
-      <View>
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-        <Button label="Retry" kind="text" onPress={onRetry} />
-      </View>
-    )
-  if (person == null) return <Text style={styles.hint}>Loading…</Text>
   const primary = person.emails.find(row => row.isPrimary) ?? person.emails[0]
   return (
     <View style={styles.section}>
@@ -530,7 +568,7 @@ function PersonDetails(props: {
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  section: { gap: theme.rem(0.75) },
+  section: { gap: theme.rem(SECTION_GAP_REM) },
   results: { gap: theme.rem(theme.spaceSmRem) },
   title: {
     color: theme.primaryTextColor,

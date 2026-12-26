@@ -35,6 +35,7 @@ await build({
     __DEV__: 'false',
     global: 'globalThis',
     TS_API_BASE_URL: JSON.stringify('/api/v1'),
+    TS_PASSWORD_WORKER_URL: JSON.stringify('/password.js'),
     'process.env': '{}',
     'process.env.NODE_ENV': JSON.stringify('production'),
     'process.env.TS_SENTRY_DSN': JSON.stringify('')
