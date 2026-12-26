@@ -259,7 +259,7 @@ function visits(home: Member, away: Member): number {
       date >= startsOn &&
       date <= endsOn &&
       !closed.has(date) &&
-      (windows.length === 0 || periodOn(windows, date) != null)
+      periodOn(windows, date) != null
     )
       slots += starts
   const visitors = away.teams.filter(

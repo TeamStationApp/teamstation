@@ -1143,11 +1143,9 @@ TEST_CASE("a visitor never plays between its own division's date windows") {
   run.divisions[2].blackouts = {"2027-03-31"};
   outside.erase(march31);
   CHECK(visits() == outside);
-  // A division with no windows is held to its dates and blackout days alone.
+  // With no windows it plays on no day.
   run.divisions[2].windows.clear();
-  std::set<int> dates = all;
-  dates.erase(march31);
-  CHECK(visits() == dates);
+  CHECK(visits().empty());
 
   // Westside plays in April only: neither can visit the other.
   run.divisions[2].blackouts.clear();
@@ -1160,6 +1158,50 @@ TEST_CASE("a visitor never plays between its own division's date windows") {
   CHECK(lines.size() == 8);
   for (const json::Value* line : lines)
     CHECK(fixtures::text(line->find("rule")) == "noSharedTimes");
+}
+
+TEST_CASE("a visitors' division with no date windows leaves the crossovers unmet with a cause, never refused") {
+  // Eastside plays nothing but crossovers.
+  Run run = fixtures::twoLeagues(4, 6, 2);
+  run.divisions[2].regularGames = 2;
+  run.divisions[2].windows.clear();
+  const json::Value built = fixtures::build(run);
+  CHECK(fixtures::text(built.find("kind")) == "options");
+  CHECK(built.find("blocking")->isNull());
+  const json::Value& option = firstOption(built);
+  for (const auto& [team, tally] : checked(run, option)) {
+    CHECK(tally.crossovers() == 0);
+    CHECK(tally.games == 4);
+  }
+  const auto lines = unmetOf(option, "interleague");
+  CHECK(lines.size() == 8);
+  for (const json::Value* line : lines)
+    CHECK(fixtures::text(line->find("rule")) == "noSharedTimes");
+
+  // Placed again beside a game of Westside's own: that one alone has a place.
+  run.required = true;
+  run.matchups = {{"crossover", "sea_westmajors", "tem_westmajors_1", "tem_eastmajors_1"},
+                  {"own", "sea_westmajors", "tem_westmajors_2", "tem_westmajors_3"}};
+  const json::Value again = fixtures::build(run);
+  CHECK(again.find("blocking")->isNull());
+  const json::Value& rest = firstOption(again);
+  checked(run, rest);
+  REQUIRE(rest.find("games")->array.size() == 1);
+  CHECK(fixtures::text(rest.find("games")->array.front().find("key")) == "own");
+  const auto required = unmetOf(rest, "required");
+  REQUIRE(required.size() == 1);
+  CHECK(fixtures::number(required[0]->find("unplaced")) == 1);
+  const json::Value* cause = required[0]->find("cause");
+  CHECK(fixtures::text(cause->find("rule")) == "teamOpenDates");
+  CHECK(fixtures::text(cause->find("teamId")) == "tem_eastmajors_1");
+
+  // The crossover alone: nothing to place, for the same cause.
+  run.matchups.pop_back();
+  const json::Value alone = fixtures::build(run);
+  CHECK(fixtures::text(alone.find("kind")) == "options");
+  CHECK(alone.find("options")->array.empty());
+  CHECK(fixtures::text(alone.find("blocking")->find("rule")) == "teamOpenDates");
+  CHECK(fixtures::text(alone.find("blocking")->find("teamId")) == "tem_eastmajors_1");
 }
 
 TEST_CASE("divisions of nothing but crossovers that never overlap are blocked, with the cause") {

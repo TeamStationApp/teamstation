@@ -108,9 +108,9 @@ describe('division groups: the size of a run’s model', function () {
       { from: '2027-03-01', until: '2027-03-31', hours }
     ]
     expect(runColumns(run)).equals(300 + 180 + 2 * 4 * 180)
-    // With no windows it hosts nothing, and its own dates alone hold it.
+    // With no windows it plays on no day: Westside's own games alone.
     settings.windows = []
-    expect(runColumns(run)).equals(300 + 4 * 300)
+    expect(runColumns(run)).equals(300)
   })
 
   it('counts only the teams of a partial run, and a field no league’s times open as nothing', function () {

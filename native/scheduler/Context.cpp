@@ -118,13 +118,12 @@ bool contains(const std::vector<int>& values, int value) {
 }
 
 // `DivisionContext::playDays`: the days of its date windows but its blackout
-// days, as the server's rules read them. With no date windows, all its dates
-// count: it has no games of its own, and the app builds no run with it.
+// days, and so none with no windows, as the server's rules read them
+// (`closed`, src/server/autoScheduler/rules.ts).
 std::vector<uint8_t> playDaysOf(const Settings& settings) {
   std::vector<uint8_t> days;
   for (int day = settings.startsOn; day <= settings.endsOn; ++day) {
-    const bool within =
-        settings.windows.empty() || periodOn(settings.windows, day) != nullptr;
+    const bool within = periodOn(settings.windows, day) != nullptr;
     days.push_back(within && !contains(settings.blackouts, day) ? 1 : 0);
   }
   return days;
