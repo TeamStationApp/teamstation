@@ -1,4 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   ActivityIndicator,
   type NativeScrollEvent,
@@ -60,7 +70,7 @@ import { CrossFade } from '../components/CrossFade'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { NameLine } from '../components/NameLine'
 import { PickerDialog, useKeptDialog } from '../components/PickerDialog'
-import { Reveal } from '../components/Reveal'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { TabPages } from '../components/TabPages'
 import { useConfirmedAction } from '../components/useConfirmedAction'
@@ -72,18 +82,21 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
   ALL_GAMES,
   awayDivisions,
-  type CalendarWeek,
   calendarWeeks,
   crossoverLine,
   dayHeader,
   divisionLabels,
   fieldLabels,
   filteredGames,
+  type GameWords,
   normalizeFilter,
   type PreviewFilter,
   sameFilter,
+  sameGameWords,
+  sameWeekWords,
   weekAnchor,
-  weekTitle
+  type WeekWords,
+  weekWords
 } from './schedulePreviewCalendar'
 
 type Tab = 'schedule' | 'fairness'
@@ -220,109 +233,338 @@ function Line({
   )
 }
 
+/** Whether the page waits for an answer, which each game's ✕ alone reads. */
+const Busy = createContext(false)
+
+/**
+ * A game's ✕. Not while a publish, recalculation or added game is on its way,
+ * whose answer would land after this one.
+ */
+function RejectButton({
+  label,
+  onPress
+}: {
+  label: string
+  onPress: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const busy = useContext(Busy)
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={busy}
+      style={({ pressed }) => [
+        styles.reject,
+        pressed && styles.rejectPressed,
+        busy && styles.rejectBusy
+      ]}
+      onPress={onPress}
+    >
+      <ButtonIcon name="close">
+        <Text style={styles.rejectGlyph}>✕</Text>
+      </ButtonIcon>
+    </Pressable>
+  )
+}
+
+/** One game's box, drawn again only when what it says changes. */
+const GameBox = memo(
+  function GameBox({
+    words,
+    onReject
+  }: {
+    words: GameWords
+    onReject: (gameKey: string) => void
+  }): React.ReactElement {
+    const theme = useTheme()
+    const styles = getStyles(theme)
+    const { state, reject } = words
+    // What it said as it was first drawn stands; a line it gains grows in.
+    const first = useRef(state)
+    const stateLine =
+      state == null ? null : <Text style={styles.boxDetail}>{state}</Text>
+    return (
+      <View style={styles.box} testID="preview-game">
+        <View style={styles.boxTop}>
+          <Text style={styles.boxTime}>{words.time}</Text>
+        </View>
+        {/* Wrapped, never cut: two fields at one park differ at the end. */}
+        <Text style={styles.boxDetail}>{words.place}</Text>
+        {words.division != null && (
+          <Text style={styles.boxDetail}>{words.division}</Text>
+        )}
+        {words.crossover != null && (
+          <Text style={styles.boxDetail} testID="preview-crossover">
+            {words.crossover}
+          </Text>
+        )}
+        {stateLine != null &&
+          (first.current === state ? (
+            stateLine
+          ) : (
+            <Reveal appear gapBefore={theme.rem(BOX_GAP_REM)}>
+              {stateLine}
+            </Reveal>
+          ))}
+        {/* The away team over the home team, as a score line reads. */}
+        <Text style={styles.boxTeam} numberOfLines={2}>
+          {words.away} @
+        </Text>
+        <View style={styles.boxBottom}>
+          <Text style={[styles.boxTeam, styles.boxHome]} numberOfLines={2}>
+            {words.home}
+          </Text>
+          {words.exhibition && (
+            <View style={styles.exhibition} accessibilityLabel="Exhibition">
+              <Text style={styles.exhibitionText}>EXH</Text>
+            </View>
+          )}
+        </View>
+        {/*
+          Last, so it is drawn over the box: a 44-point target in the box's
+          top right corner, wholly inside it, whatever lies beneath.
+        */}
+        {reject != null && (
+          <RejectButton
+            label={reject}
+            onPress={() => {
+              onReject(words.key)
+            }}
+          />
+        )}
+      </View>
+    )
+  },
+  (was, now) =>
+    was.onReject === now.onReject && sameGameWords(was.words, now.words)
+)
+
+/** The scrollers of a calendar's weeks, which move sideways together. */
+interface Together {
+  all: Set<React.ComponentRef<typeof ScrollView>>
+  /** Where they stand. */
+  x: React.RefObject<number>
+}
+
+/** A week's day headers, or its rows (`leads`), which a swipe scrolls. */
+function Sideways({
+  together,
+  leads = false,
+  children
+}: {
+  together: Together
+  leads?: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  useLayoutEffect(() => {
+    const own = scroller.current
+    if (own == null) return
+    together.all.add(own)
+    own.scrollTo({ x: together.x.current, animated: false })
+    return () => {
+      together.all.delete(own)
+    }
+  }, [together])
+  const follow = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      const x = event.nativeEvent.contentOffset.x
+      if (Math.abs(x - together.x.current) < 1) return
+      together.x.current = x
+      for (const each of together.all) each.scrollTo({ x, animated: false })
+    },
+    [together]
+  )
+  return leads ? (
+    <ScrollView
+      horizontal
+      ref={scroller}
+      onScroll={follow}
+      scrollEventThrottle={16}
+    >
+      {children}
+    </ScrollView>
+  ) : (
+    <ScrollView
+      horizontal
+      scrollEnabled={false}
+      showsHorizontalScrollIndicator={false}
+      ref={scroller}
+    >
+      {children}
+    </ScrollView>
+  )
+}
+
+/** One week's games, a row for each game on its busiest day. */
+const WeekRows = memo(function WeekRows({
+  rows,
+  width,
+  together,
+  onReject
+}: {
+  rows: WeekWords['rows']
+  width: number
+  together: Together
+  onReject: (gameKey: string) => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <Sideways together={together} leads>
+      <View style={[styles.weekRows, { width }]}>
+        {rows.map((row, index) => (
+          <View key={index} style={styles.weekRow} testID="preview-week-row">
+            {row.map((words, day) =>
+              words == null ? (
+                <View key={day} style={styles.emptyCell} />
+              ) : (
+                <View key={day} style={styles.cell}>
+                  <GameBox words={words} onReject={onReject} />
+                </View>
+              )
+            )}
+          </View>
+        ))}
+      </View>
+    </Sideways>
+  )
+})
+
+interface PreviewWeekProps {
+  week: WeekWords
+  /** The last of the calendar, with no gap under it. */
+  last: boolean
+  /** Off once its last game has gone: it fades, and leaves no room. */
+  shown: boolean
+  /** It comes, rather than standing at once. */
+  fresh: boolean
+  width: number
+  together: Together
+  headPin?: StyleProp<ViewStyle>
+  onReject: (gameKey: string) => void
+}
+
+/**
+ * A week, drawn again only when something in it changes. Other games in it
+ * fade in over the old ones, and the weeks under it ease to where they go.
+ */
+const PreviewWeek = memo(
+  function PreviewWeek({
+    week,
+    last,
+    shown,
+    fresh,
+    width,
+    together,
+    headPin,
+    onReject
+  }: PreviewWeekProps): React.ReactElement {
+    const styles = getStyles(useTheme())
+    return (
+      <Reveal resizes swaps appear={fresh}>
+        <CrossFade
+          id={shown ? 'shown' : 'gone'}
+          style={shown && !last && styles.weekGap}
+        >
+          {shown && (
+            <View style={styles.week} testID="preview-week">
+              <View
+                style={[styles.weekHead, headPin]}
+                testID="preview-week-head"
+              >
+                <CrossFade id={week.title}>
+                  <Text style={styles.weekTitle} testID="preview-week-title">
+                    {week.title}
+                  </Text>
+                </CrossFade>
+                <Sideways together={together}>
+                  <View
+                    style={[styles.weekRow, { width }]}
+                    testID="preview-week-days"
+                  >
+                    {week.days.map(day => (
+                      <View key={day} style={styles.cell}>
+                        <Text style={styles.dayHeader}>{dayHeader(day)}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </Sideways>
+              </View>
+              <CrossFade id={week.mark}>
+                <WeekRows
+                  rows={week.rows}
+                  width={width}
+                  together={together}
+                  onReject={onReject}
+                />
+              </CrossFade>
+            </View>
+          )}
+        </CrossFade>
+      </Reveal>
+    )
+  },
+  // Not `fresh`, which only its first draw reads.
+  (was, now) =>
+    was.last === now.last &&
+    was.shown === now.shown &&
+    was.width === now.width &&
+    was.together === now.together &&
+    was.headPin === now.headPin &&
+    was.onReject === now.onReject &&
+    sameWeekWords(was.week, now.week)
+)
+
+const mondayOf = (week: WeekWords): string => week.monday
+
 /**
  * The weeks of a schedule, one under another. Each week's day headers and
  * rows scroll sideways in a scroller of their own, outside which the header
  * can stick; the scrollers move together, and a calendar that takes another's
- * place starts where that one stood (`scrollX`).
+ * place starts where that one stood (`scrollX`). A game that comes or goes
+ * changes its own week alone, and a week comes with its first game and goes
+ * with its last.
  */
-function PreviewCalendar({
+const PreviewCalendar = memo(function PreviewCalendar({
   weeks,
   width,
   scrollX,
   headPin,
-  box
+  onReject
 }: {
-  weeks: CalendarWeek[]
+  weeks: WeekWords[]
   width: number
   scrollX: React.RefObject<number>
   /** What holds a week's header under the pinned rows. */
   headPin?: StyleProp<ViewStyle>
-  box: (game: PlannedGame) => React.ReactElement
+  onReject: (gameKey: string) => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const scrollers = useRef(
-    new Map<string, React.ComponentRef<typeof ScrollView>>()
-  )
-  const register = useCallback(
-    (id: string) =>
-      (scroller: React.ComponentRef<typeof ScrollView> | null): void => {
-        if (scroller == null) {
-          scrollers.current.delete(id)
-          return
-        }
-        scrollers.current.set(id, scroller)
-        scroller.scrollTo({ x: scrollX.current, animated: false })
-      },
+  const together = useMemo<Together>(
+    () => ({ all: new Set(), x: scrollX }),
     [scrollX]
   )
-  const followSideways = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
-      const x = event.nativeEvent.contentOffset.x
-      if (Math.abs(x - scrollX.current) < 1) return
-      scrollX.current = x
-      for (const scroller of scrollers.current.values())
-        scroller.scrollTo({ x, animated: false })
-    },
-    [scrollX]
-  )
+  // One that has gone keeps its place, empty, should a game come back to it.
+  const { entries } = useLeaving(weeks, mondayOf)
+  const last = weeks.at(-1)?.monday
   return (
-    <View style={styles.calendar}>
-      {weeks.map(week => (
-        <View key={week.number} style={styles.week} testID="preview-week">
-          <View style={[styles.weekHead, headPin]} testID="preview-week-head">
-            <Text style={styles.weekTitle} testID="preview-week-title">
-              {weekTitle(week)}
-            </Text>
-            <ScrollView
-              horizontal
-              scrollEnabled={false}
-              showsHorizontalScrollIndicator={false}
-              ref={register(`days-${week.number}`)}
-            >
-              <View
-                style={[styles.weekRow, { width }]}
-                testID="preview-week-days"
-              >
-                {week.days.map(day => (
-                  <View key={day} style={styles.cell}>
-                    <Text style={styles.dayHeader}>{dayHeader(day)}</Text>
-                  </View>
-                ))}
-              </View>
-            </ScrollView>
-          </View>
-          <ScrollView
-            horizontal
-            ref={register(`rows-${week.number}`)}
-            onScroll={followSideways}
-            scrollEventThrottle={16}
-          >
-            <View style={[styles.weekRows, { width }]}>
-              {week.rows.map((row, index) => (
-                <View
-                  key={index}
-                  style={styles.weekRow}
-                  testID="preview-week-row"
-                >
-                  {row.map((game, day) => (
-                    <View key={day} style={styles.cell}>
-                      {game == null ? (
-                        <View style={styles.emptyBox} />
-                      ) : (
-                        box(game)
-                      )}
-                    </View>
-                  ))}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-        </View>
+    <View>
+      {entries.map(({ key, item, shown, fresh }) => (
+        <PreviewWeek
+          key={key}
+          week={item}
+          last={key === last}
+          shown={shown}
+          fresh={fresh}
+          width={width}
+          together={together}
+          headPin={headPin}
+          onReject={onReject}
+        />
       ))}
     </View>
   )
-}
+})
 
 /**
  * A preview of a league's schedule, or of one it shares with the leagues of
@@ -446,26 +688,6 @@ export function SchedulePreviewScreen({
     const { filter, choices } = normalizeFilter(chosen, preview, games, away)
     const zone = viewerTimezone()
     const shown = filteredGames(games, filter, away)
-    const weeks = calendarWeeks(shown, {
-      firstDay: weekAnchor(preview, games, filter.divisionId, zone, away),
-      zone
-    })
-    // Each drawn game's two times, worked out once rather than per render.
-    const fieldZones = new Map(
-      preview.fields.map(field => [field.id, field.timezone])
-    )
-    const times = new Map(
-      shown.map(game => {
-        const fieldZone = fieldZones.get(game.fieldId)
-        return [
-          game.key,
-          {
-            box: boxTimeLabel(game, fieldZone, zone),
-            full: gameTimeLabel(game, fieldZone, zone)
-          }
-        ]
-      })
-    )
     const states = new Map(
       preview.published.map(game => [game.gameKey, game.state])
     )
@@ -475,23 +697,81 @@ export function SchedulePreviewScreen({
       if (state != null && state !== 'scheduled')
         stateLabels.set(key, STATE_LABELS[state])
     }
+    const fields = new Map(preview.fields.map(field => [field.id, field]))
+    const places = fieldLabels(preview.fields)
+    const names = new Map(preview.teams.map(team => [team.id, team.name]))
+    /** Each division's name, in the order of the pills. */
+    const divisions = divisionLabels(preview)
+    const several = (preview.leagues?.length ?? 0) > 1
+    // Whether a game still stands where it was placed, to be rejected.
+    const stands = (state: PublishedState | undefined): boolean =>
+      state === 'scheduled' || state === 'awaiting'
+    // Each drawn game's words, worked out once rather than per render.
+    const wordsOf = (game: PlannedGame): GameWords => {
+      const field = fields.get(game.fieldId)
+      const home = names.get(game.homeTeamId) ?? 'A team'
+      const visitor = names.get(game.awayTeamId) ?? 'A team'
+      const awayDivision = away.get(game.key)
+      const canReject =
+        preview.status === 'open' ||
+        (preview.status === 'published' && stands(states.get(game.key)))
+      return {
+        key: game.key,
+        time: boxTimeLabel(game, field?.timezone, zone),
+        place:
+          field == null
+            ? ''
+            : `${places.get(field.id)} · ${fieldSizeLabel(game.size)}`,
+        division: several ? divisions.get(game.divisionId) : undefined,
+        crossover:
+          awayDivision == null
+            ? undefined
+            : crossoverLine(preview, game.divisionId, awayDivision, visitor),
+        away: visitor,
+        home,
+        exhibition: game.exhibition,
+        state: stateLabels.get(game.key),
+        reject: canReject
+          ? `Reject ${visitor} at ${home}, ${gameTimeLabel(game, field?.timezone, zone)}`
+          : undefined
+      }
+    }
+    const settled = ({ key }: PlannedGame): string => {
+      const state = states.get(key)
+      return state == null || stands(state) ? '' : ` ${state}`
+    }
     return {
       filter,
       choices,
-      weeks,
-      times,
-      away,
-      labels: fieldLabels(preview.fields),
-      states,
-      stateLabels,
+      weeks: calendarWeeks(shown, {
+        firstDay: weekAnchor(preview, games, filter.divisionId, zone, away),
+        zone
+      }).map(week => weekWords(week, wordsOf, settled)),
+      fields,
+      names,
       // What the boxes say of where their games stand.
       standing: [...stateLabels].join(' '),
-      divisions: divisionLabels(preview)
+      divisions
     }
   }, [preview, games, chosen])
   // A choice put back to all stays put back: the field whose last game was
   // rejected does not come back chosen when a game returns to it.
   if (view != null && !sameFilter(view.filter, chosen)) setChosen(view.filter)
+  // Asks about the game of a box's ✕, by the page as it is when it is pressed.
+  const askReject = useRef<(gameKey: string) => void>(undefined)
+  const handleReject = useCallback((gameKey: string): void => {
+    askReject.current?.(gameKey)
+  }, [])
+  // On the web a week's header is sticky under the pinned rows, within its
+  // own week, so the next week's header pushes it away.
+  const weekHeadTop = head.headerHeight + pinnedHeight
+  const weekHeadPin = useMemo(
+    () =>
+      Platform.OS === 'web'
+        ? webStyle({ position: 'sticky', top: weekHeadTop, zIndex: 1 })
+        : undefined,
+    [weekHeadTop]
+  )
   const run = useCallback(async (work: () => Promise<void>): Promise<void> => {
     setBusy(true)
     setError('')
@@ -542,15 +822,10 @@ export function SchedulePreviewScreen({
         {waiting}
       </Screen>
     )
-  const names = new Map(preview.teams.map(team => [team.id, team.name]))
+  const { filter, choices, weeks, fields, names, divisions } = view
   const teamName = (id: string): string => names.get(id) ?? 'A team'
-  const fields = new Map(preview.fields.map(field => [field.id, field]))
-  /** Each division's name, in the order of the pills. */
-  const divisions = view.divisions
-  const several = (preview.leagues?.length ?? 0) > 1
   const open = preview.status === 'open'
   const shownOption = preview.options[option]
-  const { filter, choices, weeks, times, states, stateLabels } = view
   // The viewed option's rejected games, still to be placed again.
   const rejectedHere =
     open && preview.edits.option === option
@@ -587,7 +862,9 @@ export function SchedulePreviewScreen({
       if (next != null) onOpenPreview(next.id)
     }).catch(() => undefined)
   }
-  const confirmReject = (game: PlannedGame): void => {
+  askReject.current = gameKey => {
+    const game = games.find(({ key }) => key === gameKey)
+    if (game == null) return
     const field = fields.get(game.fieldId)
     const matchup = `${teamName(game.awayTeamId)} at ${teamName(game.homeTeamId)}`
     confirmation.open({
@@ -613,97 +890,10 @@ export function SchedulePreviewScreen({
       }
     })
   }
-  const box = (game: PlannedGame): React.ReactElement => {
-    const field = fields.get(game.fieldId)
-    const state = states.get(game.key)
-    const stateLabel = stateLabels.get(game.key)
-    const canReject =
-      open || (published && (state === 'scheduled' || state === 'awaiting'))
-    const matchup = `${teamName(game.awayTeamId)} at ${teamName(game.homeTeamId)}`
-    const time = times.get(game.key)
-    const awayDivision = view.away.get(game.key)
-    return (
-      <View style={styles.box} testID="preview-game">
-        <View style={styles.boxTop}>
-          <Text style={styles.boxTime}>{time?.box}</Text>
-        </View>
-        {/* Wrapped, never cut: two fields at one park differ at the end. */}
-        <Text style={styles.boxDetail}>
-          {field == null ? '' : view.labels.get(field.id)}
-          {field == null ? '' : ` · ${fieldSizeLabel(game.size)}`}
-        </Text>
-        {several && (
-          <Text style={styles.boxDetail}>{divisions.get(game.divisionId)}</Text>
-        )}
-        {awayDivision != null && (
-          <Text style={styles.boxDetail} testID="preview-crossover">
-            {crossoverLine(
-              preview,
-              game.divisionId,
-              awayDivision,
-              teamName(game.awayTeamId)
-            )}
-          </Text>
-        )}
-        {stateLabel != null && (
-          <Text style={styles.boxDetail}>{stateLabel}</Text>
-        )}
-        {/* The away team over the home team, as a score line reads. */}
-        <Text style={styles.boxTeam} numberOfLines={2}>
-          {teamName(game.awayTeamId)} @
-        </Text>
-        <View style={styles.boxBottom}>
-          <Text style={[styles.boxTeam, styles.boxHome]} numberOfLines={2}>
-            {teamName(game.homeTeamId)}
-          </Text>
-          {game.exhibition && (
-            <View style={styles.exhibition} accessibilityLabel="Exhibition">
-              <Text style={styles.exhibitionText}>EXH</Text>
-            </View>
-          )}
-        </View>
-        {/*
-          Last, so it is drawn over the box: a 44-point target in the box's
-          top right corner, wholly inside it, whatever lies beneath.
-        */}
-        {canReject && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Reject ${matchup}, ${time?.full}`}
-            // Not while a publish, recalculation or added game is on its
-            // way, whose answer would land after this one.
-            disabled={busy}
-            style={({ pressed }) => [
-              styles.reject,
-              pressed && styles.rejectPressed,
-              busy && styles.rejectBusy
-            ]}
-            onPress={() => {
-              confirmReject(game)
-            }}
-          >
-            <ButtonIcon name="close">
-              <Text style={styles.rejectGlyph}>✕</Text>
-            </ButtonIcon>
-          </Pressable>
-        )}
-      </View>
-    )
-  }
   const calendarWidth = Math.max(
     paneWidth ?? 0,
     theme.rem(7 * COLUMN_REM + 6 * COLUMN_GAP_REM)
   )
-  // On the web a week's header is sticky under the pinned rows, within its
-  // own week, so the next week's header pushes it away.
-  const weekHeadPin =
-    Platform.OS === 'web'
-      ? webStyle({
-          position: 'sticky',
-          top: head.headerHeight + pinnedHeight,
-          zIndex: 1
-        })
-      : undefined
   const divisionPills = (
     all: boolean
   ): Array<{ id: string; label: string }> => [
@@ -712,13 +902,20 @@ export function SchedulePreviewScreen({
   ]
   const named = (pills: ReadonlyArray<{ id: string }>): string =>
     pills.map(({ id }) => id).join('|')
-  // What the calendar draws: other games cross-fade in under another name.
-  const { rejectedGameKeys, addedGames } = preview.edits
-  const drawn = [
+  // Another option's calendar, or another filter's, fades in whole; a game
+  // that comes, goes or changes in it does so in its own week.
+  const chart = [
     option,
     filter.divisionId ?? ALL,
     filter.teamId ?? ALL,
     filter.fieldId ?? ALL,
+    weeks.length === 0
+  ].join('|')
+  // All that can change its height: with Reduce Motion on the page's parts
+  // fade as one for any of it.
+  const { rejectedGameKeys, addedGames } = preview.edits
+  const drawn = [
+    chart,
     rejectedGameKeys.length + addedGames.length,
     view.standing
   ].join('|')
@@ -964,19 +1161,21 @@ export function SchedulePreviewScreen({
                           >
                             {paneWidth != null && (
                               <Reveal resizes swaps>
-                                <CrossFade id={drawn}>
+                                <CrossFade id={chart}>
                                   {weeks.length === 0 ? (
                                     <Text style={styles.meta}>
                                       No games match these filters.
                                     </Text>
                                   ) : (
-                                    <PreviewCalendar
-                                      weeks={weeks}
-                                      width={calendarWidth}
-                                      scrollX={scrollX}
-                                      headPin={weekHeadPin}
-                                      box={box}
-                                    />
+                                    <Busy.Provider value={busy}>
+                                      <PreviewCalendar
+                                        weeks={weeks}
+                                        width={calendarWidth}
+                                        scrollX={scrollX}
+                                        headPin={weekHeadPin}
+                                        onReject={handleReject}
+                                      />
+                                    </Busy.Provider>
                                   )}
                                 </CrossFade>
                               </Reveal>
@@ -1368,6 +1567,15 @@ function AddGameSheet({
 /** The narrowest a day's column gets before the weeks scroll sideways. */
 const COLUMN_REM = 6.75
 const COLUMN_GAP_REM = 0.375
+/** Between a game box's lines. */
+const BOX_GAP_REM = 0.125
+
+const columnOf = (theme: Theme): ViewStyle => ({
+  flexGrow: 1,
+  flexShrink: 1,
+  flexBasis: theme.rem(1),
+  minWidth: 0
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(1) },
@@ -1437,9 +1645,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   // The weeks, one under another. Each week's columns share the pane's
   // width, or scroll sideways together on a phone.
-  calendar: {
-    gap: theme.rem(1.25)
-  },
+  weekGap: { paddingBottom: theme.rem(1.25) },
   week: { gap: theme.rem(COLUMN_GAP_REM) },
   // The page shows through nowhere: rows scroll under a stuck header.
   weekHead: {
@@ -1457,24 +1663,23 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexDirection: 'row' as const,
     gap: theme.rem(COLUMN_GAP_REM)
   },
-  cell: {
-    flex: 1,
-    flexBasis: 0,
-    minWidth: 0
+  // A day's column. Each starts from the same width, past what its borders
+  // take, so an empty one, which has some, is no wider than the rest.
+  cell: columnOf(theme),
+  // A day with no game in a row, as tall as the row.
+  emptyCell: {
+    ...columnOf(theme),
+    minHeight: theme.rem(5),
+    borderRadius: theme.rem(0.5),
+    borderWidth: 1,
+    borderStyle: 'dashed' as const,
+    borderColor: theme.defaultBorderColor
   },
   dayHeader: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.6875),
     color: theme.secondaryTextColor,
     textAlign: 'center' as const
-  },
-  emptyBox: {
-    flex: 1,
-    minHeight: theme.rem(5),
-    borderRadius: theme.rem(0.5),
-    borderWidth: 1,
-    borderStyle: 'dashed' as const,
-    borderColor: theme.defaultBorderColor
   },
   box: {
     flex: 1,
@@ -1483,7 +1688,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderWidth: 1,
     borderColor: theme.defaultBorderColor,
     padding: theme.rem(0.5),
-    gap: theme.rem(0.125)
+    gap: theme.rem(BOX_GAP_REM)
   },
   // Room on the right for the ✕ drawn over the box's corner.
   boxTop: {

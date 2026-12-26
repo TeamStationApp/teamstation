@@ -60,6 +60,17 @@ function addGameShown(): boolean {
   )
 }
 
+/** Whether the views are the very same ones. */
+const same = (now: HTMLElement[], before: HTMLElement[]): boolean =>
+  now.length === before.length &&
+  now.every((node, index) => node === before[index])
+
+/** What a view was last drawn with: the same object until it is drawn again. */
+function drawnWith(node: HTMLElement): unknown {
+  const key = Object.keys(node).find(name => name.startsWith('__reactProps'))!
+  return (node as unknown as Record<string, unknown>)[key]
+}
+
 /** Whether Recalculate is drawn greyed out. */
 function recalculateDisabled(): boolean {
   const button = [
@@ -917,15 +928,47 @@ describe('a schedule preview', () => {
     })
 
     it('says in its box that a game waits for approval, and in no other', async () => {
-      await show(fakeClient(previewOf()).client)
-      const before = { boxes: boxes(), week: weeks()[0] }
-      await tapText('Publish this option')
-      await settle(20)
-      const [one, two] = boxes()
-      expect(one).equals(before.boxes[0])
-      expect(before.boxes[1]).not.includes('Waiting for approval')
-      expect(two).includes('Waiting for approval')
-      expect(leaves(before.week)).equals(true)
+      const line = (): HTMLElement =>
+        [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+          node => node.textContent === 'Waiting for approval'
+        )!
+      const clock = installFrameClock()
+      const undoLayout = layOutEach(node =>
+        node.textContent === 'Waiting for approval' ? 18 : 40
+      )
+      try {
+        await show(fakeClient(previewOf()).client)
+        await runFrames(clock, 400)
+        const games = standing('[data-testid="preview-game"]')
+        const before = {
+          boxes: boxes(),
+          weeks: weeks(),
+          drawn: games.map(drawnWith)
+        }
+        expect(before.boxes[1]).not.includes('Waiting for approval')
+        await tapText('Publish this option')
+        await settle(20)
+        const [one, two] = boxes()
+        expect(one).equals(before.boxes[0])
+        expect(two).includes('Waiting for approval')
+        // Every box stands where it stood, and the other is not drawn again.
+        const now = standing('[data-testid="preview-game"]')
+        expect([same(now, games), same(weeks(), before.weeks)]).deep.equals([
+          true,
+          true
+        ])
+        expect(drawnWith(games[0]) === before.drawn[0]).equals(true)
+        expect(drawnWith(games[1]) === before.drawn[1]).equals(false)
+        // Its line grows in, moving what is under it.
+        const grows = line().parentElement!.parentElement!.style
+        expect(Number(grows.opacity)).lessThan(0.5)
+        expect(parseFloat(grows.height)).lessThan(9)
+        await runFrames(clock, 400)
+        expect([grows.opacity, grows.height]).deep.equals(['1', 'auto'])
+      } finally {
+        undoLayout()
+        clock.restore()
+      }
     })
 
     it('says in its box that a game was rejected after', async () => {
@@ -933,6 +976,8 @@ describe('a schedule preview', () => {
       const before = boxes()
       await tapText('Publish this option')
       await settle(400)
+      const rows = standing('[data-testid="preview-week-row"]')
+      const stood = weeks()
       await tapLabel(
         standing('[aria-label^="Reject "]')[0].getAttribute('aria-label')!
       )
@@ -941,6 +986,9 @@ describe('a schedule preview', () => {
       const [one, two] = boxes()
       expect(one).includes('Rejected')
       expect(two).equals(before[1])
+      // Its week fades to it where it stands; the other is left alone.
+      expect(same(weeks(), stood)).equals(true)
+      expect(rows.map(row => leaves(row))).deep.equals([true, false])
       // Only the other can still be rejected.
       expect(standing('[aria-label^="Reject "]').length).equals(1)
     })
@@ -1455,6 +1503,14 @@ describe('a schedule preview', () => {
       ].map(tab => tab.textContent!)
     const boxes = (): string[] =>
       standing('[data-testid="preview-game"]').map(box => box.textContent!)
+    const rejectGame = async (team: string): Promise<void> => {
+      const target = standing('[aria-label^="Reject "]').find(node =>
+        node.getAttribute('aria-label')!.includes(team)
+      )!
+      await tapLabel(target.getAttribute('aria-label')!)
+      await tapText('Reject')
+      await settle(20)
+    }
 
     it('names each division’s league, the league it was built for first, in one strip', async () => {
       await show(fakeClient(together()).client)
@@ -1575,25 +1631,18 @@ describe('a schedule preview', () => {
       }
     })
 
-    it('cross-fades the games for a pill, a reject and an add, and for none that match', async () => {
+    it('cross-fades the games for a pill, and for none that match', async () => {
       const fake = fakeClient(together())
       await show(fake.client)
       const shown = (): HTMLElement =>
         standing('[data-testid="preview-week"]')[0]
-      let before = shown()
+      const before = shown()
       await tapText('Demo Hawks')
       expect(leaves(before)).equals(true)
       await tapText('All teams')
       await settle(400)
 
-      before = shown()
-      const target = standing('[aria-label^="Reject "]').find(node =>
-        node.getAttribute('aria-label')!.includes('Rays')
-      )!
-      await tapLabel(target.getAttribute('aria-label')!)
-      await tapText('Reject')
-      await settle(20)
-      expect(shown()).not.equals(before)
+      await rejectGame('Rays')
       await settle(400)
       // Its last game rejected, Rays has none.
       await tapText('Rays')
@@ -1606,6 +1655,60 @@ describe('a schedule preview', () => {
       await tapText('All teams')
       expect(leaves(none)).equals(true)
       expect(shown()).not.equals(undefined)
+    })
+
+    describe('as a game comes or goes, with motion on', () => {
+      let undo: () => void
+      beforeEach(() => {
+        undo = preferMotion(false)
+      })
+      afterEach(() => {
+        undo()
+      })
+      const weeks = (): HTMLElement[] => [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="preview-week"]'
+        )
+      ]
+      const rows = (): HTMLElement[] =>
+        standing('[data-testid="preview-week-row"]')
+
+      it('fades the rejected game’s week alone, and draws no other again', async () => {
+        await show(fakeClient(together()).client)
+        const stood = weeks()
+        const before = rows()
+        const games = standing('[data-testid="preview-game"]')
+        expect(games.length).equals(3)
+        const drawn = games.map(drawnWith)
+        // Its sheet comes, asks and goes without drawing a game.
+        const target = standing('[aria-label^="Reject "]').find(node =>
+          node.getAttribute('aria-label')!.includes('Rays')
+        )!
+        await tapLabel(target.getAttribute('aria-label')!)
+        expect(text()).includes('Reject this game?')
+        for (const [index, box] of games.entries())
+          expect(drawnWith(box) === drawn[index]).equals(true)
+        await tapText('Reject')
+        await settle(20)
+        expect(boxes().length).equals(2)
+        expect(same(weeks(), stood)).equals(true)
+        expect(before.map(row => leaves(row))).deep.equals([true, false])
+        const last = games.at(-1)!
+        expect(last.isConnected).equals(true)
+        expect(drawnWith(last) === drawn.at(-1)).equals(true)
+        await settle(400)
+        expect(before[0].isConnected).equals(false)
+        expect(rows()[1] === before[1]).equals(true)
+      })
+
+      it('takes a week out with its last game, and none with a game there', async () => {
+        await show(fakeClient(together()).client)
+        const [first, second] = weeks()
+        await rejectGame('Demo Foxes')
+        expect([leaves(first), leaves(second)]).deep.equals([false, true])
+        await settle(500)
+        expect(same(weeks(), [first])).equals(true)
+      })
     })
 
     it('marks the league of a one-league preview changed for a run it is in', async () => {
@@ -1672,7 +1775,9 @@ describe('a schedule preview', () => {
 
     it('adds a game against a team of a grouped division', async () => {
       const fake = fakeClient(together())
+      const undo = preferMotion(false)
       await show(fake.client)
+      undo()
       await tapText('Add game')
       expect(hasLabel('Division: Demo Regular · Westside')).equals(true)
       await tapLabel('Home: Choose')
@@ -1692,7 +1797,7 @@ describe('a schedule preview', () => {
       await tapLabel('Minute 00')
       await tapLabel('Period AM')
       await tapText('Use time')
-      const before = standing('[data-testid="preview-week"]')[0]
+      const before = standing('[data-testid="preview-week"]')
       expect(text()).includes('Publish this option')
       await tapText('Add this game')
       // Its form has gone, and nothing says that it publishes.
@@ -1705,7 +1810,10 @@ describe('a schedule preview', () => {
         homeTeamId: 'tem_hawks',
         awayTeamId: 'tem_rays'
       })
-      expect(leaves(before)).equals(true)
+      // Its week comes, under those that stand.
+      const now = standing('[data-testid="preview-week"]')
+      expect(now.length).equals(before.length + 1)
+      expect(same(now.slice(0, -1), before)).equals(true)
     })
   })
 })
