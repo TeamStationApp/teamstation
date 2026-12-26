@@ -8,6 +8,7 @@ import React, {
   useState
 } from 'react'
 import { Text, View } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import { addDays, daysBetween, monthDay } from '../../common/calendarDates'
 import { calendarDateText } from '../../common/groupCreation'
@@ -22,9 +23,27 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionRow, CardThemeScope } from './ActionRow'
 import { dateLabel } from './BlackoutDatesEditor'
 import { BluePillButton } from './BluePillButton'
-import { DangerText } from './DangerText'
-import { DateRangeDialog, DateRangeRow, dateRangeText } from './DateRangeRow'
+import {
+  DateRangeDialog,
+  DateRangeRow,
+  type DateRangeRowProps,
+  dateRangeText
+} from './DateRangeRow'
+import { InPlaceFade } from './InPlaceFade'
 import { ListCard } from './ListCard'
+import {
+  CarriedFade,
+  Moved,
+  nextFrame,
+  useMovedAround,
+  useNudge,
+  useShifted,
+  useTakenBack
+} from './Moved'
+import { useKeptDialog } from './PickerDialog'
+import { useReorderedRows } from './presenceMotion'
+import { ControlsBusy, LIT, RemoveText } from './RemoveText'
+import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
@@ -44,6 +63,12 @@ export type DateWindowRange = Pick<DateWindow, 'from' | 'until'>
 export interface DateWindowsEditorProps<W extends DateWindow> {
   value: W[]
   onChange: (windows: W[]) => void
+  /**
+   * Changes as the host replaces every window (a copy, a stale save's new
+   * record): the cards leave and new ones come, and what a week of theirs
+   * was still to send is dropped.
+   */
+  replaced?: number
   /** The windows' name, in every accessible name: `Field hours`. */
   label: string
   /**
@@ -56,6 +81,11 @@ export interface DateWindowsEditorProps<W extends DateWindow> {
    * flight never locks the hours, which only `readOnly` does.
    */
   disabled?: boolean
+  /**
+   * A write that locks the screen is out: the date controls can't be pressed,
+   * and look as they did.
+   */
+  busy?: boolean
   /** The hours can be read and not changed. */
   readOnly?: boolean
   /** The host's save of the windows is unanswered: marks each week busy. */
@@ -113,6 +143,20 @@ function WindowWeek(
   )
 }
 
+/** A window's Dates row, which reads `ControlsBusy` itself. */
+function WindowDates(
+  props: Omit<DateRangeRowProps, 'title' | 'emptyText' | 'busy'>
+): React.ReactElement {
+  return (
+    <DateRangeRow
+      {...props}
+      title="Dates"
+      emptyText={LEGACY_NAME}
+      busy={useContext(ControlsBusy)}
+    />
+  )
+}
+
 /** Whether two plain values (JSON's kinds: records, arrays and scalars) are equal. */
 export function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true
@@ -134,25 +178,118 @@ export function sameJson(a: unknown, b: unknown): boolean {
   )
 }
 
+/** A window, and which one it is for the editor's life, whatever its dates. */
+interface HeldWindow<W> {
+  id: string
+  window: W
+}
+
+const heldKey = (held: HeldWindow<unknown>): string => held.id
+
 /**
- * `next` with each window equal to the one `drawn` has at its start kept as
- * the drawn object, and in a window that changed, each value equal to the
- * drawn one kept: an edit, or a save's answer (the server's parse, all new
- * objects), gives an unchanged window's card and week the props they had.
+ * How many lists of windows are remembered: more than the changes a reader
+ * makes while one save is out.
  */
-export function keepWindows<W extends DateWindow>(
-  drawn: readonly W[],
-  next: readonly W[]
-): W[] {
-  return next.map(window => {
-    const before = drawn.find(item => item.from === window.from)
-    if (before == null) return window
-    if (sameJson(before, window)) return before
-    const kept = { ...window }
-    for (const key of Object.keys(window) as Array<keyof W>)
-      if (sameJson(before[key], window[key])) kept[key] = before[key]
-    return kept
-  })
+const REMEMBERED = 20
+
+/**
+ * Which window is which as their dates change: an identity stands at one
+ * start, and each start remembers the last identity that stood there. The
+ * lists before each change are remembered too, for the host to put back.
+ */
+class WindowIdentities {
+  private minted = 0
+  /** The lists as each change found them and as it left them, newest last. */
+  private readonly past: Array<ReadonlyArray<HeldWindow<DateWindow>>> = []
+  private readonly standing = new Map<string, string>()
+  private readonly seen = new Map<string, string>()
+
+  mint(): string {
+    this.minted++
+    return String(this.minted)
+  }
+
+  /** The identity last seen at a start. */
+  at(from: string): string | undefined {
+    return this.seen.get(from)
+  }
+
+  stand(held: ReadonlyArray<HeldWindow<DateWindow>>): void {
+    for (const { id, window } of held) {
+      this.standing.set(id, window.from)
+      this.seen.set(window.from, id)
+    }
+  }
+
+  /** A change made `given` of `before`, which stands before its host answers. */
+  change(
+    before: ReadonlyArray<HeldWindow<DateWindow>>,
+    given: ReadonlyArray<HeldWindow<DateWindow>>
+  ): void {
+    const { past } = this
+    if (!sameJson(past.at(-1), before)) past.push(before)
+    past.push(given)
+    if (past.length > REMEMBERED) past.splice(0, past.length - REMEMBERED)
+    this.stand(given)
+  }
+
+  forget(): void {
+    this.past.length = 0
+    this.standing.clear()
+    this.seen.clear()
+  }
+
+  /**
+   * An identity for each window. Windows that are all as a change left or
+   * found them have the ones they had then: refused saves put back the list
+   * from before several changes, in which another window may since have taken
+   * a start. Otherwise the one standing at its start, else one that stood
+   * there before and is no other's, else a new one.
+   */
+  match(windows: readonly DateWindow[]): string[] {
+    for (let index = this.past.length - 1; index >= 0; index--) {
+      const held = this.past[index]
+      if (
+        held.length === windows.length &&
+        held.every(({ window }, at) => sameJson(window, windows[at]))
+      )
+        return held.map(heldKey)
+    }
+    const taken = new Set<string>()
+    const take = (id: string | undefined): string | undefined => {
+      if (id == null || taken.has(id)) return undefined
+      taken.add(id)
+      return id
+    }
+    const standing = windows.map(({ from }) => {
+      const id = this.seen.get(from)
+      return id != null && this.standing.get(id) === from ? take(id) : undefined
+    })
+    return windows.map(
+      ({ from }, index) =>
+        standing[index] ?? take(this.seen.get(from)) ?? this.mint()
+    )
+  }
+}
+
+/**
+ * `next` as `drawn` where the two say the same, and in a window that changed,
+ * each value equal to the drawn one kept: an edit, or a save's answer (the
+ * server's parse, all new objects), gives an unchanged window's card and week
+ * the props they had.
+ */
+function keepWindow<W extends DateWindow>(
+  drawn: HeldWindow<W> | undefined,
+  next: HeldWindow<W>
+): HeldWindow<W> {
+  if (drawn == null) return next
+  const before = drawn.window
+  const { id, window } = next
+  if (sameJson(before, window)) return drawn
+  const kept = { ...window }
+  for (const key of Object.keys(window) as Array<keyof W>)
+    if (sameJson(before[key], window[key])) kept[key] = before[key]
+  return { id, window: kept }
 }
 
 /**
@@ -183,8 +320,10 @@ function withEnds<W extends DateWindow>(windows: W[], endDate?: string): W[] {
   })
 }
 
-const byStart = (a: DateWindow, b: DateWindow): number =>
-  a.from.localeCompare(b.from)
+const byStart = (
+  a: HeldWindow<DateWindow>,
+  b: HeldWindow<DateWindow>
+): number => a.window.from.localeCompare(b.window.from)
 
 /** A window from the calendar alone: every day on, all day. */
 export function allDay(range: DateWindowRange): DateWindow {
@@ -216,6 +355,9 @@ function headerText({ from, until }: DateWindowRange, today: string): string {
   return until == null ? `From ${day(from)}` : `${day(from)} – ${day(until)}`
 }
 
+/** A control's look, which cross-fades as it is locked or not. */
+const lockId = (locked: boolean): string => (locked ? 'locked' : 'live')
+
 /** A date with its year only where that is not today's. */
 const yearDay = (date: string, today: string): string =>
   monthDay(date, date.slice(0, 4) !== today.slice(0, 4))
@@ -241,8 +383,13 @@ interface DateWindowCardProps<W extends DateWindow> extends Pick<
   'readOnly' | 'scrollToKeyboard' | 'minuteStep' | 'rows'
 > {
   window: W
-  /** The start of the window after it, which ends one with no end. */
-  nextFrom?: string
+  /** Where one with no end stops, as another follows it (`endNote`). */
+  note?: string
+  /**
+   * The move its parts take in place of the whole card, in a render that
+   * changes its height (`useMovedAround`).
+   */
+  layout?: BaseAnimationBuilder
   label: string
   today: string
   testID?: string
@@ -256,14 +403,16 @@ interface DateWindowCardProps<W extends DateWindow> extends Pick<
 
 /**
  * One window. Memoized, with callbacks the editor keeps per window and each
- * unchanged window kept as it was (`keepWindows`): an edit draws only the
- * card whose window changed, and a save going or answering draws no card.
+ * unchanged window kept as it was (`keepWindow`): an edit draws only the
+ * card whose window changed, and a save or a write that locks draws no card
+ * as it goes or answers.
  */
 const DateWindowCard = React.memo(function DateWindowCard<
   W extends DateWindow
 >({
   window,
-  nextFrom,
+  note,
+  layout,
   label,
   today,
   testID,
@@ -276,7 +425,7 @@ const DateWindowCard = React.memo(function DateWindowCard<
   update,
   remove
 }: DateWindowCardProps<W>): React.ReactElement {
-  const [dating, setDating] = useState(false)
+  const dating = useKeptDialog()
   const changeHours = useCallback(
     (hours: WeekdayHours[]) => {
       update({ hours })
@@ -302,40 +451,57 @@ const DateWindowCard = React.memo(function DateWindowCard<
         <ListCard testID={testID}>
           <ActionRow
             title={headerText(window, today)}
-            detail={endNote(window, nextFrom, today)}
+            detail={note}
+            fades
+            layout={layout}
             end={
-              <DangerText
-                label="Remove"
-                accessibilityLabel={`Remove ${name}`}
-                disabled={locked}
-                onPress={remove}
-              />
+              <CarriedFade id={lockId(locked)}>
+                <RemoveText
+                  accessibilityLabel={`Remove ${name}`}
+                  locked={locked}
+                  onPress={remove}
+                />
+              </CarriedFade>
             }
           />
-          <DateRangeRow
-            title="Dates"
-            {...dates}
-            emptyText={LEGACY_NAME}
-            accessibilityLabel={`Dates of ${name}: ${dateRangeText(range, LEGACY_NAME)}`}
-            disabled={locked}
-            onOpen={() => {
-              setDating(true)
-            }}
-          />
-          {rows?.(window, update)}
-          <WindowWeek
-            label={name}
-            value={window.hours}
-            readOnly={readOnly}
-            minuteStep={minuteStep}
-            scrollToKeyboard={scrollToKeyboard}
-            onChange={changeHours}
-          />
+          <Animated.View layout={layout}>
+            {/* Locked, the row has room for more of a range on one line, and is
+                another row: only a box around both can ease between them.
+                Where the range alone wraps anew, this one takes each height
+                the value's own box eases to, on the phones a frame behind. */}
+            <Reveal resizes eases>
+              <CarriedFade id={lockId(locked)}>
+                <WindowDates
+                  {...dates}
+                  accessibilityLabel={`Dates of ${name}: ${dateRangeText(range, LEGACY_NAME)}`}
+                  disabled={locked}
+                  onOpen={dating.handleOpen}
+                />
+              </CarriedFade>
+            </Reveal>
+          </Animated.View>
+          {rows?.(window, update).map(row => (
+            <Animated.View key={row.key} layout={layout}>
+              {row}
+            </Animated.View>
+          ))}
+          <Animated.View layout={layout}>
+            <WindowWeek
+              label={name}
+              value={window.hours}
+              readOnly={readOnly}
+              minuteStep={minuteStep}
+              scrollToKeyboard={scrollToKeyboard}
+              onChange={changeHours}
+            />
+          </Animated.View>
         </ListCard>
       </CardThemeScope>
       {/* Beside the card's theme, not in it: the dialog has the screen's background. */}
-      {dating && (
+      {dating.opening > 0 && (
         <DateRangeDialog
+          key={dating.opening}
+          visible={dating.visible}
           {...dates}
           onNoEnd={
             openEnded
@@ -344,9 +510,7 @@ const DateWindowCard = React.memo(function DateWindowCard<
                 }
               : undefined
           }
-          onClose={() => {
-            setDating(false)
-          }}
+          onClose={dating.handleClose}
         />
       )}
     </>
@@ -355,16 +519,92 @@ const DateWindowCard = React.memo(function DateWindowCard<
   props: DateWindowCardProps<W>
 ) => React.ReactElement
 
+interface WindowRowProps<W extends DateWindow>
+  extends
+    Omit<DateWindowCardProps<W>, 'window' | 'layout' | 'update' | 'remove'>,
+    Omit<LeavingEntry<HeldWindow<W>>, 'key'> {
+  /** Which window it is: `key` alone would not reach it. */
+  id: string
+  /** The whole card's move, while its height stays. */
+  whole?: BaseAnimationBuilder
+  /** Its parts' in place of it (`DateWindowCardProps.layout`). */
+  parts?: BaseAnimationBuilder
+  /** The card's own steps, the same object for the editor's life. */
+  actions: Pick<DateWindowCardProps<W>, 'update' | 'remove'>
+  gone: (id: string) => void
+}
+
+/**
+ * One window's card in the box it comes and goes in. Memoized: a host that
+ * draws again, as at each key typed in a field of its own, draws none.
+ */
+const WindowRow = React.memo(function WindowRow<W extends DateWindow>({
+  id,
+  item,
+  shown,
+  fresh,
+  whole,
+  parts,
+  actions,
+  gone,
+  ...card
+}: WindowRowProps<W>): React.ReactElement {
+  return (
+    <Reveal
+      gentle
+      shown={shown}
+      appear={fresh}
+      gapAfter={useTheme().rem(1)}
+      layout={whole}
+      onGone={() => {
+        nextFrame(() => {
+          gone(id)
+        })
+      }}
+    >
+      {/* One that goes is drawn as it last was. */}
+      {shown && (
+        <DateWindowCard
+          {...card}
+          {...actions}
+          window={item.window}
+          layout={parts}
+        />
+      )}
+    </Reveal>
+  )
+}, standsAsItWas) as <W extends DateWindow>(
+  props: WindowRowProps<W>
+) => React.ReactElement
+
+/**
+ * Whether a row may keep what it drew. One given a move never does: a move is
+ * given only in the draw that makes it, so two changes of the page one after
+ * the other give the same one, and a row that sat out the second would jump.
+ */
+function standsAsItWas<P extends object>(before: P, now: P): boolean {
+  const keys = Object.keys(now) as Array<keyof P>
+  return (
+    !('whole' in now && now.whole != null) &&
+    keys.length === Object.keys(before).length &&
+    keys.every(key => Object.is(before[key], now[key]))
+  )
+}
+
 /**
  * The date windows of a venue, a field, a division or its practices: each one a
- * card with its dates, Remove and its week, and a pill that adds another.
+ * card with its dates, Remove and its week, and a pill that adds another. A
+ * card that comes grows in, one that goes shrinks out, and one whose dates
+ * change stays the same card, sliding to its new place.
  */
 export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
   value,
   onChange,
+  replaced = 0,
   label,
   today = calendarDateText(new Date())!,
   disabled = false,
+  busy = false,
   readOnly = false,
   saving = false,
   scrollToKeyboard,
@@ -378,140 +618,225 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
   max = MAX_WINDOW_PERIODS,
   empty
 }: DateWindowsEditorProps<W>): React.ReactElement {
-  const styles = getStyles(useTheme())
-  const [adding, setAdding] = useState(false)
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(1)
+  const adding = useKeptDialog()
+  const nudge = useNudge()
   const [error, setError] = useState('')
-  const drawn = useRef<W[]>([])
-  const windows = useMemo(() => keepWindows(drawn.current, value), [value])
+  const [identities] = useState(() => new WindowIdentities())
+  const drawn = useRef<{ held: Array<HeldWindow<W>>; replaced: number }>({
+    held: [],
+    replaced
+  })
+  const held = useMemo(() => {
+    const before = drawn.current
+    if (before.replaced !== replaced)
+      return value.map(window => ({ id: identities.mint(), window }))
+    const known = new Map(before.held.map(item => [item.id, item]))
+    const ids = identities.match(value)
+    return value.map((window, index) =>
+      keepWindow(known.get(ids[index]), { id: ids[index], window })
+    )
+  }, [value, replaced, identities])
   // The windows as last given, read when a week's hours come in after the
   // render it was drawn in (its unmount), so they land on what the host
   // holds now.
-  const latest = useRef(windows)
-  latest.current = windows
-  // Each start a window was moved from, to its start now: a week keyed by
-  // the old start still lands on its window.
-  const [moved] = useState(() => new Map<string, string>())
+  const latest = useRef(held)
+  latest.current = held
   useLayoutEffect(() => {
-    drawn.current = windows
-    // A start the windows hold is a live window's, however it came there
-    // (added, re-dated, or the host's): a week keyed by it is that window's,
-    // so a move from there before no longer applies, and the week of a window
-    // removed from it later is dropped, not landed on the moved one.
-    for (const window of windows) moved.delete(window.from)
-  }, [windows, moved])
+    // The windows replaced, and where they stood, are no longer known.
+    if (drawn.current.replaced !== replaced) identities.forget()
+    drawn.current = { held, replaced }
+    identities.stand(held)
+  }, [held, replaced, identities])
+  const [errorOf, setErrorOf] = useState(replaced)
+  if (errorOf !== replaced) {
+    setErrorOf(replaced)
+    setError('')
+  }
+  /** Shows why windows can't be kept, or takes it away. */
+  const say = (message: string): void => {
+    if (message === error) return
+    setError(message)
+    nudge()
+  }
   /** Gives the host these windows, or says why they can't be kept. */
-  const change = (changed: W[]): boolean => {
-    const next = requireEnd ? withEnds(changed, endDate) : changed
+  const change = (changed: Array<HeldWindow<W>>): void => {
+    const windows = changed.map(item => item.window)
+    const next = requireEnd ? withEnds(windows, endDate) : windows
     try {
       validate(next)
     } catch (failure) {
-      setError(`${(failure as Error).message}.`)
-      return false
+      say(`${(failure as Error).message}.`)
+      return
     }
-    setError('')
+    say('')
+    const given = changed.map(({ id }, index) => ({ id, window: next[index] }))
+    // Each window stands at its new start before the host answers with it.
+    identities.change(latest.current, given)
     onChange(next)
     // What the host now holds, before it draws again: a second week that
     // sends in the same commit (each saving as the editor unmounts) lands
     // its hours on these, not on the windows without the first's.
-    latest.current = next
-    return true
+    latest.current = given
   }
-  // A patch lands on its window by start, in the windows as they are now, or
-  // the start the window moved to; a removed window's is dropped.
-  const update = (from: string, patch: WindowPatch<W>): void => {
-    const held = latest.current
-    const start = held.some(window => window.from === from)
-      ? from
-      : moved.get(from)
-    if (start == null || !held.some(window => window.from === start)) return
-    const kept = change(
-      held
-        .map(window =>
-          window.from === start ? patched(window, patch) : window
+  // A patch lands on its window by identity, in the windows as they are now;
+  // one of a window that is gone is dropped.
+  const update = (id: string, patch: WindowPatch<W>): void => {
+    if (!latest.current.some(item => item.id === id)) return
+    change(
+      latest.current
+        .map(item =>
+          item.id === id ? { id, window: patched(item.window, patch) } : item
         )
         .sort(byStart)
     )
-    const to = patch.from
-    if (!kept || to == null || to === start) return
-    for (const [old, now] of moved) if (now === start) moved.set(old, to)
-    moved.set(start, to)
   }
-  const remove = (from: string): void => {
-    change(latest.current.filter(window => window.from !== from))
+  const remove = (id: string): void => {
+    if (!latest.current.some(item => item.id === id)) return
+    change(latest.current.filter(item => item.id !== id))
   }
-  // Each card calls the latest steps through callbacks kept per start for the
-  // editor's life, so a render of the host draws only the cards whose window
-  // changed.
+  // Each card calls the latest steps through callbacks kept per window for
+  // the editor's life, so a render of the host draws only the cards whose
+  // window changed.
   const steps = useRef({ update, remove })
   steps.current = { update, remove }
   const [actions] = useState(
     () => new Map<string, Pick<DateWindowCardProps<W>, 'update' | 'remove'>>()
   )
   const actionsOf = (
-    from: string
+    id: string
   ): Pick<DateWindowCardProps<W>, 'update' | 'remove'> => {
-    let found = actions.get(from)
+    let found = actions.get(id)
     if (found == null) {
       found = {
         update: patch => {
-          steps.current.update(from, patch)
+          steps.current.update(id, patch)
         },
         remove: () => {
-          steps.current.remove(from)
+          steps.current.remove(id)
         }
       }
-      actions.set(from, found)
+      actions.set(id, found)
     }
     return found
   }
   const add = (range: DateWindowRange): void => {
-    change([...latest.current, make(range)].sort(byStart))
+    // Dates just removed, added again, are the card that is still leaving.
+    const known = identities.at(range.from)
+    const id =
+      known == null || latest.current.some(item => item.id === known)
+        ? identities.mint()
+        : known
+    change([...latest.current, { id, window: make(range) }].sort(byStart))
   }
+  const cards = useLeaving(held, heldKey)
+  const places = new Map(held.map(({ id }, index) => [id, index]))
+  const notes = new Map(
+    held.map(({ id, window }, index) => [
+      id,
+      endNote(window, held[index + 1]?.window.from, today)
+    ])
+  )
+  const keys = held.map(heldKey)
+  const shifted = useShifted(keys)
+  // Nothing here is dragged.
+  const dropped = useRef(false)
+  const reordered = useReorderedRows(cards.entries, dropped)
+  useTakenBack(reordered.layout != null)
+  const { moved, resized } = useMovedAround(
+    // A card's dates and its note may each take another number of lines, and
+    // the error's own line is a card's like.
+    new Map([
+      ...held.map(
+        ({ id, window }) =>
+          [id, `${headerText(window, today)}\n${notes.get(id) ?? ''}`] as const
+      ),
+      [ERROR, error]
+    ]),
+    shifted,
+    // With motion on too: one whose words changed takes no reorder's slide.
+    true
+  )
+  const none = held.length === 0 && empty != null
+  const full = held.length >= max
+  const locked = disabled || full
   return (
     <View style={styles.editor}>
-      {windows.length === 0 && empty != null && (
+      <Reveal
+        gentle
+        shown={none}
+        gapAfter={gap}
+        layout={none ? moved : undefined}
+      >
         <Text style={styles.empty}>{empty}</Text>
-      )}
+      </Reveal>
       <WindowsSaving.Provider value={saving}>
-        {windows.map((window, index) => (
-          <DateWindowCard
-            key={window.from}
-            window={window}
-            // Only a window with no end reads the next one's start: a card
-            // with an end draws nothing new when the window after it changes.
-            nextFrom={
-              window.until == null ? windows[index + 1]?.from : undefined
-            }
-            label={label}
-            today={today}
-            testID={testID?.(index)}
-            locked={disabled}
-            openEnded={!requireEnd}
-            readOnly={readOnly}
-            scrollToKeyboard={scrollToKeyboard}
-            minuteStep={minuteStep}
-            rows={rows}
-            {...actionsOf(window.from)}
-          />
-        ))}
+        <ControlsBusy.Provider value={busy}>
+          {reordered.rows.map(({ key, item, shown, fresh }) => {
+            const index = places.get(key)
+            const own = resized.has(key)
+            return (
+              <WindowRow
+                key={key}
+                id={key}
+                item={item}
+                shown={shown}
+                fresh={fresh}
+                whole={shown && !own ? (moved ?? reordered.layout) : undefined}
+                parts={own ? moved : undefined}
+                actions={actionsOf(key)}
+                gone={cards.gone}
+                note={notes.get(key)}
+                label={label}
+                today={today}
+                testID={index == null ? undefined : testID?.(index)}
+                locked={disabled}
+                openEnded={!requireEnd}
+                readOnly={readOnly}
+                scrollToKeyboard={scrollToKeyboard}
+                minuteStep={minuteStep}
+                rows={rows}
+              />
+            )
+          })}
+        </ControlsBusy.Provider>
       </WindowsSaving.Provider>
-      {error !== '' && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      )}
-      {windows.length >= max && (
+      <Reveal
+        resizes
+        shown={error !== ''}
+        gapAfter={gap}
+        layout={error === '' || resized.has(ERROR) ? undefined : moved}
+      >
+        <InPlaceFade id={error} hold>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        </InPlaceFade>
+      </Reveal>
+      <Reveal
+        gentle
+        shown={full}
+        gapAfter={gap}
+        layout={full ? moved : undefined}
+      >
         <Text style={styles.empty}>{`At most ${max} date windows.`}</Text>
-      )}
-      <BluePillButton
-        label="Add date window"
-        disabled={disabled || windows.length >= max}
-        onPress={() => {
-          setAdding(true)
-        }}
-      />
-      {adding && (
+      </Reveal>
+      <Moved>
+        <CarriedFade id={lockId(locked)}>
+          <BluePillButton
+            label="Add date window"
+            disabled={locked || busy}
+            style={!locked && busy && LIT}
+            onPress={adding.handleOpen}
+          />
+        </CarriedFade>
+      </Moved>
+      {adding.opening > 0 && (
         <DateRangeDialog
+          key={adding.opening}
+          visible={adding.visible}
           startsOn={null}
           endsOn={null}
           now={noonOf(today)}
@@ -525,14 +850,15 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
                   add({ from })
                 }
           }
-          onClose={() => {
-            setAdding(false)
-          }}
+          onClose={adding.handleClose}
         />
       )}
     </View>
   )
 }
+
+/** The error line's key among what may change its own height. */
+const ERROR = 'error'
 
 const getStyles = cacheStyles((theme: Theme) => ({
   editor: { gap: theme.rem(1) },

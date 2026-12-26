@@ -215,9 +215,28 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
   )
 }
 
-// A fifth of it fades out, two fifths wait and the last two fade in: any
-// shorter, what moves would be gone from its old place in a frame or two.
+/**
+ * With Reduce Motion on, what another change moves fades out where it was and
+ * in where it goes: a `layout`, on the web. A fifth of it fades out, two fifths
+ * wait and the last two fade in: any shorter, what moves would be gone from its
+ * old place in a frame or two.
+ */
 const CROSS_FADE = FadingTransition.duration(300).reduceMotion(
+  ReduceMotion.Never
+)
+
+/** How long `MOVE_FADE` takes on a page drawn at its full rate, in ms. */
+export const MOVE_FADE_MS = 320
+
+/**
+ * The same on the web for a page's cards and lines (`Moved.tsx`), and for rows
+ * that go along with something drawn again in the same render. The web
+ * fades out in the first fifth, which must outlast two slow frames, or what
+ * is redrawn as a whole page changes is seen to vanish: `CROSS_FADE`'s 60 ms
+ * can fall between two. Inside a `MoveScope` the page paces it (`paceMoves`),
+ * so there it is given only in a render that changes its arrangement.
+ */
+export const MOVE_FADE = FadingTransition.duration(MOVE_FADE_MS).reduceMotion(
   ReduceMotion.Never
 )
 
@@ -259,17 +278,7 @@ class PhoneCrossFade extends FadingTransition {
     }
   }
 }
-const PHONE_CROSS_FADE = new PhoneCrossFade()
-
-/**
- * The same on the web for lines and rows that go along with something drawn
- * again in the same render. The web fades out in the first fifth, which must
- * outlast two slow frames, or they are seen to vanish: `CROSS_FADE`'s 60 ms
- * can fall between two.
- */
-export const MOVE_FADE = FadingTransition.duration(320).reduceMotion(
-  ReduceMotion.Never
-)
+export const PHONE_CROSS_FADE = new PhoneCrossFade()
 
 /**
  * A number behind what changes its look where it stands, an opacity or a mix
@@ -454,8 +463,9 @@ export function useReorderedRows<T extends { key: string; shown: boolean }>(
     []
   )
   const slide = Platform.OS === 'web' ? WEB_SLIDE : SLIDE
+  const fade = Platform.OS === 'web' ? CROSS_FADE : PHONE_CROSS_FADE
   return {
     rows: holds ? inOrder(rows, last.current) : rows,
-    layout: !moves ? undefined : reduced ? CROSS_FADE : slide
+    layout: !moves ? undefined : reduced ? fade : slide
   }
 }

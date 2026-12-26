@@ -13,6 +13,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
+import { calendarOpen } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * Blackouts are entered as ranges, as many as needed, for a division, a venue
@@ -28,6 +29,7 @@ type Web = Parameters<typeof api>[0]
  * to each end, and uses it. The same day twice is one day.
  */
 async function chooseRange(web: Web, from: string, to: string): Promise<void> {
+  await calendarOpen(web.page)
   for (const day of [from, to]) {
     for (let month = 0; month < 36; month++) {
       const shown = await web.page.evaluate(() =>
