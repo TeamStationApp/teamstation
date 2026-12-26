@@ -2246,6 +2246,32 @@ describe('motion on the Notifications list', function () {
         expect(cards()).deep.equals([])
       })
 
+  it('closes an error on an ease in and out, fading from the first frame', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    await mount(screen(inbox))
+    inbox.refusal = new Error('The request is busy')
+    await press('Accept Title p.')
+    const error = drawn('notifications-error')!
+    layOut(error.firstElementChild!, 300, 100)
+    inbox.refusal = undefined
+    const seen: Array<{ height: number; opacity: number }> = []
+    const watch = new window.MutationObserver(() => {
+      const [height, opacity] = [error.style.height, error.style.opacity]
+      if (height.endsWith('px'))
+        seen.push({ height: parseFloat(height), opacity: Number(opacity) })
+    })
+    watch.observe(error, { attributes: true })
+    await press('Accept Title p.')
+    watch.disconnect()
+    const midway = seen.filter(({ opacity }) => opacity > 0.01 && opacity < 1)
+    expect(midway.length, 'frames on the way').above(0)
+    // An ease out alone would leave its height no larger a share than its
+    // opacity, and cut Retry off while it still shows.
+    for (const { height, opacity } of midway)
+      expect(height, `at opacity ${opacity}`).above(opacity * 100)
+  })
+
   it('collapses a dismissed card with its gap, its pressed pill at its width, and takes no second press', async function () {
     const inbox = new Inbox()
     inbox.rows.pending = [reminder('a'), reminder('b'), reminder('c')]

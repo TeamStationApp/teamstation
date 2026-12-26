@@ -400,6 +400,7 @@ export function NotificationsScreen({
         </Text>
         <Expanding
           testID="notifications-error"
+          gentleClose
           open={shownError !== ''}
           gap={theme.rem(1)}
         >

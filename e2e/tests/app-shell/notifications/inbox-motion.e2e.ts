@@ -743,6 +743,24 @@ function stayedWhole(samples: MotionSamples, top: number, what: string): void {
   expect(Math.min(...shown), `${what}: the least of it that showed`).above(0.99)
 }
 
+/** The button that was at `top` faded before its closing block cut it off. */
+function fadedWhole(samples: MotionSamples, top: number, what: string): void {
+  const fading = [...seriesOf(samples)]
+    .filter(
+      ([id, boxes]) =>
+        samples.tracks[id].label === 'settings-pill-button' &&
+        boxes[0] !== undefined &&
+        Math.abs(boxes[0][1] - top) < 1
+    )
+    .flatMap(([, boxes]) =>
+      boxes.flatMap(box => (box === undefined || box[4] >= 1 ? [] : [box]))
+    )
+  expect(fading.length, `${what}: frames it faded in`).above(1)
+  for (const [, , , , opacity, shown] of fading)
+    if (opacity >= 0.5)
+      expect(shown, `${what}: shown at opacity ${opacity}`).above(0.8)
+}
+
 /**
  * One notice whose reader may no longer read it: opened slowly, taken away
  * with the next read, and back with Retry. Its buttons fade with the rest.
@@ -790,9 +808,10 @@ async function readerRefused(
 /**
  * An open error whose words change for longer ones and for shorter ones, on
  * the list and on one notice: what is below moves with their height, and an
- * answer refused again leaves it open. As the notice's saved line opens above
- * its buttons, none of them is cut off. Then `readerRefused`, also under
- * Reduce Motion.
+ * answer refused again leaves it open. An answer that is taken closes the
+ * list's, whose Retry fades with the rest. As the notice's saved line opens
+ * above its buttons, none of them is cut off. Then `readerRefused`. The
+ * list's closing and `readerRefused` run under Reduce Motion too.
  */
 async function errorWords(ctx: HarnessContext): Promise<void> {
   const person = await reader(ctx, 'paged')
@@ -812,6 +831,27 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       method: 'POST',
       response: json(409, { code: 'conflict', message })
     })
+  }
+  const accept = `${row(asked.requestId)} [data-testid="notification-accept"]`
+  /** Has Accept taken, in the page alone, with the list's error open. */
+  const listErrorCloses = async (label: string): Promise<void> => {
+    await m.clearNetworkMocks()
+    await m.mockNetwork({
+      url: '*/api/v1/relationship-requests/*/accept',
+      method: 'POST',
+      response: json(200, { id: asked.requestId, status: 'accepted' })
+    })
+    const retry = await topOf(session, 'Retry notifications')
+    const samples = await check(
+      label,
+      async () => {
+        await m.tapOn({ css: accept })
+        await until('[data-testid="notifications-error"]', true)
+      },
+      PRESSED
+    )
+    fadedWhole(samples, retry, `${label}: Retry`)
+    await m.clearNetworkMocks()
   }
   const height = async (): Promise<number> =>
     await web.evaluate(
@@ -836,7 +876,6 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await says('The server answered 503')
     await m.waitForAnimationToEnd()
     const short = await height()
-    const accept = `${row(asked.requestId)} [data-testid="notification-accept"]`
     await refuseAccept(LONG)
     await check(
       'list-longer-words',
@@ -879,6 +918,7 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       listRetry,
       'the list’s Retry'
     )
+    await listErrorCloses('list-error-ends')
 
     // 2. One notice: an answer refused, then its Retry with other words.
     await refuseAccept(LONG)
@@ -941,6 +981,11 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await openReduced(m, web, ctx.stack.origin, '/notifications')
     await until(row(asked.requestId))
     await hideScrollbar(session)
+    await refuseAccept('Not now.')
+    await m.tapOn({ css: accept })
+    await says('Not now.')
+    await m.waitForAnimationToEnd()
+    await listErrorCloses('reduced-list-error-ends')
     await readerRefused(inbox, 'reduced-notice', asked.requestId, async () => {
       await person.decline(fourth.requestId)
     })
