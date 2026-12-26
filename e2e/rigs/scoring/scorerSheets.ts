@@ -593,6 +593,20 @@ export function scorerOn(
           )
       )
         return
+      // With Safari's toolbar in the tree and the page at its end (a sheet
+      // that scrolls in its own container leaves Safari's bars up), a
+      // control that cannot come wholly clear is pressed where a tap lands:
+      // its middle, once that clears the limit.
+      if (
+        phoneBrowser &&
+        chrome != null &&
+        foot == null &&
+        target != null &&
+        where === before &&
+        target.y >= top &&
+        target.y + target.height / 2 <= limit
+      )
+        return
       before = where
       // The swipe starts above the limit, so a footer never takes it, and
       // runs back down when the control is above the top. Points in the

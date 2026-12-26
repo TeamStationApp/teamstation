@@ -921,10 +921,15 @@ describe('scorerSheets', function () {
     const limit = clearFoot(page, window, save.text!, false, undefined, chrome)
     expect(limit).equals(688)
     expect(save.bounds!.y + save.bounds!.height <= limit).equals(false)
-    // A panel that holds no toolbar button (the collapsed pill) is not it.
+    // With no toolbar button (the collapsed pill) nothing is measured.
     expect(safariChromeTop([...page, panel, address], page, window)).equals(
       undefined
     )
+    // A low node that holds no toolbar button is not the panel.
+    const banner: Node = { type: 'Other', bounds: box(0, 600, 393, 40) }
+    expect(
+      safariChromeTop([...page, banner, address, back], page, window)
+    ).equals(740)
   })
 
   it('holds a control above the pinned footer whose button it names', function () {
@@ -939,6 +944,48 @@ describe('scorerSheets', function () {
     expect(abovePinned([apply], 600, 'Apply Override')).equals(600)
     expect(abovePinned([], 784, 'Apply Override')).equals(784)
     expect(abovePinned([apply], 784)).equals(784)
+  })
+
+  it("reaches a control above Safari's bottom panel, and at a sheet's end presses its middle once that clears", async function () {
+    // Safari's panel from 640 in a window 800 high, holding its toolbar.
+    const chrome: Node[] = [
+      { type: 'Other', bounds: box(0, 640, 400, 160) },
+      { id: 'TabBarItemTitle', type: 'TextField', bounds: box(100, 686, 186, 21) },
+      { text: 'Back', type: 'Button', bounds: box(30, 724, 48, 48) }
+    ]
+    const at = (y: number): Node =>
+      screen([
+        {
+          type: 'WebView',
+          bounds: box(0, 0, 400, 800),
+          children: [
+            { text: 'Save', type: 'Button', bounds: box(17, y, 359, 45) }
+          ]
+        },
+        ...chrome
+      ])
+    const on = (screens: Node[]): { s: any; steps: unknown[][] } => {
+      const d = device(screens)
+      return {
+        s: scorerOn(d.m, 'web-safari-ios', 'https://stack.example.test', artifact),
+        steps: d.steps
+      }
+    }
+    const swipes = (steps: unknown[][]): number =>
+      steps.filter(row => row[0] === 'swipe').length
+    // Ending at 665, over the limit (634): scrolled until it is clear.
+    const moves = on([at(620), at(400)])
+    await moves.s.reach('Save')
+    expect(swipes(moves.steps)).equals(1)
+    // At the sheet's end, its middle (632.5) clear of the limit: pressed.
+    const end = on([at(610)])
+    await end.s.reach('Save')
+    expect(swipes(end.steps)).equals(1)
+    // At the sheet's end, its middle (642.5) on the panel: never pressed.
+    const under = on([at(620)])
+    let refused: unknown
+    await under.s.reach('Save').catch((error: unknown) => (refused = error))
+    expect(String(refused)).contains('Save never came clear on screen')
   })
 
   it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {
