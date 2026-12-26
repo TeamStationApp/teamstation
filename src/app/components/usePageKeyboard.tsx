@@ -1,6 +1,5 @@
 import React, {
   useCallback,
-  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -40,7 +39,6 @@ import { type Aim, partOf, placeFor } from './fieldPlace'
 import { useHeaderSlot } from './headerSlot'
 import { ARRIVE_LATEST_MS, type FadeWith, pageFade, timing } from './pageFade'
 import { EASE_OUT } from './presenceMotion'
-import { screenReaderOn, watchScreenReader } from './screenReader'
 import { useMotionPreference } from './useMotionPreference'
 
 export type { FadeWith }
@@ -381,12 +379,6 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
       keys.leave(keyboardRoom)
     }
   }, [keys, keyboardRoom])
-  // React attaches the scroller's ref only after the layout effects of what is
-  // in it: from one of those, the page would be told by a ref that still holds
-  // nothing, which on Android throws.
-  useEffect(() => {
-    keys.placed()
-  }, [keys])
   // After the commit that attached `onLayout`, so the layout the reveal waits
   // for is always reported. By the opening and not whether there is one: a room
   // that closes and opens again before a render is another.
@@ -499,8 +491,6 @@ interface Way {
 /** One page's keyboard: what it holds between events, and what each does. */
 function pageKeys(parts: Parts): {
   attach: () => () => void
-  /** The scroller's ref is attached: the page can be told things. */
-  placed: () => void
   opened: () => void
   /** The page no longer tells `room` of its own. */
   leave: (room: KeyboardRoom) => void
@@ -1017,18 +1007,18 @@ function pageKeys(parts: Parts): {
   /**
    * Has Android scroll the page to a focus or a cursor itself, as it does for
    * a scroll view that says nothing: for a hardware keyboard, whose cursor
-   * and next focus only Android follows, for a keyboard's own arrows in a
-   * field too tall for the space, and for a screen reader, which asks for
-   * what it reads by the same way. Any touch ends it but the reader's.
+   * and next focus only Android follows, and for a keyboard's own arrows in a
+   * field too tall for the space. Any touch ends it. For a focus, a touch or a
+   * keyboard only, never as the page mounts: the scroller's ref then still
+   * holds nothing, and telling it throws on Android.
    */
   function follow(on: boolean): void {
-    const now = on || screenReaderOn()
-    if (now === following) return
-    following = now
+    if (on === following) return
+    following = on
     scheduleOnUI(() => {
       'worklet'
       nudge.value += 1
-      setNativeProps(animated, { scrollsChildToFocus: now })
+      setNativeProps(animated, { scrollsChildToFocus: on })
     })
   }
 
@@ -1133,9 +1123,6 @@ function pageKeys(parts: Parts): {
       page.touch = touch
       page.press = press
       page.beside = beside
-      const reader = watchScreenReader(() => {
-        follow(following)
-      })
       const shown = Keyboard.addListener('keyboardDidShow', () => {
         if (held() != null) cover()
       })
@@ -1146,7 +1133,6 @@ function pageKeys(parts: Parts): {
         page.touch = undefined
         page.press = undefined
         page.beside = undefined
-        reader()
         shown.remove()
         hidden.remove()
         turn.value += 1
@@ -1156,9 +1142,6 @@ function pageKeys(parts: Parts): {
         clearTimeout(arriving)
         stop()
       }
-    },
-    placed: () => {
-      if (screenReaderOn()) follow(true)
     },
     opened: () => {
       if (want === 0) close()

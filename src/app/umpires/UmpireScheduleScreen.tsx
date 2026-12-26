@@ -49,7 +49,6 @@ import { PagedListEnd, PagedListStart } from '../components/PagedListEnd'
 import { usePageScroll } from '../components/pageScroll'
 import { PillButton, PillTabs } from '../components/PillTabs'
 import { useSceneShown } from '../components/sceneShown'
-import { useScreenReader } from '../components/screenReader'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TickerText } from '../components/TickerText'
 import { useMotionPreference } from '../components/useMotionPreference'
@@ -386,7 +385,6 @@ export function UmpireScheduleScreen({
   const bodyWidth = useRef(0)
   const fadeWith = useRef<FadeWith>(undefined)
   const reduced = useMotionPreference(true)
-  const reader = useScreenReader()
   const showsSchedule = schedule != null && route.pill !== 'leaderboard'
   useEffect(() => {
     // Reset for remounts, not inline note saves that preserve the scroll views.
@@ -1255,9 +1253,8 @@ export function UmpireScheduleScreen({
               keyboardShouldPersistTaps="handled"
               // Android's own scroll to a field that takes focus as it is
               // mounted, before it has a place, runs to the table's start
-              // and back: `showAcross` does it instead. A screen reader asks
-              // for what it reads by that same way, which only Android hears.
-              scrollsChildToFocus={reader}
+              // and back: `showAcross` does it instead.
+              scrollsChildToFocus={false}
               onFocus={showFocused}
               scrollEventThrottle={16}
               onLayout={e => {

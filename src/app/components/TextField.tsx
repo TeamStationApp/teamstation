@@ -11,7 +11,6 @@ import {
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 import type { IconName } from './Icon'
-import { screenReaderOn, watchScreenReader } from './screenReader'
 
 export interface TextFieldProps {
   label: string
@@ -156,7 +155,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   // empty. It lasts only the press's own turn: a caller that keeps its text
   // drops it.
   const refocus = useRef<'focus' | 'announce' | null>(null)
-  useEffect(() => watchScreenReader(), [])
+  useScreenReaderWatch()
   const { locked } = props
   useEffect(() => {
     const node = input.current
@@ -165,7 +164,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
       refocus.current = null
       if (value === '' && node != null) {
         if (how === 'focus') node.focus()
-        else if (screenReaderOn())
+        else if (reader.on)
           AccessibilityInfo.sendAccessibilityEvent(node, 'focus')
         return
       }
@@ -297,6 +296,49 @@ export function TextField(props: TextFieldProps): React.ReactElement {
       {error != null && <Text style={styles.error}>{error}</Text>}
     </View>
   )
+}
+
+/**
+ * Whether a screen reader is on, kept by one subscription while any field is
+ * mounted on a phone, so a Clear tells accessibility services nothing when
+ * none is reading and never waits to ask.
+ */
+const reader = {
+  on: false,
+  fields: 0,
+  stop: undefined as (() => void) | undefined
+}
+
+function useScreenReaderWatch(): void {
+  useEffect(() => {
+    if (Platform.OS === 'web') return
+    reader.fields++
+    if (reader.fields === 1) {
+      let watching = true
+      AccessibilityInfo.isScreenReaderEnabled()
+        .then(on => {
+          if (watching) reader.on = on
+        })
+        .catch(() => undefined)
+      const changed = AccessibilityInfo.addEventListener(
+        'screenReaderChanged',
+        on => {
+          reader.on = on
+        }
+      )
+      reader.stop = () => {
+        watching = false
+        changed.remove()
+        reader.on = false
+      }
+    }
+    return () => {
+      reader.fields--
+      if (reader.fields > 0) return
+      reader.stop?.()
+      reader.stop = undefined
+    }
+  }, [])
 }
 
 /** The web's mousedown on Clear, which would otherwise take focus from the field. */

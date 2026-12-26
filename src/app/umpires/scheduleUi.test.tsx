@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Linking, Platform } from 'react-native'
+import { Linking, Platform } from 'react-native'
 
 import { TeamStationClient, type UmpireSchedulePage } from '../../common/api'
 import type { UmpireAvailability } from '../../common/umpires'
@@ -440,19 +440,8 @@ describe('scheduleUi.test.tsx', () => {
     await press('Schedule filters')
     expect(document.body.textContent).contains('Apply filters')
   })
-  it('leaves the table’s sideways scroll to Android for a screen reader alone', async () => {
+  it('keeps Android’s own sideways scroll to a focus off the table', async () => {
     const os = Platform.OS
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
-    const { isScreenReaderEnabled, addEventListener } = AccessibilityInfo
-    let changed: ((on: boolean) => void) | undefined
-    AccessibilityInfo.isScreenReaderEnabled = async () => false
-    AccessibilityInfo.addEventListener = ((
-      event: string,
-      listener: (on: boolean) => void
-    ) => {
-      if (event === 'screenReaderChanged') changed = listener
-      return { remove: () => undefined }
-    }) as typeof AccessibilityInfo.addEventListener
     const given = (): unknown => {
       const node = document.querySelector(
         '[data-testid="umpire-table-body-scroll"]'
@@ -476,18 +465,8 @@ describe('scheduleUi.test.tsx', () => {
         />
       )
       expect(given()).equals(false)
-      await act(async () => {
-        changed!(true)
-      })
-      expect(given()).equals(true)
-      await act(async () => {
-        changed!(false)
-      })
-      expect(given()).equals(false)
     } finally {
       Platform.OS = os
-      AccessibilityInfo.isScreenReaderEnabled = isScreenReaderEnabled
-      AccessibilityInfo.addEventListener = addEventListener
     }
   })
   it('keeps star ranks in trophy-sized clusters in both leaderboards', async () => {

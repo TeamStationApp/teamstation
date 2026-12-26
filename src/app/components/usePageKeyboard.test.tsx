@@ -63,8 +63,6 @@ describe('a page’s side of Android’s keyboard', function () {
   const query = AccessibilityInfo.isReduceMotionEnabled
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
   const subscribe = AccessibilityInfo.addEventListener
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
-  const reads = AccessibilityInfo.isScreenReaderEnabled
   const state = TextInput.State as unknown as {
     currentlyFocusedInput?: () => unknown
     blurTextInput: (node: unknown) => void
@@ -100,7 +98,6 @@ describe('a page’s side of Android’s keyboard', function () {
   let asked: number[]
   let moved: number
   let undoLayout: () => void
-  let reader: boolean
   /** Commits of the page and of a child of it. */
   let commits: number
   let childRenders: number
@@ -147,11 +144,9 @@ describe('a page’s side of Android’s keyboard', function () {
     clamps = 0
     asked = []
     moved = 0
-    reader = false
     commits = 0
     childRenders = 0
     AccessibilityInfo.isReduceMotionEnabled = async () => reduced
-    AccessibilityInfo.isScreenReaderEnabled = async () => reader
     AccessibilityInfo.addEventListener = ((
       event: string,
       listener: (on: boolean) => void
@@ -233,7 +228,6 @@ describe('a page’s side of Android’s keyboard', function () {
     state.currentlyFocusedInput = inputOf
     state.blurTextInput = blurInput
     AccessibilityInfo.isReduceMotionEnabled = query
-    AccessibilityInfo.isScreenReaderEnabled = reads
     undoLayout()
     AccessibilityInfo.addEventListener = subscribe
   })
@@ -1372,84 +1366,6 @@ describe('a page’s side of Android’s keyboard', function () {
         HEADER,
         barTop() - LINE
       )
-    })
-
-    it('leaves the whole of it to Android with a screen reader on', async () => {
-      reader = true
-      await mount({ low: { y: 700, h: 48 } })
-      expect(follows()).equals(true)
-      await touch()
-      expect(follows()).equals(true)
-    })
-
-    it('tells a page opened with the reader already on, once its scroller’s ref is attached', async () => {
-      reader = true
-      fields = { low: { y: 700, h: 48 } }
-      // The page beneath stays mounted, as in a stack.
-      const pages = (over?: React.ReactElement): React.ReactElement => (
-        <View>
-          <Screen>
-            <TextInput testID="low" />
-          </Screen>
-          {over}
-        </View>
-      )
-      await draw(pages())
-      expect(follows()).equals(true)
-      // On a phone what is told before the ref is attached finds no page, and
-      // throws. Here the UI thread's queue waits for a microtask and a frame, so
-      // until the second page's ref is attached both are run at once.
-      const order: string[] = []
-      const queue = globalThis.queueMicrotask
-      const frame = globalThis.requestAnimationFrame
-      const restore = (): void => {
-        globalThis.queueMicrotask = queue
-        globalThis.requestAnimationFrame = frame
-      }
-      const Early = (): null => {
-        // Before the room's own layout effect, which stands after it.
-        React.useLayoutEffect(() => {
-          globalThis.queueMicrotask = task => {
-            task()
-          }
-          globalThis.requestAnimationFrame = step => {
-            order.push('told no page')
-            step(performance.now())
-            return 0
-          }
-          return restore
-        }, [])
-        return null
-      }
-      let second: HTMLElement | undefined
-      const attached = (node: unknown): void => {
-        if (node == null || second != null) return
-        restore()
-        second = node as HTMLElement
-        order.push('ref')
-        let on: unknown
-        Object.defineProperty(second.style, 'scrollsChildToFocus', {
-          configurable: true,
-          get: () => on,
-          set: (next: unknown) => {
-            on = next
-            order.push(`told ${String(next)}`)
-          }
-        })
-      }
-      try {
-        await draw(
-          pages(
-            <Screen scrollRef={attached}>
-              <Early />
-            </Screen>
-          )
-        )
-        await run(60)
-      } finally {
-        restore()
-      }
-      expect(order).deep.equals(['ref', 'told true'])
     })
 
     it('tells the page’s own height, without the room', async () => {
