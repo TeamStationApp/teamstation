@@ -116,7 +116,7 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              'Counts of cleared and kept games, and deleted practices; and in interleagueLeft the games against another league, those waiting for approval included, that stay because the caller does not administer it, with those leagues’ names.',
+              'Counts of cleared and kept games, and deleted practices. pendingRequests counts the waiting game requests it withdraws: those the caller’s side sent or already accepted, one to a league they do not administer included. interleagueLeft holds the games against a league the caller does not administer that stay, those waiting for approval that such a league filed included, with those leagues’ names.',
             content: {
               'application/json': {
                 schema: {
@@ -269,7 +269,16 @@ export function schedulePreviewPaths(
         security: [{ bearer: [] }],
         description:
           'For a league admin: games of the league’s divisions that the Auto-Scheduler published, in this league’s run or another’s, that were declined, withdrawn, not answered in time, canceled or rejected, and not yet placed again. A game between two leagues is listed by its home team’s.',
-        parameters: [pathId('leagueId')],
+        parameters: [
+          pathId('leagueId'),
+          {
+            name: 'seasonId',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'Only the games of this season of the league, by its id, or `none` for those of divisions in no season; omitted, every division’s.'
+          }
+        ],
         responses: {
           200: {
             description:

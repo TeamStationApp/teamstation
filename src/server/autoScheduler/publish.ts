@@ -11,7 +11,7 @@ import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import type { Clock } from '../groups/requests'
 import { cancelAsRescheduled, changedDivisions, type Tallies } from './cancel'
-import { runLeagueIds } from './placementChecks'
+import { checkedOf, runLeagueIds } from './placementChecks'
 import {
   currentHoldings,
   editsOf,
@@ -166,6 +166,7 @@ async function recheck(
     headCoaches,
     role
   )
+  const checked = checkedOf(snap)
   const liveKeys = new Set(holdings.map(holding => holding.key))
   for (const game of games) {
     if (liveKeys.has(game.key)) {
@@ -180,15 +181,7 @@ async function recheck(
       stale.push({ gameKey: game.key, problem: 'This game’s time has passed.' })
       continue
     }
-    const problem = ruleProblem(
-      {
-        ...holdingOf(game),
-        fieldId: game.fieldId,
-        size: game.size,
-        divisionId: game.divisionId
-      },
-      context
-    )
+    const problem = ruleProblem(checked(game), context)
     if (problem != null) stale.push({ gameKey: game.key, problem })
   }
   return stale
@@ -357,16 +350,17 @@ export async function publishPreview(
       // listed. A partial build resolves the listed games it places again: one
       // listed game for each game of the same two teams, whether the engine
       // placed it or an admin added it by hand.
-      const inRun = new Set(snap.divisions.map(division => division.id))
       const builtWith = new Set(
         snap.reschedules.map(ref => `${ref.previewId}\u0000${ref.gameKey}`)
       )
       const resolve =
         row.mode === 'full'
-          ? (await gamesToReschedule(trx, leagueIds, clock)).filter(
-              game =>
-                inRun.has(game.divisionId) &&
-                builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
+          ? (
+              await gamesToReschedule(trx, leagueIds, clock, {
+                divisionIds: snap.divisions.map(division => division.id)
+              })
+            ).filter(game =>
+              builtWith.has(`${game.previewId}\u0000${game.gameKey}`)
             )
           : await placedAgain(trx, snap.reschedules, games)
       await resolveListed(trx, resolve, clock)

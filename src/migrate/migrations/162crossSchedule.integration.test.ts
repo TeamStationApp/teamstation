@@ -28,6 +28,8 @@ describe('cross schedule migration', function () {
            where column_name = 'cross_schedule'`
       )
     ).rows.map(row => row.table_name)
+  const previewLeagues = async (): Promise<unknown> =>
+    (await pool.query('select id, run_league_ids from schedule_previews')).rows
 
   before(async () => {
     admin = new Pool({ connectionString: testDatabaseUrl })
@@ -37,6 +39,14 @@ describe('cross schedule migration', function () {
     await pool.query(
       `insert into league_schedule_setups (league_id, division_ids)
          values ('lea_a', '{div_a}')`
+    )
+    await pool.query(
+      `insert into users (id, "legacyId", display_name)
+         values ('usr_a', 'usr_a', 'A')`
+    )
+    await pool.query(
+      `insert into schedule_previews (id, league_id, created_by, mode, input)
+         values ('spv_a', 'lea_a', 'usr_a', 'full', '{}')`
     )
   })
   after(async () => {
@@ -75,7 +85,19 @@ describe('cross schedule migration', function () {
     expect(refused).includes('not-null constraint')
   })
 
-  it('takes the column away again and leaves the setup', async () => {
+  it('leaves a stored preview its own league’s alone, and keeps the leagues of a run’s', async () => {
+    expect(await previewLeagues()).deep.equals([
+      { id: 'spv_a', run_league_ids: null }
+    ])
+    await pool.query(`update schedule_previews set run_league_ids = $1`, [
+      ['lea_a', 'lea_b']
+    ])
+    expect(await previewLeagues()).deep.equals([
+      { id: 'spv_a', run_league_ids: ['lea_a', 'lea_b'] }
+    ])
+  })
+
+  it('takes both columns away again and leaves the setup and the preview', async () => {
     expect(await migrateDown(pool, catalog)).deep.equals([migration.name])
     expect(await columns()).deep.equals([])
     expect(
@@ -85,5 +107,11 @@ describe('cross schedule migration', function () {
         )
       ).rows
     ).deep.equals([{ league_id: 'lea_a', division_ids: ['div_a'] }])
+    expect(
+      (await pool.query('select * from schedule_previews')).rows.map(row => [
+        row.id,
+        'run_league_ids' in row
+      ])
+    ).deep.equals([['spv_a', false]])
   })
 })

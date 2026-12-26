@@ -42,7 +42,9 @@ export async function maySwapSides(
  * keeps about its teams is stored by team (its pregame lineups, its guests
  * and the players left off), so only the two team ids and the scores are
  * exchanged, with a crossover's two divisions, filed as it is in its home
- * team's; the lineups digest changes, so a device still holding the old
+ * team's; the Auto-Scheduler's row of a game it published follows, so the
+ * game is listed and placed again as it now stands; the lineups digest
+ * changes, so a device still holding the old
  * sides is refused as stale. Pregame lineups still stored by side, as an
  * older post or record left them, are first written by team, as the game
  * stood. The pregame is written in its stored form (`withoutNames`).
@@ -114,6 +116,17 @@ export async function swapGameSides(
       updated_at: new Date()
     })
     .where('id', '=', gameId)
+    .execute()
+  await trx
+    .updateTable('schedule_preview_games')
+    .set({
+      home_team_id: teams.home_team_id,
+      away_team_id: teams.away_team_id,
+      ...(game.cross_division_id != null && {
+        division_id: game.cross_division_id
+      })
+    })
+    .where('game_id', '=', gameId)
     .execute()
   // Withdrawn lines are kept by side, and go with their team.
   await trx

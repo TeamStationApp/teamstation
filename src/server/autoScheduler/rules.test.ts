@@ -133,6 +133,13 @@ describe('the scheduler’s hard rules', () => {
       'The division is closed on this date.'
     )
     expect(ruleProblem({ ...candidate, divisionId: 'sea_b' }, ctx)).equals(null)
+    // Its dates are the field's local ones too, and it is named where it can be.
+    division.blackouts = new Set()
+    division.name = 'Majors'
+    division.endsOn = '2027-03-05'
+    expect(ruleProblem(candidate, ctx)).equals(null)
+    division.endsOn = '2027-03-04'
+    expect(ruleProblem(candidate, ctx)).equals('Majors is closed on this date.')
   })
 
   it('uses the selected division field zone for unlocated fixed games and weekly caps', () => {
@@ -545,6 +552,33 @@ describe('the hard rules of a run of several divisions', () => {
     'hawks',
     'rays'
   ])
+
+  it('keeps a crossover to both divisions’ dates and open days, and names the one that is closed', () => {
+    const theirs = { ...crossover, crossDivisionId: 'sea_b' }
+    const day = '2027-03-06'
+    for (const closed of [
+      { blackouts: new Set([day]) },
+      { startsOn: '2027-03-07' },
+      { endsOn: '2027-03-05' }
+    ]) {
+      const problems = (id: string, name: string): Array<string | null> => {
+        const rules = run([])
+        Object.assign(rules.divisions.get(id)!, { name, ...closed })
+        // The crossover, and a game of the home team's division's own.
+        return [ruleProblem(theirs, rules), ruleProblem(crossover, rules)]
+      }
+      expect(problems('sea_b', 'Eastside Majors')).deep.equals([
+        'Eastside Majors, the visiting team’s division, is closed on this date.',
+        null
+      ])
+      const home = 'Westside Majors is closed on this date.'
+      expect(problems('sea_a', 'Westside Majors')).deep.equals([home, home])
+    }
+    const rules = run([])
+    for (const division of rules.divisions.values())
+      Object.assign(division, { startsOn: day, endsOn: day })
+    expect(ruleProblem(theirs, rules)).equals(null)
+  })
 
   it('counts each team’s day by its own division’s doubleheaders, whichever division has the other game', () => {
     // The Hawks may play twice, in either division.

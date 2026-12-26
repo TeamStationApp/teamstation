@@ -61,6 +61,7 @@ const pending = (id: string): PreviewRow => ({
   created_by: actor.userId,
   created_at: clock.now(),
   input: { ...snapshot(), preparation: {} },
+  run_league_ids: null,
   options: [],
   blocking: null,
   edits: { option: 0, rejectedGameKeys: [], addedGames: [] },

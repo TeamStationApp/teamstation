@@ -161,6 +161,53 @@ describe('the checks of a run of several leagues', () => {
     ).equals(notTheirs)
   })
 
+  it('adds a crossover only on a day both divisions play, by each one’s dates and closed days', () => {
+    const changed = (
+      index: number,
+      settings: Partial<Snapshot['engine']['divisions'][number]['settings']>
+    ): Snapshot => {
+      const snap = run()
+      Object.assign(snap.engine.divisions[index].settings, settings)
+      return snap
+    }
+    // The Majors of Westside, at home, and of Eastside, visiting.
+    for (const [index, closed] of [
+      [0, 'Westside_Majors is closed on this date.'],
+      [
+        2,
+        'Eastside_Majors, the visiting team’s division, is closed on this date.'
+      ]
+    ] as const) {
+      const { name } = run().engine.divisions[index]
+      const outside = `Choose a day within ${name}’s dates`
+      expect(
+        refusal(game(), [], changed(index, { startsOn: '2027-03-07' }))
+      ).equals(outside)
+      expect(
+        refusal(game(), [], changed(index, { endsOn: '2027-03-05' }))
+      ).equals(outside)
+      expect(
+        refusal(game(), [], changed(index, { blackouts: ['2027-03-06'] }))
+      ).equals(closed)
+    }
+    // Another division's days are not theirs.
+    expect(
+      refusal(
+        game(),
+        [],
+        changed(3, { startsOn: '2027-03-07', blackouts: ['2027-03-06'] })
+      )
+    ).equals(null)
+    // Nor are the visitors' days a game's of the home division alone.
+    expect(
+      refusal(
+        game({ awayTeamId: 'tem_Westside_Majors_2' }),
+        [],
+        changed(2, { blackouts: ['2027-03-06'] })
+      )
+    ).equals(null)
+  })
+
   it('holds a crossover’s visitors to their own division’s weekly maximum', () => {
     const early = {
       startAt: '2027-03-06T13:00:00.000Z',

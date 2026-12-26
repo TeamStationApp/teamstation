@@ -233,6 +233,12 @@ export function ScheduleClearSheet({
                     <ListRow
                       title="Pending game requests to withdraw"
                       titleNumberOfLines={2}
+                      subtitle={
+                        counts.pendingRequests > 0
+                          ? 'Requests your side sent or already accepted'
+                          : undefined
+                      }
+                      subtitleNumberOfLines={3}
                       trailing={String(counts.pendingRequests)}
                     />
                   )}

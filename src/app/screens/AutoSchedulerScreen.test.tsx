@@ -671,7 +671,7 @@ describe('the Auto-Scheduler setup', () => {
     }
     expect(requests).deep.equals([[both, undefined]])
     expect(text()).includes('Games to clear3')
-    expect(text()).includes('Pending game requests to withdraw2')
+    expect(text()).includes('Requests your side sent or already accepted2')
     expect(text()).includes('Games kept2')
     expect(text()).includes('Practices to delete7')
     await tapText('Edit selection')
@@ -1763,6 +1763,16 @@ describe('the Auto-Scheduler setup', () => {
         ]
       ])
       expect(overTotal([majors(3)], [division()])).equals(undefined)
+    })
+
+    it('places canceled games again whatever a group’s interleague games come to', async () => {
+      const { fake } = run(undefined, [majors(4)])
+      fake.client.gamesToReschedule = async () => TO_RESCHEDULE
+      await open(fake.client, 'szn_now')
+      await tapText('Recalculate just these teams')
+      await settle(40)
+      expect(fake.builds.map(({ mode }) => mode)).deep.equals(['partial'])
+      expect(opened.at(-1)?.[0]).equals('preview')
     })
 
     it('builds nothing until every league is read', async () => {
@@ -3035,6 +3045,42 @@ describe('the Auto-Scheduler setup', () => {
       run: runOf('sea_a')
     })
     expect(calls.builds).equals(2)
+  })
+
+  it('lists, counts and places again only the canceled games of the divisions it schedules, in the season it is on', async () => {
+    const fall: GameToReschedule = {
+      ...TO_RESCHEDULE[0],
+      gameKey: 'g3',
+      divisionId: 'sea_c',
+      homeTeamId: 'tem_geese',
+      awayTeamId: 'tem_ducks',
+      homeTeamName: 'Demo Geese',
+      awayTeamName: 'Demo Ducks'
+    }
+    const fake = fakeClient(setupOf())
+    const asked: string[][] = []
+    fake.client.gamesToReschedule = async (...of) => {
+      asked.push(of)
+      return [...TO_RESCHEDULE, fall]
+    }
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
+    expect(asked).deep.equals([['lea_a', SPRING.id]])
+    const count = (): string | undefined =>
+      propsOf<{ title: string; note?: string }>(StepHeader).find(
+        ({ title }) => title === 'Needs rescheduling'
+      )?.note
+    expect(count()).equals(String(TO_RESCHEDULE.length))
+    expect(text()).not.includes('Demo Ducks at Demo Geese')
+    await tapText('Recalculate just these teams')
+    await settle(20)
+    expect(fake.builds.at(-1)?.teamIds).not.includes('tem_geese')
+    await tapLabel('Auto-schedule Demo Fall')
+    await settle(50)
+    expect(count()).equals(String(TO_RESCHEDULE.length + 1))
+    expect(text()).includes('Demo Ducks at Demo Geese')
+    await tapText('Recalculate just these teams')
+    await settle(20)
+    expect(fake.builds.at(-1)?.teamIds).includes('tem_geese')
   })
 
   it('shows a build in the modal, with its log, and opens the preview', async () => {

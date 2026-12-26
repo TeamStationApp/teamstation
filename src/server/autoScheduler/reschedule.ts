@@ -8,6 +8,7 @@ import type {
   RescheduleReason
 } from '../../common/schedulePreviews'
 import type { Actor } from '../auth/sessions'
+import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 import {
   type Clock,
@@ -178,14 +179,20 @@ function filingOf({ game, request }: Linked): CrossoverFiling | null {
 
 /**
  * The published games of these leagues' divisions that need rescheduling,
- * soonest first, whichever league's run published them. A game between two
- * leagues is its home division's.
+ * soonest first, whichever league's run published them: of every division,
+ * or `within` those of a season (null for those in none) or of a run. A game
+ * between two leagues is its home division's.
  */
 export async function gamesToReschedule(
   db: Db,
   leagueIds: readonly string[],
-  clock: Clock
+  clock: Clock,
+  within: {
+    seasonId?: string | null
+    divisionIds?: readonly string[]
+  } = {}
 ): Promise<ListedGame[]> {
+  const { seasonId, divisionIds } = within
   const rows = await db
     .selectFrom('schedule_preview_games')
     .innerJoin(
@@ -206,6 +213,15 @@ export async function gamesToReschedule(
     )
     .selectAll('schedule_preview_games')
     .where('divisions.league_id', 'in', leagueIds)
+    .$if(typeof seasonId === 'string', query =>
+      query.where('divisions.season_id', '=', seasonId!)
+    )
+    .$if(seasonId === null, query =>
+      query.where('divisions.season_id', 'is', null)
+    )
+    .$if(divisionIds != null, query =>
+      query.where('divisions.id', '=', anyOf(divisionIds!))
+    )
     .where('schedule_previews.status', '=', 'published')
     .where('schedule_preview_games.resolved_at', 'is', null)
     // Only the rows that can need rescheduling (`reasonOf` has the last

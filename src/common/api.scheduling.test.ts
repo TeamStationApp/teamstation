@@ -574,7 +574,7 @@ describe('api client scheduling setup', () => {
     await api.schedulePreview('spv/1')
     await api.editSchedulePreview('spv/1', { option: 0, addedGames: [added] })
     expect((await api.publishSchedulePreview('spv/1', 0)).scheduled).equals(1)
-    expect(await api.gamesToReschedule('lea/a')).deep.equals([listed])
+    expect(await api.gamesToReschedule('lea/a', 'szn/a')).deep.equals([listed])
     expect(calls).deep.equals([
       [
         'POST',
@@ -599,7 +599,11 @@ describe('api client scheduling setup', () => {
         '/api/v1/schedule-previews/spv%2F1/publications',
         { option: 0, supportsScheduleSend: true }
       ],
-      ['GET', '/api/v1/leagues/lea%2Fa/games-to-reschedule', undefined]
+      [
+        'GET',
+        '/api/v1/leagues/lea%2Fa/games-to-reschedule?seasonId=szn%2Fa',
+        undefined
+      ]
     ])
   })
 

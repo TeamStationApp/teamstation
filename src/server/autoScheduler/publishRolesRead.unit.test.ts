@@ -40,6 +40,7 @@ const row: PreviewRow = {
     fields: [],
     preparation: {}
   },
+  run_league_ids: null,
   options: [{ games: [], fairness: [], reasons: [], unmet: [], score: [] }],
   blocking: null,
   edits: { option: 0, rejectedGameKeys: [], addedGames: [] },

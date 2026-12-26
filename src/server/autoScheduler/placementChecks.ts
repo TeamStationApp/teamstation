@@ -13,6 +13,7 @@ import { fieldFacts } from '../venues/fieldWarnings'
 import { leagueFieldWindowsOf, rowKey } from '../venues/leagueFieldWindows'
 import { venueRoles } from '../venues/ownership'
 import {
+  type CheckedGame,
   type Holding,
   limitsOf,
   type RuleContext,
@@ -177,6 +178,9 @@ export function ruleContext(
       snap.engine.divisions.map(division => [
         division.id,
         {
+          name: division.name,
+          startsOn: division.settings.startsOn,
+          endsOn: division.settings.endsOn,
           ...(snap.engine.leagues != null &&
             role != null && {
               leagueId: snap.engine.leagues[division.league ?? 0]
@@ -221,11 +225,27 @@ export function holdingOf(game: PlannedGame): Holding {
 }
 
 /**
+ * How the hard rules check a run's games, each crossover with its visitors'
+ * division.
+ */
+export function checkedOf(snap: Snapshot): (game: PlannedGame) => CheckedGame {
+  const crossoverOf = crossoversOf(snap)
+  return game => ({
+    ...holdingOf(game),
+    fieldId: game.fieldId,
+    size: game.size,
+    divisionId: game.divisionId,
+    crossDivisionId: crossoverOf(game)?.divisionId
+  })
+}
+
+/**
  * Checks an added game against the hard rules the engine places games by,
  * among the given other games, and says what is wrong with it: it is still
- * to come, within its division's dates on its field's local calendar, in the
- * division's field size, and between two of the division's teams, or for a
- * crossover one of them and a visitor from another division of its group.
+ * to come, within its division's dates on its field's local calendar, and
+ * for a crossover the visitors' division's too, in the division's field
+ * size, and between two of the division's teams, or for a crossover one of
+ * them and a visitor from another division of its group.
  */
 export function requireKeepsRules(
   snap: Snapshot,
@@ -247,8 +267,13 @@ export function requireKeepsRules(
     game.startAt,
     field?.availability.timezone ?? 'UTC'
   )
-  if (day < division.settings.startsOn || day > division.settings.endsOn)
-    throw badRequest(`Choose a day within ${division.name}’s dates`)
+  const checked = checkedOf(snap)(game)
+  for (const { id, name, settings } of snap.engine.divisions)
+    if (
+      (id === division.id || id === checked.crossDivisionId) &&
+      (day < settings.startsOn || day > settings.endsOn)
+    )
+      throw badRequest(`Choose a day within ${name}’s dates`)
   if (game.size !== division.settings.fieldSize)
     throw badRequest(
       `${division.name} plays on ${fieldSizeLabel(division.settings.fieldSize)} fields`
@@ -256,17 +281,12 @@ export function requireKeepsRules(
   const teams = new Set(division.participants)
   if (
     !teams.has(game.homeTeamId) ||
-    (!teams.has(game.awayTeamId) && crossoversOf(snap)(game) == null)
+    (!teams.has(game.awayTeamId) && checked.crossDivisionId == null)
   )
     throw badRequest(`Choose two of ${division.name}’s teams`)
-  const problem = ruleProblem(
-    {
-      ...holdingOf(game),
-      fieldId: game.fieldId,
-      size: game.size,
-      divisionId: game.divisionId
-    },
-    { ...ruleContext(snap, others, headCoaches, role), weeklyOthers }
-  )
+  const problem = ruleProblem(checked, {
+    ...ruleContext(snap, others, headCoaches, role),
+    weeklyOthers
+  })
   if (problem != null) throw badRequest(problem)
 }

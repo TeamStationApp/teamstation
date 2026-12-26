@@ -4,14 +4,17 @@ import React, { act, createRef, useState } from 'react'
 
 import type { CrossGroup } from '../../common/divisionScheduling'
 import { TEAM_TINTS } from '../../common/teamTints'
-import { propsAbove } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { changeTextSize } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
-import type { SpreadsheetHandle } from '../components/SpreadsheetTable'
+import {
+  SpreadsheetCell,
+  type SpreadsheetHandle
+} from '../components/SpreadsheetTable'
 import {
   balanceLines,
   type GroupMember,
@@ -214,6 +217,33 @@ describe('the division groups’ table', () => {
     expect(parseFloat(getComputedStyle(box).left) + 12).equals(
       parseFloat(getComputedStyle(padded).paddingLeft)
     )
+  })
+
+  it('draws only the cells a tap changes, and none for a change of its page', async () => {
+    const minors = { ...majors, id: 'grp_minors', name: 'Minors' }
+    await mount(<Page first={[scheduled(majors), scheduled(minors)]} />)
+    const cells = (): Array<{ testID: string }> => propsOf(SpreadsheetCell)
+    let before = cells()
+    expect(before).length(8)
+    /** Each cell drawn since the last ask. */
+    const drawn = (): string[] => {
+      const now = cells()
+      const changed = now.filter(props => !before.includes(props))
+      before = now
+      return changed.map(({ testID }) => testID)
+    }
+    await act(async () => {
+      above('An alert')
+      show([scheduled(majors), scheduled(minors)])
+    })
+    expect(drawn()).deep.equals([])
+    await tapLabel('Majors Game minutes: 120')
+    await settle(20)
+    expect(drawn()).deep.equals(['group-cell-grp_majors-gameMinutes'])
+    await act(async () => {
+      show([scheduled({ ...majors, interleagueGames: 4 }), scheduled(minors)])
+    })
+    expect(drawn()).deep.equals(['group-cell-grp_majors-interleagueGames'])
   })
 
   it('says why a group cannot pair up, in the yellow card, while it cannot', async () => {

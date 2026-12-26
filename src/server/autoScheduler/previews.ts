@@ -17,6 +17,7 @@ import type {
 } from '../../common/autoScheduler/types'
 import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
+import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
 import {
   type AddedGame,
@@ -123,8 +124,21 @@ export async function latestPreview(
 ): Promise<LatestPreview | null> {
   await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
   const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
-  // Only the division ids of the snapshot, which can be megabytes.
-  let query = db
+  let newest = db
+    .selectFrom('schedule_previews')
+    .select('id')
+    .where('league_id', '=', leagueId)
+    .where('status', 'in', ['open', 'published'])
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .limit(1)
+  if (!scopes.isAdmin)
+    newest = newest.where(
+      sql<boolean>`(run_league_ids is null or run_league_ids <@ ${[...scopes.leagueIds]}::text[])`
+    )
+  // A snapshot can be megabytes: only the one preview found has its own read,
+  // and of it only the division ids.
+  const row = await db
     .selectFrom('schedule_previews')
     .select([
       'id',
@@ -137,16 +151,8 @@ export async function latestPreview(
         'division_ids'
       )
     ])
-    .where('league_id', '=', leagueId)
-    .where('status', 'in', ['open', 'published'])
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .limit(1)
-  if (!scopes.isAdmin)
-    query = query.where(
-      sql<boolean>`coalesce(input->'engine'->'leagues', '[]'::jsonb) <@ ${JSON.stringify([...scopes.leagueIds])}::jsonb`
-    )
-  const row = await query.executeTakeFirst()
+    .where('id', '=', newest)
+    .executeTakeFirst()
   if (row == null) return null
   return {
     id: row.id,
@@ -350,8 +356,23 @@ export async function lockGameClosures(
     .execute()
 }
 
-export function snapshotOf(row: PreviewRow): Snapshot {
-  return row.input as Snapshot
+/**
+ * What a preview was built from. One stored before exhibition games left the
+ * Auto-Scheduler kept its flagged teams apart; they join the participants
+ * here, where every reader finds them.
+ */
+export function snapshotOf(row: Pick<PreviewRow, 'input'>): Snapshot {
+  const snap = row.input as Snapshot
+  for (const division of snap.engine.divisions as Array<
+    Snapshot['engine']['divisions'][number] & { exhibitionTeams?: string[] }
+  >) {
+    if (division.exhibitionTeams == null) continue
+    division.participants = [
+      ...new Set([...division.participants, ...division.exhibitionTeams])
+    ]
+    delete division.exhibitionTeams
+  }
+  return snap
 }
 
 export function optionsOf(row: PreviewRow): ScheduleOption[] {
@@ -438,14 +459,7 @@ export async function previewView(
       gameMinutes: division.settings.gameMinutes,
       // Its first day, where the preview's Week 1 starts.
       startsOn: division.settings.startsOn,
-      // A snapshot stored before M1 kept its flagged teams apart.
-      participants: [
-        ...new Set([
-          ...division.participants,
-          ...((division as { exhibitionTeams?: string[] }).exhibitionTeams ??
-            [])
-        ])
-      ],
+      participants: division.participants,
       // The fields its games may go on, for the add-game picker.
       fieldIds: division.settings.fieldIds ?? []
     })),
@@ -594,11 +608,13 @@ export async function preparePreview(
     // `runOf` has checked every league of a run.
     if (run == null) await requireSeason(trx, leagueId)
     if (request.mode === 'partial' && existing == null) existing = 'replace'
+    const divisionIds =
+      earlier != null
+        ? []
+        : (run?.leagues.flatMap(league => league.divisionIds) ??
+          (await chosenDivisionIds(trx, leagueId)))
     if (existing == null) {
       const now = clock.now()
-      const divisionIds =
-        run?.leagues.flatMap(league => league.divisionIds) ??
-        (await chosenDivisionIds(trx, leagueId))
       const ahead = (await runGames(trx, divisionIds)).filter(game =>
         upcoming(game, now)
       )
@@ -608,20 +624,26 @@ export async function preparePreview(
         })
       existing = 'workAround'
     }
-    const listed = (
-      await gamesToReschedule(
-        trx,
-        run?.leagues.map(league => league.leagueId) ?? [leagueId],
-        clock
-      )
-    ).filter(
-      game =>
-        teamIds == null ||
-        (teamIds.includes(game.homeTeamId) && teamIds.includes(game.awayTeamId))
-    )
     // A recalculation places again only its rejected games, so it carries
     // the listed games the build it recalculates was made with; one listed
-    // since was placed by neither.
+    // since was placed by neither. A build carries those of its divisions:
+    // it could place no other league's, division's or season's.
+    const listed =
+      earlier != null
+        ? []
+        : (
+            await gamesToReschedule(
+              trx,
+              run?.leagues.map(league => league.leagueId) ?? [leagueId],
+              clock,
+              { divisionIds }
+            )
+          ).filter(
+            game =>
+              teamIds == null ||
+              (teamIds.includes(game.homeTeamId) &&
+                teamIds.includes(game.awayTeamId))
+          )
     const reschedules: RescheduleRef[] =
       earlier != null
         ? snapshotOf(earlier).reschedules
@@ -705,6 +727,7 @@ export async function preparePreview(
       created_at: clock.now(),
       mode: earlier?.mode ?? request.mode,
       input: JSON.stringify(snap),
+      run_league_ids: snap.engine.leagues ?? null,
       options: '[]',
       blocking: null,
       edits: JSON.stringify({
@@ -946,6 +969,8 @@ export async function currentHoldings(
       'division_id',
       'max_games_on_weekdays',
       'max_games_on_weekend',
+      'starts_on',
+      'ends_on',
       'blackouts',
       'timed_blackouts'
     ])
@@ -965,6 +990,9 @@ export async function currentHoldings(
     const current = settingsNow.get(division.id)
     division.settings = {
       ...division.settings,
+      startsOn:
+        calendarDateText(current?.starts_on) ?? division.settings.startsOn,
+      endsOn: calendarDateText(current?.ends_on) ?? division.settings.endsOn,
       blackouts: datesOf(current?.blackouts),
       timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,

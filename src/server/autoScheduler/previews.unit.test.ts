@@ -26,7 +26,8 @@ import {
   preparePreview,
   previewFor,
   previewView,
-  requireRunAdmin
+  requireRunAdmin,
+  snapshotOf
 } from './previews'
 import * as reschedules from './reschedule'
 import type { Snapshot } from './snapshot'
@@ -278,7 +279,7 @@ describe('writing to every league of a run', function () {
     await assert.rejects(discard('usr_other'), { status: 403 })
   })
 
-  it('offers the latest preview among those whose every league the person administers', async function () {
+  it('offers the latest preview among those whose every league the person administers, and reads no other’s snapshot', async function () {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     const asked = async (): Promise<CompiledQuery> => {
       let query: CompiledQuery | undefined
@@ -295,10 +296,12 @@ describe('writing to every league of a run', function () {
     }
     administers('lea_west', 'lea_north')
     const limited = await asked()
-    expect(limited.sql).includes(
-      `coalesce(input->'engine'->'leagues', '[]'::jsonb) <@`
-    )
-    expect(limited.parameters).includes('["lea_west","lea_north"]')
+    expect(limited.sql).includes('(run_league_ids is null or run_league_ids <@')
+    expect(limited.parameters).deep.include(['lea_west', 'lea_north'])
+    // The snapshot is read of the preview found, never to find it.
+    expect(limited.sql.slice(limited.sql.indexOf('where "id" = (select "id"')))
+      .includes('limit')
+      .not.includes('input')
     mock.restoreAll()
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(access, 'adminScopes', async () => ({
@@ -356,6 +359,21 @@ describe('writing to every league of a run', function () {
         expect(alone.divisions[0]).not.property('leagueId')
       }
     )
+  })
+
+  it('reads the flagged teams an older preview kept apart as participants, once', function () {
+    const snap = snapshotFor()
+    const [first] = snap.engine.divisions
+    const [flagged, ...others] = first.participants
+    Object.assign(first, {
+      participants: others,
+      exhibitionTeams: [flagged, others[0]]
+    })
+    for (let read = 0; read < 2; read++) {
+      const [division] = snapshotOf({ input: snap }).engine.divisions
+      expect(division.participants).deep.equals([...others, flagged])
+      expect(division).not.property('exhibitionTeams')
+    }
   })
 })
 

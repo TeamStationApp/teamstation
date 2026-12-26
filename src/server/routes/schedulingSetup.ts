@@ -58,7 +58,7 @@ function clean<T>(fn: (value: unknown) => T, value: unknown): T {
   }
 }
 /** The season a read names: its id, `none` for no season, or every one. */
-const seasonOf = (value: unknown): string | null | undefined =>
+export const seasonOf = (value: unknown): string | null | undefined =>
   value === undefined
     ? undefined
     : clean(asRunSeason, value === 'none' ? null : (value ?? ''))

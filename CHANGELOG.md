@@ -252,7 +252,10 @@
 - changed: A practice build weighs a whole week's teams at once, so more of them get the practices, days and fields asked for.
 - changed: Game and practice builds have one time limit, sized to what is scheduled, from one to ten minutes; the build window names each step as it runs, and at the limit asks whether to go on or use the best schedule so far, or, with every game placed, says what it has not finished.
 - changed: The schedule preview names each division's league in a run of several, says how many interleague games a team plays and where, and fades from one option, filter or edit to the next.
-- changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues.
+- changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues. Waiting game requests your side sent or already accepted are withdrawn, those to such a league included, and the review says so.
+- fixed: The Auto-Scheduler publishes no game on a day its division has since left out of its dates, and says which division is closed when a game falls on a closed day.
+- changed: In the Auto-Scheduler, Needs rescheduling lists only the games of the divisions it schedules, in the season it is on.
+- fixed: A game the Auto-Scheduler published whose home and away were swapped is listed under Needs rescheduling, and placed again, with the sides it has now
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - added: A player can be in a season without being on a team. League admins, and nobody else, see everybody in a season from the Players row on its page, search them, add people to it from the league and take them back, and through the API (`GET`, `POST` and `DELETE /seasons/{seasonId}/players`, `GET /users?forSeason=`).
 - added: Every assessment and every draft belongs to a season of its league: a draft can take teams of any division of that season, and the draft and its publication name the season. Those made before join the season they were for

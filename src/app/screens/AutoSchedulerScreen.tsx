@@ -26,6 +26,7 @@ import {
   type SetupField
 } from '../../common/divisionScheduling'
 import { HttpError } from '../../common/errors'
+import { viewerTimezone } from '../../common/eventTime'
 import { isRecord } from '../../common/groupCreation'
 import {
   type GameToReschedule,
@@ -529,10 +530,11 @@ export function AutoSchedulerScreen({
       if (scheduled == null) seasonsRead.current = undefined
       return scheduled
     }
+    // A number just typed on a priority table is in what this reads.
+    const settled = fieldRanksSettled(client)
+    const scheduled = settled.then(toSchedule)
     reading.current = Promise.all([
-      // A number just typed on a priority table is in what this reads.
-      fieldRanksSettled(client).then(async () => {
-        const scheduled = toSchedule()
+      settled.then(async () => {
         // One it was opened on is read beside the seasons.
         if (seasonId != null)
           return await readSchedulerRun(
@@ -546,7 +548,10 @@ export function AutoSchedulerScreen({
           ? undefined
           : await readSchedulerRun(client, leagueId, id)
       }),
-      client.gamesToReschedule(leagueId),
+      (seasonId == null ? scheduled : settled.then(() => seasonId)).then(
+        async id =>
+          id == null ? [] : await client.gamesToReschedule(leagueId, id)
+      ),
       // Without it the screen still works; there is just no button.
       Promise.resolve()
         .then(async () => await client.latestSchedulePreview(leagueId))
@@ -625,7 +630,8 @@ export function AutoSchedulerScreen({
               }
             ]
       )
-      if (request !== 'practices') {
+      // A partial build places only its own games, whatever the grid asks for.
+      if (request !== 'practices' && request.mode === 'full') {
         const over = overTotal(
           groups,
           leagues.flatMap(({ name, divisions }) =>
@@ -643,7 +649,6 @@ export function AutoSchedulerScreen({
           return
         }
         if (
-          request.mode === 'full' &&
           !buildable(
             schedulingChecks(
               leagues.flatMap(({ divisions }) => divisions),
@@ -986,6 +991,13 @@ export function AutoSchedulerScreen({
     divisions: row.setup == null ? [] : scheduledDivisions(row.setup, groups)
   }))
   const divisions = scheduled[0].divisions
+  // A build can place again only the games of the divisions it schedules.
+  const divisionIds = new Set(
+    scheduled.flatMap(league => league.divisions.map(({ id }) => id))
+  )
+  const listed = toReschedule.filter(game => divisionIds.has(game.divisionId))
+  // Read once for all of them: each asking makes a formatter.
+  const zone = viewerTimezone()
   /** A league of the run still to be read, without which nothing is built. */
   const partial = rows.some(row => row.setup == null)
   // Until it is read, how many warnings there are is not known.
@@ -1488,23 +1500,20 @@ export function AutoSchedulerScreen({
           </Text>
         </MovedReveal>
         <MovedReveal
-          shown={toReschedule.length > 0}
-          size={String(toReschedule.length)}
+          shown={listed.length > 0}
+          size={String(listed.length)}
           gapBefore={gap}
           style={styles.section}
         >
-          <StepHeader
-            title="Needs rescheduling"
-            note={String(toReschedule.length)}
-          />
+          <StepHeader title="Needs rescheduling" note={String(listed.length)} />
           <View testID="needs-rescheduling">
             <CardThemeScope>
               <ListCard>
-                {toReschedule.map(game => (
+                {listed.map(game => (
                   <ListRow
                     key={`${game.previewId}:${game.gameKey}`}
                     title={`${game.awayTeamName} at ${game.homeTeamName}`}
-                    subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
+                    subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone, zone)}`}
                     subtitleNumberOfLines={3}
                   />
                 ))}
@@ -1520,10 +1529,7 @@ export function AutoSchedulerScreen({
                 existing: 'replace',
                 teamIds: [
                   ...new Set(
-                    toReschedule.flatMap(game => [
-                      game.homeTeamId,
-                      game.awayTeamId
-                    ])
+                    listed.flatMap(game => [game.homeTeamId, game.awayTeamId])
                   )
                 ]
               }).catch(() => undefined)
