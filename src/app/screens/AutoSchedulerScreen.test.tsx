@@ -1564,7 +1564,9 @@ describe('the Auto-Scheduler setup', () => {
       control.failSettings = true
       await type('6', '7')
       expect(fake.saves).length(1)
-      expect(text()).includes('could not be read again. Retry, then save.')
+      expect(text()).includes('This division could not be read. Try again.')
+      // The page has no Retry for it, so it names none.
+      expect(text()).not.includes('Retry')
     })
 
     it('saves an added league’s cell after a group’s settings on their way into its division', async () => {

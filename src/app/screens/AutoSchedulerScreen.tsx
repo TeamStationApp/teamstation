@@ -783,8 +783,9 @@ export function AutoSchedulerScreen({
       waited = reading.current
       answered = await waited
     } while (waited !== reading.current)
-    const unread = 'This division could not be read again. Retry, then save.'
-    if (!answered) return unread
+    // Its Retry is on the screen, with what that read said.
+    if (!answered)
+      return 'This division could not be read again. Retry, then save.'
     const { id } = shown
     const own = setupNow.current?.divisions.find(item => item.id === id)
     let latest: ScheduleSettings
@@ -797,7 +798,7 @@ export function AutoSchedulerScreen({
       try {
         latest = (await client.scheduleSettings(id)).settings
       } catch {
-        return unread
+        return 'This division could not be read. Try again.'
       }
     }
     try {
