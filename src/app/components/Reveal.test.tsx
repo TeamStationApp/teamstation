@@ -49,15 +49,23 @@ function outer(testID = 'r'): HTMLElement | null {
   return host.querySelector(`[data-testid="${testID}"]`)
 }
 
-/** Tells the children's own view how tall they laid out. */
-async function layOut(height: number, testID = 'r'): Promise<void> {
-  const inner = outer(testID)!.firstElementChild as HTMLElement & {
-    __reactLayoutHandler?: (event: unknown) => void
-  }
+/**
+ * Tells the children's own view how tall they laid out: of every view named,
+ * in one go, so that they start to move in the same frame.
+ */
+async function layOut(height: number, ...testIDs: string[]): Promise<void> {
+  const inners = (testIDs.length > 0 ? testIDs : ['r']).map(
+    testID =>
+      outer(testID)!.firstElementChild as HTMLElement & {
+        __reactLayoutHandler?: (event: unknown) => void
+      }
+  )
   await act(async () => {
-    inner.__reactLayoutHandler?.({
-      nativeEvent: { layout: { x: 0, y: 0, width: 300, height } }
-    })
+    for (const inner of inners) {
+      inner.__reactLayoutHandler?.({
+        nativeEvent: { layout: { x: 0, y: 0, width: 300, height } }
+      })
+    }
   })
 }
 
@@ -176,8 +184,7 @@ describe('Reveal, moving', () => {
     )
     await render(view(false))
     await render(view(true))
-    await layOut(200)
-    await layOut(200, 'other')
+    await layOut(200, 'r', 'other')
     let between = 0
     for (let i = 0; i < 12; i++) {
       await wait(15)
