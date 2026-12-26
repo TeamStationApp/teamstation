@@ -1,7 +1,8 @@
 import { type Kysely, sql } from 'kysely'
 
+import type { HomeSeason } from '../../common/api'
 import type { GroupKind } from '../../common/groupCreation'
-import { compareNames } from '../../common/nameOrder'
+import { compareIds, compareNames } from '../../common/nameOrder'
 import type { PublicGroup } from '../../common/publicGroups'
 import { ROLE_FLAGS } from '../../common/roles'
 import { guardedRows, teamsPlayedOnNow, visibleScopes } from '../access'
@@ -18,7 +19,7 @@ import { teamRecords } from '../stats/records'
 import { followMerges } from '../teams/followMerges'
 
 /**
- * Home's three lists for one person.
+ * Home's lists for one person: teams, seasons, divisions and leagues.
  *
  * A direct tie is a staff flag, a real membership, a follow, or a team a
  * guarded player plays on now, on that row itself. A row reached only because
@@ -41,6 +42,8 @@ const STAFF = new Set<string>(ROLE_FLAGS)
 
 export interface HomeLists {
   teams: HomeRow[]
+  /** The seasons of the divisions the person is in, newest first. */
+  seasons: HomeSeason[]
   divisions: HomeRow[]
   leagues: HomeRow[]
 }
@@ -87,11 +90,18 @@ interface DivisionRow {
   endsOn: string | null
   seasonId: string | null
   seasonName: string | null
+  /** Its season's first day, `YYYY-MM-DD`. */
+  seasonStartsOn: string | null
   /** Its league's name; null without a league. */
   leagueName: string | null
 }
 
-const empty = (): HomeLists => ({ teams: [], divisions: [], leagues: [] })
+const empty = (): HomeLists => ({
+  teams: [],
+  seasons: [],
+  divisions: [],
+  leagues: []
+})
 
 function when(value: Date | string | null | undefined): Date | null {
   if (value == null) return null
@@ -194,8 +204,51 @@ async function divisionRows(
     .select(
       sql<string | null>`to_char(divisions.ends_on, 'YYYY-MM-DD')`.as('endsOn')
     )
+    .select(
+      sql<string | null>`to_char(seasons.starts_on, 'YYYY-MM-DD')`.as(
+        'seasonStartsOn'
+      )
+    )
     .where('divisions.id', 'in', ids)
     .execute()
+}
+
+/**
+ * The seasons that hold `divisions`, each once: the one that starts last
+ * first, and those that start the same day by name.
+ */
+function seasonsOf(
+  divisions: DivisionRow[],
+  leagueLogos: Map<string, string | null>
+): HomeSeason[] {
+  const seasons = new Map<string, HomeSeason & { startsOn: string }>()
+  for (const division of divisions) {
+    const { seasonId: id, seasonName: name, league_id: leagueId } = division
+    const startsOn = division.seasonStartsOn
+    if (id == null || name == null || startsOn == null) continue
+    const held = seasons.get(id)
+    if (held != null) {
+      held.divisions += 1
+      continue
+    }
+    seasons.set(id, {
+      id,
+      name,
+      leagueId,
+      leagueName: division.leagueName,
+      leaguePictureUrl:
+        leagueId == null ? null : (leagueLogos.get(leagueId) ?? null),
+      divisions: 1,
+      startsOn
+    })
+  }
+  return [...seasons.values()]
+    .sort((a, b) => {
+      if (a.startsOn !== b.startsOn) return compareIds(b.startsOn, a.startsOn)
+      const name = compareNames(a.name, b.name)
+      return name !== 0 ? name : compareIds(a.id, b.id)
+    })
+    .map(({ startsOn, ...season }) => season)
 }
 
 async function latestByTeam(
@@ -407,9 +460,10 @@ export async function homeLists(
 
   const listedTeamIds = [...full.keys()]
   const memberTeamIds = listedTeamIds.filter(id => teamSource(id) === 'member')
-  const memberDivisionIds = divisions
-    .filter(division => divisionSource(division.id) === 'member')
-    .map(division => division.id)
+  const memberDivisions = divisions.filter(
+    division => divisionSource(division.id) === 'member'
+  )
+  const memberDivisionIds = memberDivisions.map(division => division.id)
 
   const [teamAt, leagueAt, records, counts, externalIds] = await Promise.all([
     latestByTeam(db, listedTeamIds),
@@ -580,5 +634,10 @@ export async function homeLists(
     })
   )
 
-  return { teams, divisions: divisionEntries, leagues }
+  return {
+    teams,
+    seasons: seasonsOf(memberDivisions, leagueLogos),
+    divisions: divisionEntries,
+    leagues
+  }
 }

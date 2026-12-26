@@ -26,6 +26,23 @@ function client(answer: unknown): { api: TeamStationClient; calls: Call[] } {
 }
 
 describe('api client home', () => {
+  it('reads the seasons in the order they came, and none from lists stored before them', async () => {
+    const lists = { teams: [], divisions: [], leagues: [] }
+    const season = (id: string): Record<string, unknown> => ({
+      id,
+      name: id,
+      leagueId: 'lea_a',
+      leagueName: 'Riverside LL',
+      leaguePictureUrl: null,
+      divisions: 2
+    })
+    const seasons = [season('szn_new'), season('szn_old')]
+    expect(
+      (await client({ ...lists, seasons }).api.home()).seasons
+    ).deep.equals(seasons)
+    expect((await client(lists).api.home()).seasons).deep.equals([])
+  })
+
   it('reads GET /me/home and keeps member rows apart from follows', async () => {
     const { api, calls } = client({
       teams: [

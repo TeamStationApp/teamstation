@@ -2214,6 +2214,14 @@ describe('the home screen with no signal', function () {
     })
     const phone = await storedHomePhone({
       teams: [team('tem_sox', 'Sox'), team('tem_owls', 'Owls')],
+      seasons: ['Spring 2027', 'Fall 2026'].map(name => ({
+        id: `szn_${name}`,
+        name,
+        leagueId: 'lea_riverside',
+        leagueName: 'Riverside LL',
+        leaguePictureUrl: null,
+        divisions: 1
+      })),
       divisions: [],
       leagues: []
     })
@@ -2239,6 +2247,10 @@ describe('the home screen with no signal', function () {
       expect(phone.client.offline).equals(true)
       expect(text()).includes('Sox')
       expect(text()).includes('Owls')
+      // In the order the server sent them.
+      const newest = text().indexOf('Spring 2027')
+      expect(newest).greaterThan(-1)
+      expect(text().indexOf('Fall 2026')).greaterThan(newest)
     } finally {
       await phone.done()
     }

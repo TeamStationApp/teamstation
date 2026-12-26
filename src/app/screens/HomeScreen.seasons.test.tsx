@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { Profiler } from 'react'
 
 import type {
   DivisionGame,
@@ -10,6 +10,7 @@ import type {
 } from '../../common/api'
 import { asDivisionGame, asTeamSummary } from '../../common/api'
 import { asPublicGroup } from '../../common/publicGroups'
+import { onAndroid } from '../../test/androidFrames'
 import {
   find,
   layOutAll,
@@ -117,6 +118,25 @@ function sevenSeasons(): HomeLists['divisions'] {
   )
 }
 
+/** The seasons `/me/home` serves with these divisions, in their order. */
+function seasonsOf(
+  divisions: HomeLists['divisions'] = []
+): NonNullable<HomeLists['seasons']> {
+  const held = divisions.flatMap(({ source, season }) =>
+    source === 'follow' || season == null ? [] : [season]
+  )
+  return held
+    .filter((one, index) => held.findIndex(({ id }) => id === one.id) === index)
+    .map(({ id, name }) => ({
+      id,
+      name,
+      leagueId: 'lea_riverside',
+      leagueName: 'Riverside LL',
+      leaguePictureUrl: null,
+      divisions: held.filter(one => one.id === id).length
+    }))
+}
+
 /** Home on a client whose answers a test changes, and the notice that reads them again. */
 async function home(first: Partial<HomeLists>): Promise<{
   answer: (next: Partial<HomeLists>) => void
@@ -124,9 +144,17 @@ async function home(first: Partial<HomeLists>): Promise<{
   refresh: () => Promise<void>
   seasons: string[]
   groups: Array<{ kind: string; id: string }>
+  slid: () => string[]
+  moves: () => string[][]
 }> {
-  const empty: HomeLists = { teams: [], divisions: [], leagues: [] }
-  let lists: HomeLists = { ...empty, ...first }
+  const answered = (given: Partial<HomeLists>): HomeLists => ({
+    teams: [],
+    seasons: seasonsOf(given.divisions),
+    divisions: [],
+    leagues: [],
+    ...given
+  })
+  let lists = answered(first)
   let newest: DivisionGame | null = null
   const opened: string[] = []
   const groups: Array<{ kind: string; id: string }> = []
@@ -140,23 +168,32 @@ async function home(first: Partial<HomeLists>): Promise<{
     playback: async () => ({ url: null })
   } as unknown as TeamStationClient
   const notices = new ScreenNotices()
+  const slid = new Set<string>()
+  const moves: string[][] = []
+  const drawn = (): void => {
+    const keys = sliding()
+    if (keys.length > 0) moves.push(keys)
+    for (const key of keys) slid.add(key)
+  }
   await mount(
     <NoticesProvider notices={notices}>
-      <HomeScreen
-        client={client}
-        now={() => Date.parse('2026-05-20T18:00:00.000Z')}
-        onOpenTeam={() => undefined}
-        onOpenDivision={() => undefined}
-        onOpenGame={() => undefined}
-        onCreateGroup={() => undefined}
-        onOpenGroup={ref => groups.push(ref)}
-        onOpenSeason={id => opened.push(id)}
-      />
+      <Profiler id="home" onRender={drawn}>
+        <HomeScreen
+          client={client}
+          now={() => Date.parse('2026-05-20T18:00:00.000Z')}
+          onOpenTeam={() => undefined}
+          onOpenDivision={() => undefined}
+          onOpenGame={() => undefined}
+          onCreateGroup={() => undefined}
+          onOpenGroup={ref => groups.push(ref)}
+          onOpenSeason={id => opened.push(id)}
+        />
+      </Profiler>
     </NoticesProvider>
   )
   return {
     answer: next => {
-      lists = { ...empty, ...next }
+      lists = answered(next)
     },
     recent: next => {
       newest = next
@@ -166,7 +203,14 @@ async function home(first: Partial<HomeLists>): Promise<{
       await settle(0)
     },
     seasons: opened,
-    groups
+    groups,
+    slid: () => {
+      const keys = [...slid].sort()
+      slid.clear()
+      return keys
+    },
+    // The rows given a move, in the order drawn, for each such commit.
+    moves: () => moves
   }
 }
 
@@ -175,6 +219,40 @@ function rowsOn(): string[] {
   return [...document.querySelectorAll<HTMLElement>('[role="button"]')]
     .filter(node => node.closest('[aria-hidden="true"]') == null)
     .map(node => node.getAttribute('aria-label') ?? '')
+}
+
+/**
+ * The keys of the rows the render just committed gives a move of their own.
+ * Only the render that reorders them does: a later one no longer has it.
+ */
+function sliding(): string[] {
+  const keys: string[] = []
+  const walk = (fiber: Fiber | null): void => {
+    for (let at = fiber; at != null; at = at.sibling) {
+      const props = at.memoizedProps
+      if (at.key != null && props?.shown != null && props.layout != null)
+        // React marks the key of a child its parent lists again.
+        keys.push(at.key.replace(/^\.\$/, ''))
+      walk(at.child)
+    }
+  }
+  for (const node of document.querySelectorAll('body *')) {
+    const name = Object.keys(node).find(key =>
+      key.startsWith('__reactContainer$')
+    )
+    if (name == null) continue
+    const root = (node as unknown as Record<string, Fiber>)[name]
+    walk(root.stateNode.current)
+  }
+  return keys
+}
+
+interface Fiber {
+  key: string | null
+  memoizedProps: Record<string, unknown> | null
+  child: Fiber | null
+  sibling: Fiber | null
+  stateNode: { current: Fiber }
 }
 
 describe('Home Seasons section', () => {
@@ -250,6 +328,67 @@ describe('Home Seasons section', () => {
       { kind: 'division', id: 'sea_minors' },
       { kind: 'league', id: 'lea_riverside' }
     ])
+  })
+
+  it('lists the seasons in the order the server sent, whatever the divisions’', async () => {
+    const divisions = sevenSeasons().slice(0, 3)
+    await home({ divisions, seasons: seasonsOf(divisions).reverse() })
+    expect(
+      rowsOn().filter(label => label.endsWith(', 1 division'))
+    ).deep.equals([
+      'Fall 2026, 1 division',
+      'Winter 2027, 1 division',
+      'Spring 2027, 1 division'
+    ])
+  })
+
+  it('slides the rows a new order moves, and none as a season joins', async () => {
+    const restore = preferMotion(false)
+    try {
+      const divisions = sevenSeasons().slice(0, 3)
+      const seasons = seasonsOf(divisions)
+      const page = await home({ divisions, seasons })
+      page.slid()
+      // The last one's first day moved past the others'.
+      const moved = [seasons[2], seasons[0], seasons[1]]
+      page.answer({ divisions, seasons: moved })
+      await page.refresh()
+      expect(
+        rowsOn().filter(label => label.endsWith(', 1 division'))
+      ).deep.equals(moved.map(({ name }) => `${name}, 1 division`))
+      expect(page.slid()).deep.equals(seasons.map(({ id }) => id).sort())
+      const joined = sevenSeasons().slice(0, 4)
+      page.answer({
+        divisions: joined,
+        seasons: [...moved, seasonsOf(joined)[3]]
+      })
+      await page.refresh()
+      expect(find('Summer 2026, 1 division')).not.equals(undefined)
+      expect(page.slid()).deep.equals([])
+    } finally {
+      restore()
+    }
+  })
+
+  it('on Android, draws the old order once more with the slide, then the new one', async () => {
+    const restore = preferMotion(false)
+    let android: ReturnType<typeof onAndroid> | undefined
+    try {
+      const divisions = sevenSeasons().slice(0, 3)
+      const seasons = seasonsOf(divisions)
+      const page = await home({ divisions, seasons })
+      const was = seasons.map(({ id }) => id)
+      page.answer({ divisions, seasons: [seasons[2], seasons[0], seasons[1]] })
+      expect(page.moves()).deep.equals([])
+      android = onAndroid()
+      await page.refresh()
+      expect(page.moves()).deep.equals([was])
+      await android.frame()
+      expect(page.moves()).deep.equals([was, [was[2], was[0], was[1]]])
+    } finally {
+      android?.restore()
+      restore()
+    }
   })
 
   it('shows five seasons and More with seven; More shows all and Less five, kept apart from Divisions', async () => {
