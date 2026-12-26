@@ -6,6 +6,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import type { HomeSeason } from '../../common/api'
 import { makeId } from '../../common/ids'
 import type { Role } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
@@ -74,6 +75,7 @@ interface Row {
 
 interface Lists {
   teams: Row[]
+  seasons: HomeSeason[]
   divisions: Row[]
   leagues: Row[]
 }
@@ -691,6 +693,90 @@ describe('GET /me/home', function () {
     })
   })
 
+  it('lists the seasons of the divisions one is in, newest first, each once with its count', async () => {
+    const reader = await user('Mookie Betts')
+    const harbor = await league('Harbor Nine')
+    await leagueMember(reader.id, harbor)
+    const made = new Map<string, string>()
+    /** A season of Harbor Nine from its first day, with this many divisions. */
+    const season = async (
+      name: string,
+      startsOn: string,
+      divisions: number,
+      leagueId = harbor
+    ): Promise<string[]> => {
+      const id = makeId('season')
+      made.set(name, id)
+      await database()
+        .insertInto('seasons')
+        .values({
+          id,
+          league_id: leagueId,
+          name,
+          starts_on: startsOn,
+          ends_on: '2028-12-31',
+          timezone: 'UTC'
+        })
+        .execute()
+      const held: string[] = []
+      for (let one = 0; one < divisions; one++)
+        held.push(await division(`${name} ${one}`, { leagueId }))
+      if (held.length > 0)
+        await database()
+          .updateTable('divisions')
+          .set({ season_id: id })
+          .where('id', 'in', held)
+          .execute()
+      return held
+    }
+    await season('Spring 2026', '2026-01-01', 1)
+    await season('Spring 2027', '2027-01-01', 2)
+    // Starts with Spring 2027: by name.
+    await season('Autumn League 2027', '2027-01-01', 1)
+    await season('Fall 2026', '2026-09-01', 1)
+    // Their numbers read as numbers.
+    await season('Session 10', '2025-06-01', 1)
+    await season('Session 2', '2025-06-01', 1)
+    // With no division of the reader's, or one only followed: not listed.
+    await season('Fall 2027', '2027-09-01', 0)
+    const other = await league('Lakeside Nine')
+    const [followed] = await season('Winter 2028', '2028-01-01', 1, other)
+    await follow(reader.id, 'division', followed)
+    const home = await lists(reader.token)
+    expect(ids(home.divisions)).includes(followed)
+    expect(home.seasons).deep.equals(
+      (
+        [
+          ['Autumn League 2027', 1],
+          ['Spring 2027', 2],
+          ['Fall 2026', 1],
+          ['Spring 2026', 1],
+          ['Session 2', 1],
+          ['Session 10', 1]
+        ] as const
+      ).map(([name, divisions]) => ({
+        id: made.get(name),
+        name,
+        leagueId: harbor,
+        leagueName: 'Harbor Nine',
+        leaguePictureUrl: null,
+        divisions
+      }))
+    )
+    // In one division of a season and only following its other, one counts.
+    const player = await user('Freddie Freeman')
+    const [inOne, followedToo] = await season('Winter 2029', '2029-01-01', 2)
+    await divisionMember(player.id, inOne)
+    await follow(player.id, 'division', followedToo)
+    const theirs = await lists(player.token)
+    expect(ids(theirs.divisions).sort()).deep.equals(
+      [inOne, followedToo].sort()
+    )
+    expect(
+      theirs.seasons.map(held => `${held.name} ${held.divisions}`)
+    ).deep.equals(['Winter 2029 1'])
+  })
+
   it("gives a member division its league's id and signed picture, for its tile", async () => {
     const signed: SpaceSettings = {
       endpoint: 'https://media.example.test',
@@ -818,16 +904,17 @@ describe('GET /me/home', function () {
     expect(home.leagues).deep.equals([])
   })
 
-  it('gives an empty account three empty arrays', async () => {
+  it('gives an empty account four empty arrays', async () => {
     expect(await lists(fx.empty)).deep.equals({
       teams: [],
+      seasons: [],
       divisions: [],
       leagues: []
     })
   })
 
   it('gives a disabled, merged or missing account nothing', async () => {
-    const none = { teams: [], divisions: [], leagues: [] }
+    const none = { teams: [], seasons: [], divisions: [], leagues: [] }
     expect(await homeLists(database(), fx.disabled, media.space)).deep.equals(
       none
     )
