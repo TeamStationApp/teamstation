@@ -41,9 +41,10 @@ export async function visit(s: Session, path: string): Promise<void> {
 }
 
 /**
- * Waits for the page behind the one a link opened, Home, to have loaded: it
- * is drawn at no opacity, and a check of motion begun before then would take
- * its rows, as they come, for this page's own.
+ * Waits for the page behind the one a link opened, Home or the League page, to
+ * have loaded: it is drawn at no opacity, and a check of motion begun before
+ * then would take its rows, as they come, for this page's own. What the page
+ * behind reads must not be held back meanwhile.
  */
 export async function behindLoaded({ web }: Session): Promise<void> {
   await web.page.waitForFunction(
