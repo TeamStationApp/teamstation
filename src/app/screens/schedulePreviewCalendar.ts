@@ -377,6 +377,101 @@ export function calendarWeeks(
   return [...weeks.values()]
 }
 
+/** What a game's box says. */
+export interface GameWords {
+  key: string
+  time: string
+  /** Its field and size. */
+  place: string
+  /** Its division, where the preview schedules several leagues. */
+  division?: string
+  /** What a game between divisions is. */
+  crossover?: string
+  away: string
+  home: string
+  exhibition: boolean
+  /** Where the game stands, when that needs saying. */
+  state?: string
+  /** What its ✕ is called; none for a game that can't be rejected. */
+  reject?: string
+}
+
+/** A week as it is drawn. */
+export interface WeekWords {
+  /** Its Monday, which names it: another first game renumbers the weeks. */
+  monday: string
+  title: string
+  days: string[]
+  rows: Array<Array<GameWords | undefined>>
+  /** Names its games, each in its place: a week under another name fades in. */
+  mark: string
+}
+
+/**
+ * A week with each game as its box says it. `settled` is what a game has come
+ * to that takes its week along: one rejected fades with its week, where one
+ * that only waits for approval gains its line in place.
+ */
+export function weekWords(
+  week: CalendarWeek,
+  wordsOf: (game: PlannedGame) => GameWords,
+  settled: (game: PlannedGame) => string
+): WeekWords {
+  return {
+    monday: week.days[0],
+    title: weekTitle(week),
+    days: week.days,
+    rows: week.rows.map(row =>
+      row.map(game => (game == null ? undefined : wordsOf(game)))
+    ),
+    mark: week.rows
+      .map(row =>
+        row
+          .map(game => (game == null ? '' : `${game.key}${settled(game)}`))
+          .join('|')
+      )
+      .join('/')
+  }
+}
+
+/** Whether two boxes say the same. */
+export function sameGameWords(
+  a: GameWords | undefined,
+  b: GameWords | undefined
+): boolean {
+  if (a === b) return true
+  if (a == null || b == null) return false
+  return (
+    a.key === b.key &&
+    a.time === b.time &&
+    a.place === b.place &&
+    a.division === b.division &&
+    a.crossover === b.crossover &&
+    a.away === b.away &&
+    a.home === b.home &&
+    a.exhibition === b.exhibition &&
+    a.state === b.state &&
+    a.reject === b.reject
+  )
+}
+
+/**
+ * Whether two weeks draw the same: each answer of the server is a preview of
+ * new objects, most of whose weeks are as they were.
+ */
+export function sameWeekWords(a: WeekWords, b: WeekWords): boolean {
+  return (
+    a === b ||
+    (a.monday === b.monday &&
+      a.title === b.title &&
+      a.mark === b.mark &&
+      a.rows.length === b.rows.length &&
+      a.rows.every((row, index) =>
+        row.every((words, day) => sameGameWords(words, b.rows[index][day]))
+      ))
+  )
+}
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTHS = [
   'Jan',
