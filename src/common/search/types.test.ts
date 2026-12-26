@@ -471,6 +471,26 @@ describe('searchServerFrameOf', function () {
     ])
   })
 
+  it('reads a season, and leaves out one without its league', function () {
+    const season = {
+      kind: 'season',
+      id: 'szn_spring',
+      name: 'Spring 2027',
+      league: { id: 'lea_demo', name: 'Demo League' },
+      imageUrl: null,
+      associations: 'Demo League'
+    }
+    expect(asSearchResult(season)).deep.equals(season)
+    const { league: _league, ...alone } = season
+    const dropped: number[] = []
+    const read = searchServerFrameOf(
+      { ...frame, results: [alone, season] },
+      ({ index }) => dropped.push(index)
+    )
+    expect(read).deep.equals({ ...frame, results: [season] })
+    expect(dropped).deep.equals([0])
+  })
+
   it('refuses a frame whose own fields are wrong', function () {
     for (const bad of [
       null,
