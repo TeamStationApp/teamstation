@@ -17,6 +17,9 @@ import { useFittedText } from './fittedText'
 import type { IconName } from './Icon'
 import { InPlaceFade } from './InPlaceFade'
 
+/** The compact button's height, in points, at any text size. */
+export const COMPACT_BUTTON_HEIGHT = 36
+
 export type ButtonKind = 'primary' | 'secondary' | 'dark' | 'text'
 
 export interface ButtonProps {
@@ -161,10 +164,10 @@ export function Button(props: ButtonProps): React.ReactElement {
         inert && styles.inert,
         shape === 'rounded' && { borderRadius: theme.rem(theme.radiusRem) },
         compact && {
-          height: 36,
-          minHeight: 36,
-          borderRadius: 18,
-          paddingHorizontal: pillPadding(36)
+          height: COMPACT_BUTTON_HEIGHT,
+          minHeight: COMPACT_BUTTON_HEIGHT,
+          borderRadius: COMPACT_BUTTON_HEIGHT / 2,
+          paddingHorizontal: pillPadding(COMPACT_BUTTON_HEIGHT)
         },
         style
       ]}

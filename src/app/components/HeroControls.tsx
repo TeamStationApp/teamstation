@@ -1,21 +1,33 @@
-import React from 'react'
-import { View } from 'react-native'
+import React, { useRef } from 'react'
+import { type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   type SharedValue,
   useAnimatedStyle,
   useSharedValue
 } from 'react-native-reanimated'
 
+import { COMPACT_PILL_REM } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge } from './Badge'
+import { COMPACT_BUTTON_HEIGHT } from './Button'
 import { type Follow, FollowButton } from './FollowButton'
+import { InPlaceFade } from './InPlaceFade'
 import { KindPill } from './KindPill'
+import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { SlideSlot } from './SlideSlot'
+import { useMotionPreference } from './useMotionPreference'
 
 /** `SettingsGear`'s press target, and the disc drawn at its top right. */
 const TARGET_REM = 3
 const DISC_REM = 2
+/** The place's height, as `Badge` draws it. */
+const PLACE_REM = 1.5
+/**
+ * How much further left the boxes under the kind pill reach, over the name's
+ * end: a pill leaving one may be wider than those that stay.
+ */
+const REACH_REM = 4
 
 export interface HeroGear {
   /** Whether this viewer has the gear now: off, it slides away. */
@@ -48,6 +60,10 @@ export interface HeroControlsProps {
  * The name beside it is laid out once for each change. The row takes its
  * settled width in the render that shows or hides the gear, and moves inside
  * that width as the gear's slot slides.
+ *
+ * On a card already showing, what comes, goes or changes fades from its right
+ * edge, and under the kind pill its box eases to its height. One that leaves is
+ * out of the row at once, so it takes no width.
  */
 export function HeroControls({
   kind,
@@ -62,6 +78,36 @@ export function HeroControls({
   const gap = theme.rem(theme.spaceSmRem)
   // What an open gear adds to the row: its disc and the gap before it.
   const room = theme.rem(DISC_REM) + gap
+  // Not from the sheet: a style given with it, as `Reveal` gives its own,
+  // would come before those of the sheet.
+  const inner = { paddingLeft: theme.rem(REACH_REM) }
+  const reduced = useMotionPreference(true)
+  // As the gear changes places with what is under the kind pill, the slot holds
+  // the row's height: two heights easing apart would take the lines below back
+  // and forth. As the gear leaves, that is the height the row will settle at,
+  // a Follow still asked for included, so that nothing more moves when it comes;
+  // if none does, the height goes. A closed slot then adds nothing to the row.
+  const under =
+    (place != null && !placeBeside) ||
+    (follow?.shown === true && follow.following != null)
+  const coming = under || follow?.asking === true
+  const last = useRef({ gear: gear.shown, under, keepsHeight: false })
+  const { gear: had, under: stood, keepsHeight: kept } = last.current
+  const keepsHeight = gear.shown
+    ? had
+      ? kept
+      : kept || under || stood
+    : coming && (had || kept)
+  last.current = { gear: gear.shown, under, keepsHeight }
+  const above = theme.rem(theme.spaceXsRem)
+  const stack =
+    theme.rem(COMPACT_PILL_REM) +
+    (place != null && !placeBeside ? above + theme.rem(PLACE_REM) : 0) +
+    (follow?.shown === true ? above + COMPACT_BUTTON_HEIGHT : 0)
+  const target = theme.rem(TARGET_REM)
+  const heldHeight = keepsHeight
+    ? Math.max(target, gear.shown ? 0 : stack)
+    : undefined
   const progress = useSharedValue(gear.shown ? 1 : 0)
   // The slot adds `room * progress`; this takes as much away on each frame, so
   // the row is as wide as its padding made it all along.
@@ -73,28 +119,70 @@ export function HeroControls({
       testID={testID}
       // At rest its padding lies over the name's end, and takes no press.
       pointerEvents="box-none"
-      style={[styles.row, { paddingLeft: gear.shown ? room : 0 }, settled]}
+      style={[
+        styles.row,
+        { paddingLeft: gear.shown ? room : 0 },
+        settled,
+        // Set in the same frame as that padding, where the slot opens at once.
+        reduced && { marginLeft: gear.shown ? -room : 0 }
+      ]}
     >
-      {placeBeside && place != null && (
-        <View style={styles.beside}>
+      <View testID="hero-stack" style={styles.stack}>
+        {/* A place that leaves goes along with the kind pill, however wide what comes under them is. */}
+        <View style={styles.level}>
+          <PlacePill
+            place={placeBeside ? place : undefined}
+            style={styles.beside}
+          />
+          <KindPill label={kind} />
+        </View>
+        <Reveal resizes boxStyle={styles.under} style={inner}>
+          <PlacePill
+            place={placeBeside ? undefined : place}
+            under
+            style={styles.gapAbove}
+          />
+        </Reveal>
+        {follow != null && (
+          <Reveal resizes boxStyle={styles.under} style={inner}>
+            <FollowButton follow={follow} style={styles.gapAbove} />
+          </Reveal>
+        )}
+      </View>
+      <GearSlot
+        gear={gear}
+        gap={gap}
+        progress={progress}
+        heldHeight={heldHeight}
+      />
+    </Animated.View>
+  )
+}
+
+/** The place in one of its two spots, from the spot's right edge; empty for none. */
+function PlacePill({
+  place,
+  under = false,
+  style
+}: {
+  place?: string
+  /** Under the kind pill, where it is only as wide as it needs to be. */
+  under?: boolean
+  /** The gap between it and its neighbour, which comes and goes with it. */
+  style: StyleProp<ViewStyle>
+}): React.ReactElement {
+  return (
+    <InPlaceFade
+      id={place ?? ''}
+      anchor="end"
+      style={under && { alignSelf: 'flex-end' }}
+    >
+      {place != null && (
+        <View style={style}>
           <Badge label={place} tone="honour" />
         </View>
       )}
-      <View testID="hero-stack" style={styles.stack}>
-        <KindPill label={kind} />
-        {!placeBeside && place != null && (
-          <View style={styles.under}>
-            <Badge label={place} tone="honour" />
-          </View>
-        )}
-        {follow?.shown === true && follow.following != null && (
-          <View style={styles.under}>
-            <FollowButton follow={follow} />
-          </View>
-        )}
-      </View>
-      <GearSlot gear={gear} gap={gap} progress={progress} />
-    </Animated.View>
+    </InPlaceFade>
   )
 }
 
@@ -107,11 +195,13 @@ export function HeroControls({
 function GearSlot({
   gear,
   gap,
-  progress
+  progress,
+  heldHeight
 }: {
   gear: HeroGear
   gap: number
   progress: SharedValue<number>
+  heldHeight?: number
 }): React.ReactElement {
   const theme = useTheme()
   const target = theme.rem(TARGET_REM)
@@ -120,8 +210,10 @@ function GearSlot({
       shown={gear.shown}
       width={target}
       height={target}
+      heldHeight={heldHeight}
       openMargin={gap - (target - theme.rem(DISC_REM))}
       alignSelf="flex-start"
+      atRowEnd
       progress={progress}
     >
       <View testID={gear.testID}>
@@ -143,8 +235,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignSelf: 'flex-start',
     flexShrink: 0
   },
-  // Each piece holds its own gap, so one that is absent leaves none.
-  beside: { paddingRight: theme.rem(theme.spaceSmRem) },
+  // Each piece holds its own gap, so one that is absent leaves none. The place
+  // is taller than the kind pill, and moves nothing under that pill.
+  beside: {
+    paddingRight: theme.rem(theme.spaceSmRem),
+    marginBottom: theme.rem(COMPACT_PILL_REM - PLACE_REM)
+  },
   stack: { alignItems: 'flex-end' },
-  under: { alignSelf: 'flex-end', paddingTop: theme.rem(theme.spaceXsRem) }
+  level: { flexDirection: 'row', alignItems: 'flex-start' },
+  under: { alignSelf: 'stretch', marginLeft: -theme.rem(REACH_REM) },
+  gapAbove: { paddingTop: theme.rem(theme.spaceXsRem) }
 }))

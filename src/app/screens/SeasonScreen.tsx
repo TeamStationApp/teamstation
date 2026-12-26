@@ -21,6 +21,7 @@ import {
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { HeroControls } from '../components/HeroControls'
+import { HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { MotionListCard } from '../components/MotionListCard'
 import {
@@ -246,6 +247,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     name: season.league.name,
     uri: season.league.logoUrl
   }
+  const dates = seasonPeriodLabel(season.startsOn, season.endsOn)
   const startSort = (): void => {
     setActionError('')
     setOrder(season.divisions.map(division => division.id))
@@ -379,29 +381,28 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
         <View style={styles.page}>
           <Card style={styles.identity}>
             <CardThemeScope>
-              <View style={styles.identityTop}>
-                <GroupEmblem {...leagueEmblem} size={2.25} />
-                <View
-                  ref={handoff.ref}
-                  collapsable={false}
-                  style={styles.words}
-                >
-                  <Text style={styles.name}>{season.name}</Text>
-                </View>
-                <HeroControls
-                  kind="Season"
-                  gear={{
-                    shown: season.canManage,
-                    label: 'Season settings',
-                    onPress: () => {
-                      props.onSettings(seasonId)
-                    }
-                  }}
-                />
-              </View>
-              <Text style={styles.meta}>
-                {seasonPeriodLabel(season.startsOn, season.endsOn)}
-              </Text>
+              <HeroTop
+                tile={<GroupEmblem {...leagueEmblem} size={2.25} />}
+                name={season.name}
+                nameStyle={styles.name}
+                nameRef={handoff.ref}
+                gapRem={theme.spaceSmRem}
+                controls={
+                  <HeroControls
+                    kind="Season"
+                    gear={{
+                      shown: season.canManage,
+                      label: 'Season settings',
+                      onPress: () => {
+                        props.onSettings(seasonId)
+                      }
+                    }}
+                  />
+                }
+              />
+              <InPlaceFade id={dates} hold>
+                <Text style={styles.meta}>{dates}</Text>
+              </InPlaceFade>
             </CardThemeScope>
           </Card>
           <View style={styles.section}>
@@ -643,12 +644,6 @@ function arranged(
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(theme.spaceLgRem) },
   identity: { gap: theme.rem(theme.spaceMdRem) },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceSmRem)
-  },
-  words: { flex: 1 },
   name: {
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
