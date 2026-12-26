@@ -192,6 +192,11 @@ export interface HistoryLift {
   drawer?: DrawerEnd
   /** Places the list natively, where the app has the module. */
   ride: ComposerRide | undefined
+  /** The end is taking a new place that no row is to follow. */
+  quietly: SharedValue<boolean>
+  /** See `ChatHistoryKeyboard`. */
+  holdRoom: () => void
+  giveUpRoom: () => void
 }
 
 /** The lift's own logic, all of it on the UI thread. */
@@ -831,6 +836,7 @@ export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
   }
   const controls = useSharedValue(size.height - size.drawer)
   const bandTo = useSharedValue(size.height - size.drawer)
+  const quietly = useSharedValue(false)
 
   const opening = useRef(0)
   const holdTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -997,13 +1003,49 @@ export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
     'worklet'
     return places.value.active || running.value
   })
+  const lastBand = useRef<number>(undefined)
+  // The room of a sent draft, as tall as the band was.
+  const roomHeld = useRef<number>(undefined)
+  const reducedNow = useRef(reduced)
+  reducedNow.current = reduced
   const [history] = useState((): HistoryLift => ({
     end,
     running,
     peak,
     opened,
     drawer: drawerEnd,
-    ride
+    ride,
+    quietly,
+    holdRoom: () => {
+      if (!reducedNow.current && !drawnNow.current)
+        roomHeld.current ??= lastBand.current
+    },
+    giveUpRoom: () => {
+      const to = lastBand.current
+      if (roomHeld.current == null || to == null) return
+      roomHeld.current = undefined
+      scheduleOnUI(() => {
+        'worklet'
+        // The list has to have heard of it before the room changes, and the
+        // room to be native before it ends: two frames for each.
+        quietly.value = true
+        requestAnimationFrame(() => {
+          'worklet'
+          requestAnimationFrame(() => {
+            'worklet'
+            bandTo.value = to
+            controls.value = to
+            requestAnimationFrame(() => {
+              'worklet'
+              requestAnimationFrame(() => {
+                'worklet'
+                quietly.value = false
+              })
+            })
+          })
+        })
+      })
+    }
   }))
 
   const landed = useLandings(() => {
@@ -1032,12 +1074,13 @@ export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
   // Each step of the band's height comes through React, and the first of them
   // late, with the render that made it: the history's end goes to each on the
   // UI thread.
-  const lastBand = useRef<number>(undefined)
   const onBandLayout = useCallback(
     (event: LayoutChangeEvent, share: number) => {
       const next = event.nativeEvent.layout.height - share
       const from = lastBand.current
       lastBand.current = next
+      if (roomHeld.current != null && next <= roomHeld.current) return
+      roomHeld.current = undefined
       const eases =
         !reduced && from != null && Math.abs(next - from) <= STEP_MOST
       if (!android) resize(next, eases)
