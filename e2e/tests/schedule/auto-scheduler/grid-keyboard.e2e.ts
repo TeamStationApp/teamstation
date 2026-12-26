@@ -277,6 +277,9 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/GridNumberCell.tsx',
+    'src/app/components/revealAboveKeyboard.ts',
+    'src/app/components/usePageKeyboard.tsx',
+    'src/app/components/keyboardGap.ts',
     'src/app/screens/DivisionScheduleGrid.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx'
   ],

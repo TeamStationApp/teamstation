@@ -477,6 +477,7 @@ export default defineHarness({
     'src/app/components/GridNumberCell.tsx',
     'src/app/components/revealAboveKeyboard.ts',
     'src/app/components/usePageKeyboard.tsx',
+    'src/app/components/keyboardGap.ts',
     'src/app/components/DateWindowsEditor.tsx',
     'src/app/screens/LeagueFieldTimesScreen.tsx'
   ],

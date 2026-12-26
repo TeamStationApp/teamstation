@@ -6410,6 +6410,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6465,6 +6466,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6520,6 +6522,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6575,6 +6578,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6630,6 +6634,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6685,6 +6690,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6740,6 +6746,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6795,6 +6802,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6850,6 +6858,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -6905,6 +6914,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/fieldPlace.ts",
         "src/app/components/pageFade.ts",
         "src/app/components/Screen.tsx",
@@ -55060,6 +55070,9 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/GridNumberCell.tsx",
+        "src/app/components/revealAboveKeyboard.ts",
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/screens/DivisionScheduleGrid.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx"
       ],
@@ -55571,6 +55584,7 @@
         "src/app/components/GridNumberCell.tsx",
         "src/app/components/revealAboveKeyboard.ts",
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/screens/LeagueFieldTimesScreen.tsx"
       ],
@@ -55627,6 +55641,7 @@
         "src/app/components/GridNumberCell.tsx",
         "src/app/components/revealAboveKeyboard.ts",
         "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/screens/LeagueFieldTimesScreen.tsx"
       ],

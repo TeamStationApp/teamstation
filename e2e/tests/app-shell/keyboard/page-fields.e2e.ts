@@ -1377,6 +1377,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/usePageKeyboard.tsx',
+    'src/app/components/keyboardGap.ts',
     'src/app/components/fieldPlace.ts',
     'src/app/components/pageFade.ts',
     'src/app/components/Screen.tsx',
