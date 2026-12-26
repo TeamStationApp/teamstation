@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
-import { PickerDialog } from './PickerDialog'
+import { type KeptDialog, PickerDialog, useKeptDialog } from './PickerDialog'
 import { EXIT_MS, stateMotion } from './stateMotion'
 
 let root: Root | undefined
@@ -94,6 +94,36 @@ async function close(fibers: Fiber[]): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 15))
   })
 }
+
+describe('a dialog kept as it leaves', function () {
+  it('opens once at a double tap, and afresh after a close, even one just asked', async function () {
+    let dialog: KeptDialog | undefined
+    const shown: Array<[number, boolean]> = []
+    function Host(): null {
+      dialog = useKeptDialog()
+      shown.push([dialog.opening, dialog.visible])
+      return null
+    }
+    root = createRoot(document.body.appendChild(document.createElement('div')))
+    await act(async () => {
+      root!.render(<Host />)
+    })
+    const does = async (
+      ...steps: Array<'handleOpen' | 'handleClose'>
+    ): Promise<[number, boolean]> => {
+      await act(async () => {
+        for (const step of steps) dialog![step]()
+      })
+      return shown.at(-1)!
+    }
+    expect(shown.at(-1)).deep.equals([0, false])
+    expect(await does('handleOpen', 'handleOpen')).deep.equals([1, true])
+    expect(await does('handleOpen')).deep.equals([1, true])
+    expect(await does('handleClose')).deep.equals([1, false])
+    expect(await does('handleOpen')).deep.equals([2, true])
+    expect(await does('handleClose', 'handleOpen')).deep.equals([3, true])
+  })
+})
 
 describe('the picker dialog', function () {
   it('rises above the keyboard, and a tap while it is up reaches what it lands on', async function () {

@@ -3,7 +3,7 @@ import { act } from 'react'
 
 import type { VenueDetail, VenueField } from '../common/venues'
 import { pressSchedule, typeSchedule } from './eventScheduleDom'
-import { settle } from './gameFormDom'
+import { endLeavingDialogs, settle } from './gameFormDom'
 import { mapDocumentOf } from './mapFrameDom'
 
 /** A venue detail for the venue and field screens' tests. */
@@ -102,6 +102,7 @@ export async function tapLabel(label: string): Promise<void> {
     found![0].click()
   })
   await settle(0)
+  await endLeavingDialogs()
 }
 
 /** Whether an element labelled exactly so is on the page. */
@@ -124,6 +125,7 @@ export async function tapText(text: string): Promise<void> {
     found!.click()
   })
   await settle(0)
+  await endLeavingDialogs()
 }
 
 const MONTHS = [

@@ -70,6 +70,13 @@ import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { EasedHolds } from '../components/EasedHolds'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
+import {
+  dateArrangement,
+  Moved,
+  MoveScope,
+  useErrorLine,
+  useMoved
+} from '../components/Moved'
 import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
@@ -174,29 +181,39 @@ function ApproveButton(
 /**
  * A section of the page that comes and goes, growing and shrinking what is
  * below it along. `above` names the sections and rows shown over it, which
- * move it while they only fade.
+ * move it while they only fade; with none, its parts move themselves
+ * (`Moved`), as the date editors' do. `followsDates`, it is below those, whose
+ * cards and lines move it too.
  */
 function Section({
   shown,
   above,
   appear,
   onGone,
+  followsDates = false,
   children
 }: {
   shown: boolean
-  above: string
+  above?: string
   appear?: boolean
   onGone?: () => void
+  followsDates?: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const theme = useTheme()
+  const moved = useMovedTransition(above ?? '')
+  const byDates = useMoved()
   return (
     <Reveal
       shown={shown}
       appear={appear}
       onGone={onGone}
       gapBefore={theme.rem(1)}
-      layout={useMovedTransition(above)}
+      layout={
+        above == null
+          ? undefined
+          : (moved ?? (followsDates ? byDates : undefined))
+      }
     >
       {children}
     </Reveal>
@@ -216,11 +233,13 @@ function ResizedSection({
   shown,
   above,
   version,
+  followsDates,
   children
 }: {
   shown: boolean
   above: string
   version: string
+  followsDates?: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const reduced = useMotionPreference(true)
@@ -234,6 +253,7 @@ function ResizedSection({
           key={entry.key}
           shown={shown && entry.shown}
           above={above}
+          followsDates={followsDates}
           appear={entry.fresh}
           onGone={() => {
             gone(entry.key)
@@ -246,7 +266,10 @@ function ResizedSection({
   )
 }
 
-/** A section always on the page, moved by what comes and goes above it. */
+/**
+ * A section always on the page, moved by what comes and goes above it, the
+ * date editors' cards and lines among them.
+ */
 function StandingSection({
   above,
   style,
@@ -256,8 +279,10 @@ function StandingSection({
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
+  const moved = useMovedTransition(above)
+  const byDates = useMoved()
   return (
-    <Animated.View layout={useMovedTransition(above)} style={style}>
+    <Animated.View layout={moved ?? byDates} style={style}>
       {children}
     </Animated.View>
   )
@@ -912,6 +937,7 @@ function Venue({
     await venue.save(change, notice)
   }
   const detail = venue.latest
+  const errorLine = useErrorLine(error, detail != null)
   // A week's field low on the screen scrolls above a phone's keyboard.
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(page), [])
@@ -1308,8 +1334,12 @@ function Venue({
   const owning = id != null && owners.length > 0
   const hero = badges.map(badge => badge.label).join('\n')
   // What each section has above it, by the sections and rows shown, and the
-  // hero's badges, which may take another line.
-  const aboveUse = `${hero} ${loadError !== ''}`
+  // hero's badges and the error, which may take another line. What is above the
+  // date editors is their `MoveScope`'s too: a refused save brings the error and
+  // puts a date back in one render, so their section stands, and each part of it
+  // moves once, by both.
+  const aboveLoadError = `${hero} ${errorLine}`
+  const aboveUse = `${aboveLoadError} ${loadError !== ''}`
   const aboveClaim = `${aboveUse} ${leagueRow} ${venueSwitch}`
   const aboveBlocked = `${aboveClaim} ${claimKind}`
   const aboveFields = `${aboveBlocked} ${rights.claimBlocked != null}`
@@ -1319,380 +1349,399 @@ function Venue({
   return (
     <Screen scrollRef={page}>
       {arrival}
-      <Animated.View entering={FADE_IN} style={styles.page}>
-        <Card style={styles.hero}>
-          <HeroPhoto
-            uri={detail.photoUrl}
-            name={detail.name}
-            onChangePhoto={rights.canEdit ? changePhoto : undefined}
-            disabled={busy}
-          />
-          <Text accessibilityRole="header" style={styles.name}>
-            {detail.name}
-          </Text>
-          {detail.address !== '' && (
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel={`Directions to ${detail.address}`}
-              onPress={() => {
-                openDirections(detail.address).catch(() => undefined)
-              }}
-            >
-              <Text style={styles.address}>{detail.address}</Text>
-            </Pressable>
-          )}
-          <Reveal resizes>
-            <InPlaceFade id={hero}>
-              <View style={styles.pills}>
-                {badges.map(({ key, ...badge }) => (
-                  <Badge key={key} {...badge} />
-                ))}
-              </View>
-            </InPlaceFade>
-          </Reveal>
-        </Card>
-        {error !== '' && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
-        <Section shown={loadError !== ''} above={hero}>
-          <View style={styles.errorRow}>
-            <InPlaceFade id={loadError} style={styles.errorText}>
+      <Animated.View entering={FADE_IN}>
+        <MoveScope
+          style={styles.page}
+          arrangement={dateArrangement({
+            error: aboveEditor,
+            windows: defaultWindows,
+            blackouts: detail.defaultBlackouts,
+            timedBlackouts: detail.defaultTimedBlackouts
+          })}
+        >
+          <Card style={styles.hero}>
+            <HeroPhoto
+              uri={detail.photoUrl}
+              name={detail.name}
+              onChangePhoto={rights.canEdit ? changePhoto : undefined}
+              disabled={busy}
+            />
+            <Text accessibilityRole="header" style={styles.name}>
+              {detail.name}
+            </Text>
+            {detail.address !== '' && (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`Directions to ${detail.address}`}
+                onPress={() => {
+                  openDirections(detail.address).catch(() => undefined)
+                }}
+              >
+                <Text style={styles.address}>{detail.address}</Text>
+              </Pressable>
+            )}
+            <Reveal resizes>
+              <InPlaceFade id={hero}>
+                <View style={styles.pills}>
+                  {badges.map(({ key, ...badge }) => (
+                    <Badge key={key} {...badge} />
+                  ))}
+                </View>
+              </InPlaceFade>
+            </Reveal>
+          </Card>
+          <Reveal resizes shown={errorLine !== ''} gapBefore={theme.rem(1)}>
+            <InPlaceFade id={errorLine} hold>
               <Text accessibilityRole="alert" style={styles.error}>
-                {loadError}
+                {errorLine}
               </Text>
             </InPlaceFade>
-            <Button label="Retry" kind="secondary" small onPress={reload} />
-          </View>
-        </Section>
-        <ResizedSection
-          shown={leagueRow || venueSwitch}
-          above={aboveUse}
-          version={`${leagueRow} ${venueSwitch}`}
-        >
-          {/* A lone setting's card, with no header: not one of the steps. */}
-          <UseCard
-            league={
-              leagueRow && acting != null ? (
-                <SettingChoiceRow
-                  label="League"
-                  options={byLeagueName(detail.uses).map(use => ({
-                    id: use.leagueId,
-                    label: use.leagueName
-                  }))}
-                  selected={acting.leagueId}
-                  disabled={useHeld}
-                  onSelect={setChosenLeague}
-                />
-              ) : null
-            }
-            toggle={
-              venueSwitch ? (
-                // A venue with one field is one choice: its switch is that
-                // field's.
-                <SettingToggleRow
-                  label="Use this venue for scheduling"
-                  value={
-                    startingUse ||
-                    detail.fields.some(field => usedIds.includes(field.id))
-                  }
-                  disabled={useHeld}
-                  onChange={on => {
-                    const [only] = detail.fields
-                    if (only == null) startUse()
-                    else setUsed(only.id, on)
-                  }}
-                />
-              ) : null
-            }
-          />
-        </ResizedSection>
-        <ResizedSection
-          shown={claimable}
-          above={aboveClaim}
-          version={claimKind}
-        >
-          <Reveal resizes>
-            <InPlaceFade id={claimKind}>
-              <View style={styles.section}>
-                <Text style={styles.sentence}>
-                  {rights.canClaim
-                    ? 'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
-                    : 'Other leagues own this venue. Ask to co-own it: its owners or a site administrator decide, and the request is approved after 7 days otherwise.'}
+          </Reveal>
+          <Section shown={loadError !== ''} above={aboveLoadError}>
+            <View style={styles.errorRow}>
+              <InPlaceFade id={loadError} style={styles.errorText}>
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {loadError}
                 </Text>
-                <InPlaceFade id={busy ? 'busy' : 'ready'}>
-                  <Button
-                    label={rights.canClaim ? 'Claim' : 'Request to co-own'}
-                    busy={busy}
-                    onPress={() => {
-                      startClaim(rights.canClaim ? 'claim' : 'request')
+              </InPlaceFade>
+              <Button label="Retry" kind="secondary" small onPress={reload} />
+            </View>
+          </Section>
+          <ResizedSection
+            shown={leagueRow || venueSwitch}
+            above={aboveUse}
+            version={`${leagueRow} ${venueSwitch}`}
+          >
+            {/* A lone setting's card, with no header: not one of the steps. */}
+            <UseCard
+              league={
+                leagueRow && acting != null ? (
+                  <SettingChoiceRow
+                    label="League"
+                    options={byLeagueName(detail.uses).map(use => ({
+                      id: use.leagueId,
+                      label: use.leagueName
+                    }))}
+                    selected={acting.leagueId}
+                    disabled={useHeld}
+                    onSelect={setChosenLeague}
+                  />
+                ) : null
+              }
+              toggle={
+                venueSwitch ? (
+                  // A venue with one field is one choice: its switch is that
+                  // field's.
+                  <SettingToggleRow
+                    label="Use this venue for scheduling"
+                    value={
+                      startingUse ||
+                      detail.fields.some(field => usedIds.includes(field.id))
+                    }
+                    disabled={useHeld}
+                    onChange={on => {
+                      const [only] = detail.fields
+                      if (only == null) startUse()
+                      else setUsed(only.id, on)
                     }}
                   />
-                </InPlaceFade>
-              </View>
-            </InPlaceFade>
-          </Reveal>
-        </ResizedSection>
-        <Section shown={rights.claimBlocked != null} above={aboveBlocked}>
-          <Text style={styles.sentence}>{rights.claimBlocked}</Text>
-        </Section>
-        <ResizedSection
-          shown={id != null}
-          above={aboveFields}
-          version={`${editing ? 'edited' : 'read'} ${detail.fields.map(fieldKey).join()}`}
-        >
-          <View style={styles.section}>
-            <StepHeader
-              step={steps.fields}
-              title="Fields"
-              note={String(detail.fields.length)}
-            />
-            <Reveal
-              shown={detail.fields.length === 0 && !rights.canEdit}
-              gapBefore={theme.rem(0.75)}
-            >
-              <Text style={styles.sentence}>
-                No fields have been set up here yet.
-              </Text>
-            </Reveal>
-            <Reveal
-              shown={detail.fields.length > 0 || rights.canEdit}
-              gapBefore={theme.rem(0.75)}
-            >
-              <FieldUses
-                fields={detail.fields}
-                usedIds={fieldSwitches ? usedIds : null}
-                held={useHeld}
-              >
-                <FieldsCard
-                  fields={detail.fields}
-                  end={`${canDeleteFields} ${fieldSwitches}`}
-                  row={field => (
-                    <ActionRow
-                      title={field.name}
-                      detail={sizesLabel(field.sizes)}
-                      onOpen={() => {
-                        if (id != null)
-                          onOpenField(
-                            id,
-                            field.id,
-                            routeLeague ?? acting?.leagueId
-                          )
-                      }}
-                      openLabel={`Open ${field.name}`}
-                      // A venue keeps at least one field, so its only one has
-                      // no Delete, and opens from its chevron as any row does;
-                      // its use is the venue's switch.
-                      separateEndAction={canDeleteFields || fieldSwitches}
-                      end={
-                        canDeleteFields && fieldSwitches ? (
-                          // Side by side, as a request's two decisions are.
-                          <View style={styles.decisions}>
-                            {fieldSwitch(field)}
-                            {deleteField(field)}
-                          </View>
-                        ) : fieldSwitches ? (
-                          fieldSwitch(field)
-                        ) : canDeleteFields ? (
-                          deleteField(field)
-                        ) : undefined
-                      }
-                    />
-                  )}
-                  // An editor adds a field from the last row, the one way to.
-                  add={
-                    rights.canEdit ? (
-                      <ActionRow
-                        title="Add field"
-                        leading={<Emblem fallback="" icon="add" />}
-                        onOpen={openField}
-                        openLabel="Add field"
-                      />
-                    ) : null
-                  }
-                />
-              </FieldUses>
-            </Reveal>
-          </View>
-        </ResizedSection>
-        <Section shown={editing} above={aboveEditor}>
-          <View style={styles.sections}>
-            <View style={styles.section}>
-              <StepHeader step={steps.windows} title="Date windows" />
-              <Text style={styles.sentence}>
-                Fields use these hours unless they set their own.
-              </Text>
-              <DateWindowsEditor
-                label="Default hours"
-                value={defaultWindows}
-                empty="No date windows: open every day, all day."
-                disabled={busy}
-                saving={
-                  venue.pending != null && 'defaultWindows' in venue.pending
-                }
-                scrollToKeyboard={scrollToKeyboard}
-                onChange={windows => {
-                  save({ defaultWindows: windows }, 'Hours saved.').catch(
-                    () => undefined
-                  )
-                }}
-              />
-            </View>
-            <View style={styles.section}>
-              <StepHeader step={steps.blackouts} title="Blackout dates" />
-              <Text style={styles.sentence}>
-                Every field here is closed on these days.
-              </Text>
-              <BlackoutDatesEditor
-                value={detail.defaultBlackouts}
-                timedValue={detail.defaultTimedBlackouts}
-                onTimedChange={defaultTimedBlackouts => {
-                  save({ defaultTimedBlackouts }, 'Blackout days saved.').catch(
-                    () => undefined
-                  )
-                }}
-                disabled={busy}
-                onChange={dates => {
-                  save(
-                    { defaultBlackouts: dates },
-                    'Blackout days saved.'
-                  ).catch(() => undefined)
-                }}
-              />
-            </View>
-            <View style={styles.section}>
-              <StepHeader title="Venue settings" />
-              <CardThemeScope>
-                <ListCard>
-                  <Reveal resizes>
-                    <InPlaceFade id={String(detail.sizeSwitchMinutes)}>
-                      <ActionRow
-                        title="Size switch time"
-                        detail={`${detail.sizeSwitchMinutes} minutes to change a field from one size to another`}
-                        onOpen={openSwitchTime}
-                        openLabel="Change size switch time"
-                      />
-                    </InPlaceFade>
-                  </Reveal>
-                </ListCard>
-              </CardThemeScope>
-            </View>
-          </View>
-        </Section>
-        <ResizedSection
-          shown={decidable.length > 0}
-          above={aboveEditor}
-          version={decidable.map(claimKey).join()}
-        >
-          <View style={styles.section}>
-            <StepHeader title="Requests" note={String(decidable.length)} />
-            <RowsCard
-              items={decidable}
-              keyOf={claimKey}
-              look={item => rowLook(item.leagueName, claimDetail(item))}
-              draw={item => (
-                <ActionRow
-                  title={item.leagueName}
-                  detail={claimDetail(item)}
-                  end={
-                    <View style={styles.decisions}>
-                      <ApproveButton
-                        label="Approve"
-                        accessibilityLabel={`Approve ${item.leagueName}`}
-                        disabled={busy}
-                        onPress={() => {
-                          decide(item, 'approve')
-                        }}
-                      />
-                      <DangerText
-                        label="Decline"
-                        accessibilityLabel={`Decline ${item.leagueName}`}
-                        disabled={busy}
-                        onPress={() => {
-                          decide(item, 'reject')
-                        }}
-                      />
-                    </View>
-                  }
-                />
-              )}
-            />
-          </View>
-        </ResizedSection>
-        <ResizedSection
-          shown={owning}
-          above={aboveOwners}
-          version={owners.map(ownerKey).join()}
-        >
-          <View style={styles.section}>
-            <StepHeader
-              title="Owners"
-              note={
-                pendingMine.length === 0
-                  ? String(detail.owners.length)
-                  : `${detail.owners.length} · ${pendingMine.length} pending`
+                ) : null
               }
             />
-            <RowsCard
-              items={owners}
-              keyOf={ownerKey}
-              look={row => rowLook(row.name, row.detail, ownerAction(row))}
-              draw={row => {
-                const action = ownerAction(row)
-                return (
-                  <ActionRow
-                    title={row.name}
-                    detail={row.detail}
-                    end={
-                      action == null ? undefined : (
-                        <DangerText
-                          label={action}
-                          accessibilityLabel={`${action} ${row.name}`}
-                          disabled={busy || confirm.busy}
-                          onPress={() => {
-                            confirm.open({
-                              title: `${action} ${row.name}?`,
-                              detail:
-                                action === 'Remove'
-                                  ? `${row.name} will no longer own ${detail.name}. Its fields stay.`
-                                  : `${row.name} will no longer own ${detail.name}. Its fields stay, and once no league owns it the venue is unclaimed.`,
-                              label: action,
-                              run: async current => {
-                                if (id == null) return
-                                const since = mark()
-                                const went = kept.stamp()
-                                const next = await client.endVenueClaim(
-                                  id,
-                                  row.claimId
-                                )
-                                if (current())
-                                  outside(kept.over(next, went), since)
-                              }
-                            })
-                          }}
+          </ResizedSection>
+          <ResizedSection
+            shown={claimable}
+            above={aboveClaim}
+            version={claimKind}
+          >
+            <Reveal resizes>
+              <InPlaceFade id={claimKind}>
+                <View style={styles.section}>
+                  <Text style={styles.sentence}>
+                    {rights.canClaim
+                      ? 'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
+                      : 'Other leagues own this venue. Ask to co-own it: its owners or a site administrator decide, and the request is approved after 7 days otherwise.'}
+                  </Text>
+                  <InPlaceFade id={busy ? 'busy' : 'ready'}>
+                    <Button
+                      label={rights.canClaim ? 'Claim' : 'Request to co-own'}
+                      busy={busy}
+                      onPress={() => {
+                        startClaim(rights.canClaim ? 'claim' : 'request')
+                      }}
+                    />
+                  </InPlaceFade>
+                </View>
+              </InPlaceFade>
+            </Reveal>
+          </ResizedSection>
+          <Section shown={rights.claimBlocked != null} above={aboveBlocked}>
+            <Text style={styles.sentence}>{rights.claimBlocked}</Text>
+          </Section>
+          <ResizedSection
+            shown={id != null}
+            above={aboveFields}
+            version={`${editing ? 'edited' : 'read'} ${detail.fields.map(fieldKey).join()}`}
+          >
+            <View style={styles.section}>
+              <StepHeader
+                step={steps.fields}
+                title="Fields"
+                note={String(detail.fields.length)}
+              />
+              <Reveal
+                shown={detail.fields.length === 0 && !rights.canEdit}
+                gapBefore={theme.rem(0.75)}
+              >
+                <Text style={styles.sentence}>
+                  No fields have been set up here yet.
+                </Text>
+              </Reveal>
+              <Reveal
+                shown={detail.fields.length > 0 || rights.canEdit}
+                gapBefore={theme.rem(0.75)}
+              >
+                <FieldUses
+                  fields={detail.fields}
+                  usedIds={fieldSwitches ? usedIds : null}
+                  held={useHeld}
+                >
+                  <FieldsCard
+                    fields={detail.fields}
+                    end={`${canDeleteFields} ${fieldSwitches}`}
+                    row={field => (
+                      <ActionRow
+                        title={field.name}
+                        detail={sizesLabel(field.sizes)}
+                        onOpen={() => {
+                          if (id != null)
+                            onOpenField(
+                              id,
+                              field.id,
+                              routeLeague ?? acting?.leagueId
+                            )
+                        }}
+                        openLabel={`Open ${field.name}`}
+                        // A venue keeps at least one field, so its only one has
+                        // no Delete, and opens from its chevron as any row does;
+                        // its use is the venue's switch.
+                        separateEndAction={canDeleteFields || fieldSwitches}
+                        end={
+                          canDeleteFields && fieldSwitches ? (
+                            // Side by side, as a request's two decisions are.
+                            <View style={styles.decisions}>
+                              {fieldSwitch(field)}
+                              {deleteField(field)}
+                            </View>
+                          ) : fieldSwitches ? (
+                            fieldSwitch(field)
+                          ) : canDeleteFields ? (
+                            deleteField(field)
+                          ) : undefined
+                        }
+                      />
+                    )}
+                    // An editor adds a field from the last row, the one way to.
+                    add={
+                      rights.canEdit ? (
+                        <ActionRow
+                          title="Add field"
+                          leading={<Emblem fallback="" icon="add" />}
+                          onOpen={openField}
+                          openLabel="Add field"
                         />
-                      )
+                      ) : null
                     }
                   />
-                )
-              }}
-            />
-          </View>
-        </ResizedSection>
-        <StandingSection above={aboveMap}>
-          <View style={styles.section}>
-            <StepHeader title="Map" />
-            <PinMap
-              settings={{
-                latitude: detail.map.latitude,
-                longitude: detail.map.longitude,
-                googleMapsApiKey: detail.map.googleMapsApiKey,
-                editable: false
-              }}
-            />
-          </View>
-        </StandingSection>
+                </FieldUses>
+              </Reveal>
+            </View>
+          </ResizedSection>
+          <Section shown={editing}>
+            <View style={styles.sections}>
+              <View style={styles.section}>
+                <Moved style={styles.section}>
+                  <StepHeader step={steps.windows} title="Date windows" />
+                  <Text style={styles.sentence}>
+                    Fields use these hours unless they set their own.
+                  </Text>
+                </Moved>
+                <DateWindowsEditor
+                  label="Default hours"
+                  value={defaultWindows}
+                  empty="No date windows: open every day, all day."
+                  busy={busy}
+                  saving={
+                    venue.pending != null && 'defaultWindows' in venue.pending
+                  }
+                  scrollToKeyboard={scrollToKeyboard}
+                  onChange={windows => {
+                    save({ defaultWindows: windows }, 'Hours saved.').catch(
+                      () => undefined
+                    )
+                  }}
+                />
+              </View>
+              <View style={styles.section}>
+                <Moved style={styles.section}>
+                  <StepHeader step={steps.blackouts} title="Blackout dates" />
+                  <Text style={styles.sentence}>
+                    Every field here is closed on these days.
+                  </Text>
+                </Moved>
+                <BlackoutDatesEditor
+                  value={detail.defaultBlackouts}
+                  timedValue={detail.defaultTimedBlackouts}
+                  onTimedChange={defaultTimedBlackouts => {
+                    save(
+                      { defaultTimedBlackouts },
+                      'Blackout days saved.'
+                    ).catch(() => undefined)
+                  }}
+                  busy={busy}
+                  onChange={dates => {
+                    save(
+                      { defaultBlackouts: dates },
+                      'Blackout days saved.'
+                    ).catch(() => undefined)
+                  }}
+                />
+              </View>
+              <Moved style={styles.section}>
+                <StepHeader title="Venue settings" />
+                <CardThemeScope>
+                  <ListCard>
+                    <Reveal resizes>
+                      <InPlaceFade id={String(detail.sizeSwitchMinutes)}>
+                        <ActionRow
+                          title="Size switch time"
+                          detail={`${detail.sizeSwitchMinutes} minutes to change a field from one size to another`}
+                          onOpen={openSwitchTime}
+                          openLabel="Change size switch time"
+                        />
+                      </InPlaceFade>
+                    </Reveal>
+                  </ListCard>
+                </CardThemeScope>
+              </Moved>
+            </View>
+          </Section>
+          <ResizedSection
+            shown={decidable.length > 0}
+            above={aboveEditor}
+            version={decidable.map(claimKey).join()}
+            followsDates
+          >
+            <View style={styles.section}>
+              <StepHeader title="Requests" note={String(decidable.length)} />
+              <RowsCard
+                items={decidable}
+                keyOf={claimKey}
+                look={item => rowLook(item.leagueName, claimDetail(item))}
+                draw={item => (
+                  <ActionRow
+                    title={item.leagueName}
+                    detail={claimDetail(item)}
+                    end={
+                      <View style={styles.decisions}>
+                        <ApproveButton
+                          label="Approve"
+                          accessibilityLabel={`Approve ${item.leagueName}`}
+                          disabled={busy}
+                          onPress={() => {
+                            decide(item, 'approve')
+                          }}
+                        />
+                        <DangerText
+                          label="Decline"
+                          accessibilityLabel={`Decline ${item.leagueName}`}
+                          disabled={busy}
+                          onPress={() => {
+                            decide(item, 'reject')
+                          }}
+                        />
+                      </View>
+                    }
+                  />
+                )}
+              />
+            </View>
+          </ResizedSection>
+          <ResizedSection
+            shown={owning}
+            above={aboveOwners}
+            version={owners.map(ownerKey).join()}
+            followsDates
+          >
+            <View style={styles.section}>
+              <StepHeader
+                title="Owners"
+                note={
+                  pendingMine.length === 0
+                    ? String(detail.owners.length)
+                    : `${detail.owners.length} · ${pendingMine.length} pending`
+                }
+              />
+              <RowsCard
+                items={owners}
+                keyOf={ownerKey}
+                look={row => rowLook(row.name, row.detail, ownerAction(row))}
+                draw={row => {
+                  const action = ownerAction(row)
+                  return (
+                    <ActionRow
+                      title={row.name}
+                      detail={row.detail}
+                      end={
+                        action == null ? undefined : (
+                          <DangerText
+                            label={action}
+                            accessibilityLabel={`${action} ${row.name}`}
+                            disabled={busy || confirm.busy}
+                            onPress={() => {
+                              confirm.open({
+                                title: `${action} ${row.name}?`,
+                                detail:
+                                  action === 'Remove'
+                                    ? `${row.name} will no longer own ${detail.name}. Its fields stay.`
+                                    : `${row.name} will no longer own ${detail.name}. Its fields stay, and once no league owns it the venue is unclaimed.`,
+                                label: action,
+                                run: async current => {
+                                  if (id == null) return
+                                  const since = mark()
+                                  const went = kept.stamp()
+                                  const next = await client.endVenueClaim(
+                                    id,
+                                    row.claimId
+                                  )
+                                  if (current())
+                                    outside(kept.over(next, went), since)
+                                }
+                              })
+                            }}
+                          />
+                        )
+                      }
+                    />
+                  )
+                }}
+              />
+            </View>
+          </ResizedSection>
+          <StandingSection above={aboveMap}>
+            <View style={styles.section}>
+              <StepHeader title="Map" />
+              <PinMap
+                settings={{
+                  latitude: detail.map.latitude,
+                  longitude: detail.map.longitude,
+                  googleMapsApiKey: detail.map.googleMapsApiKey,
+                  editable: false
+                }}
+              />
+            </View>
+          </StandingSection>
+        </MoveScope>
       </Animated.View>
       {confirm.sheet}
       {claimSheet != null && (

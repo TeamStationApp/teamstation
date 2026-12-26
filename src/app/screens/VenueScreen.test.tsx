@@ -31,6 +31,11 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import {
+  errorComesAndGoes,
+  loadErrorGoesWithRetry,
+  stackAround
+} from '../../test/revealDom'
+import {
   before,
   headerRowOf,
   lineOf,
@@ -253,11 +258,17 @@ function toasts(): {
   }
 }
 
-/** What the page says as an error, a dialog's own included, in order. */
-const alerts = (): string[] =>
-  [...document.querySelectorAll('[role="alert"]')].map(
-    node => node.textContent ?? ''
+/** The errors on show, without one that only still fades out. */
+const alertNodes = (): Element[] =>
+  [...document.querySelectorAll('[role="alert"]')].filter(
+    node => node.closest('[aria-hidden="true"]') == null
   )
+
+/** Past the while an error stays, with Reduce Motion on, for what goes with it. */
+const ERROR_GONE_MS = 400
+
+/** What the page says as an error, a dialog's own included, in order. */
+const alerts = (): string[] => alertNodes().map(node => node.textContent ?? '')
 
 /** Whether an element is in a dialog rather than on the page. */
 const inDialog = (node: Element): boolean =>
@@ -442,6 +453,19 @@ describe('the venue screen', () => {
     await settle()
     expect(calls.venue).length(2)
     expect(text()).includes('Example Park')
+  })
+
+  it('says no more why it could not load once Retry has loaded it', async () => {
+    await loadErrorGoesWithRetry(async () => {
+      await mount(
+        <VenueScreen
+          client={fakeClient(new Error('Not found')).client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+    })
   })
 
   it('draws the venue on a read-only Google map, even for its owner', async () => {
@@ -1175,7 +1199,7 @@ describe('the venue screen', () => {
     expect(text()).not.includes('Jul 3 – Jul 5')
   })
 
-  it('dims its hours’ and blackouts’ controls while a claim is decided, and keeps them shown', async () => {
+  it('keeps the look of its hours’ and blackouts’ controls while a claim is decided, their presses doing nothing', async () => {
     const venue = venueDetail({
       claims: [
         {
@@ -1206,33 +1230,88 @@ describe('the venue screen', () => {
       'Remove blackout Sunday, July 4, 2027',
       'Add blackout dates'
     ]
+    const nodes = controls.map(label => find(label)!)
     const locked = (): boolean[] =>
-      controls.map(label => {
+      controls.map((label, at) => {
         const control = find(label)!
-        const dimmed = getComputedStyle(control).opacity === '0.5'
-        expect(dimmed, label).equals(
-          control.getAttribute('aria-disabled') === 'true'
-        )
-        return dimmed
+        expect(control, label).equals(nodes[at])
+        expect(['', '1'], label).includes(getComputedStyle(control).opacity)
+        return control.getAttribute('aria-disabled') === 'true'
       })
-    const opacities = (): number[] =>
-      controls.map(label => Number(getComputedStyle(find(label)!).opacity))
     expect(locked()).deep.equals([false, false, false, false])
     await press('Approve Demo League B')
-    // Held at once, and eased to faint.
-    for (const label of controls)
-      expect(find(label)!.getAttribute('aria-disabled')).equals('true')
-    for (const opacity of opacities()) expect(opacity).greaterThan(0.9)
-    await settle(50)
-    for (const opacity of opacities()) expect(opacity).within(0.51, 0.99)
-    await settle(250)
+    expect(locked()).deep.equals([true, true, true, true])
+    // Nor do they ease to faint.
+    await settle(300)
     expect(locked()).deep.equals([true, true, true, true])
     await press('Remove blackout Sunday, July 4, 2027')
     expect(held.map(each => each.method)).deep.equals(['decideVenueClaim'])
     await held[0].answer({ ...venue, claims: [] })
-    for (const opacity of opacities()) expect(opacity).lessThan(0.6)
-    await settle(250)
     expect(locked()).deep.equals([false, false, false, false])
+  })
+
+  it('takes a second change to its windows while the first is out', async () => {
+    const venue = venueDetail({
+      rights: owner(),
+      defaultBlackouts: ['2027-07-04']
+    })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await openDay('Sunday')
+    expect(held).length(1)
+    expect(disabled('Add date window')).equals(false)
+    expect(disabled(`Remove ${HOURS}`)).equals(false)
+    await press(`Remove ${HOURS}`)
+    const sent = held[0].args[1] as Partial<VenueDetail>
+    await held[0].answer({ ...venue, ...sent })
+    expect(held).length(2)
+    expect(held[1].args).deep.equals(['ven_demo', { defaultWindows: [] }])
+    await held[1].answer({ ...venue, defaultWindows: [] })
+    expect(hasLabel(`Remove ${HOURS}`)).equals(false)
+  })
+
+  it('spaces its sections evenly, with room at the end, and brings and takes a refused save’s error', async () => {
+    const venue = venueDetail({
+      rights: owner(),
+      defaultBlackouts: ['2027-07-04']
+    })
+    const { client, held } = heldClient(venue)
+    const open = async (): Promise<void> => {
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+    }
+    await open()
+    const page = stackAround(find('Add blackout dates')!)
+    expect(getComputedStyle(page).paddingBottom).equals('96px')
+    for (const section of page.children)
+      expect(section.innerHTML).not.equals('')
+    const remove = async (answer: VenueDetail | Error): Promise<void> => {
+      await press('Remove blackout Sunday, July 4, 2027')
+      await held.at(-1)!.answer(answer)
+    }
+    await errorComesAndGoes(
+      'Save refused',
+      open,
+      async () => {
+        await remove(new Error('Save refused'))
+      },
+      async () => {
+        await remove({ ...venue, defaultBlackouts: [] })
+      }
+    )
   })
 
   it('keeps the size switch dialog busy on its own change, and open with the error when it is refused', async () => {
@@ -2686,6 +2765,7 @@ describe('a venue’s writes that fail', () => {
     expect(find('Retry')).equals(undefined)
     expect(toast.shown).deep.equals([])
     await openDay('Tuesday')
+    await settle(ERROR_GONE_MS)
     expect(alerts()).deep.equals([])
     await held[1].answer(venue)
     expect(alerts()).deep.equals([])
@@ -2718,7 +2798,7 @@ describe('a venue’s writes that fail', () => {
   }
   /** What the page says as an error, and what the dialog does. */
   const said = (): { page: string[]; dialog: string[] } => {
-    const nodes = [...document.querySelectorAll('[role="alert"]')]
+    const nodes = alertNodes()
     const words = (inside: boolean): string[] =>
       nodes
         .filter(node => inDialog(node) === inside)
@@ -2748,6 +2828,7 @@ describe('a venue’s writes that fail', () => {
     expect(said()).deep.equals({ page, dialog: [] })
     // Until the page's next save, as any refusal there.
     await openDay('Tuesday')
+    await settle(ERROR_GONE_MS)
     expect(said().page).deep.equals([])
   })
 
@@ -2792,6 +2873,7 @@ describe('a venue’s writes that fail', () => {
     expect(said().page).deep.equals(page)
     // A save asked with the dialog closed clears it.
     await openDay('Tuesday')
+    await settle(ERROR_GONE_MS)
     expect(said().page).deep.equals([])
   })
 
@@ -2803,6 +2885,7 @@ describe('a venue’s writes that fail', () => {
     expect(said().page).deep.equals(['Hours refused'])
     await fill('Minutes', '45')
     await tapText('Save')
+    await settle(ERROR_GONE_MS)
     expect(said().page).deep.equals([])
   })
 

@@ -4,7 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { copyOf } from '../../test/fadingCopy'
-import { mount, unmount } from '../../test/gameFormDom'
+import { layOutAll, mount, settle, unmount } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { SectionHeader } from './SectionHeader'
 
@@ -137,4 +137,40 @@ describe('a section header’s pills', function () {
     expect(old.leaving).equals(true)
     expect(getComputedStyle(old.view.parentElement!).minHeight).equals('48px')
   })
+})
+
+describe('the count beside a section’s title', function () {
+  afterEach(unmount)
+
+  for (const [before, after] of [
+    ['10', '9'],
+    ['2 · 1 pending', '2']
+  ])
+    it(`cross-fades from ${before} to ${after}, each in a pill of its own width, from one right edge`, async function () {
+      let show: (note: string) => void = () => undefined
+      function Header(): React.ReactElement {
+        const [note, setNote] = React.useState(before)
+        show = setNote
+        return <SectionHeader title="Owners" note={note} />
+      }
+      await mount(<Header />)
+      const pillOf = (note: string): HTMLElement =>
+        title(note).closest<HTMLElement>('[data-testid="settings-pill-count"]')!
+      expect(copyOf(pillOf(before)).opacity).equals(1)
+      await layOutAll(24)
+      await act(async () => {
+        show(after)
+      })
+      const [old, now] = [copyOf(pillOf(before)), copyOf(pillOf(after))]
+      expect(pillOf(before)).not.equals(pillOf(after))
+      expect([old.leaving, now.leaving]).deep.equals([true, false])
+      expect([old.view.style.width, old.view.style.right]).deep.equals([
+        '300px',
+        '0px'
+      ])
+      expect(now.opacity).lessThan(0.5)
+      await settle(400)
+      expect(title(before)).equals(undefined)
+      expect(copyOf(pillOf(after)).opacity).equals(1)
+    })
 })

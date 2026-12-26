@@ -5,6 +5,7 @@ import Animated from 'react-native-reanimated'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { InPlaceFade } from './InPlaceFade'
+import { CarriedFade } from './Moved'
 import { FADE_IN, FADE_OUT } from './presenceMotion'
 
 export interface SectionHeaderProps {
@@ -41,7 +42,7 @@ export interface SectionHeaderProps {
    * the same size and weight with no tracking (`StepHeader`).
    */
   uppercase?: boolean
-  /** Its title and its count cross to new ones where they stand. */
+  /** Its title crosses to a new one where it stands, as its count always does. */
   crosses?: boolean
 }
 
@@ -151,7 +152,9 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     () =>
       note != null && (
         <View testID="settings-pill-count" style={styles.note}>
-          <Text style={styles.noteLabel}>{note}</Text>
+          <Text style={styles.noteLabel} numberOfLines={1}>
+            {note}
+          </Text>
         </View>
       ),
     [note, styles]
@@ -175,12 +178,12 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
       )}
       <View style={styles.right}>
         {noteActions.map(pill('note'))}
-        {crosses && note != null ? (
-          <InPlaceFade id={note} anchor="end">
+        {note != null && (
+          // Each count in a pill of its own width, the old one leaving from
+          // the same right edge: one pill would change its width in a frame.
+          <CarriedFade id={note} anchor="end" hold>
             {count}
-          </InPlaceFade>
-        ) : (
-          count
+          </CarriedFade>
         )}
         {actionLabel != null && onAction != null && (
           <Pressable

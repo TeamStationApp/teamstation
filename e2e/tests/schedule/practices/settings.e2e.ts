@@ -33,6 +33,8 @@ import {
   selectDivisions
 } from '../../../rigs/schedule/practiceRuns'
 import {
+  atRest,
+  calendarOpen,
   calendarTo,
   DESKTOP,
   element,
@@ -45,6 +47,7 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function date(web: WebSession, day: string): Promise<void> {
+  await calendarOpen(web.page)
   const first = await web.page.evaluate(() =>
     Array.from(document.querySelectorAll('[aria-label]'))
       .map(el => String(el.getAttribute('aria-label')))
@@ -147,6 +150,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   // A window starts with every day on, all day.
   const sunday = `${blockCss(1)} [data-testid="week-day-sun"]`
   await element(web.page, `${sunday}[aria-checked="true"]`)
+  await atRest(web.page, sunday)
   await tapUncovered(web.m, sunday)
   await element(web.page, `${sunday}[aria-checked="false"]`)
   for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])

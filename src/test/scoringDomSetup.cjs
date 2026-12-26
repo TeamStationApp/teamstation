@@ -43,6 +43,8 @@ function installAnimationFrames() {
   })
 }
 installAnimationFrames()
+// JSDOM plays no CSS animation: none is ever running, unless a test says so.
+dom.window.Element.prototype.getAnimations = () => []
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // A browser that can decode the video (HEVC, through Media Source), so the
 // player draws a picture rather than saying it cannot (`playable.ts`). It

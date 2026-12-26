@@ -750,6 +750,8 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
     () => document.querySelectorAll('[data-roster-grip]').length === 2,
     { timeout: 15000 }
   )
+  // The grips slide in as Sort starts: one still narrow is not under its press.
+  await web.m.waitForAnimationToEnd()
   await dragAbove(web, 'C', 'B')
   await press(web, { exact: ['Done'] })
   await web.page.waitForFunction(

@@ -9,7 +9,7 @@ const COMPACT_HIT_SLOP = 6
 
 export interface BluePillButtonProps extends Pick<
   ButtonProps,
-  'label' | 'onPress' | 'disabled' | 'accessibilityLabel' | 'testID'
+  'label' | 'onPress' | 'disabled' | 'accessibilityLabel' | 'testID' | 'style'
 > {
   /** The 36-point pill at its own width, with no row of its own: a grid cell's. */
   compact?: boolean
@@ -21,6 +21,7 @@ export interface BluePillButtonProps extends Pick<
  */
 export function BluePillButton({
   compact = false,
+  style,
   ...button
 }: BluePillButtonProps): React.ReactElement {
   const theme = useTheme()
@@ -32,14 +33,14 @@ export function BluePillButton({
         compact
         hitSlop={COMPACT_HIT_SLOP}
         color={theme.scoreActionColor}
-        style={styles.compact}
+        style={[styles.compact, style]}
       />
     )
   // Centred by a row of its own: a list footer on the web is a plain block,
   // where the button's own alignment does nothing.
   return (
     <View style={styles.row}>
-      <Button {...button} color={theme.scoreActionColor} />
+      <Button {...button} color={theme.scoreActionColor} style={style} />
     </View>
   )
 }

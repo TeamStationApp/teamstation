@@ -28,7 +28,8 @@ type Frames = Array<{ t: number; boxes: Record<string, number[]> }>
 /**
  * A browser whose pages answer each `stop()` with the next of `stops` (the
  * last one repeats): by default `a` snaps (`moves`), or eases a few pixels.
- * Its contexts are numbered in the log as they are created.
+ * Its contexts are numbered in the log as they are created. `extra` joins
+ * each page.
  */
 function fakeBrowser(
   moves: boolean,
@@ -38,7 +39,8 @@ function fakeBrowser(
       { t: 10, boxes: { a: [0, moves ? 100 : 496, 10, 10, 1, 1] } },
       { t: 30, boxes: { a: [0, moves ? 100 : 492, 10, 10, 1, 1] } }
     ]
-  ]
+  ],
+  extra: object = {}
 ): { browser: JobBrowser; log: string[] } {
   const log: string[] = []
   let stopped = 0
@@ -61,7 +63,8 @@ function fakeBrowser(
             viewport
           }
         return undefined
-      }
+      },
+      ...extra
     }
     return page as unknown as JobPage
   }
@@ -129,6 +132,53 @@ describe('motionCli', () => {
       /^FLAG motion {2}remove: snap: a's top jumped 400 px/
     )
     expect(exitCode(results)).to.equal(1)
+  })
+
+  it('draws a clean step’s strip only for a job that asks for one', async () => {
+    for (const stripAlways of [true, undefined]) {
+      // One screencast frame, and no page to draw a strip of it on.
+      const { browser } = fakeBrowser(false, undefined, {
+        createCDPSession: async () => {
+          let give: (event: object) => void = () => undefined
+          return {
+            on: (_name: string, handler: typeof give) => {
+              give = handler
+            },
+            send: async (method: string) => {
+              if (method === 'Page.startScreencast')
+                give({
+                  data: '',
+                  sessionId: 1,
+                  metadata: { timestamp: Date.now() / 1000 + 0.05 }
+                })
+            },
+            detach: async () => undefined
+          }
+        },
+        browser: () => ({
+          newPage: async () => {
+            throw new Error('asked for a strip')
+          }
+        })
+      })
+      const out = mkdtempSync(join(tmpdir(), 'motion-job-'))
+      const [result] = await runJob(
+        {
+          url: 'u',
+          quietMs: 0,
+          stripAlways,
+          steps: [{ label: 'still', act: async () => undefined }]
+        },
+        browser,
+        out,
+        ['motion'],
+        () => undefined
+      )
+      expect(result.report?.flags).to.deep.equal([])
+      expect(result.report?.stripError).to.equal(
+        stripAlways === true ? 'asked for a strip' : undefined
+      )
+    }
   })
 
   it('says in its line and its summary when the page never went still', async () => {
