@@ -23,7 +23,7 @@ import {
 } from './navCompact'
 import { isWorkletHandler, pageScroller } from './PageScrollView'
 import { useActiveRef, usePageSliding } from './TabPages'
-import { type Breakpoint, useBreakpoint } from './useBreakpoint'
+import { type Breakpoint, useBreakpoint, usePaneWidth } from './useBreakpoint'
 
 export interface ScreenProps {
   children: React.ReactNode
@@ -189,6 +189,18 @@ export function useColumnSide(): ContentInset {
   // One object while the numbers hold: it is the column's inset context, so
   // a screen that renders again re-renders no consumer that reads only it.
   return React.useMemo(() => ({ left, right }), [left, right])
+}
+
+/**
+ * How far the pane goes on past the reading column of a page that scrolls
+ * itself, all of it on the right, as such a column starts at the left:
+ * nothing until the pane is wider than the column. A wide table on a page of
+ * text takes this room for its columns (`DraftPool`).
+ */
+export function useRoomBesideColumn(): number {
+  const theme = useTheme()
+  const column = theme.rem(theme.maxContentWidthRem)
+  return Math.max(0, usePaneWidth() - column)
 }
 
 /** The column's padding at its top, and its gap between parts. */

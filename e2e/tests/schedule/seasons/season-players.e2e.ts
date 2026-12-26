@@ -35,10 +35,9 @@ import {
  *
  * - `list-add-remove`: from the Season screen its league's admin opens
  *   Players and finds each of its 59 people once, those with a merged account
- *   too; searches a surname; adds a player of last fall, whose card closes
- *   and whose row grows in once the scene has gone; takes him back, whose row
- *   closes; takes back one who is on a team, who keeps his row and loses
- *   Remove. On a team's Add Existing Player the list and the form cross-fade.
+ *   too; searches a surname; adds a player of last fall with the arrow keys,
+ *   which clears the search, and saves; takes him back; takes back one who is
+ *   on a team, after a warning, who stays in it with his switch locked on. On a team's Add Existing Player the list and the form cross-fade.
  *   On the `seasonless-league` world: the Season screen's Players row, and
  *   Add Existing Player.
  * - `hidden-from-others`: signed out, as a coach and as a parent the season
@@ -52,11 +51,8 @@ import {
 
 const WORLD = 'season-players'
 const PLAYERS = 'Players, On a team or added to the season'
-const ADD = 'Add Player to this season'
 const REFUSED = 'Only this league’s administrators can see a season’s players.'
 const SEARCH = 'Search players'
-/** Add Player's own search, over the covered list's of the same name. */
-const SCENE_SEARCH = `[role="dialog"] input[aria-label="${SEARCH}"]`
 /** Those with an account merged into another. */
 const MERGED = { kenGriffey: 'Ken Griffey', randyJohnson: 'Randy Johnson' }
 
@@ -93,21 +89,39 @@ async function listed(
   return { people, total }
 }
 
-/** The names with Remove on show, in page order. */
-async function removable(s: Session): Promise<string[]> {
-  return await labelsOnTop(s.web, label =>
-    /^Remove .* from this season$/.test(label)
+/** A row's switch, by its label: `Remove <name>` while on, else `Add <name>`. */
+const switchCss = (label: string): string =>
+  `[data-scene-role="top"] input[role="switch"][aria-label="${label}"]`
+
+/** The switches on show that may be turned off, in page order. */
+async function removable({ web }: Session): Promise<string[]> {
+  return await web.web.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLInputElement>(
+        '[data-scene-role="top"] input[role="switch"]'
+      )
+    ]
+      .filter(node => node.checked && !node.disabled)
+      .map(node => String(node.getAttribute('aria-label')))
   )
 }
 
-/** Types in the search on show and waits until its answer is drawn. */
+/** Types in the search and waits until its answer is drawn. */
 async function search(s: Session, value: string, text: string): Promise<void> {
   await fill(s.web, SEARCH, value)
-  await shows(s.web, text)
+  await labelled(s.web, text)
   await settle(s.web)
 }
 
-/** Adds Lou Gehrig, and takes him back, each change watched. */
+/** Saves, which leaves for the season. */
+async function save(s: Session, season: string): Promise<void> {
+  await s.web.m.tapOn({ text: '^Save$' })
+  await pathMatches(s.web, new RegExp(`^${season}$`))
+  await offered(s.web, PLAYERS)
+  await settle(s.web)
+}
+
+/** Adds Lou Gehrig by the keyboard, and takes him back, each change watched. */
 async function addAndRemove(
   s: Session,
   world: FixtureManifest,
@@ -115,64 +129,53 @@ async function addAndRemove(
 ): Promise<void> {
   const { ctx, web } = s
   const gehrig = world.ids.louGehrig
-  await motion(s, 'open Add Player', async () => {
-    await pressNamed(web, ADD)
-    await offered(web, 'Add Lou Gehrig to this season')
+  const season = `/seasons/${world.ids.spring2027}`
+  await motion(s, 'search one who is not in the season', async () => {
+    await fill(web, SEARCH, 'Gehrig')
+    await labelled(web, 'Add Lou Gehrig')
   })
-  await settle(web)
-  await web.m.tapOn({ css: SCENE_SEARCH, timeout: 10000 })
-  await web.m.inputText({ text: 'Gehrig', css: SCENE_SEARCH })
-  await labelled(web, 'Add Joe DiMaggio to this season', true)
-  await offered(web, 'Add Lou Gehrig to this season')
   await settle(web)
   await motion(
     s,
-    'add a player: the card closes and the toast rises',
+    'add him: the search clears and the list is back',
     async () => {
-      await pressNamed(web, 'Add Lou Gehrig to this season')
-      await shows(web, 'Added Lou Gehrig')
+      await web.m.pressKey({ key: 'down' })
+      await web.m.pressKey({ key: 'enter' })
+      await labelled(web, 'Remove Lou Gehrig')
+      await shows(web, 'Aaron Judge')
     }
   )
-  await labelled(web, 'Add Lou Gehrig to this season', true)
-  // The write is there before the scene closes; the list behind has not moved.
+  expect(
+    await web.web.evaluate(
+      () =>
+        document.querySelector<HTMLInputElement>(
+          '[data-scene-role="top"] [data-testid="search-field-input"]'
+        )!.value
+    )
+  ).equals('')
+  if (frames) await shot(s, 'season-player-added.png')
+  // Nothing is written before Save.
+  expect((await listed(ctx, world)).total).equals(59)
+  await save(s, season)
   const { people, total } = await listed(ctx, world)
   expect(total).equals(60)
   expect(people.find(one => one.userId === gehrig)).deep.include({
     added: true,
     teams: []
   })
-  // The toast has gone: the check sees the scene leave and the row arrive.
-  await shows(web, 'Added Lou Gehrig', true)
-  await motion(
-    s,
-    'close Add Player: the scene leaves, the row grows in',
-    async () => {
-      await pressNamed(web, 'Cancel')
-      await shows(web, '60 players')
-    }
-  )
-  await settle(web)
-  await search(s, 'Gehrig', 'Lou Gehrig')
-  await offered(web, 'Remove Lou Gehrig from this season')
-  await motion(s, 'ask to remove him', async () => {
-    await pressNamed(web, 'Remove Lou Gehrig from this season')
-    await shows(web, 'Remove Lou Gehrig from this season?')
-  })
-  if (frames) await shot(s, 'season-player-remove-sheet.png')
-  await motion(s, 'remove him: the sheet leaves, the row closes', async () => {
-    await pressNamed(web, 'Remove Lou Gehrig')
-    await shows(web, '59 players')
-  })
-  await labelled(web, 'Remove Lou Gehrig from this season', true)
+  await pressNamed(web, PLAYERS)
+  await shows(web, '60 players')
+  await search(s, 'Gehrig', 'Remove Lou Gehrig')
+  await web.m.tapOn({ css: switchCss('Remove Lou Gehrig') })
+  await labelled(web, 'Add Lou Gehrig')
+  await save(s, season)
   await eventually(async () => {
     const after = await listed(ctx, world)
     expect(after.total).equals(59)
     expect(after.people.some(one => one.userId === gehrig)).equals(false)
   })
-  await motion(s, 'clear the search', async () => {
-    await fill(web, SEARCH, '')
-    await shows(web, 'Aaron Judge')
-  })
+  await pressNamed(web, PLAYERS)
+  await shows(web, '59 players')
   await settle(web)
 }
 
@@ -237,14 +240,15 @@ async function listAddRemove(
   })
   await settle(web)
   const found = await topText(web)
-  expect(found.split('ken griffey').length - 1, 'Ken Griffey, once').equals(1)
+  expect(
+    await labelsOnTop(web, label => /^(Add|Remove) Ken Griffey$/.test(label)),
+    'Ken Griffey, once'
+  ).deep.equals(['Remove Ken Griffey'])
   expect(found).includes('hawks').and.includes('majors')
-  expect(await removable(s)).deep.equals([
-    'Remove Ken Griffey from this season'
-  ])
+  expect(await removable(s)).deep.equals(['Remove Ken Griffey'])
   await motion(s, 'a search that finds nobody', async () => {
     await fill(web, SEARCH, 'Zzz')
-    await shows(web, 'No players match “Zzz”.')
+    await shows(web, 'Nothing matches.')
   })
   await fill(web, SEARCH, '')
   await shows(web, 'Aaron Judge')
@@ -252,20 +256,24 @@ async function listAddRemove(
 
   await addAndRemove(s, world, true)
 
-  // Added and on a team: taken back, he stays, and Remove fades where it stood.
-  await search(s, 'Griffey', 'Ken Griffey')
-  await pressNamed(web, 'Remove Ken Griffey from this season')
-  await shows(
-    web,
-    'They stay in the season while they are on one of its teams.'
-  )
-  await settle(web)
-  await motion(s, 'take back one who is on a team', async () => {
-    await pressNamed(web, 'Remove Ken Griffey')
-    await labelled(web, 'Remove Ken Griffey from this season', true)
+  // Added and on a team: taken back, after a warning, he stays, locked on.
+  await search(s, 'Griffey', 'Remove Ken Griffey')
+  await web.m.tapOn({ css: switchCss('Remove Ken Griffey') })
+  await labelled(web, 'Add Ken Griffey')
+  await motion(s, 'ask before taking back one on a team', async () => {
+    await web.m.tapOn({ text: '^Save$' })
+    await shows(
+      web,
+      'They stay in the season while they are on one of its teams.'
+    )
   })
-  await shows(web, 'Ken Griffey')
+  await shot(s, 'season-player-remove-warning.png')
+  await pressNamed(web, 'Remove')
+  await offered(web, PLAYERS)
+  await pressNamed(web, PLAYERS)
   await shows(web, '59 players')
+  await search(s, 'Griffey', 'Remove Ken Griffey')
+  expect(await removable(s)).deep.equals([])
   await listAndForm(s, world)
   motionClean(s)
 
@@ -380,7 +388,7 @@ async function hiddenFromOthers(ctx: HarnessContext): Promise<void> {
     expect(text).not.includes('59 player')
     expect(text).not.includes('hank aaron')
     expect(text).not.includes('mookie')
-    expect(await hasNamed(s.web, ADD)).equals(false)
+    expect(await hasNamed(s.web, 'Save')).equals(false)
   }
   for (const role of ['coach', 'parent']) {
     const s = await session(w, role, PHONE)
@@ -426,7 +434,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/SeasonPlayersScreen.tsx',
-    'src/app/screens/AddSeasonPlayerScene.tsx',
+    'src/app/assessments/PoolSearch.tsx',
     'src/app/screens/PersonSearchScene.tsx',
     'src/app/screens/AddPlayerScene.tsx',
     'src/app/screens/SeasonScreen.tsx',

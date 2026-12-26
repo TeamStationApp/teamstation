@@ -23,7 +23,9 @@ import {
   groupFixture
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
-import { createSession } from '../auth/sessions'
+import { createSession, USER_API_KEY_PREFIX } from '../auth/sessions'
+import { hashToken } from '../auth/tokens'
+import { TESS_HEADER } from '../middleware/withAuth'
 import { searchOnce } from '../search/engine'
 import { SCREEN_SCOPES_CHANNEL } from '../socket/syncRevision'
 import { groupRoutes } from './groups'
@@ -1534,6 +1536,145 @@ describe('a league’s seasons', function () {
           ),
           `${method} ${path}`
         ).equals(404)
+    })
+
+    it('creates a player by name, once for a retry, and asks first about a name the league has', async function () {
+      const send = async (
+        body: Record<string, unknown>
+      ): Promise<{ status: number; body: any }> => {
+        const response = await call('POST', players(), body)
+        return { status: response.status, body: await response.json() }
+      }
+      const name = {
+        firstName: 'Rickey',
+        lastName: 'Henderson',
+        birthDate: '2016-04-05'
+      }
+      const birthDates = async (userId: string): Promise<unknown[]> =>
+        await sql<{ day: string }>`
+          select to_char(birth_date, 'YYYY-MM-DD') as day
+            from league_player_registrations where user_id = ${userId}`
+          .execute(f.h.db)
+          .then(found => found.rows.map(row => row.day))
+      const both = await Promise.all([
+        send({ name, operationId: 'one' }),
+        send({ name, operationId: 'one' })
+      ])
+      expect(both.map(sent => sent.status).sort((a, b) => a - b)).deep.equals([
+        200, 201
+      ])
+      const { userId } = both[0].body
+      expect(both[1].body.userId).equals(userId)
+      expect(both[0].body).deep.include({
+        name: 'Rickey Henderson',
+        teams: [],
+        added: true
+      })
+      expect(both[0].body).not.to.have.property('birthDate')
+      expect(await rows()).deep.equals([userId])
+      expect(await birthDates(userId)).deep.equals(['2016-04-05'])
+      expect(
+        (
+          await send({
+            name: { firstName: 'Bo', lastName: 'Jackson' },
+            operationId: 'one'
+          })
+        ).status
+      ).equals(409)
+
+      // The same name again: who has it, and that they are here already.
+      const again = {
+        name: { ...name, birthDate: '2017-01-02' },
+        operationId: 'two'
+      }
+      const refused = await send(again)
+      expect(refused.status).equals(409)
+      const [match] = refused.body.details.matches
+      expect(match).deep.include({ userId, enrolled: true })
+      expect(await rows()).deep.equals([userId])
+      const other = await send({ ...again, createDistinct: true })
+      expect(other.status).equals(201)
+      expect(other.body.userId).not.equals(userId)
+
+      // Chosen from another season's list, they are added and not made again.
+      await f.h.db
+        .deleteFrom('season_players')
+        .where('season_id', '=', spring)
+        .execute()
+      await inFall([userId])
+      const chosen = {
+        name,
+        operationId: 'three',
+        matchUserId: userId,
+        registrationVersion: match.registrationVersion
+      }
+      expect((await send(chosen)).status).equals(201)
+      expect(await rows()).deep.equals([userId])
+      expect((await send(chosen)).status).equals(200)
+    })
+
+    it('refuses a player by name without a key, a name or the right, and leaves nobody behind', async function () {
+      const name = { firstName: 'Cal', lastName: 'Ripken' }
+      for (const body of [
+        { name },
+        { name, operationId: 'a b' },
+        { name: {}, operationId: 'four' },
+        { name, userId: 'usr_x', operationId: 'four' },
+        { name, operationId: 'four', createDistinct: false },
+        { name: { ...name, birthDate: 'soon' }, operationId: 'four' }
+      ])
+        expect(
+          await status('POST', players(), body),
+          JSON.stringify(body)
+        ).equals(400)
+      expect(
+        await status('POST', players(), { name, operationId: 'four' }, 106)
+      ).equals(403)
+      expect(await rows()).deep.equals([])
+    })
+
+    it('takes a new player and their birth date from an API key and from Tess', async function () {
+      const secret = USER_API_KEY_PREFIX + '0'.repeat(32)
+      await f.h.db
+        .insertInto('user_api_keys')
+        .values({
+          id: makeId('userApiKey'),
+          user_id: id(101),
+          name: 'Demo key',
+          token_hash: hashToken(secret),
+          secret_sealed: '',
+          permissions: ['league:write']
+        })
+        .execute()
+      const senders: Array<[string, Record<string, string>]> = [
+        ['Cal', { authorization: `Bearer ${secret}` }],
+        [
+          'Eddie',
+          {
+            authorization: `Bearer ${f.h.tokens.get(101)}`,
+            [TESS_HEADER]: '1'
+          }
+        ]
+      ]
+      for (const [firstName, headers] of senders) {
+        const response = await fetch(`${f.h.origin}/api/v1${players()}`, {
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name: { firstName, lastName: 'Murray', birthDate: '2016-01-01' },
+            operationId: firstName
+          })
+        })
+        expect(response.status, firstName).equals(201)
+        const { userId } = asSeasonPlayer(await response.json())
+        expect(await rows(), firstName).includes(userId)
+        const saved = await sql<{ day: string }>`
+          select to_char(birth_date, 'YYYY-MM-DD') as day
+            from league_player_registrations where user_id = ${userId}`.execute(
+          f.h.db
+        )
+        expect(saved.rows, firstName).deep.equals([{ day: '2016-01-01' }])
+      }
     })
 
     it('leaves no row and no error when the season goes beside an add', async function () {

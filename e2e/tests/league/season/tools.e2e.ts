@@ -178,9 +178,9 @@ async function boxOf(
 }
 
 /**
- * On a phone: the season's two last rows clear of the tab bar, its Players
- * with the search docked at the foot and risen over the keyboard, and a
- * player added there, whose toast stands above the dock.
+ * On a phone: the season's last rows clear of the tab bar, its Players with
+ * the search docked at the foot and risen over the keyboard, and a player
+ * found and added there, which clears the search and is saved by Save.
  */
 async function phone(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(SEASON_WORLD)
@@ -194,13 +194,14 @@ async function phone(ctx: HarnessContext): Promise<void> {
   await ctx.signIn('leagueAdmin', m)
   const season = '/seasons/' + world.ids.spring2027
   await openInApp(m, appId, appLink(season))
-  await m.scrollUntilVisible({ element: { text: `^${DRAFT}$` } })
+  await m.scrollUntilVisible({ element: { text: '^Auto-Scheduler$' } })
   await m.assertVisible({ text: `^${ASSESSMENTS}$` })
-  const last = await boxOf(m, { text: /^Draft$/ })
+  await m.assertVisible({ text: `^${DRAFT}$` })
+  const last = await boxOf(m, { text: /^Auto-Scheduler$/ })
   // The app's own bar on Android, the system's on an iPhone.
   const bar = navTop(await shownNodes(m), Infinity)
   expect(bar, 'the tab bar on show').lessThan(Infinity)
-  expect(last.y + last.height, 'Draft above the tab bar').lte(bar)
+  expect(last.y + last.height, 'the Auto-Scheduler above the tab bar').lte(bar)
   await m.takeScreenshot(ctx.artifact('season-tools-phone.png'))
 
   await openInApp(m, appId, appLink(season + '/players'))
@@ -218,14 +219,16 @@ async function phone(ctx: HarnessContext): Promise<void> {
     docked.y - 2 * docked.height
   )
   await m.takeScreenshot(ctx.artifact('season-players-search-phone.png'))
-  await m.hideKeyboard()
-  await m.tapOn({ text: '^Add Player to this season$', timeout: 15000 })
-  await m.tapOn({ text: '^Add Lou Gehrig to this season$', timeout: 20000 })
-  await m.assertVisible({ text: '^Added Lou Gehrig$', timeout: 15000 })
-  const toast = await boxOf(m, { text: /^Added Lou Gehrig$/ })
-  const dock = await boxOf(m, { id: 'search-field-input' })
-  expect(toast.y + toast.height, 'the toast above the dock').lte(dock.y)
+  await m.tapOn({ text: '^Clear search$', timeout: 15000 })
+  await m.tapOn({ id: 'search-field-input' })
+  await typeKeys(m, platform === 'ios', 'Gehrig')
+  await m.tapOn({ text: '^Lou Gehrig(, .*)?$', timeout: 20000 })
+  // The whole list is back, with him on it.
+  await m.assertVisible({ text: '^Hank Aaron(, .*)?$', timeout: 20000 })
+  await m.assertVisible({ text: '^Lou Gehrig(, .*)?$' })
   await m.takeScreenshot(ctx.artifact('season-player-added-phone.png'))
+  await m.tapOn({ text: '^Save$' })
+  await m.assertVisible({ text: '^Season settings$', timeout: 20000 })
 }
 
 export default defineHarness({

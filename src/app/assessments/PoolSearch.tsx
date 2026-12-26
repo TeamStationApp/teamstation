@@ -34,6 +34,7 @@ import type { SearchSocketStatus } from '../../common/searchSocket'
 import { Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { Expanding } from '../components/Expanding'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { listGap } from '../components/listGap'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { RoundIconButton } from '../components/RoundIconButton'
@@ -53,6 +54,12 @@ import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { useUnsavedWarning } from '../umpires/UmpireSelector'
+import {
+  type HeldNewPlayer,
+  type PlayerMatchChoice,
+  playerMatchesOf,
+  PlayerMatchReview
+} from './PlayerMatchReview'
 import {
   type NewLeaguePlayer,
   PlayerRegistrationDialog
@@ -90,6 +97,31 @@ export interface PoolChanges {
   confirmed: PoolChoice[]
 }
 
+/** A person of a list the caller reads, as `PoolList` answers one. */
+export interface PoolPerson extends PoolChoice {
+  /** Whether they are on the list; anybody else may be added to it. */
+  added: boolean
+  /** Whether one on the list may be taken off it here; they may by default. */
+  removable?: boolean
+}
+
+export interface PoolPage {
+  items: PoolPerson[]
+  nextCursor: string | null
+}
+
+/**
+ * A list the caller reads a page at a time, such as a season's players, in
+ * place of a league's pool: with nothing typed everybody on it, and for a
+ * name those on it who match, then those who may be added. `read` keeps its
+ * identity for as long as it reads the same list.
+ */
+export interface PoolList {
+  read: (text: string, after?: string) => Promise<PoolPage>
+  /** What stands in the list's place while nobody is on it. */
+  nobody: string
+}
+
 /** The confirmation Save asks for before it removes. */
 export interface RemovalWarning {
   title: string
@@ -98,11 +130,13 @@ export interface RemovalWarning {
   choices: PoolChoice[]
 }
 
-interface Props {
+type Props = {
   client: TeamStationClient
-  leagueId: string
-  seasonId?: string
   role: Role
+  /** The heading, in place of `Add players` and the like. */
+  title?: string
+  /** A line under the heading. */
+  subtitle?: string
   /** Those already added, listed with their red X. */
   selected: readonly PoolChoice[]
   /** Whether one already added may be removed here. */
@@ -119,8 +153,26 @@ interface Props {
   onDone: (changes: PoolChanges) => Promise<void>
   /** What to confirm before these removals, or null for nothing. */
   confirmRemoval?: (removed: PoolChoice[]) => Promise<RemovalWarning | null>
-  onCreate?: (name: NewLeaguePlayer, operationId: string) => Promise<void>
-}
+  /**
+   * Creates a player, at once. Refused for players the league has by that
+   * name (`playerMatchesOf`), it is asked again with the choice made of them.
+   */
+  onCreate?: (
+    name: NewLeaguePlayer,
+    operationId: string,
+    choice?: PlayerMatchChoice
+  ) => Promise<void>
+  /** What creates a player; `Add to pool` by default. */
+  createLabel?: string
+} & (
+  | {
+      /** The league whose people, or a season of whose teams, are searched. */
+      leagueId: string
+      seasonId?: string
+      list?: undefined
+    }
+  | { list: PoolList; leagueId?: undefined; seasonId?: undefined }
+)
 
 /** A row of the list: the Search screen's result, and the choice it is. */
 interface Row {
@@ -261,6 +313,23 @@ type Candidate = PoolCandidate &
   Partial<Pick<DraftTeamCandidate, 'imageUrl' | 'cityLine' | 'associations'>> &
   Pick<PoolChoice, 'avatarUrl'>
 
+/** A caller's list with nothing typed, as far as it has been read. */
+interface HeldList {
+  /** The read it is of: a player created since makes it stale. */
+  read: number
+  items: Candidate[]
+  next: string | null
+}
+
+/** What was typed, as the names of somebody new: the last word is the surname. */
+function namesTyped(query: string): { firstName: string; lastName: string } {
+  const words = query.trim().split(/\s+/)
+  return {
+    firstName: words.slice(0, Math.max(1, words.length - 1)).join(' '),
+    lastName: words.length > 1 ? words[words.length - 1] : ''
+  }
+}
+
 /** A choice as the pool route answers one, to draw it as a row. */
 function candidateOf(choice: PoolChoice): Candidate {
   return { ...choice, sources: [] }
@@ -321,13 +390,16 @@ function rowOfResult(result: SearchPersonResult): Row {
 }
 
 /**
- * Adds league players, assessors or draft teams, and takes them off again.
+ * Adds league players, assessors or draft teams, and takes them off again;
+ * with `list`, does the same for a list its caller reads, a season's players.
  *
  * People are found by the Search screen's engine, over its socket, among
  * those associated with the league (`forLeague`, `leagueRole`), and drawn
  * with its own `SearchResultRow`; teams, and people where the app has no
  * socket, come from the pool routes. With the field empty the engine finds
- * nobody, so those already added (and any switched here) are listed.
+ * nobody, so those already added (and any switched here) are listed. A
+ * caller's `list` is read a page at a time instead, more of it as it is
+ * scrolled, and is still there when the field is emptied.
  *
  * Every row, found or already added, is the Search row with its avatar or
  * emblem and its associations on one line, and no kind pill: these searches
@@ -344,14 +416,18 @@ export function PoolSearch({
   client,
   leagueId,
   seasonId,
+  list: source,
   role,
+  title,
+  subtitle,
   selected,
   removable = true,
   details,
   onBack,
   onDone,
   confirmRemoval,
-  onCreate
+  onCreate,
+  createLabel
 }: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
@@ -373,7 +449,16 @@ export function PoolSearch({
   const [next, setNext] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [creating, setCreating] = useState<string | null>(null)
+  const [creating, setCreating] = useState<{
+    operationId: string
+    name: { firstName: string; lastName: string }
+  } | null>(null)
+  // A new player whose name the league has, held for the choice of whom.
+  const [held, setHeld] = useState<HeldNewPlayer | null>(null)
+  // Everybody the caller's list has answered for, on it, and whether each
+  // may be taken off: a search draws people the list has not come to yet.
+  const [onList, setOnList] = useState<ReadonlyMap<string, boolean>>(new Map())
+  const whole = useRef<HeldList | null>(null)
   const [warning, setWarning] = useState<{
     warning: RemovalWarning
     changes: PoolChanges
@@ -407,9 +492,13 @@ export function PoolSearch({
   const working = useRef(false)
   const generation = useRef(0)
   const text = query.trim().slice(0, SEARCH_TEXT_MAX)
-  // Teams come from the pool route, so their page opens no socket. Undefined
-  // while it is being made: nothing is asked yet.
-  const peopleSocket = useSearchSocket(client, role !== 'team')
+  // Teams come from the pool route and a caller's list from its own read, so
+  // neither opens a socket. Undefined while it is being made: nothing is
+  // asked yet.
+  const peopleSocket = useSearchSocket(
+    client,
+    role !== 'team' && source == null
+  )
   const viaHttp = peopleSocket === null
   const [status, setStatus] = useState<SearchSocketStatus>('connecting')
   const [answer, setAnswer] = useState<{
@@ -467,7 +556,13 @@ export function PoolSearch({
   // asked at once, and so is a re-ask for the same text.
   const pausedText = useDebouncedValue(text, CANDIDATE_DEBOUNCE_MS)
   useEffect(() => {
-    if (peopleSocket == null || text === '' || text !== pausedText) return
+    if (
+      peopleSocket == null ||
+      leagueId == null ||
+      text === '' ||
+      text !== pausedText
+    )
+      return
     const seq = peopleSocket.search({
       text,
       location: null,
@@ -482,13 +577,24 @@ export function PoolSearch({
     async (
       after?: string
     ): Promise<{ items: Candidate[]; nextCursor: string | null }> => {
+      if (source != null) {
+        const page = await source.read(text, after)
+        setOnList(old => {
+          const now = new Map(old)
+          for (const { id, added, removable: free = true } of page.items)
+            if (added) now.set(id, free)
+            else now.delete(id)
+          return now
+        })
+        return { ...page, items: page.items.map(candidateOf) }
+      }
       const params = new URLSearchParams({ q: text, limit: '50' })
       if (after != null) params.set('after', after)
       if (role === 'team')
         return await client.drafts.teams(leagueId, seasonId!, params)
       return await client.assessments.search(leagueId, role, params)
     },
-    [client, leagueId, seasonId, text, role]
+    [client, leagueId, seasonId, source, text, role]
   )
   useEffect(() => {
     if (!viaHttp) return
@@ -497,6 +603,13 @@ export function PoolSearch({
     // in both stay mounted; only its cursor, which this text cannot use, goes.
     setNext(null)
     setError('')
+    // The caller's list is there as it was when the field is emptied.
+    if (source != null && text === '' && whole.current?.read === createdCount) {
+      setItems(whole.current.items)
+      setNext(whole.current.next)
+      setItemsFor('')
+      return
+    }
     const timer = setTimeout(
       () => {
         fetchPage()
@@ -505,6 +618,12 @@ export function PoolSearch({
               setItems(page.items)
               setNext(page.nextCursor)
               setItemsFor(text)
+              if (source != null && text === '')
+                whole.current = {
+                  read: createdCount,
+                  items: page.items,
+                  next: page.nextCursor
+                }
             }
           })
           .catch((e: unknown) => {
@@ -517,7 +636,7 @@ export function PoolSearch({
       generation.current++
       clearTimeout(timer)
     }
-  }, [viaHttp, fetchPage, text, createdCount])
+  }, [viaHttp, fetchPage, source, text, createdCount])
   const act = (work: () => Promise<void>): void => {
     if (working.current) return
     working.current = true
@@ -537,11 +656,30 @@ export function PoolSearch({
     if (generation.current === id) {
       setItems(old => [...old, ...page.items])
       setNext(page.nextCursor)
+      if (text === '' && whole.current != null)
+        whole.current = {
+          ...whole.current,
+          items: [...whole.current.items, ...page.items],
+          next: page.nextCursor
+        }
     }
   }
+  // A caller's list reads on as its end comes near, one page at a time and
+  // with nothing held up meanwhile; one that failed waits for Show more.
+  const reading = useRef(false)
+  const readOn = (): void => {
+    if (source == null || next == null || error !== '' || reading.current)
+      return
+    reading.current = true
+    more()
+      .catch(fail)
+      .finally(() => {
+        reading.current = false
+      })
+  }
   const added = useMemo(
-    () => new Set(selected.map(choice => choice.id)),
-    [selected]
+    () => new Set([...selected.map(choice => choice.id), ...onList.keys()]),
+    [selected, onList]
   )
   const isOn = useCallback(
     (id: string): boolean => staged.get(id)?.on ?? added.has(id),
@@ -594,6 +732,8 @@ export function PoolSearch({
     () => new Set(found.map(row => row.choice.id)),
     [found]
   )
+  // Of a caller's list, one switched off fades out of it as one added does.
+  const wholeList = source != null && text === ''
   // With the field empty, those added, already or here, come first, drawn
   // with what they were found with or what `details` read for them.
   const rows = useMemo(() => {
@@ -615,9 +755,14 @@ export function PoolSearch({
           rowOfCandidate(candidateOf({ ...choice, ...detail }), role)
         )
       }),
-      ...found
+      ...(wholeList
+        ? found.filter(
+            ({ choice }) => isOn(choice.id) || leaving.has(choice.id)
+          )
+        : found)
     ]
   }, [
+    wholeList,
     text,
     selected,
     staged,
@@ -699,7 +844,10 @@ export function PoolSearch({
       // X is pressed; one a search or the pool route lists stays, ready to
       // add again.
       const going =
-        mode === 'added' && !listed.has(id) && leaving.has(id) && !isOn(id)
+        mode === 'added' &&
+        (wholeList || !listed.has(id)) &&
+        leaving.has(id) &&
+        !isOn(id)
       const on = isOn(id) || going
       return (
         <PoolListRow
@@ -710,7 +858,7 @@ export function PoolSearch({
           selected={info.index === pick}
           disabled={busy || going}
           on={on}
-          removable={removable || !added.has(id)}
+          removable={onList.get(id) ?? (removable || !added.has(id))}
           onChoose={onChoose}
           onRemove={onRemove}
         />
@@ -718,6 +866,8 @@ export function PoolSearch({
     },
     [
       mode,
+      wholeList,
+      onList,
       listed,
       leaving,
       isOn,
@@ -750,6 +900,37 @@ export function PoolSearch({
       event.preventDefault()
       if (pick != null && !busy) choose(rows[pick])
     }
+  }
+  /** Creates who was entered, or shows those of that name to choose from. */
+  const create = (
+    player: NewLeaguePlayer,
+    operationId: string,
+    choice?: PlayerMatchChoice
+  ): void => {
+    act(async () => {
+      if (choice != null)
+        setHeld(now => (now == null ? now : { ...now, choice }))
+      try {
+        await onCreate?.(player, operationId, choice)
+      } catch (e) {
+        const matches = playerMatchesOf(e)
+        if (matches != null) {
+          setHeld({ name: player, operationId, matches })
+          return
+        }
+        // Every match is open to choose again.
+        setHeld(now => (now == null ? now : { ...now, choice: undefined }))
+        throw e
+      }
+      setCreating(null)
+      setCreatedCount(count => count + 1)
+      // On a caller's list they stand in it, with nothing typed.
+      if (source != null) setQuery('')
+    })
+  }
+  const closeCreate = (): void => {
+    setCreating(null)
+    setError('')
   }
   const apply = async (changes: PoolChanges): Promise<void> => {
     await onDone(changes)
@@ -813,7 +994,8 @@ export function PoolSearch({
           disabled={busy}
           onPress={() => {
             setError('')
-            setCreating(randomUuid())
+            setHeld(null)
+            setCreating({ operationId: randomUuid(), name: namesTyped(query) })
           }}
         />
       </View>
@@ -821,12 +1003,25 @@ export function PoolSearch({
       field
     )
   )
-  const title =
-    role === 'team'
+  const heading =
+    title ??
+    (role === 'team'
       ? 'Add teams'
       : role === 'assessor'
         ? 'Add assessors'
-        : 'Add players'
+        : 'Add players')
+  // What a caller's list says in place of its rows.
+  const words =
+    source == null || rows.length > 0 || error !== ''
+      ? undefined
+      : itemsFor == null
+        ? 'Loading players…'
+        : !settled
+          ? undefined
+          : text === ''
+            ? source.nobody
+            : 'Nothing matches.'
+  const shownWords = useLastDefined(words)
   const offline = peopleSocket != null && status === 'offline'
   return (
     <View style={{ flex: 1, gap: theme.rem(0.45) }}>
@@ -838,7 +1033,12 @@ export function PoolSearch({
         }}
       >
         <View style={{ flex: 1 }}>
-          <UmpireHeading>{title}</UmpireHeading>
+          <UmpireHeading>{heading}</UmpireHeading>
+          {subtitle != null && (
+            <InPlaceFade id={subtitle}>
+              <Text style={s.hint}>{subtitle === '' ? ' ' : subtitle}</Text>
+            </InPlaceFade>
+          )}
         </View>
         <Button
           compact
@@ -866,6 +1066,26 @@ export function PoolSearch({
         <Text accessibilityRole="alert" style={s.error}>
           {error}
         </Text>
+      </Expanding>
+      <Expanding
+        testID="pool-search-retry"
+        gap={theme.rem(0.45)}
+        open={source != null && error !== '' && !settled}
+      >
+        <Button
+          kind="text"
+          label="Retry"
+          onPress={() => {
+            setCreatedCount(count => count + 1)
+          }}
+        />
+      </Expanding>
+      <Expanding
+        testID="pool-search-words"
+        gap={theme.rem(0.45)}
+        open={words != null}
+      >
+        <Text style={s.hint}>{shownWords}</Text>
       </Expanding>
       <Animated.View style={[{ flex: 1 }, listFade]}>
         <Animated.FlatList
@@ -902,9 +1122,10 @@ export function PoolSearch({
             ) : undefined
           }
           renderItem={renderItem}
+          onEndReached={source == null ? undefined : readOn}
           ListFooterComponent={
             <>
-              {next != null && (
+              {next != null && (source == null || error !== '') && (
                 <Button
                   kind="text"
                   label="Show more"
@@ -923,22 +1144,37 @@ export function PoolSearch({
       {shownCreating != null && onCreate != null && (
         <PlayerRegistrationDialog
           // A fresh form for each creation, kept through its retries.
-          key={shownCreating}
+          key={shownCreating.operationId}
           kind="create"
           visible={creating != null}
+          name={shownCreating.name}
+          saveLabel={createLabel}
           busy={busy}
           error={error}
-          onClose={() => {
-            setCreating(null)
-            setError('')
-          }}
+          onClose={closeCreate}
           onCreate={player => {
-            act(async () => {
-              await onCreate(player, creating ?? shownCreating)
-              setCreating(null)
-              setCreatedCount(count => count + 1)
-            })
+            create(player, shownCreating.operationId)
           }}
+          review={
+            held == null ? undefined : (
+              <PlayerMatchReview
+                held={held}
+                busy={busy}
+                error={error}
+                errorTestID="pool-player-matches-error"
+                onChoose={choice => {
+                  create(held.name, held.operationId, choice)
+                }}
+                onFind={() => {
+                  closeCreate()
+                  setQuery(
+                    `${held.name.firstName} ${held.name.lastName}`.trim()
+                  )
+                }}
+                onCancel={closeCreate}
+              />
+            )
+          }
         />
       )}
       {shownWarning != null && (

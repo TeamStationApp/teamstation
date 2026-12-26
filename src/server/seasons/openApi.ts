@@ -359,13 +359,52 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       post: {
         summary: 'Put a player in a season without a team',
         description:
-          'For its league’s administrators. The player must be one `GET /users?forSeason=` lists, or be in the season already (404 otherwise). Somebody there only by playing on one of its teams is added too, and stays when they leave the team. 200 when they had been added before, which changes nothing. An id merged into another is that person.',
+          'For its league’s administrators. The player must be one `GET /users?forSeason=` lists, or be in the season already (404 otherwise). Somebody there only by playing on one of its teams is added too, and stays when they leave the team. 200 when they had been added before, which changes nothing. An id merged into another is that person.\n\nSend `name` and `operationId` in place of `userId` to create a player. When the league has players of that name it answers 409 with them as `details.matches`, each with whether they are `enrolled` in this season; ask the administrator, and send it again with `matchUserId`, or with `createDistinct` for a different person. Sent again with the same `operationId` and details it answers the same player.',
         security: [{ bearer: [] }],
         parameters: [seasonId],
         requestBody: body({
           type: 'object',
-          required: ['userId'],
-          properties: { userId: { type: 'string' } }
+          properties: {
+            userId: {
+              type: 'string',
+              description: 'A player the league has. Not with `name`'
+            },
+            name: {
+              type: 'object',
+              description: 'A new player: a first name, a last name or both',
+              properties: {
+                firstName: { type: 'string' },
+                lastName: { type: 'string' },
+                birthDate: {
+                  type: ['string', 'null'],
+                  format: 'date',
+                  description: 'Saved to the league’s private registration'
+                }
+              }
+            },
+            operationId: {
+              type: 'string',
+              pattern: '^[a-zA-Z0-9_-]{1,100}$',
+              description:
+                'With `name`: a key of your own for this player, the same when the request is sent again'
+            },
+            matchUserId: {
+              type: 'string',
+              description: 'The player of that name, from the 409’s `matches`'
+            },
+            registrationVersion: {
+              type: 'integer',
+              minimum: 0,
+              description:
+                'The chosen match’s `registrationVersion`, needed with a `birthDate`'
+            },
+            createDistinct: {
+              type: 'boolean',
+              enum: [true],
+              description:
+                'Create a different person of the same name. Not with `matchUserId`'
+            }
+          }
         }),
         responses: {
           200: {
@@ -379,7 +418,8 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
           400: errorResponse,
           401: errorResponse,
           403: errorResponse,
-          404: errorResponse
+          404: errorResponse,
+          409: errorResponse
         }
       }
     },

@@ -837,8 +837,19 @@ describe('the API document', function () {
     expect(
       players.get.responses[200].content['application/json'].schema.required
     ).deep.equals(['items', 'nextCursor', 'prevCursor', 'anchorId', 'counts'])
-    expect(schemaOf(players.post).required).deep.equals(['userId'])
-    expect(Object.keys(players.post.responses)).includes.members(['200', '201'])
+    expect(Object.keys(schemaOf(players.post).properties)).deep.equals([
+      'userId',
+      'name',
+      'operationId',
+      'matchUserId',
+      'registrationVersion',
+      'createDistinct'
+    ])
+    expect(Object.keys(players.post.responses)).includes.members([
+      '200',
+      '201',
+      '409'
+    ])
     const removal = paths['/seasons/{seasonId}/players/{userId}'].delete
     expect(removal.description).includes('409')
     for (const operation of [players.get, players.post, removal]) {

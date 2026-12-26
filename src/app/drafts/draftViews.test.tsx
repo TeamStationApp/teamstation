@@ -14,7 +14,7 @@ import {
   type DraftPlacementPreview,
   leagueDraftClient
 } from '../../common/leagueDraftClient'
-import type { DraftBoard } from '../../common/leagueDrafts'
+import type { DraftBoard, DraftDivision } from '../../common/leagueDrafts'
 import { fieldExample } from '../../test/assessmentExamples'
 import {
   button,
@@ -40,6 +40,7 @@ import { SceneShownProvider } from '../components/sceneShown'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
 import { StateCrossFade } from '../components/StateCrossFade'
 import { EXIT_MS, REDUCED_MS, STALL_MS } from '../components/stateMotion'
+import { PaneFrameProvider } from '../components/useBreakpoint'
 import { getTheme } from '../theme/ThemeContext'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
@@ -293,6 +294,34 @@ describe('league draft screens', () => {
       }
     })
   }
+  it('widens the pool’s table past the page’s column for the columns that need it, as far as the window goes', async () => {
+    const wideBoard = (ratings: number): DraftBoard => {
+      const b = board()
+      b.metrics = Array.from({ length: ratings }, (_, index) => ({
+        ...b.metrics[0],
+        id: 'rating' + index,
+        name: 'Rating ' + index
+      }))
+      return b
+    }
+    const beyond = async (width: number, ratings: number): Promise<number> => {
+      await close?.()
+      close = await mountAssessment(
+        <PaneFrameProvider frame={{ x: 0, y: 0, width, height: 900 }}>
+          <DraftPool place={topOfPool} board={wideBoard(ratings)} query="" />
+        </PaneFrameProvider>
+      )
+      const table = document.querySelector('[data-testid="draft-pool-table"]')!
+      return -parseFloat(getComputedStyle(table).marginRight)
+    }
+    // Ten ratings want 1473 of the column's 912.
+    expect(await beyond(1400, 10)).eq(440)
+    expect(await beyond(2000, 10)).eq(561)
+    // Few enough for the column, or no room beside it.
+    expect(await beyond(2000, 2)).closeTo(0, 0)
+    expect(await beyond(900, 10)).closeTo(0, 0)
+  })
+
   it('sorts the manager’s grid by three independent priorities, leaving empty cells last in both directions', async () => {
     const b = board()
     const cases = [
@@ -539,14 +568,14 @@ describe('league draft screens', () => {
         expect(
           stackGap(
             words('Choose the player to add'),
-            button('Create a different player with this name')
+            button('Create a different player')
           )
         ).eq('16px')
         expect(() => button('Rod C, Existing player')).to.throw()
         expect(text()).includes('Find by team or division')
         const choice = selectExisting
           ? 'Rod C, Existing player · Comets'
-          : 'Create a different player with this name'
+          : 'Create a different player'
         if (!selectExisting) {
           await click('Find by team or division')
           expect(calls).length(1)
@@ -637,7 +666,7 @@ describe('league draft screens', () => {
     const enabled = (label: string): boolean =>
       button(label).getAttribute('aria-disabled') !== 'true'
     expect(enabled('Rod C, Existing player · Comets')).eq(true)
-    expect(enabled('Create a different player with this name')).eq(true)
+    expect(enabled('Create a different player')).eq(true)
     await click('Rod C, Existing player · Comets')
     expect(calls).length(3)
     expect(calls[2].operationId).eq(calls[1].operationId)
@@ -2188,6 +2217,26 @@ describe('draft setup lists', () => {
           ],
           nextCursor: null
         }),
+        divisions: async () => {
+          const comets = { id: 'comets', name: 'Comets' }
+          const foxes = { id: 'foxes', name: 'Foxes' }
+          const of = (
+            id: string,
+            name: string,
+            teams: DraftDivision['teams']
+          ): DraftDivision => ({
+            id,
+            name,
+            logoUrl: null,
+            leaguePictureUrl: null,
+            teams
+          })
+          return [
+            of('majors', 'Majors', [comets, { id: 'owls', name: 'Owls' }]),
+            of('minors', 'Minors', [foxes]),
+            of('juniors', 'Juniors', [])
+          ]
+        },
         setup: async (
           _league: string,
           _draft: string,
@@ -2836,6 +2885,65 @@ describe('draft setup lists', () => {
     ])
     expect(text()).contains('Team order')
     expect(order()).deep.eq(['comets', 'owls'])
+  })
+
+  it('adds a whole division’s teams at once, after those in the draft, from a list naming each division’s teams', async () => {
+    const f = setupDraft()
+    const before = f.b.teams.map(t => t.teamId)
+    const proxies = f.b.teams.filter(t => t.allowProxy).map(t => t.teamId)
+    await f.mount()
+    // Its row stands right above Add teams.
+    const listed = [...document.querySelectorAll('[role="button"]')]
+    const at = listed.indexOf(button('Add teams from division'))
+    expect(listed.indexOf(button('Add teams'))).eq(at + 1)
+    await click('Add teams from division')
+    await pause()
+    const rows = [
+      ...document.querySelectorAll('[data-testid="draft-division-row"]')
+    ]
+    expect(
+      rows.map(row => [
+        row.getAttribute('aria-label'),
+        row.getAttribute('aria-disabled')
+      ])
+    ).deep.eq([
+      ['Majors, Comets · Owls', null],
+      // All of its teams are in the draft, and the next has none.
+      ['Minors, Foxes', 'true'],
+      ['Juniors, No teams', 'true']
+    ])
+    expect(rows[1].textContent).contains('In draft')
+    await click('Majors, Comets · Owls')
+    await pause()
+    expect(f.writes.map(({ action, data }) => ({ action, data }))).deep.eq([
+      {
+        action: 'teams',
+        data: { teamIds: [...before, 'owls'], proxyTeamIds: proxies }
+      }
+    ])
+    // Back on the setup page, with them in the order.
+    expect(document.querySelector('[data-testid="draft-division-picker"]')).eq(
+      null
+    )
+    expect(text()).contains('Owls')
+  })
+
+  it('keeps the divisions up with what went wrong, when the draft changed meanwhile', async () => {
+    const f = setupDraft()
+    await f.mount()
+    await click('Add teams from division')
+    await pause()
+    f.b.version++
+    await click('Majors, Comets · Owls')
+    await pause()
+    expect(text()).contains('The draft changed.')
+    await click('Majors, Comets · Owls')
+    await pause()
+    expect(f.writes.map(write => write.version)).deep.eq([
+      f.b.version - 2,
+      f.b.version - 1
+    ])
+    expect(f.b.teams.map(t => t.teamId)).contains('owls')
   })
 
   it('D1: shows the draft’s teams with their emblems and lines from choices, read once however often the board refreshes, and Save only once changed', async () => {
@@ -3787,7 +3895,14 @@ describe('the Draft3 setup and started board', () => {
     const tabs = [...document.querySelectorAll('[role="tab"]')].map(t =>
       t.getAttribute('aria-label')
     )
-    expect(tabs).deep.eq(['Show available', 'Show picked'])
+    expect(tabs).deep.eq([
+      'Show available',
+      'Show picked',
+      // The pick history's own pills.
+      'All',
+      'Comets',
+      'Foxes'
+    ])
     // The toggle sits in the Sort row, at the right of Sort.
     let sortRow = button('Sort and columns').parentElement!
     while (!sortRow.contains(tab('Show picked')))
@@ -4781,6 +4896,45 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     await wait(REDUCED_MS + 100)
     expect(history()).not.contains('Frank Thomas')
     expect(history()).contains('1. Ted Williams')
+  })
+
+  it('filters the pick history by a team’s pill, whose rows then leave its name out', async () => {
+    const b = board()
+    picked(b)
+    b.picks = [
+      ...b.picks,
+      { ...b.picks[0], id: 'p2', turn: 2, teamId: 'foxes', playerId: 'frank' }
+    ]
+    b.teams.push({ ...b.teams[0], teamId: 'larks', name: 'Larks' })
+    const poll = await mountPolled(reading(b))
+    const rows = (): unknown[] =>
+      drawn(ListRow)
+        .filter(props => /^\d+\. /.test(String(props.title)))
+        .map(props => [props.title, props.subtitle])
+    expect(tab('All').getAttribute('aria-selected')).eq('true')
+    expect(rows()).deep.eq([
+      ['2. Frank Thomas', 'Foxes'],
+      ['1. Ted Williams', 'Comets']
+    ])
+    await choose('Foxes')
+    await wait(REDUCED_MS + STALL_MS + 100)
+    expect(rows()).deep.eq([['2. Frank Thomas', undefined]])
+    // A pick undone leaves the list, and the team stays chosen.
+    b.picks = b.picks.map(p =>
+      p.id === 'p2' ? { ...p, undoneAt: 'now', undoneBy: 'admin' } : p
+    )
+    b.version++
+    await poll()
+    await wait(REDUCED_MS + STALL_MS + 100)
+    expect(tab('Foxes').getAttribute('aria-selected')).eq('true')
+    expect(rows()).deep.eq([])
+    expect(text()).contains('No picks yet.')
+    await choose('Larks')
+    await wait(REDUCED_MS + STALL_MS + 100)
+    expect(text()).contains('No picks yet.')
+    await choose('All')
+    await wait(REDUCED_MS + STALL_MS + 100)
+    expect(rows()).deep.eq([['1. Ted Williams', 'Comets']])
   })
 
   it('gives each pool row the text it draws and one function, so a row not drawn again holds no old board', async () => {

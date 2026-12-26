@@ -380,7 +380,7 @@ describe('the Season screen', () => {
     expect(button('Open C')!.textContent).not.includes('Spring 2027')
     await press('Open B')
     expect(moves.divisions).deep.equals([{ kind: 'division', id: 'sea_b' }])
-    // The league's Auto-Scheduler, after the divisions.
+    // The league's Auto-Scheduler, after everything else.
     const row = button(AUTO_SCHEDULER)!
     expect(
       button('Open B')!.compareDocumentPosition(row) &
@@ -414,7 +414,7 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
   })
 
-  it('ends with Player Assessments and Draft, each for whoever may open one', async () => {
+  it('has Player Assessments and Draft after its players, each for whoever may open one, and the Auto-Scheduler last', async () => {
     const opens = (assessments: boolean, drafts: boolean): SeasonDetail => ({
       ...spring([division('sea_c', 'C')]),
       canOpenAssessments: assessments,
@@ -429,16 +429,20 @@ describe('the Season screen', () => {
     // The loading words, drawn over the page, have faded.
     await settle(300)
     const page = text()
-    const at = ['Auto-Scheduler', 'Player Assessments', 'Draft'].map(row =>
-      page.lastIndexOf(row)
-    )
+    const at = [
+      'On a team or added',
+      'Player Assessments',
+      'Draft',
+      'Auto-Scheduler'
+    ].map(row => page.lastIndexOf(row))
     expect(at).deep.equals([...at].sort((a, b) => a - b))
     expect(at[0]).greaterThan(-1)
     const rows = [...card()!.querySelectorAll('[role="button"]')]
     expect(rows.at(-1), 'the last row').equals(button('Draft'))
-    expect(page.endsWith(card()!.textContent ?? '-'), 'the last card').equals(
-      true
-    )
+    expect(
+      page.endsWith(button(AUTO_SCHEDULER)!.textContent ?? '-'),
+      'the last card'
+    ).equals(true)
     await press('Player Assessments')
     await press('Draft')
     expect(moves.programs).deep.equals([

@@ -2614,7 +2614,7 @@ describe('reviewed enrollment in the league player pool', () => {
         expect(f.calls.filter(c => c[0] === 'enroll')).length(0)
         await click(
           createDistinct
-            ? 'Create a different player with this name'
+            ? 'Create a different player'
             : 'Ted W, Already enrolled · #17 · Comets'
         )
         const decision = f.calls.find(([name]) => name === 'enroll')?.[1][0]

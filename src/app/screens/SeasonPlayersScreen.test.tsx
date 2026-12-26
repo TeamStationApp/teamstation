@@ -2,9 +2,10 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
+import Animated from 'react-native-reanimated'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 
-import type { SeasonCandidatePage, TeamStationClient } from '../../common/api'
+import type { RosterCandidate, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import {
   asSeasonPlayerPage,
@@ -12,12 +13,10 @@ import {
   type SeasonPlayerPage
 } from '../../common/seasons'
 import { candidate } from '../../test/fakeCandidateClient'
-import { heldTimers } from '../../test/fakeScreenScope'
-import { propsAbove } from '../../test/fiberProps'
+import { propsOf } from '../../test/fiberProps'
 import {
   fill,
   find,
-  layOutAll,
   mount,
   preferMotion,
   press,
@@ -26,8 +25,6 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { measureBoxes } from '../../test/measureBoxes'
-import { reachEnd } from '../../test/PagedListStandIn'
-import { Reveal, type RevealProps } from '../components/Reveal'
 import { SeasonPlayersScreen } from './SeasonPlayersScreen'
 
 const player = (
@@ -44,20 +41,28 @@ const player = (
 const aaron = player('Hank Aaron', { teams: [], added: true })
 const griffey = player('Ken Griffey', { added: true })
 const betts = player('Mookie Betts')
-const soto = candidate('Juan Soto')
+/** The league's players who are not in the season, found by their line. */
+const soto = candidate('Juan Soto', { affiliations: 'Owls of soto' })
+const griffeySr = candidate('George Griffey', {
+  affiliations: 'Owls of griffey'
+})
 
 class FakeSeason {
   players: SeasonPlayer[] = [aaron, griffey, betts]
+  others: RosterCandidate[] = [soto, griffeySr]
   reads: Array<{ q?: string; cursor?: string }> = []
-  removed: string[] = []
+  writes: unknown[][] = []
   pageSize = 50
   fail: Error | undefined
   refuseRemove: Error | undefined
+  refuseAdd: Error | undefined
   nameFails = false
-  beforeAdd: () => Promise<void> = async () => undefined
+  /** What each creation answers, or throws. */
+  create: () => SeasonPlayer = () =>
+    player('Rickey Henderson', { teams: [], added: true })
+
   client = {
     offline: false,
-    subscribeOffline: () => () => undefined,
     season: async () => {
       if (this.nameFails) throw new Error('socket hang up')
       return { name: 'Spring 2027' }
@@ -82,48 +87,93 @@ class FakeSeason {
         ...(q === '' && from === 0 ? { total: all.length } : {})
       })
     },
-    removeSeasonPlayer: async (_id: string, userId: string) => {
-      if (this.refuseRemove != null) throw this.refuseRemove
-      this.removed.push(userId)
-      this.players = this.players.filter(one => one.userId !== userId)
+    seasonCandidates: async (
+      _id: string,
+      ask: { q: string; after?: string }
+    ) => {
+      // Its first page of a search holds nobody, and there is a next one.
+      if (ask.after == null) return { items: [], nextCursor: 'on' }
+      const q = ask.q.toLowerCase()
+      return {
+        items: this.others.filter(one => one.affiliations.includes(q)),
+        nextCursor: null
+      }
     },
-    seasonCandidates: async () =>
-      ({ items: [soto], nextCursor: null }) as unknown as SeasonCandidatePage,
+    removeSeasonPlayer: async (_id: string, userId: string) => {
+      if (userId === aaron.userId && this.refuseRemove != null)
+        throw this.refuseRemove
+      this.writes.push(['remove', userId])
+    },
     addSeasonPlayer: async (_id: string, userId: string) => {
-      await this.beforeAdd()
-      this.players = [
-        ...this.players,
-        player('Juan Soto', { userId, teams: [], added: true })
-      ]
+      if (this.refuseAdd != null) throw this.refuseAdd
+      this.writes.push(['add', userId])
+      return player('Juan Soto', { userId, teams: [], added: true })
+    },
+    createSeasonPlayer: async (_id: string, entered: object) => {
+      const { operationId, ...sent } = entered as { operationId: string }
+      this.writes.push(['create', sent])
+      expect(operationId).not.equals('')
+      const made = this.create()
+      this.players = [...this.players, made]
+      return made
     }
   } as unknown as TeamStationClient
 }
 
-/** The row that reads `name`, by the words of its title. */
-const title = (name: string): HTMLElement | undefined =>
-  [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
-    node => node.textContent === name
+const names = (): string[] =>
+  [...document.querySelectorAll('[data-testid="search-result-name"]')].map(
+    node => node.textContent ?? ''
   )
-const revealOf = (name: string): RevealProps =>
-  propsAbove<RevealProps>(title(name)!, Reveal)[0]
-
-/** How much of `node` shows, through everything that fades around it. */
-const fadeOf = (node: HTMLElement): number => {
-  let shown = 1
-  for (let at: HTMLElement | null = node; at != null; at = at.parentElement)
-    if (at.style.opacity !== '') shown *= Number(at.style.opacity)
-  return shown
+const field = (): HTMLInputElement =>
+  document.querySelector<HTMLInputElement>(
+    '[data-testid="search-field-input"]'
+  )!
+const switchOf = (label: string): HTMLInputElement | null =>
+  document.querySelector<HTMLInputElement>(
+    `input[role="switch"][aria-label="${label}"]`
+  )
+/** Save itself, over the idle face it fades in on. */
+const saveButton = (): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>('[role="button"]')]
+    .filter(node => node.textContent === 'Save')
+    .at(-1)
+const save = async (): Promise<void> => {
+  await act(async () => {
+    saveButton()!.click()
+  })
 }
+const flip = async (label: string): Promise<void> => {
+  const node = switchOf(label)
+  expect(node, label).not.equals(null)
+  await act(async () => {
+    node!.click()
+  })
+}
+const key = async (name: string): Promise<void> => {
+  await act(async () => {
+    field().dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key: name,
+        bubbles: true,
+        cancelable: true
+      })
+    )
+  })
+}
+const pickedName = (): string | null | undefined =>
+  document
+    .querySelector('[aria-selected="true"]')
+    ?.closest('[data-testid="search-result-row"]')
+    ?.querySelector('[data-testid="search-result-name"]')?.textContent
 
 describe('a season’s Players', function () {
-  let typing: ReturnType<typeof heldTimers>
   let season: FakeSeason
+  let backs: number
   let restore: Array<() => void> = []
-  // Timers of 500 ms are the typing pause's, held: no wait here is that long.
   beforeEach(() => {
-    typing = heldTimers(500)
-    restore = [typing.restore, preferMotion(false), measureBoxes()]
+    restore = [preferMotion(false), measureBoxes()]
     season = new FakeSeason()
+    backs = 0
   })
   afterEach(async () => {
     await unmount()
@@ -137,28 +187,40 @@ describe('a season’s Players', function () {
           insets: { top: 0, right: 0, bottom: 0, left: 0 }
         }}
       >
-        <SeasonPlayersScreen client={season.client} seasonId="szn_spring" />
+        <SeasonPlayersScreen
+          client={season.client}
+          seasonId="szn_spring"
+          onBack={() => backs++}
+        />
       </SafeAreaProvider>
     )
-    // A row closes from the height it was drawn at.
-    await layOutAll()
-  }
-  const type = async (value: string): Promise<void> => {
-    await fill('Search players', value)
-    await act(async () => {
-      typing.fire()
-    })
     await settle()
   }
+  /** Types, and waits past the typing pause for the answer. */
+  const type = async (value: string): Promise<void> => {
+    await fill('Search players', value)
+    await settle(700)
+  }
 
-  it('lists everybody once, with their teams, and Remove for those added', async function () {
+  it('lists everybody once with their teams, switched on, and locked for who is in by a team alone', async function () {
     await show()
     expect(text()).includes('Spring 2027 · 3 players')
+    expect(names()).deep.equals(['Hank Aaron', 'Ken Griffey', 'Mookie Betts'])
     expect(text()).includes('Not on a team')
     expect(text()).includes('Demo Hawks · Majors')
-    expect(find('Remove Hank Aaron from this season')).not.equals(undefined)
-    expect(find('Remove Ken Griffey from this season')).not.equals(undefined)
-    expect(find('Remove Mookie Betts from this season')).equals(undefined)
+    expect(switchOf('Remove Hank Aaron')).include({
+      checked: true,
+      disabled: false
+    })
+    expect(switchOf('Remove Ken Griffey')).include({ disabled: false })
+    expect(switchOf('Remove Mookie Betts')).include({
+      checked: true,
+      disabled: true
+    })
+    // Nothing is written until Save, which waits for a change.
+    expect(saveButton()!.getAttribute('aria-disabled')).equals('true')
+    await press('Cancel')
+    expect(backs).equals(1)
   })
 
   it('counts one player as one, and shows the count without a name', async function () {
@@ -170,175 +232,149 @@ describe('a season’s Players', function () {
     expect(text()).not.includes('Spring 2027')
   })
 
-  it('takes back who was added after asking, closing the row', async function () {
+  it('finds those in the season and those to add on the one screen, picks with the arrow keys, and clears the search for the next', async function () {
     await show()
-    await press('Remove Hank Aaron from this season')
+    const reads = season.reads.length
+    await type('griffey')
+    expect(names()).deep.equals(['Ken Griffey', griffeySr.shortName])
+    expect(switchOf('Remove Ken Griffey')).include({ checked: true })
+    expect(switchOf(`Add ${griffeySr.shortName}`)).include({ checked: false })
+    await key('ArrowDown')
+    await key('ArrowDown')
+    expect(pickedName()).equals(griffeySr.shortName)
+    await key('ArrowUp')
+    expect(pickedName()).equals('Ken Griffey')
+    await key('ArrowDown')
+    await key('Enter')
+    expect(field().value).equals('')
+    expect(document.activeElement).equals(field())
+    await settle(700)
+    // The whole list is back as it was, unread, with them on it.
+    expect(names()).deep.equals([
+      griffeySr.shortName,
+      'Hank Aaron',
+      'Ken Griffey',
+      'Mookie Betts'
+    ])
+    expect(season.reads.slice(reads).map(read => read.q)).deep.equals([
+      'griffey'
+    ])
+    expect(season.writes).deep.equals([])
+    await save()
     await settle()
-    expect(text()).includes('Remove Hank Aaron from this season?')
-    expect(text()).includes('You can add them again.')
-    expect(season.removed).deep.equals([])
-    await press('Remove Hank Aaron')
-    await settle(0)
-    expect(season.removed).deep.equals([aaron.userId])
-    expect(revealOf('Hank Aaron').shown).equals(false)
-    await settle(520)
-    expect(title('Hank Aaron')).equals(undefined)
-    expect(text()).includes('Spring 2027 · 2 players')
+    expect(season.writes).deep.equals([['add', griffeySr.userId]])
+    expect(backs).equals(1)
   })
 
-  it('fades the only row out once, as the words for nobody come, with Reduce Motion on', async function () {
-    restore.unshift(preferMotion(true))
-    season.players = [aaron]
+  it('takes off who was added, also found by a search, and asks first about one on a team', async function () {
     await show()
-    await press('Remove Hank Aaron from this season')
+    await flip('Remove Hank Aaron')
+    await settle(500)
+    expect(names()).deep.equals(['Ken Griffey', 'Mookie Betts'])
+    await type('ken')
+    await flip('Remove Ken Griffey')
+    await type('')
+    expect(names()).deep.equals(['Mookie Betts'])
+    await save()
     await settle()
-    await press('Remove Hank Aaron')
-    const seen: number[] = []
-    for (let at = 0; at < 40; at++) {
-      const row = title('Hank Aaron')
-      seen.push(row == null ? 0 : fadeOf(row))
-      await settle(10)
-    }
-    expect(season.removed).deep.equals([aaron.userId])
-    // It never shows again on its way out.
-    for (let at = 1; at < seen.length; at++)
-      expect(seen[at], `at ${at}`).at.most(seen[at - 1] + 0.001)
-    expect(seen[seen.length - 1]).equals(0)
-    expect(text()).includes('No players in this season yet')
-  })
-
-  it('fades the list as a row leaves it, with Reduce Motion on, the row standing until none of it shows', async function () {
-    restore.unshift(preferMotion(true))
-    await show()
-    await press('Remove Hank Aaron from this season')
-    await settle()
-    await press('Remove Hank Aaron')
-    let dropped: number | undefined
-    for (let at = 0; at < 60; at++) {
-      await settle(10)
-      const row = title('Hank Aaron')
-      if (row != null) expect(revealOf('Hank Aaron').shown).equals(true)
-      else dropped ??= fadeOf(title('Ken Griffey')!)
-    }
-    expect(dropped).not.equals(undefined)
-    expect(dropped).lessThan(0.3)
-    expect(fadeOf(title('Ken Griffey')!)).equals(1)
-  })
-
-  it('keeps who is also on a team, and fades their Remove where it stood', async function () {
-    await show()
-    const above: HTMLElement[] = []
-    let box = find('Remove Ken Griffey from this season')!.parentElement
-    for (; box != null; box = box.parentElement) above.push(box)
-    await press('Remove Ken Griffey from this season')
-    await settle()
+    expect(text()).includes('Remove Ken Griffey from this season?')
     expect(text()).includes(
       'They stay in the season while they are on one of its teams.'
     )
-    await press('Remove Ken Griffey')
-    await settle(0)
-    expect(revealOf('Ken Griffey').shown).equals(true)
-    await settle(520)
-    expect(find('Remove Ken Griffey from this season')).equals(undefined)
-    // Its room stays, so their teams beside it do not wrap anew.
-    const room = above.find(node => node.isConnected)!
-    expect(parseFloat(room.style.width)).greaterThan(0)
-    expect(parseFloat(room.style.height)).greaterThan(0)
-    expect(text()).includes('Spring 2027 · 3 players')
+    expect(season.writes).deep.equals([])
+    await press('Remove')
+    await settle()
+    expect(season.writes).deep.equals([
+      ['remove', aaron.userId],
+      ['remove', griffey.userId]
+    ])
+    expect(backs).equals(1)
   })
 
-  it('says why somebody could not be removed, and keeps them', async function () {
-    season.refuseRemove = new HttpError(
-      'conflict',
-      'A draft of this season has picked them.'
-    )
+  it('says why somebody could not be taken off, stays, and does not repeat what was saved', async function () {
+    season.players = [player('Al Kaline', { teams: [], added: true }), aaron]
+    season.refuseRemove = new HttpError('conflict', 'Picked in Spring draft')
     await show()
-    await press('Remove Hank Aaron from this season')
+    await flip('Remove Al Kaline')
+    await flip('Remove Hank Aaron')
+    await save()
     await settle()
-    await press('Remove Hank Aaron')
+    expect(text()).includes('Picked in Spring draft')
+    expect(backs).equals(0)
+    season.refuseRemove = undefined
+    await save()
     await settle()
-    expect(text()).includes('A draft of this season has picked them.')
-    expect(revealOf('Hank Aaron').shown).equals(true)
-    expect(text()).includes('Spring 2027 · 3 players')
+    expect(season.writes).deep.equals([
+      ['remove', 'usr_AlKaline'],
+      ['remove', aaron.userId]
+    ])
+    expect(backs).equals(1)
   })
 
-  it('grows in those added once Add Player has closed', async function () {
+  it('creates somebody by the name typed, at once, and lists them', async function () {
     await show()
-    await press('Add Player to this season')
+    await type('Rickey Henderson')
+    expect(text()).includes('Nothing matches.')
+    await press('Create player')
     await settle()
-    await press('Add Juan S to this season')
-    await settle()
-    // Behind the scene the list has not moved yet.
-    expect(text()).includes('Spring 2027 · 3 players')
-    expect(title('Juan Soto')).equals(undefined)
-    await press('Cancel')
+    await press('Add to season')
     await settle(700)
+    expect(season.writes).deep.equals([
+      ['create', { name: { firstName: 'Rickey', lastName: 'Henderson' } }]
+    ])
+    expect(field().value).equals('')
+    expect(names()).includes('Rickey Henderson')
+    expect(names().filter(name => name === 'Rickey Henderson')).has.length(1)
     expect(text()).includes('Spring 2027 · 4 players')
-    expect(revealOf('Juan Soto')).include({ shown: true, appear: true })
-    expect(revealOf('Mookie Betts').appear).equals(false)
+    // Saved already: there is nothing for Save to do.
+    expect(saveButton()!.getAttribute('aria-disabled')).equals('true')
+    expect(backs).equals(0)
   })
 
-  it('shows somebody whose adding ends after Add Player was closed', async function () {
-    await show()
-    let answer: () => void = () => undefined
-    season.beforeAdd = async () => {
-      await new Promise<void>(resolve => {
-        answer = resolve
+  it('shows the players of a new one’s name to choose from first', async function () {
+    const made = season.create
+    season.create = () => {
+      throw new HttpError('conflict', 'Choose', {
+        matches: [
+          {
+            userId: 'usr_other',
+            name: 'Rickey Henderson',
+            registrationVersion: 2,
+            sources: ['Demo Owls']
+          }
+        ]
       })
     }
-    await press('Add Player to this season')
-    await settle()
-    await press('Add Juan S to this season')
-    await press('Cancel')
-    await settle(700)
-    expect(text()).includes('Spring 2027 · 3 players')
-    await act(async () => {
-      answer()
-    })
-    await settle(700)
-    expect(text()).includes('Spring 2027 · 4 players')
-    expect(revealOf('Juan Soto')).include({ shown: true, appear: true })
-  })
-
-  it('reads nothing again when Add Player closes with nobody added', async function () {
     await show()
-    const reads = season.reads.length
-    await press('Add Player to this season')
+    await type('Rickey Henderson')
+    await press('Create player')
     await settle()
-    await press('Cancel')
+    await press('Add to season')
+    await settle()
+    expect(text()).includes('Choose the player to add')
+    season.create = made
+    await press('Create a different player')
     await settle(700)
-    expect(season.reads).has.length(reads)
+    expect(season.writes.at(-1)).deep.equals([
+      'create',
+      {
+        name: { firstName: 'Rickey', lastName: 'Henderson' },
+        createDistinct: true
+      }
+    ])
+    expect(names()).includes('Rickey Henderson')
   })
 
-  it('shows the first player added to an empty season', async function () {
+  it('says nobody is in an empty season, and that nothing matches', async function () {
     season.players = []
     await show()
     expect(text()).includes('No players in this season yet')
     expect(text()).includes('Spring 2027 · 0 players')
-    await press('Add Player to this season')
-    await settle()
-    await press('Add Juan S to this season')
-    await press('Cancel')
-    await settle(900)
-    expect(title('Juan Soto')).not.equals(undefined)
-    expect(text()).includes('Spring 2027 · 1 player')
-  })
-
-  it('searches once typing pauses, and keeps the season’s count', async function () {
-    await show()
-    season.reads = []
-    await fill('Search players', 'be')
-    expect(season.reads).deep.equals([])
-    await type(' Betts ')
-    expect(season.reads).deep.equals([{ q: 'Betts', cursor: undefined }])
-    expect(title('Hank Aaron')).equals(undefined)
-    expect(title('Mookie Betts')).not.equals(undefined)
-    expect(text()).includes('3 players')
     await type('zzz')
-    expect(text()).includes('No players match “zzz”.')
+    expect(text()).includes('Nothing matches.')
   })
 
-  it('reads the next page at the end of the list', async function () {
+  it('reads the whole list on as its end comes near', async function () {
     season.players = [
       ...Array.from({ length: season.pageSize }, (_, i) =>
         player(`Player${i} Ohtani`)
@@ -347,23 +383,24 @@ describe('a season’s Players', function () {
     ]
     await show()
     expect(text()).includes('51 players')
-    expect(title('Mookie Betts')).equals(undefined)
+    expect(season.reads).has.length(1)
+    const [list] = propsOf<{ onEndReached?: () => void }>(Animated.FlatList)
     await act(async () => {
-      reachEnd()
+      list.onEndReached?.()
+      list.onEndReached?.()
     })
     await settle()
-    expect(title('Mookie Betts')).not.equals(undefined)
     expect(season.reads.map(read => read.cursor)).deep.equals([undefined, '50'])
   })
 
   it('tells whoever may not see them so, with nothing to act on', async function () {
     season.fail = new HttpError('forbidden', 'Not yours')
     await show()
-    await settle()
+    await settle(600)
     expect(text()).includes(
       'Only this league’s administrators can see a season’s players.'
     )
-    expect(find('Add Player to this season')).equals(undefined)
+    expect(saveButton()).equals(undefined)
     expect(document.querySelector('input')).equals(null)
   })
 
@@ -371,23 +408,11 @@ describe('a season’s Players', function () {
     season.fail = new Error('socket hang up')
     await show()
     expect(text()).includes('socket hang up')
-    // Nobody is added to a list that has not been read, and the header has
-    // the pill's height already, so the search below stays put when it joins.
-    expect(find('Add Player to this season')).equals(undefined)
-    const heading = [...document.querySelectorAll<HTMLElement>('*')].find(
-      node =>
-        node.children.length === 0 && node.textContent === 'IN THIS SEASON'
-    )!
-    expect(getComputedStyle(heading.parentElement!).minHeight).equals('48px')
     season.fail = undefined
-    await act(async () => {
-      ;[...document.querySelectorAll<HTMLElement>('[role="button"]')]
-        .find(node => (node.textContent ?? '').includes('Retry'))!
-        .click()
-    })
-    await settle()
-    expect(title('Mookie Betts')).not.equals(undefined)
-    expect(find('Add Player to this season')).not.equals(undefined)
+    await press('Retry')
+    await settle(600)
+    expect(names()).includes('Mookie Betts')
+    expect(find('Retry')).equals(undefined)
   })
 
   it('floats its search at the bottom on a phone', async function () {
@@ -395,9 +420,8 @@ describe('a season’s Players', function () {
     Platform.OS = 'ios'
     try {
       await show()
-      expect(document.querySelector('[data-testid="search-dock"]')).not.equals(
-        null
-      )
+      const dock = document.querySelector('[data-testid="search-dock"]')
+      expect(dock?.contains(find('Create player')!)).equals(true)
     } finally {
       Platform.OS = was
     }

@@ -133,6 +133,15 @@ export interface DraftTeamPage {
   nextCursor: string | null
 }
 
+/** A division of a draft's season, with its teams that may draft, by name. */
+export interface DraftDivision {
+  id: string
+  name: string
+  logoUrl: string | null
+  leaguePictureUrl: string | null
+  teams: Array<{ id: string; name: string }>
+}
+
 /** A draft team's emblem and lines, as the Search screen draws a team. */
 export interface DraftTeamChoice {
   teamId: string

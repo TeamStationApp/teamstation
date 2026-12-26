@@ -94,8 +94,8 @@ the thumb and right above the keyboard it opens.
   browser has no keyboard to rise over and a pointer is not a thumb. The
   Search tab is the example.
 
-Search (`SearchScreen`), Add Player (`AddPlayerScene`, `AddSeasonPlayerScene`)
-and the screen that finds a group to link (`GroupLinkScreen`: Add existing
+Search (`SearchScreen`), Add Player (`AddPlayerScene`), the players of a season, an
+assessment or a draft (`PoolSearch`) and the screen that finds a group to link (`GroupLinkScreen`: Add existing
 division, Join a division and every management relationship) are the examples.
 `ScoringPlayerSearchField` (scoring colours, in `ExistingPlayerSheet`) is an
 older one, still raised by a `KeyboardAvoidingView`, to move to these the next

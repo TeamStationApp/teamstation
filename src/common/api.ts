@@ -7398,6 +7398,29 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * Creates a player and puts them in the season. A name the league has is a
+   * 409 whose details list the `matches`, until `choice` settles it; sent
+   * again with the same `operationId`, it answers the same player.
+   */
+  async createSeasonPlayer(
+    id: string,
+    player: {
+      name: { firstName: string; lastName: string; birthDate?: string }
+      operationId: string
+      matchUserId?: string
+      registrationVersion?: number
+      createDistinct?: true
+    }
+  ): Promise<SeasonPlayer> {
+    return await this.request(
+      'POST',
+      `/seasons/${encodeURIComponent(id)}/players`,
+      asSeasonPlayer,
+      player
+    )
+  }
+
   /** Refused for somebody in the season only by playing on one of its teams. */
   async removeSeasonPlayer(id: string, userId: string): Promise<void> {
     await this.request(

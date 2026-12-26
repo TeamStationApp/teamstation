@@ -1236,7 +1236,7 @@ away once the assessment is closed. */}
             />
             <Button
               kind="secondary"
-              label="Create a different player with this name"
+              label="Create a different player"
               disabled={
                 busy ||
                 enrollment.current?.chunk?.decisions[0].action === 'match'

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- changed: A season's Players is one screen, the one that adds players to an assessment or a draft: it lists the season's players with a switch on each, and its search finds them and the league's other players to switch on. The arrow keys and Enter pick from it in a browser, adding somebody clears the search for the next name, and Save applies it all
+- added: A season's Players creates somebody new: the + beside its search asks for a name and an optional birth date. Where the league has players of that name they are shown first, to choose from or to say that this is somebody else. The API's `POST /seasons/{id}/players` takes a `name`, with an optional `birthDate`, and an `operationId` for it, from an API key or Tess too
+- added: Setting up a draft, Add teams from division lists the divisions of its season with the names of their teams, and picking one adds all of its teams to the draft at once, after those already in it. The API reads them at `GET /leagues/{id}/drafts/{id}/divisions`
+- changed: A season's Auto-Scheduler row is at the bottom of its page, after Player Assessments and Draft
+- added: A draft's pick history has a pill for each team, after All: a team's pill lists its picks alone, without its name on each
+- changed: A draft's player table is as wide as the window has room for, so a wide window shows more of its rating columns
 - changed: In a week of hours, a day's button eases between its on and off colours, and the message under a time that is refused eases in and out, moving what is below it smoothly; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it

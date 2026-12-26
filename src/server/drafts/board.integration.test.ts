@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
 import type { RatingDefinition } from '../../common/assessmentRubric'
-import type { DraftChoices } from '../../common/leagueDrafts'
+import type { DraftChoices, DraftDivision } from '../../common/leagueDrafts'
 import type { SearchGroupResult } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import {
@@ -1077,6 +1077,59 @@ describe('current assessment results in a separate draft pool', function () {
     )
     expect((await board(admin)).players).deep.eq([])
   })
+  it('lists the season’s divisions with their teams that may draft, for its administrators alone', async () => {
+    const { db } = f.h
+    // One that left the division, and one of another league it does not parent.
+    await db
+      .insertInto('teams')
+      .values([
+        { id: 'tem_left', name: 'Demo Left', league_id: f.leagueA },
+        { id: 'tem_first', name: 'aa Demo First', league_id: f.leagueA }
+      ])
+      .execute()
+    await db
+      .insertInto('division_teams')
+      .values([
+        { team_id: 'tem_left', division_id: f.divisionA, active: false },
+        { team_id: 'tem_first', division_id: f.divisionA }
+      ])
+      .execute()
+    const path = `/leagues/${f.leagueA}/drafts/${id}/divisions`
+    const response = await f.h.request('GET', path, undefined, 101)
+    expect(response.status).eq(200)
+    const { divisions } = (await response.json()) as {
+      divisions: DraftDivision[]
+    }
+    const division = divisions.find(one => one.id === f.divisionA)!
+    expect(division).to.have.all.keys(
+      'id',
+      'name',
+      'logoUrl',
+      'leaguePictureUrl',
+      'teams'
+    )
+    const ids = division.teams.map(team => team.id)
+    expect(ids[0]).eq('tem_first')
+    expect(ids).contains(f.teamA).and.not.contains('tem_left')
+    // Each may be saved in the draft as it is listed.
+    await edit({ action: 'teams', teamIds: ids })
+    for (const user of [103, 106])
+      expect((await f.h.request('GET', path, undefined, user)).status).within(
+        403,
+        404
+      )
+    expect(
+      (
+        await f.h.request(
+          'GET',
+          `/leagues/${f.leagueA}/drafts/none/divisions`,
+          undefined,
+          101
+        )
+      ).status
+    ).eq(404)
+  })
+
   it('S2: answers the draft teams’ and pool players’ pictures and lines in a fixed number of statements, to its administrator or a participating head coach', async () => {
     const { db } = f.h
     const logo = 'images/team/' + '0123456789abcdef'.repeat(2)

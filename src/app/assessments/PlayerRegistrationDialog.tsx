@@ -37,7 +37,16 @@ type Props = {
   /** The clock "today" is read from; the device's own unless a test sets it. */
   now?: () => Date
 } & (
-  | { kind: 'create'; onCreate: (player: NewLeaguePlayer) => void }
+  | {
+      kind: 'create'
+      onCreate: (player: NewLeaguePlayer) => void
+      /** The names the form opens with, such as those just searched for. */
+      name?: Pick<NewLeaguePlayer, 'firstName' | 'lastName'>
+      /** What creates the player; `Add to pool` by default. */
+      saveLabel?: string
+      /** Takes the form's place, such as the players who have that name. */
+      review?: React.ReactElement
+    }
   | {
       /**
        * An assessment's player: the tryout number, the league registration's
@@ -142,7 +151,10 @@ export function RegistrationMatchRows<T extends MatchRow>({
 export function PlayerRegistrationDialog(props: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const [form, setForm] = useState(emptyPlayerForm)
+  const [form, setForm] = useState(() => ({
+    ...emptyPlayerForm(),
+    ...(props.kind === 'create' && props.name)
+  }))
   const [date, setDate] = useState(
     props.kind === 'edit' ? props.savedDate : null
   )
@@ -212,6 +224,9 @@ export function PlayerRegistrationDialog(props: Props): React.ReactElement {
         />
       </DialogStack>
     )
+  } else if (props.kind === 'create' && props.review != null) {
+    page = 'review'
+    body = props.review
   } else if (choosing) {
     body = (
       <CalendarPicker
@@ -282,7 +297,11 @@ export function PlayerRegistrationDialog(props: Props): React.ReactElement {
         {alert(error)}
         <Button
           testID="registration-save"
-          label={props.kind === 'create' ? 'Add to pool' : 'Save'}
+          label={
+            props.kind === 'create'
+              ? (props.saveLabel ?? 'Add to pool')
+              : 'Save'
+          }
           disabled={
             future ||
             (props.kind === 'create'

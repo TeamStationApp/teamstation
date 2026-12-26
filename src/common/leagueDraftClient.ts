@@ -16,6 +16,7 @@ import { type ProgramFilter, programQuery } from './leagueAssessmentClient'
 import type {
   DraftBoard,
   DraftChoices,
+  DraftDivision,
   DraftList,
   DraftPickOrder,
   DraftSummary,
@@ -219,6 +220,17 @@ const teamPage = asObject({
   ),
   nextCursor: nullableText
 })
+const divisions: Cleaner<{ divisions: DraftDivision[] }> = asObject({
+  divisions: asArray(
+    asObject({
+      id: asString,
+      name: asString,
+      logoUrl: nullableText,
+      leaguePictureUrl: nullableText,
+      teams: asArray(asObject({ id: asString, name: asString }))
+    })
+  )
+})
 const choices: Cleaner<DraftChoices> = asEither(
   asObject({
     teams: asArray(
@@ -291,6 +303,8 @@ interface LeagueDraftClient {
     draftId: string,
     kind: 'team' | 'player'
   ) => Promise<DraftChoices>
+  /** The divisions of the draft's season, each with its teams that may draft. */
+  divisions: (leagueId: string, draftId: string) => Promise<DraftDivision[]>
   setup: (
     leagueId: string,
     id: string,
@@ -375,6 +389,9 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
         one(leagueId, draftId) + '/choices?kind=' + encodeURIComponent(kind),
         choices
       ),
+    divisions: async (leagueId, draftId) =>
+      (await request('GET', one(leagueId, draftId) + '/divisions', divisions))
+        .divisions,
     setup: async (leagueId, id, version, action, data) =>
       await request('PATCH', one(leagueId, id), changed, {
         action,

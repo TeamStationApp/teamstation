@@ -2,7 +2,7 @@ import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { badRequest, notFound, unauthorized } from '../../common/errors'
-import { asRetryKey } from '../../common/groupCreation'
+import { asRetryKey, isRecord } from '../../common/groupCreation'
 import {
   asAddSeasonPlayer,
   asCreateSeason,
@@ -19,6 +19,7 @@ import { requireGroupAdmin, requireSeasonAdmin } from '../groups/rights'
 import type { MediaContext } from '../media/mediaContext'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { addNewSeasonPlayer } from '../seasons/newPlayer'
 import {
   enrollInSeason,
   inSeason,
@@ -276,18 +277,29 @@ export function seasonRoutes(
     withAsync(async (req, res) => {
       const actor = actorOf(req)
       const seasonId = String(req.params.seasonId)
-      const { userId } = clean(asAddSeasonPlayer, req.body)
-      const added = await atomic(db, async trx => {
+      const entered: unknown = req.body
+      const { userId, added } = await atomic(db, async trx => {
         await lockKeysShared(trx, ['creation:parent-graph'])
         await lockPlayerEdits(trx)
         const leagueId = await requireSeasonAdmin(trx, actor, seasonId)
+        // Somebody entered by name, whom the league may not know yet.
+        if (isRecord(entered) && entered.name !== undefined)
+          return await addNewSeasonPlayer(
+            trx,
+            actor,
+            leagueId,
+            seasonId,
+            entered
+          )
+        const { userId } = clean(asAddSeasonPlayer, entered)
         // Nobody the league does not know is brought in by an id alone.
         if (
           !(await isLeaguePerson(trx, leagueId, userId)) &&
           !(await inSeason(trx, seasonId, [userId])).has(userId)
         )
           throw notFound('Choose a player of this league')
-        return await enrollInSeason(trx, seasonId, [userId])
+        const added = await enrollInSeason(trx, seasonId, [userId])
+        return { userId, added: added.length > 0 }
       })
       const player = await seasonPlayer(
         db,
@@ -297,7 +309,7 @@ export function seasonRoutes(
         userId
       )
       if (player == null) throw notFound()
-      res.status(added.length > 0 ? 201 : 200).json(player)
+      res.status(added ? 201 : 200).json(player)
     })
   )
 

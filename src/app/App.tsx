@@ -3129,6 +3129,7 @@ function Shell(props: AppProps): React.ReactElement {
         key={top.seasonId}
         client={client}
         seasonId={top.seasonId}
+        onBack={pop}
       />
     ) : top.name === 'seasonSettings' ? (
       <SeasonSettingsScreen

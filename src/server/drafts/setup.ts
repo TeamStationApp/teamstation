@@ -8,25 +8,24 @@ import {
 } from '../../common/draftRatings'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
-import { asRegistrationBirthDate } from '../../common/leagueAge'
 import {
   type DraftPickOrder,
   draftPickOrders,
   type DraftState,
   type ImportPreview
 } from '../../common/leagueDrafts'
-import { asPlayerSettingsName } from '../../common/playerSettings'
 import { lockPlayerEdits } from '../admin/people'
 import {
   eligiblePoolPlayer,
   expectedVersion,
   lockedAssessment
 } from '../assessments/access'
+import { draftTeamEligible } from '../assessments/candidates'
 import {
-  draftTeamEligible,
-  registrationMatches
-} from '../assessments/candidates'
-import { savePlayerRegistration } from '../assessments/playerRegistrations'
+  matchedOrNewPlayer,
+  newPlayerChoice,
+  newPlayerName
+} from '../assessments/newPlayer'
 import { readDraftSource } from '../assessments/results'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
@@ -40,7 +39,6 @@ import {
   seasonChoiceOf
 } from '../seasons/players'
 import { leagueSeason } from '../seasons/seasons'
-import { createPlayerIdentity } from '../teams/addPlayers'
 import { survivorsOf } from '../users/survivors'
 import { projectPool } from './board'
 import {
@@ -437,20 +435,6 @@ async function mapMetrics(
     .execute()
 }
 
-function playerName(
-  value: unknown
-): ReturnType<typeof asPlayerSettingsName> & { birthDate?: string | null } {
-  let name
-  try {
-    name = asPlayerSettingsName(value)
-  } catch {
-    throw badRequest('Enter a player name')
-  }
-  return isRecord(value) && value.birthDate !== undefined
-    ? { ...name, birthDate: asRegistrationBirthDate(value.birthDate) }
-    : name
-}
-
 async function removePlayer(
   trx: Transaction<Database>,
   draft: DraftRow,
@@ -506,27 +490,7 @@ export async function editDraftSetup(
     let receipt: { key: string; hash: string } | undefined
     let created: string | undefined
     let added: number | undefined
-    const { matchUserId, createDistinct, registrationVersion } = data
-    const hasChoice = matchUserId !== undefined || createDistinct !== undefined
-    if (
-      hasChoice &&
-      (data.operationId == null ||
-        (createDistinct !== undefined && createDistinct !== true) ||
-        (matchUserId !== undefined &&
-          (typeof matchUserId !== 'string' ||
-            matchUserId.length === 0 ||
-            createDistinct === true)))
-    )
-      throw badRequest(
-        'Choose one matching player or create a distinct player with an operation key.'
-      )
-    if (
-      registrationVersion !== undefined &&
-      (typeof matchUserId !== 'string' ||
-        !Number.isSafeInteger(registrationVersion) ||
-        Number(registrationVersion) < 0)
-    )
-      throw badRequest('Supply a valid version for a selected registration.')
+    const choice = newPlayerChoice(data)
     if (data.operationId != null) {
       if (
         data.action !== 'addPlayer' ||
@@ -536,11 +500,9 @@ export async function editDraftSetup(
       )
         throw badRequest('Supply a creation key for this new player.')
       const key = JSON.stringify(['draft-player', id, data.operationId])
-      const name = playerName(data.name)
+      const name = newPlayerName(data.name)
       // Preserve receipts from clients that registered a player before match review.
-      const reviewed = hasChoice
-        ? { name, matchUserId, createDistinct, registrationVersion }
-        : name
+      const reviewed = choice == null ? name : { name, ...choice }
       const hash = createHash('sha256')
         .update(JSON.stringify(reviewed))
         .digest('hex')
@@ -595,36 +557,13 @@ export async function editDraftSetup(
             .executeTakeFirst()
           if (player == null) throw notFound()
         } else {
-          const name = playerName(data.name)
-          await lockPlayerEdits(trx)
-          await lockKeys(trx, ['assessment-enrollment:' + leagueId])
-          const matches = await registrationMatches(trx, actor, leagueId, name)
-          if (typeof matchUserId === 'string') {
-            const selected = matches.find(row => row.userId === matchUserId)
-            if (selected == null)
-              throw conflict('Review the current matching players.', {
-                matches
-              })
-            if (
-              name.birthDate !== undefined ||
-              registrationVersion !== undefined
-            )
-              expectedVersion(
-                registrationVersion,
-                selected.registrationVersion,
-                { matches }
-              )
-            created = selected.userId
-          } else {
-            if (matches.length > 0 && createDistinct !== true)
-              throw conflict(
-                'Choose a matching player or create a distinct player.',
-                { matches }
-              )
-            created = await createPlayerIdentity(trx, name, leagueId)
-          }
-          if (name.birthDate !== undefined)
-            await savePlayerRegistration(trx, leagueId, created, name.birthDate)
+          created = await matchedOrNewPlayer(
+            trx,
+            actor,
+            leagueId,
+            newPlayerName(data.name),
+            choice
+          )
           userId = created
         }
         await addToPool(trx, draft, sql`select ${userId}::text`)

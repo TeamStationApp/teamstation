@@ -74,8 +74,9 @@ type Menu = 'add' | 'copy'
 /**
  * A league's season: its name, dates and league, then its divisions in the
  * season's order. Its admins sort them, add to them, and reach the season's
- * players and the league's Auto-Scheduler below them. Last come the season's
- * assessments and its drafts, each for whoever may open one.
+ * players below them. Then come the season's assessments and its drafts, each
+ * for whoever may open one, and last, for its admins, the league's
+ * Auto-Scheduler.
  *
  * It holds no socket scope: it reads when first shown and each time it is
  * shown again (`useNoticedRead`).
@@ -513,22 +514,6 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               </CardThemeScope>
             </View>
           )}
-          {season.canManage && props.onAutoScheduler != null && (
-            <View style={styles.tool}>
-              <CardThemeScope>
-                <ListCard>
-                  <ListRow
-                    title="Auto-Scheduler"
-                    subtitle="Fields, division settings and schedules"
-                    emblemIcon="event"
-                    onPress={() => {
-                      props.onAutoScheduler?.(league)
-                    }}
-                  />
-                </ListCard>
-              </CardThemeScope>
-            </View>
-          )}
           <Reveal shown={programs} gapBefore={theme.rem(theme.spaceLgRem)}>
             <View style={styles.tool}>
               <CardThemeScope>
@@ -557,6 +542,22 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
               </CardThemeScope>
             </View>
           </Reveal>
+          {season.canManage && props.onAutoScheduler != null && (
+            <View style={styles.tool}>
+              <CardThemeScope>
+                <ListCard>
+                  <ListRow
+                    title="Auto-Scheduler"
+                    subtitle="Fields, division settings and schedules"
+                    emblemIcon="event"
+                    onPress={() => {
+                      props.onAutoScheduler?.(league)
+                    }}
+                  />
+                </ListCard>
+              </CardThemeScope>
+            </View>
+          )}
         </View>
       </InPlaceFade>
       {season.canManage && (

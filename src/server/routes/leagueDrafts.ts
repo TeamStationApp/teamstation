@@ -8,6 +8,7 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { listDrafts, pollDraftBoard } from '../drafts/board'
 import { readDraftChoices } from '../drafts/choices'
+import { draftDivisions } from '../drafts/divisions'
 import { placementAction } from '../drafts/publication'
 import { createDraft, editDraftSetup, previewImport } from '../drafts/setup'
 import { changeDraftState, confirmPick } from '../drafts/turns'
@@ -70,6 +71,14 @@ export function registerLeagueDraftRoutes(
       if (kind !== 'team' && kind !== 'player')
         throw badRequest('Choose team or player')
       res.json(await readDraftChoices(db, actor, space, leagueId, id, kind))
+    })
+  )
+  router.get(
+    record + '/divisions',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(await draftDivisions(db, actor, space, leagueId, id))
     })
   )
   router.patch(

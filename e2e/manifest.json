@@ -58193,7 +58193,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
         "src/app/screens/PersonSearchScene.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
@@ -58243,7 +58243,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
         "src/app/screens/PersonSearchScene.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
@@ -58293,7 +58293,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPlayersScreen.tsx",
-        "src/app/screens/AddSeasonPlayerScene.tsx",
+        "src/app/assessments/PoolSearch.tsx",
         "src/app/screens/PersonSearchScene.tsx",
         "src/app/screens/AddPlayerScene.tsx",
         "src/app/screens/SeasonScreen.tsx",
