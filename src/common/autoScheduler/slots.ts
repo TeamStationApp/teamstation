@@ -221,8 +221,8 @@ export function* divisionSlotsSteps(
   const gameMs = settings.gameMinutes * MINUTE
   const stride = gameMs + settings.bufferMinutes * MINUTE
   const fields = divisionFields(input.fields, settings)
-  // Not `??`: Sucrase puts its right side in a function, where no yield may be.
   const windows =
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- Sucrase puts the right side of `??` in a function, where no yield may be.
     open == null ? yield* divisionWindowsSteps(input, division) : open
 
   const slots: Slot[] = []
