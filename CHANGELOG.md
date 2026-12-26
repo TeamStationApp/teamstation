@@ -84,6 +84,12 @@
 - fixed: Blocking or unblocking somebody with no answer from the server says that it may or may not have saved, and closes by itself once it has
 - fixed: A chat message, read mark, pin or block that gets no answer gives up after 10 seconds, so the rest of the chat no longer waits behind it; the draft is kept, clears by itself if the message arrives after all, and changed words sent in its place edit that message instead of posting a second one
 - fixed: On an Android phone, a chat video paused with the player's own controls stays paused when the app comes back from the background
+- added: A chat's draft shows its photos, videos and files as square tiles in a row above the message, each with its name underneath and a control to remove it, and ends in a tile that adds more; the row scrolls sideways when it is wider than the screen, and is there again on coming back to the chat
+- added: A file being attached to a chat shows as a tile that can be cancelled, which lets the next one start at once, and one that could not be read offers Try again
+- added: In a browser, a photo or file pasted into a chat's message is attached; when words were copied with it, such as spreadsheet cells, the words are pasted
+- changed: Photos and videos in a chat message are square tiles, two or more to a row, with the file's name underneath, at the same size whatever their shape
+- changed: Dragging a file over a chat says Drop to attach, in the theme's colours
+- fixed: On an Android phone, deleting the newest photo in a chat no longer moves the messages above it up and down
 - fixed: Tests: the live scoreboard's tests of a database short of connections wait for each check, instead of failing on a busy test machine
 - fixed: Tests: the rating wheel's tests turn its frames by hand, instead of failing on a busy test machine
 - fixed: Tests: the test of how long the change feed's calls wait for Valkey moves its own clock, instead of failing when the connection opens slowly

@@ -71,6 +71,7 @@ await build({
       'src/app/components/pillGeometry.test.tsx',
       'src/app/components/AppNav.test.tsx',
       'src/app/components/Reveal.test.tsx',
+      'src/app/components/VideoPoster.test.tsx',
       'src/app/screens/NotificationsScreen.test.tsx',
       'src/app/components/AppHeader.test.tsx',
       'src/app/components/SuccessToast.test.tsx',
