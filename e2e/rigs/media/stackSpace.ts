@@ -1,5 +1,6 @@
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, StackControl } from '../../core/spec'
+import type { PatternPixels } from '../playback/testPattern'
 
 /**
  * The media work a recording scenario needs done on the stack itself, where
@@ -58,7 +59,7 @@ import type { HarnessContext, StackControl } from '../../core/spec'
  *                                      a ready one of the game's of that title
  *                                      is answered as it is
  *                                      → TestPatternVideo, or { job }
- *   test-pattern-live { url, label, seconds, mode?, size?, fps? }
+ *   test-pattern-live { url, label, seconds, mode?, codec?, size?, fps?, flv? }
  *                                      the angle sent live to the camera's
  *                                      app and key; `broadcast-status` and
  *                                      `broadcast-stop` take its id
@@ -125,8 +126,14 @@ export interface StackMedia {
   broadcastGroup: (options: BroadcastOptions[]) => Promise<BroadcastGroup>
   /** What a broadcast has printed so far, and its exit code once it is over. */
   broadcastStatus: (id: string) => Promise<BroadcastStatus>
-  /** Stops a broadcast that is still publishing. */
-  broadcastStop: (id: string) => Promise<BroadcastStatus>
+  /**
+   * Stops a broadcast that is still publishing. With `drop`, a
+   * `testPatternLive` is killed: its connection closes with no RTMP goodbye.
+   */
+  broadcastStop: (
+    id: string,
+    options?: { drop?: boolean }
+  ) => Promise<BroadcastStatus>
   /** What the ingest keeps on its own disk for a live video. */
   ingestFiles: (videoId: string) => Promise<IngestFiles>
   /**
@@ -200,11 +207,17 @@ export interface TestPatternLiveOptions {
   url: string
   label: string
   seconds: number
-  /** `copy` (the catalogue's angle as it is, the default) or `encode` (libx265 on the stack). */
+  /** `copy` (the catalogue's 1080p60 HEVC angle as it is, the default) or `encode` (on the stack). */
   mode?: 'copy' | 'encode'
-  /** An encode's `<width>x<height>` and rate: 640x360 at 30 unless given. */
+  /** An encode's codec: `h264` unless given, the one a stack encodes in real time. */
+  codec?: 'h264' | 'hevc'
+  /** An encode's `<width>x<height>` and rate: 1280x720 at 30 unless given; the ingest refuses less than 720p. */
   size?: string
   fps?: number
+  /** An encode's pixel format: `yuv420p` unless given; the ingest refuses H.264 in any other. */
+  pixels?: PatternPixels
+  /** An H.264 encode's form on the wire: FFmpeg's `classic` FLV, or `enhanced` RTMP (`avc1`). */
+  flv?: 'classic' | 'enhanced'
 }
 
 export interface RecordingOptions {
@@ -336,6 +349,8 @@ export interface IngestFiles {
   live: Record<string, unknown>
   /** The file names in the video's live directory, `[]` when it has none. */
   names: string[]
+  /** Each of those files' length in bytes. */
+  sizes: Record<string, number>
   /** Its `master.m3u8`, `''` when it has none. */
   master: string
 }
@@ -406,7 +421,8 @@ export function stackMedia(
     broadcastGroup: async broadcasts =>
       await call('broadcast-group', { broadcasts }),
     broadcastStatus: async id => await call('broadcast-status', { id }),
-    broadcastStop: async id => await call('broadcast-stop', { id }),
+    broadcastStop: async (id, options = {}) =>
+      await call('broadcast-stop', { id, ...options }),
     ingestFiles: async videoId => await call('ingest-files', { videoId }),
     testPattern: async options => {
       const { job } = (await call('test-pattern', {

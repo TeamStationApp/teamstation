@@ -171,15 +171,19 @@ describe('a live video whose first segment is not written yet', function () {
     clock = undefined
   })
 
-  it('plays once its files are there, asking again meanwhile', async function () {
+  it('plays once its files are there, asking again meanwhile, getting ready until then', async function () {
     const { asked } = await page('live', [missing, missing, there])
-    expect(text()).includes(UNAVAILABLE)
+    const spinner = (): Element | null =>
+      document.querySelector('[role="progressbar"]')
+    expect(spinner()).not.equals(null)
+    expect(text()).not.includes(UNAVAILABLE)
     expect(document.querySelector('video')).equals(null)
     await until(() => asked() === 2)
-    expect(text()).includes(UNAVAILABLE)
+    expect(spinner()).not.equals(null)
+    expect(text()).not.includes(UNAVAILABLE)
     await until(() => asked() === 3)
-    await until(() => !text().includes(UNAVAILABLE))
-    expect(document.querySelector('video')).not.equals(null)
+    await until(() => document.querySelector('video') != null)
+    expect(text()).not.includes(UNAVAILABLE)
     // Playing: nothing more to ask.
     await wait(2200)
     expect(asked()).equals(3)

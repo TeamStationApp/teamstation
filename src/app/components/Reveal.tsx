@@ -107,7 +107,8 @@ function placeNow(
     position: 'absolute',
     top: box.offsetTop,
     left: box.offsetLeft,
-    width: box.offsetWidth,
+    // Never the whole pixels below its own width: a line would break in two.
+    width: Math.max(box.offsetWidth, box.getBoundingClientRect().width),
     marginTop: 0,
     marginBottom: 0
   }
@@ -157,6 +158,35 @@ function watchHeight(
     watcher?.disconnect()
     watcher = undefined
   }
+}
+
+/**
+ * On the web, keeps the box around a view unseen until the next frame, when
+ * Reanimated starts its fade in: a render before then (its parent's, as what
+ * it replaces goes) would otherwise show it whole for a moment.
+ */
+function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.opacity = '0'
+  requestAnimationFrame(() => {
+    box.style.opacity = ''
+  })
+}
+
+/**
+ * On the web, puts an end to the fades and moves inside the box around a view:
+ * Reanimated leaves each one's name on what it moved, and what it moves into
+ * its copy of the box, as that goes, would start over.
+ */
+function endInside(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  for (const node of box?.querySelectorAll<HTMLElement>(
+    '[style*="animation"]'
+  ) ?? [])
+    node.style.animationName = ''
 }
 
 /**
@@ -572,7 +602,10 @@ function MovingReveal({
     heldBox.current = null
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
-      if (!moving) return
+      if (!moving) {
+        hideUntilFade(inner.current)
+        return
+      }
       growing.current = true
       pin(inner.current, 0, 0)
       height.value = least
@@ -642,6 +675,7 @@ function MovingReveal({
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
+      endInside(inner.current)
       gone()
       return
     }

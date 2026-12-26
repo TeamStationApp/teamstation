@@ -2181,10 +2181,19 @@ export const asPlayback = asObject({
   durationSec: asNullable(asNumber),
   unavailable: asBoolean,
   /** Publication is still pending, including after the stream has ended. */
-  pending: asOptional(asBoolean)
+  pending: asOptional(asBoolean),
+  /**
+   * The video's sample-entry tag (`hvc1`, `avc1`), which the player asks this
+   * browser about. An older server leaves it out, and its videos are HEVC.
+   */
+  codecs: asOptional(asNullable(asString))
 })
-export type Playback = Omit<ReturnType<typeof asPlayback>, 'pending'> & {
+export type Playback = Omit<
+  ReturnType<typeof asPlayback>,
+  'pending' | 'codecs'
+> & {
   pending?: boolean
+  codecs?: string | null
 }
 
 const cleanDivisionSummary = asObject({
@@ -2682,8 +2691,27 @@ export type UserMatch = Omit<
   'recentVideoTeams'
 > & { recentVideoTeams?: Array<{ id: string; name: string }> }
 
-/** How the ingest's `lastError` begins when it refused a camera's codec. */
-export const CODEC_REFUSAL = 'TeamStation takes HEVC.'
+/**
+ * How each of the ingest's refusals begins, as its `lastError` reads: a codec
+ * it cannot store, a codec other than the one the recording began with, a
+ * picture outside 720p–1080p, pictures with no sequence header to decode them
+ * by, and H.264 in a color format few devices play.
+ */
+export const STREAM_REFUSAL_PREFIXES = [
+  'TeamStation takes H.264 and HEVC.',
+  'What happened? This stream has already been started with',
+  'TeamStation takes 720p to 1080p.',
+  'TeamStation cannot read this stream.',
+  'TeamStation takes H.264 in 8-bit 4:2:0 color.'
+] as const
+
+/** Whether a `lastError` is one of the ingest's refusals. */
+export function isStreamRefusal(lastError: string | null | undefined): boolean {
+  return (
+    lastError != null &&
+    STREAM_REFUSAL_PREFIXES.some(prefix => lastError.startsWith(prefix))
+  )
+}
 
 /**
  * A live stream's own state, as the ingest last reported it.

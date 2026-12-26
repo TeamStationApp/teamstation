@@ -31,7 +31,7 @@ describe('the stack’s media actions', function () {
       'broadcast-group': { t0: 5, lead: 1, broadcasts: [] },
       'broadcast-status': { events: [], exit: null },
       'broadcast-stop': { events: [], exit: 143 },
-      'ingest-files': { live: {}, names: [], master: '' }
+      'ingest-files': { live: {}, names: [], sizes: {}, master: '' }
     }
     const media = stackMedia({
       remux: async body => {

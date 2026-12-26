@@ -6,7 +6,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import {
   canDeleteCameraVideo,
   type GameLiveStreams,
-  type LiveStream
+  type LiveStream,
+  STREAM_REFUSAL_PREFIXES
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import {
@@ -54,12 +55,28 @@ const ended = { state: 'ended' }
 
 describe('a camera’s refusal', function () {
   const refused =
-    'TeamStation takes HEVC. This stream is H.264 — change the encoder to HEVC and start it again.'
+    'What happened? This stream has already been started with HEVC and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.'
 
-  it('tells the owner of an idle camera why it sits there', function () {
-    expect(cameraRefusal(external({ lastError: refused }), true)).equals(
-      refused
-    )
+  it('tells the owner of an idle camera why it sits there, for every refusal', function () {
+    const refusals = [
+      'TeamStation takes H.264 and HEVC. This stream is vp09, which it cannot store.',
+      refused,
+      'What happened? This stream has already been started with H.264 and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.',
+      'TeamStation takes 720p to 1080p. This stream is 960 × 540 — change the resolution and start it again.',
+      'TeamStation cannot read this stream. Restart the camera or the encoder and try again.',
+      'TeamStation takes H.264 in 8-bit 4:2:0 color. This stream is 10-bit 4:2:2 — change the encoder’s color format and start it again.'
+    ]
+    for (const prefix of STREAM_REFUSAL_PREFIXES) {
+      expect(
+        refusals.some(lastError => lastError.startsWith(prefix)),
+        prefix
+      ).equals(true)
+    }
+    for (const lastError of refusals) {
+      expect(cameraRefusal(external({ lastError }), true), lastError).equals(
+        lastError
+      )
+    }
   })
 
   it('leaves out anything else the ingest wrote', function () {
@@ -386,10 +403,13 @@ describe('a camera’s duration', function () {
     now: () => number = Date.now
   ): {
     shown: () => string | undefined
+    renders: () => number
     read: (next: LiveStream) => void
   } {
     let latest: string | undefined
+    let renders = 0
     function Probe({ row }: { row: LiveStream }): null {
+      renders += 1
       latest = useCameraDuration(row, now)
       return null
     }
@@ -400,6 +420,7 @@ describe('a camera’s duration', function () {
     })
     return {
       shown: () => latest,
+      renders: () => renders,
       read: next => {
         act(() => {
           root!.render(<Probe row={next} />)
@@ -452,6 +473,25 @@ describe('a camera’s duration', function () {
       expect(time.running()).equals(1)
       time.tick()
       expect(row.shown()).equals('0:03')
+    } finally {
+      time.restore()
+    }
+  })
+
+  it('draws its row again once a minute, not every second', function () {
+    const time = clock()
+    try {
+      time.at.now = START
+      const row = show(onAir(), () => time.at.now)
+      const drawn = row.renders()
+      for (let second = 1; second < 60; second++) time.tick()
+      expect(row.renders()).equals(drawn)
+      time.tick()
+      expect(row.shown()).equals('0:01')
+      expect(row.renders()).equals(drawn + 1)
+      for (let second = 1; second <= 60; second++) time.tick()
+      expect(row.shown()).equals('0:02')
+      expect(row.renders()).equals(drawn + 2)
     } finally {
       time.restore()
     }

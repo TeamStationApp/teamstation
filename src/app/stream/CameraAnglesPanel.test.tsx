@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import type {
   CameraSourceOptions,
@@ -15,6 +15,7 @@ import type {
 import { HttpError } from '../../common/errors'
 import type { UserTopic, UserTopicListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
+import { preferMotion } from '../../test/gameFormDom'
 import { TextField } from '../components/TextField'
 import { UserTopicProvider } from '../hooks/useUserTopic'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -650,7 +651,10 @@ function heldPoll(): { poll: () => Promise<void>; restore: () => void } {
 }
 
 describe('the cameras on a game, on a phone', function () {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Put back after each test.
+  const askMotion = AccessibilityInfo.isReduceMotionEnabled
   afterEach(async function () {
+    AccessibilityInfo.isReduceMotionEnabled = askMotion
     await act(async () => {
       root?.unmount()
     })
@@ -660,7 +664,8 @@ describe('the cameras on a game, on a phone', function () {
 
   it('says on an own idle row why the ingest refused its camera', async function () {
     const fake = fakeClient()
-    const refused = 'TeamStation takes HEVC. This stream is H.264.'
+    const refused =
+      'TeamStation takes H.264 and HEVC. This stream is vp09, which it cannot store.'
     fake.mine = [
       stream({
         id: 'liv_1',
@@ -672,6 +677,53 @@ describe('the cameras on a game, on a phone', function () {
     ]
     await mount(fake)
     expect(byTestId('angle-row-liv_1')?.textContent).contains(refused)
+  })
+
+  it('grows a refusal into a row already showing, rather than drawing it there at once', async function () {
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    const { poll } = heldPoll()
+    const fake = fakeClient()
+    const idle = stream({
+      id: 'liv_1',
+      label: 'Backstop',
+      deviceId: null,
+      source: 'rtmp'
+    })
+    // A note on another row has asked whether to reduce motion by then.
+    const other = stream({
+      id: 'liv_2',
+      label: 'First Base',
+      deviceId: null,
+      source: 'rtmp',
+      lastError:
+        'TeamStation takes H.264 and HEVC. This stream is vp09, which it cannot store.'
+    })
+    fake.mine = [idle, other]
+    await mount(fake)
+    expect(byTestId('angle-note-liv_1'), 'nothing to say yet').equals(null)
+    expect(
+      byTestId('angle-note-liv_2')?.style.height,
+      'there from the first'
+    ).not.equals('0px')
+    const lastError =
+      'TeamStation takes 720p to 1080p. This stream is 640 × 360 — change the resolution and start it again.'
+    fake.mine = [{ ...idle, lastError }, other]
+    await poll()
+    const note = byTestId('angle-note-liv_1')
+    expect(note?.textContent).equals(lastError)
+    // jsdom lays out nothing, so it stands where it starts from.
+    expect(note?.style.height).equals('0px')
+    expect(note?.style.overflow).equals('hidden')
+
+    // Another refusal takes its place, and an accepted publish clears it.
+    const switched = lastError.replace('640 × 360', '320 × 180')
+    fake.mine = [{ ...idle, lastError: switched }, other]
+    await poll()
+    expect(byTestId('angle-row-liv_1')?.textContent).contains(switched)
+    expect(byTestId('angle-row-liv_1')?.textContent).not.contains(lastError)
+    fake.mine = [idle, other]
+    await poll()
+    expect(byTestId('angle-note-liv_1')).equals(null)
   })
 
   it('lists every angle with its subtitle, state and duration, and reads them again on each notice', async function () {
@@ -950,6 +1002,58 @@ describe('the cameras on a game, on a phone', function () {
     native.answers.recordings = [take({ uploadedAt: 1_790_000_100_000 })]
     await emit('uploaded', 1)
     expect(byTestId('upload-row-liv_1')).equals(null)
+  })
+
+  it('draws no camera’s row for an upload’s progress, and what a row does goes by the panel as it is now', async function () {
+    const native = fakePhoneStreamModule({
+      capabilities: {
+        supported: true,
+        deviceModel: 'iPhone 13 Pro',
+        canRecordLocally: true
+      },
+      recordings: [take()],
+      uploadRecording: new Promise(() => {})
+    })
+    const fake = fakeClient()
+    // Each row reads its camera's length as it is drawn, and nothing else does.
+    let drawn = 0
+    const counted = (patch: Partial<LiveStream>): LiveStream =>
+      Object.defineProperty(stream(patch), 'durationSec', {
+        enumerable: true,
+        get: () => {
+          drawn += 1
+          return 60
+        }
+      })
+    fake.mine = [
+      counted({ id: 'liv_1', label: 'Home Plate', deviceId: DEVICE_ID }),
+      counted({ id: 'liv_2', label: 'Dugout', slot: 2, deviceId: DEVICE_ID }),
+      counted({ id: 'liv_3', label: 'Bullpen', slot: 3, state: 'ended' })
+    ]
+    await mount(fake, undefined, native)
+    const progress = async (fraction: number): Promise<void> => {
+      await act(async () => {
+        native.emitUpload({
+          liveStreamId: 'liv_1',
+          state: 'uploading',
+          fraction,
+          bytesSent: 0,
+          bytesTotal: 0
+        })
+        await delay(5)
+      })
+    }
+    await progress(0.1)
+    expect(drawn).greaterThan(2)
+    drawn = 0
+    for (let at = 2; at <= 9; at++) await progress(at / 10)
+    expect(byTestId('upload-progress-liv_1')?.textContent).equals(
+      'Uploading 90%'
+    )
+    expect(drawn).equals(0)
+    // The row was drawn before the upload began, and still says it is on.
+    await press(byTestId('angle-row-liv_1')!)
+    expect(text()).contains('Home Plate is still uploading')
   })
 
   it('says why an upload could not start', async function () {
@@ -1914,7 +2018,7 @@ describe('setting up a camera on a phone', function () {
       expect(text()).contains(
         'If your app requests a stream key, leave it blank.'
       )
-      expect(text()).contains('Your camera must stream in HEVC (H.265).')
+      expect(text()).contains('HEVC recommended, H.264 accepted.')
       expect(text()).contains(
         'You may now return to the app and stream to the RTMP URL at any time.'
       )
@@ -2779,6 +2883,21 @@ describe('camera rows on a phone', function () {
     ])
   })
 
+  it('asks before each of two deletes, and does both', async function () {
+    const fake = fakeClient()
+    fake.mine = ['liv_1', 'liv_2'].map(id =>
+      stream({ id, state: 'ended', videoId: `vid_${id}` })
+    )
+    await mount(fake)
+    for (const id of ['liv_1', 'liv_2']) {
+      await pressId(`angle-delete-${id}`)
+      await pressId('delete-video-confirm')
+      await settle()
+      expect(byTestId('delete-video-confirm')).equals(null)
+    }
+    expect(fake.acted).deep.equals(['discard liv_1', 'discard liv_2'])
+  })
+
   it('offers each detail only when it applies', async function () {
     const offers = async (
       row: Partial<LiveStream>,
@@ -3134,7 +3253,7 @@ describe('web camera management', function () {
     expect(text()).contains('Mevo Studio')
     await pressId('sheet-cancel')
     await toRtmp(fake)
-    expect(text()).contains('HEVC')
+    expect(text()).contains('HEVC recommended, H.264 accepted.')
     await pressId('rtmp-copy')
     expect(text()).contains('Copied')
     await pressId('rtmp-done')
@@ -3145,6 +3264,127 @@ describe('web camera management', function () {
     await pressId('rtmp-revoke')
     await pressId('revoke-confirm')
     expect(fake.acted).includes('revoke ' + fake.mine[0].id)
+  })
+  it('keeps the RTMP sheet drawn as it slides away, and asks afresh the next time', async function () {
+    const fake = fakeClient()
+    fake.mine = [stream({ id: 'one', deviceId: null, source: 'rtmp' })]
+    await renderWeb(fake, true)
+    await pressId('angle-row-one')
+    const sheet = byTestId('rtmp-url-sheet')
+    expect(sheet).not.equals(null)
+    expect(byTestId('rtmp-copied')).equals(null)
+    await pressId('rtmp-copy')
+    expect(byTestId('rtmp-copied')?.textContent).equals('Copied')
+    await pressId('rtmp-done')
+    // The same sheet, on its way out.
+    expect(byTestId('rtmp-url-sheet')).equals(sheet)
+    await settle()
+    expect(byTestId('rtmp-url-sheet')).equals(null)
+    await pressId('angle-row-one')
+    expect(byTestId('rtmp-url-sheet')).not.equals(null)
+    expect(byTestId('rtmp-copied')).equals(null)
+  })
+  it('keeps every other sheet drawn as it slides away, whether it closed or gave way to the next', async function () {
+    const fake = fakeClient()
+    fake.mine = [
+      stream({ id: 'rtmp', deviceId: null, source: 'rtmp' }),
+      stream({ id: 'phone', deviceId: OTHER_DEVICE }),
+      stream({ id: 'over', state: 'ended', videoId: 'v1' })
+    ]
+    await renderWeb(fake, true)
+    /** The sheet with this in it, up, until `leave`; then on its way out. */
+    const leaves = async (
+      inside: string,
+      leave: () => Promise<void>
+    ): Promise<void> => {
+      const part = byTestId(inside)
+      expect(part, inside).not.equals(null)
+      const words = part!.textContent
+      await leave()
+      expect(byTestId(inside), `${inside} sliding away`).equals(part)
+      expect(part!.textContent).equals(words)
+      await settle()
+      expect(byTestId(inside), `${inside} gone`).equals(null)
+    }
+    const cancel = async (): Promise<void> => {
+      await press(button('Cancel'))
+    }
+    await pressId('record-video')
+    await pressId('angle-suggestion-Home')
+    await leaves('angle-name-prompt', async () => {
+      await pressId('use-external-camera')
+      expect(byTestId('camera-source-sheet')).not.equals(null)
+    })
+    await leaves('camera-source-sheet', cancel)
+    await pressId('angle-more-rtmp')
+    await leaves('stream-action-rotate', cancel)
+    await pressId('angle-row-over')
+    await leaves('video-details-sheet', async () => {
+      await pressId('video-details-delete')
+    })
+    await leaves('delete-video-sheet', async () => {
+      await cancel()
+      expect(byTestId('video-details-sheet')).not.equals(null)
+    })
+    await leaves('video-details-sheet', cancel)
+    await pressId('angle-end-phone')
+    await leaves('end-camera-sheet', cancel)
+    await pressId('angle-row-rtmp')
+    await leaves('rtmp-url-sheet', async () => {
+      await pressId('rtmp-revoke')
+    })
+    // The camera goes from the list as its confirmation slides away.
+    fake.mine = fake.mine.slice(1)
+    await pressId('revoke-confirm')
+    expect(fake.acted).includes('revoke rtmp')
+    expect(byTestId('revoke-confirm')?.getAttribute('aria-busy')).equals('true')
+    await settle()
+    expect(byTestId('revoke-sheet')).equals(null)
+  })
+  it('turns a row live in place: its word gives way, and its duration grows in', async function () {
+    const { poll } = heldPoll()
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Put back after.
+    const asked = AccessibilityInfo.isReduceMotionEnabled
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    try {
+      const fake = fakeClient()
+      const idle = stream({ id: 'one', deviceId: null, source: 'rtmp' })
+      fake.mine = [idle]
+      await renderWeb(fake, true)
+      await act(async () => {
+        await delay(20)
+      })
+      const chip = byTestId('angle-state-one')!
+      expect(chip.textContent).equals('Idle')
+      const grey = chip.style.backgroundColor
+      expect(byTestId('angle-duration-one')).equals(null)
+      fake.mine = [
+        {
+          ...idle,
+          state: 'publishing',
+          publishedAt: new Date().toISOString()
+        }
+      ]
+      await poll()
+      expect(byTestId('angle-state-one')).equals(chip)
+      expect(chip.textContent).contains('Live')
+      const duration = byTestId('angle-duration-one')!
+      // jsdom lays out nothing, so it stands where it starts from.
+      expect(duration.parentElement!.parentElement!.style.height).equals('0px')
+      await act(async () => {
+        await delay(250)
+      })
+      expect(chip.style.backgroundColor).not.equals(grey)
+      fake.mine = [idle]
+      await poll()
+      await act(async () => {
+        await delay(300)
+      })
+      expect(chip.style.backgroundColor).equals(grey)
+      expect(byTestId('angle-duration-one')).equals(null)
+    } finally {
+      AccessibilityInfo.isReduceMotionEnabled = asked
+    }
   })
   it('uses the server’s game and personal limits and reports slots freed elsewhere', async function () {
     const fake = fakeClient()
@@ -3265,8 +3505,19 @@ describe('web camera management', function () {
       })
     ]
     await renderWeb(fake)
+    expect(text()).not.contains('Receiving 6.0 Mbit/s')
+    const status = button('Stream status')
+    expect(status.getAttribute('aria-expanded')).equals('false')
+    await press(status)
+    expect(status.getAttribute('aria-expanded')).equals('true')
     expect(text()).contains('Receiving 6.0 Mbit/s')
+    expect(text()).contains('reconnected 1×')
     expect(text()).contains('Interrupted')
+    await press(status)
+    await act(async () => {
+      await delay(300)
+    })
+    expect(text()).not.contains('Receiving 6.0 Mbit/s')
     await press(button('Show stream URL'))
     expect(text()).contains('Stream using RTMP')
     await pressId('rtmp-done')
@@ -3329,6 +3580,7 @@ describe('web camera management', function () {
     expect(text()).contains('Game is full')
     expect(fake.added[0].device).deep.equals({ source: 'mevo' })
     await pressId('sheet-cancel')
+    await settle()
     expect(byTestId('camera-source-sheet')).equals(null)
   })
   it('shows an operator’s last stream error even without ingest diagnostics', async function () {
@@ -3336,6 +3588,20 @@ describe('web camera management', function () {
     fake.mine = [stream({ status: null, lastError: 'Lost connection' })]
     await renderWeb(fake)
     expect(text()).contains('Lost connection')
+  })
+  it('moves an operator’s stream error to its row’s own line once it is a refusal', async function () {
+    const { poll } = heldPoll()
+    const fake = fakeClient()
+    const idle = stream({ id: 'liv_1', deviceId: null, source: 'rtmp' })
+    fake.mine = [{ ...idle, lastError: 'Lost connection' }]
+    await renderWeb(fake)
+    expect(byTestId('angle-note-liv_1')).equals(null)
+    const refused =
+      'TeamStation takes H.264 and HEVC. This stream is vp09, which it cannot store.'
+    fake.mine = [{ ...idle, lastError: refused }]
+    await poll()
+    expect(byTestId('angle-note-liv_1')?.textContent).equals(refused)
+    expect(text().split(refused)).length(2)
   })
   it('keeps the created camera and shows the RTMP sheet if its address cannot form a maker link', async function () {
     const fake = fakeClient()
@@ -3406,6 +3672,223 @@ describe('web camera management', function () {
       await delay(10)
     })
     expect(text()).equals('')
+  })
+})
+
+describe('a camera’s row coming and going', function () {
+  /** Every view is laid out, 50 px tall, in the commit that draws it. */
+  function layOutEveryView(): () => void {
+    const proto = window.HTMLElement.prototype
+    const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+    const height = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
+    Object.defineProperty(proto, 'offsetParent', {
+      configurable: true,
+      get: () => document.body
+    })
+    Object.defineProperty(proto, 'offsetHeight', {
+      configurable: true,
+      get: () => 50
+    })
+    return () => {
+      Object.defineProperty(proto, 'offsetParent', parent)
+      Object.defineProperty(proto, 'offsetHeight', height)
+    }
+  }
+  let restore: Array<() => void> = []
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+    for (const back of restore) back()
+  })
+  const order = (): string[] =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid^="angle-row-"], [data-testid="record-video"]'
+      )
+    ].map(node => node.getAttribute('data-testid')!.replace('angle-row-', ''))
+  /** The box around a row that eases its height. */
+  const boxOf = (id: string): HTMLElement | null => {
+    let node = byTestId(`angle-row-${id}`)
+    while (node != null && node.style.marginTop !== '-14px')
+      node = node.parentElement
+    return node
+  }
+
+  for (const Footer of [StreamFooter, NativeStreamFooter]) {
+    it(`grows and shrinks in its place, ${Footer === StreamFooter ? 'in a browser' : 'on a phone'}`, async function () {
+      restore = [preferMotion(false), layOutEveryView()]
+      const { poll } = heldPoll()
+      const fake = fakeClient()
+      const camera = (id: string, minute: number): LiveStream =>
+        stream({
+          id,
+          deviceId: null,
+          source: 'rtmp',
+          createdAt: `2026-05-20T16:0${minute}:00.000Z`
+        })
+      const [first, second, third] = [
+        camera('a', 1),
+        camera('b', 2),
+        camera('c', 3)
+      ]
+      fake.mine = [first, third]
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <UserTopicProvider socket={bell}>
+              <Footer signedIn client={fake.client} gameId="gam_1" hasVideo />
+            </UserTopicProvider>
+          </ThemeProvider>
+        )
+        await delay(30)
+      })
+      // The first stand there at once.
+      expect(order()).deep.equals(['a', 'c', 'record-video'])
+      expect(boxOf('a')!.style.height).equals('auto')
+      const kept = byTestId('angle-row-c')
+
+      fake.mine = [first, second, third]
+      fake.canAdd = 0
+      await poll()
+      expect(order()).deep.equals(['a', 'b', 'c', 'record-video'])
+      const coming = parseFloat(boxOf('b')!.style.height)
+      expect(coming).lessThan(50)
+      const limit = byTestId('record-video-limit')!
+      expect(limit.textContent).contains('4 cameras')
+      await act(async () => {
+        await delay(350)
+      })
+      expect(boxOf('b')!.style.height).equals('auto')
+
+      fake.mine = [first, third]
+      fake.canAdd = 1
+      await poll()
+      // Still there, on its way out, and taking no taps.
+      expect(order()).deep.equals(['a', 'b', 'c', 'record-video'])
+      const leaving = boxOf('b')!
+      expect(leaving.getAttribute('aria-hidden')).equals('true')
+      expect(leaving.style.pointerEvents).equals('none')
+      expect(byTestId('record-video-limit')).equals(limit)
+      await act(async () => {
+        await delay(350)
+      })
+      expect(order()).deep.equals(['a', 'c', 'record-video'])
+      expect(byTestId('angle-row-c')).equals(kept)
+      expect(byTestId('record-video-limit')).equals(null)
+    })
+  }
+
+  it('moves nothing in a browser with Reduce Motion on in a box that holds what comes or goes', async function () {
+    const proto = window.HTMLElement.prototype
+    restore = [
+      preferMotion(true),
+      layOutEveryView(),
+      () => {
+        Reflect.deleteProperty(proto, 'getBoundingClientRect')
+      }
+    ]
+    // Each view stands 50 px lower for every row before it.
+    Object.defineProperty(proto, 'getBoundingClientRect', {
+      configurable: true,
+      value(this: HTMLElement) {
+        const before = [
+          ...document.querySelectorAll('[data-testid^="angle-row-"]')
+        ].filter(
+          row =>
+            row.closest('[aria-hidden="true"]') == null &&
+            (row.compareDocumentPosition(this) &
+              window.Node.DOCUMENT_POSITION_FOLLOWING) !==
+              0
+        )
+        return new window.DOMRect(0, before.length * 50, 100, 50)
+      }
+    })
+    /** The boxes Reanimated has moved since this was last asked. */
+    const moved = (): HTMLElement[] => {
+      const boxes = [
+        ...document.querySelectorAll<HTMLElement>('[style*="REA-LAYOUT"]')
+      ]
+      for (const box of boxes) box.style.animationName = ''
+      return boxes
+    }
+    const { poll } = heldPoll()
+    const fake = fakeClient()
+    const camera = (id: string, minute: number): LiveStream =>
+      stream({
+        id,
+        deviceId: null,
+        source: 'rtmp',
+        createdAt: `2026-05-20T16:0${minute}:00.000Z`
+      })
+    const [first, second, third] = [
+      camera('a', 1),
+      camera('b', 2),
+      camera('c', 3)
+    ]
+    const status = {
+      liveStreamId: 'c',
+      ingress: {
+        receivingPackets: false,
+        publishing: false,
+        bytesReceived: 0,
+        bytesPerSecond: 0
+      },
+      outputs: []
+    }
+    fake.mine = [first, third]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <UserTopicProvider socket={bell}>
+            <StreamFooter
+              signedIn
+              client={fake.client}
+              gameId="gam_1"
+              hasVideo
+            />
+          </UserTopicProvider>
+        </ThemeProvider>
+      )
+      await delay(30)
+    })
+    moved()
+
+    // A camera comes, and with it the limit's line and another's status.
+    fake.mine = [first, second, { ...third, status }]
+    fake.canAdd = 0
+    await poll()
+    const limit = byTestId('record-video-limit')!
+    const details = button('Stream status')
+    const down = moved()
+    for (const id of ['record-video', 'angle-row-c'])
+      expect(
+        down.some(box => box.contains(byTestId(id))),
+        id
+      ).equals(true)
+    for (const come of [limit, details])
+      expect(down.some(box => box.contains(come))).equals(false)
+
+    // It goes, and they with it.
+    fake.mine = [first, third]
+    fake.canAdd = 1
+    await poll()
+    const up = moved()
+    for (const id of ['record-video', 'angle-row-c'])
+      expect(
+        up.some(box => box.contains(byTestId(id))),
+        id
+      ).equals(true)
+    for (const gone of [limit, details])
+      expect(up.some(box => box.contains(gone))).equals(false)
   })
 })
 

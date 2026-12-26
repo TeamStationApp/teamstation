@@ -714,7 +714,7 @@ export async function tessFixture(
             num_cameras: 1,
             width: 640,
             height: 360,
-            codecs: 'h264'
+            codecs: 'avc1'
           })
           .execute()
     detach = attachDictation(f.h.server, {

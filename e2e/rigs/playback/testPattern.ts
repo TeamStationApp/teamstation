@@ -81,6 +81,16 @@ export const DURATION_SEC = 5630.3
 /** A keyframe every 2 s at 60 fps, as the uploads have. */
 export const GOP_FRAMES = 2 * PATTERN_FPS
 
+/** The pixel formats the pattern is encoded in: the uploads', and what the ingest refuses of H.264. */
+export const PATTERN_PIXELS = [
+  'yuv420p',
+  'yuv420p10le',
+  'yuv422p',
+  'yuv422p10le',
+  'yuv444p'
+] as const
+export type PatternPixels = (typeof PATTERN_PIXELS)[number]
+
 export interface EncodeOptions {
   label: string
   /** When the recording began: the wall clock burned into it counts from here. */
@@ -95,14 +105,17 @@ export interface EncodeOptions {
   fontfile?: string
   /**
    * `hevc_videotoolbox` on a Mac, as the uploads were made; `libx265`
-   * where there is no VideoToolbox, such as a stack's droplet.
+   * where there is no VideoToolbox, such as a stack's droplet; `libx264`
+   * for H.264, which a stack's droplet encodes in far less time.
    */
-  encoder?: 'hevc_videotoolbox' | 'libx265'
+  encoder?: 'hevc_videotoolbox' | 'libx265' | 'libx264'
   /** `<width>x<height>`: 1920x1080, the uploads', unless a live send asks for less. */
   size?: string
   /** Pictures a second: `PATTERN_FPS` unless asked; the keyframes stay 2 s apart. */
   fps?: number
-  /** libx265's thread pool and the filters' threads, to hold an encode to a share of a machine. */
+  /** The encoder's pixel format: `yuv420p` unless asked. */
+  pixels?: PatternPixels
+  /** The software encoder's and the filters' threads, to hold an encode to a share of a machine. */
   threads?: number
 }
 
@@ -142,8 +155,20 @@ export function patternArgs(options: EncodeOptions): string[] {
       `x=w*${label.x}:y=h*${label.y}:box=1:boxcolor=black@0.6`,
     `drawtext=${font}:text='%{pts\\:hms}   %{pts\\:gmtime\\:${epochSec}\\:%H\\\\\\:%M\\\\\\:%S} Z':` +
       `fontsize=h*${clock.size}:x=w*${clock.x}:y=h*${clock.y}:box=1:boxcolor=black@0.6`,
-    'format=yuv420p'
+    `format=${options.pixels ?? 'yuv420p'}`
   ].join(',')
+  const encoder = options.encoder ?? 'hevc_videotoolbox'
+  const encoding = {
+    hevc_videotoolbox: [
+      ...['-profile:v', 'main'],
+      ...(live ? ['-realtime', '1'] : [])
+    ],
+    libx265: ['-preset', 'ultrafast', '-x265-params', x265],
+    libx264: [
+      ...['-preset', 'ultrafast', '-tune', 'zerolatency', '-bf', '0'],
+      ...(threads == null ? [] : ['-threads', String(threads)])
+    ]
+  }[encoder]
   return [
     '-nostdin',
     '-loglevel',
@@ -163,11 +188,9 @@ export function patternArgs(options: EncodeOptions): string[] {
     '-vf',
     filter,
     '-c:v',
-    options.encoder ?? 'hevc_videotoolbox',
-    ...((options.encoder ?? 'hevc_videotoolbox') === 'libx265'
-      ? ['-preset', 'ultrafast', '-x265-params', x265]
-      : ['-profile:v', 'main', ...(live ? ['-realtime', '1'] : [])]),
-    ...(live ? [] : ['-tag:v', 'hvc1']),
+    encoder,
+    ...encoding,
+    ...(live || encoder === 'libx264' ? [] : ['-tag:v', 'hvc1']),
     '-b:v',
     '5M',
     '-maxrate',

@@ -83,10 +83,10 @@ export interface RemuxOptions {
   /**
    * What to tag the video track as, or null to leave it alone.
    *
-   * `hvc1` by default, because everything this server records is HEVC and
-   * Safari refuses an HEVC track tagged `hev1`. It is **wrong for anything
-   * else**: a recording from a camera that shoots H.264 must keep `avc1`, and
-   * a stream tagged as a codec it is not plays nowhere at all.
+   * `hvc1` by default, because Safari refuses an HEVC track tagged `hev1`,
+   * which is what a copy is tagged otherwise. It is **wrong for anything
+   * else**: a recording in H.264, a live one or a camera's own, must keep
+   * `avc1`, and a stream tagged as a codec it is not plays nowhere at all.
    */
   videoTag?: string | null
   /**

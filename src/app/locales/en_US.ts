@@ -343,6 +343,9 @@ export const enUs = {
   angles_tile_waiting_live: 'Waiting for this camera to catch up to the game…',
   video_not_supported:
     "This browser can't play TeamStation video. Try Chrome, Edge or Safari.",
+  // Over one camera's video, while this browser can play another of the game's.
+  video_not_supported_camera:
+    "This browser can't play this camera's video. Try Chrome, Edge or Safari.",
   angles_close: 'Close',
   angles_swipe_to_close: 'Swipe down to close',
   angles_play: 'Play',
@@ -1519,7 +1522,7 @@ export const enUs = {
   stream_rtmp_title: 'Stream using RTMP',
   stream_rtmp_use_url: 'Use the URL below and enter it into your camera.',
   stream_rtmp_key_blank: 'If your app requests a stream key, leave it blank.',
-  stream_rtmp_hevc: 'Your camera must stream in HEVC (H.265).',
+  stream_rtmp_codec: 'HEVC recommended, H.264 accepted.',
   stream_rtmp_return:
     'You may now return to the app and stream to the RTMP URL at any time.',
   stream_rtmp_copied: 'Copied',

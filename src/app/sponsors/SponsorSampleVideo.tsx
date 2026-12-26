@@ -49,6 +49,7 @@ export function SponsorSampleVideo({
   const sample = read.kind === 'ready' ? read.sample : null
   const url = sample?.url
   const kind = sample?.kind
+  const codecs = sample?.kind === 'recording' ? sample.codecs : undefined
   const start = sample?.window[0]
   const end = sample?.window[1]
   useEffect(() => {
@@ -71,7 +72,8 @@ export function SponsorSampleVideo({
     element.addEventListener('error', fail)
     // A recording plays through the player's HLS; the node's clip is a file.
     let detach = (): void => undefined
-    if (kind === 'recording') detach = latest.current(element, url)
+    if (kind === 'recording')
+      detach = latest.current(element, url, undefined, { codecs })
     else element.src = url
     return () => {
       element.removeEventListener('loadedmetadata', begin)
@@ -80,7 +82,7 @@ export function SponsorSampleVideo({
       detach()
       element.removeAttribute('src')
     }
-  }, [url, kind, start, end])
+  }, [url, kind, start, end, codecs])
 
   const overlay = overlayOf(read)
   return (

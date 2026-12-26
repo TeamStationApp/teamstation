@@ -22,9 +22,9 @@ const run = promisify(execFile)
  *
  * The side door. There is no upload endpoint — the only things that write a
  * `videos` row are the PeerTube importer and the live controller — and the
- * cameras whose files sit on the archive went through neither. They
- * are also **H.264**, which the live path refuses outright, so even a
- * hand-made live stream would not take them.
+ * cameras whose files sit on the archive went through neither. A live
+ * stream made by hand would take their H.264, but only at 720p to 1080p, and
+ * only at the pace it was filmed.
  *
  *   npm run import-video -- \
  *     --file "<archive>/2026-05-19/…-1st.mov" \
@@ -265,6 +265,9 @@ async function main(): Promise<void> {
         duration_sec: probed.durationSec,
         width: probed.width,
         height: probed.height,
+        // The tag the remux gave the track, so a browser is asked about the
+        // codec these files are; a row with none is taken for HEVC.
+        codecs: videoTag,
         num_cameras: 1,
         hidden: false,
         size_bytes: String(uploaded.bytes),

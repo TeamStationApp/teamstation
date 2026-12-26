@@ -1817,3 +1817,134 @@ describe('a browser that cannot play the video (U32)', function () {
       expect(video.getAttribute('src')).equals(null)
   })
 })
+
+describe('a browser that decodes H.264 and not HEVC (U10)', function () {
+  let mediaSource: PropertyDescriptor | undefined
+  beforeEach(function () {
+    mediaSource = Object.getOwnPropertyDescriptor(globalThis, 'MediaSource')
+    // Google Chrome on Linux: H.264 through Media Source, no HEVC, and no
+    // HLS of its own.
+    Object.defineProperty(globalThis, 'MediaSource', {
+      configurable: true,
+      value: { isTypeSupported: (type: string) => type.includes('avc1') }
+    })
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    if (mediaSource == null) Reflect.deleteProperty(globalThis, 'MediaSource')
+    else Object.defineProperty(globalThis, 'MediaSource', mediaSource)
+  })
+
+  it('plays an H.264 video in place', async function () {
+    await page([{ ...videoOf('v1', START), codecs: 'avc1' }])
+    expect(document.body.textContent).not.includes(lstrings.video_not_supported)
+    expect(inline()).not.equals(null)
+  })
+
+  it('says an HEVC one cannot play here', async function () {
+    await page([{ ...videoOf('v1', START), codecs: 'hvc1' }])
+    expect(document.body.textContent).includes(lstrings.video_not_supported)
+    expect(inline()).equals(null)
+  })
+
+  it('says only this camera’s video cannot play where another of the game’s can', async function () {
+    await page([
+      { ...videoOf('v1', START), codecs: 'hvc1' },
+      { ...videoOf('v2', START), codecs: 'avc1' }
+    ])
+    expect(document.body.textContent).includes(
+      lstrings.video_not_supported_camera
+    )
+    expect(document.body.textContent).not.includes(lstrings.video_not_supported)
+  })
+
+  /** A live video's row, and the server's answer before its first segment. */
+  const starting = (
+    codecs: string | null
+  ): ReturnType<typeof asVideoSummary> => ({
+    ...videoOf('v1', START),
+    status: 'live',
+    codecs
+  })
+  const noFilesYet = async (videoId: string): Promise<Playback> => ({
+    ...playable(videoId),
+    url: null,
+    unavailable: true
+  })
+  const spinner = (): Element | null =>
+    document.querySelector('[role="progressbar"]')
+
+  it('is getting ready, not unavailable, while a live video waits for its first segment', async function () {
+    await page([starting('avc1')], {}, { playback: noFilesYet })
+    expect(spinner()).not.equals(null)
+    expect(document.body.textContent).not.includes(
+      lstrings.game_video_unavailable
+    )
+    expect(document.body.textContent).not.includes(lstrings.video_not_supported)
+  })
+
+  it('is getting ready while a live video’s codec is unknown, then says what its address says of it', async function () {
+    let ready = false
+    await page(
+      [starting(null)],
+      {},
+      {
+        playback: async videoId =>
+          ready
+            ? { ...playable(videoId), codecs: 'hvc1' }
+            : await noFilesYet(videoId)
+      }
+    )
+    expect(spinner()).not.equals(null)
+    expect(document.body.textContent).not.includes(lstrings.video_not_supported)
+    ready = true
+    // It asks again after `LIVE_PLAYBACK_RETRY_MS`.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 2100))
+    })
+    expect(document.body.textContent).includes(lstrings.video_not_supported)
+    expect(inline()).equals(null)
+  })
+
+  it('says a live HEVC video cannot play here before its address is known', async function () {
+    await page(
+      [starting('hvc1')],
+      {},
+      { playback: async () => await new Promise<Playback>(() => undefined) }
+    )
+    expect(document.body.textContent).includes(lstrings.video_not_supported)
+    expect(spinner()).equals(null)
+  })
+
+  it('says a finished video whose files are gone is unavailable', async function () {
+    await page(
+      [{ ...videoOf('v1', START), codecs: 'avc1' }],
+      {},
+      { playback: noFilesYet }
+    )
+    expect(document.body.textContent).includes(lstrings.game_video_unavailable)
+    expect(spinner()).equals(null)
+  })
+
+  it('plays the H.264 tile of All Angles and says so on the HEVC one', async function () {
+    await page(
+      [
+        { ...videoOf('v1', START), codecs: 'hvc1' },
+        { ...videoOf('v2', START), codecs: 'avc1' }
+      ],
+      { angles: ['v1', 'v2'], audioId: 'v1' }
+    )
+    const states = [...document.querySelectorAll('[data-tile-state]')].map(
+      tile => tile.getAttribute('data-tile-state')
+    )
+    expect(states[0]).equals('unsupported')
+    expect(states[1]).not.equals('unsupported')
+    const heard = [...document.querySelectorAll('[data-tile-state]')].map(
+      tile => tile.getAttribute('data-heard')
+    )
+    expect(heard).deep.equals(['false', 'true'])
+  })
+})

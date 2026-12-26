@@ -148,7 +148,7 @@ function laidOutAsDrawn(
   Object.defineProperty(proto, 'getBoundingClientRect', {
     configurable: true,
     value(this: HTMLElement) {
-      const size = sizeOf(this)
+      const size = sizeOf(this) ?? heights[this.dataset.testid ?? '']
       if (size == null) return (box.value as () => DOMRect).call(this)
       return { x: 0, y: 0, top: 0, left: 0, width: 300, height: size }
     }
@@ -1486,6 +1486,72 @@ describe('Reveal, on the phones', () => {
     }
   })
 
+  it('lets its children be as tall as they are while it grows and shrinks, cutting them', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 100 }
+    const drawn = laidOutAsDrawn(heights)
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    // The layout of React Native squeezes the children of a box of a set
+    // height into it, unless it scrolls.
+    for (const shown of [true, false]) {
+      await render(view(shown))
+      await wait(60)
+      expect(heightOf()).matches(/px$/)
+      expect(outer()!.style.overflowY).equals('scroll')
+      await wait(400)
+    }
+    expect(outer()).equals(null)
+  })
+
+  it('asked to resize, opens to its children’s height each time it comes back', async () => {
+    await prefer(false)
+    // As React Native lays them out: squeezed into a box of a set height,
+    // unless it scrolls.
+    const drawn = laidOutAsDrawn({
+      get r() {
+        const box = outer()?.style
+        const set = parseFloat(box?.height ?? '')
+        return box?.overflowY === 'scroll' || Number.isNaN(set)
+          ? 100
+          : Math.min(set, 100)
+      }
+    })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown} resizes>
+        <Text>Monday</Text>
+      </Reveal>
+    )
+    await render(view(true))
+    await wait(40)
+    expect(heightOf()).equals('100px')
+    for (const time of ['first', 'second']) {
+      await render(view(false))
+      await wait(400)
+      expect(outer()).equals(null)
+      await render(view(true))
+      await wait(60)
+      expect(parseFloat(heightOf())).greaterThan(0)
+      expect(parseFloat(heightOf())).lessThan(100)
+      await wait(400)
+      expect(heightOf(), time).equals('100px')
+    }
+  })
+
   it('with Reduce Motion turned on while it stands, stands as tall as its children, wholly seen, so that what grows after is not cut', async () => {
     const heights: Record<string, number> = { r: 40 }
     const drawn = laidOutAsDrawn(heights)
@@ -1773,6 +1839,7 @@ describe('Reveal, still', () => {
     try {
       let gone = 0
       let place = ''
+      let width = ''
       const view = (shown: boolean, label = 'Loading'): React.ReactElement => (
         <Reveal
           testID="r"
@@ -1783,6 +1850,7 @@ describe('Reveal, still', () => {
             gone++
             // Its last render, which Reanimated's copy fades from.
             place = outer()!.style.position
+            width = outer()!.style.width
           }}
         >
           <Text>{label}</Text>
@@ -1799,6 +1867,9 @@ describe('Reveal, still', () => {
       // Drawn last out of the page's flow where it stood, so what was below
       // took its place as it went.
       expect(place).equals('absolute')
+      // As wide as it was, not the whole pixels of it (`offsetWidth`, which
+      // is 0 here): a line in a narrower box would break in two.
+      expect(width).equals('300px')
     } finally {
       restore()
     }
@@ -1832,6 +1903,96 @@ describe('Reveal, with Reduce Motion on', () => {
     await render(view(true))
     expect(host.textContent).equals('Field 1')
     expect(heightOf()).equals('')
+  })
+
+  it('is not seen before its fade in starts, though its parent draws again in the commit that brings it', async () => {
+    await prefer(true)
+    // What it replaces says it has gone in that commit, as a list's does.
+    function Swap({ word }: { word: string }): React.ReactElement {
+      const items = React.useMemo(() => [word], [word])
+      const { entries, gone } = useLeaving(items, item => item)
+      return (
+        <>
+          {entries.map(({ key, item, shown, fresh }) => (
+            <Reveal
+              key={key}
+              testID={item}
+              shown={shown}
+              appear={fresh}
+              onGone={() => {
+                gone(key)
+              }}
+            >
+              <Text>{item}</Text>
+            </Reveal>
+          ))}
+        </>
+      )
+    }
+    await render(<Swap word="old" />)
+    expect(opacityOf('old')).equals(1)
+    const frames: Array<() => void> = []
+    const request = globalThis.requestAnimationFrame
+    globalThis.requestAnimationFrame = next => {
+      frames.push(() => {
+        next(0)
+      })
+      return 0
+    }
+    try {
+      await render(<Swap word="new" />)
+      expect(outer('new')).not.equals(null)
+      expect(opacityOf('new')).equals(0)
+      await act(async () => {
+        for (const frame of frames.splice(0)) frame()
+      })
+      expect(outer('new')!.style.opacity).equals('')
+    } finally {
+      globalThis.requestAnimationFrame = request
+    }
+  })
+
+  it('goes with its parent, not fading over the page on its own', async () => {
+    await prefer(true)
+    const view = (shown: boolean): React.ReactElement => (
+      <>
+        {shown && (
+          <Text>
+            <Reveal testID="r" still>
+              <Text>Field 1</Text>
+            </Reveal>
+          </Text>
+        )}
+      </>
+    )
+    await render(view(true))
+    expect(outer()).not.equals(null)
+    await render(view(false))
+    await wait(40)
+    expect(document.body.textContent).not.includes('Field 1')
+  })
+
+  it('does not start over the fade in of what it holds as it goes', async () => {
+    await prefer(true)
+    let left: string | undefined
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal
+        testID="r"
+        shown={shown}
+        onGone={() => {
+          left = outer('inside')!.style.animationName
+        }}
+      >
+        <Reveal testID="inside" appear>
+          <Text>Stream status</Text>
+        </Reveal>
+      </Reveal>
+    )
+    await render(view(true))
+    await wait(60)
+    expect(outer('inside')!.style.animationName).equals('FadeIn')
+    await render(view(false))
+    expect(left).equals('')
   })
 
   it('tells an item drawn first already gone that it has gone', async () => {
@@ -2092,6 +2253,51 @@ describe('useMovedTransition', () => {
     seen.length = 0
     await render(<Moved arrangement="b" seen={record} />)
     expect(seen.at(-1)).equals(undefined)
+  })
+
+  it('on the phones, fades a moved view out where it was before it moves, whatever the system’s setting', async () => {
+    await prefer(true)
+    const web = onPhone()
+    try {
+      let given: BaseAnimationBuilder | undefined
+      await render(
+        <Moved
+          arrangement="a"
+          seen={moved => {
+            given = moved
+          }}
+        />
+      )
+      const { initialValues, animations } = (
+        given as unknown as {
+          build: () => (values: Record<string, number>) => {
+            initialValues: Record<string, number>
+            animations: Record<string, { reduceMotion?: boolean }>
+          }
+        }
+      ).build()({
+        currentOriginX: 1,
+        currentOriginY: 2,
+        currentWidth: 3,
+        currentHeight: 4,
+        targetOriginX: 5,
+        targetOriginY: 6,
+        targetWidth: 7,
+        targetHeight: 8
+      })
+      expect(initialValues).deep.equals({
+        opacity: 1,
+        originX: 1,
+        originY: 2,
+        width: 3,
+        height: 4
+      })
+      // One left to the system would skip its wait, or its fade.
+      for (const name of ['opacity', 'originX', 'originY', 'width', 'height'])
+        expect(animations[name].reduceMotion, name).equals(false)
+    } finally {
+      web()
+    }
   })
 })
 

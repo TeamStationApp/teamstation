@@ -4,14 +4,18 @@ import { PassThrough } from 'node:stream'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { BroadcastChild } from './broadcast'
+import { type FlvTag, MSG } from '../publisher/rtmpPublish'
 import type { MediaCatalogue, MediaIndex } from './stackMedia'
 import {
   copyArgs,
   encodeArgs,
   ingestUrl,
   type LiveDeps,
+  mediaToPipe,
+  type PatternChild,
+  type PatternPublisher,
   progressReader,
+  relayFlv,
   testPatternLiveActions
 } from './testPatternLive'
 
@@ -40,7 +44,8 @@ const INDEX = {
 const URL = 'rtmp://ingest.example.test:1935/live/key-1.a'
 
 /** A child FFmpeg whose output the test writes and whose exit it decides. */
-class FakeChild extends EventEmitter implements BroadcastChild {
+class FakeChild extends EventEmitter implements PatternChild {
+  media?: PassThrough
   stdout = new PassThrough()
   stderr = new PassThrough()
   killed: NodeJS.Signals[] = []
@@ -64,22 +69,73 @@ class FakeChild extends EventEmitter implements BroadcastChild {
   }
 }
 
+/** One FLV tag's bytes: its header, its data and its length after it. */
+function flvTag(type: number, timestamp: number, data: number[]): Buffer {
+  const head = Buffer.alloc(11)
+  head[0] = type
+  head.writeUIntBE(data.length, 1, 3)
+  head.writeUIntBE(timestamp, 4, 3)
+  const tail = Buffer.alloc(4)
+  tail.writeUInt32BE(11 + data.length)
+  return Buffer.concat([head, Buffer.from(data), tail])
+}
+
+const FLV_HEADER = Buffer.from([0x46, 0x4c, 0x56, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0])
+
+/** An ingest that takes a publish when the test says, and may hang up. */
+class FakePublisher implements PatternPublisher {
+  sent: FlvTag[] = []
+  closed = 0
+  hungUp = false
+  take: () => void = () => undefined
+  refuse: (error: Error) => void = () => undefined
+  private readonly opened = new Promise<void>((resolve, reject) => {
+    this.take = resolve
+    this.refuse = reject
+  })
+
+  async open(): Promise<void> {
+    await this.opened
+  }
+
+  sendTag(tag: FlvTag): void {
+    if (this.hungUp) throw new Error('the RTMP connection is closed')
+    this.sent.push(tag)
+  }
+
+  close(): void {
+    this.closed++
+  }
+}
+
+const turn = async (): Promise<void> => {
+  await new Promise(resolve => setImmediate(resolve))
+}
+
 function harness(onSpawn: (child: FakeChild) => void = () => undefined): {
   deps: LiveDeps
   children: FakeChild[]
   broadcastCalls: unknown[]
+  publishers: Array<{ url: string; publisher: FakePublisher }>
   actions: ReturnType<typeof testPatternLiveActions>
 } {
   const children: FakeChild[] = []
   const broadcastCalls: unknown[] = []
+  const publishers: Array<{ url: string; publisher: FakePublisher }> = []
   let ids = 0
   const deps: LiveDeps = {
     catalogue: () => CATALOGUE,
     index: async () => INDEX,
     ffmpeg: () => '/srv/ffmpeg',
     livePort: () => 1936,
-    spawn: (file, args) => {
+    publisher: url => {
+      const publisher = new FakePublisher()
+      publishers.push({ url, publisher })
+      return publisher
+    },
+    spawn: (file, args, { media }) => {
       const child = new FakeChild(file, args)
+      if (media) child.media = new PassThrough()
       children.push(child)
       setImmediate(() => {
         onSpawn(child)
@@ -105,6 +161,7 @@ function harness(onSpawn: (child: FakeChild) => void = () => undefined): {
     deps,
     children,
     broadcastCalls,
+    publishers,
     actions: testPatternLiveActions(deps, broadcasts)
   }
 }
@@ -182,9 +239,9 @@ describe('the test pattern sent live', function () {
     expect(sent.mode).equals('encode')
     const text = children[0].args.join(' ')
     expect(text).match(/^-progress pipe:1 -stats_period 2 /)
-    expect(text).match(/testsrc2=size=640x360:rate=30/)
+    expect(text).match(/testsrc2=size=1280x720:rate=30/)
     expect(text).match(
-      /-c:v libx265 -preset ultrafast -x265-params log-level=none:bframes=0:pools=3/
+      /-c:v libx264 -preset ultrafast -tune zerolatency -bf 0 -threads 3/
     )
     expect(text).match(/-filter_threads 3/)
     expect(text).match(/-g 60 /)
@@ -195,11 +252,84 @@ describe('the test pattern sent live', function () {
       label: 'Home',
       seconds: 60,
       mode: 'encode',
-      size: '640x360',
+      size: '1920x1080',
       fps: 15
     })) as Record<string, any>
     expect(asked.mode).equals('encode')
-    expect(children[1].args.join(' ')).match(/testsrc2=size=640x360:rate=15/)
+    expect(children[1].args.join(' ')).match(/testsrc2=size=1920x1080:rate=15/)
+  })
+
+  it('encodes H.264 or HEVC as asked, at the size asked', async function () {
+    const { actions, children } = harness(child => {
+      child.progress(500_000)
+    })
+    const ask = async (body: Record<string, unknown>): Promise<string> => {
+      await actions['test-pattern-live']({
+        url: URL,
+        label: 'Home',
+        seconds: 60,
+        mode: 'encode',
+        ...body
+      })
+      return children[children.length - 1].args.join(' ')
+    }
+    expect(await ask({ codec: 'h264', size: '960x540' })).match(
+      /size=960x540:.* -c:v libx264 -preset ultrafast -tune zerolatency -bf 0 -threads 3 /
+    )
+    expect(await ask({ codec: 'hevc', size: '2560x1440' })).match(
+      /size=2560x1440:.* -c:v libx265 /
+    )
+  })
+
+  it('sends H.264 as Enhanced RTMP through the publisher, and stops FFmpeg when the ingest hangs up', async function () {
+    const { actions, children, publishers } = harness(child => {
+      child.progress(500_000)
+    })
+    const sent = (await actions['test-pattern-live']({
+      url: URL,
+      label: 'Home',
+      seconds: 60,
+      mode: 'encode',
+      codec: 'h264',
+      flv: 'enhanced'
+    })) as { id: string }
+    expect(children[0].args.slice(-3)).deep.equals(['-f', 'flv', 'pipe:3'])
+    expect(publishers[0].url).equals('rtmp://127.0.0.1:1936/live/key-1.a')
+    const { publisher } = publishers[0]
+    publisher.take()
+    children[0].media!.write(
+      Buffer.concat([FLV_HEADER, flvTag(MSG.video, 0, [0x17, 0, 0, 0, 0])])
+    )
+    await turn()
+    expect(publisher.sent.map(tag => tag.type)).deep.equals([MSG.video])
+    publisher.sendTag = () => {
+      throw new Error('key-1.a: the RTMP connection is closed')
+    }
+    children[0].media!.write(flvTag(MSG.video, 33, [0x27, 1, 0, 0, 0]))
+    await turn()
+    await turn()
+    expect(children[0].killed).deep.equals(['SIGTERM'])
+    const status = (await actions['broadcast-status']({ id: sent.id })) as any
+    expect(
+      status.events.find((one: any) => one.event === 'closed').reason
+    ).equals('<key>: the RTMP connection is closed')
+  })
+
+  it('kills a send outright when asked, with no RTMP goodbye', async function () {
+    const { actions, children } = harness(child => {
+      child.progress(500_000)
+    })
+    const sent = (await actions['test-pattern-live']({
+      url: URL,
+      label: 'Home',
+      seconds: 60
+    })) as { id: string }
+    const stopped = (await actions['broadcast-stop']({
+      id: sent.id,
+      drop: true
+    })) as any
+    expect(children[0].killed).deep.equals(['SIGKILL'])
+    expect(stopped.events.at(-1)).deep.include({ event: 'stopped' })
   })
 
   it('says why when FFmpeg ends or sends nothing', async function () {
@@ -247,14 +377,34 @@ describe('the test pattern sent live', function () {
     expect(await refused({ label: 'Left', mode: 'copy' })).match(
       /label is one of Primary, Home/
     )
-    expect(await refused({ size: '640x360' })).match(
-      /size and fps are an encode’s/
+    for (const encodes of [
+      { size: '1280x720' },
+      { fps: 30 },
+      { codec: 'h264' },
+      { pixels: 'yuv420p' },
+      { flv: 'classic' }
+    ]) {
+      expect(await refused(encodes)).match(
+        /codec, size, fps, pixels and flv are an encode’s/
+      )
+    }
+    expect(await refused({ mode: 'encode', codec: 'vp9' })).match(
+      /codec is h264 or hevc/
     )
+    expect(await refused({ mode: 'encode', flv: 'new' })).match(
+      /flv is classic or enhanced/
+    )
+    expect(
+      await refused({ mode: 'encode', codec: 'hevc', flv: 'enhanced' })
+    ).match(/flv enhanced is for h264/)
     expect(await refused({ mode: 'encode', size: 'big' })).match(
       /size is <width>x<height>/
     )
     expect(await refused({ mode: 'encode', fps: 61 })).match(
       /fps is a whole number, 1 to 60/
+    )
+    expect(await refused({ mode: 'encode', pixels: 'rgb24' })).match(
+      /pixels is one of yuv420p, /
     )
   })
 
@@ -286,9 +436,77 @@ describe('the test pattern sent live', function () {
         startMs: 0,
         seconds: 5,
         out: 'rtmp://127.0.0.1:1935/a/b',
+        codec: 'hevc',
         size: '1280x720',
         fps: 30
       }).slice(0, 4)
     ).deep.equals(['-progress', 'pipe:1', '-stats_period', '2'])
+    const drawn = (pixels?: 'yuv422p10le'): string | undefined =>
+      encodeArgs({
+        label: 'Home',
+        startMs: 0,
+        seconds: 5,
+        out: 'rtmp://127.0.0.1:1935/a/b',
+        codec: 'h264',
+        size: '1280x720',
+        fps: 30,
+        pixels
+      })
+        .find(arg => arg.includes('format=yuv'))
+        ?.split('format=')
+        .at(-1)
+    expect(drawn()).equals('yuv420p')
+    expect(drawn('yuv422p10le')).equals('yuv422p10le')
+  })
+})
+
+describe('an FLV relayed to the ingest', function () {
+  const relay = (): {
+    media: PassThrough
+    publisher: FakePublisher
+    failures: string[]
+  } => {
+    const media = new PassThrough()
+    const publisher = new FakePublisher()
+    const failures: string[] = []
+    relayFlv(media, publisher, reason => failures.push(reason))
+    return { media, publisher, failures }
+  }
+
+  it('holds the tags until the ingest takes the publish, and closes at the end', async function () {
+    const { media, publisher, failures } = relay()
+    media.write(Buffer.concat([FLV_HEADER, flvTag(MSG.audio, 5, [1, 2])]))
+    media.end(flvTag(MSG.video, 9, [3]))
+    await turn()
+    await turn()
+    expect(publisher.sent).deep.equals([])
+    expect(publisher.closed).equals(0)
+    publisher.take()
+    await turn()
+    expect(publisher.sent.map(tag => tag.timestamp)).deep.equals([5, 9])
+    expect(publisher.closed).equals(1)
+    expect(failures).deep.equals([])
+  })
+
+  it('says once why the ingest refused, or what it read is no FLV', async function () {
+    const refused = relay()
+    refused.publisher.refuse(new Error('refused to publish'))
+    await turn()
+    refused.media.write(FLV_HEADER)
+    await turn()
+    expect(refused.failures).deep.equals(['refused to publish'])
+    expect(refused.publisher.closed).equals(1)
+    const junk = relay()
+    junk.media.write(Buffer.alloc(20))
+    await turn()
+    expect(junk.failures).deep.equals(['not an FLV stream'])
+  })
+
+  it('writes FFmpeg’s FLV to fd 3 in place of the ingest', function () {
+    expect(mediaToPipe(['-f', 'flv', 'rtmp://x/a/b'])).deep.equals([
+      '-f',
+      'flv',
+      'pipe:3'
+    ])
   })
 })

@@ -49,6 +49,16 @@ export function ConfirmSheet(props: ConfirmSheetProps): React.ReactElement {
   const insets = useInsets()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
+  // Done, it stays busy as it leaves, until it comes again.
+  const [done, setDone] = useState(false)
+  const [was, setWas] = useState(visible)
+  if (was !== visible) {
+    setWas(visible)
+    if (visible && done) {
+      setDone(false)
+      setBusy(false)
+    }
+  }
   const [before, after] = body.split('%s')
 
   const confirm = (): void => {
@@ -57,7 +67,7 @@ export function ConfirmSheet(props: ConfirmSheetProps): React.ReactElement {
     setError(undefined)
     onConfirm().then(
       () => {
-        setBusy(false)
+        setDone(true)
         onDone()
       },
       (caught: unknown) => {

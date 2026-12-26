@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
-import { CODEC_REFUSAL } from '../../common/api'
+import { STREAM_REFUSAL_PREFIXES } from '../../common/api'
 import {
   drainLiveController,
   drainPublishForTest,
@@ -51,7 +51,7 @@ describe('a live origin shared by API nodes', function () {
         '-f',
         'lavfi',
         '-i',
-        'testsrc2=size=160x90:rate=10:duration=9',
+        'testsrc2=size=1280x720:rate=10:duration=9',
         '-c:v',
         'libx265',
         '-preset',
@@ -280,7 +280,8 @@ describe('a live origin shared by API nodes', function () {
       streamApp: 'live',
       streamName: f.stream.key,
       streamPath: `/live/${f.stream.key}`,
-      videoCodec: 7
+      // The recording `stage` made is H.264: an HEVC camera is refused it.
+      videoCodec: 12
     })
     await f.begin()
     await new Promise(resolve => setTimeout(resolve, 300))
@@ -288,7 +289,8 @@ describe('a live origin shared by API nodes', function () {
     tickSamplerForTest()
     const refusal = events.find(
       event =>
-        event.type === 'publishEnded' && event.reason.startsWith(CODEC_REFUSAL)
+        event.type === 'publishEnded' &&
+        event.reason.startsWith(STREAM_REFUSAL_PREFIXES[1])
     )
     expect(refusal, 'the publish was refused').not.equals(undefined)
     await handleLiveEventForTest(refusal!, f.options)

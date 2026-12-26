@@ -12,11 +12,15 @@ import {
   FadeIn,
   FadeOut,
   FadingTransition,
+  type LayoutAnimationFunction,
+  type LayoutAnimationsValues,
   LinearTransition,
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withSequence,
   withTiming
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
@@ -144,6 +148,56 @@ const CROSS_FADE = FadingTransition.duration(160).reduceMotion(
   ReduceMotion.Never
 )
 
+/** How long a view takes to fade out where it was, and again to fade in. */
+const HALF = { duration: 80, reduceMotion: ReduceMotion.Never }
+/** Its move between the two, unseen. */
+const MOVE = { duration: 0, reduceMotion: ReduceMotion.Never }
+
+/**
+ * `CROSS_FADE` for the phones. Reanimated's own waits out the fade before it
+ * moves the view with a delay that reads the system's setting itself: in an
+ * app started with Reduce Motion on, which is when this one is given, there
+ * is no wait, and the view is seen to jump and only then to fade.
+ */
+class PhoneCrossFade extends FadingTransition {
+  build = (): LayoutAnimationFunction => (values: LayoutAnimationsValues) => {
+    'worklet'
+    const moved = (to: number): number =>
+      withDelay(HALF.duration, withTiming(to, MOVE), ReduceMotion.Never)
+    return {
+      initialValues: {
+        opacity: 1,
+        originX: values.currentOriginX,
+        originY: values.currentOriginY,
+        width: values.currentWidth,
+        height: values.currentHeight
+      },
+      animations: {
+        opacity: withSequence(
+          ReduceMotion.Never,
+          withTiming(0, HALF),
+          withTiming(1, HALF)
+        ),
+        originX: moved(values.targetOriginX),
+        originY: moved(values.targetOriginY),
+        width: moved(values.targetWidth),
+        height: moved(values.targetHeight)
+      }
+    }
+  }
+}
+const PHONE_CROSS_FADE = new PhoneCrossFade()
+
+/**
+ * The same on the web for lines and rows that go along with something drawn
+ * again in the same render. The web fades out in the first fifth, which must
+ * outlast two slow frames, or they are seen to vanish: `CROSS_FADE`'s 32 ms
+ * can fall between two.
+ */
+export const MOVE_FADE = FadingTransition.duration(320).reduceMotion(
+  ReduceMotion.Never
+)
+
 /**
  * A number behind what changes its look where it stands, an opacity or a mix
  * of two colours: it eases to each new one from where it is, a little faster
@@ -206,12 +260,13 @@ export function useEasedOpacity(
  * Motion on, it fades out where it was and in where it goes. On the web that
  * transition draws a view whose own size changed squashed, so there it is
  * given only in the render in which `arrangement`, which names what is above
- * it, changed.
+ * it, changed. `onWeb` is the cross-fade it takes there.
  */
 export function useMovedTransition(
-  arrangement: string
+  arrangement: string,
+  onWeb: BaseAnimationBuilder = CROSS_FADE
 ): BaseAnimationBuilder | undefined {
-  return useMovedTransitions({ only: arrangement }).only
+  return useMovedTransitions({ only: arrangement }, onWeb).only
 }
 
 /**
@@ -221,7 +276,8 @@ export function useMovedTransition(
  * more on top of it, so it is given one only when its own list changed.
  */
 export function useMovedTransitions<K extends string>(
-  arrangements: Record<K, string>
+  arrangements: Record<K, string>,
+  onWeb: BaseAnimationBuilder = CROSS_FADE
 ): Record<K, BaseAnimationBuilder | undefined> {
   const reduced = useMotionPreference(true)
   const last = useRef(arrangements)
@@ -230,11 +286,11 @@ export function useMovedTransitions<K extends string>(
     last.current = arrangements
   })
   const moves: Partial<Record<K, BaseAnimationBuilder>> = {}
-  for (const key of Object.keys(arrangements) as K[])
-    moves[key] =
-      reduced && (Platform.OS !== 'web' || was[key] !== arrangements[key])
-        ? CROSS_FADE
-        : undefined
+  for (const key of Object.keys(arrangements) as K[]) {
+    if (!reduced) moves[key] = undefined
+    else if (Platform.OS !== 'web') moves[key] = PHONE_CROSS_FADE
+    else moves[key] = was[key] === arrangements[key] ? undefined : onWeb
+  }
   return moves as Record<K, BaseAnimationBuilder | undefined>
 }
 

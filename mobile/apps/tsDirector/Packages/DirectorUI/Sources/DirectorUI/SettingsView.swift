@@ -241,7 +241,11 @@ public struct SettingsView: View {
           }
           .accessibilityIdentifier("settings-stream-framerate")
 
-          StreamBitrateRange(low: $draft.streamBitrateLow, high: $draft.streamBitrateHigh)
+          StreamBitrateRange(
+            low: $draft.streamBitrateLow,
+            high: $draft.streamBitrateHigh,
+            maximum: AppConfig.streamBitrateMaximum(for: draft.streamCodec)
+          )
         } header: {
           Text("Programme master stream")
         } footer: {
@@ -917,11 +921,14 @@ private struct NewTemplateSheet: View {
   }
 }
 
-/// The stream's low and high bitrate on one track: 1 to 10 Mbps in half-megabit steps, with the range
-/// the bitrate may move in shown in green between the two points.
+/// The stream's low and high bitrate on one track: 1 Mbps to the stream codec's ceiling (10 in HEVC,
+/// 15 in H.264) in half-megabit steps, with the range the bitrate may move in shown in green between
+/// the two points.
 private struct StreamBitrateRange: View {
   @Binding var low: Int
   @Binding var high: Int
+  let maximum: Int
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -929,16 +936,23 @@ private struct StreamBitrateRange: View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .accessibilityIdentifier("settings-stream-bitrate-value")
-      RangeSlider(
-        lower: Self.megabitBinding($low),
-        upper: Self.megabitBinding($high),
-        in: Double(AppConfig.streamBitrateMinimum) / 1_000_000 ... Double(AppConfig.streamBitrateMaximum) / 1_000_000,
-        step: Double(AppConfig.streamBitrateStep) / 1_000_000,
-        tint: .green,
-        lowerIdentifier: "settings-stream-bitrate-low",
-        upperIdentifier: "settings-stream-bitrate-high",
-        valueLabel: { "\(Self.megabits(Int(($0 * 1_000_000).rounded()))) megabits per second" }
-      )
+      // A codec change gives the track a new upper end: the points ease to their places on it, or,
+      // with Reduce Motion, the slider cross-fades to them.
+      ZStack {
+        RangeSlider(
+          lower: Self.megabitBinding($low),
+          upper: Self.megabitBinding($high),
+          in: Double(AppConfig.streamBitrateMinimum) / 1_000_000 ... Double(maximum) / 1_000_000,
+          step: Double(AppConfig.streamBitrateStep) / 1_000_000,
+          tint: .green,
+          lowerIdentifier: "settings-stream-bitrate-low",
+          upperIdentifier: "settings-stream-bitrate-high",
+          valueLabel: { "\(Self.megabits(Int(($0 * 1_000_000).rounded()))) megabits per second" }
+        )
+        .id(reduceMotion ? maximum : 0)
+        .transition(.opacity)
+      }
+      .animation(.easeOut(duration: reduceMotion ? 0.16 : 0.22), value: maximum)
     }
   }
 

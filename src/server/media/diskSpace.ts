@@ -30,6 +30,14 @@ export interface RoomToRecord {
   reason?: string
 }
 
+/** How every refusal for want of room begins, whatever its figures. */
+export const NO_ROOM = 'There is not enough room to record:'
+
+/** Whether a reason on a stream's row is that there is no room to record. */
+export function isNoRoom(reason: string | null): boolean {
+  return reason?.startsWith(NO_ROOM) === true
+}
+
 /**
  * Whether a new stream may start.
  *
@@ -45,7 +53,7 @@ export function roomToRecord(
   return {
     ok: false,
     reason:
-      `There is not enough room to record: ${gigabytes(free)} free, and ` +
+      `${NO_ROOM} ${gigabytes(free)} free, and ` +
       `${gigabytes(floorBytes)} is the floor. Something has to be deleted.`
   }
 }

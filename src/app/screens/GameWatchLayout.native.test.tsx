@@ -4,7 +4,7 @@ import React, { act, useContext, useRef } from 'react'
 import { Platform, View } from 'react-native'
 import { useSharedValue } from 'react-native-reanimated'
 
-import { mount, settle, unmount } from '../../test/gameFormDom'
+import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import type { Handoff } from '../components/handoff'
 import {
   scrollState,
@@ -17,6 +17,7 @@ import {
 import type { PinnedHead } from '../components/pinnedHead'
 import { usePinnedHead } from '../components/usePinnedHead.native'
 import { watchLayout } from '../layout/watch'
+import { ComingRows } from '../stream/ComingRows'
 import { GameWatchLayout } from './GameWatchLayout.native'
 import { watchHandoff } from './gameWatchLayoutProps'
 
@@ -201,6 +202,110 @@ describe('native event section and picture pinning', () => {
           !layout.short
         )
       })
+
+  it('draws the screen once as a row on it grows in, not on every frame of it', async () => {
+    asPhone()
+    const motion = preferMotion(false)
+    try {
+      const [width, height] = [402, 874]
+      let head!: PinnedHead
+      let renders = 0
+      let list!: (keys: string[]) => void
+      const layout = watchLayout({
+        width,
+        height,
+        chromeHeight: 108,
+        aspect: 16 / 9,
+        previous: 'stacked'
+      })
+      function Rows(): React.ReactElement {
+        const [keys, setKeys] = React.useState(['a'])
+        list = setKeys
+        const rows = React.useMemo(() => keys.map(key => ({ key })), [keys])
+        return (
+          <ComingRows rows={rows}>
+            {({ key }) => <div data-testid={`row-${key}`}>{key}</div>}
+          </ComingRows>
+        )
+      }
+      function Harness(): React.ReactElement {
+        renders += 1
+        head = usePinnedHead({
+          headerHeight: 48,
+          ready: true,
+          tab: 'watch',
+          anchorOnRow: false,
+          tail: 80,
+          onScroll: () => {}
+        })
+        return (
+          <GameWatchLayout
+            pinned={head}
+            head={<div>Event hero</div>}
+            player={<div data-testid="fixture-player">Picture</div>}
+            description={<div>Description</div>}
+            sections={<div>Event sections</div>}
+            highlightList={<div>Highlights</div>}
+            footer={<Rows />}
+            layout={layout}
+            short={layout.short}
+            sideBySide={false}
+            headerHeight={48}
+            tabsHeight={60}
+            height={height}
+          />
+        )
+      }
+      await mount(<Harness />)
+      const body = document.querySelector('[data-testid="eventTabContent"]')!
+      const band = document.querySelector('[data-testid="event-pill-band"]')!
+      const event = (y: number, tall: number): never => {
+        const made: unknown = {
+          nativeEvent: { layout: { x: 0, y, width, height: tall } }
+        }
+        return made as never
+      }
+      const layOut = async (
+        node: Element,
+        y: number,
+        tall: number
+      ): Promise<void> => {
+        await act(async () => {
+          ;(handler(node, 'onLayout') as (event: unknown) => void)(
+            event(y, tall)
+          )
+        })
+      }
+      const room = (): number =>
+        (head.spacer.style as { height: number }).height
+      await act(async () => {
+        head.screen.onLayout!(event(0, height))
+      })
+      await layOut(band, 200, 60)
+      // A page shorter than the screen: its room makes up what it lacks.
+      await layOut(body, 260, 300)
+      await act(async () => {
+        head.spacer.handleLayout!(event(0, room()))
+      })
+      await settle(100)
+      const before = { renders, room: room() }
+      expect(before.room).greaterThan(100)
+
+      await act(async () => {
+        list(['a', 'b'])
+      })
+      const row = document.querySelector('[data-testid="row-b"]')!
+      await layOut(row.parentElement!, 0, 72)
+      for (const grown of [12, 30, 46, 58, 66, 70, 72])
+        await layOut(body, 260, 300 + grown)
+      expect(renders, 'while it grows').equals(before.renders)
+      await settle(500)
+      expect(renders, 'once it stands').equals(before.renders + 1)
+      expect(room()).equals(before.room - 72)
+    } finally {
+      motion()
+    }
+  })
 
   it('lets the list run its full length again once the phone is upright after being held sideways', async () => {
     // The streaming screen turns an Android phone sideways under the game, and

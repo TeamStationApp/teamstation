@@ -14,12 +14,16 @@ import {
 } from 'fs'
 import type { Server } from 'net'
 
-import { CODEC_REFUSAL } from '../../common/api'
+import { STREAM_REFUSAL_PREFIXES } from '../../common/api'
+import { codecsFromInit } from '../media/codecString'
 import { KEEP_STREAM_TIMES } from '../media/ffmpeg'
 import { segmentPictureSec } from '../media/trackStarts'
 import {
+  avcHeaderOf,
+  type CodecFamily,
   configurationOfInit,
   type DecoderConfiguration,
+  headerConfiguration,
   type HeardPublish,
   hevcHeaderOf,
   publishDiffers,
@@ -27,6 +31,15 @@ import {
   type SilentSound,
   soundHeaderOf
 } from './decoderConfig'
+import {
+  type AvcFormat,
+  avcFormatOf,
+  formatRefusal,
+  type PictureSize,
+  pictureSizeOf,
+  sizeName,
+  sizeRefusal
+} from './pictureSize'
 import { playlistTail, type PlaylistView } from './playlistTail'
 import {
   FIRST_INIT,
@@ -83,8 +96,8 @@ interface NmsSession {
   isPublisher?: boolean
   /**
    * What the publisher said it is sending, from the stream's metadata. Not
-   * known when the publish starts — it arrives a moment later — so it is read
-   * on the sampler's first tick rather than at `postPublish`.
+   * known when the publish starts, since it arrives a moment later, and only a
+   * word ahead of the sequence header that shows it (`judge`).
    *
    * A number is a classic FLV codec id (7 is H.264, 12 is HEVC); enhanced RTMP
    * sends a four-character code instead.
@@ -120,6 +133,8 @@ interface NmsPacket {
   flags: number
   /** Milliseconds, on the publisher's clock. */
   dts: number
+  /** When the picture is shown, on the same clock. */
+  pts?: number
   /**
    * What a video packet says it carries, read as `videoCodec` is. Nought when
    * node-media-server could not read it.
@@ -136,7 +151,7 @@ interface NmsPacket {
  * life of the process, so a reconnect on the same key is handed the same one.
  */
 interface NmsBroadcast {
-  /** The session publishing now, as node-media-server keeps it. */
+  /** The session publishing now, as node-media-server keeps it: null for none. */
   publisher?: NmsSession | null
   donePublish?: (session: NmsSession) => void
   broadcastMessage?: (packet: NmsPacket) => void
@@ -220,7 +235,17 @@ export interface LiveSpec {
 }
 
 export type LiveEvent =
-  | { type: 'publishStarted'; key: string; liveStreamId: string }
+  | {
+      type: 'publishStarted'
+      key: string
+      liveStreamId: string
+      /**
+       * The sample-entry tag the writer gives the recording (`writerTag`),
+       * which the live video row is given at once: a recording keeps the
+       * codec it began with, so the tag never changes under a live row.
+       */
+      codecTag: VideoTag
+    }
   | {
       type: 'publishEnded'
       key: string
@@ -335,9 +360,9 @@ interface OutputRuntime {
   /** The segment number that wait was for. */
   awaitingNext?: number
   /**
-   * Since when that writer, knowing the publish is HEVC, has waited for its
-   * first picture. `CONFIGURATION_WAIT_MS` counts from here, not from the
-   * connection, so a publish slow to name its codec still gets to show headers.
+   * Since when that writer, its publish accepted, has waited for the first
+   * picture. `CONFIGURATION_WAIT_MS` counts from here, not from the connection,
+   * so a publish slow to show its sequence header still gets to show the rest.
    */
   awaitingHeadersSince?: number
   /**
@@ -376,6 +401,8 @@ interface OutputRuntime {
   stampSegments?: () => void
   /** Where the current writer's segments go; see `WriterPlacement`. */
   placement?: WriterPlacement
+  /** The codec of the publish that `child` was started on. */
+  writes?: CodecFamily
   /** First number owned by the writer being prepared or currently running. */
   firstSegmentNumber?: number
   /** What `finalSegments` last answered, and what that answer rested on. */
@@ -474,14 +501,19 @@ interface IngressRuntime {
   bytesPerSecond: number
   bytesAtLastTick: number
   session?: NmsSession
-  /** Whether the stream's codec has been looked at yet. Once per publish. */
-  codecChecked?: boolean
   /**
-   * The publish now on this key has shown it is HEVC, and the controller has
-   * heard of it. Until then it is only somebody connected: nothing is said of
-   * it, because a publish the ingest goes on to refuse was never a publish.
+   * The publish now on this key has shown it may be recorded (`judge`), and the
+   * controller has heard of it. Until then it is only somebody connected:
+   * nothing is said of it, because a publish the ingest goes on to refuse was
+   * never a publish.
    */
   accepted?: boolean
+  /**
+   * The codec of the recording the publish would join, as last read off the
+   * disk (`readRecording`), and once the publish is accepted, its own.
+   * Undefined for a recording with nothing in it, or none that can be read.
+   */
+  recording?: CodecFamily
   /**
    * Consecutive one-second ticks of "publishing, but no bytes". At
    * STALE_INGRESS_TICKS the publisher is taken to be a corpse whose socket
@@ -571,14 +603,21 @@ const exitHandledFor = new WeakMap<ChildProcess, Promise<void>>()
 const HLS_DRAIN_MS = 10_000
 const STALE_INGRESS_TICKS = 30
 /**
- * How long a writer on a recording, once the publish has shown it is HEVC,
- * waits for its first picture before it goes ahead on an init segment of its
- * own (`mustKnowPublish`). What the sequence headers say comes first, within a
- * moment of the publish. A publish that has not shown one by now has not said
- * it can share this recording's, and nothing it writes under its own name can
- * harm the recording. A publish that never shows HEVC never gets this far.
+ * How long a writer on a recording, once its publish has been accepted on its
+ * sequence header, H.264 or HEVC, waits for the first picture before it goes
+ * ahead on an init segment of its own (`mustKnowPublish`). Everything that says
+ * how the publish is configured comes ahead of that picture, within a moment of
+ * the publish. What is written under the writer's own name cannot harm the
+ * recording. A publish that never shows a sequence header never gets this far.
  */
 export const CONFIGURATION_WAIT_MS = 3000
+/**
+ * How long a publish's pictures may arrive with no sequence header before it
+ * is refused (`streamRefusal`). A header comes ahead of the first picture, so
+ * one that has not come by now is not coming, and nothing can decode the
+ * pictures without it.
+ */
+export const HEADER_WAIT_MS = 5000
 /**
  * How long after its first picture a publish that has shown no sound has to
  * show some (`soundMayFollow`). After this it is taken to have none, and gets a
@@ -717,8 +756,9 @@ function killByPid(pid: number | undefined, signal: NodeJS.Signals): void {
 
 /**
  * Observe even between sampler ticks, before deciding whether a key expires.
- * Only an accepted publish counts: until it has shown HEVC, its bytes may be
- * the handshake or a refused codec, and they count once it is accepted.
+ * Only an accepted publish counts: until its sequence header has shown it may
+ * be recorded, its bytes may be the handshake or a refused stream's, and they
+ * count once it is accepted.
  */
 function observeReceivedBytes(ingress: IngressRuntime): void {
   if (ingress.session == null || ingress.accepted !== true) return
@@ -1090,11 +1130,10 @@ function argsFor(entry: LiveEntry, output: OutputRuntime): string[] {
           '-shortest'
         ]),
     // Safari refuses HEVC tagged `hev1`, which is what a copy from RTMP is
-    // tagged by default, so every HLS track here is tagged `hvc1`. It is also
-    // why an H.264 publish is turned away rather than written: this tag and
-    // that codec cannot both be true.
+    // tagged by default, so an HEVC track here is tagged `hvc1`, and an H.264
+    // one `avc1`.
     '-tag:v',
-    'hvc1',
+    writerTag(entry),
     '-f',
     'hls',
     '-hls_time',
@@ -1213,6 +1252,9 @@ async function spawnPrepared(
   let installStamp: (() => void) | undefined
   let wallClock = (): number => Date.now()
   if (output.kind === 'hls') {
+    // The last writer is gone, so what the recording holds is settled now.
+    readRecording(entry)
+    if (showsItself(entry) && judge(entry)) return
     const next = nextSegmentNumber(entry.hlsDir)
     output.awaitingNext = next
     if (mustKnowPublish(entry, output, next)) {
@@ -1511,6 +1553,7 @@ async function spawnPrepared(
     return
   }
   output.child = child
+  output.writes = publishFamily(entry)
   output.spawned.add(child)
   let exitHandlingRan = (): void => {}
   exitHandledFor.set(
@@ -1698,12 +1741,12 @@ async function spawnPrepared(
  * the playlist's end off and corrects its last line, its init segment goes over
  * `init.mp4` once written and the origin can carry that to the Space, and
  * leaving lists a part-made segment. In a codec the recording cannot hold,
- * that loses every picture already here, and it is `pollSampler` that refuses
- * the publish, up to a second in. So a publish that has not shown it is HEVC
- * writes nothing, which leaves nothing to undo if it is refused or this
- * process dies first.
+ * that loses every picture already here, and only the publish's sequence header
+ * says which codec it is, some moments in. So a publish that has not been
+ * accepted on its header (`judge`) writes nothing, which leaves nothing to undo
+ * if it is refused or this process dies first.
  *
- * In HEVC, a publish configured differently from the recording does the same
+ * In the recording's codec, a publish configured differently does the same
  * damage, and the only thing that tells them apart is its sequence headers:
  * so a writer continuing a recording waits for the publish's first picture,
  * which the picture's headers come before. That ends in `needsOwnInit`, and
@@ -1717,7 +1760,7 @@ async function spawnPrepared(
  * a writer has to know whether to add one, and a sound header can follow the
  * first picture: see `soundMayFollow`.
  *
- * An HEVC publish loses no pictures by it. Its metadata arrives within a
+ * A publish loses no pictures by it. Its metadata arrives within a
  * moment, often before the key has been looked up, and any wait ends there
  * rather than at the sampler. The server replays its headers and everything
  * since the last keyframe to a reader that joins late, which leaves out only
@@ -1730,7 +1773,7 @@ function mustKnowPublish(
   next: number
 ): boolean {
   if (entry.ingress.session == null) return false
-  if (!shownHevc(entry)) return true
+  if (entry.ingress.accepted !== true) return true
   const heard = heardOf(entry)
   if (heard?.firstPictureAt != null) return soundMayFollow(entry, output, heard)
   if (next === 0 && (heard == null || soundIsKnown(heard.heard))) return false
@@ -1780,30 +1823,182 @@ function firstSilence(entry: LiveEntry): SilentSound | undefined {
   return heard == null ? undefined : silenceFor(undefined, heard.heard)
 }
 
-/** Whether the publish on a key has said what it carries, and that is HEVC. */
-function shownHevc(entry: LiveEntry): boolean {
-  const codec = entry.ingress.session?.videoCodec
-  if (codec == null || codec === 0 || codec === '') return false
-  return codecRefusal(codec) == null
+/**
+ * Judges the publish on a key: refuses it, accepts it, or leaves it undecided.
+ * Whether it refused.
+ *
+ * A publish is judged by the codec, the picture size and the colour format its
+ * latest video sequence header carries, against the codec of the recording it
+ * would join (`streamRefusal`), and only a header gets it accepted. Its metadata
+ * is no more than an early word: naming a codec known to be another
+ * (`OTHER_CODECS`) it is refused without waiting, and anything else is left for
+ * the header to say.
+ *
+ * It is asked whenever one of those can have changed: at a packet of a publish
+ * still undecided, at every sequence header unlike the last one, accepted or
+ * not, as the publish gets its key, and before each of its writers starts. The
+ * last two are also the only times the recording is read off the disk
+ * (`readRecording`), because only a writer changes what it holds. Everything
+ * else asked here is in memory, so what a publisher sends, however many
+ * headers, never costs a read.
+ */
+function judge(entry: LiveEntry): boolean {
+  const { ingress } = entry
+  if (ingress.session == null || !ingress.publishing) return false
+  const refusal = streamRefusal(entry)
+  if (refusal != null) {
+    refusePublish(entry, ingress.session, refusal)
+    return true
+  }
+  if (ingress.accepted !== true && showsItself(entry) && !followsUnread(entry))
+    acceptPublish(entry)
+  return false
 }
 
 /**
- * Tells the controller of a publish, once it has shown it is HEVC.
+ * Tells the controller of a publish, once it has shown it may be recorded.
  *
  * The publish connected a moment ago, but this is when it counts: what stamps
  * the camera as published, puts it on the air and starts its video's clock.
- * A publish refused for its codec never gets here, so there is nothing to take
- * back and a camera that only ever refused reads as never published.
+ * A refused publish never gets here, so there is nothing to take back and a
+ * camera that only ever refused reads as never published. The recording is in
+ * its codec from here on, so a header in the other one is refused.
  */
-function acceptIfHevc(entry: LiveEntry): void {
-  if (entry.ingress.accepted === true || !shownHevc(entry)) return
-  entry.ingress.accepted = true
+function acceptPublish(entry: LiveEntry): void {
+  const { ingress } = entry
+  ingress.accepted = true
+  ingress.recording = publishFamily(entry)
   requireConfig().onEvent({
     type: 'publishStarted',
     key: entry.key,
-    liveStreamId: entry.liveStreamId
+    liveStreamId: entry.liveStreamId,
+    codecTag: writerTag(entry)
   })
   report(entry)
+}
+
+/**
+ * Turns the publish on a key away with its message. One that was being recorded
+ * leaves its writer to finish the segment it was part way through, as a publish
+ * that ends does.
+ */
+function refusePublish(
+  entry: LiveEntry,
+  session: NmsSession,
+  refusal: string
+): void {
+  const { log, onEvent } = requireConfig()
+  log(`[live:${entry.liveStreamId}] ${refusal}`)
+  onEvent({ type: 'rejected', key: entry.key, reason: refusal })
+  endSubscribers(session)
+  forceCloseIngress(entry, refusal)
+  stopOutputs(entry, refusal, entry.ingress.accepted === true)
+  onEvent({
+    type: 'publishEnded',
+    key: entry.key,
+    liveStreamId: entry.liveStreamId,
+    reason: refusal
+  })
+  report(entry)
+}
+
+/**
+ * Whether the publish on a key has shown what it is: a sequence header of the
+ * codec its packets carry. One with no broadcast to hear has no header to wait
+ * for, as in `mustKnowPublish`, and its metadata is all there is.
+ */
+function showsItself(entry: LiveEntry): boolean {
+  const heard = heardOf(entry)
+  if (heard == null) return publishFamily(entry) != null
+  return heard.heard.hevcHeader != null || heard.heard.avcHeader != null
+}
+
+/**
+ * Whether the writer before this publish is still finishing a recording in the
+ * other codec, one that cannot be read yet: FFmpeg opens `init.mp4` empty and
+ * fills it as its first segment closes, or leaves nothing. The publish is judged
+ * once that writer has gone, which is when its own is started
+ * (`spawnPrepared`). One in the same codec may join whichever it turns out.
+ */
+function followsUnread(entry: LiveEntry): boolean {
+  const hls = hlsOutputOf(entry)
+  return (
+    entry.ingress.recording == null &&
+    hls?.child?.pid != null &&
+    hls.writes !== publishFamily(entry)
+  )
+}
+
+/**
+ * Reads the codec a recording is in off its `init.mp4`'s video sample entry, so
+ * that it outlives this process. An accepted publish whose recording says
+ * nothing yet keeps it to its own.
+ */
+function readRecording(entry: LiveEntry): void {
+  const { ingress } = entry
+  const own = ingress.accepted === true ? ingress.recording : undefined
+  let init: Buffer
+  try {
+    init = readFileSync(`${entry.hlsDir}/${FIRST_INIT}`)
+  } catch {
+    ingress.recording = own
+    return
+  }
+  try {
+    const video = codecsFromInit(init).find(track => track.kind === 'video')
+    ingress.recording =
+      video == null ? own : (familyOf(video.codec.slice(0, 4)) ?? own)
+  } catch {
+    ingress.recording = own
+  }
+}
+
+/** The codec the publish on a key is in, by its packets, else its metadata. */
+function publishFamily(entry: LiveEntry): CodecFamily | undefined {
+  const codec = heardOf(entry)?.codec ?? entry.ingress.session?.videoCodec
+  return codec == null || codec === '' ? undefined : familyOf(codec)
+}
+
+/**
+ * Why the publish on a key may not be recorded, or `null`: its codec, against
+ * the recording's (`refusalOf`), then its picture size (`sizeRefusal`), then an
+ * H.264 one's colour format (`formatRefusal`), all by its packets. A header
+ * whose SPS cannot be read is not refused for it: FFmpeg decides what it can
+ * record. Until its packets name a codec there is only its metadata's word,
+ * which is not held against the recording: an encoder that misnames its own
+ * codec there would be shut out of the recording it began. Nor is a word not
+ * known here, which may be another spelling of either codec.
+ *
+ * Last, pictures that have gone on for `HEADER_WAIT_MS` with no header at all.
+ * It is measured from picture to picture, so a publish that has stopped sending
+ * is left to `STALE_INGRESS_TICKS`.
+ */
+function streamRefusal(entry: LiveEntry): string | null {
+  const heard = heardOf(entry)
+  const said = entry.ingress.session?.videoCodec
+  const refusal =
+    heard != null && heard.codec == null
+      ? OTHER_CODECS.has(codecName(said ?? 0))
+        ? refusalOf(said, undefined)
+        : null
+      : refusalOf(heard?.codec ?? said, entry.ingress.recording)
+  if (refusal != null || heard == null) return refusal
+  const pictures =
+    (heard.size == null ? null : sizeRefusal(heard.size)) ??
+    (heard.format == null ? null : formatRefusal(heard.format))
+  if (pictures != null) return pictures
+  if ((heard.headerlessMs ?? 0) < HEADER_WAIT_MS || showsItself(entry)) {
+    return null
+  }
+  return `${STREAM_REFUSAL_PREFIXES[3]} Restart the camera or the encoder and try again.`
+}
+
+/** A recording's sample-entry tag, as the HLS writer is told it. */
+export type VideoTag = 'avc1' | 'hvc1'
+
+/** The HLS writer's `-tag:v`, for the codec of the publish it writes. */
+function writerTag(entry: LiveEntry): VideoTag {
+  return publishFamily(entry) === 'h264' ? 'avc1' : 'hvc1'
 }
 
 /**
@@ -1843,6 +2038,9 @@ function readConfiguration(
 /** Classic FLV's number for HEVC. */
 const FLV_CODEC_HEVC = 12
 
+/** `avc1` read as a big-endian number, as Enhanced RTMP's fourcc reaches us. */
+export const FOURCC_AVC = 0x61766331
+
 /**
  * Says which packets of a classic FLV HEVC publish are its header and its
  * keyframes.
@@ -1859,23 +2057,104 @@ function classifyClassicHevc(packet: NmsPacket): void {
   else if (packet.data[0] >> 4 === 1) packet.flags = 3
 }
 
-/** Keeps what a publish's packets say about it, for the writer deciding. */
-function hearPublish(watch: JumpWatch, packet: NmsPacket): void {
-  const heard = watch.heard.heard
+/**
+ * Says what an Enhanced RTMP H.264 packet is.
+ *
+ * node-media-server reads the Enhanced fourccs `av01`, `vp09` and `hvc1`, and
+ * leaves an `avc1` packet as nothing it knows: no codec, and the flags of a
+ * sound header, which it would keep as the stream's. Here it gets what the
+ * server gives the others: the fourcc as its codec, flags 2 for its sequence
+ * header and 3 or 4 for a keyframe or another picture, and for coded frames
+ * that carry a composition time, that time on its presentation time. Anything
+ * else, its metadata or the end of its sequence, gets 6, the flags the server
+ * gives HEVC's metadata and keeps nothing of.
+ */
+export function classifyEnhancedAvc(packet: NmsPacket): void {
+  const data = packet.data
+  if (data == null || data.length < 5 || (data[0] & 0x80) === 0) return
+  if (data.toString('latin1', 1, 5) !== 'avc1') return
+  const packetType = data[0] & 0x0f
+  const keyframe = ((data[0] >> 4) & 0x07) === 1
+  if (packetType === 0) {
+    packet.codec_id = FOURCC_AVC
+    packet.flags = 2
+  } else if (packetType === 1 || packetType === 3) {
+    packet.codec_id = FOURCC_AVC
+    packet.flags = keyframe ? 3 : 4
+    if (packetType === 1 && data.length >= 8) {
+      packet.pts = packet.dts + data.readIntBE(5, 3)
+    }
+  } else {
+    packet.codec_id = FOURCC_AVC
+    packet.flags = 6
+  }
+}
+
+/**
+ * Keeps what a publish's packets say about it, for the ingest judging it and
+ * the writer deciding. Whether the packet is a video sequence header that says
+ * something the last one did not.
+ */
+function hearPublish(watch: JumpWatch, packet: NmsPacket): boolean {
+  const { heard } = watch.heard
   // A packet's body is the server's own chunk buffer, as long as the longest
   // message so far and read into again by the next: this message is the first
   // `size` bytes of it, and they are copied.
   const body =
     packet.size == null ? packet.data : packet.data?.subarray(0, packet.size)
-  const kept = (part: Buffer | undefined): Buffer | undefined =>
-    part == null ? undefined : Buffer.from(part)
-  if (packet.flags === 2) {
-    heard.hevcHeader = kept(hevcHeaderOf(body)) ?? heard.hevcHeader
-  } else if (packet.flags === 0) {
-    heard.soundHeader = kept(soundHeaderOf(body)) ?? heard.soundHeader
-  } else if (packet.flags === 3) {
-    watch.heard.firstPictureAt ??= Date.now()
+  if (packet.flags === 2) return hearVideoHeader(watch.heard, packet, body)
+  if (packet.flags === 0) {
+    const sound = soundHeaderOf(body)
+    if (sound != null) heard.soundHeader = Buffer.from(sound)
+  } else if (packet.flags === 3 || packet.flags === 4) {
+    // The codec of a publish that has shown no header yet.
+    if (packet.codec_id != null && packet.codec_id !== 0) {
+      watch.heard.codec ??= codecName(packet.codec_id)
+    }
+    if (packet.flags === 3) watch.heard.firstPictureAt ??= Date.now()
+    if (heard.hevcHeader == null && heard.avcHeader == null) {
+      watch.heard.headerlessSince ??= Date.now()
+      watch.heard.headerlessMs = Date.now() - watch.heard.headerlessSince
+    }
   }
+  return false
+}
+
+/**
+ * Keeps a video sequence header: its codec, its parameter sets, its picture size
+ * and an H.264 one's colour format. One that repeats the last is known by its
+ * bytes and costs nothing more. One too short to configure anything still names
+ * its codec, and takes the place of a header in the other.
+ */
+function hearVideoHeader(
+  told: PublishHeard,
+  packet: NmsPacket,
+  body: Buffer | undefined
+): boolean {
+  const { heard } = told
+  const hevc = hevcHeaderOf(body)
+  const record = hevc ?? avcHeaderOf(body)
+  if (record == null) {
+    if (packet.codec_id == null || packet.codec_id === 0) return false
+    const codec = codecName(packet.codec_id)
+    if (codec === told.codec) return false
+    told.codec = codec
+    told.size = undefined
+    told.format = undefined
+    heard.hevcHeader = undefined
+    heard.avcHeader = undefined
+    return true
+  }
+  const last = hevc == null ? heard.avcHeader : heard.hevcHeader
+  if (last?.equals(record) === true) return false
+  const kept = Buffer.from(record)
+  told.codec = hevc == null ? 'avc1' : 'hvc1'
+  told.size = pictureSizeOf(hevc == null ? 'h264' : 'hevc', kept)
+  told.format = hevc == null ? avcFormatOf(kept) : undefined
+  heard.hevcHeader = hevc == null ? undefined : kept
+  heard.avcHeader = hevc == null ? kept : undefined
+  told.configuration = headerConfiguration(heard) ?? told.configuration
+  return true
 }
 
 /** Starts a waiting writer once it has heard what it waited for. */
@@ -1888,21 +2167,12 @@ function startIfKnown(entry: LiveEntry): void {
 }
 
 /**
- * Hears what a publish carries from its packets, for the writer waiting on it.
- *
- * A publisher that sends no `videocodecid` says it with its first video
- * packet, which also lets the sampler refuse one that is not HEVC.
+ * What a packet passed on settles: a publish still undecided is judged by it,
+ * and a writer waiting to hear what the publish carries starts.
  */
-function codecHeard(entry: LiveEntry, packet: NmsPacket): void {
-  const session = entry.ingress.session
-  if (session == null) return
-  const video = packet.flags >= 2 && packet.flags <= 4
-  if (video && packet.codec_id != null && packet.codec_id !== 0) {
-    if (session.videoCodec == null || session.videoCodec === 0) {
-      session.videoCodec = packet.codec_id
-    }
-  }
-  acceptIfHevc(entry)
+function packetHeard(entry: LiveEntry): void {
+  if (entry.ingress.session == null) return
+  if (entry.ingress.accepted !== true && judge(entry)) return
   startIfKnown(entry)
 }
 
@@ -2375,7 +2645,8 @@ export function promoteWriterInit(directory: string): boolean {
 
 /**
  * Whether these bytes are a whole init segment: top-level boxes that end
- * exactly at the end of the file, one of them a `moov` that configures HEVC.
+ * exactly at the end of the file, one of them a `moov` that configures H.264 or
+ * HEVC.
  */
 function isWholeInit(bytes: Buffer): boolean {
   let at = 0
@@ -2811,38 +3082,9 @@ function pollSampler(): void {
     observeReceivedBytes(ingress)
     const currentInBytes = ingress.session?.inBytes ?? 0
     if (ingress.publishing) {
-      if (ingress.codecChecked !== true && ingress.session != null) {
-        const refusal = codecRefusal(ingress.session.videoCodec)
-        if (refusal != null) {
-          ingress.codecChecked = true
-          requireConfig().log(`[live:${entry.liveStreamId}] ${refusal}`)
-          requireConfig().onEvent({
-            type: 'rejected',
-            key: entry.key,
-            reason: refusal
-          })
-          endSubscribers(ingress.session)
-          forceCloseIngress(entry, refusal)
-          stopOutputs(entry, refusal)
-          requireConfig().onEvent({
-            type: 'publishEnded',
-            key: entry.key,
-            liveStreamId: entry.liveStreamId,
-            reason: refusal
-          })
-          report(entry)
-          continue
-        }
-        // Either it is HEVC, or the metadata has not arrived yet and the next
-        // tick will look again.
-        if (
-          ingress.session.videoCodec != null &&
-          ingress.session.videoCodec !== 0
-        ) {
-          ingress.codecChecked = true
-          acceptIfHevc(entry)
-        }
-      }
+      // Refused, accepted, or not shown enough yet, and the next packet or
+      // tick will look again.
+      if (judge(entry)) continue
       startIfKnown(entry)
       const delta = currentInBytes - ingress.bytesAtLastTick
       ingress.bytesPerSecond = delta > 0 ? delta : 0
@@ -2910,27 +3152,66 @@ function pollSampler(): void {
  */
 
 /**
- * Ends the sessions reading a stream. Ours are the ffmpeg children; there is
- * never anybody else on the RTMP side.
- */
-/**
- * Why a stream is not one we can take, or `null` when it is.
+ * Why a publish in `codec` may not be recorded onto a recording that began in
+ * `recording` (undefined for one with nothing on disk yet), or `null` when it
+ * may.
  *
- * TeamStation stores HEVC and nothing else, and both legs of the split are a
- * copy — so a stream in the wrong codec cannot be salvaged downstream, and the
- * only kind thing to do is say so at once rather than record something no
- * browser here will play.
+ * TeamStation stores H.264 and HEVC, and both legs of the split are a copy, so
+ * a stream in another codec cannot be salvaged downstream, and the only kind
+ * thing to do is say so at once. A recording keeps the codec it began with:
+ * every part of it plays in the one player, and a reconnect or a camera
+ * swapped onto the same angle in the other codec is turned away rather than
+ * written beside it.
  */
-export function codecRefusal(
-  codec: number | string | undefined
+export function refusalOf(
+  codec: number | string | undefined,
+  recording: CodecFamily | undefined
 ): string | null {
   if (codec == null || codec === 0 || codec === '') return null
   const name = codecName(codec)
-  if (name === 'hvc1' || name === 'hev1') return null
-  if (name === 'avc1') {
-    return `${CODEC_REFUSAL} This stream is H.264 — change the encoder to HEVC and start it again.`
+  const family = familyOf(name)
+  if (family == null) {
+    return `${STREAM_REFUSAL_PREFIXES[0]} This stream is ${name}, which it cannot store.`
   }
-  return `${CODEC_REFUSAL} This stream is ${name}, which it cannot store.`
+  if (recording != null && recording !== family) {
+    return `${STREAM_REFUSAL_PREFIXES[1]} ${FAMILY_NAMES[recording]} and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.`
+  }
+  return null
+}
+
+/** How a refusal names each codec. */
+const FAMILY_NAMES: Record<CodecFamily, string> = {
+  hevc: 'HEVC',
+  h264: 'H.264'
+}
+
+/** The names each codec goes by: its sample entries, and the words for it. */
+const FAMILY_OF = new Map<string, CodecFamily>([
+  ['hvc1', 'hevc'],
+  ['hev1', 'hevc'],
+  ['hevc', 'hevc'],
+  ['h265', 'hevc'],
+  ['avc1', 'h264'],
+  ['avc3', 'h264'],
+  ['h264', 'h264']
+])
+
+/** What metadata calls the codecs that are neither, as `codecName` folds it. */
+const OTHER_CODECS = new Set([
+  'av01',
+  'av1',
+  'vp08',
+  'vp8',
+  'vp09',
+  'vp9',
+  'vvc1',
+  'vvc',
+  'h266'
+])
+
+/** Which of the two codecs a publish or a sample entry names, if either. */
+export function familyOf(codec: number | string): CodecFamily | undefined {
+  return FAMILY_OF.get(codecName(codec))
 }
 
 /**
@@ -2960,6 +3241,10 @@ export function codecName(codec: number | string): string {
   return `codec ${String(codec)}`
 }
 
+/**
+ * Ends the sessions reading a stream. Ours are the ffmpeg children; there is
+ * never anybody else on the RTMP side.
+ */
 function endSubscribers(session: NmsSession): void {
   const subscribers = session.broadcast?.subscribers
   if (subscribers == null) return
@@ -3025,16 +3310,35 @@ function replaceQuietPublisher(entry: LiveEntry, session: NmsSession): void {
 /** What the publisher on a broadcast has shown of itself. */
 interface PublishHeard {
   heard: HeardPublish
+  /**
+   * The codec its video packets carry (`codecName`): its latest sequence
+   * header's, or before any, its first picture's.
+   */
+  codec?: string
+  /** The picture size in its latest sequence header, where it can be read. */
+  size?: PictureSize
+  /** The colour format in it, for H.264, where it can be read. */
+  format?: AvcFormat
+  /** The parameter sets of its latest sequence header that had any to read. */
+  configuration?: string
   /** When its first keyframe arrived: its picture's headers are all in. */
   firstPictureAt?: number
+  /** When its first picture with no sequence header before it arrived. */
+  headerlessSince?: number
+  /** How long such pictures have gone on, as of the latest of them. */
+  headerlessMs?: number
 }
 
 /** What the ingest keeps beside each broadcast it has wrapped. */
 interface JumpWatch {
+  /** node-media-server's own, which every session on the path is handed. */
+  broadcast: NmsBroadcast
   detector: JumpDetector
   /** The stream whose publisher is on it now, once a key says which. */
   entry?: LiveEntry
   heard: PublishHeard
+  /** Takes a packet of its publisher's (`openLine`). */
+  hear: (packet: NmsPacket) => void
 }
 const WRAPPED = Symbol('jump watch')
 type WatchedBroadcast = NmsBroadcast & { [WRAPPED]?: JumpWatch }
@@ -3076,14 +3380,22 @@ function makeHeard(): PublishHeard {
  * a publisher's sequence headers can follow within that look-up, and it sends
  * them once. A classic HEVC header left unread is one a late reader never
  * gets, and a recording with no header to compare has only a guess to go on.
+ *
+ * From here on the broadcast takes no packet itself. node-media-server hands
+ * every session on a path the same one, and passes on whatever each sends: a
+ * second encoder's packets after it has been told the key is taken, and a
+ * reader's too. Only the publisher has a way in (`openLine`), so nobody else's
+ * header, picture or sound is judged as its, recorded, or kept for a reader.
  */
 function wrapBroadcast(raw: NmsBroadcast): JumpWatch {
   const broadcast = raw as WatchedBroadcast
   const known = broadcast[WRAPPED]
   if (known != null) return known
   const watch: JumpWatch = {
+    broadcast,
     detector: jumpDetector(requireConfig().segmentSeconds * 1000),
-    heard: makeHeard()
+    heard: makeHeard(),
+    hear: () => undefined
   }
   broadcast[WRAPPED] = watch
   const pass = broadcast.broadcastMessage?.bind(broadcast)
@@ -3109,13 +3421,25 @@ function wrapBroadcast(raw: NmsBroadcast): JumpWatch {
     }
     watch.heard.heard.says = { noSound: sound === 0 || sound === '' }
   }
-  broadcast.broadcastMessage = packet => {
+  broadcast.broadcastMessage = () => undefined
+  watch.hear = packet => {
     classifyClassicHevc(packet)
-    hearPublish(watch, packet)
+    classifyEnhancedAvc(packet)
+    const { size, configuration } = watch.heard
+    const newHeader = hearPublish(watch, packet)
     const entry = watch.entry
     if (entry == null) {
       passOn(packet)
       return
+    }
+    if (newHeader) {
+      if (judge(entry)) return
+      cutAtNewConfiguration(
+        entry,
+        broadcast,
+        { size, configuration },
+        watch.heard
+      )
     }
     const video = packet.flags === 3 || packet.flags === 4
     const jump = watch.detector.feed({
@@ -3135,7 +3459,7 @@ function wrapBroadcast(raw: NmsBroadcast): JumpWatch {
     }
     passOn(packet)
     // After passing it on, which is where its metadata is read.
-    codecHeard(entry, packet)
+    packetHeard(entry)
   }
   broadcast.donePublish = session => {
     // As node-media-server's own: only the session publishing ends the
@@ -3147,10 +3471,29 @@ function wrapBroadcast(raw: NmsBroadcast): JumpWatch {
       watch.detector.reset()
       watch.heard = makeHeard()
       if (watch.entry != null) forgetCut(watch.entry)
+      // The next publish here is the stream's once its key says so. One on
+      // another spelling of the same key may never be, and must not cut the
+      // writer of the publish that is.
+      watch.entry = undefined
     }
     done?.(session)
   }
   return watch
+}
+
+/**
+ * Gives a publish its way into the broadcast on its path: a view of it that
+ * takes this session's packets, for as long as this session is its publisher.
+ * What a publisher just closed had still sent in the same read goes nowhere,
+ * or the server would keep it for the next publish on the key.
+ */
+function openLine(session: NmsSession, raw: NmsBroadcast): void {
+  const watch = wrapBroadcast(raw)
+  const line = Object.create(watch.broadcast) as NmsBroadcast
+  line.broadcastMessage = packet => {
+    if (watch.broadcast.publisher === session) watch.hear(packet)
+  }
+  session.broadcast = line
 }
 
 function hlsOutputOf(entry: LiveEntry): OutputRuntime | undefined {
@@ -3163,23 +3506,86 @@ function forgetCut(entry: LiveEntry): void {
   if (hls != null) hls.respawnAtKeyframe = false
 }
 
-/**
- * Ends the HLS writer at a jump, before the packet after the gap reaches it.
- *
- * Its reader alone is closed, so its FFmpeg reads the end of its input at the
- * last picture before the gap, closes the segment that ends there and exits;
- * an onward destination reads on. The output drains as it does when its
- * publisher goes, and waits for the next keyframe to start the next writer,
- * which carries the playlist on behind a discontinuity at the wall clock
- * (`playlistContinuation`, `placeFromFrameWalls`). The pictures between the
- * gap and that keyframe are not written. A writer that is already finishing,
- * or not running, has nothing to cut.
- */
+/** Ends the HLS writer at a jump, before the packet after the gap reaches it. */
 function cutAtJump(
   entry: LiveEntry,
   broadcast: NmsBroadcast,
   packet: NmsPacket
 ): void {
+  cutWriter(
+    entry,
+    broadcast,
+    `the publish jumped at ${String(packet.dts)} ms: the HLS writer is cut there`
+  )
+}
+
+/**
+ * Ends the HLS writer where a publish changes how its picture is encoded
+ * without reconnecting, its size or anything else in its parameter sets, before
+ * the new sequence header reaches it. Its init segment holds the old parameter
+ * sets, which the pictures to come cannot be decoded with. The next writer sees
+ * a publish configured differently and starts a part of its own, as for one
+ * that reconnected (`needsOwnInit`).
+ *
+ * Only the parameter sets count, as they do there: a header that lists them in
+ * another order, or changes only its SEI, cuts nothing, and neither does one
+ * with none to read. A camera that changes them again and again gets at most
+ * one part per keyframe, whatever it sends between two: a writer already cut
+ * is not cut again, and the next starts at a keyframe, once the last has exited.
+ *
+ * Pictures of the old header are never replayed behind the new one. A writer
+ * being started on the old header is started again, and one whose FFmpeg has
+ * yet to read a packet is ended outright: it has written nothing, and would
+ * read the new header.
+ */
+function cutAtNewConfiguration(
+  entry: LiveEntry,
+  broadcast: NmsBroadcast,
+  from: Pick<PublishHeard, 'configuration' | 'size'>,
+  to: PublishHeard
+): void {
+  if (from.configuration == null || from.configuration === to.configuration) {
+    return
+  }
+  broadcast.flvGopCache?.clear()
+  broadcast.rtmpGopCache?.clear()
+  const hls = hlsOutputOf(entry)
+  if (hls?.preparing === true && hls.child == null) {
+    hls.stopGeneration += 1
+    hls.spawnAgain = true
+    return
+  }
+  const sizes = [from, to].map(({ size }) =>
+    size == null ? 'an unknown size' : sizeName(size)
+  )
+  const readers = cutWriter(
+    entry,
+    broadcast,
+    sizes[0] === sizes[1]
+      ? `the encoding of the picture changed, still ${sizes[1]}: the HLS writer is cut there`
+      : `the picture changed from ${sizes[0]} to ${sizes[1]}: the HLS writer is cut there`
+  )
+  if (hls != null && readers === 0) stopOutput(hls)
+}
+
+/**
+ * Ends the HLS writer, for the next to start at the next keyframe. How many
+ * readers it had, or undefined with no writer to cut.
+ *
+ * Its reader alone is closed, so its FFmpeg reads the end of its input at the
+ * last picture before the cut, closes the segment that ends there and exits;
+ * an onward destination reads on. The output drains as it does when its
+ * publisher goes, and waits for the next keyframe to start the next writer,
+ * which carries the playlist on behind a discontinuity at the wall clock
+ * (`playlistContinuation`, `placeFromFrameWalls`). The pictures between the
+ * cut and that keyframe are not written. A writer that is already finishing,
+ * or not running, has nothing to cut.
+ */
+function cutWriter(
+  entry: LiveEntry,
+  broadcast: NmsBroadcast,
+  why: string
+): number | undefined {
   const hls = hlsOutputOf(entry)
   if (
     hls == null ||
@@ -3190,20 +3596,20 @@ function cutAtJump(
     hls.state === 'stopped' ||
     !entry.ingress.publishing
   ) {
-    return
+    return undefined
   }
-  requireConfig().log(
-    `[live:${entry.liveStreamId}] the publish jumped at ${String(packet.dts)} ms: the HLS writer is cut there`
-  )
+  requireConfig().log(`[live:${entry.liveStreamId}] ${why}`)
+  let readers = 0
   const subscribers = broadcast.subscribers
   for (const [id, subscriber] of subscribers ?? []) {
     if (subscriber.streamQuery?.writer !== 'hls') continue
+    readers += 1
     try {
       subscriber.close?.()
     } catch {
       // The drain timer takes a writer that will not go.
     }
-    // Closed now, not when its socket says so: the packet after the gap
+    // Closed now, not when its socket says so: the packet after the cut
     // must not reach it.
     subscribers?.delete(id)
   }
@@ -3212,16 +3618,17 @@ function cutAtJump(
   broadcast.flvGopCache?.clear()
   broadcast.rtmpGopCache?.clear()
   report(entry)
+  return readers
 }
 
 /**
  * Takes a publisher on.
  *
- * node-media-server fires `postPublish` *before* its own "already has a
- * publisher" check, so a second encoder lands here even though the new
- * session is about to be rejected. Keeping the first one is what stops two
- * sets of ffmpeg children fighting over one destination key. A first one that
- * had gone quiet was already replaced by `replaceQuietPublisher`.
+ * A second encoder on the same address never gets here (`publishArrived`). One
+ * that spells the address another way has a broadcast to itself, and does.
+ * Keeping the first one is what stops two sets of ffmpeg children fighting over
+ * one destination key. A first one that had gone quiet was already replaced by
+ * `replaceQuietPublisher`.
  */
 function accept(entry: LiveEntry, session: NmsSession): void {
   const { log } = requireConfig()
@@ -3234,7 +3641,6 @@ function accept(entry: LiveEntry, session: NmsSession): void {
   entry.ingress.session = session
   entry.ingress.bytesObserved = 0
   entry.ingress.publishing = true
-  entry.ingress.codecChecked = false
   entry.ingress.accepted = false
   entry.ingress.bytesAtLastTick = session.inBytes ?? 0
   entry.ingress.bytesReceived = session.inBytes ?? 0
@@ -3242,7 +3648,9 @@ function accept(entry: LiveEntry, session: NmsSession): void {
   entry.ingress.bytesPerSecond = 0
   entry.ingress.zeroByteTicks = 0
   watchForJumps(entry, session.broadcast)
-  acceptIfHevc(entry)
+  readRecording(entry)
+  // Its header may have come while its key was looked up.
+  if (showsItself(entry) && judge(entry)) return
   startOutputs(entry)
 }
 
@@ -3319,7 +3727,9 @@ export function keyFromSession(
  *
  * Synchronous up to the lookup, because the server checks for a publisher
  * already on the path the moment this returns: a quiet one has to be released
- * before then for the newcomer to get through.
+ * before then for the newcomer to get through. A newcomer that finds one still
+ * there is about to be rejected, and is left at that: its key is not looked up,
+ * so nothing is said on the row of the camera that holds it.
  */
 function publishArrived(session: NmsSession): void {
   const { app, log } = requireConfig()
@@ -3331,7 +3741,15 @@ function publishArrived(session: NmsSession): void {
   }
   const entry = entries.get(key)
   if (entry != null) replaceQuietPublisher(entry, session)
-  if (session.broadcast != null) wrapBroadcast(session.broadcast)
+  if (session.broadcast != null) {
+    const { publisher } = session.broadcast
+    if (publisher != null && publisher !== session) {
+      const stream = entry == null ? '' : `:${entry.liveStreamId}`
+      log(`[live${stream}] second publisher ignored`)
+      return
+    }
+    openLine(session, session.broadcast)
+  }
   const resolve = requireConfig().resolve
   // Cached keys also need current authority before each new connection.
   if (entry != null && resolve == null) {
@@ -3362,6 +3780,17 @@ function publishArrived(session: NmsSession): void {
         refuse(session, key)
         return
       }
+      // It left while its key was looked up. Taken on now, it would hold the
+      // key against the camera that came back in the meantime.
+      if (
+        session.broadcast != null &&
+        session.broadcast.publisher !== session
+      ) {
+        log(
+          `[live:${resolved.liveStreamId}] the publisher left while its key was looked up`
+        )
+        return
+      }
       accept(resolved, session)
     },
     (error: unknown) => {
@@ -3369,6 +3798,14 @@ function publishArrived(session: NmsSession): void {
       refuse(session, key)
     }
   )
+}
+
+/**
+ * node-media-server's `prePlay`: a reader is about to join a broadcast, which
+ * may have had no publish yet. Wrapped, it takes nothing the reader sends.
+ */
+function readerArrived(session: NmsSession): void {
+  if (session.broadcast != null) wrapBroadcast(session.broadcast)
 }
 
 /** node-media-server's `donePublish`: the publisher on a path has gone. */
@@ -3427,6 +3864,7 @@ export function startIngest(): boolean {
     return false
   }
 
+  nmsInstance.on('prePlay', readerArrived)
   nmsInstance.on('postPublish', publishArrived)
   nmsInstance.on('donePublish', publishGone)
   publishEmitter = (
@@ -3462,6 +3900,7 @@ export function startIngest(): boolean {
     nmsInstance.run()
   } catch (error) {
     log(`live ingest failed to start: ${String(error)}`)
+    publishEmitter.off('prePlay', readerArrived)
     publishEmitter.off('postPublish', publishArrived)
     publishEmitter.off('donePublish', publishGone)
     publishEmitter = undefined
@@ -3674,6 +4113,7 @@ export function stopIngest(): void {
       listener.close(() => undefined)
     }
   }
+  publishEmitter?.off('prePlay', readerArrived)
   publishEmitter?.off('postPublish', publishArrived)
   publishEmitter?.off('donePublish', publishGone)
   publishEmitter = undefined
@@ -3725,7 +4165,7 @@ export interface TestSession {
   streamName?: string
   streamPath?: string
   inBytes?: number
-  videoCodec?: number
+  videoCodec?: number | string
   audioCodec?: number | string
   close?: () => void
   socket?: { destroy?: () => void }
@@ -3775,7 +4215,6 @@ export function forcePublishForTest(key: string, publishing: boolean): void {
   if (entry == null) return
   if (publishing && !entry.ingress.publishing) {
     entry.ingress.publishing = true
-    entry.ingress.codecChecked = false
     entry.ingress.accepted = true
     entry.ingress.bytesAtLastTick = 0
     entry.ingress.bytesReceived = 0
@@ -3785,7 +4224,8 @@ export function forcePublishForTest(key: string, publishing: boolean): void {
     requireConfig().onEvent({
       type: 'publishStarted',
       key: entry.key,
-      liveStreamId: entry.liveStreamId
+      liveStreamId: entry.liveStreamId,
+      codecTag: writerTag(entry)
     })
     startOutputs(entry)
   } else if (!publishing && entry.ingress.publishing) {

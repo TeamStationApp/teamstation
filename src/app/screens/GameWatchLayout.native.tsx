@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnUI } from 'react-native-worklets'
 
+import { ContentEase } from '../components/contentEase'
 import {
   useNavAnimatedScroll,
   useNavCompactScroll
@@ -239,9 +240,11 @@ export function GameWatchLayout(
               width: columnWidth
             }}
           >
-            {short ? description : null}
-            {highlightList}
-            {footer}
+            <ContentEase.Provider value={pinned.content.ease}>
+              {short ? description : null}
+              {highlightList}
+              {footer}
+            </ContentEase.Provider>
           </Scroller>
         </SlidingContent>
         <PinnedSpacer

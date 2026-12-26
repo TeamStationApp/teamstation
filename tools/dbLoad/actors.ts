@@ -898,13 +898,13 @@ export const spawnTestPattern: SpawnPattern = (url, seconds) =>
       url,
       '--duration',
       String(seconds),
+      // The ingest hangs up on less than 720p. H.264 costs the sender least.
       '--size',
-      '320x180',
+      '1280x720',
       '--rate',
       '10',
-      // The ingest takes HEVC and hangs up on anything else.
       '--codec',
-      'libx265'
+      'libx264'
     ],
     { stdio: 'ignore' }
   )

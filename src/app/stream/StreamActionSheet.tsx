@@ -21,6 +21,7 @@ function labelOf(action: PhoneStreamAction): string {
 }
 
 export interface StreamActionSheetProps {
+  visible: boolean
   client: TeamStationClient
   gameId: string
   stream: LiveStream
@@ -31,6 +32,7 @@ export interface StreamActionSheetProps {
   onClose: () => void
   /** After an action changed the camera, so the list is read again. */
   onChanged: () => void
+  onDismiss?: () => void
 }
 
 /**
@@ -43,7 +45,8 @@ export interface StreamActionSheetProps {
 export function StreamActionSheet(
   props: StreamActionSheetProps
 ): React.ReactElement {
-  const { client, gameId, stream, mine, elsewhere, onClose, onChanged } = props
+  const { visible, client, gameId, stream, mine, elsewhere } = props
+  const { onClose, onChanged, onDismiss } = props
   const styles = getStyles(useTheme())
   const [armed, setArmed] = useState<PhoneStreamAction | undefined>(undefined)
   const [busy, setBusy] = useState(false)
@@ -86,7 +89,13 @@ export function StreamActionSheet(
   }
 
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={onClose}>
+    <Modal
+      transparent
+      animationType="slide"
+      visible={visible}
+      onRequestClose={onClose}
+      onDismiss={onDismiss}
+    >
       <View style={styles.scrim}>
         <Pressable
           accessibilityLabel={lstrings.stream_upload_cancel}

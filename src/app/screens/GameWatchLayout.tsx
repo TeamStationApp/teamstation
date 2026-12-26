@@ -47,12 +47,22 @@ export function GameWatchLayout(
   const pageNav = useNavListScroll(true, useActiveRef(pinned.screen.scrollRef))
   const paneNav = useNavCompactScroll(sideBySide)
   const listRef = useRef<HTMLElement | null>(null)
+  const listed = useRef<HTMLDivElement>(null)
+  // The pane reaches down to the window's end, and scrolls only while its
+  // content is taller than that. A pane as short as its content would
+  // otherwise show a scrollbar, and cut, whatever is drawn past that end for a
+  // moment: a row fading where it stood as the content under it moves up.
   const fitList = useCallback(() => {
     const node = listRef.current
     if (node == null || typeof node.getBoundingClientRect !== 'function') return
-    const room = window.innerHeight - node.getBoundingClientRect().top
-    node.style.maxHeight = `${Math.max(120, Math.round(room))}px`
-  }, [])
+    // Read before any write: read after one, the content's height would lay
+    // the page out again on every scroll.
+    const top = node.getBoundingClientRect().top
+    const tall = sideBySide ? listed.current?.offsetHeight : undefined
+    const room = Math.max(120, Math.round(window.innerHeight - top))
+    node.style.maxHeight = `${room}px`
+    if (tall != null) node.style.overflowY = tall > room ? 'auto' : 'visible'
+  }, [sideBySide])
   const attachPane = useCallback(
     (node: HTMLDivElement | null) => {
       listRef.current = node
@@ -61,6 +71,30 @@ export function GameWatchLayout(
     [fitList]
   )
   const paneInput = useNavScrollInput(paneNav, attachPane)
+  useLayoutEffect(() => {
+    if (
+      !sideBySide ||
+      listed.current == null ||
+      typeof ResizeObserver === 'undefined'
+    )
+      return
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      // In the next frame: a scrollbar that comes makes the content narrower.
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(fitList)
+    })
+    observer.observe(listed.current)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [fitList, sideBySide])
+  // A window made shorter leaves the content's own height as it was, so the
+  // observer above hears nothing of it.
+  useLayoutEffect(() => {
+    if (sideBySide) fitList()
+  }, [fitList, headerHeight, height, sideBySide, tabsHeight])
   // Side by side the list pane scrolls by itself, and its list follows that.
   const pane = usePageScrollSource()
   const { attachElement } = pane
@@ -149,15 +183,17 @@ export function GameWatchLayout(
               overflowY: sideBySide ? 'auto' : 'visible'
             }}
           >
-            {short ? description : null}
-            {pagedList === true ? (
-              <Published source={pane} inert={!sideBySide}>
-                {highlightList}
-              </Published>
-            ) : (
-              highlightList
-            )}
-            {footer}
+            <div ref={listed} style={{ display: 'flow-root' }}>
+              {short ? description : null}
+              {pagedList === true ? (
+                <Published source={pane} inert={!sideBySide}>
+                  {highlightList}
+                </Published>
+              ) : (
+                highlightList
+              )}
+              {footer}
+            </div>
           </div>
         </SlidingContent>
         <PinnedSpacer

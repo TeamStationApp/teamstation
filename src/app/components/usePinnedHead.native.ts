@@ -821,15 +821,20 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   /**
    * A box in the content starts to ease its height by `change` over `ms`.
    * A shrink gets its room now, so the page is not pulled up under the
-   * viewer as the content goes; once the last ease ends, the room is sized
-   * once for where everything came to rest.
+   * viewer as the content goes, and boxes that shrink in one commit each add
+   * theirs; once the last ease ends, the room is sized once for where
+   * everything came to rest.
    */
   const easeContent = useCallback(
     (change: number, ms: number): void => {
       if (pending.current != null || lastAnchor.current == null) return
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
       const following = followingEnd()
-      if (change < 0 && !following) setSpace(spaceNow.current - change)
+      if (change < 0 && !following) {
+        // Counted here as well: the next box may tell before a render does.
+        spaceNow.current -= change
+        setSpace(spaceNow.current)
+      }
       if (following) {
         // A release's re-sends would take the page back to the end it knew.
         clearTimers()

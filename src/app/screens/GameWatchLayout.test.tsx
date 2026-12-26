@@ -289,12 +289,15 @@ describe('browser event pane in pill pages', function () {
       page = useContext(PageScrollContext)
       return null
     }
+    let shorten!: (height: number) => void
     function Watch(props: {
       sideways: boolean
       pagedList: boolean
     }): React.ReactElement {
       const { sideways, pagedList } = props
-      const [width, height] = sideways ? [1440, 900] : [402, 874]
+      const [width, full] = sideways ? [1440, 900] : [402, 874]
+      const [height, setHeight] = useState(full)
+      shorten = setHeight
       const layout = watchLayout({
         width,
         height,
@@ -349,6 +352,90 @@ describe('browser event pane in pill pages', function () {
         900
       )
       expect(scrollState()).equals('compact')
+    })
+
+    it('scrolls the pane only while its content is taller than the window leaves it', async function () {
+      const proto = window.HTMLElement.prototype
+      const offsetHeight = Object.getOwnPropertyDescriptor(
+        proto,
+        'offsetHeight'
+      )!
+      const observer = Object.getOwnPropertyDescriptor(
+        globalThis,
+        'ResizeObserver'
+      )
+      const { innerHeight } = window
+      let tall = 100
+      /** The pane's cap at each read of a height. */
+      let capped: Array<string | undefined> = []
+      let resized: Array<() => void> = []
+      Object.defineProperty(proto, 'offsetHeight', {
+        configurable: true,
+        get(this: HTMLElement) {
+          // The content's own height, in the pane.
+          const pane = this.parentElement
+          if (pane === (list?.element as unknown as HTMLElement | null))
+            capped.push(pane?.style.maxHeight)
+          return tall
+        }
+      })
+      Object.defineProperty(globalThis, 'ResizeObserver', {
+        configurable: true,
+        writable: true,
+        value: class {
+          private readonly told: () => void
+          constructor(told: () => void) {
+            this.told = told
+          }
+
+          observe(): void {
+            resized.push(this.told)
+          }
+
+          unobserve(): void {}
+          disconnect(): void {
+            resized = resized.filter(told => told !== this.told)
+          }
+        }
+      })
+      try {
+        await mount(<Watch sideways pagedList />)
+        const pane = list?.element as unknown as HTMLElement
+        const overflow = async (height: number): Promise<string> => {
+          tall = height
+          await act(async () => {
+            for (const told of resized) (told as (e: unknown[]) => void)([])
+          })
+          await settle(60)
+          return pane.style.overflowY
+        }
+        // What is drawn past its end for a moment is not cut, and brings no
+        // scrollbar.
+        expect(await overflow(100)).equals('visible')
+        expect(await overflow(window.innerHeight + 100)).equals('auto')
+        expect(await overflow(200)).equals('visible')
+        // A shorter window, with no scroll and the content as it was.
+        window.innerHeight = 150
+        await act(async () => {
+          shorten(150)
+        })
+        expect(pane.style.overflowY).equals('auto')
+        window.innerHeight = innerHeight
+        // Read before the cap is written: read after it, every scroll would
+        // lay the page out twice.
+        pane.style.maxHeight = '1px'
+        capped = []
+        await overflow(100)
+        expect(capped[0]).equals('1px')
+        expect(pane.style.maxHeight).not.equals('1px')
+      } finally {
+        window.innerHeight = innerHeight
+        await unmount()
+        Object.defineProperty(proto, 'offsetHeight', offsetHeight)
+        if (observer == null)
+          Reflect.deleteProperty(globalThis, 'ResizeObserver')
+        else Object.defineProperty(globalThis, 'ResizeObserver', observer)
+      }
     })
 
     it('has no scroller to follow without `pagedList`', async function () {

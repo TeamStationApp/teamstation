@@ -29,13 +29,17 @@ import {
   orderAngles
 } from './cameraRowRules'
 import { CameraSourceSheet } from './CameraSourceSheet'
+import { type ComingRow, ComingRows } from './ComingRows'
 import { ConfirmSheet } from './ConfirmSheet'
+import { MovedBelow, RevealBelow } from './MovedBelow'
 import { RevokeSheet } from './RevokeSheet'
 import { type RtmpTarget, RtmpUrlSheet } from './RtmpUrlSheet'
+import { type SlidingSheetProps, SlidingSheets } from './SlidingSheets'
 import { StreamActionSheet } from './StreamActionSheet'
 import { StreamEmptyState } from './StreamEmptyState'
 import type { StreamFooterProps } from './streamFooterProps'
 import { StreamPill } from './StreamPill'
+import { StreamStatusDetails } from './StreamStatusDetails'
 import { VideoDetailsSheet } from './VideoDetailsSheet'
 
 type Sheet =
@@ -44,6 +48,17 @@ type Sheet =
   | { kind: 'rtmp'; target: RtmpTarget }
   | { kind: 'revoke' | 'details' | 'more' | 'end'; id: string }
   | { kind: 'delete'; id: string; fromDetails: boolean }
+
+/** One camera with what is drawn under its row. */
+interface CameraEntry extends Angle, ComingRow {
+  /** Names what can come and go above it (`MovedBelow`). */
+  above: string
+  note: string | undefined
+  /** Another error of its last publish, which is no refusal. */
+  otherError: string | undefined
+  /** Its stream status is open. */
+  open: boolean
+}
 
 /** Web shares the camera rows and sheets with native. Every device camera is remote. */
 export function CameraAnglesPanel({
@@ -54,13 +69,18 @@ export function CameraAnglesPanel({
   onPlay,
   onPublishing
 }: StreamFooterProps): React.ReactElement | null {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const shown = useSceneShown()
   const [access, setAccess] = useState<StreamAccess | null>()
   const [streams, setStreams] = useState<GameLiveStreams>()
-  const [sheet, setSheet] = useState<Sheet>()
+  /** The sheet asked for. Each time one is, it is another (`asking`). */
+  const [sheet, setSheet] = useState<Sheet & { asking: number }>()
   const [busy, setBusy] = useState<CameraSource>()
   const [error, setError] = useState<string>()
+  /** The cameras whose stream status is open. */
+  const [opened, setOpened] = useState<readonly string[]>([])
+  const askings = useRef(0)
   const launch = useRef<AbortController | undefined>(undefined)
   const revision = useRef(0)
   const watchChanges = useRef(true)
@@ -123,6 +143,9 @@ export function CameraAnglesPanel({
   useUserTopic('badge', onBell, undefined, { readNow: false })
 
   usePublishingReport(streams, onPublishing)
+  const ask = (next: Sheet): void => {
+    setSheet({ ...next, asking: ++askings.current })
+  }
   const close = (): void => {
     setSheet(undefined)
     setError(undefined)
@@ -136,7 +159,7 @@ export function CameraAnglesPanel({
     if (sheet?.kind !== 'source' || launch.current != null) return
     const name = sheet.name
     if (source === 'rtmp') {
-      setSheet({ kind: 'rtmp', target: { name, source } })
+      ask({ kind: 'rtmp', target: { name, source } })
       return
     }
     const controller = new AbortController()
@@ -178,7 +201,7 @@ export function CameraAnglesPanel({
         result => {
           if (controller.signal.aborted) return
           if (result.kind === 'sheet')
-            setSheet({ kind: 'rtmp', target: result.target })
+            ask({ kind: 'rtmp', target: result.target })
           else close()
         },
         (caught: unknown) => {
@@ -202,109 +225,271 @@ export function CameraAnglesPanel({
     sheet != null && 'id' in sheet
       ? [...active, ...ended].find(angle => angle.stream.id === sheet.id)
       : undefined
-  const stream = chosen?.stream
   const limit = cameraLimit(streams)
   const record = (): void => {
     setError(undefined)
-    setSheet({ kind: 'name' })
+    ask({ kind: 'name' })
   }
   const rtmp = (camera: LiveStream): void => {
-    setSheet({ kind: 'rtmp', target: { stream: camera } })
+    ask({ kind: 'rtmp', target: { stream: camera } })
   }
-  const row = ({ stream: camera, mine }: Angle): React.ReactElement => {
+  const entry = (angle: Angle): Omit<CameraEntry, 'above'> => {
+    const { stream: camera, mine } = angle
+    const refusal = cameraRefusal(camera, mine)
+    return {
+      ...angle,
+      key: camera.id,
+      note:
+        refusal ??
+        (mine &&
+        camera.deviceId != null &&
+        camera.localRecording === 'recorded' &&
+        camera.deviceModel != null
+          ? sprintf(lstrings.stream_angle_not_uploaded, camera.deviceModel)
+          : undefined),
+      otherError:
+        mine && refusal == null ? (camera.lastError ?? undefined) : undefined,
+      open: opened.includes(camera.id)
+    }
+  }
+  /** What is drawn from the top of these cameras to their end. */
+  const heights = (entries: Array<Omit<CameraEntry, 'above'>>): string =>
+    entries
+      .map(({ stream: camera, note, otherError, open }) =>
+        [camera.id, note, camera.status != null, open, otherError].join(' ')
+      )
+      .join()
+  /** Cameras' rows, below what `above` names. */
+  const rows = (angles: Angle[], above: string): CameraEntry[] =>
+    angles.map(entry).map((camera, index, all) => ({
+      ...camera,
+      above: `${above} ${heights(all.slice(0, index))}`
+    }))
+  const activeRows = rows(active, '')
+  const aboveRecord = heights(activeRows)
+  const endedRows = rows(ended, `${limit != null} ${aboveRecord}`)
+  const row = ({
+    stream: camera,
+    mine,
+    note,
+    otherError,
+    open,
+    above
+  }: CameraEntry): React.ReactElement => {
     const id = camera.id
     const remotePhone = mine && camera.deviceId != null
+    const belowNote = `${above} ${note}`
     return (
-      <View key={id}>
-        <CameraRow
-          stream={camera}
-          mine={mine}
-          myId={undefined}
-          note={
-            cameraRefusal(camera, mine) ??
-            (remotePhone &&
-            camera.localRecording === 'recorded' &&
-            camera.deviceModel != null
-              ? sprintf(lstrings.stream_angle_not_uploaded, camera.deviceModel)
-              : undefined)
-          }
-          onTap={tap => {
-            if (tap === 'rtmp') rtmp(camera)
-            if (tap === 'details') setSheet({ kind: 'details', id })
-            if (tap === 'play' && camera.playableVideoId != null)
-              onPlay?.(camera.playableVideoId)
-          }}
-          onEnd={
-            remotePhone && !isEnded(camera)
-              ? () => {
-                  setSheet({ kind: 'end', id })
-                }
-              : undefined
-          }
-          onMore={
-            phoneStreamActions(camera, mine).length > 0
-              ? () => {
-                  setSheet({ kind: 'more', id })
-                }
-              : undefined
-          }
-          onDelete={
-            mine && canDeleteCameraVideo(camera)
-              ? () => {
-                  setSheet({ kind: 'delete', id, fromDetails: false })
-                }
-              : undefined
-          }
-        />
+      <>
+        <MovedBelow above={above}>
+          <CameraRow
+            stream={camera}
+            mine={mine}
+            myId={undefined}
+            note={note}
+            onTap={tap => {
+              if (tap === 'rtmp') rtmp(camera)
+              if (tap === 'details') ask({ kind: 'details', id })
+              if (tap === 'play' && camera.playableVideoId != null)
+                onPlay?.(camera.playableVideoId)
+            }}
+            onEnd={
+              remotePhone && !isEnded(camera)
+                ? () => {
+                    ask({ kind: 'end', id })
+                  }
+                : undefined
+            }
+            onMore={
+              phoneStreamActions(camera, mine).length > 0
+                ? () => {
+                    ask({ kind: 'more', id })
+                  }
+                : undefined
+            }
+            onDelete={
+              mine && canDeleteCameraVideo(camera)
+                ? () => {
+                    ask({ kind: 'delete', id, fromDetails: false })
+                  }
+                : undefined
+            }
+          />
+        </MovedBelow>
         {remotePhone && !isEnded(camera) && (
-          <Button
-            kind="text"
-            compact
-            label={lstrings.stream_show_url}
-            onPress={() => {
-              rtmp(camera)
+          <MovedBelow above={belowNote}>
+            <Button
+              kind="text"
+              compact
+              label={lstrings.stream_show_url}
+              onPress={() => {
+                rtmp(camera)
+              }}
+            />
+          </MovedBelow>
+        )}
+        <RevealBelow above={belowNote} shown={mine && camera.status != null}>
+          {camera.status != null && (
+            <StreamStatusDetails
+              status={camera.status}
+              open={open}
+              onToggle={() => {
+                setOpened(ids =>
+                  ids.includes(id)
+                    ? ids.filter(one => one !== id)
+                    : [...ids, id]
+                )
+              }}
+            />
+          )}
+        </RevealBelow>
+        <RevealBelow
+          above={`${belowNote} ${camera.status != null} ${open}`}
+          shown={otherError != null}
+        >
+          <Text style={styles.otherError}>{otherError}</Text>
+        </RevealBelow>
+      </>
+    )
+  }
+
+  /** The sheet asked for, while what it is about is there. */
+  const asked = (): React.ReactElement<SlidingSheetProps> | null => {
+    if (sheet == null) return null
+    const key = sheet.asking
+    if ('id' in sheet) {
+      if (chosen == null) return null
+      const { stream, mine } = chosen
+      switch (sheet.kind) {
+        case 'more':
+          return (
+            <StreamActionSheet
+              key={key}
+              visible
+              client={client}
+              gameId={gameId}
+              stream={stream}
+              mine={mine}
+              elsewhere
+              onClose={close}
+              onChanged={() => {
+                refresh().catch(() => undefined)
+              }}
+            />
+          )
+        case 'details':
+          return (
+            <VideoDetailsSheet
+              key={key}
+              visible
+              stream={stream}
+              onPlay={id => {
+                close()
+                onPlay?.(id)
+              }}
+              onDeleteVideo={() => {
+                ask({ kind: 'delete', id: stream.id, fromDetails: true })
+              }}
+              onClose={close}
+            />
+          )
+        case 'revoke':
+          return (
+            <RevokeSheet
+              key={key}
+              visible
+              stream={stream}
+              client={client}
+              gameId={gameId}
+              onCancel={() => {
+                rtmp(stream)
+              }}
+              onRevoked={changed}
+            />
+          )
+        case 'end':
+          return (
+            <ConfirmSheet
+              key={key}
+              visible
+              title={lstrings.stream_end_title}
+              body={lstrings.stream_end_body}
+              angle={stream.label}
+              confirmLabel={lstrings.stream_row_end}
+              id="end-camera"
+              onConfirm={async () => {
+                await client.endLiveStream(gameId, stream.id)
+              }}
+              onCancel={close}
+              onDone={changed}
+            />
+          )
+        case 'delete':
+          return (
+            <ConfirmSheet
+              key={key}
+              visible
+              title={lstrings.stream_delete_title}
+              body={lstrings.stream_delete_body}
+              angle={stream.label}
+              confirmLabel={lstrings.stream_details_delete}
+              id="delete-video"
+              onConfirm={async () => {
+                await client.discardLiveStream(gameId, stream.id)
+              }}
+              onCancel={() => {
+                sheet.fromDetails
+                  ? ask({ kind: 'details', id: stream.id })
+                  : close()
+              }}
+              onDone={changed}
+            />
+          )
+      }
+    }
+    switch (sheet.kind) {
+      case 'name':
+        return (
+          <AngleNamePrompt
+            key={key}
+            visible
+            canRecord={false}
+            onCancel={close}
+            onExternal={name => {
+              ask({ kind: 'source', name })
             }}
           />
-        )}
-        {mine && camera.status != null && (
-          <details
-            style={{
-              color: styles.detail.color,
-              fontFamily: styles.detail.fontFamily,
-              fontSize: styles.detail.fontSize,
-              padding: '0.25rem 0.5rem'
+        )
+      case 'source':
+        return (
+          <CameraSourceSheet
+            key={key}
+            visible
+            onClose={close}
+            onChoose={chooseSource}
+            busy={busy}
+            error={error}
+          />
+        )
+      case 'rtmp':
+        return (
+          <RtmpUrlSheet
+            key={key}
+            visible
+            client={client}
+            gameId={gameId}
+            target={sheet.target}
+            onClose={changed}
+            onCreated={() => {
+              refresh().catch(() => undefined)
             }}
-          >
-            <summary>{lstrings.stream_status_details}</summary>
-            <Text style={styles.detail}>
-              {camera.status.ingress.receivingPackets
-                ? `Receiving ${((camera.status.ingress.bytesPerSecond * 8) / 1e6).toFixed(1)} Mbit/s`
-                : camera.status.ingress.publishing
-                  ? 'Connected, but no video is arriving'
-                  : 'Nothing is streaming to this yet'}
-            </Text>
-            {camera.status.outputs.map(output => (
-              <Text key={output.label} style={styles.detail}>
-                {output.kind === 'hls' ? 'TeamStation' : 'Relay'} ·{' '}
-                {output.state}
-                {output.recordedSec != null
-                  ? ` · ${Math.floor(output.recordedSec)} s`
-                  : ''}
-                {output.restartCount > 0
-                  ? ` · reconnected ${output.restartCount}×`
-                  : ''}
-                {output.lastError != null ? ` · ${output.lastError}` : ''}
-              </Text>
-            ))}
-          </details>
-        )}
-        {mine &&
-          camera.lastError != null &&
-          cameraRefusal(camera, mine) == null && (
-            <Text style={styles.detail}>{camera.lastError}</Text>
-          )}
-      </View>
-    )
+            onRevoke={camera => {
+              ask({ kind: 'revoke', id: camera.id })
+              refresh().catch(() => undefined)
+            }}
+          />
+        )
+    }
   }
 
   if (signedIn === null) return null
@@ -331,141 +516,42 @@ export function CameraAnglesPanel({
       ) : (
         <>
           <SectionHeader title={lstrings.stream_cameras_title} />
-          {active.map(row)}
-          <StreamPill
-            label={lstrings.stream_record_video}
-            testID="record-video"
-            disabled={limit != null}
-            onPress={record}
-          />
-          {limit != null && (
+          <ComingRows rows={activeRows}>{row}</ComingRows>
+          <MovedBelow above={aboveRecord}>
+            <StreamPill
+              label={lstrings.stream_record_video}
+              testID="record-video"
+              disabled={limit != null}
+              onPress={record}
+            />
+          </MovedBelow>
+          <RevealBelow
+            above={aboveRecord}
+            shown={limit != null}
+            gapBefore={theme.rem(theme.spaceMdRem)}
+          >
             <Text style={styles.limit} testID="record-video-limit">
               {limit}
             </Text>
-          )}
-          {ended.map(row)}
+          </RevealBelow>
+          <ComingRows rows={endedRows}>{row}</ComingRows>
         </>
       )}
-      {sheet?.kind === 'name' && (
-        <AngleNamePrompt
-          visible
-          canRecord={false}
-          onCancel={close}
-          onExternal={name => {
-            setSheet({ kind: 'source', name })
-          }}
-        />
-      )}
-      {sheet?.kind === 'source' && (
-        <CameraSourceSheet
-          visible
-          onClose={close}
-          onChoose={chooseSource}
-          busy={busy}
-          error={error}
-        />
-      )}
-      {sheet?.kind === 'rtmp' && (
-        <RtmpUrlSheet
-          visible
-          client={client}
-          gameId={gameId}
-          target={sheet.target}
-          onClose={changed}
-          onCreated={() => {
-            refresh().catch(() => undefined)
-          }}
-          onRevoke={camera => {
-            setSheet({ kind: 'revoke', id: camera.id })
-            refresh().catch(() => undefined)
-          }}
-        />
-      )}
-      {stream != null && (
-        <>
-          {sheet?.kind === 'more' && (
-            <StreamActionSheet
-              client={client}
-              gameId={gameId}
-              stream={stream}
-              mine={chosen?.mine === true}
-              elsewhere
-              onClose={close}
-              onChanged={() => {
-                refresh().catch(() => undefined)
-              }}
-            />
-          )}
-          {sheet?.kind === 'details' && (
-            <VideoDetailsSheet
-              visible
-              stream={stream}
-              onPlay={id => {
-                close()
-                onPlay?.(id)
-              }}
-              onDeleteVideo={() => {
-                setSheet({ kind: 'delete', id: stream.id, fromDetails: true })
-              }}
-              onClose={close}
-            />
-          )}
-          {sheet?.kind === 'revoke' && (
-            <RevokeSheet
-              visible
-              stream={stream}
-              client={client}
-              gameId={gameId}
-              onCancel={() => {
-                rtmp(stream)
-              }}
-              onRevoked={changed}
-            />
-          )}
-          {sheet?.kind === 'end' && (
-            <ConfirmSheet
-              visible
-              title={lstrings.stream_end_title}
-              body={lstrings.stream_end_body}
-              angle={stream.label}
-              confirmLabel={lstrings.stream_row_end}
-              id="end-camera"
-              onConfirm={async () => {
-                await client.endLiveStream(gameId, stream.id)
-              }}
-              onCancel={close}
-              onDone={changed}
-            />
-          )}
-          {sheet?.kind === 'delete' && (
-            <ConfirmSheet
-              visible
-              title={lstrings.stream_delete_title}
-              body={lstrings.stream_delete_body}
-              angle={stream.label}
-              confirmLabel={lstrings.stream_details_delete}
-              id="delete-video"
-              onConfirm={async () => {
-                await client.discardLiveStream(gameId, stream.id)
-              }}
-              onCancel={() => {
-                sheet.fromDetails
-                  ? setSheet({ kind: 'details', id: stream.id })
-                  : close()
-              }}
-              onDone={changed}
-            />
-          )}
-        </>
-      )}
+      <SlidingSheets>{asked()}</SlidingSheets>
     </View>
   )
 }
+
+/** The side of the picture at the front of a camera's row (`Emblem`). */
+const EMBLEM_REM = 2.5
+
 const getStyles = cacheStyles((theme: Theme) => ({
   section: { gap: theme.rem(theme.spaceMdRem) },
-  detail: {
+  // As the row's own note: its size, under the camera's name.
+  otherError: {
+    paddingLeft: theme.rem(EMBLEM_REM + theme.spaceSmRem),
     fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.875),
+    fontSize: theme.rem(0.8125),
     color: theme.secondaryTextColor
   },
   limit: {

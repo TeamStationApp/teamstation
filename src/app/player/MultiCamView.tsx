@@ -9,6 +9,7 @@ import React, {
 import { createPortal } from 'react-dom'
 import { Text, View } from 'react-native'
 
+import type { VideoSummary } from '../../common/api'
 import type { LogoPlacement } from '../../common/nodeSettings'
 import type { GameSponsorLogo } from '../../common/sponsors/types'
 import { webStyle } from '../components/glass'
@@ -148,9 +149,22 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
    * to somebody on a gigabit line who can see the same view stall. This shows
    * the numbers it reached that conclusion from.
    */
-  /** Whether this browser can play the video at all (`playable.ts`). */
-  const playable = useMemo(() => playableHere(), [])
   const debug = useMemo(() => playerDebug(), [])
+  // Per angle: a game's angles can mix HEVC and H.264, and a browser that
+  // decodes only one plays those and says so on the others. The browser is
+  // asked once for each codec, since the grid draws again every second.
+  const playable = useMemo(() => {
+    const answers = new Map<string | null, boolean>()
+    return ({ codecs }: Pick<VideoSummary, 'codecs'>): boolean => {
+      const answer = answers.get(codecs) ?? playableHere(codecs)
+      answers.set(codecs, answer)
+      return answer
+    }
+  }, [])
+  const othersPlay = useMemo(
+    () => props.videos.some(playable),
+    [props.videos, playable]
+  )
 
   // The game's board and box score, at the wall time of the master tile's
   // frame, and the angles around them (`playerLayout`).
@@ -251,7 +265,8 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
         close()
       },
       rects: layout.tiles,
-      fallbackMapping: board.mappingOf
+      fallbackMapping: board.mappingOf,
+      playable
     }
   )
   board.follow(mc)
@@ -494,7 +509,9 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
           videoId={video.id}
           url={mc.urls[video.id] ?? null}
           unavailable={mc.urls[video.id] === null}
-          unsupported={!playable}
+          unsupported={!playable(video)}
+          othersPlay={othersPlay}
+          codecs={video.codecs}
           onGiveUp={askAgain}
           // Silent throughout a crawl, whichever angle is heard: the sound
           // follows the moment, and a crawl across two recordings would
@@ -721,6 +738,10 @@ function Tile(props: {
   unavailable: boolean
   /** Nothing in this browser can play it: nothing is attached. */
   unsupported: boolean
+  /** It can play another of the game's videos. */
+  othersPlay: boolean
+  /** Its video's sample-entry tag, for the player to ask the browser about. */
+  codecs: string | null
   takeRef: (node: TileHandle | null) => void
   /** Where its player hands its own wall-clock mapping. */
   onWallMapping: (mapping: WallMapping | null) => void
@@ -813,7 +834,8 @@ function Tile(props: {
       isLive,
       onWallMapping,
       onSoundHeld,
-      unsupported
+      unsupported,
+      codecs
     } = props
     if (node == null || url == null || unsupported) return
     const toSec = onAttaching(videoId)
@@ -831,7 +853,8 @@ function Tile(props: {
         onSoundHeld,
         muted: () => mutedNow.current,
         startSec: toSec ?? undefined,
-        surface: 'grid'
+        surface: 'grid',
+        codecs
       }
     )
     const start = (): void => {
@@ -991,6 +1014,7 @@ function Tile(props: {
           <Text style={styles.tileParkedText}>
             {tileNotice({
               unsupported,
+              othersPlay: props.othersPlay,
               unavailable,
               unplaceable,
               parked,
