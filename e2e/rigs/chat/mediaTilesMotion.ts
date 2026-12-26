@@ -226,6 +226,14 @@ async function seedMotion(
   }
 }
 
+/**
+ * The tray's add tile and Attach have one glyph, so one name, and as the tray
+ * goes the audit takes the tile's place for a turn of Attach's. A turn of
+ * either glyph is not seen so: their buttons, which have names of their own,
+ * are judged.
+ */
+export const ONE_GLYPH = /^add$/
+
 async function motionSteps(
   ctx: HarnessContext,
   world: MediaWorld,
@@ -1513,7 +1521,8 @@ async function motionSteps(
   /** Sends what the composer holds, whose rows go one way for it. */
   const sent = async (
     change: string,
-    gone?: () => Promise<void>
+    gone?: () => Promise<void>,
+    turns?: RegExp
   ): Promise<void> => {
     await audit.change(
       change,
@@ -1523,7 +1532,7 @@ async function motionSteps(
         await gone?.()
         await delay(1500)
       },
-      { oneWay: true }
+      { oneWay: true, turns }
     )
   }
   await audit.step('25-sends', async () => {
@@ -1556,9 +1565,13 @@ async function motionSteps(
     await chat.pick(photo('sent-two.jpg', 600, 900, 160))
     await chat.stagedCount(2)
     await chat.type('Two photos')
-    await sent('sent-with-two-photos', async () => {
-      await chat.stagedCount(0)
-    })
+    await sent(
+      'sent-with-two-photos',
+      async () => {
+        await chat.stagedCount(0)
+      },
+      ONE_GLYPH
+    )
     await chat.type('Right after yours')
     await audit.change(
       'sent-while-another-grows',

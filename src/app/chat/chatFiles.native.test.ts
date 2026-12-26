@@ -261,6 +261,13 @@ describe('attachments on a phone', function () {
     expect(log[0]).equals('library {"mediaType":"mixed","selectionLimit":1}')
     expect(log).includes('read /tmp/IMG 1.jpg base64')
 
+    log.length = 0
+    expect(
+      await twin.pickFiles('photos', 10, AbortSignal.abort()),
+      'stopped, it reads nothing more'
+    ).deep.equals([])
+    expect(log.some(line => line.startsWith('read'))).equals(false)
+
     library = { didCancel: true }
     expect(await twin.pickFiles('photos')).deep.equals([])
     library = { assets: [], errorCode: 'permission' }
