@@ -7,11 +7,15 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
-import { REDUCED_MS } from '../components/stateMotion'
+import {
+  easeOutCubic,
+  REDUCED_MS,
+  steadyTiming
+} from '../components/stateMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useRosterGesture } from './RosterDragContext'
-import type { RosterPreview } from './rosterGesture'
-import { ROSTER_CARD_GAP } from './rosterLayout'
+import { type RosterPreview, rosterReturnFades } from './rosterGesture'
+import { ROSTER_CARD_GAP, ROSTER_SLOT_MS } from './rosterLayout'
 
 /**
  * Targets the card under the pointer opens room beside, pushing the cards
@@ -77,12 +81,22 @@ export interface RosterSlotDrag {
   extent: number
   /** Which side the space opens, only where there is one. */
   edge?: 'before' | 'after'
+  /** The card is travelling back to this slot, drawn by its group. */
+  away?: true
 }
+
+/**
+ * How a card on its way back is drawn in its slot until it lands: not to be
+ * seen, yet enough for iOS, which gives no touch to a view under 0.01, so its
+ * grip picks it up again at once.
+ */
+export const ROSTER_AWAY_OPACITY = 0.011
 
 export function rosterSlotDrag(
   preview: RosterPreview | null,
   source: string,
-  target?: string
+  target?: string,
+  away = false
 ): RosterSlotDrag {
   const lineup = opensRoom(target)
   const collapsed = preview?.source === source && preview.cardRect != null
@@ -97,7 +111,8 @@ export function rosterSlotDrag(
     live: preview != null,
     collapsed,
     extent,
-    ...(extent > 0 && { edge: preview?.edge })
+    ...(extent > 0 && { edge: preview?.edge }),
+    ...(away && !collapsed && { away })
   }
 }
 
@@ -108,11 +123,12 @@ export const sameRosterSlotDrag = (
   a.live === b.live &&
   a.collapsed === b.collapsed &&
   a.extent === b.extent &&
-  a.edge === b.edge
+  a.edge === b.edge &&
+  a.away === b.away
 
-/** How long the cards of a list take to move out of a held card's way. */
+/** `ROSTER_SLOT_MS`, or as briefly as a cross-fade under Reduce Motion. */
 export const rosterSlotMs = (reduced: boolean): number =>
-  reduced ? REDUCED_MS : 160
+  reduced ? REDUCED_MS : ROSTER_SLOT_MS
 
 /**
  * Where a card's slot is headed. A lifted card's slot closes; the lineup card
@@ -158,7 +174,7 @@ export function rosterSlotLayoutFor(
     height: drag.collapsed ? 0 : height,
     marginTop: drag.edge !== 'after' ? drag.extent : 0,
     marginBottom: drag.edge === 'after' ? drag.extent : 0,
-    opacity: drag.collapsed ? 0 : 1,
+    opacity: drag.collapsed ? 0 : drag.away === true ? ROSTER_AWAY_OPACITY : 1,
     duration: drag.live ? rosterSlotMs(reduced) : 0
   }
 }
@@ -182,6 +198,8 @@ export function RosterCardSlot({
   const shown = useRef(drag)
   const [height, setHeight] = useState(48)
   const reduced = useMotionPreference()
+  const preference = useRef(reduced)
+  preference.current = reduced
   const headed = rosterSlotLayoutFor(drag, { target, player, height, reduced })
   /**
    * Whether the slot still animates though its player has gone: one cleared,
@@ -196,26 +214,57 @@ export function RosterCardSlot({
   const slotHeight = useSharedValue(layout.height)
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
+  /** A card that cross-fades back to its place fades in here. */
+  const fade = useSharedValue(1)
+  const fadedIn = useRef(0)
   // Every move of a drag publishes a preview: only what this slot draws from
   // it is kept, so a move re-renders the source and target slots alone.
   useEffect(() => {
     const listen = (preview: RosterPreview | null): void => {
-      const next = rosterSlotDrag(preview, source, target)
+      const back = engine.returning.get(source)
+      const fades = back != null && rosterReturnFades(back, preference.current)
+      if (fades && fadedIn.current !== back.id) {
+        // Told before the card is drawn here again, so it starts from nothing.
+        fadedIn.current = back.id
+        fade.value = 0
+        fade.value = steadyTiming(1, {
+          duration: REDUCED_MS,
+          easing: easeOutCubic
+        })
+      }
+      const next = rosterSlotDrag(
+        preview,
+        source,
+        target,
+        back != null && !fades
+      )
       if (sameRosterSlotDrag(next, shown.current)) return
-      restoring.current = !next.live && engine.restores
+      if (shown.current.live) restoring.current = !next.live
       shown.current = next
       setDrag(next)
     }
-    listen(engine.preview)
+    const returned = (): void => {
+      listen(engine.preview)
+    }
+    returned()
     engine.listeners.add(listen)
+    engine.returnListeners.add(returned)
     return () => {
       engine.listeners.delete(listen)
+      engine.returnListeners.delete(returned)
     }
-  }, [engine, source, target])
+  }, [engine, source, target, fade])
+  // Lifted again as it fades in: it is whole once it is put down.
+  useLayoutEffect(() => {
+    if (drag.collapsed) fade.value = 1
+  }, [drag.collapsed, fade])
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {
-    const duration = restoring.current ? rosterSlotMs(reduced) : layout.duration
+    const duration =
+      restoring.current && engine.restores
+        ? rosterSlotMs(reduced)
+        : layout.duration
     restoring.current = false
     const move = (value: number): number =>
       duration === 0
@@ -232,6 +281,7 @@ export function RosterCardSlot({
     layout.marginTop,
     layout.marginBottom,
     layout.duration,
+    engine,
     reduced,
     slotHeight,
     top,
@@ -240,7 +290,8 @@ export function RosterCardSlot({
   const style = useAnimatedStyle(() => ({
     height: slotHeight.value,
     marginTop: top.value,
-    marginBottom: bottom.value
+    marginBottom: bottom.value,
+    opacity: fade.value
   }))
   return (
     // A slot that starts or stops animating is a new view. A phone keeps the

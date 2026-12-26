@@ -658,3 +658,233 @@ describe('shared roster dragging', function () {
     })
   })
 })
+
+describe('a roster card let go with no drop', function () {
+  const at = { x: 0, y: 100, width: 100, height: 40 }
+  const next = { x: 0, y: 156, width: 100, height: 40 }
+  const pause = async (ms: number): Promise<void> => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  }
+  /** A list of two rows, scrolled by `list.offset`, and its clip. */
+  function rows(): {
+    engine: RosterGesture
+    list: { offset: number; measures: number; shift: number }
+    drops: string[]
+    told: () => number
+  } {
+    const engine = new RosterGesture(() => undefined)
+    engine.carries = true
+    const list = { offset: 0, measures: 0, shift: 0 }
+    const drops: string[] = []
+    let told = 0
+    const clip = async (): Promise<typeof at> => ({
+      x: 0,
+      y: 80,
+      width: 100,
+      height: 400
+    })
+    engine.scrolls.set('list', {
+      measure: clip,
+      scroll: () => undefined,
+      offset: () => list.offset
+    })
+    const measure = (rect: typeof at) => async () => {
+      list.measures++
+      return { ...rect, y: rect.y - list.offset + list.shift }
+    }
+    engine.sources.set('one', { measure: measure(at), clip, content: null })
+    engine.sources.set('two', { measure: measure(next), clip, content: null })
+    engine.targets.set('row-1', {
+      measure: measure(next),
+      clip,
+      insertion: 'row',
+      drop: (id, edge) => drops.push(`${id} ${String(edge)}`)
+    })
+    engine.returnListeners.add(() => {
+      told++
+    })
+    return { engine, list, drops, told: () => told }
+  }
+  const letGo = async (
+    engine: RosterGesture,
+    point = { x: 900, y: 900 }
+  ): Promise<void> => {
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    await engine.move(point)
+    await engine.release(point)
+  }
+
+  it('is on its way back to its place until it lands', async function () {
+    const { engine, told } = rows()
+    await letGo(engine)
+    expect(engine.active).equals(null)
+    const back = engine.returning.get('one')!
+    expect(back).includes({ source: 'one', offset: 0, inView: true })
+    expect(back.home).deep.equals(at)
+    // An end that belongs to another return lands nothing.
+    engine.land('one', back.id + 1)
+    engine.land('two', back.id)
+    expect(engine.returning.size).equals(1)
+    expect(told()).equals(0)
+    engine.land('one', back.id)
+    expect(engine.returning.size).equals(0)
+    expect(told()).equals(1)
+  })
+
+  it('comes back from a cancelled drag, but not from a tap, nor where nothing draws it', async function () {
+    const { engine } = rows()
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    await engine.move({ x: 300, y: 300 })
+    engine.cancel()
+    expect(engine.returning.has('one')).equals(true)
+    engine.returning.clear()
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    await engine.move({ x: 11, y: 110 })
+    engine.cancel()
+    expect(engine.returning.size).equals(0)
+    engine.carries = false
+    await letGo(engine)
+    expect(engine.returning.size).equals(0)
+    // Cancelled before it was measured, it never left.
+    engine.carries = true
+    engine.begin(2, 'Two', { x: 10, y: 160 }, 'two')
+    engine.cancel()
+    expect(engine.returning.size).equals(0)
+  })
+
+  it('is where its place has scrolled to, in view or not', async function () {
+    const { engine, list } = rows()
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    await engine.move({ x: 300, y: 300 })
+    list.offset = 18
+    engine.cancel()
+    expect(engine.returning.get('one')).includes({ inView: true, offset: 18 })
+    expect(engine.returning.get('one')!.home.y).equals(82)
+    engine.begin(1, 'One', { x: 10, y: 92 }, 'one')
+    await engine.move({ x: 300, y: 300 })
+    list.offset = 90
+    engine.cancel()
+    expect(engine.returning.get('one')!.inView).equals(false)
+    expect(engine.returning.get('one')!.home.y).equals(10)
+  })
+
+  it('lands at once on a target that takes it, and goes back from one that refuses it', async function () {
+    const { engine, drops, told } = rows()
+    await letGo(engine, { x: 50, y: 130 })
+    expect(drops).deep.equals(['1 after'])
+    expect(engine.returning.size).equals(0)
+    expect(engine.restores).equals(false)
+    // A place that takes it without making room for it.
+    engine.targets.get('row-1')!.insertion = undefined
+    await letGo(engine, { x: 50, y: 130 })
+    expect(drops).has.length(2)
+    expect(engine.returning.size).equals(0)
+    expect(told()).equals(0)
+    for (const insertion of [undefined, 'row' as const]) {
+      const row = engine.targets.get('row-1')!
+      row.insertion = insertion
+      row.drop = () => false
+      await letGo(engine, { x: 50, y: 130 })
+      expect(engine.returning.get('one')!.home).deep.equals(at)
+      expect(engine.restores).equals(true)
+      engine.returning.clear()
+    }
+    expect(told()).equals(2)
+  })
+
+  it('is held at once when picked up on its way, with the places its list comes to rest at', async function () {
+    const { engine, list, drops } = rows()
+    await letGo(engine)
+    const { measures } = list
+    // Its list is still opening: a measure now would be of moving rows.
+    list.shift = -30
+    engine.begin(1, 'One', { x: 10, y: 170 }, 'one')
+    expect(engine.returning.size).equals(0)
+    expect(engine.preview?.cardRect).deep.equals(at)
+    // Pressed below its place, it is held by its lower edge.
+    expect(engine.preview?.grab).deep.equals({ x: 10, y: 40 })
+    // The row below takes the drop where it stands at rest, the held card's
+    // place closed: from 100 to 140.
+    await engine.move({ x: 50, y: 105 })
+    expect(engine.preview).includes({ target: 'row-1', edge: 'before' })
+    await engine.move({ x: 50, y: 135 })
+    expect(engine.preview).includes({ target: 'row-1', edge: 'after' })
+    await engine.release({ x: 50, y: 135 })
+    expect(drops).deep.equals(['1 after'])
+    expect(list.measures).equals(measures)
+  })
+
+  it('keeps those places true where the list had scrolled before it was let go', async function () {
+    const { engine, list } = rows()
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    await engine.move({ x: 300, y: 300 })
+    list.offset = 18
+    engine.cancel()
+    engine.begin(1, 'One', { x: 10, y: 92 }, 'one')
+    expect(engine.preview?.cardRect?.y).equals(82)
+    await engine.move({ x: 50, y: 87 })
+    expect(engine.preview).includes({ target: 'row-1', edge: 'before' })
+    list.offset = 28
+    await engine.move({ x: 50, y: 107 })
+    expect(engine.preview).includes({ target: 'row-1', edge: 'after' })
+  })
+
+  it('is measured afresh once its list has settled, or where another change moves it', async function () {
+    const { engine, list } = rows()
+    await letGo(engine)
+    let { measures } = list
+    engine.listMoves(20)
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    expect(engine.preview).equals(null)
+    await engine.move({ x: 300, y: 300 })
+    expect(list.measures).greaterThan(measures)
+    engine.cancel()
+    await pause(230)
+    measures = list.measures
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    await engine.move({ x: 300, y: 300 })
+    expect(list.measures).greaterThan(measures)
+  })
+
+  it('has another card of the list held at once where its place is known, unless a target took the last one', async function () {
+    const { engine, list, drops } = rows()
+    engine.sources.get('two')!.target = 'row-1'
+    await letGo(engine)
+    list.shift = -30
+    let { measures } = list
+    engine.begin(2, 'Two', { x: 10, y: 160 }, 'two')
+    expect(engine.preview?.cardRect).deep.equals(next)
+    expect(list.measures).equals(measures)
+    engine.cancel()
+    list.shift = 0
+    await pause(230)
+    engine.targets.get('row-1')!.insertion = undefined
+    await letGo(engine, { x: 50, y: 130 })
+    expect(drops).has.length(1)
+    // The card it took is in a place of its own that is as it was.
+    engine.begin(1, 'One', { x: 10, y: 110 }, 'one')
+    expect(engine.preview?.cardRect).deep.equals(at)
+    await engine.move({ x: 50, y: 130 })
+    await engine.release({ x: 50, y: 130 })
+    measures = list.measures
+    engine.begin(2, 'Two', { x: 10, y: 160 }, 'two')
+    expect(engine.preview).equals(null)
+    await engine.move({ x: 300, y: 300 })
+    expect(list.measures).greaterThan(measures)
+  })
+
+  it('has another card wait for the list to settle before it is measured', async function () {
+    const { engine, list } = rows()
+    await letGo(engine)
+    list.shift = -30
+    const { measures } = list
+    engine.begin(2, 'Two', { x: 10, y: 160 }, 'two')
+    await pause(60)
+    expect(list.measures).equals(measures)
+    list.shift = 0
+    await engine.move({ x: 300, y: 300 })
+    expect(engine.preview?.cardRect).deep.equals(next)
+    // The first is still on its way, or landed by its own drawing.
+    expect(engine.returning.has('one')).equals(true)
+  })
+})

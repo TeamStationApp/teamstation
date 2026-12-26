@@ -738,6 +738,9 @@ describe('scoring slide-up sheets', function () {
     document
       .querySelector(`[data-roster-target="defense-${position}"]`)!
       .getAttribute('data-roster-player')
+  /** Whether a card let go is on its way back to its place. */
+  const goesBack = (): boolean =>
+    document.querySelector('[data-testid="Roster returning card"]') != null
   const card = (position: string): string =>
     `[data-roster-target="defense-${position}"]`
   it('moves a fielder dragged to an empty position, swaps him with an occupied one, and clears on a tap (U32)', async function () {
@@ -752,6 +755,7 @@ describe('scoring slide-up sheets', function () {
     expect(catcher).not.equals(null)
     // Swap: the pitcher dropped on the catcher's spot trades places with him.
     await drag(card('P'), 'defense-C')
+    expect(goesBack()).equals(false)
     expect(fielder('C')).equals(pitcher)
     expect(fielder('P')).equals(catcher)
     // Tap: first base empties and his man goes back to the roster.
@@ -769,8 +773,9 @@ describe('scoring slide-up sheets', function () {
     expect(document.querySelector(card('P'))!.textContent).includes(
       'Unassigned'
     )
-    // Dropped on his own spot nothing changes.
+    // Dropped on his own spot nothing changes, and his card goes back.
     await drag(card('1B'), 'defense-1B')
+    expect(goesBack()).equals(true)
     expect(fielder('1B')).equals(catcher)
     // A roster card dropped on an occupied spot replaces him.
     await drag(
@@ -1033,12 +1038,17 @@ describe('scoring slide-up sheets', function () {
     ).not.includes('Drop here to remove')
     // The roster column takes no lineup drop.
     await drag('[aria-label="Reorder Player 2"]', 'roster')
+    expect(goesBack()).equals(true)
+    // Nor does a slot take the man already in it.
+    await drag('[aria-label="Reorder Player 2"]', 'lineup-1')
+    expect(goesBack()).equals(true)
     expect(lineupOrder()).deep.equals([1, 2, 3, 4, 5, 6, 7, 8])
     // The bench player dropped on the second slot replaces him there.
     await drag(
       '[data-roster-target="roster"] [data-roster-player="9"]',
       'lineup-1'
     )
+    expect(goesBack()).equals(false)
     expect(lineupOrder()).deep.equals([1, 9, 3, 4, 5, 6, 7, 8])
     expect(benched(2)).equals(true)
     expect(benched(9)).equals(false)

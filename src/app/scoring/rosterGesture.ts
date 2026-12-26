@@ -1,5 +1,5 @@
 import { edgeScrollVelocity } from './edgeScroll'
-import { ROSTER_CARD_GAP } from './rosterLayout'
+import { ROSTER_CARD_GAP, ROSTER_SLOT_MS } from './rosterLayout'
 
 export interface RosterPoint {
   x: number
@@ -11,7 +11,8 @@ export interface RosterRect extends RosterPoint {
 }
 export interface RosterTarget {
   measure: () => Promise<RosterRect>
-  drop: (id: number, edge?: 'before' | 'after') => void
+  /** Takes the card; `false` when it refused it, so the card goes back. */
+  drop: (id: number, edge?: 'before' | 'after') => unknown
   insertion?: 'row' | 'end'
   clip?: () => Promise<RosterRect>
   /** Placed at a fixed spot: a lifted card's closing slot never moves it. */
@@ -39,11 +40,53 @@ export interface RosterPreview extends RosterPoint {
   target?: string
   edge?: 'before' | 'after'
 }
+/** A card let go with no drop, on its way back to its place. */
+export interface RosterReturn {
+  id: number
+  source: string
+  /** Its place in the window, once its list has settled. */
+  home: RosterRect
+  /** How far its list had scrolled when `home` was worked out. */
+  offset: number
+  /** Whether its list shows that place, or has scrolled it out of view. */
+  inView: boolean
+}
+
+/**
+ * Whether a card let go cross-fades to its place in place of travelling
+ * there: under Reduce Motion, or where its list has scrolled the place away.
+ */
+export const rosterReturnFades = (
+  card: RosterReturn,
+  reduced: boolean
+): boolean => reduced || !card.inView
+
+type RosterGeometry = Map<
+  string,
+  { rect: RosterRect; clip?: () => Promise<RosterRect>; offset: number }
+>
+/** Where everything stands once a drag that left the places alone is over. */
+interface RosterRest {
+  source: string
+  rect: RosterRect
+  clip?: () => Promise<RosterRect>
+  clipRect?: RosterRect
+  offset: number
+  geometry: RosterGeometry
+  /** A target took the card: only its own place is sure to be as it was. */
+  taken: boolean
+}
+
 export const containsRosterPoint = (r: RosterRect, p: RosterPoint): boolean =>
   p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height
 
 /** The longest a lift waits for a list that is still moving. */
 const MOST_WAIT_MS = 220
+/** How long after a drag its list's places may still be opening again. */
+const REOPEN_MS = ROSTER_SLOT_MS + 34
+
+const within = (value: number, most: number): number =>
+  Math.max(0, Math.min(most, value))
 
 /** Both platform adapters measure in window coordinates; tokens discard stale measures/releases. */
 export class RosterGesture {
@@ -54,13 +97,12 @@ export class RosterGesture {
       measure: () => Promise<RosterRect>
       clip?: () => Promise<RosterRect>
       content: unknown
+      /** The target in the same place, where the card is one itself. */
+      target?: string
     }
   >()
 
-  private geometry: Map<
-    string,
-    { rect: RosterRect; clip?: () => Promise<RosterRect>; offset: number }
-  > | null = null
+  private geometry: RosterGeometry | null = null
 
   private geometryReady: Promise<void> = Promise.resolve()
   readonly heldListeners = new Set<(held: boolean) => void>()
@@ -75,11 +117,18 @@ export class RosterGesture {
     source?: string
     rect?: RosterRect
     grab?: RosterPoint
+    clip?: () => Promise<RosterRect>
+    clipRect?: RosterRect
+    /** How far the card's own list had scrolled when `rect` was measured. */
+    offset?: number
   } | null = null
 
   preview: RosterPreview | null = null
   private publish(value: RosterPreview | null): void {
     this.preview = value
+    // Held again, a card is no longer on its way back.
+    if (value?.source != null && value.cardRect != null)
+      this.returning.delete(value.source)
     this.notify(value)
     for (const listener of this.listeners) listener(value)
   }
@@ -92,6 +141,82 @@ export class RosterGesture {
 
   private setHeld(held: boolean): void {
     for (const listener of this.heldListeners) listener(held)
+  }
+
+  /**
+   * Whether something draws a card on its way back and calls `land` once it
+   * is there (`RosterDragGroup`). Without it a card is back at once.
+   */
+  carries = false
+  /** The cards on their way back, by source: drawn there, not in the list. */
+  readonly returning = new Map<string, RosterReturn>()
+  /** Told as a card starts back after its drag has ended, and as it lands. */
+  readonly returnListeners = new Set<() => void>()
+  private returns = 0
+  private rest: RosterRest | null = null
+  /** When the places the last drag closed or opened are as they were. */
+  private reopenedAt = 0
+
+  /** The card is in its place: its list draws it again. */
+  land(source: string, id: number): void {
+    if (this.returning.get(source)?.id !== id) return
+    this.returning.delete(source)
+    for (const listener of this.returnListeners) listener()
+  }
+
+  /** Where everything stands after a drag that changes no place. */
+  private restOf(
+    drag: NonNullable<RosterGesture['active']>,
+    taken: boolean
+  ): RosterRest | null {
+    if (drag.source == null || drag.rect == null || this.geometry == null)
+      return null
+    const offset = this.scrollOffset(drag.clip)
+    return {
+      source: drag.source,
+      rect: { ...drag.rect, y: drag.rect.y - (offset - (drag.offset ?? 0)) },
+      clip: drag.clip,
+      clipRect: drag.clipRect,
+      offset,
+      taken,
+      // As if measured now, so a card and its targets share one scroll.
+      geometry: new Map(
+        [...this.geometry].map(([key, { rect, clip, offset: was }]) => {
+          const now = this.scrollOffset(clip)
+          const y = rect.y - (now - was)
+          return [key, { rect: { ...rect, y }, clip, offset: now }] as const
+        })
+      )
+    }
+  }
+
+  /**
+   * The rect a card picked up while the last drag's places open again has at
+   * rest, where that is known.
+   */
+  private rectAtRest(source: string, target?: string): RosterRect | undefined {
+    const now = Date.now()
+    if (this.rest == null || now >= this.reopenedAt || now < this.movingUntil)
+      return
+    if (this.rest.source === source) return this.rest.rect
+    if (this.rest.taken || target == null) return
+    return this.rest.geometry.get(target)?.rect
+  }
+
+  /** Starts a card back to its place, unless it never left it. */
+  private sendBack(rest: RosterRest | null, moved: boolean): void {
+    if (rest == null || !moved || !this.carries) return
+    const { source, rect, clipRect, offset } = rest
+    const middle = rect.y + rect.height / 2
+    this.returning.set(source, {
+      id: ++this.returns,
+      source,
+      home: rect,
+      offset,
+      inView:
+        clipRect == null ||
+        (middle >= clipRect.y && middle <= clipRect.y + clipRect.height)
+    })
   }
 
   /** When the group's lists have settled, in `Date.now()` milliseconds. */
@@ -115,18 +240,45 @@ export class RosterGesture {
     this.active = drag
     this.geometry = null
     const sourceCard = source == null ? undefined : this.sources.get(source)
+    // A card picked up while its list opens the last one's place again is
+    // held at once: where everything comes to rest is known from that drag.
+    const rect =
+      source == null || sourceCard == null
+        ? undefined
+        : this.rectAtRest(source, sourceCard.target)
+    if (rect != null && sourceCard != null) {
+      const { clip } = sourceCard
+      const { clipRect, geometry } = this.rest!
+      drag.rect = rect
+      drag.clip = clip
+      drag.clipRect = clip === this.rest!.clip ? clipRect : undefined
+      drag.offset = this.scrollOffset(clip)
+      drag.grab = {
+        x: within(point.x - rect.x, rect.width),
+        y: within(point.y - rect.y, rect.height)
+      }
+      this.geometry = geometry
+      this.geometryReady = Promise.resolve()
+      this.setHeld(true)
+      this.publish(this.dragPreview(point))
+      return
+    }
     this.geometryReady =
       sourceCard == null
         ? Promise.resolve()
         : (async () => {
             // Measured as the lists come to rest, not where they pass.
-            const wait = Math.min(MOST_WAIT_MS, this.movingUntil - Date.now())
+            const wait = Math.min(
+              MOST_WAIT_MS,
+              Math.max(this.movingUntil, this.reopenedAt) - Date.now()
+            )
             if (wait > 0) {
               await new Promise(resolve => setTimeout(resolve, wait))
               if (this.active !== drag) return
             }
-            const [rect, targets] = await Promise.all([
+            const [rect, clipRect, targets] = await Promise.all([
               sourceCard.measure(),
+              sourceCard.clip?.(),
               Promise.all(
                 [...this.targets].map(
                   async ([key, target]) =>
@@ -143,6 +295,9 @@ export class RosterGesture {
             ])
             if (this.active !== drag) return
             drag.rect = rect
+            drag.clip = sourceCard.clip
+            drag.clipRect = clipRect
+            drag.offset = this.scrollOffset(sourceCard.clip)
             drag.grab = { x: point.x - rect.x, y: point.y - rect.y }
             this.geometry = new Map(targets)
             this.publish(this.dragPreview(drag.point))
@@ -160,11 +315,18 @@ export class RosterGesture {
   restores = false
 
   cancel(): void {
-    this.end(true)
+    this.end(true, true)
   }
 
-  private end(restores: boolean): void {
-    if (this.active != null) this.restores = restores
+  /** `goesBack`: the card was let go with no drop at all. */
+  private end(restores: boolean, goesBack: boolean): void {
+    const drag = this.active
+    if (drag != null) {
+      this.restores = restores
+      this.rest = restores ? this.restOf(drag, !goesBack) : null
+      this.reopenedAt = this.rest == null ? 0 : Date.now() + REOPEN_MS
+      if (goesBack) this.sendBack(this.rest, drag.moved)
+    }
     this.revision++
     this.active = null
     this.geometry = null
@@ -319,8 +481,16 @@ export class RosterGesture {
     await this.geometryReady
     const target = drag.moved ? await this.targetAt(point) : undefined
     if (revision !== this.revision) return true
-    this.end(target?.edge == null)
-    if (target != null) this.targets.get(target.key)?.drop(drag.id, target.edge)
+    const taker = target == null ? undefined : this.targets.get(target.key)
+    const rest = this.restOf(drag, false)
+    this.end(target?.edge == null, taker == null)
+    if (taker?.drop(drag.id, target?.edge) === false) {
+      this.restores = true
+      this.rest = rest
+      this.reopenedAt = Date.now() + REOPEN_MS
+      this.sendBack(rest, drag.moved)
+      for (const listener of this.returnListeners) listener()
+    }
     return drag.moved
   }
 

@@ -1025,6 +1025,8 @@ function PlanSheet({
                           label={`Reorder ${row.player.fullName}`}
                           onDropPlayer={(player, edge) => {
                             onDrop(player, index, edge)
+                            // Swapped with himself, a batter goes back.
+                            return edge != null || player !== batter.id
                           }}
                           onReorder={delta => {
                             onReorder(batter.id, delta)

@@ -311,12 +311,13 @@ function DragCard(
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
       },
       clip,
-      content: props.children
+      content: props.children,
+      target: props.targetId
     })
     return () => {
       engine.sources.delete(source)
     }
-  }, [engine, source, clip, props.playerId, props.children])
+  }, [engine, source, clip, props.playerId, props.children, props.targetId])
   const reorders = props.onReorder != null
   useEffect(() => {
     if (!reorders) return
@@ -400,9 +401,7 @@ function DragCard(
       clip,
       insertion: props.insertion,
       fixed: props.fixed,
-      drop: (id, edge) => {
-        latest.current.onDropPlayer?.(id, edge)
-      }
+      drop: (id, edge) => latest.current.onDropPlayer?.(id, edge)
     }
     engine.targets.set(token, target)
     return () => {

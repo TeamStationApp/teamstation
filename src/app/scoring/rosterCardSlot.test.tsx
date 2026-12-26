@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { REDUCED_MS } from '../components/stateMotion'
 import {
+  ROSTER_AWAY_OPACITY,
   RosterCardSlot,
   rosterSlotCardStyle,
   rosterSlotDrag,
@@ -354,6 +355,22 @@ describe('roster card slot', function () {
       collapsed: false,
       extent: 0
     })
+  })
+
+  it('keeps a card on its way back out of sight in its slot, yet there for a touch, until it is held or lands', function () {
+    const away = rosterSlotDrag(null, 'held', 'lineup-1', true)
+    expect(away).deep.equals({
+      live: false,
+      collapsed: false,
+      extent: 0,
+      away: true
+    })
+    // iOS gives no touch to a view drawn at less than 0.01.
+    expect(ROSTER_AWAY_OPACITY).greaterThan(0.01)
+    expect(ROSTER_AWAY_OPACITY).lessThan(0.02)
+    expect(rosterSlotDrag(lifted(), 'held', 'lineup-1', true)).deep.equals(
+      rosterSlotDrag(lifted(), 'held', 'lineup-1')
+    )
   })
 
   it('draws a slot again at a lift and a drop, not at every move of the drag', async function () {

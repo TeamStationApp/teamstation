@@ -1053,11 +1053,13 @@ export function RosterEditor({
   const pick = (id: number): void => {
     dropped.current = new Set([String(id)])
   }
-  const swapIn = (id: number, index: number): void => {
+  /** Whether the drop changed who bats there. */
+  const swapIn = (id: number, index: number): boolean => {
     const from = team.battingOrder.indexOf(id)
     if (from !== index) mark(String(index), from < 0 ? undefined : String(from))
     pick(id)
     replace(id, index)
+    return from !== index
   }
   const instruction =
     mode === 'editRoster'
@@ -1385,6 +1387,8 @@ export function RosterEditor({
                         : id => {
                             pick(id)
                             remove(id)
+                            // One of the bench is only put back.
+                            return team.battingOrder.includes(id)
                           }
                     }
                   >
@@ -1510,15 +1514,14 @@ export function RosterEditor({
                             targetId={`lineup-${index}`}
                             insertion={locked ? undefined : 'row'}
                             onDropPlayer={(player, edge) => {
-                              if (locked) swapIn(player, index)
-                              else {
-                                pick(player)
-                                place(
-                                  player,
-                                  index + (edge === 'after' ? 1 : 0),
-                                  true
-                                )
-                              }
+                              if (locked) return swapIn(player, index)
+                              pick(player)
+                              place(
+                                player,
+                                index + (edge === 'after' ? 1 : 0),
+                                true
+                              )
+                              return true
                             }}
                             onReorder={delta => {
                               place(id, index + delta)

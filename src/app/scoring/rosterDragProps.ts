@@ -32,7 +32,8 @@ export interface RosterDragProps {
    * insertion point".
    */
   insertionLabel?: string
-  onDropPlayer?: (id: number, edge?: 'before' | 'after') => void
+  /** Takes a dropped card; `false` when it did not, so the card goes back. */
+  onDropPlayer?: (id: number, edge?: 'before' | 'after') => unknown
   /**
    * For a list whose rows hold the gap between them (`RosterKeptCards`): told
    * as a drag lifts the card and puts it down, so its row gives that gap

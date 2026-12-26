@@ -269,6 +269,8 @@ export function DefensiveField({
                     const from = POSITIONS.find(p => defense[p] === player)
                     if (from !== position) mark(position, from)
                     onPlace(player, position)
+                    // Put down on his own position, he goes back to it.
+                    return from !== position
                   }}
                 >
                   <RosterPlace

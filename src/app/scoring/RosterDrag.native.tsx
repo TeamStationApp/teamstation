@@ -239,12 +239,13 @@ function DragCard(
     engine.sources.set(source, {
       measure: async () => await measureRosterView(ref.current),
       clip,
-      content: props.children
+      content: props.children,
+      target: props.targetId
     })
     return () => {
       engine.sources.delete(source)
     }
-  }, [engine, source, clip, props.playerId, props.children])
+  }, [engine, source, clip, props.playerId, props.children, props.targetId])
   const token = props.targetId
   // Whether the card takes drops, not which callback: a drop reads the
   // latest one, so a parent's new arrow each render registers nothing again.
@@ -256,9 +257,7 @@ function DragCard(
       clip,
       insertion: props.insertion,
       fixed: props.fixed,
-      drop: (id, edge) => {
-        latest.current.onDropPlayer?.(id, edge)
-      }
+      drop: (id, edge) => latest.current.onDropPlayer?.(id, edge)
     }
     engine.targets.set(token, target)
     return () => {

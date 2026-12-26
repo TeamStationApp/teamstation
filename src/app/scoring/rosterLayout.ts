@@ -6,6 +6,8 @@
  * where a drop lands agree.
  */
 export const ROSTER_CARD_GAP = 16
+/** How long the cards of a list take to move out of a held card's way. */
+export const ROSTER_SLOT_MS = 160
 /** The space between the Roster and Lineup columns side by side: a rem. */
 export const ROSTER_COLUMN_GAP = 16
 
