@@ -116,7 +116,7 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              'Counts of cleared and kept games, and deleted practices; and in interleagueLeft the games against another league that stay because the caller does not administer it, with those leagues’ names.',
+              'Counts of cleared and kept games, and deleted practices; and in interleagueLeft the games against another league, those waiting for approval included, that stay because the caller does not administer it, with those leagues’ names.',
             content: {
               'application/json': {
                 schema: {
@@ -268,7 +268,7 @@ export function schedulePreviewPaths(
         summary: 'List the league’s published games that need rescheduling',
         security: [{ bearer: [] }],
         description:
-          'For a league admin: games the Auto-Scheduler published that were declined, withdrawn, not answered in time, canceled or rejected, and not yet placed again.',
+          'For a league admin: games of the league’s divisions that the Auto-Scheduler published, in this league’s run or another’s, that were declined, withdrawn, not answered in time, canceled or rejected, and not yet placed again. A game between two leagues is listed by its home team’s.',
         parameters: [pathId('leagueId')],
         responses: {
           200: {

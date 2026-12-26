@@ -106,6 +106,9 @@ describe('manager identity and booking decisions', () => {
             [item],
             q => {
               expect(q.sql).includes('"games"."cancellation_reason" not in')
+              // Its division's league, whichever league's run published it.
+              expect(q.sql).includes('"divisions"."league_id" in')
+              expect(q.sql).not.includes('"schedule_previews"."league_id"')
               expect(q.parameters).includes.members(['rescheduled', 'cleared'])
             }
           ],
@@ -119,6 +122,65 @@ describe('manager identity and booking decisions', () => {
         }
       )
     }
+  })
+  it('lists a game between two divisions with how it was filed, from its game or else its proposal', async () => {
+    const clock = { now: () => new Date('2027-03-01T00:00:00Z') }
+    const row = (key: string): Record<string, unknown> => ({
+      preview_id: 'preview',
+      game_key: key,
+      division_id: 'west',
+      home_team_id: 'hawks',
+      away_team_id: 'rays',
+      request_id: `request-${key}`,
+      game_id: key === 'proposal' ? null : key,
+      rejected_at: null,
+      resolved_at: null
+    })
+    const game = (id: string, cross: string | null): unknown => ({
+      id,
+      status: 'cancelled',
+      cancellation_reason: 'rainout',
+      start_at: new Date('2027-04-03T17:00:00Z'),
+      end_at: null,
+      cross_division_id: cross,
+      counts_in_both: false
+    })
+    await withQueryReplies(
+      [
+        [
+          'from "schedule_preview_games"',
+          [row('between'), row('proposal'), row('own')]
+        ],
+        [
+          'from "group_requests"',
+          [
+            {
+              id: 'request-proposal',
+              status: 'declined',
+              terms: {
+                crossDivisionId: 'east',
+                countsInBoth: true,
+                game: { startAt: '2027-04-04T17:00:00Z' }
+              }
+            }
+          ]
+        ],
+        ['from "games"', [game('between', 'east'), game('own', null)]],
+        ['from "teams"', []]
+      ],
+      async db => {
+        const listed = await gamesToReschedule(db, ['league'], clock)
+        expect(
+          Object.fromEntries(
+            listed.map(({ gameKey, crossover }) => [gameKey, crossover])
+          )
+        ).deep.equals({
+          between: { crossDivisionId: 'east', countsInBoth: false },
+          own: null,
+          proposal: { crossDivisionId: 'east', countsInBoth: true }
+        })
+      }
+    )
   })
   it('preserves published states for scheduled games, replacements, manual cancellations and pending approvals', async () => {
     const now = new Date('2027-03-01T00:00:00Z')

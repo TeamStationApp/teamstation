@@ -2909,19 +2909,54 @@ describe('publishing a run of several leagues', function () {
     await publishPreview(db, w.actor, w.previewId, 0, w.clock)
     await rainOut(db, ids.eastsideCurrentMinors)
     await rainOut(db, ids.northsideCurrentMinors)
-    expect(await listed(w, 'eastside')).have.members([
-      ids.eastsideCurrentMinors,
+    // Each in its own league, though Eastside's run published them all.
+    expect(await listed(w, 'eastside')).deep.equals([ids.eastsideCurrentMinors])
+    expect(await listed(w, 'northside')).deep.equals([
       ids.northsideCurrentMinors
     ])
+    expect(await listed(w, 'westside')).deep.equals([])
     // Eastside's list, settled from Westside's Auto-Scheduler.
     const previewId = await build(w, 'westside', {
       existing: 'replace',
       run: runOf(ids, ['westside', 'eastside'])
     })
     await publishPreview(db, w.actor, previewId, 0, w.clock)
-    expect(await listed(w, 'eastside')).deep.equals([
+    expect(await listed(w, 'eastside')).deep.equals([])
+    expect(await listed(w, 'northside')).deep.equals([
       ids.northsideCurrentMinors
     ])
+  })
+
+  it('places a game between two leagues again as one, though no group joins them any more', async () => {
+    const w = await world('again', { leagues: ['Westside', 'Eastside'] })
+    const { ids, db } = w
+    await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+    const game = await db
+      .selectFrom('games')
+      .selectAll()
+      .where('division_id', '=', ids.westsideCurrentMajors)
+      .where('cross_division_id', '=', ids.eastsideCurrentMajors)
+      .orderBy('id')
+      .executeTakeFirstOrThrow()
+    await db
+      .updateTable('games')
+      .set({ status: 'cancelled', cancellation_reason: 'rainout' })
+      .where('id', '=', game.id)
+      .execute()
+    const previewId = await build(w, 'westside', {
+      mode: 'partial',
+      existing: 'replace',
+      teamIds: [game.home_team_id, game.away_team_id],
+      run: runOf(ids, ['westside', 'eastside'], false)
+    })
+    await publishPreview(db, w.actor, previewId, 0, w.clock)
+    const placed = await publishedGames(db, previewId)
+    expect(placed.length).greaterThan(0)
+    for (const each of placed) {
+      expect(each.cross_division_id).not.equals(null)
+      expect(each.cross_division_id).not.equals(each.division_id)
+      expect(each.counts_in_both).equals(true)
+    }
     expect(await listed(w, 'westside')).deep.equals([])
   })
 
