@@ -479,6 +479,13 @@ const InboxList = memo(function InboxList(props: {
   )
 })
 
+/**
+ * What is on its way out takes no press. One that stays sets nothing: in a
+ * browser, `auto` would take the presses that a page under another, or a list
+ * that is fading out, has turned off for all it holds.
+ */
+const NO_PRESS = { pointerEvents: 'none' } as const
+
 /** One card as the list holds it. */
 type InboxRow = Kept<Notification>
 
@@ -565,7 +572,7 @@ function InboxCard(props: {
       <EasingRow open={row.open} appear={row.appear}>
         <View
           testID={`notification-row-${row.key}`}
-          style={{ pointerEvents: row.open ? 'auto' : 'none' }}
+          style={!row.open && NO_PRESS}
         >
           {drawn.current}
         </View>
@@ -1095,7 +1102,7 @@ function NotificationDetail({
             open={item != null}
             ms={ms}
             gentle
-            style={{ pointerEvents: item != null ? 'auto' : 'none' }}
+            style={item == null && NO_PRESS}
           >
             {item == null ? null : item.type === CHAT_DEVICE_APPROVAL ? (
               <View style={styles.card}>
@@ -1249,7 +1256,7 @@ function NoticePart(props: {
       gentle
       resize={resize}
       gap={theme.rem(CARD_GAP_REM)}
-      style={{ pointerEvents: open ? 'auto' : 'none' }}
+      style={!open && NO_PRESS}
     >
       <View style={styles.card}>{children}</View>
     </Expanding>

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -2070,6 +2071,25 @@ describe('motion on the Notifications list', function () {
     ).deep.equals(fills)
   })
 
+  it('takes no press on a card of a list that fades out, or of a page under another', async function () {
+    const inbox = new Inbox()
+    inbox.rows = { pending: rows('p', 1), sent: [], history: [] }
+    const under = (covered: boolean): React.ReactElement => (
+      <View style={covered && { pointerEvents: 'none' }}>{screen(inbox)}</View>
+    )
+    await mount(under(true))
+    const takes = (): boolean =>
+      getComputedStyle(card('p_0')!).pointerEvents !== 'none'
+    expect(takes(), 'under another page').equals(false)
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    await mount(under(false))
+    expect(takes(), 'at rest').equals(true)
+    await tap('History')
+    expect(leaving(card('p_0')!)).equals(true)
+    expect(takes(), 'fading out').equals(false)
+  })
+
   it('fades the old list out, then Loading…, then the whole first page in', async function () {
     const inbox = new Inbox()
     inbox.rows = { pending: rows('p', 2), sent: [], history: rows('h', 2) }
@@ -2849,6 +2869,8 @@ describe('motion on a single notice', function () {
     // It keeps its words, and takes no press.
     expect(text()).includes(invitation.title)
     expect(deaf('notice')).equals(true)
+    // Nor does a part of it that is still open.
+    expect(deaf('notice-answers')).equals(true)
     act(() => {
       accept.click()
     })
