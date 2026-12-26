@@ -361,6 +361,39 @@ describe('remote scoring update panel', () => {
     await settle()
     expect(drawn()).equals(null)
   })
+  it('grows open in the side column, as tall as its lines, and collapses at full width', async () => {
+    const f = fixture()
+    const show = async (obscured = false): Promise<void> => {
+      await render(f.game, 'column-test', 5, obscured, 0, 'column')
+    }
+    const drawn = (): HTMLElement | null =>
+      host.querySelector('[data-testid="remote-scoring-updates"]')
+    const lines = (): HTMLElement | null =>
+      host.querySelector('[data-testid="remote-scoring-update-lines"]')
+    await show()
+    expect(drawn()).equals(null)
+    await f.update('first')
+    // It takes its place in the column, still coming in on its first frame.
+    expect(drawn()!.style.position).equals('relative')
+    expect(drawn()!.style.width).equals('100%')
+    expect(Number(drawn()!.style.opacity)).lessThan(1)
+    await settle()
+    expect(Number(drawn()!.style.opacity)).equals(1)
+    // Two lines have come, so it is two lines tall, not the five that fit.
+    expect(lines()!.style.height).equals('40px')
+    await tap('Collapse scoring updates')
+    await settle()
+    expect(lines()).equals(null)
+    expect(drawn()!.style.width).equals('100%')
+    await tap('Expand scoring updates')
+    expect(lines()!.style.height).equals('40px')
+    await show(true)
+    // Still drawn as it goes, but out of use.
+    expect(drawn()!.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(drawn()!).pointerEvents).equals('none')
+    await settle()
+    expect(drawn()).equals(null)
+  })
   it('clears history on game/account changes and keeps the expanded height fixed', async () => {
     const f = fixture()
     await render(f.game, 'scroller-test', 5)

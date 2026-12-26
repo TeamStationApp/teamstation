@@ -12,7 +12,10 @@ import {
 import { scoringSession } from '../../test/scoringSession'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
-import { RemoteScoringUpdates } from './RemoteScoringUpdates'
+import {
+  RemoteScoringUpdates,
+  type RemoteScoringUpdatesProps
+} from './RemoteScoringUpdates'
 
 /** The remote scoring panel's fake session and renderer, shared by its specs. */
 let root: Root | undefined
@@ -176,7 +179,8 @@ export async function render(
   userId = 'remote-panel-test',
   lines = 5,
   obscured = false,
-  top = 280
+  top = 280,
+  placement: RemoteScoringUpdatesProps['placement'] = 'stacked'
 ): Promise<void> {
   if (root == null) {
     host = document.createElement('div')
@@ -191,6 +195,7 @@ export async function render(
           userId={userId}
           frame={{ top, left: 12, width: 369, lines }}
           obscured={obscured}
+          placement={placement}
         />
       </ThemeProvider>
     )
