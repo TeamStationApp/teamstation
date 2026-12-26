@@ -18,6 +18,7 @@ import {
   type DivisionSummary,
   type HomeDivision,
   type HomeLeague,
+  type HomeSeason,
   type HomeTeam,
   type LiveNow,
   type TeamStationClient,
@@ -49,7 +50,8 @@ import {
   FADE_IN,
   FADE_OUT,
   useMovedTransition,
-  useMovedTransitions
+  useMovedTransitions,
+  useReorderedTransition
 } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
@@ -79,7 +81,6 @@ import {
   readHomeListExpanded,
   writeHomeListExpanded
 } from './homeListExpanded'
-import { homeSeasons } from './homeSeasons'
 import { recentGameIsCurrent } from './recentGameWindow'
 import { runPagesOpened } from './runPages'
 
@@ -167,6 +168,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
 
   const [players, setPlayers] = useState<UserMatch[]>([])
   const [teams, setTeams] = useState<HomeTeam[]>([])
+  // Newest first, as the server sorts them.
+  const [seasons, setSeasons] = useState<HomeSeason[]>([])
   const [divisions, setDivisions] = useState<HomeDivision[]>([])
   const [leagues, setLeagues] = useState<HomeLeague[]>([])
   const [expanded, setExpanded] = useState<HomeListExpanded>(collapsedHomeLists)
@@ -380,6 +383,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       if (!current()) return
       setPlayers(guarded)
       setTeams(home.teams)
+      setSeasons(home.seasons ?? [])
       setDivisions(home.divisions)
       setLeagues(home.leagues)
       setError(undefined)
@@ -405,6 +409,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     ])
     if (!current() || stored == null) return
     setTeams(stored.teams)
+    setSeasons(stored.seasons ?? [])
     setDivisions(stored.divisions)
     setLeagues(stored.leagues)
     setPlayers(guarded ?? [])
@@ -541,9 +546,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     () => windowHomeList(teams, expanded.teams),
     [teams, expanded.teams]
   )
-  // The seasons that hold the divisions the user is in, each once, in the
-  // divisions' order. Seasons are made in their league, never from Home.
-  const seasons = useMemo(() => homeSeasons(divisions), [divisions])
+  // Seasons are made in their league, never from Home.
   const seasonWindow = useMemo(
     () => windowHomeList(seasons, expanded.seasonList),
     [seasons, expanded.seasonList]
@@ -648,6 +651,12 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     create: shownKeys(trailingCards)
   }
   const rowMoved = useMovedTransitions(listed)
+  // A season whose first day moved slides to its new place. Nobody drops one.
+  const dropped = useRef(false)
+  const seasonsReordered = useReorderedTransition(
+    listed.seasons.replaceAll(',', ' '),
+    dropped
+  )
   const moved = useMovedTransition(
     [
       error != null,
@@ -752,7 +761,10 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       key={entry.key}
       shown={entry.shown}
       appear={joins(section, entry.fresh) && entry.near !== false}
-      layout={rowMoved[section]}
+      layout={
+        (section === 'seasons' ? seasonsReordered : undefined) ??
+        rowMoved[section]
+      }
       onGone={() => {
         rows.gone(entry.key)
       }}

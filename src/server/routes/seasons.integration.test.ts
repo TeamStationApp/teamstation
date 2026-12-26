@@ -1310,6 +1310,16 @@ describe('a league’s seasons', function () {
       { id: takes, dates_overridden: false, endsOn: '2034-06-15' },
       { id: own, dates_overridden: true, endsOn: '2034-04-30' }
     ])
+
+    // A new first day moves the season on Home: its open Homes hear of it
+    // through the division with dates of its own as well, whose requests stay.
+    await forgetHeard()
+    expect(
+      await status('PUT', `/seasons/${season.id}`, { startsOn: '2034-02-01' })
+    ).equals(200)
+    expect(await notedDivisions()).deep.equals([takes, own].sort())
+    expect(await statusOf(ownJoin)).equals('pending')
+    expect(await statusOf(ownParent)).equals('pending')
   })
 
   it('notes no division for a season made, renamed or deleted', async function () {

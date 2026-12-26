@@ -117,6 +117,25 @@ function sevenSeasons(): HomeLists['divisions'] {
   )
 }
 
+/** The seasons `/me/home` serves with these divisions, in their order. */
+function seasonsOf(
+  divisions: HomeLists['divisions'] = []
+): NonNullable<HomeLists['seasons']> {
+  const held = divisions.flatMap(({ source, season }) =>
+    source === 'follow' || season == null ? [] : [season]
+  )
+  return held
+    .filter((one, index) => held.findIndex(({ id }) => id === one.id) === index)
+    .map(({ id, name }) => ({
+      id,
+      name,
+      leagueId: 'lea_riverside',
+      leagueName: 'Riverside LL',
+      leaguePictureUrl: null,
+      divisions: held.filter(one => one.id === id).length
+    }))
+}
+
 /** Home on a client whose answers a test changes, and the notice that reads them again. */
 async function home(first: Partial<HomeLists>): Promise<{
   answer: (next: Partial<HomeLists>) => void
@@ -125,8 +144,14 @@ async function home(first: Partial<HomeLists>): Promise<{
   seasons: string[]
   groups: Array<{ kind: string; id: string }>
 }> {
-  const empty: HomeLists = { teams: [], divisions: [], leagues: [] }
-  let lists: HomeLists = { ...empty, ...first }
+  const answered = (given: Partial<HomeLists>): HomeLists => ({
+    teams: [],
+    seasons: seasonsOf(given.divisions),
+    divisions: [],
+    leagues: [],
+    ...given
+  })
+  let lists = answered(first)
   let newest: DivisionGame | null = null
   const opened: string[] = []
   const groups: Array<{ kind: string; id: string }> = []
@@ -156,7 +181,7 @@ async function home(first: Partial<HomeLists>): Promise<{
   )
   return {
     answer: next => {
-      lists = { ...empty, ...next }
+      lists = answered(next)
     },
     recent: next => {
       newest = next
@@ -175,6 +200,20 @@ function rowsOn(): string[] {
   return [...document.querySelectorAll<HTMLElement>('[role="button"]')]
     .filter(node => node.closest('[aria-hidden="true"]') == null)
     .map(node => node.getAttribute('aria-label') ?? '')
+}
+
+/** The `layout` its row was given in the last render, which slides it. */
+function layoutOf(node: Element): unknown {
+  const key = Object.keys(node).find(name => name.startsWith('__reactFiber$'))!
+  let fiber = (node as unknown as Record<string, Fiber | null>)[key]
+  while (fiber != null && !('shown' in (fiber.memoizedProps ?? {})))
+    fiber = fiber.return
+  return fiber?.memoizedProps?.layout
+}
+
+interface Fiber {
+  memoizedProps: Record<string, unknown> | null
+  return: Fiber | null
 }
 
 describe('Home Seasons section', () => {
@@ -250,6 +289,49 @@ describe('Home Seasons section', () => {
       { kind: 'division', id: 'sea_minors' },
       { kind: 'league', id: 'lea_riverside' }
     ])
+  })
+
+  it('lists the seasons in the order the server sent, whatever the divisions’', async () => {
+    const divisions = sevenSeasons().slice(0, 3)
+    await home({ divisions, seasons: seasonsOf(divisions).reverse() })
+    expect(
+      rowsOn().filter(label => label.endsWith(', 1 division'))
+    ).deep.equals([
+      'Fall 2026, 1 division',
+      'Winter 2027, 1 division',
+      'Spring 2027, 1 division'
+    ])
+  })
+
+  it('slides the rows a new order moves, and none as a season joins', async () => {
+    const restore = preferMotion(false)
+    try {
+      const divisions = sevenSeasons().slice(0, 3)
+      const seasons = seasonsOf(divisions)
+      const page = await home({ divisions, seasons })
+      const slides = (): boolean[] =>
+        seasons.map(
+          ({ name }) => layoutOf(find(`${name}, 1 division`)!) != null
+        )
+      expect(slides()).deep.equals([false, false, false])
+      // The last one's first day moved past the others'.
+      const moved = [seasons[2], seasons[0], seasons[1]]
+      page.answer({ divisions, seasons: moved })
+      await page.refresh()
+      expect(
+        rowsOn().filter(label => label.endsWith(', 1 division'))
+      ).deep.equals(moved.map(({ name }) => `${name}, 1 division`))
+      expect(slides()).deep.equals([true, true, true])
+      const joined = sevenSeasons().slice(0, 4)
+      page.answer({
+        divisions: joined,
+        seasons: [...moved, seasonsOf(joined)[3]]
+      })
+      await page.refresh()
+      expect(slides()).deep.equals([false, false, false])
+    } finally {
+      restore()
+    }
   })
 
   it('shows five seasons and More with seven; More shows all and Less five, kept apart from Divisions', async () => {
