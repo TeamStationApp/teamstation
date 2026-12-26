@@ -251,7 +251,8 @@ export function Screen(props: ScreenProps): React.ReactElement {
   const bottom = useScreenBottom()
   const keyboard = usePageKeyboard(scroller, {
     centredUnder: centreContent ? headerHeight : undefined,
-    keyboardRoom,
+    // The head goes by the arriving page's room alone.
+    keyboardRoom: useActiveRef(keyboardRoom),
     bottom,
     contentSized: useActiveRef(onContentSizeChange)
   })

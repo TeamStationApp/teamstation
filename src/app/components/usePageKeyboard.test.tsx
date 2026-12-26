@@ -898,6 +898,41 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(told.held.value).equals(0)
     })
 
+    it('tells a head two pages share nothing of the one sliding out', async () => {
+      const shared = <T,>(value: T): { value: T } => ({ value })
+      const told = {
+        held: shared(0),
+        shrinking: shared(false),
+        pinned: shared(60),
+        lead: shared<number | undefined>(undefined)
+      }
+      content = 1000
+      fields = { low: { y: 900, h: 48 } }
+      const pages = (page: string, index: number): React.ReactElement => (
+        <TabPages page={page} index={index} fill>
+          <Screen key={page} keyboardRoom={told as unknown as KeyboardRoom}>
+            {page === 'one' ? <TextInput testID="low" /> : <Child />}
+          </Screen>
+        </TabPages>
+      )
+      await draw(pages('one', 0))
+      await focus('low')
+      await show(500)
+      expect(told.held.value).equals(300)
+      // Its room is closing as the next page comes.
+      await hide(40)
+      expect(told.shrinking.value).equals(true)
+      const seen = new Set<unknown>()
+      await draw(pages('two', 1))
+      for (let turn = 0; turn < 20; turn++) {
+        seen.add(told.held.value)
+        seen.add(told.shrinking.value)
+        seen.add(told.lead.value)
+        await run(8)
+      }
+      expect([...seen]).deep.equals([0, false, undefined])
+    })
+
     it('closes the room in whole pixels, as Android lays it out', async () => {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
       const ratio = PixelRatio.get

@@ -373,6 +373,14 @@ const PageKeyboardRoom = React.memo(function PageKeyboardRoom(
     })
   )
   useLayoutEffect(() => keys.attach(), [keys])
+  // Before the arriving page's own effects, for a page sliding out: the head
+  // the two share is left as with no room, and hears no more of this one.
+  useLayoutEffect(() => {
+    if (keyboardRoom == null) return undefined
+    return () => {
+      keys.leave(keyboardRoom)
+    }
+  }, [keys, keyboardRoom])
   // React attaches the scroller's ref only after the layout effects of what is
   // in it: from one of those, the page would be told by a ref that still holds
   // nothing, which on Android throws.
@@ -493,6 +501,8 @@ function pageKeys(parts: Parts): {
   /** The scroller's ref is attached: the page can be told things. */
   placed: () => void
   opened: () => void
+  /** The page no longer tells `room` of its own. */
+  leave: (room: KeyboardRoom) => void
   laidOut: (event: LayoutChangeEvent) => void
 } {
   const {
@@ -1119,6 +1129,19 @@ function pageKeys(parts: Parts): {
     opened: () => {
       if (want === 0) close()
       else apply()
+    },
+    leave: room => {
+      // A resize begun for that head goes on without it.
+      if (attached && open) {
+        const { reduced, keyboardRoom, lead } = latest.current
+        scheduleOnUI(resize, want, moving, reduced, keyboardRoom, lead)
+      }
+      scheduleOnUI(() => {
+        'worklet'
+        room.held.value = 0
+        room.shrinking.value = false
+        room.lead.value = undefined
+      })
     },
     laidOut: event => {
       const { y, height: tallness } = event.nativeEvent.layout
