@@ -90,15 +90,26 @@ const featuresOf = device =>
   Array.isArray(device?.features) ? device.features.map(String) : []
 
 /**
- * Whether a browser can serve these features: it carries every one, and a
- * generic need (no feature) never gets a GPU browser, which draws other
- * pixels than a plain one, so a generic row's goldens would depend on which
- * browser was free. A need for a decoder takes a GPU browser: Mason's
- * decoding browsers all carry `gpu`, so those rows' class is always `-gpu`.
+ * Whether a need with these features (featuresFor) is served by a GPU
+ * browser, so its golden class ends `-gpu` (meshSession.ts
+ * meshBrowserClass). A generic need (no feature) never gets one, which draws
+ * other pixels than a plain one, so a generic row's goldens would depend on
+ * which browser was free. A need with any feature always does: `gpu` asks
+ * for it, and serves takes a decoding browser only when it carries `gpu`, so
+ * the class predicted here is the class the lease gets. Known before any
+ * lease, so the run blocks early only on a missing pin of this class.
+ */
+export const takesGpuBrowser = features => features.length > 0
+
+/**
+ * Whether a browser can serve these features: it carries every one, and it
+ * is a GPU browser exactly when the need takes one (takesGpuBrowser). A
+ * decoding browser without `gpu` serves no need, so a lease never draws a
+ * class the run did not fetch pins for.
  */
 const serves = (device, features, build) =>
   features.every(feature => featuresOf(device).includes(feature)) &&
-  (features.length > 0 || !featuresOf(device).includes('gpu')) &&
+  featuresOf(device).includes('gpu') === takesGpuBrowser(features) &&
   (build == null || buildOf(device) === build)
 
 /**

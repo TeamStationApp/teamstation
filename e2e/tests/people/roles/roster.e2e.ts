@@ -73,7 +73,7 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
   // Each row's text, by its name, and whether it is a button: the row around
   // the name's own text.
   const rows = (
-    await admin.page.evaluate(() =>
+    await admin.web.evaluate(() =>
       [...document.querySelectorAll('div, span')]
         .filter(node => node.children.length === 0)
         .map(node => {
@@ -211,7 +211,7 @@ async function profileRoles(ctx: HarnessContext): Promise<void> {
   })
   await admin.m.tapOn({ text: literal('Ichiro'), timeout: 15000 })
   await shown(admin, `Team · ${ids.teamAName}`)
-  expect(where(admin).pathname).equals(
+  expect((await where(admin)).pathname).equals(
     `/teams/${ids.teamA}/people/${accounts.teamCoach.userId}`
   )
   expect(await heldRows(admin, 'team')).deep.include({
@@ -308,11 +308,10 @@ async function profileRoles(ctx: HarnessContext): Promise<void> {
   )
   // Alfonso's row opens Alfonso, on the Hawks.
   await coach.m.tapOn({ text: literal('Alfonso Soriano'), timeout: 15000 })
-  await coach.page.waitForFunction(
-    () => location.pathname.startsWith('/players/'),
-    { timeout: 15000 }
-  )
-  expect(where(coach).searchParams.get('onTeam')).equals(ids.teamA)
+  await coach.web.waitFor(() => location.pathname.startsWith('/players/'), {
+    timeout: 15000
+  })
+  expect((await where(coach)).searchParams.get('onTeam')).equals(ids.teamA)
 
   // The same person from the season: its roles change, the league's don't.
   await visit(
@@ -391,7 +390,7 @@ async function profileRoles(ctx: HarnessContext): Promise<void> {
   expect(await teamRoles(ctx, ben, ids.teamA)).deep.equals([])
   await shown(admin, `Removed Ben Chapman from ${ids.teamAName}`)
   await shown(admin, 'Alfonso Soriano')
-  const rosterNames = await admin.page.evaluate(() => {
+  const rosterNames = await admin.web.evaluate(() => {
     const roster = document.querySelector('[data-testid="teamTabContent"]')
     if (roster === null) throw new Error('No roster')
     return [...roster.querySelectorAll('div, span')]

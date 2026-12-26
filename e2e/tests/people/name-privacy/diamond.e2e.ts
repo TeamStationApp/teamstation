@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import { anywhere } from '../../../rigs/people/namePrivacyLogic'
 import { withPrivacyWeb } from '../../../rigs/people/namePrivacyWeb'
 
@@ -14,22 +15,22 @@ import { withPrivacyWeb } from '../../../rigs/people/namePrivacyWeb'
 async function diamondVsSheet(ctx: HarnessContext): Promise<void> {
   await withPrivacyWeb(ctx, async web => {
     const scorer = await web.as('scorekeeper')
-    const { m, page } = scorer.session
+    const { m } = scorer.session
     await scorer.open(`/games/${web.ids.game}/score`, 'BUNT')
-    await page.waitForSelector('canvas[data-field-ready="true"]')
+    await waitForCss(scorer.session, 'canvas[data-field-ready="true"]')
     // The world's game holds one ball: three more walk Alex.
     for (let ball = 0; ball < 3; ball++) {
       await m.tapOn({ css: '[aria-label="Ball"]' })
       await m.waitForAnimationToEnd()
     }
     const plates = async (): Promise<string[]> =>
-      await page.evaluate(() =>
+      await scorer.session.web.evaluate(() =>
         // Written for the page, where the test's own helpers are not.
         Array.from(document.querySelectorAll('[data-nameplate]')).map(plate =>
           String(plate.textContent)
         )
       )
-    await page.waitForFunction(() =>
+    await scorer.session.web.waitFor(() =>
       Array.from(document.querySelectorAll('[data-nameplate]')).some(
         plate => plate.textContent === 'Alex L'
       )

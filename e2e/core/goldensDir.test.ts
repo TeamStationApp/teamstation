@@ -19,7 +19,13 @@ import {
   readGoldenSuite
 } from './goldens'
 import { ROOT } from './manifest'
-import { compareGoldenInDir, goldensOf, goldensOutPath } from './visual'
+import { BlockedError } from './result'
+import {
+  compareGoldenInDir,
+  goldensOf,
+  goldensOutPath,
+  MISSING_GOLDEN
+} from './visual'
 
 const KEY =
   'app-shell/lists/list-screens#row/videos-list/web-chromium@chromium-1440x900-128'
@@ -125,6 +131,34 @@ describe('goldens from a folder', function () {
         `capture of ${reply}`
       )
     }
+  })
+
+  it("is Blocked with the runner's setup-gap reason for a key whose pin it could not fetch, and asks the device nothing; a key of another class still compares", async function () {
+    const broken = 'people/x#y/notice/ios-app@ios-device-393x852-26'
+    const used = 'people/x#y/notice/ios-app@ios-device-393x852-27'
+    const reason = `setup-gap:goldens-imported: golden ${broken} is pinned at abc, which no stage of paul_x > develop > master holds; import the pinned goldens into the testing Space`
+    const marker = join(goldensDir, `${broken}${MISSING_GOLDEN}`)
+    mkdirSync(dirname(marker), { recursive: true })
+    writeFileSync(marker, `${reason}\n`)
+    let thrown: unknown
+    const seen: any[] = []
+    try {
+      await compareGoldenInDir({
+        device: device('match', seen),
+        runDir: join(scratch, `run-${n++}`),
+        key: broken,
+        golden: {},
+        goldensDir
+      })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).instanceOf(BlockedError)
+    expect((thrown as Error).message).equals(reason)
+    expect(seen).deep.equals([])
+    // The phone the row actually ran on is of another class: its compare is untouched by the broken pin.
+    const { verdict } = await compare('missing', used)
+    expect(verdict.verdict).equals('unbaselined')
   })
 
   it('is a harness error when the compare itself breaks', async function () {

@@ -21,10 +21,12 @@ import {
   importStore,
   isMeshPin,
   mergeStages,
+  MISSING_SUFFIX,
   noMeshPinNote,
   objectKey,
   parseObjectKey,
   pinFile,
+  pinFitsRow,
   pinnedAtRefs,
   pinsUnder,
   prefetch,
@@ -207,6 +209,122 @@ describe('goldens on the testing Space', () => {
     assert.equal(goldenRows(join(dir, 'nowhere'))(scenarioId), false)
   })
 
+  it('keeps only the pins a row compares against: its own surface, and for a mesh browser the mesh class at the golden build', () => {
+    const at = cls => `${PREFIX}first/web-chromium@${cls}`
+    const mesh = { surface: 'web-chromium', meshBuild: '158' }
+    assert.deepEqual(
+      [
+        at('chromium-1280x900-158-mesh'),
+        at('chromium-1280x900-158-mesh-gpu'),
+        at('chromium-1280x900-158-mac'),
+        at('chromium-1280x900-158'),
+        at('chromium-1280x900-159-mesh'),
+        at('chromium-1280x900-158-meshy'),
+        `${PREFIX}first/ios-app@ios-device-1179x2556-26`,
+        `${PREFIX}first/noclass`
+      ].map(key => pinFitsRow(key, mesh)),
+      [true, true, false, false, false, false, false, false]
+    )
+    // The row's GPU class, known before the lease: a generic row keeps only plain -mesh, a row with features only -mesh-gpu.
+    const classes = [
+      at('chromium-1280x900-158-mesh'),
+      at('chromium-1280x900-158-mesh-gpu'),
+      at('chromium-1280x900-159-mesh-gpu')
+    ]
+    assert.deepEqual(
+      classes.map(key => pinFitsRow(key, { ...mesh, meshGpu: false })),
+      [true, false, false]
+    )
+    assert.deepEqual(
+      classes.map(key => pinFitsRow(key, { ...mesh, meshGpu: true })),
+      [false, true, false]
+    )
+    // A device row keeps every class of its own surface.
+    assert.equal(
+      pinFitsRow(`${PREFIX}first/ios-app@ios-device-1179x2556-26`, {
+        surface: 'ios-app'
+      }),
+      true
+    )
+    assert.equal(
+      pinFitsRow(at('chromium-1280x900-158-mac'), { surface: 'ios-app' }),
+      false
+    )
+    // No row given: every pin, as before.
+    assert.equal(pinFitsRow(at('chromium-1280x900-158-mac')), true)
+    assert.equal(pinFitsRow(`${PREFIX}first/noclass`), true)
+  })
+
+  it("fetches only the pins keep takes, so another class's pin with no stored object blocks nothing", async () => {
+    const meshKey = `${PREFIX}first/web-chromium@chromium-1280x900-158-mesh`
+    const macKey = `${PREFIX}first/web-chromium@chromium-1280x900-158-mac`
+    const bytes = png('mesh')
+    pin(meshKey, bytes)
+    pin(macKey, png('never imported'))
+    store('develop', meshKey, bytes)
+    const into = join(dir, 'in')
+    const got = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      dir: into,
+      keep: key =>
+        pinFitsRow(key, { surface: 'web-chromium', meshBuild: '158' }),
+      say
+    })
+    assert.deepEqual(
+      got.fetched.map(row => [row.goldenKey, row.stage]),
+      [[meshKey, 'develop']]
+    )
+    assert.deepEqual(readFileSync(join(into, `${meshKey}.png`)), bytes)
+    assert.equal(existsSync(join(into, `${macKey}.png`)), false)
+    // Neither a marker: a pin keep drops is never read.
+    assert.equal(existsSync(join(into, `${macKey}.missing`)), false)
+    assert.deepEqual(got.missing, [])
+  })
+
+  it('marks a kept pin no stage holds as missing and goes on, so a missing pin of a class the row never compares blocks nothing', async () => {
+    // Develop's broken phone pin: an iOS 26 class, where every pool iPhone runs iOS 27.
+    const unused = `${PREFIX}notice/ios-app@ios-device-393x852-26`
+    const used = `${PREFIX}notice/ios-app@ios-device-393x852-27`
+    const bytes = png('ios 27')
+    pin(unused, png('never imported'))
+    pin(used, bytes)
+    store('develop', used, bytes)
+    const into = join(dir, 'in')
+    const got = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      dir: into,
+      keep: key => pinFitsRow(key, { surface: 'ios-app' }),
+      say
+    })
+    assert.deepEqual(
+      got.fetched.map(row => row.goldenKey),
+      [used]
+    )
+    assert.deepEqual(readFileSync(join(into, `${used}.png`)), bytes)
+    const reason = `${GOLDENS_GAP}: golden ${unused} is pinned at ${sha256Of(png('never imported'))}, which no stage of paul_x > develop > master holds; import the pinned goldens into the testing Space`
+    assert.deepEqual(
+      got.missing.map(row => [row.goldenKey, row.reason]),
+      [[unused, reason]]
+    )
+    assert.equal(
+      readFileSync(join(into, `${unused}${MISSING_SUFFIX}`), 'utf8'),
+      `${reason}\n`
+    )
+    assert.equal(existsSync(join(into, `${unused}.png`)), false)
+    assert.ok(
+      said.includes(
+        `goldens: ${unused} has no stored object in any stage; a compare against it is Blocked ${GOLDENS_GAP}`
+      ),
+      said.join('\n')
+    )
+  })
+
   it('downloads nothing for a scenario with no pin files', async () => {
     const got = await prefetch(client, {
       checkout,
@@ -221,27 +339,22 @@ describe('goldens on the testing Space', () => {
     assert.match(said.at(-1), /no pinned goldens/)
   })
 
-  it('is Blocked as a setup gap (goldens not imported) for a hash in no stage, and refuses bytes that do not match their pin', async () => {
+  it('marks a hash in no stage as a setup gap (goldens not imported), and refuses bytes that do not match their pin', async () => {
     pin(GOLDEN, png('a'))
-    await assert.rejects(
-      prefetch(client, {
-        checkout,
-        suite: SUITE,
-        stage: 'paul_x',
-        prefix: PREFIX,
-        dir: join(dir, 'in')
-      }),
-      error => {
-        assert.equal(error.name, 'Blocked')
-        assert.match(
-          error.message,
-          new RegExp(
-            `^${GOLDENS_GAP}: golden ${GOLDEN.replace(/[#@.]/g, '.')} is pinned at ${sha256Of(png('a'))}, which no stage of paul_x > develop > master holds; import the pinned goldens into the testing Space$`
-          )
-        )
-        return true
-      }
+    const marked = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      dir: join(dir, 'in'),
+      say
+    })
+    assert.deepEqual(marked.fetched, [])
+    assert.equal(
+      readFileSync(join(dir, 'in', `${GOLDEN}${MISSING_SUFFIX}`), 'utf8'),
+      `${GOLDENS_GAP}: golden ${GOLDEN} is pinned at ${sha256Of(png('a'))}, which no stage of paul_x > develop > master holds; import the pinned goldens into the testing Space\n`
     )
+    assert.ok(said.includes(`goldens: 0 under ${PREFIX}`), said.join('\n'))
     space.objects.set(
       objectKey('develop', 'teamstation', GOLDEN, sha256Of(png('a'))),
       { bytes: png('tampered'), at: clock }
@@ -258,6 +371,79 @@ describe('goldens on the testing Space', () => {
     )
     writeFileSync(pinFile(checkout, SUITE, GOLDEN), 'not a hash\n')
     assert.throws(() => pinsUnder(checkout, SUITE, PREFIX), /holds no SHA-256/)
+  })
+
+  it('clears the setup-gap marker when a rerun into the same directory fetches the golden after it was imported', async () => {
+    const bytes = png('imported later')
+    pin(GOLDEN, bytes)
+    const into = join(dir, 'in')
+    const marker = join(into, `${GOLDEN}${MISSING_SUFFIX}`)
+    const first = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      dir: into
+    })
+    assert.deepEqual(
+      first.missing.map(row => row.goldenKey),
+      [GOLDEN]
+    )
+    assert.equal(existsSync(marker), true)
+    space.objects.set(
+      objectKey('develop', 'teamstation', GOLDEN, sha256Of(bytes)),
+      { bytes, at: clock }
+    )
+    const second = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      dir: into
+    })
+    assert.deepEqual(second.missing, [])
+    assert.deepEqual(
+      second.fetched.map(row => row.goldenKey),
+      [GOLDEN]
+    )
+    assert.deepEqual(readFileSync(join(into, `${GOLDEN}.png`)), bytes)
+    assert.equal(existsSync(marker), false)
+  })
+
+  it("clears the scenario's markers from an earlier run into the same directory when its pin is deleted, keeping another scenario's", async () => {
+    pin(GOLDEN, png('re-baselined'))
+    const into = join(dir, 'in')
+    const marker = join(into, `${GOLDEN}${MISSING_SUFFIX}`)
+    const other = join(
+      into,
+      'other#scenario',
+      `shot/web-chromium@x${MISSING_SUFFIX}`
+    )
+    mkdirSync(dirname(other), { recursive: true })
+    writeFileSync(other, 'another scenario\n')
+    const first = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      dir: into
+    })
+    assert.deepEqual(
+      first.missing.map(row => row.goldenKey),
+      [GOLDEN]
+    )
+    assert.equal(existsSync(marker), true)
+    rmSync(pinFile(checkout, SUITE, GOLDEN))
+    const second = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_x',
+      prefix: PREFIX,
+      dir: into
+    })
+    assert.deepEqual(second.missing, [])
+    assert.equal(existsSync(marker), false)
+    assert.equal(existsSync(other), true)
   })
 
   it("uploads accepted candidates only into the run's stage, rereads them, rewrites their pins, and writes the before and after pair", async () => {

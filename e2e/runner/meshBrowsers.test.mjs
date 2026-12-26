@@ -79,6 +79,22 @@ describe('mesh browsers', () => {
       ['browser-video-1@node-m']
     )
     assert.deepEqual(browserCandidates(devices, ['hevc']), [])
+    // A decoding browser without gpu serves no video need; the same browser with gpu does.
+    const video = featuresFor({ role: 'browser', needs: ['video'] })
+    assert.deepEqual(
+      browserCandidates(
+        [meshBrowser('browser-video-2', { features: ['videoDecode'] })],
+        video
+      ),
+      []
+    )
+    assert.deepEqual(
+      browserCandidates(
+        [meshBrowser('browser-video-2', { features: ['gpu', 'videoDecode'] })],
+        video
+      ).map(device => device.id),
+      ['browser-video-2@node-m']
+    )
     // With the plain browsers taken or excluded, a generic need still never gets the GPU one.
     assert.deepEqual(
       browserCandidates(devices, [], {

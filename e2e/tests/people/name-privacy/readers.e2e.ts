@@ -4,11 +4,11 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import type { Web } from '../../../core/webReads'
 import { NARRATION_OFF, narrationOf } from '../../../rigs/people/namePrivacyApi'
 import { anywhere } from '../../../rigs/people/namePrivacyLogic'
 import {
   type PrivacyWeb,
-  type RolePage,
   withPrivacyWeb
 } from '../../../rigs/people/namePrivacyWeb'
 
@@ -44,11 +44,8 @@ function routes(web: PrivacyWeb): {
  * floating tab bar, say), so a tap there would land on it. A page function,
  * so plain ES only.
  */
-async function covered(
-  page: RolePage['session']['page'],
-  name: string
-): Promise<boolean> {
-  return await page.evaluate((text: string) => {
+async function covered(web: Web, name: string): Promise<boolean> {
+  return await web.web.evaluate((text: string) => {
     const node = [...document.querySelectorAll('body *')].find(
       leaf => leaf.children.length === 0 && leaf.textContent === text
     )
@@ -181,7 +178,7 @@ async function seasonMember(ctx: HarnessContext): Promise<void> {
   await withPrivacyWeb(ctx, async web => {
     const { ids, api } = web
     const coach = await web.as('seasonCoach')
-    const { m, page } = coach.session
+    const { m } = coach.session
     await coach.open(`/groups/season/${ids.spring}?tab=people`, 'Mike Trout')
     await coach.shot('spring-people', [{ text: 'Mike Trout' }])
     // The last row of the list, which the tab bar floats over until it is
@@ -190,12 +187,14 @@ async function seasonMember(ctx: HarnessContext): Promise<void> {
     await m.scrollUntilVisible({ element: { text: 'Mike Trout' } })
     for (
       let tries = 0;
-      tries < 3 && (await covered(page, 'Mike Trout'));
+      tries < 3 && (await covered(coach.session, 'Mike Trout'));
       tries++
     )
       await m.scroll({ direction: 'DOWN' })
     await m.tapOn({ text: 'Mike Trout' })
-    await page.waitForFunction(() => location.pathname.includes('/people/'))
+    await coach.session.web.waitFor(() =>
+      location.pathname.includes('/people/')
+    )
     await coach.contains('Mike Trout')
     await coach.shot('spring-profile', [{ text: anywhere('Mike Trout') }])
     const view = 'view-not-edit.log'

@@ -7,6 +7,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { expression } from '../../../core/webReads'
 
 /**
  * A team's players in the app theme, in a desktop browser on the stack's
@@ -29,7 +30,7 @@ async function tap(session: WebSession, name: string): Promise<void> {
 
 /** Reads a value out of the page. Only reads. */
 async function probe<T>(session: WebSession, script: string): Promise<T> {
-  return (await session.page.evaluate(script)) as T
+  return await expression<T>(session, script)
 }
 
 /** The world's `role`, signed in through the real form, on `path`. */

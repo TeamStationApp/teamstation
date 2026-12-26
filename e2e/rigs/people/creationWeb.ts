@@ -24,8 +24,9 @@ import {
 /**
  * The creation, linking and administration screens on a desktop browser, as
  * the people of the `league-pair` worlds (`src/server/dev/fixtures/leaguePair.ts`)
- * use them: signed in through the real password form, driven by maestro-d,
- * the page read only to find what to tap and to read what it shows.
+ * use them: signed in through the real password form, driven by Mason,
+ * the page read through the session's `web`, only to find what to tap and to
+ * read what it shows.
  */
 
 /** The legacy checks' desktop window. */
@@ -45,7 +46,12 @@ const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-/** Asks `read` until it answers something, or fails naming `what`. */
+/**
+ * Asks `read` until it answers something, or fails naming `what`. A read that
+ * throws (a Mason evaluation while the page navigates) is asked again, as
+ * core's `waitFor` does; at the deadline the last read's own error is
+ * rethrown as the test breaking, and a last read that answered nothing fails.
+ */
 export async function until<T>(
   what: string,
   read: () => Promise<T | undefined | null | false>,
@@ -53,9 +59,19 @@ export async function until<T>(
 ): Promise<T> {
   const end = Date.now() + timeoutMs
   for (;;) {
-    const value = await read()
-    if (value !== undefined && value !== null && value !== false) return value
-    if (Date.now() >= end) expect.fail(`Timed out waiting for ${what}`)
+    let threw = false
+    let error: unknown
+    try {
+      const value = await read()
+      if (value !== undefined && value !== null && value !== false) return value
+    } catch (caught) {
+      threw = true
+      error = caught
+    }
+    if (Date.now() >= end) {
+      if (threw) throw error
+      expect.fail(`Timed out waiting for ${what}`)
+    }
     await sleep(200)
   }
 }
@@ -176,9 +192,9 @@ export interface CreationPage {
   /** Waits until no element matches `css`. */
   gone: (css: string, timeoutMs?: number) => Promise<void>
   /** The page's address. */
-  url: () => string
+  url: () => Promise<string>
   /** The id the page's address ends in. */
-  pathId: () => string
+  pathId: () => Promise<string>
   /** Waits for the page's path to satisfy `check`. */
   waitPath: (check: (path: string) => boolean, what: string) => Promise<void>
   /** Picks `date` (YYYY-MM-DD) for the schedule row `field`. */
@@ -206,19 +222,19 @@ export async function openPage(
 ): Promise<CreationPage> {
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   const web = await ctx.browser(DESKTOP, emulation)
-  const { m, page } = web
+  const { m } = web
   const go = async (path: string): Promise<void> => {
     await m.openLink({ link: `${origin}${path}` })
   }
   const bodyText = async (): Promise<string | null> =>
-    await page.evaluate(() => document.body.textContent)
+    await web.web.evaluate(() => document.body.textContent)
   const press = async (label: string, role = 'button'): Promise<void> => {
     // A press during a push or a pop can land on the screen that is going,
     // so it waits for the scenes to settle and the control to be enabled.
     const where = await until(
       `${role} "${label}"`,
       async () =>
-        await page.evaluate(
+        await web.web.evaluate(
           (wanted: { label: string; role: string }) => {
             if (
               document.querySelector(
@@ -259,7 +275,7 @@ export async function openPage(
   // hidden with `visibility: hidden`, which keeps its boxes, so having
   // client rects is not enough.
   const fieldValue = async (label: string): Promise<string | undefined> =>
-    await page.evaluate((css: string) => {
+    await web.web.evaluate((css: string) => {
       const fields = [
         ...document.querySelectorAll<HTMLInputElement>(css)
       ].filter(
@@ -290,7 +306,10 @@ export async function openPage(
         (await fieldValue(label)) === value ? true : undefined
       )
     } catch (error) {
-      const seen = await page.evaluate(() => {
+      // Only `until`'s own timeout is a check that failed; a read that broke
+      // is the test breaking, as it came.
+      if ((error as Error).name !== 'AssertionError') throw error
+      const seen = await web.web.evaluate(() => {
         const focused = document.activeElement
         return focused == null
           ? 'nothing'
@@ -312,7 +331,7 @@ export async function openPage(
     await until(
       `an element matching ${css}`,
       async () =>
-        await page.evaluate(
+        await web.web.evaluate(
           (wanted: string) => document.querySelector(wanted) != null,
           css
         ),
@@ -323,7 +342,7 @@ export async function openPage(
     await until(
       `no element matching ${css}`,
       async () =>
-        await page.evaluate(
+        await web.web.evaluate(
           (wanted: string) => document.querySelector(wanted) == null,
           css
         ),
@@ -334,7 +353,7 @@ export async function openPage(
     await until(
       `the schedule row ${field}`,
       async () =>
-        await page.evaluate((prefix: string) => {
+        await web.web.evaluate((prefix: string) => {
           const row = document.querySelector(
             `[data-scene-role="top"] [role="button"][aria-label^="${prefix}"]`
           )
@@ -347,7 +366,7 @@ export async function openPage(
     m,
     go,
     reload: async () => {
-      const at = new URL(page.url())
+      const at = new URL(await web.web.url())
       await go(at.pathname + at.search)
     },
     press,
@@ -357,7 +376,7 @@ export async function openPage(
       await present(css)
       await m.tapOn({ css })
       const checked = async (): Promise<boolean> =>
-        await page.evaluate((wanted: string) => {
+        await web.web.evaluate((wanted: string) => {
           const box = document.querySelector<HTMLInputElement>(wanted)
           // eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- Sucrase would compile `?.` to a helper the page does not have.
           return box != null && box.checked
@@ -379,10 +398,12 @@ export async function openPage(
     },
     present,
     gone,
-    url: () => page.url(),
-    pathId: () => lastPathPart(page.url()),
+    url: async () => await web.web.url(),
+    pathId: async () => lastPathPart(await web.web.url()),
     waitPath: async (check, what) => {
-      await until(what, async () => check(new URL(page.url()).pathname))
+      await until(what, async () =>
+        check(new URL(await web.web.url()).pathname)
+      )
     },
     chooseDate: async (field, date) => {
       const shown = await scheduleValue(field)
@@ -412,7 +433,7 @@ export async function openPage(
       const label = await until(
         `a location row "${row}…"`,
         async () =>
-          await page.evaluate((start: string) => {
+          await web.web.evaluate((start: string) => {
             // Plain ES: this runs in the page, where sucrase's helpers are not.
             const named = (node: HTMLElement): string => {
               const label = node.getAttribute('aria-label')

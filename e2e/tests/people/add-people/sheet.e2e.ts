@@ -7,6 +7,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { exists, waitForCss } from '../../../core/webReads'
 import { addedNotice, missingPeople } from '../../../rigs/people/addPeopleLogic'
 
 /**
@@ -51,7 +52,7 @@ async function openSheet(ctx: HarnessContext): Promise<Sheet> {
 
 /** Waits for the page to show `text`. */
 async function contains(web: WebSession, text: string): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (wanted: string) => document.body.innerText.includes(wanted),
     { timeout: 20000 },
     text
@@ -72,7 +73,7 @@ async function nonceMasks(
   web: WebSession,
   nonce: string
 ): Promise<Array<Record<string, unknown>>> {
-  const texts = await web.page.evaluate((wanted: string) => {
+  const texts = await web.web.evaluate((wanted: string) => {
     const found: string[] = []
     for (const node of Array.from(document.querySelectorAll('div, span'))) {
       if (node.children.length > 0) continue
@@ -104,16 +105,20 @@ async function nonceMasks(
   })
 }
 
-/** Whether an element matches `css` now. */
-async function has(web: WebSession, css: string): Promise<boolean> {
-  return (await web.page.$(css)) != null
-}
-
 /** Waits until nothing matches `css`. */
 async function gone(web: WebSession, css: string): Promise<void> {
   await eventually(async () => {
-    expect(await has(web, css), css).equals(false)
+    expect(await exists(web, css), css).equals(false)
   })
+}
+
+/** What the field matching `css` holds; a field that is not there throws. */
+async function valueOf(web: WebSession, css: string): Promise<string> {
+  return await web.web.evaluate((selector: string) => {
+    const input = document.querySelector<HTMLInputElement>(selector)
+    if (input === null) throw new Error(`No field at ${selector}`)
+    return input.value
+  }, css)
 }
 
 /** Replaces what the field labelled `label` holds with `value`, clearing it with its own control. */
@@ -123,19 +128,14 @@ async function fill(
   value: string
 ): Promise<void> {
   const field = `:is(input, textarea)[aria-label="${label}"]`
-  await web.page.waitForSelector(field, { timeout: 15000 })
-  const held = await web.page.$eval(
-    field,
-    node => (node as HTMLInputElement).value
-  )
+  await waitForCss(web, field, { timeout: 15000 })
+  const held = await valueOf(web, field)
   if (held !== '')
     await web.m.tapOn({ css: `[aria-label="Clear ${label}"]`, timeout: 10000 })
   await web.m.tapOn({ css: field, timeout: 10000 })
   await web.m.inputText({ text: value, css: field })
   await eventually(async () => {
-    expect(
-      await web.page.$eval(field, node => (node as HTMLInputElement).value)
-    ).equals(value)
+    expect(await valueOf(web, field)).equals(value)
   })
 }
 
@@ -212,21 +212,26 @@ export default defineHarness({
       const sheet = await openSheet(ctx)
       const { web, name } = sheet
       const emailTop = async (): Promise<number> =>
-        await web.page.$eval(
-          '[aria-label="E-mail addresses"]',
-          node => node.getBoundingClientRect().top
-        )
+        await web.web.evaluate((selector: string) => {
+          const field = document.querySelector(selector)
+          if (field === null) throw new Error(`No element at ${selector}`)
+          return field.getBoundingClientRect().top
+        }, '[aria-label="E-mail addresses"]')
       const before = await emailTop()
       await fill(web, 'Search users', sheet.search)
       await web.m.assertVisible({ text: `Select ${name(0)}`, timeout: 10000 })
-      const shown = await web.page.$$eval(
-        `${RESULTS} [role="button"]`,
-        rows => rows.length
+      const shown = await web.web.evaluate(
+        (rows: string) => document.querySelectorAll(rows).length,
+        `${RESULTS} [role="button"]`
       )
       const top = await emailTop()
-      const identity = await web.page.$eval(
-        `[aria-label="Select ${name(0)}"]`,
-        row => row.textContent
+      const identity = await web.web.evaluate(
+        (row: string) => {
+          const found = document.querySelector(row)
+          if (found === null) throw new Error(`No row at ${row}`)
+          return found.textContent
+        },
+        `[aria-label="Select ${name(0)}"]`
       )
       await ctx.checkpoint('account-results', {
         expect: [
@@ -260,17 +265,14 @@ export default defineHarness({
         }
       })
       await tap(web, `Select ${name(0)}`)
-      expect(
-        await web.page.$eval(
-          '[aria-label="Search users"]',
-          node => (node as HTMLInputElement).value
-        )
-      ).equals('')
+      expect(await valueOf(web, '[aria-label="Search users"]')).equals('')
       await gone(web, RESULTS)
       // A selection leaves the results of the next search.
       await fill(web, 'Search users', sheet.search)
       await web.m.assertVisible({ text: `Select ${name(1)}`, timeout: 10000 })
-      expect(await has(web, `[aria-label="Select ${name(0)}"]`)).equals(false)
+      expect(await exists(web, `[aria-label="Select ${name(0)}"]`)).equals(
+        false
+      )
       await tap(web, `Select ${name(1)}`)
       await tap(web, `Remove ${name(0)}`)
       await fill(web, 'Search users', `${sheet.search}0`)

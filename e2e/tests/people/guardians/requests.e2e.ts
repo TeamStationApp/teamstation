@@ -7,6 +7,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { waitForCss } from '../../../core/webReads'
 import {
   apiAs,
   atPath,
@@ -76,7 +77,7 @@ async function openSettings(
     session,
     `/players/${player}?tab=settings&onTeam=${world.ids.teamA}`
   )
-  await session.page.waitForSelector('input[aria-label="Jersey number"]', {
+  await waitForCss(session, 'input[aria-label="Jersey number"]', {
     timeout: 20000
   })
   await settle(session)
@@ -114,7 +115,7 @@ async function ask(session: WebSession, name: string): Promise<void> {
 /** The request button's label, or '' when there is none. */
 async function requestLabel(session: WebSession): Promise<string> {
   return (
-    (await session.page.evaluate(() => {
+    (await session.web.evaluate(() => {
       const button = [...document.querySelectorAll('[role="button"]')].find(
         node =>
           node.textContent === 'Request to be a guardian' ||
@@ -274,7 +275,7 @@ async function secondGuardian(ctx: HarnessContext): Promise<void> {
   // He opens Alfonso from the Hawks and saves his number and positions.
   await openFromRoster(ctx, world, freddie, 'Alfonso S', ids.alfonso)
   await tap(freddie, 'Player settings')
-  await freddie.page.waitForSelector('input[aria-label="Jersey number"]', {
+  await waitForCss(freddie, 'input[aria-label="Jersey number"]', {
     timeout: 20000
   })
   // A guardian manages the child, and may invite another guardian.
@@ -331,7 +332,7 @@ async function secondGuardian(ctx: HarnessContext): Promise<void> {
   await tap(freddie, 'Walk-up', 'tab')
   await shown(freddie, 'Demo Walk-up')
   await shown(freddie, 'Demo Band')
-  expect(where(freddie).searchParams.get('tab')).equals('walkup')
+  expect((await where(freddie)).searchParams.get('tab')).equals('walkup')
   await ctx.checkpoint(
     'guardian-walkup',
     {
@@ -388,7 +389,7 @@ async function strangerRequest(ctx: HarnessContext): Promise<void> {
   await shown(gil, 'Guardian request sent')
   expect(await requestLabel(gil)).equals('Guardian request sent')
   expect(
-    await gil.page.evaluate(() => {
+    await gil.web.evaluate(() => {
       const button = [...document.querySelectorAll('[role="button"]')].find(
         node => node.textContent === 'Guardian request sent'
       )

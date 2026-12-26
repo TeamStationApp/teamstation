@@ -122,7 +122,7 @@ async function gamesOf(
 /** Scrolls the page down until `value` is on screen, as a person reads to the end. */
 async function scrollTo(page: CreationPage, value: string): Promise<void> {
   for (let step = 0; step < 20; step++) {
-    const shown = await page.web.page.evaluate((wanted: string) => {
+    const shown = await page.web.web.evaluate((wanted: string) => {
       const node = [...document.querySelectorAll<HTMLElement>('div,span')]
         .filter(
           candidate =>
