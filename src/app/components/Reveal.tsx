@@ -103,6 +103,8 @@ const PHONE_SIZE = {
   easing: Easing.inOut(Easing.sin),
   reduceMotion: ReduceMotion.Never
 }
+/** How long a page is held for one that goes: its ease, on a phone slow to draw. */
+const PAGE_HELD_MS = PHONE_SIZE.duration + 180
 const PHONE_FADE = {
   duration: 160,
   easing: Easing.linear,
@@ -373,6 +375,13 @@ export interface RevealProps {
    */
   waitsForSwap?: boolean
   /**
+   * On the phones, tells the pinned head it stands under (`ContentEase`) that
+   * it goes for longer than its ease takes, so that a page at its end is held
+   * as long as it has not all gone: pulled back as the page shortens, it would
+   * be put back only later, in one step.
+   */
+  holdsPage?: boolean
+  /**
    * One of many a heavy render moves at once, as a table's rows: on the web,
    * its ease waits for the page to draw it (`withPacedTiming`).
    */
@@ -441,6 +450,7 @@ function MovingReveal({
   leavesAtOnce = false,
   swaps = false,
   waitsForSwap = false,
+  holdsPage = false,
   paced = false,
   fadesOut = true,
   gapBefore = 0,
@@ -909,7 +919,14 @@ function MovingReveal({
     start.drop()
     waiting.current = false
     if (from > least)
-      tell?.(least - from, steady ? GENTLE.duration : SIZE.duration)
+      tell?.(
+        least - from,
+        holdsPage && !web
+          ? PAGE_HELD_MS
+          : steady
+            ? GENTLE.duration
+            : SIZE.duration
+      )
     const done = (finished?: boolean): void => {
       'worklet'
       if (finished === true) scheduleOnRN(gone)
