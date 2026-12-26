@@ -21,7 +21,7 @@ export interface ClearReview extends ClearCounts {
   /**
    * Games between two divisions left because the other team's league is not
    * the person's to clear: those on the schedule, and those waiting for
-   * approval that such a league filed. And those leagues' names.
+   * approval that they may not withdraw. And those leagues' names.
    */
   interleagueLeft: { games: number; leagueNames: string[] }
   reviewToken: string

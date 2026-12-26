@@ -275,7 +275,11 @@ function keepRunDivisions(
   if (kept !== groups) change(client, leagueId, { groups: kept })
 }
 
-/** Takes in the run the server answered, unless it is behind the one here. */
+/**
+ * Takes in the run the server answered, unless it is behind the one here. Its
+ * groups are of one season's divisions: an answer for another season than the
+ * run holds brings that season's, and none of the old one's are carried over.
+ */
 function adopt(
   client: TeamStationClient,
   leagueId: string,
@@ -284,7 +288,7 @@ function adopt(
   since: number
 ): void {
   const entry = entryOf(client, leagueId)
-  const { leagues } = entry.state
+  const { leagues, loaded, seasonId: shown } = entry.state
   const found = setup.crossSchedule
   const behind =
     found == null ||
@@ -296,7 +300,9 @@ function adopt(
     seasonId,
     own: setup,
     ...(behind
-      ? {}
+      ? loaded && shown === seasonId
+        ? {}
+        : { groups: found?.groups ?? [] }
       : {
           leagues: found.leagues.map(({ leagueId: id, seasonId: season }) => {
             const held = leagues.find(league => league.leagueId === id)
@@ -355,7 +361,11 @@ export async function readSchedulerRun(
   entry.opening = opening
   try {
     const setup = await read
-    if (setup != null && entry.opening === opening)
+    if (setup == null || entry.opening !== opening) return setup
+    // A change made here meanwhile is of the season on show, and saved in it.
+    if (entry.edits !== since && entry.state.seasonId !== seasonId)
+      await write(client, leagueId, entry)
+    if (entry.opening === opening)
       adopt(client, leagueId, seasonId, setup, since)
     return setup
   } finally {

@@ -7,6 +7,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import {
+  addDays,
   openAllDay,
   wallInstant,
   weekdayOf
@@ -23,6 +24,7 @@ import {
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { userIdOfGumbo } from '../../common/userId'
+import type { WindowPeriod } from '../../common/windowPeriods'
 import { migrations } from '../../migrate/migrations'
 import {
   createMigratedDatabase,
@@ -282,6 +284,58 @@ describe('publishing a schedule preview', function () {
       .set({ blackouts: [] })
       .where('division_id', '=', game.divisionId)
       .execute()
+    expect((await publish(built.body.id)).status).equals(200)
+  })
+
+  it('refuses a game on a day outside the division’s date windows as they are now, when added, kept or published', async () => {
+    const built = await build({ mode: 'full', existing: 'workAround' })
+    expect(built.status).equals(201)
+    const { games } = built.body.options[0]
+    const game = games[Math.floor(games.length / 2)]
+    const date = gameCalendarDay(game.startAt, DIVISION_TIMEZONE)
+    const { name } = built.body.divisions.find(
+      division => division.id === game.divisionId
+    )!
+    const path = `/divisions/${game.divisionId}/schedule-settings`
+    const { settings } = (
+      await w.call<{ settings: { windows: WindowPeriod[] } }>(101, 'GET', path)
+    ).body
+    const save = async (windows: WindowPeriod[]): Promise<void> => {
+      const saved = await w.call(101, 'PUT', path, { ...settings, windows })
+      expect(saved.status, JSON.stringify(saved.body)).equals(200)
+    }
+    // The day taken out from between two windows, then every window.
+    const apart = settings.windows.flatMap(window =>
+      window.from > date || window.until! < date
+        ? [window]
+        : [
+            { ...window, until: addDays(date, -1) },
+            { ...window, from: addDays(date, 1) }
+          ].filter(({ from, until }) => from <= until!)
+    )
+    for (const windows of [apart, []]) {
+      await save(windows)
+      const closed = `${name} is closed on this date.`
+      const added = await w.call(
+        101,
+        'PUT',
+        `/schedule-previews/${built.body.id}`,
+        { option: 0, rejectedGameKeys: [game.key], addedGames: [game] }
+      )
+      expect(added.status).equals(400)
+      expect(JSON.stringify(added.body)).includes(closed)
+      const kept = await build({
+        mode: 'partial',
+        fromPreviewId: built.body.id,
+        option: 0
+      })
+      expect(kept.status).equals(409)
+      expect(JSON.stringify(kept.body)).includes(closed)
+      const stale = await publish(built.body.id)
+      expect(stale.status).equals(409)
+      expect(JSON.stringify(stale.body)).includes(closed)
+    }
+    await save(settings.windows)
     expect((await publish(built.body.id)).status).equals(200)
   })
 
@@ -2600,12 +2654,18 @@ describe('publishing a run of several leagues', function () {
       ])
       .where('division_id', '=', ids.eastsideCurrentMajors)
       .executeTakeFirstOrThrow()
-    const dayAfter = new Date(Date.parse(day) + 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10)
+    const dayAfter = addDays(day, 1)
+    const hours = [{ weekday: weekdayOf(day), start: '08:00', end: '18:00' }]
+    const apart = [
+      { from: was.starts_on, until: addDays(day, -1), hours },
+      { from: dayAfter, until: was.ends_on, hours }
+    ].filter(({ from, until }) => from <= until)
     for (const changed of [
       { blackouts: [day] },
-      { starts_on: dayAfter, blackouts: [] }
+      { starts_on: dayAfter, blackouts: [] },
+      // Between two of its date windows, and with every window removed.
+      { windows: JSON.stringify(apart) },
+      { windows: '[]' }
     ]) {
       await db
         .updateTable('division_schedule_settings')

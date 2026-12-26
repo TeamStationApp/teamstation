@@ -340,6 +340,38 @@ describe('a league’s field priorities', () => {
     expect(saves[1]).deep.equals(['majors', { f2: 3 }])
   })
 
+  it('keeps, shown and saved, a number typed while the others go back', async () => {
+    const { client, saves, hold } = fake(DIVISIONS, (_, index) => index === 2)
+    await show(client)
+    let release = (): void => undefined
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const save = client.saveScheduleSettings.bind(client)
+    client.saveScheduleSettings = async (id, settings) => {
+      // Juniors' number, going back once AA's is refused.
+      if (saves.length === 3) hold.until = held
+      return await save(id, settings)
+    }
+    await rank('juniors-f1', '5')
+    await rank('aa-f1', '5')
+    expect(saves.slice(3)).deep.equals([['juniors', { f1: 5 }]])
+    await rank('majors-f1', '3')
+    expect(numbers('f1')).deep.equals(['4.9', '3', '5'])
+    await act(async () => {
+      release()
+    })
+    await settle(20)
+    expect(numbers('f1')).deep.equals(['5', '3', '1'])
+    expect(notices.at(-1)).deep.equals([FAILED, 'error'])
+    expect(saves.slice(4)).deep.equals([['majors', { f1: 3 }]])
+    // What the table shows is what the server holds.
+    const { divisions } = await client.scheduleSetup('lea_a')
+    expect(
+      divisions.map(({ settings }) => settings.fieldRanks?.f1 ?? 1)
+    ).deep.equals([5, 3, 1])
+  })
+
   it('leaves no failed practice save for the next practice build to stop at', async () => {
     const { client } = fake(DIVISIONS, () => true)
     await show(client, 'practices')

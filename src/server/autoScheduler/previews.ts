@@ -3,7 +3,11 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
-import { columnSpecs, MAX_RUN_COLUMNS } from '../../common/autoScheduler/groups'
+import {
+  columnSpecsSteps,
+  MAX_RUN_COLUMNS,
+  totalColumns
+} from '../../common/autoScheduler/groups'
 import {
   gameSolverLimitMs,
   gamesToPlace
@@ -16,6 +20,7 @@ import type {
   ScheduleOption
 } from '../../common/autoScheduler/types'
 import { asTimedBlackouts } from '../../common/blackouts'
+import { boundedDivisionWindows } from '../../common/divisionScheduling'
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
@@ -29,6 +34,7 @@ import {
   type PreviewRun,
   type SchedulePreview
 } from '../../common/schedulePreviews'
+import { asWindowPeriods, type WindowPeriod } from '../../common/windowPeriods'
 import { adminScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
@@ -36,6 +42,7 @@ import { atomic } from '../db/atomic'
 import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
+import { runCooperatively } from '../location/places'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { chosenDivisionIds, divisionRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
@@ -288,17 +295,21 @@ async function requireSameRun(
 /**
  * Refuses a run of several leagues, or with groups, whose model would be
  * larger than the engine takes, before a device builds it. The games a
- * recalculation places again are few, whatever the run's size.
+ * recalculation places again are few, whatever the run's size. The count
+ * lets other requests be answered while it runs, and a run whose on-grid
+ * starts alone are too many is refused with their number.
  */
-function requireFits({ run, engine }: Snapshot): void {
+async function requireFits({ run, engine }: Snapshot): Promise<void> {
   if (
     run == null ||
     (run.leagues.length === 1 && engine.groups == null) ||
     engine.required != null
   )
     return
-  const specs = columnSpecs(engine)
-  const columns = specs.reduce((sum, spec) => sum + spec.columns, 0)
+  const specs = await runCooperatively(
+    columnSpecsSteps(engine, MAX_RUN_COLUMNS)
+  )
+  const columns = totalColumns(specs)
   if (columns <= MAX_RUN_COLUMNS) return
   const count = (value: number): string => value.toLocaleString('en-US')
   const largest = (['group', 'division'] as const).flatMap(kind => {
@@ -703,7 +714,7 @@ export async function preparePreview(
     return { snap, keep, earlier }
   })
   const { snap, keep, earlier } = plan
-  requireFits(snap)
+  await requireFits(snap)
   // A build whose device never sent its result expires after a day (and
   // completing one is refused then); its row and snapshot are swept here,
   // any league's, so one that never builds again leaves none behind.
@@ -971,6 +982,7 @@ export async function currentHoldings(
       'max_games_on_weekend',
       'starts_on',
       'ends_on',
+      'windows',
       'blackouts',
       'timed_blackouts'
     ])
@@ -988,11 +1000,24 @@ export async function currentHoldings(
     for (const fieldId of division.settings.fieldIds ?? [])
       users.set(fieldId, (users.get(fieldId) ?? new Set()).add(league))
     const current = settingsNow.get(division.id)
+    const startsOn =
+      calendarDateText(current?.starts_on) ?? division.settings.startsOn
+    const endsOn =
+      calendarDateText(current?.ends_on) ?? division.settings.endsOn
+    // A preview stored without windows is held to its first and last dates.
+    const built = division.settings.windows as WindowPeriod[] | undefined
     division.settings = {
       ...division.settings,
-      startsOn:
-        calendarDateText(current?.starts_on) ?? division.settings.startsOn,
-      endsOn: calendarDateText(current?.ends_on) ?? division.settings.endsOn,
+      startsOn,
+      endsOn,
+      ...(built != null &&
+        current?.windows != null && {
+          windows: boundedDivisionWindows(
+            asWindowPeriods(current.windows),
+            startsOn,
+            endsOn
+          )
+        }),
       blackouts: datesOf(current?.blackouts),
       timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,

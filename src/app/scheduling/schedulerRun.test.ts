@@ -589,6 +589,108 @@ describe('the run of a league’s next schedule', () => {
     expect(schedulerRun(client, WEST).leagues[0].error).equals('')
   })
 
+  describe('opened on another season', () => {
+    /** Westside's groups in each season, one of its own two divisions. */
+    const grouped = (id: string): CrossGroup =>
+      group(id, `${WEST}/${id}/majors`, `${WEST}/${id}/minors`)
+    /** A server that keeps each season's groups apart, as ours does. */
+    function seasonal(): {
+      client: TeamStationClient
+      control: { failSave: boolean; hold?: Promise<void> }
+      /** Each save: its season, and its groups by name. */
+      sent: Array<[unknown, string[]]>
+      shown: () => string[]
+    } {
+      const { client } = server()
+      const control: { failSave: boolean; hold?: Promise<void> } = {
+        failSave: false
+      }
+      const sent: Array<[unknown, string[]]> = []
+      const read = client.scheduleSetup.bind(client)
+      client.scheduleSetup = async (leagueId, options) => {
+        const setup = await read(leagueId, options)
+        await control.hold
+        return {
+          ...setup,
+          crossSchedule: {
+            leagues: [],
+            groups: [grouped(String(options?.seasonId))],
+            countInBoth: true
+          }
+        }
+      }
+      client.saveCrossSchedule = async (_leagueId, run, seasonId) => {
+        if (control.failSave) throw new Error('down')
+        sent.push([seasonId, run.groups.map(({ name }) => name)])
+        return run
+      }
+      return {
+        client,
+        control,
+        sent,
+        shown: () => schedulerRun(client, WEST).groups.map(({ name }) => name)
+      }
+    }
+
+    it('shows and saves that season’s groups while a league’s seasons could not be read', async () => {
+      const { client, sent, shown } = seasonal()
+      client.seasons = async () => {
+        throw new Error('down')
+      }
+      await readSchedulerRun(client, WEST, 'szn_now')
+      addRunLeague(client, WEST, found(EAST))
+      await pause(RUN_SAVE_MS + 30)
+      expect(seasonsOf(client)).deep.equals([[EAST, undefined]])
+      expect(shown()).deep.equals(['szn_now'])
+      await readSchedulerRun(client, WEST, 'szn_past')
+      expect(shown()).deep.equals(['szn_past'])
+      // The league waits in the run as it did.
+      expect(seasonsOf(client)).deep.equals([[EAST, undefined]])
+      setRunCountInBoth(client, WEST, false)
+      await pause(RUN_SAVE_MS + 30)
+      removeRunLeague(client, WEST, EAST)
+      await pause(RUN_SAVE_MS + 30)
+      expect(sent).deep.equals([
+        ['szn_now', ['szn_now']],
+        ['szn_past', ['szn_past']],
+        ['szn_past', ['szn_past']]
+      ])
+    })
+
+    it('shows and saves that season’s groups after a save that was refused', async () => {
+      const { client, control, sent, shown } = seasonal()
+      await readSchedulerRun(client, WEST, 'szn_now')
+      control.failSave = true
+      changeRunGroup(client, WEST, 'szn_now', { name: 'Majors' })
+      await pause(RUN_SAVE_MS + 30)
+      await readSchedulerRun(client, WEST, 'szn_past')
+      expect(shown()).deep.equals(['szn_past'])
+      control.failSave = false
+      setRunCountInBoth(client, WEST, false)
+      await pause(RUN_SAVE_MS + 30)
+      expect(sent).deep.equals([['szn_past', ['szn_past']]])
+    })
+
+    it('saves a change made while that season is read in the season it was made in', async () => {
+      const { client, control, sent, shown } = seasonal()
+      await readSchedulerRun(client, WEST, 'szn_now')
+      let answer = (): void => undefined
+      control.hold = new Promise(resolve => {
+        answer = resolve
+      })
+      const reading = readSchedulerRun(client, WEST, 'szn_past')
+      await pause()
+      changeRunGroup(client, WEST, 'szn_now', { name: 'Majors' })
+      answer()
+      await reading
+      expect(sent).deep.equals([['szn_now', ['Majors']]])
+      expect(shown()).deep.equals(['szn_past'])
+      // Nothing is left to be saved over the season now on show.
+      await pause(RUN_SAVE_MS + 30)
+      expect(sent).length(1)
+    })
+  })
+
   it('takes in what another device saved, and lets go of what it took out', async () => {
     const { client, control } = server({
       leagues: [{ leagueId: EAST, seasonId: 'szn_now' }],

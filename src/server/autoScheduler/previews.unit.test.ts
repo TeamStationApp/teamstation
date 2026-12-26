@@ -19,6 +19,7 @@ import * as access from '../access'
 import * as locks from '../db/advisoryLocks'
 import * as rights from '../groups/rights'
 import {
+  currentHoldings,
   discardPreparation,
   latestPreview,
   lockGameClosures,
@@ -377,6 +378,49 @@ describe('writing to every league of a run', function () {
   })
 })
 
+describe('a preview’s divisions as they are now', function () {
+  const weekend = [{ weekday: 6, start: '08:00', end: '18:00' }]
+  /** The first division's windows once its settings are read again. */
+  const windowsNow = async (
+    stored: unknown,
+    snap = snapshotFor()
+  ): Promise<unknown> => {
+    snap.avoidHeadCoachConflicts = false
+    const [{ id }] = snap.engine.divisions
+    const row = {
+      division_id: id,
+      starts_on: '2027-03-01',
+      ends_on: '2027-07-31',
+      windows: stored
+    }
+    await withQueryReplies(
+      ({ sql }) =>
+        sql.includes('from "division_schedule_settings"') ? [row] : [],
+      async db => {
+        await currentHoldings(db, 'lea_west', snap, clock, [])
+      }
+    )
+    return snap.engine.divisions[0].settings.windows
+  }
+
+  it('have the date windows saved since it was built, none included, each with its end', async function () {
+    const spring = { from: '2027-03-01', until: '2027-04-30', hours: weekend }
+    const summer = { from: '2027-06-01', until: '2027-07-31', hours: weekend }
+    expect(await windowsNow([spring, summer])).deep.equals([spring, summer])
+    expect(await windowsNow([])).deep.equals([])
+    // One saved before windows had ends lasts until the division's.
+    expect(
+      await windowsNow([{ from: '2027-06-01', hours: weekend }])
+    ).deep.equals([summer])
+  })
+
+  it('stay without windows in a preview stored without them', async function () {
+    const snap = snapshotFor()
+    Reflect.deleteProperty(snap.engine.divisions[0].settings, 'windows')
+    expect(await windowsNow([], snap)).equals(undefined)
+  })
+})
+
 describe('preparing a run', function () {
   let lock: { mock: { callCount: () => number } }
   beforeEach(function () {
@@ -538,6 +582,33 @@ describe('preparing a run', function () {
     // The few games a recalculation places again fit, whatever the run's size.
     built = { ...built, engine: { ...engine, required: [] } }
     await prepare(request)
+  })
+
+  it('answers others while it counts a run', async function () {
+    administers('lea_west', 'lea_east')
+    mock.method(snapshots, 'snapshot', async () => ({
+      ...snapshotFor(RUN),
+      engine: twoLeagues()
+    }))
+    // Each look at the clock finds a stretch gone by.
+    let now = 0
+    mock.method(performance, 'now', () => (now += 100))
+    let turns = 0
+    let counting = true
+    const turn = (): void => {
+      turns++
+      if (counting) setImmediate(turn)
+    }
+    setImmediate(turn)
+    await prepare({
+      mode: 'full',
+      existing: 'workAround',
+      run: RUN
+    }).finally(() => {
+      counting = false
+    })
+    // One for each date of each division, at the least.
+    expect(turns).greaterThan(100)
   })
 
   it('recalculates in the run its preview was built for, and in no other', async function () {

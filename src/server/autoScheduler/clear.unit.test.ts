@@ -494,7 +494,9 @@ describe('clearing a league schedule', () => {
       administered: string[],
       isAdmin = false,
       proposals: object[] = [],
-      games: object[] = GAMES
+      games: object[] = GAMES,
+      /** The teams that accepted a waiting crossover, by its id. */
+      accepted: Record<string, string[]> = {}
     ): Promise<{
       review: Awaited<ReturnType<typeof clearSchedule>>
       cancelled: unknown
@@ -556,6 +558,10 @@ describe('clearing a league schedule', () => {
           }
           if (q.sql.startsWith('select') && q.sql.includes('from "divisions"'))
             return [{ id: 'west majors', league_id: 'west', name: 'Westside' }]
+          if (q.sql.includes('from "group_request_sides"'))
+            return (accepted[q.parameters[0] as string] ?? []).map(id => ({
+              scope_id: id
+            }))
           if (q.sql.startsWith('update "group_requests"'))
             superseded.push(...q.parameters.filter(Array.isArray).flat())
           if (q.sql.startsWith('insert into "division_schedule_sends"'))
@@ -672,6 +678,43 @@ describe('clearing a league schedule', () => {
       expect(withGame.review.pendingRequests).equals(0)
       expect(withGame.review.interleagueLeft.games).equals(2)
       expect(withGame.review.games.kept).equals(0)
+    })
+
+    it('withdraws one that such a league filed once the person sent it or their team accepted it, and leaves the rest', async () => {
+      const sent = { ...waiting, id: 'sent', sender_id: actor.userId }
+      const agreed = { ...waiting, id: 'agreed' }
+      const theirs = { ...waiting, id: 'theirs' }
+      const { review, superseded, changed } = await clearing(
+        ['east'],
+        false,
+        [sent, agreed, theirs],
+        [],
+        { agreed: ['west hawks', 'east gulls'], theirs: ['west hawks'] }
+      )
+      expect(review.pendingRequests).equals(2)
+      expect(superseded).deep.equals(['sent', 'agreed'])
+      expect(review.interleagueLeft).deep.equals({
+        games: 1,
+        leagueNames: ['Westside']
+      })
+      expect([...changed]).to.have.members(['east majors', 'west majors'])
+    })
+
+    it('leaves and counts one the other league sent into a chosen division', async () => {
+      const visiting = {
+        ...waiting,
+        proposal_division_id: 'east majors',
+        proposal_cross_division_id: 'west majors'
+      }
+      const { review, superseded } = await clearing(
+        ['east'],
+        false,
+        [visiting],
+        []
+      )
+      expect(review.pendingRequests).equals(0)
+      expect(review.interleagueLeft.games).equals(1)
+      expect(superseded).deep.equals([])
     })
   })
 })

@@ -1,10 +1,11 @@
 import { divisionZones } from '../../common/autoScheduler/divisionZones'
 import type { Doubleheaders } from '../../common/divisionScheduling'
 import type { Availability } from '../../common/fieldAvailability'
-import { coversGame } from '../../common/fieldAvailability'
+import { coversGame, periodOn } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { gameWeekPart, weekPartMaximum } from '../../common/gameWeekPart'
 import { type FieldSize, fieldSizeLabel, placeWhere } from '../../common/venues'
+import type { WindowPeriod } from '../../common/windowPeriods'
 import { bookingHold } from '../venues/ownership'
 
 /** A game to check, or something already holding a field or teams. */
@@ -60,6 +61,11 @@ export interface RuleContext {
       /** Its dates: it plays on no day before or after them. */
       startsOn?: string
       endsOn?: string
+      /**
+       * Its date windows: it plays on no day outside them all, and so on none
+       * with no windows. Absent, its first and last dates alone say.
+       */
+      windows?: WindowPeriod[]
       /** Its league, in a run of several: `leagueId` in a run of one. */
       leagueId?: string
       /** Its league's place in the run, where its fields' times are kept. */
@@ -280,6 +286,7 @@ export function ruleProblem(
     its != null &&
     (date < (its.startsOn ?? date) ||
       date > (its.endsOn ?? date) ||
+      (its.windows != null && periodOn(its.windows, date) == null) ||
       its.blackouts?.has(date) === true)
   if (closed(division))
     return `${division?.name ?? 'The division'} is closed on this date.`

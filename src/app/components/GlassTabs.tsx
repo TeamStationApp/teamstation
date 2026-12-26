@@ -27,7 +27,11 @@ import { useContentInset } from './contentInset'
 import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
 import type { PillTab, PillTabsProps } from './PillTabs'
-import { fromFirstFrame, useMovedTransition } from './presenceMotion'
+import {
+  fromFirstFrame,
+  useMovedTransition,
+  withGentleTiming
+} from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { TAB_JOIN, TAB_LEAVE, TabSlot } from './TabSlot'
 import { useMotionPreference } from './useMotionPreference'
@@ -49,7 +53,9 @@ import { useMotionPreference } from './useMotionPreference'
  *
  * The pill's two ends ease to the new tab over different times, the leading
  * one quicker, so it stretches toward the new tab and settles into its width
- * with no overshoot (`CAPSULE_TIMING`'s curve, as the tab bar's capsule).
+ * with no overshoot (`CAPSULE_TIMING`'s curve, as the tab bar's capsule). On
+ * the web it goes a short step at most in each frame drawn, so a tab chosen
+ * on a page slow to draw is still seen to be reached.
  * Each label cross-fades between its idle and its active face as the pill
  * leaves or reaches it. Pressing the selected tab grows the pill a little
  * until the finger lifts; pressing another dims it. Under Reduce Motion the
@@ -224,7 +230,7 @@ export function GlassTabs<Id extends string = string>(
       // stay under a tab that is not.
       if (!known && placedFor.current != null && !hidden.current) {
         hidden.current = true
-        shown.value = withTiming(0, {
+        shown.value = withGentleTiming(0, {
           ...CAPSULE_TIMING,
           duration: FADE_MS / 2
         })
@@ -258,7 +264,10 @@ export function GlassTabs<Id extends string = string>(
       hidden.current = false
       left.value = nextLeft
       right.value = nextRight
-      shown.value = withTiming(1, { ...CAPSULE_TIMING, duration: FADE_MS / 2 })
+      shown.value = withGentleTiming(1, {
+        ...CAPSULE_TIMING,
+        duration: FADE_MS / 2
+      })
     } else if (placedFor.current !== selected) {
       travel = true
     } else if (rearranged && reduced && among.left !== nextLeft) {
@@ -283,35 +292,28 @@ export function GlassTabs<Id extends string = string>(
     if (travel && reduced) {
       // Out under the old tab, across unseen, in under the new.
       const half = { ...CAPSULE_TIMING, duration: FADE_MS / 2 }
-      const jump = { ...CAPSULE_TIMING, duration: 0 }
-      // Never reduced themselves: a reduced delay is skipped, and the pill
-      // would jump across before it faded out.
+      // Never reduced itself, or the pill would jump across unfaded.
       shown.value = withSequence(
         ReduceMotion.Never,
-        withTiming(0, half),
-        withTiming(1, half)
+        withGentleTiming(0, half),
+        withGentleTiming(1, half)
       )
-      left.value = withDelay(
-        FADE_MS / 2,
-        withTiming(nextLeft, jump),
-        ReduceMotion.Never
-      )
-      right.value = withDelay(
-        FADE_MS / 2,
-        withTiming(nextRight, jump),
-        ReduceMotion.Never
-      )
+      left.value = jumpOnceFaded(nextLeft)
+      right.value = jumpOnceFaded(nextRight)
       lift.value = 1
     } else if (travel) {
       const forward = frame.x > lastX.current
       const lead = { ...CAPSULE_TIMING, duration: LEAD_MS }
       const trailing = { ...CAPSULE_TIMING, duration: TRAIL_MS }
-      left.value = withTiming(nextLeft, forward ? trailing : lead)
-      right.value = withTiming(nextRight, forward ? lead : trailing)
+      left.value = withGentleTiming(nextLeft, forward ? trailing : lead)
+      right.value = withGentleTiming(nextRight, forward ? lead : trailing)
       lift.value = withSequence(
         ReduceMotion.Never,
-        withTiming(LIFT_SCALE, { ...CAPSULE_TIMING, duration: LIFT_UP_MS }),
-        withTiming(1, { ...CAPSULE_TIMING, duration: LIFT_DOWN_MS })
+        withGentleTiming(LIFT_SCALE, {
+          ...CAPSULE_TIMING,
+          duration: LIFT_UP_MS
+        }),
+        withGentleTiming(1, { ...CAPSULE_TIMING, duration: LIFT_DOWN_MS })
       )
       pillControl.current?.lift(LIFT_MS)
     }
@@ -388,7 +390,7 @@ export function GlassTabs<Id extends string = string>(
       },
       pressIn: id => {
         if (id !== latest.current.selected || latest.current.reduced) return
-        lift.value = withTiming(LIFT_SCALE, {
+        lift.value = withGentleTiming(LIFT_SCALE, {
           ...CAPSULE_TIMING,
           duration: LIFT_UP_MS
         })
@@ -396,7 +398,7 @@ export function GlassTabs<Id extends string = string>(
       },
       pressOut: id => {
         if (latest.current.reduced) return
-        lift.value = withTiming(1, {
+        lift.value = withGentleTiming(1, {
           ...CAPSULE_TIMING,
           duration: LIFT_DOWN_MS
         })
@@ -757,7 +759,7 @@ function FollowingFaces(props: {
   React.useEffect(() => {
     const target = follows ? 1 : 0
     if (follow.value === target) return
-    follow.value = withTiming(target, {
+    follow.value = withGentleTiming(target, {
       ...CAPSULE_TIMING,
       duration: reduced ? FADE_MS / 2 : follows ? FOLLOW_IN_MS : FOLLOW_OUT_MS,
       reduceMotion: ReduceMotion.Never
@@ -1069,6 +1071,26 @@ export function faceActive(
 
 /** Under Reduce Motion: the pill's fade out and back in, in all. */
 const FADE_MS = 150
+
+/**
+ * An end of the pill that jumps to `to` as the pill has faded out: on the web
+ * frame for frame with that fade, which takes longer on a page slow to draw
+ * (`withGentleTiming`). Never reduced itself: a reduced delay is skipped, and
+ * the pill would jump across before it faded out.
+ */
+function jumpOnceFaded(to: number): number {
+  if (Platform.OS === 'web')
+    return withGentleTiming(to, {
+      ...CAPSULE_TIMING,
+      duration: FADE_MS / 2,
+      easing: () => 0
+    })
+  return withDelay(
+    FADE_MS / 2,
+    withTiming(to, { ...CAPSULE_TIMING, duration: 0 }),
+    ReduceMotion.Never
+  )
+}
 
 /**
  * A target's side, beside its label: half the 28 points between two compact

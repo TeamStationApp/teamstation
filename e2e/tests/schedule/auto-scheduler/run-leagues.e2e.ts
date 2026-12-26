@@ -4,6 +4,7 @@ import type {
   CrossSchedule,
   ScheduleSetup
 } from '../../../../src/common/divisionScheduling'
+import { MOST_SEASONS } from '../../../../src/common/seasons'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPRequest } from '../../../core/web'
 import {
@@ -43,6 +44,8 @@ const WORLD = 'run-leagues'
 const SIZE = { width: 1280, height: 900 }
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
 const FIELD = 'Search leagues you’re an admin of'
+/** How many seasons the Auto-Scheduler asks for: any at all, or each page. */
+const SCHEDULER_LIMITS = ['1', String(MOST_SEASONS)]
 
 interface World {
   ids: Record<string, string>
@@ -195,6 +198,9 @@ async function seasonEntry(ctx: HarnessContext): Promise<void> {
 /**
  * Opens a page of the Auto-Scheduler by its address with its league's seasons
  * held back, and checks the page as they are let through, until it `says` so.
+ * The League page behind asks for its own page of them, which goes through:
+ * it says "Loading…" until it has them, so holding those too would last until
+ * the app gave the reads up.
  */
 async function spinnerGaveWay(
   s: Session,
@@ -205,8 +211,12 @@ async function spinnerGaveWay(
   const { page } = s.web
   const held: HTTPRequest[] = []
   const intercept = (request: HTTPRequest): void => {
-    const { pathname } = new URL(request.url())
-    if (request.method() === 'GET' && pathname.endsWith('/api/v1/seasons'))
+    const { pathname, searchParams } = new URL(request.url())
+    if (
+      request.method() === 'GET' &&
+      pathname.endsWith('/api/v1/seasons') &&
+      SCHEDULER_LIMITS.includes(searchParams.get('limit') ?? '')
+    )
       held.push(request)
     else request.continue().catch(() => undefined)
   }

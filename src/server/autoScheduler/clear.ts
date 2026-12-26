@@ -39,11 +39,11 @@ interface Left {
  * The chosen divisions' games in the range, and their proposals still waiting,
  * a crossover filed in another division for its away team here included, and
  * what the person may clear of them. A crossover on the schedule with a league
- * they do not administer is left, and so is one still waiting that such a
- * league filed. A waiting request their own side sent or already accepted is
- * withdrawn, whichever league it is with: anyone may take their side's word
- * back without approval (`canWithdrawGameRequest`), and it would otherwise put
- * a game on the schedule just cleared.
+ * they do not administer is left. A waiting request their own side sent or
+ * already accepted is withdrawn, whichever league it is with or filed it:
+ * anyone may take their side's word back without approval
+ * (`canWithdrawGameRequest`), and it would otherwise put a game on the schedule
+ * just cleared. Any other waiting one with such a league is left.
  */
 async function selectedGames(
   trx: Db,
@@ -158,6 +158,9 @@ async function selectedGames(
       'terms',
       sql<string | null>`terms->'game'->>'divisionId'`.as(
         'proposal_division_id'
+      ),
+      sql<string | null>`terms->>'crossDivisionId'`.as(
+        'proposal_cross_division_id'
       )
     ])
     .where('kind', 'in', ['game', 'gameChange'])
@@ -189,42 +192,54 @@ async function selectedGames(
   const clearing = new Set(upcoming)
   const clearsWithGame = (request: { game_id: string | null }): boolean =>
     request.game_id != null && clearing.has(request.game_id)
-  // The home divisions of the crossovers that are here for their away team.
   const chosen = new Set(choice.divisionIds)
-  const homeIds = new Set(
-    candidates.flatMap(request =>
-      clearsWithGame(request) ||
-      request.proposal_division_id == null ||
-      chosen.has(request.proposal_division_id)
+  /** A waiting crossover's other division: the one that was not chosen. */
+  const otherOf = (request: (typeof candidates)[number]): string | null => {
+    const home = request.proposal_division_id
+    return home != null && chosen.has(home)
+      ? request.proposal_cross_division_id
+      : home
+  }
+  const otherIds = new Set(
+    candidates.flatMap(request => {
+      const other = otherOf(request)
+      return clearsWithGame(request) || other == null || chosen.has(other)
         ? []
-        : [request.proposal_division_id]
-    )
+        : [other]
+    })
   )
-  const homes = new Map(
-    homeIds.size === 0
+  const others = new Map(
+    otherIds.size === 0
       ? []
       : (
           await trx
             .selectFrom('divisions')
             .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
             .select(['divisions.id', 'leagues.id as league_id', 'leagues.name'])
-            .where('divisions.id', 'in', [...homeIds])
+            .where('divisions.id', 'in', [...otherIds])
             .execute()
-        ).map(home => [home.id, home] as const)
+        ).map(other => [other.id, other] as const)
   )
   const leftGames = new Set(left.map(game => game.id))
   const leftRequests: Left[] = []
   const requests = await withRolesRead(trx, async () => {
     const allowed = []
     for (const request of candidates) {
-      const home = homes.get(request.proposal_division_id ?? '')
-      if (clearsWithGame(request)) allowed.push(request)
-      else if (home != null && !(await administers(home.league_id))) {
-        // A change to a game that is left is counted with the game.
-        if (request.game_id == null || !leftGames.has(request.game_id))
-          leftRequests.push({ id: request.id, leagueName: home.name })
-      } else if (await canWithdrawGameRequest(trx, actor, request))
+      if (
+        clearsWithGame(request) ||
+        (await canWithdrawGameRequest(trx, actor, request))
+      ) {
         allowed.push(request)
+        continue
+      }
+      const other = others.get(otherOf(request) ?? '')
+      if (
+        other != null &&
+        !(await administers(other.league_id)) &&
+        // A change to a game that is left is counted with the game.
+        (request.game_id == null || !leftGames.has(request.game_id))
+      )
+        leftRequests.push({ id: request.id, leagueName: other.name })
     }
     return allowed
   })

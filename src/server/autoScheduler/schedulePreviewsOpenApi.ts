@@ -116,7 +116,7 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              'Counts of cleared and kept games, and deleted practices. pendingRequests counts the waiting game requests it withdraws: those the caller’s side sent or already accepted, one to a league they do not administer included. interleagueLeft holds the games against a league the caller does not administer that stay, those waiting for approval that such a league filed included, with those leagues’ names.',
+              'Counts of cleared and kept games, and deleted practices. pendingRequests counts the waiting game requests it withdraws: those the caller’s side sent or already accepted, one with a league they do not administer included. interleagueLeft holds the games against a league the caller does not administer that stay, those waiting for approval that the caller may not withdraw included, with those leagues’ names.',
             content: {
               'application/json': {
                 schema: {
