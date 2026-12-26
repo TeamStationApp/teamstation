@@ -1006,7 +1006,7 @@ async function easeTrial(ctx: HarnessContext): Promise<void> {
   const s = scorerOn(m, ctx.surface, origin, ctx.artifact)
   const run = randomUUID()
   const fresh = freshReading(probeControl(control), run)
-  const list = (process.env.EASE_LIST ?? 'asis,nogrow,hold,holdnogrow,holdlate').split(',')
+  const list = (process.env.EASE_LIST ?? 'asis,cut,cuthold').split(',')
   const reps = Number(process.env.EASE_REPS ?? 3)
   const log: unknown[] = []
   const body = async (): Promise<void> => {
@@ -1032,7 +1032,11 @@ async function easeTrial(ctx: HarnessContext): Promise<void> {
           await pause(1300)
           const back = await fresh('scoring', r => !toolbarHidden(r))
           log.push({ rep, variant, back })
+          await pause(1200)
         }
+      }).catch((error: unknown) => {
+        // A phone that did not film still gave its readings.
+        log.push({ rep, error: String(error) })
       })
   }
   await withCleanups(async () => {

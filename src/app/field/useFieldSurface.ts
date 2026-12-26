@@ -14,6 +14,22 @@ export const glassStyle: ViewStyle & {
 
 const OFFSET = '--scoring-viewport-offset'
 const CARRY = '--scoring-viewport-carry'
+// TRIAL: the insets are held at their resting values while the scorer is carried.
+const HELD = ['top', 'bottom', 'left', 'right'] as const
+const heldInset = (side: string): string =>
+  `var(--field-inset-${side}, env(safe-area-inset-${side}, 0px))`
+const readInsets = (): string[] => {
+  const probe = document.querySelector('[data-field-insets]')
+  if (probe == null) return []
+  const style = window.getComputedStyle(probe)
+  return [
+    style.paddingTop,
+    style.paddingBottom,
+    style.paddingLeft,
+    style.paddingRight
+  ]
+}
+let settled: string[] = []
 
 // Safari slides the page over about 0.3 s as its Top toolbar hides or shows,
 // but gives it the new scroll in one step as the slide begins. These follow
@@ -56,6 +72,7 @@ function slideCarrier(scorer: () => HTMLElement | null): {
     running = undefined
     held = false
     style.removeProperty(CARRY)
+    for (const side of HELD) style.removeProperty(`--field-inset-${side}`)
   }
   const end = (): void => {
     stop()
@@ -81,6 +98,10 @@ function slideCarrier(scorer: () => HTMLElement | null): {
     })
     style.setProperty(CARRY, `${Math.abs(from) + hold}px`)
     held = hold !== 0
+    if ((window as unknown as { holdInsets?: boolean }).holdInsets === true)
+      settled.forEach((value, index) => {
+        style.setProperty(`--field-inset-${HELD[index]}`, value)
+      })
     running = element.animate(frames, duration)
     running.onfinish = end
   }
@@ -121,7 +142,10 @@ function followScroll(
   let height = 0
   const read = (): void => {
     const offset = Math.max(0, window.scrollY)
-    if (offset === written) return
+    if (offset === written) {
+      if (style.getPropertyValue(CARRY) === '') settled = readInsets()
+      return
+    }
     const from = written
     // The toolbar changes the page's height with the scroll. A keyboard does
     // not, but the height may have changed at offset 0 since the last write.
@@ -136,6 +160,9 @@ function followScroll(
     if (from != null) carrier.step(from, offset, resized && !typing && owns())
   }
   read()
+  window.setTimeout(() => {
+    if (style.getPropertyValue(CARRY) === '') settled = readInsets()
+  }, 1000)
   const targets: Array<EventTarget | null> = [window, window.visualViewport]
   for (const target of targets) {
     target?.addEventListener('resize', read)
@@ -249,12 +276,12 @@ export function useFieldSurface(
       touchAction: 'none'
     } as unknown as ViewStyle,
     safe: {
-      paddingTop: 'max(8px, env(safe-area-inset-top))',
+      paddingTop: `max(8px, ${heldInset('top')})`,
       // The gap sits beyond the home indicator's inset, as on a phone
       // (`fieldSafeArea.ts`); it is the same 8px wherever there is none.
-      paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 8px)',
-      paddingLeft: 'max(8px, env(safe-area-inset-left))',
-      paddingRight: 'max(8px, env(safe-area-inset-right))'
+      paddingBottom: `calc(${heldInset('bottom')} + 8px)`,
+      paddingLeft: `max(8px, ${heldInset('left')})`,
+      paddingRight: `max(8px, ${heldInset('right')})`
     }
   }
 }
@@ -308,7 +335,7 @@ export function useFieldInsets(): Insets {
         'visibility: hidden',
         'pointer-events: none',
         ...SIDES.map(
-          side => `padding-${side}: env(safe-area-inset-${side}, 0px)`
+          side => `padding-${side}: ${heldInset(side)}`
         )
       ].join('; ')
     )
