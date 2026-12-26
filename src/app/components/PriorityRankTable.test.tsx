@@ -26,7 +26,7 @@ import {
   type RankTableDivision,
   type RankTableField
 } from './PriorityRankTable'
-import { SpreadsheetCell, SpreadsheetTable } from './SpreadsheetTable'
+import { BodyCell, SpreadsheetCell, SpreadsheetTable } from './SpreadsheetTable'
 
 const field = (
   id: string,
@@ -297,6 +297,8 @@ describe('the field priority table', () => {
     const columns = (): unknown =>
       propsOf<{ columns: unknown }>(SpreadsheetTable)[0].columns
     const first = columns()
+    const boxes = (): unknown[] => propsOf(BodyCell)
+    const around = boxes()
     let before = cells()
     /** Each cell drawn since the last ask. */
     const drawn = (): string[] => {
@@ -309,6 +311,9 @@ describe('the field priority table', () => {
     expect(drawn()).deep.equals(['rank-juniors-f2', 'rank-majors-f2'])
     await key('Escape')
     expect(drawn()).deep.equals(['rank-majors-f2'])
+    // The box round a cell stands through it all, its own cell's included.
+    expect(around).length(9)
+    expect(boxes().every((box, index) => box === around[index])).equals(true)
     await open('aa-f1')
     drawn()
     await type('5')

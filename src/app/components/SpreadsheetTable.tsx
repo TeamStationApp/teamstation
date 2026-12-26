@@ -775,8 +775,11 @@ function hoverTitle(title: string | undefined): (node: unknown) => void {
   }
 }
 
-/** A column's cell in one row, whose place along the table its field holds. */
-function BodyCell({
+/**
+ * A column's cell in one row, whose place along the table its field holds.
+ * Exported for its test, which counts its draws.
+ */
+export function BodyCell({
   rowId,
   columnId,
   width,
@@ -819,6 +822,46 @@ function BodyCell({
     </View>
   )
 }
+
+/** What the cell box around it draws. */
+const CellNode = createContext<React.ReactNode>(null)
+
+/**
+ * A cell's contents. They come by context, past the cell's memoized box, so
+ * that a new cell draws none of the box around it.
+ */
+function CellContents(): React.ReactElement {
+  return <>{useContext(CellNode)}</>
+}
+
+/**
+ * The box round a cell, one of its column's where the column can go. Memoized:
+ * an open cell moves with every key, and draws no box again.
+ */
+const CellBox = React.memo(function CellBox({
+  share,
+  shown,
+  layout,
+  ...at
+}: Omit<Parameters<typeof BodyCell>[0], 'children'> & {
+  /** How much of the column is drawn, where it can come and go. */
+  share: ColumnShare | undefined
+  shown: boolean
+  layout: BaseAnimationBuilder | undefined
+}): React.ReactElement {
+  const body = (
+    <BodyCell {...at}>
+      <CellContents />
+    </BodyCell>
+  )
+  return share == null ? (
+    body
+  ) : (
+    <ColumnBox share={share} shown={shown} width={at.width} layout={layout}>
+      {body}
+    </ColumnBox>
+  )
+})
 
 /**
  * A table typed in place, in the division grid's frame: the rows' names stay
@@ -990,7 +1033,7 @@ function TableFrame<R extends SpreadsheetRow>({
     edges.set(column.id, edge)
     edge += textRem(column.widthRem)
   }
-  /** A column's cell, in a box of its own where the column can go. */
+  /** A column's head, in a box of its own where the column can go. */
   const inColumn = (
     { column, shown, share }: (typeof drawnColumns)[number],
     child: React.ReactElement
@@ -1095,20 +1138,20 @@ function TableFrame<R extends SpreadsheetRow>({
           {half(
             row => (
               <View style={body}>
-                {drawnColumns.map(at =>
-                  inColumn(
-                    at,
-                    <BodyCell
+                {drawnColumns.map(({ column, shown, share }) => (
+                  <CellNode.Provider key={column.id} value={cell(row, column)}>
+                    <CellBox
                       rowId={row.id}
-                      columnId={at.column.id}
+                      columnId={column.id}
                       nodes={nodes}
-                      width={textRem(at.column.widthRem)}
-                      x={view == null ? undefined : edges.get(at.column.id)}
-                    >
-                      {cell(row, at.column)}
-                    </BodyCell>
-                  )
-                )}
+                      width={textRem(column.widthRem)}
+                      x={view == null ? undefined : edges.get(column.id)}
+                      share={view == null ? undefined : share}
+                      shown={shown}
+                      layout={columnsReordered}
+                    />
+                  </CellNode.Provider>
+                ))}
               </View>
             ),
             drawn.gone
