@@ -5,8 +5,8 @@ import type { Migration } from '../runner'
  * added to it with their seasons, its division groups and its run-wide
  * switches. A league that never saved one has `{}`. `down` takes it away.
  */
-export const migration147CrossSchedule: Migration = {
-  name: '147crossSchedule',
+export const migration162CrossSchedule: Migration = {
+  name: '162crossSchedule',
   up: `
 alter table league_schedule_setups
   add column cross_schedule jsonb not null default '{}';

@@ -10,20 +10,15 @@ import { hostname } from 'node:os'
 
 import { Client, Pool } from 'pg'
 
-<<<<<<< origin/develop
 import { migration156SeasonsToDivisions } from './migrations/156seasonsToDivisions'
 import { migration157ThinSeasons } from './migrations/157thinSeasons'
 import { migration158SeasonPlayers } from './migrations/158seasonPlayers'
 import { migration159SeasonDraftsAssessments } from './migrations/159seasonDraftsAssessments'
-=======
-import { migration143SeasonsToDivisions } from './migrations/143seasonsToDivisions'
-import { migration144ThinSeasons } from './migrations/144thinSeasons'
-import { migration145PracticeWindows } from './migrations/145practiceWindows'
-import { migration146FieldRanks } from './migrations/146fieldRanks'
-import { migration147CrossSchedule } from './migrations/147crossSchedule'
-import { migration148CrossDivisionGames } from './migrations/148crossDivisionGames'
-import { migration149ScheduleIndexes } from './migrations/149scheduleIndexes'
->>>>>>> paul/schedulingImprovements
+import { migration160PracticeWindows } from './migrations/160practiceWindows'
+import { migration161FieldRanks } from './migrations/161fieldRanks'
+import { migration162CrossSchedule } from './migrations/162crossSchedule'
+import { migration163CrossDivisionGames } from './migrations/163crossDivisionGames'
+import { migration164ScheduleIndexes } from './migrations/164scheduleIndexes'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -47,31 +42,25 @@ export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
 }
 
 /**
-<<<<<<< origin/develop
- * Runs `fn` with 157's thin seasons and 156's renames undone, for a test that
- * replays an older migration's own SQL on the full schema: that SQL meets the
- * season tables it was written for, and every row goes back through 156 and
- * 157 afterwards, each division in no season. 157 goes first, since 156's
+ * Runs `fn` with 160 to 164, 157's thin seasons and 156's renames undone, for
+ * a test that replays an older migration's own SQL on the full schema: that
+ * SQL meets the season tables it was written for, and every row goes back
+ * through 156 to 164 afterwards, each division in no season. 164 to 161 go
+ * first, so a table that SQL makes anew gets its columns back, then 160,
+ * since 156's `down` renames what it dropped. 157 goes before 156, whose
  * `down` names its divisions `seasons`, and 159 and 158 before 157, whose
- * seasons their rows name: 158's table comes back empty. `run` executes one SQL text on the
- * test's connection or transaction.
-=======
- * Runs `fn` with 149's indexes, 148's games between divisions, 147's cross
- * schedule, 146's field ranks, 145's practice windows, 144's thin seasons and
- * 143's renames undone, for a test that replays an older migration's own SQL
- * on the full schema: that SQL meets the season tables it was written for, and every row
- * goes back through 143 to 149 afterwards, which wraps its league divisions
- * in seasons again. 149 to 146 go first, so a table that SQL makes anew
- * gets its columns back, then 145, since 143's `down` renames what it
- * dropped, and then 144, since that `down` names its divisions `seasons`.
- * `run` executes one SQL text on the test's connection or transaction.
->>>>>>> paul/schedulingImprovements
+ * seasons their rows name: 158's table comes back empty. `run` executes one
+ * SQL text on the test's connection or transaction.
  */
 export async function withSeasonNames<T>(
   run: (text: string) => Promise<unknown>,
   fn: () => Promise<T>
 ): Promise<T> {
-<<<<<<< origin/develop
+  await run(migration164ScheduleIndexes.down)
+  await run(migration163CrossDivisionGames.down)
+  await run(migration162CrossSchedule.down)
+  await run(migration161FieldRanks.down)
+  await run(migration160PracticeWindows.down)
   await run(migration159SeasonDraftsAssessments.down)
   await run(migration158SeasonPlayers.down)
   await run(migration157ThinSeasons.down)
@@ -83,25 +72,11 @@ export async function withSeasonNames<T>(
     await run(migration157ThinSeasons.up)
     await run(migration158SeasonPlayers.up)
     await run(migration159SeasonDraftsAssessments.up)
-=======
-  await run(migration149ScheduleIndexes.down)
-  await run(migration148CrossDivisionGames.down)
-  await run(migration147CrossSchedule.down)
-  await run(migration146FieldRanks.down)
-  await run(migration145PracticeWindows.down)
-  await run(migration144ThinSeasons.down)
-  await run(migration143SeasonsToDivisions.down)
-  try {
-    return await fn()
-  } finally {
-    await run(migration143SeasonsToDivisions.up)
-    await run(migration144ThinSeasons.up)
-    await run(migration145PracticeWindows.up)
-    await run(migration146FieldRanks.up)
-    await run(migration147CrossSchedule.up)
-    await run(migration148CrossDivisionGames.up)
-    await run(migration149ScheduleIndexes.up)
->>>>>>> paul/schedulingImprovements
+    await run(migration160PracticeWindows.up)
+    await run(migration161FieldRanks.up)
+    await run(migration162CrossSchedule.up)
+    await run(migration163CrossDivisionGames.up)
+    await run(migration164ScheduleIndexes.up)
   }
 }
 

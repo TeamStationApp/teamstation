@@ -233,12 +233,12 @@ const tsSuites = [
   // Exhibition leaves the Auto-Scheduler: a flagged team is a participant.
   'src/server/scheduler/setup.unit.test.ts',
   // Practice settings move onto each date window, with teams' preferred times.
-  'src/migrate/migrations/145practiceWindows.integration.test.ts',
+  'src/migrate/migrations/160practiceWindows.integration.test.ts',
   // Field priorities (their rules are under the autoScheduler glob above) and
   // every division's teams in one batch.
-  'src/migrate/migrations/146fieldRanks.integration.test.ts',
+  'src/migrate/migrations/161fieldRanks.integration.test.ts',
   // The leagues, seasons and fields of a run.
-  'src/migrate/migrations/147crossSchedule.integration.test.ts',
+  'src/migrate/migrations/162crossSchedule.integration.test.ts',
   'src/app/scheduling/schedulerRun.test.ts',
   'src/common/seasons.test.ts',
   'src/common/search/types.test.ts',
@@ -249,7 +249,7 @@ const tsSuites = [
   // Games between two divisions of a run: published, counted, sent and
   // cleared across its leagues.
   'src/server/groups/publicSummary.unit.test.ts',
-  'src/migrate/migrations/148crossDivisionGames.integration.test.ts',
+  'src/migrate/migrations/163crossDivisionGames.integration.test.ts',
   'src/server/autoScheduler/send.integration.test.ts',
   'src/server/autoScheduler/placementChecks.unit.test.ts',
   'src/server/seasons/crossDivision.unit.test.ts',

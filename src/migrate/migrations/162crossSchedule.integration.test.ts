@@ -9,7 +9,7 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration147CrossSchedule as migration } from './147crossSchedule'
+import { migration162CrossSchedule as migration } from './162crossSchedule'
 import { migrations } from './index'
 
 describe('cross schedule migration', function () {

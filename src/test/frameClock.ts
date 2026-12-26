@@ -65,11 +65,8 @@ export function installFrameClock(start = 1000): FrameClock {
   return {
     frames,
     now: () => time,
-<<<<<<< origin/develop
     frame,
-=======
     waiting: () => queue.size,
->>>>>>> paul/schedulingImprovements
     advance(ms: number): void {
       const steps = Math.round(ms / FRAME_MS)
       for (let step = 0; step < steps; step++) frame(FRAME_MS)

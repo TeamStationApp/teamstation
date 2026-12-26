@@ -291,7 +291,11 @@ describe('what an API key may call', function () {
       'schedule:write'
     )
     expect(keyNeeds('GET', '/leagues/lea_1/venues/ven_1/use')).equals(null)
-<<<<<<< origin/develop
+    // So is its use of a Google place, which adds the venue first.
+    expect(routes).includes('PUT /leagues/{leagueId}/places/{placeId}/use')
+    expect(keyNeeds('PUT', '/leagues/lea_1/places/pla_1/use')).equals(
+      'schedule:write'
+    )
     // The assessment's people and a draft's choices are league reads.
     expect(keyNeeds('GET', '/leagues/lea_1/assessments/asm_1/people')).equals(
       'league:read'
@@ -302,11 +306,6 @@ describe('what an API key may call', function () {
     expect(keyNeeds('POST', '/leagues/lea_1/assessments/asm_1/people')).equals(
       null
     )
-=======
-    // Its use of a Google place adds a venue, which no key may.
-    expect(routes).includes('PUT /leagues/{leagueId}/places/{placeId}/use')
-    expect(keyNeeds('PUT', '/leagues/lea_1/places/pla_1/use')).equals(null)
->>>>>>> paul/schedulingImprovements
   })
 
   it('keeps a league’s seasons in the league family: reads under read, writes under write', function () {

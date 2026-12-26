@@ -9,7 +9,7 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration145PracticeWindows as migration } from './145practiceWindows'
+import { migration160PracticeWindows as migration } from './160practiceWindows'
 import { migrations } from './index'
 
 const window = (from: string, until: string): Record<string, unknown> => ({

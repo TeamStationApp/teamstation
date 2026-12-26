@@ -107,7 +107,7 @@
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
-- changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
+- changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
 - changed: Choosing a season for a division, or one to copy divisions from, opens a full screen of the league's seasons that scrolls to the oldest, says when they cannot load and offers Retry
 - changed: Adding a division to a league opens a screen titled Add existing division, no longer Add a management relationship, and its review says that joining shares the league's roles and permissions
@@ -148,7 +148,7 @@
 - changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
 - changed: A claim, a claim decision or a use of a venue that cannot be saved says so in a notice over the page, which stays where it is, and a refused field or size switch time says so in its dialog
 - changed: On a venue's screen, fields, owners and requests ease in and out, and its dialogs, and every confirmation sheet, leave the way they came
-- changed: On the umpire notifications screen, why a save or a number of days was refused eases in and out, and the Days wheel fades out as it closes
+- changed: On the umpire notifications screen, why a save or a number of days was refused eases in and out, and the Days wheel leaves the way it came
 - changed: On the umpire notifications screen on the web, the number of days is typed in the same small box it is shown in, so nothing around it moves
 - changed: A venue's photo tile keeps Add Photo, or the photo before, until the new photo can be shown
 - changed: In a window too short for it, a venue's dialog that is refused scrolls to the reason and its button
@@ -162,17 +162,14 @@
 - changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - changed: On a phone, a tile held on a game's angle grid follows the finger and the tiles it passes slide aside, the tile let go settles into its place, and the angle sheet pulls, closes and returns without bouncing
-<<<<<<< origin/develop
 - changed: On Apple TV, a live game's scoreboard, line score and sponsors update as each play is scored, so a hit's exit velocity shows in full; statistics and highlights follow within ten seconds
 - changed: On an Android phone, a game's angle grid plays sooner after a scrub: each camera starts once it has 2 seconds of video instead of 5, and a camera whose connection ran dry while playing still loads about 5 seconds, timed by how fast it is loading, before the grid plays again
 - changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film
 - changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
 - changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
-=======
 - changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
-- changed: A date window or blackout date added or removed opens or closes in place, moving what is below it, and one whose dates change stays the same card and slides to its new place; with Reduce Motion on they only fade. The dialogs that choose the dates fade out as they close.
+- changed: A date window or blackout date added or removed opens or closes in place, moving what is below it, and one whose dates change stays the same card and slides to its new place; with Reduce Motion on they only fade. The dialogs that choose the dates leave the way they came.
 - changed: The count beside a section's title fades to its new number in place.
->>>>>>> paul/schedulingImprovements
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Merging two people into one, by an operator's script as well, moves the leagues and seasons the closed one follows, where only its teams moved
@@ -207,7 +204,6 @@
 - fixed: Test infrastructure: the phone-web scorer presses the field where the scoring screen draws it, so play-feedback's swing-single row in Safari on iPhone reaches its trajectory check again
 - fixed: Test infrastructure: the conversation fixture posts a peer reply quoting the viewer's own note, so the message-actions rows on Android reach the note through it again, and a read of the Android keyboard no longer crashes
 - fixed: Searching for people by name no longer waits about two seconds on each search
-<<<<<<< origin/develop
 - fixed: Test infrastructure: phone playback's rate check times each screenshot by when it was asked for and when it came back, so a screenshot that takes seconds no longer reads as slow play, while slow play and a picture standing still between slow screenshots still fail
 - fixed: Test infrastructure: a tool's output too long to hold in memory (a long recording's frame list, loudness or picture comparison) is read line by line from its file on disk, so a long soak no longer fails reading it and no line is lost
 - fixed: Test infrastructure: the runner waits a bounded time for the stream publisher machine's public address and gets it, instead of failing the row now and then
@@ -246,9 +242,7 @@
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
-=======
 - fixed: Add game in a schedule preview: choosing another division clears the field and size when that division does not play on the field
->>>>>>> paul/schedulingImprovements
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - changed: The on/off rows of the Auto-Scheduler's Other constraints, Node administration's Account emails, and Umpire Management flip with a tap anywhere on the row, or with Space on the web, and a screen reader reads each as one switch.

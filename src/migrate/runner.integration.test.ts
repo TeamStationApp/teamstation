@@ -133,27 +133,21 @@ describe('migrations', function () {
     expect(second.alreadyApplied.length).equals(migrations.length)
   })
 
-<<<<<<< origin/develop
-  it('rolls back the season of drafts and assessments, the season players, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
-    await migrateUp(pool, migrations)
-=======
-  it('rolls back the schedule indexes, the games between divisions, the cross schedule, the field ranks, the practice windows, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
+  it('rolls back the schedule indexes, the games between divisions, the cross schedule, the field ranks, the practice windows, the season of drafts and assessments, the season players, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
     expect(await migrateDown(pool, migrations)).deep.equals([
-      '149scheduleIndexes'
+      '164scheduleIndexes'
     ])
     expect(await migrateDown(pool, migrations)).deep.equals([
-      '148crossDivisionGames'
+      '163crossDivisionGames'
     ])
     expect(await migrateDown(pool, migrations)).deep.equals([
-      '147crossSchedule'
+      '162crossSchedule'
     ])
-    expect(await migrateDown(pool, migrations)).deep.equals(['146fieldRanks'])
+    expect(await migrateDown(pool, migrations)).deep.equals(['161fieldRanks'])
     expect(await migrateDown(pool, migrations)).deep.equals([
-      '145practiceWindows'
+      '160practiceWindows'
     ])
-    expect(await migrateDown(pool, migrations)).deep.equals(['144thinSeasons'])
->>>>>>> paul/schedulingImprovements
     expect(await migrateDown(pool, migrations)).deep.equals([
       '159seasonDraftsAssessments'
     ])
@@ -899,7 +893,6 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '132notificationInboxIndexes',
           '133badgeNoticesHold',
           ...practiceMigrations,
-<<<<<<< origin/develop
           '148leagueAssessments',
           '149leagueDrafts',
           '150tessRegistrationPages',
@@ -911,16 +904,12 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '156seasonsToDivisions',
           '157thinSeasons',
           '158seasonPlayers',
-          '159seasonDraftsAssessments'
-=======
-          '143seasonsToDivisions',
-          '144thinSeasons',
-          '145practiceWindows',
-          '146fieldRanks',
-          '147crossSchedule',
-          '148crossDivisionGames',
-          '149scheduleIndexes'
->>>>>>> paul/schedulingImprovements
+          '159seasonDraftsAssessments',
+          '160practiceWindows',
+          '161fieldRanks',
+          '162crossSchedule',
+          '163crossDivisionGames',
+          '164scheduleIndexes'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

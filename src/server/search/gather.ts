@@ -29,13 +29,8 @@ import {
   shownMatchWords
 } from '../users/rosterCandidates'
 import { cityCoordinates, countrySpellings, regionSpellings } from './locations'
-<<<<<<< origin/develop
 import { reachTeamsSql, type SearchReach, searchReach } from './reach'
-import type { ReaderReads } from './readerCache'
-=======
-import { type SearchReach, searchReach } from './reach'
 import { adminLeagueIdsOf, type ReaderReads } from './readerCache'
->>>>>>> paul/schedulingImprovements
 
 /**
  * What a search can answer, before any ranking but its own: in mode `all`,

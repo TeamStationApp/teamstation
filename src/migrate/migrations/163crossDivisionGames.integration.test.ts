@@ -9,7 +9,7 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration148CrossDivisionGames as migration } from './148crossDivisionGames'
+import { migration163CrossDivisionGames as migration } from './163crossDivisionGames'
 import { migrations } from './index'
 
 describe('games between divisions migration', function () {

@@ -9,7 +9,7 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration146FieldRanks as migration } from './146fieldRanks'
+import { migration161FieldRanks as migration } from './161fieldRanks'
 import { migrations } from './index'
 
 const TABLES = ['division_practice_settings', 'division_schedule_settings']

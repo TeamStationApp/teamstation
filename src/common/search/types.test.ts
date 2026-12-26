@@ -55,12 +55,13 @@ describe('search socket constants', function () {
   })
 })
 
-<<<<<<< origin/develop
 describe('searchShowsKinds', function () {
   it('draws kind pills for the general search only', function () {
     expect(searchShowsKinds('all')).equals(true)
     expect(searchShowsKinds('people')).equals(false)
-=======
+  })
+})
+
 describe('a search for the leagues the reader administers', function () {
   const frame = {
     type: 'search',
@@ -100,7 +101,6 @@ describe('whether a league found has a season', function () {
       hasSeason: false
     })
     expect(asSearchResult(row)).not.have.property('hasSeason')
->>>>>>> paul/schedulingImprovements
   })
 })
 

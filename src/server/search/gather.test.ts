@@ -15,12 +15,9 @@ import {
 } from '../../common/search/match'
 import type { SearchAsk } from '../../common/search/types'
 import { withQueryReplies } from '../../test/queryReplies'
-<<<<<<< origin/develop
 import * as access from '../access'
-import * as rights from '../groups/rights'
-=======
 import type { Actor } from '../auth/sessions'
->>>>>>> paul/schedulingImprovements
+import * as rights from '../groups/rights'
 import { shownMatchWords } from '../users/rosterCandidates'
 import {
   gather,

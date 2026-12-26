@@ -7,8 +7,8 @@ import type { Migration } from '../runner'
  * window's values, or the defaults when it has none, and takes them off the
  * windows; the preferred times go.
  */
-export const migration145PracticeWindows: Migration = {
-  name: '145practiceWindows',
+export const migration160PracticeWindows: Migration = {
+  name: '160practiceWindows',
   up: `
 update division_practice_settings set blocks = (
   select jsonb_agg(

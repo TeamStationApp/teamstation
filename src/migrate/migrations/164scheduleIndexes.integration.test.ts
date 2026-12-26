@@ -9,7 +9,7 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration149ScheduleIndexes as migration } from './149scheduleIndexes'
+import { migration164ScheduleIndexes as migration } from './164scheduleIndexes'
 import { migrations } from './index'
 
 describe('schedule indexes migration', function () {
@@ -45,7 +45,7 @@ describe('schedule indexes migration', function () {
   })
 
   it('adds both indexes in a step of their own, and takes them away again', async () => {
-    // 148 only adds its columns, so it holds its lock on games for no scan.
+    // 163 only adds its columns, so it holds its lock on games for no scan.
     expect(await indexes()).deep.equals([])
     expect((await migrateUp(pool, catalog)).applied).deep.equals([
       migration.name
