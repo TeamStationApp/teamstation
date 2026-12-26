@@ -168,14 +168,13 @@ describe('ChoiceSheet', () => {
   })
 
   it('keeps its choices as it closes, one of them taken away meanwhile, and opens again with those there are', async () => {
-    const closed = { visible: false }
-    await render(sheet('Claim for', ['Games League', 'Practice League']))
-    await rerender(sheet('Claim for', ['Practice League'], closed))
-    // The page keeps a closed sheet until its slide ends, which this one,
-    // with no layout, never plays: what it holds is what leaves with it.
+    const up = { visible: true }
+    await render(sheet('Claim for', ['Games League', 'Practice League'], up))
+    await rerender(sheet('Claim for', ['Practice League'], { visible: false }))
+    // Sliding away, it is drawn as it last was.
     expect(revealOf('Games League').shown).equals(true)
     expect(revealOf('Practice League').shown).equals(true)
-    await rerender(sheet('Claim for', ['Practice League']))
+    await rerender(sheet('Claim for', ['Practice League'], up))
     await wait(600)
     expect(row('Games League')).equals(undefined)
     expect(revealOf('Practice League').shown).equals(true)
@@ -238,5 +237,11 @@ describe('ChoiceSheet', () => {
       ['Games League', 'Practice League'],
       2
     ])
+    // Closed with nothing chosen, a choice pressed as it goes does nothing.
+    await rerender(asking(false))
+    await rerender(asking(true))
+    await rerender(asking(false))
+    await click(row('Games League')!)
+    expect([pressed.length, closed]).deep.equals([2, 2])
   })
 })

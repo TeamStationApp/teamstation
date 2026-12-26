@@ -1,12 +1,5 @@
-import React, {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react'
-import { Platform, Pressable, Text, View, type ViewStyle } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue
@@ -15,10 +8,10 @@ import Animated, {
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CancelAction } from './CancelAction'
-import { EasedHolds, useHeldOpacity } from './EasedHolds'
+import { EasedHolds, useEasedOpacity } from './EasedHolds'
 import { Expanding } from './Expanding'
 import { InPlaceFade } from './InPlaceFade'
-import { Modal, ModalHoldContext } from './Modal'
+import { Modal } from './Modal'
 import { useModalPresence } from './modalPresence'
 import { useMovedTransition } from './presenceMotion'
 import { Reveal } from './Reveal'
@@ -40,12 +33,15 @@ export interface ConfirmedAction {
 }
 export interface ConfirmedActionOptions {
   /**
-   * Has the sheet slide up and back down over a backdrop that fades, on the
-   * UI thread (`ui-state-animation`), its error growing in. Left out, the
-   * `Modal` slides the sheet and its backdrop as one. Either way it leaves as
-   * it came, saying what it asked until it has gone.
+   * Slides the sheet by itself, up and back down while its backdrop fades, on
+   * the UI thread (`RisingSheet`). Left out, the `Modal` slides both.
    */
   keepDrawn?: boolean
+  /**
+   * For a `sheet` drawn in a `HeldSheet`, which has it leave as it came: it is
+   * null as soon as the action is closed.
+   */
+  held?: boolean
 }
 
 /** An action asked: up while `open`, and after that drawn as it leaves. */
@@ -64,19 +60,18 @@ const closed = (asked: Asked | undefined): Asked | undefined =>
 /**
  * One owner/visit, one confirmed write; obsolete responses cannot affect a new
  * visit. A closed sheet leaves along the path it came by, as it last looked:
- * `sheet` is null until an action is asked, and again once its sheet has gone.
- * In a `HeldSheet`, which draws it on its way out, it is null once answered.
+ * `sheet` is null until an action is asked, and again once its sheet has gone
+ * (one `keepDrawn` then draws nothing).
  */
 export function useConfirmedAction(
   owner: unknown,
   identity: string,
-  options: ConfirmedActionOptions = {}
+  { keepDrawn = false, held = false }: ConfirmedActionOptions = {}
 ): {
   open: (action: ConfirmedAction) => void
   busy: boolean
   sheet: React.ReactElement | null
 } {
-  const keepDrawn = options.keepDrawn === true
   const presence = useModalPresence()
   const [asked, setAsked] = useState<Asked>()
   const [busy, setBusy] = useState(false)
@@ -116,7 +111,7 @@ export function useConfirmedAction(
   }, [])
   const leaving = asked?.open === false ? asked.opening : undefined
   useEffect(() => {
-    if (leaving == null) return
+    if (leaving == null || keepDrawn) return
     // Should nothing report the end of its way out.
     const timer = setTimeout(() => {
       gone(leaving)
@@ -124,7 +119,7 @@ export function useConfirmedAction(
     return () => {
       clearTimeout(timer)
     }
-  }, [leaving, gone, presence])
+  }, [leaving, gone, presence, keepDrawn])
   const close = (): void => {
     if (lock.current || !visible) return
     generation.current++
@@ -145,6 +140,7 @@ export function useConfirmedAction(
         await running
       }
       if (current()) {
+        // Answered: a second press before the next render does nothing.
         up.current = 0
         setAsked(closed)
       }
@@ -162,7 +158,15 @@ export function useConfirmedAction(
       }
     }
   }
-  const Sheet = keepDrawn ? RisingConfirmSheet : ConfirmSheet
+  const shown = {
+    visible,
+    busy,
+    error,
+    onClose: close,
+    onConfirm: () => {
+      confirm().catch(() => undefined)
+    }
+  }
   return {
     busy,
     open: next => {
@@ -178,19 +182,14 @@ export function useConfirmedAction(
       })
     },
     sheet:
-      // Android takes a hidden modal away at once.
-      asked == null ||
-      (!keepDrawn && !visible && Platform.OS === 'android') ? null : (
+      asked == null || (held && !visible) ? null : keepDrawn ? (
+        <RisingConfirmSheet {...shown} asked={asked} />
+      ) : // Android takes a hidden modal away at once.
+      !visible && Platform.OS === 'android' ? null : (
         <EasedHolds>
-          <Sheet
+          <ConfirmSheet
+            {...shown}
             asked={asked}
-            visible={visible}
-            busy={busy}
-            error={error}
-            onClose={close}
-            onConfirm={() => {
-              confirm().catch(() => undefined)
-            }}
             onGone={() => {
               gone(asked.opening)
             }}
@@ -198,6 +197,27 @@ export function useConfirmedAction(
         </EasedHolds>
       )
   }
+}
+
+interface ConfirmSheetProps {
+  asked: Asked
+  /** Off once it is closed: it leaves as it last looked. */
+  visible: boolean
+  busy: boolean
+  error: string
+  onClose: () => void
+  onConfirm: () => void
+}
+
+/** What a sheet says of its write: as it was, once the sheet is leaving. */
+function useLastSaid(
+  visible: boolean,
+  busy: boolean,
+  error: string
+): Pick<ConfirmSheetProps, 'busy' | 'error'> {
+  const last = useRef({ busy, error })
+  if (visible) last.current = { busy, error }
+  return last.current
 }
 
 /**
@@ -210,7 +230,7 @@ function SheetPanel({ refused }: { refused: boolean }): React.ReactElement {
   const reduced = useMotionPreference(true)
   // The sheet's height as last laid out, with a refusal and without.
   const heights = useRef<{ plain?: number; refused?: number }>({})
-  const raised = useHeldOpacity(refused ? 1 : 0)
+  const raised = useEasedOpacity(refused ? 1 : 0)
   const { plain } = heights.current
   return (
     <View
@@ -241,68 +261,23 @@ function SheetPanel({ refused }: { refused: boolean }): React.ReactElement {
   )
 }
 
-interface ConfirmSheetProps {
-  asked: Asked
-  visible: boolean
-  busy: boolean
-  error: string
-  onClose: () => void
-  onConfirm: () => void
-  /** It has left, or what holds it will see it out. */
-  onGone: () => void
-}
-
-/** Its danger button, which crosses to its busy look and back. */
-function ConfirmButton({
-  action,
-  busy,
-  onConfirm
-}: {
-  action: ConfirmedAction
-  busy: boolean
-  onConfirm: () => void
-}): React.ReactElement {
-  const theme = useTheme()
-  return (
-    <InPlaceFade id={busy ? 'busy' : 'ready'}>
-      <Button
-        testID={action.testID}
-        label={action.label}
-        accessibilityLabel={action.accessibilityLabel}
-        color={theme.dangerColor}
-        busy={busy}
-        onPress={onConfirm}
-      />
-    </InPlaceFade>
-  )
-}
-
-/** The sheet that asks; not `visible`, it leaves as it last looked. */
-function ConfirmSheet({
-  asked: { action, opening },
-  visible,
-  busy,
-  error,
-  onClose,
-  onConfirm,
-  onGone
-}: ConfirmSheetProps): React.ReactElement {
+/** The sheet that asks, which the `Modal` slides up and back down. */
+function ConfirmSheet(
+  props: ConfirmSheetProps & { onGone: () => void }
+): React.ReactElement {
+  const {
+    asked: { action, opening },
+    visible,
+    onClose,
+    onConfirm,
+    onGone
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const reduced = useMotionPreference(true)
-  const last = useRef({ busy, error })
-  if (visible) last.current = { busy, error }
-  const drawn = last.current
+  const drawn = useLastSaid(visible, props.busy, props.error)
   const refused = drawn.error !== ''
   const words = useMovedTransition(String(refused))
-  // A `HeldSheet` draws it on its way out, and lets the screen's next sheet
-  // come after it: that starts once there is no sheet to ask for.
-  const held = useContext(ModalHoldContext) != null
-  const gone = useRef(onGone)
-  gone.current = onGone
-  useLayoutEffect(() => {
-    if (held && !visible) gone.current()
-  }, [held, visible])
   return (
     <Modal
       visible={visible}
@@ -335,11 +310,16 @@ function ConfirmSheet({
               {drawn.error}
             </Text>
           </Reveal>
-          <ConfirmButton
-            action={action}
-            busy={drawn.busy}
-            onConfirm={onConfirm}
-          />
+          <InPlaceFade id={drawn.busy ? 'busy' : 'ready'}>
+            <Button
+              testID={action.testID}
+              label={action.label}
+              accessibilityLabel={action.accessibilityLabel}
+              color={theme.dangerColor}
+              busy={drawn.busy}
+              onPress={onConfirm}
+            />
+          </InPlaceFade>
           <CancelAction
             destructivePrimary
             label="Cancel"
@@ -353,54 +333,51 @@ function ConfirmSheet({
 }
 
 /**
- * The same, kept drawn while it leaves: the backdrop fades while the sheet
- * slides up, and both go back the same way when it closes
- * (`ui-state-animation`).
+ * The sheet that asks, sliding by itself while its backdrop fades, and both
+ * back the same way as it closes (`ui-state-animation`).
  */
-function RisingConfirmSheet({
-  asked: { action },
-  visible,
-  busy,
-  error,
-  onClose,
-  onConfirm,
-  onGone
-}: ConfirmSheetProps): React.ReactElement | null {
+function RisingConfirmSheet(
+  props: ConfirmSheetProps
+): React.ReactElement | null {
+  const {
+    asked: { action },
+    visible,
+    onClose,
+    onConfirm
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  // It leaves with the error or the spinner it showed.
-  const last = useRef({ busy, error })
-  if (visible) last.current = { busy, error }
-  const drawn = last.current
   const motion = useStateMotion()
   const present = useSheetPresence(visible)
+  const drawn = useLastSaid(visible, props.busy, props.error)
   const dim = useSharedValue(0)
   useEffect(() => {
     dim.value = motion.timing(visible ? 1 : 0)
   }, [visible, dim, motion])
   const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
-  const gone = useRef(onGone)
-  gone.current = onGone
-  useEffect(() => {
-    if (!present) gone.current()
-  }, [present])
   if (!present) return null
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+    <Modal
+      visible
+      leaving={!visible}
+      transparent
+      animationType="none"
+      onRequestClose={onClose}
+    >
       <View style={styles.scrim}>
         <Animated.View style={[styles.behind, dimmed]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={action.dismissLabel ?? 'Cancel confirmation'}
             disabled={drawn.busy}
-            style={styles.press}
+            style={styles.fill}
             onPress={onClose}
           />
         </Animated.View>
         <RisingSheet
           up={visible}
           testID="confirmed-action-sheet"
-          style={[styles.sheet, styles.surface]}
+          style={[styles.sheet, styles.rising]}
           accessibilityLabel={action.sheetLabel ?? 'Confirm change'}
         >
           <Text style={styles.title}>{action.title}</Text>
@@ -414,10 +391,13 @@ function RisingConfirmSheet({
               {drawn.error}
             </Text>
           </Expanding>
-          <ConfirmButton
-            action={action}
+          <Button
+            testID={action.testID}
+            label={action.label}
+            accessibilityLabel={action.accessibilityLabel}
+            color={theme.dangerColor}
             busy={drawn.busy}
-            onConfirm={onConfirm}
+            onPress={onConfirm}
           />
           <CancelAction
             destructivePrimary
@@ -434,17 +414,8 @@ function RisingConfirmSheet({
 /** The space between the sheet's lines and buttons, in rem. */
 const SHEET_GAP_REM = 0.75
 
-/** The sheet's own surface. */
-const surface = (theme: Theme): ViewStyle => ({
-  backgroundColor: theme.cardBackgroundColor,
-  borderTopLeftRadius: theme.rem(1),
-  borderTopRightRadius: theme.rem(1)
-})
-
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: { flex: 1, justifyContent: 'flex-end' },
-  press: { flex: 1 },
-  surface: surface(theme),
   fill: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   behind: {
     position: 'absolute',
@@ -462,12 +433,19 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingBottom: theme.rem(2),
     gap: theme.rem(SHEET_GAP_REM)
   },
+  rising: {
+    backgroundColor: theme.cardBackgroundColor,
+    borderTopLeftRadius: theme.rem(1),
+    borderTopRightRadius: theme.rem(1)
+  },
   panel: {
     position: 'absolute',
     right: 0,
     bottom: 0,
     left: 0,
-    ...surface(theme)
+    backgroundColor: theme.cardBackgroundColor,
+    borderTopLeftRadius: theme.rem(1),
+    borderTopRightRadius: theme.rem(1)
   },
   whole: { top: 0 },
   words: { gap: theme.rem(SHEET_GAP_REM) },

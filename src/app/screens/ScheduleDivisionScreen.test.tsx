@@ -846,7 +846,8 @@ describe('a division of the next schedule', () => {
     expect(sheet.isConnected).equals(true)
     expect(fake.saves).length(0)
     await tapLabel('Replace game windows')
-    await settle(20)
+    // It slides out before it goes.
+    await settle(300)
     expect(sheets()).length(0)
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', hours: EVENINGS }
@@ -855,12 +856,14 @@ describe('a division of the next schedule', () => {
     await tapText('Copy from another division')
     await tapLabel('Demo Regular')
     await tapText('Cancel')
+    await settle(300)
     expect(sheets()).length(0)
     expect(fake.saves).length(1)
     // So does a tap on the screen behind it.
     await tapText('Copy from another division')
     await tapLabel('Demo Regular')
     await tapLabel('Close')
+    await settle(300)
     expect(sheets()).length(0)
     expect(text()).not.includes('Replace this division’s game windows?')
     expect(fake.saves).length(1)
@@ -1194,7 +1197,18 @@ describe('a division of the next schedule', () => {
 
   it('drops a time still being typed when a copy replaces the windows, then and on leaving', async () => {
     const undo = onPhone()
+    const focus = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'focus'
+    )!
     try {
+      // A phone's sheet takes no focus, as the browser's does once it is up.
+      HTMLElement.prototype.focus = function (this: HTMLElement, options) {
+        const inSheet =
+          this.closest('[aria-modal]') ?? this.querySelector('[aria-modal]')
+        if (inSheet == null)
+          (focus.value as typeof this.focus).call(this, options)
+      }
       const summer: SetupDivision = {
         ...DIVISION,
         id: 'sea_summer',
@@ -1221,6 +1235,7 @@ describe('a division of the next schedule', () => {
       await settle(0)
       expect(saves).length(1)
     } finally {
+      Object.defineProperty(HTMLElement.prototype, 'focus', focus)
       undo()
     }
   })

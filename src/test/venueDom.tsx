@@ -116,32 +116,17 @@ export function hasLabel(label: string): boolean {
  * in a sheet that slid up, over the row that opened it.
  */
 export async function tapText(text: string): Promise<void> {
-  await tapLast(text, node => !leaves(node))
-  await endLeavingDialogs()
-}
-
-/**
- * The same, in a dialog that may be on its way out, and leaving what goes
- * where it is.
- */
-export async function tapGoing(text: string): Promise<void> {
-  await tapLast(text, () => true)
-}
-
-async function tapLast(
-  text: string,
-  takes: (node: HTMLElement) => boolean
-): Promise<void> {
   const found = [
     ...document.querySelectorAll<HTMLElement>('[role="button"], [role="tab"]')
   ]
     .reverse()
-    .find(node => node.textContent === text && takes(node))
+    .find(node => node.textContent === text && !leaves(node))
   expect(found, text).not.equals(undefined)
   await act(async () => {
     found!.click()
   })
   await settle(0)
+  await endLeavingDialogs()
 }
 
 const MONTHS = [

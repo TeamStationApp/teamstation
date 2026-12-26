@@ -61,6 +61,7 @@ import {
 } from '../components/modalPresence'
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { EXIT_MS } from '../components/stateMotion'
 import { StepHeader } from '../components/StepHeader'
 import { markLeagueChanged, schedulerRun } from '../scheduling/schedulerRun'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
@@ -2936,6 +2937,8 @@ describe('the Auto-Scheduler setup', () => {
       }
       /** What iOS says of each modal on its way out, once it has gone. */
       const gone = async (): Promise<void> => {
+        // The question's sheet slides down first, and only then is dismissed.
+        await settle(EXIT_MS + 120)
         await act(async () => {
           for (const { visible, onDismiss } of propsOf<AppModalProps>(Native))
             if (visible === false) onDismiss?.()

@@ -19,6 +19,11 @@ export interface AppModalProps extends ModalProps {
    * until it has gone, and is not counted meanwhile (`modalPresence`).
    */
   claims?: boolean
+  /**
+   * Closed, but still drawn for a way out of its own: it lets go of the focus
+   * and of the page's presses at once, and counts until it has gone.
+   */
+  leaving?: boolean
 }
 
 /**
@@ -76,13 +81,20 @@ export function useModalShown(): boolean {
  * it went where nothing reports that.
  */
 export function Modal(props: AppModalProps): React.ReactElement {
-  const { claims = false, visible = true, onDismiss, children, ...rest } = props
+  const {
+    claims = false,
+    visible = true,
+    leaving = false,
+    onDismiss,
+    children,
+    ...rest
+  } = props
   const hold = useContext(ModalHoldContext)
   const presence = useModalPresence()
   const claimed = useScreenClaimed()
   const shown = visible && hold?.visible !== false && (claims || !claimed)
   const dismissing = useHeldUntilDismissed(presence, shown, claims)
-  const { dialog, handleGone } = useFocusGivenBack(shown)
+  const { dialog, handleGone } = useFocusGivenBack(shown && !leaving)
   return (
     <NativeModal
       ref={dialog}
@@ -96,7 +108,7 @@ export function Modal(props: AppModalProps): React.ReactElement {
       }}
     >
       <ModalHoldContext.Provider value={undefined}>
-        <ModalShownContext.Provider value={shown}>
+        <ModalShownContext.Provider value={shown && !leaving}>
           {children}
         </ModalShownContext.Provider>
       </ModalHoldContext.Provider>
@@ -177,7 +189,10 @@ function useFocusGivenBack(shown: boolean): {
   }
 }
 
-/** Turns off, or on, what keeps the focus in a modal, and its stops around it. */
+/**
+ * Turns off, or on, what keeps the focus in a modal, and its stops around it.
+ * Off, the page under the modal takes the presses.
+ */
 function setInert(trap: HTMLElement, inert: boolean): void {
   for (const node of [
     trap.previousElementSibling,
@@ -185,6 +200,7 @@ function setInert(trap: HTMLElement, inert: boolean): void {
     trap.nextElementSibling
   ])
     (node as HTMLElement).inert = inert
+  trap.parentElement!.style.pointerEvents = inert ? 'none' : ''
 }
 
 /**

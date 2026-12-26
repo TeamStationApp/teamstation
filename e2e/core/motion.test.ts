@@ -16,6 +16,7 @@ import {
   drawnIndexes,
   fileSafe,
   MotionError,
+  type MotionFlag,
   type MotionFrame,
   type MotionPage,
   type MotionSamples,
@@ -402,6 +403,34 @@ describe('analyzeMotion', () => {
       ]
     })
     expect(faded).to.deep.equal([])
+  })
+
+  it('calls a text that takes the place of one still fading in a swap, and a pop-in while that one hardly shows', () => {
+    const ticks = (opacity: number, now = '0:12'): MotionFlag[] =>
+      analyzeMotion({
+        viewport,
+        tracks: {
+          '0': { label: 'clock', text: true, content: '0:11' },
+          '1': { label: 'clock', text: true, content: now, swapOf: '0' }
+        },
+        frames: [
+          { t: -16, boxes: { '0': at(100, opacity / 2) } },
+          { t: 0, boxes: { '0': at(100, opacity) } },
+          { t: 16, boxes: { '1': at(100, 0.97) } },
+          { t: 32, boxes: { '1': at(100) } }
+        ]
+      })
+    for (const opacity of [0.92, 0.5]) {
+      const flags = ticks(opacity)
+      expect(flags.map(f => f.kind)).to.deep.equal(['swap'])
+      expect(flags[0].frames).to.deep.equal([1, 2])
+      expect(flags[0].detail).to.equal(
+        '"clock: 0:11" became "clock: 0:12" at full opacity in one frame'
+      )
+    }
+    expect(ticks(0.49).map(f => f.kind)).to.deep.equal(['pop-in'])
+    // The same words are no swap: they came up to full strength in one frame.
+    expect(ticks(0.5, '0:11').map(f => f.kind)).to.deep.equal(['pop-in'])
   })
 
   it('reads frames that hold only what changed', () => {

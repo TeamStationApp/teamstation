@@ -378,8 +378,6 @@ function DaysWheel({
           <Button
             label={lstrings.umpire_notifications_days_done}
             onPress={() => {
-              // Pressed as it goes, it saves nothing more.
-              if (!wheel.open) return
               close()
               if (wheel.turned !== value) onSave(wheel.turned)
             }}

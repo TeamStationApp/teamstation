@@ -50,7 +50,6 @@ import {
   chooseDateRange,
   hasLabel,
   pinMapDrawn,
-  tapGoing,
   tapLabel,
   tapText,
   venueDetail,
@@ -70,7 +69,6 @@ import {
 } from '../../test/weekDom'
 import { Screen } from '../components'
 import { PictureDirectoriesContext } from '../components/CachedPicture'
-import { type AppModalProps, Modal } from '../components/Modal'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -2933,7 +2931,9 @@ describe('a venue’s writes that fail', () => {
     await held[0].answer(new Error('Too long'))
     expect(said()).deep.equals({ page: [], dialog: ['Too long'] })
     await tapText('Save')
-    await openDay('Tuesday')
+    // A day turned on asks its save a while after, with the dialog over it.
+    await toggleDay(HOURS, 'Tuesday')
+    await settle(1600)
     expect(held).length(2)
     await held[1].answer(new Error('Too long'))
     expect(said()).deep.equals({
@@ -3630,8 +3630,6 @@ describe('the venue’s rows, dialogs and first load', () => {
     propsAbove<RevealProps>(find(label)!, Reveal)[0]
   const gone = (label: string): boolean =>
     find(label)?.closest('[aria-hidden="true"]') != null
-  const modalOf = (node: Element): AppModalProps =>
-    propsAbove<AppModalProps>(node, Modal)[0]
   const input = (label: string): HTMLInputElement =>
     document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
 
@@ -3969,13 +3967,13 @@ describe('the venue’s rows, dialogs and first load', () => {
     }
   })
 
-  it('takes Add field away at a Cancel, adding nothing, and opens it empty', async () => {
+  it('closes Add field at once, adding nothing, and opens it empty', async () => {
     const venue = venueDetail({ rights: owner() })
     const rig = await show(venue)
     await press('Add field')
     await fill('Field name', 'North diamond')
     await tapLabel('50/70')
-    await tapGoing('Cancel')
+    await tapText('Cancel')
     const held = (): Array<string | null> => [
       input('Field name').value,
       document
@@ -3984,29 +3982,27 @@ describe('the venue’s rows, dialogs and first load', () => {
     ]
     expect(input('Field name')).equals(null)
     expect(rig.writes).length(0)
-    // Opened again before it had gone, it starts afresh.
+    // Opened again before its way out was over, it starts afresh.
     await press('Add field')
-    expect(modalOf(input('Field name')).visible).equals(true)
     expect(held()).deep.equals(['', 'false'])
     await fill('Field name', 'South diamond')
-    await tapGoing('Add field')
+    await tapText('Add field')
     await rig.writes[0].answer({ ...venue, fields: [venueField()] })
     expect(input('Field name')).equals(null)
     await press('Add field')
     expect(held()).deep.equals(['', 'false'])
   })
 
-  it('takes Size switch time away at a Cancel, saving nothing, and as its row crosses to what it saved', async () => {
+  it('closes Size switch time at once, saving nothing on Cancel, and crosses its row to the minutes saved', async () => {
     const venue = venueDetail({ rights: owner() })
     const rig = await show(venue)
     await press('Change size switch time')
     await fill('Minutes', '45')
-    await tapGoing('Cancel')
+    await tapText('Cancel')
     expect(input('Minutes')).equals(null)
     expect(rig.writes).length(0)
-    // Opened again before it had gone: the venue's own minutes.
+    // Opened again before its way out was over: the venue's own minutes.
     await press('Change size switch time')
-    expect(modalOf(input('Minutes')).visible).equals(true)
     expect(input('Minutes').value).equals('0')
     await fill('Minutes', '30')
     const line = (minutes: number): string =>
@@ -4014,7 +4010,7 @@ describe('the venue’s rows, dialogs and first load', () => {
     expect(
       await crossed(
         async () => {
-          await tapGoing('Save')
+          await tapText('Save')
           await rig.writes[0].answer({ ...venue, sizeSwitchMinutes: 30 })
         },
         reads(line(0)),
@@ -4198,9 +4194,10 @@ describe('the venue’s rows, dialogs and first load', () => {
     expect(rig.writes.map(write => write.args)).deep.equals([
       ['claimVenue', 'ven_demo', 'lea_c']
     ])
-    expect(modalOf(sheet).visible).equals(false)
+    const leaving = (): boolean => sheet.closest('[aria-hidden="true"]') != null
+    expect(leaving()).equals(true)
     await again(old)
-    expect(modalOf(sheet).visible).equals(false)
+    expect(leaving()).equals(true)
     expect(rig.writes).length(1)
   })
 

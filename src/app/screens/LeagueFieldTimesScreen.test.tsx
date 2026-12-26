@@ -732,7 +732,9 @@ describe('a league’s times for a field', () => {
       expect(week(), 'the week, coming').within(0, 100)
       await pass(480)
       expect(showsLine(USES_FIELD)).equals(false)
-      expect(week(), 'the week, here').equals(1000)
+      // As tall as its editor again, whose own parts ease from here on.
+      expect(hasWeek(WEEK)).equals(true)
+      expect(week(), 'the week, here').satisfies(Number.isNaN)
       await press(USE)
       await layOutAll(40)
       await pass(16)

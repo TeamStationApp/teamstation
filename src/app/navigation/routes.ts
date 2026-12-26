@@ -313,10 +313,6 @@ function programSuffix(route: {
     ? ''
     : '?season=' + encodeURIComponent(route.seasonId)
 }
-/** A league's season's id (`szn_`), the only id a season address takes. */
-function isSeasonId(value: string | null | undefined): value is string {
-  return value != null && /^szn_[A-Za-z0-9_-]+$/.test(value)
-}
 
 /**
  * The run a screen of the Auto-Scheduler was opened from, for its address and

@@ -27,6 +27,13 @@ export interface PickerDialogProps {
    * open while drawn and the `Modal` fades it in and out itself.
    */
   visible?: boolean
+  /**
+   * With `visible`, the `Modal` fades it in and out where it stands instead:
+   * for a calendar, which gives the focus back as it starts to leave.
+   */
+  fades?: boolean
+  /** With `fades`, the panel's own look while it changes, over the scrim. */
+  panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
   onClose: () => void
   /** The widest the dialog is drawn, in rem. */
   maxWidthRem?: number
@@ -40,8 +47,6 @@ export interface PickerDialogProps {
    * `onClose` closes it; the dialog stays under it as it was.
    */
   cover?: React.ReactNode
-  /** With `visible`, the panel's own look while it changes, over the scrim. */
-  panelStyle?: StyleProp<AnimatedStyle<ViewStyle>>
   /** The dialog's own scroll view, for a host that scrolls it to a place. */
   scrollRef?: React.Ref<React.ComponentRef<typeof ScrollView>>
   /**
@@ -98,27 +103,43 @@ export function useKeptDialog(): KeptDialog {
  */
 export function PickerDialog({
   visible,
+  fades = false,
+  panelStyle,
   ...props
 }: PickerDialogProps): React.ReactElement {
-  return visible === undefined ? (
-    <FadingPickerDialog {...props} />
+  return visible === undefined || fades ? (
+    <FadingPickerDialog
+      {...props}
+      visible={visible ?? true}
+      panelStyle={panelStyle}
+    />
   ) : (
     <ScalingPickerDialog {...props} visible={visible} />
   )
 }
 
-/** Open while drawn; the `Modal`'s own fade brings it and takes it away. */
-function FadingPickerDialog(
-  props: Omit<PickerDialogProps, 'visible'>
-): React.ReactElement {
-  const { onClose, maxWidthRem = 28, scrollable = true } = props
-  const { scrollRef, holds, children } = props
+type DrawnDialogProps = Omit<PickerDialogProps, 'visible' | 'fades'> & {
+  visible: boolean
+}
+
+/** Open while `visible`; the `Modal`'s own fade brings it and takes it away. */
+function FadingPickerDialog(props: DrawnDialogProps): React.ReactElement {
+  const {
+    visible,
+    onClose,
+    maxWidthRem = 28,
+    scrollable = true,
+    panelStyle,
+    scrollRef,
+    holds,
+    children
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const dialog = (
-    <View
+    <Animated.View
       accessibilityViewIsModal
-      style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
+      style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }, panelStyle]}
     >
       {scrollable ? (
         <ScrollView
@@ -131,10 +152,15 @@ function FadingPickerDialog(
       ) : (
         children
       )}
-    </View>
+    </Animated.View>
   )
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={avoidingBehavior()}
@@ -156,16 +182,13 @@ function FadingPickerDialog(
  * that fades, on the UI thread, and the modal goes once the body has had
  * its exit.
  */
-function ScalingPickerDialog(
-  props: Omit<PickerDialogProps, 'visible'> & { visible: boolean }
-): React.ReactElement {
+function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
   const {
     visible,
     onClose,
     maxWidthRem = 28,
     scrollable = true,
     cover,
-    panelStyle,
     scrollRef,
     children
   } = props
@@ -187,22 +210,12 @@ function ScalingPickerDialog(
     if (Platform.OS !== 'web' || body.current == null) return
     ;(body.current as unknown as HTMLElement).inert = covered
   }, [covered, visible])
-  const content = scrollable ? (
-    <ScrollView
-      ref={scrollRef}
-      style={styles.scroll}
-      keyboardShouldPersistTaps="handled"
-    >
-      {children}
-    </ScrollView>
-  ) : (
-    children
-  )
   return (
     <Modal
       transparent
       animationType="none"
       visible={present}
+      leaving={!visible}
       onRequestClose={onClose}
     >
       <Animated.View style={[styles.scrim, dimmed]} />
@@ -219,19 +232,18 @@ function ScalingPickerDialog(
             importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
             entering={motion.zoomIn}
             exiting={motion.zoomOut}
-            style={[
-              panelStyle == null ? styles.dialog : styles.place,
-              { maxWidth: theme.rem(maxWidthRem) }
-            ]}
+            style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
           >
-            {panelStyle == null ? (
-              content
+            {scrollable ? (
+              <ScrollView
+                ref={scrollRef}
+                style={styles.scroll}
+                keyboardShouldPersistTaps="handled"
+              >
+                {children}
+              </ScrollView>
             ) : (
-              // In a view of its own: with Reduce Motion on, the way in and
-              // out of the one around it is a fade too.
-              <Animated.View style={[styles.panel, styles.scroll, panelStyle]}>
-                {content}
-              </Animated.View>
+              children
             )}
           </Animated.View>
         )}
@@ -284,16 +296,6 @@ export function DialogStack({
   return <View style={[styles.stack, shrink && styles.shrink]}>{children}</View>
 }
 
-/** The dialog's own surface. */
-const panel = (theme: Theme): ViewStyle => ({
-  backgroundColor: theme.backgroundColor,
-  padding: theme.rem(1),
-  borderRadius: theme.rem(theme.radiusRem)
-})
-
-/** Where it stands: as wide as it may be, and no taller than the window. */
-const PLACE = { width: '100%', maxHeight: '95%' } as const
-
 const getStyles = cacheStyles((theme: Theme) => ({
   cover: {
     position: 'absolute' as const,
@@ -336,8 +338,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const
   },
-  dialog: { ...panel(theme), ...PLACE },
-  panel: panel(theme),
-  place: PLACE,
+  dialog: {
+    backgroundColor: theme.backgroundColor,
+    padding: theme.rem(1),
+    borderRadius: theme.rem(theme.radiusRem),
+    width: '100%' as const,
+    maxHeight: '95%' as const
+  },
   scroll: { flexShrink: 1 }
 }))

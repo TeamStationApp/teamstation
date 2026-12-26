@@ -276,7 +276,7 @@ export function DateRangePicker({
       {reduced ? (
         !singleDayLayout && lastDayLine
       ) : (
-        <Reveal shown={!singleDayLayout} gapBefore={theme.rem(1)}>
+        <Reveal gentle shown={!singleDayLayout} gapBefore={theme.rem(1)}>
           {lastDayLine}
         </Reveal>
       )}

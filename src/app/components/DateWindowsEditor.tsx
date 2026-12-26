@@ -551,6 +551,7 @@ const WindowRow = React.memo(function WindowRow<W extends DateWindow>({
 }: WindowRowProps<W>): React.ReactElement {
   return (
     <Reveal
+      gentle
       shown={shown}
       appear={fresh}
       gapAfter={useTheme().rem(1)}
@@ -766,7 +767,12 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
   const locked = disabled || full
   return (
     <View style={styles.editor}>
-      <Reveal shown={none} gapAfter={gap} layout={none ? moved : undefined}>
+      <Reveal
+        gentle
+        shown={none}
+        gapAfter={gap}
+        layout={none ? moved : undefined}
+      >
         <Text style={styles.empty}>{empty}</Text>
       </Reveal>
       <WindowsSaving.Provider value={saving}>
@@ -812,7 +818,12 @@ export function DateWindowsEditor<W extends DateWindow = WindowPeriod>({
           </Text>
         </InPlaceFade>
       </Reveal>
-      <Reveal shown={full} gapAfter={gap} layout={full ? moved : undefined}>
+      <Reveal
+        gentle
+        shown={full}
+        gapAfter={gap}
+        layout={full ? moved : undefined}
+      >
         <Text style={styles.empty}>{`At most ${max} date windows.`}</Text>
       </Reveal>
       <Moved>

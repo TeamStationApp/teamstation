@@ -310,6 +310,7 @@ const BlackoutCards = React.memo(function BlackoutCards({
       {rows.map(({ key, item, shown, fresh }) => (
         <Reveal
           key={key}
+          gentle
           shown={shown}
           appear={fresh}
           gapAfter={gap}
@@ -563,7 +564,12 @@ function AddBlackoutDialog({
     </>
   )
   return (
-    <PickerDialog visible={visible} panelStyle={panelStyle} onClose={onClose}>
+    <PickerDialog
+      visible={visible}
+      fades
+      panelStyle={panelStyle}
+      onClose={onClose}
+    >
       <DateRangePicker
         singleDay={!allDay}
         singleDayLayout={!laidOut}
@@ -582,7 +588,7 @@ function AddBlackoutDialog({
         {reduced ? (
           !laidOut && times
         ) : (
-          <Reveal shown={!laidOut} gapBefore={gap} style={{ gap }}>
+          <Reveal gentle shown={!laidOut} gapBefore={gap} style={{ gap }}>
             {times}
           </Reveal>
         )}
@@ -694,7 +700,12 @@ export function BlackoutDatesEditor({
   const { moved, resized } = useMovedAround(new Map([[ERROR, error]]))
   return (
     <View style={styles.list}>
-      <Reveal shown={none} gapAfter={gap} layout={none ? moved : undefined}>
+      <Reveal
+        gentle
+        shown={none}
+        gapAfter={gap}
+        layout={none ? moved : undefined}
+      >
         <Text style={styles.empty}>{empty}</Text>
       </Reveal>
       <KeptBlackoutCards

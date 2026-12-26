@@ -68,19 +68,23 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   const styles = getStyles(theme)
   /** What a choice pressed waits to do until the sheet has gone. */
   const afterGone = useRef<(() => void) | undefined>(undefined)
+  // One choice is made an opening: once it is, or the sheet is closing, a
+  // press does nothing. Read at the press: a sheet on its way out is drawn as
+  // it last was, and a choice in it that holds the focus still takes a key.
+  const made = useRef(false)
+  useLayoutEffect(() => {
+    made.current = visible === false
+  })
   const choose = (choice: Choice): void => {
+    if (made.current) return
+    made.current = true
     onClose()
     if (choice.opensModal === true && Platform.OS === 'ios')
       afterGone.current = choice.onPress
     else choice.onPress()
   }
   const rows = (
-    <ChoiceRows
-      choices={choices}
-      scrollable={scrollable}
-      closing={visible === false}
-      onChoose={choose}
-    />
+    <ChoiceRows choices={choices} scrollable={scrollable} onChoose={choose} />
   )
   return (
     <Sheet
@@ -121,28 +125,16 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   )
 }
 
-/**
- * The sheet's choices, drawn anew each time it opens. Closing, it keeps the
- * ones it had: the choice made may be one no more, and leaves with the sheet.
- * One choice is made an opening: once it is, or the sheet is closing, a press
- * does nothing.
- */
+/** The sheet's choices, drawn anew each time it opens. */
 function ChoiceRows(props: {
   choices: Choice[]
   scrollable: boolean
-  closing: boolean
   onChoose: (choice: Choice) => void
 }): React.ReactElement {
-  const { choices, scrollable, closing, onChoose } = props
+  const { choices, scrollable, onChoose } = props
   const theme = useTheme()
   const gap = theme.rem(theme.spaceSmRem)
-  const kept = useRef(choices)
-  if (!closing) kept.current = choices
-  const made = useRef(closing)
-  useLayoutEffect(() => {
-    made.current = closing
-  })
-  const { entries, gone } = useLeaving(kept.current, choiceKey)
+  const { entries, gone } = useLeaving(choices, choiceKey)
   return (
     <>
       {entries.map(({ key, item, shown, fresh }, index) => (
@@ -157,14 +149,7 @@ function ChoiceRows(props: {
             gone(key)
           }}
         >
-          <ChoiceRow
-            choice={item}
-            onChoose={() => {
-              if (made.current) return
-              made.current = true
-              onChoose(item)
-            }}
-          />
+          <ChoiceRow choice={item} onChoose={onChoose} />
         </Reveal>
       ))}
     </>
@@ -179,7 +164,7 @@ function ChoiceRows(props: {
  */
 function ChoiceRow(props: {
   choice: Choice
-  onChoose: () => void
+  onChoose: (choice: Choice) => void
 }): React.ReactElement {
   const { choice, onChoose } = props
   const theme = useTheme()
@@ -195,7 +180,9 @@ function ChoiceRow(props: {
       }
       aria-selected={choice.selected}
       aria-describedby={choice.detail == null ? undefined : describedBy}
-      onPress={onChoose}
+      onPress={() => {
+        onChoose(choice)
+      }}
       style={({ pressed }) => [
         styles.choice,
         choice.selected != null && styles.marked,

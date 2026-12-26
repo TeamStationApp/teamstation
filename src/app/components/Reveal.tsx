@@ -592,9 +592,7 @@ function MovingReveal({
   // Reading the height waits for the thread that draws, so once is enough.
   const stands = useCallback((): boolean => {
     standing.current ||=
-      !autoAtRest &&
-      target.current != null &&
-      height.value === target.current
+      !autoAtRest && target.current != null && height.value === target.current
     return standing.current
   }, [autoAtRest, height])
   // What a `Reveal` inside it tells. Standing as tall as its children, or at

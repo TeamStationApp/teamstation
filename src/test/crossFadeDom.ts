@@ -15,7 +15,7 @@ export const reads =
 /**
  * Whether `step` put `next` in while `old` still stood, and took `old` away
  * only after, or has it leaving still, out of reach: a cross-fade, as a
- * `CrossFade` draws one. A plain swap takes the old one away first, or in the
+ * `InPlaceFade` draws one. A plain swap takes the old one away first, or in the
  * same place. What was leaving already as the step began, from a change before
  * it, is passed over: when that goes says nothing of this one.
  */

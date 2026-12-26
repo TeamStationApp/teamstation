@@ -1776,44 +1776,47 @@ describe('a schedule preview', () => {
     it('adds a game against a team of a grouped division', async () => {
       const fake = fakeClient(together())
       const undo = preferMotion(false)
-      await show(fake.client)
-      undo()
-      await tapText('Add game')
-      expect(hasLabel('Division: Demo Regular · Westside')).equals(true)
-      await tapLabel('Home: Choose')
-      // The home team is the division's own.
-      expect(hasLabel('Rays, Majors · Eastside')).equals(false)
-      await press('Demo Hawks')
-      await tapLabel('Away: Choose')
-      await press('Rays')
-      await tapLabel('Field: Choose')
-      await press('Example Park/Field 1')
-      await tapLabel('Size: Choose')
-      await press('50/70')
-      await tapLabel('Date: Choose')
-      await chooseCalendarDate('2027-05-01')
-      await tapLabel('Start: Choose')
-      await tapLabel('Hour 10')
-      await tapLabel('Minute 00')
-      await tapLabel('Period AM')
-      await tapText('Use time')
-      const before = standing('[data-testid="preview-week"]')
-      expect(text()).includes('Publish this option')
-      await tapText('Add this game')
-      // Its form has gone, and nothing says that it publishes.
-      expect(hasLabel('Home: Demo Hawks')).equals(false)
-      expect(text()).includes('Publish this option')
-      expect(text()).includes('Game added.')
-      await settle(20)
-      expect(fake.edits[0].addedGames?.[0]).includes({
-        divisionId: 'sea_a',
-        homeTeamId: 'tem_hawks',
-        awayTeamId: 'tem_rays'
-      })
-      // Its week comes, under those that stand.
-      const now = standing('[data-testid="preview-week"]')
-      expect(now.length).equals(before.length + 1)
-      expect(same(now.slice(0, -1), before)).equals(true)
+      try {
+        await show(fake.client)
+        await tapText('Add game')
+        expect(hasLabel('Division: Demo Regular · Westside')).equals(true)
+        await tapLabel('Home: Choose')
+        // The home team is the division's own.
+        expect(hasLabel('Rays, Majors · Eastside')).equals(false)
+        await press('Demo Hawks')
+        await tapLabel('Away: Choose')
+        await press('Rays')
+        await tapLabel('Field: Choose')
+        await press('Example Park/Field 1')
+        await tapLabel('Size: Choose')
+        await press('50/70')
+        await tapLabel('Date: Choose')
+        await chooseCalendarDate('2027-05-01')
+        await tapLabel('Start: Choose')
+        await tapLabel('Hour 10')
+        await tapLabel('Minute 00')
+        await tapLabel('Period AM')
+        await tapText('Use time')
+        const before = standing('[data-testid="preview-week"]')
+        expect(text()).includes('Publish this option')
+        await tapText('Add this game')
+        // Its form has gone, and nothing says that it publishes.
+        expect(hasLabel('Home: Demo Hawks')).equals(false)
+        expect(text()).includes('Publish this option')
+        expect(text()).includes('Game added.')
+        await settle(20)
+        expect(fake.edits[0].addedGames?.[0]).includes({
+          divisionId: 'sea_a',
+          homeTeamId: 'tem_hawks',
+          awayTeamId: 'tem_rays'
+        })
+        // Its week comes, under those that stand.
+        const now = standing('[data-testid="preview-week"]')
+        expect(now.length).equals(before.length + 1)
+        expect(same(now.slice(0, -1), before)).equals(true)
+      } finally {
+        undo()
+      }
     })
   })
 })

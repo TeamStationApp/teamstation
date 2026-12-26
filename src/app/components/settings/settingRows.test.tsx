@@ -12,6 +12,7 @@ import {
   settle,
   unmount
 } from '../../../test/gameFormDom'
+import { inertTakesNoFocus } from '../../../test/inertFocus'
 import { SettingChoiceRow } from './SettingChoiceRow'
 import { SettingSegmentRow } from './SettingSegmentRow'
 import { SettingStepperRow } from './SettingStepperRow'
@@ -127,13 +128,19 @@ describe('the setting rows', () => {
     row.focus()
     await press('Choice, Demo League A')
     expect(document.activeElement).not.equals(row)
-    await press('Demo League B')
-    expect(find('Choice, Demo League B')).equals(row)
-    expect(document.activeElement).equals(row)
-    // Known by one id under either name, so its new name is no swap of the row.
-    expect(row.getAttribute('data-testid')).equals('setting-choice')
-    await animationsEnd()
-    expect(document.activeElement).equals(row)
+    const undo = inertTakesNoFocus()
+    try {
+      await press('Demo League B')
+      expect(find('Choice, Demo League B')).equals(row)
+      expect(document.activeElement).equals(row)
+      // Known by one id under either name, so its new name is no swap of the
+      // row.
+      expect(row.getAttribute('data-testid')).equals('setting-choice')
+      await animationsEnd()
+      expect(document.activeElement).equals(row)
+    } finally {
+      undo()
+    }
   })
 
   it('makes one commit of its host’s draw while its choice stands', async () => {

@@ -425,10 +425,7 @@ export default defineHarness({
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockDivisionStrip(m)
       // Docked right under the header, whatever its height on this phone.
-      const header = band(
-        flatten(await m.hierarchy()),
-        DIVISION_SECTIONS
-      ).top
+      const header = band(flatten(await m.hierarchy()), DIVISION_SECTIONS).top
       expect(header).greaterThan(0)
       expect(docked.bounds.y).at.least(header - 1)
       expect(docked.bounds.y - header).lessThan(docked.bounds.height / 2)

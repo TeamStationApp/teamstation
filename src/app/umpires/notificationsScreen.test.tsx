@@ -408,23 +408,18 @@ describe('notificationsScreen.test.tsx', () => {
       [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
         node => node.textContent === 'Done'
       )!
-    const showing = (): boolean => done() != null
-    expect(showing()).equals(true)
     // Done on the day it opened at saves nothing.
     await act(async () => {
       done().click()
     })
     await wait()
     expect(f.saved).deep.equals([])
-    // Its wheel leaves at once, over a scrim still fading.
-    expect(showing()).equals(false)
     expect(chosen()).equals(null)
-    // Opened again before it had gone, it starts at the day held.
+    // Opened again, it starts at the day held.
     await act(async () => {
       days().click()
     })
     await wait()
-    expect(showing()).equals(true)
     expect(chosen()).equals('Number of days prior to send notification: 7')
     await act(async () => {
       document
@@ -439,7 +434,6 @@ describe('notificationsScreen.test.tsx', () => {
     await wait()
     expect(f.saved).deep.equals([{ daysBefore: 3 }])
     expect(days().getAttribute('aria-label')).equals('Number of days prior: 3')
-    expect(showing()).equals(false)
     expect(
       document.querySelector('[data-testid^="umpire-notifications-days-wheel"]')
     ).equals(null)

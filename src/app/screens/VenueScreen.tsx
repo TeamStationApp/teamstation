@@ -1786,7 +1786,6 @@ function Venue({
         >
           <SwitchTimeForm
             key={switchTime.opening}
-            visible={switchTime.open}
             saved={detail.sizeSwitchMinutes}
             saving={savingSwitch}
             refusal={switchRefusal}
@@ -1805,7 +1804,6 @@ function Venue({
  * stays here, so a digit draws the dialog alone and not the page behind it.
  */
 function SwitchTimeForm({
-  visible,
   saved,
   saving,
   refusal,
@@ -1813,8 +1811,6 @@ function SwitchTimeForm({
   onSave,
   onCancel
 }: {
-  /** Up; off, it leaves with what it last held, and saves nothing. */
-  visible: boolean
   /** The venue's minutes. */
   saved: number
   saving: boolean
@@ -1837,7 +1833,7 @@ function SwitchTimeForm({
           busy={saving}
           disabled={!/^\d{1,3}$/.test(minutes)}
           onPress={() => {
-            if (visible) onSave(Number(minutes))
+            onSave(Number(minutes))
           }}
         />
       }
@@ -1861,8 +1857,6 @@ function SwitchTimeForm({
 }
 
 interface AddFieldProps {
-  /** Up; off, it leaves with what it last held, and adds nothing. */
-  visible: boolean
   /** Why the last try was refused; empty for none. */
   refusal: string
   /** Whether the field was added. */
@@ -1876,12 +1870,16 @@ interface AddFieldProps {
  */
 function AddFieldSheet({
   opening,
+  visible,
   ...props
-}: AddFieldProps & { opening: number }): React.ReactElement {
+}: AddFieldProps & {
+  opening: number
+  visible: boolean
+}): React.ReactElement {
   const scroller = useRef<Scroller>(null)
   return (
     <PickerDialog
-      visible={props.visible}
+      visible={visible}
       scrollRef={scroller}
       onClose={props.onCancel}
     >
@@ -1891,7 +1889,6 @@ function AddFieldSheet({
 }
 
 function AddFieldForm({
-  visible,
   refusal,
   scroller,
   onAdd,
@@ -1922,7 +1919,7 @@ function AddFieldForm({
           onPress={() => {
             // Read here, not from the last draw: the button crossing to its
             // busy look still takes a key.
-            if (!visible || sending.current) return
+            if (sending.current) return
             sending.current = true
             setSaving(true)
             onAdd(name.trim(), sizes).then(added => {

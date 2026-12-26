@@ -69,9 +69,9 @@ export async function endLeavingDialogs(): Promise<void> {
           new window.Event('animationend') as AnimationEvent
         )
   })
-  const emptied = [
-    ...document.querySelectorAll('[aria-modal="true"]')
-  ].some(node => node.textContent === '')
+  const emptied = [...document.querySelectorAll('[aria-modal="true"]')].some(
+    node => node.textContent === ''
+  )
   if (emptied) await settle(EXIT_MS + 30)
 }
 
@@ -104,14 +104,18 @@ export function preferMotion(reduced: boolean): () => void {
   }
 }
 
-/** jsdom runs no CSS animation: a closing sheet's or dialog's end is announced by hand. */
+/**
+ * Lets what is closing go: a sheet or dialog that times its own way out has
+ * the time it takes, and one its modal moves is told of its end by hand, as
+ * jsdom runs no CSS animation.
+ */
 export async function animationsEnd(): Promise<void> {
   await act(async () => {
     for (const node of document.body.querySelectorAll('div'))
       for (const name of ['animationend', 'webkitAnimationEnd'])
         node.dispatchEvent(new window.Event(name, { bubbles: true }))
   })
-  await settle(0)
+  await settle(EXIT_MS + 120)
 }
 
 export function buttons(): HTMLElement[] {
