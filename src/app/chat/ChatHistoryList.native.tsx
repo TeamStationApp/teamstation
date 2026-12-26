@@ -166,9 +166,10 @@ const noEndPadding = (): number => 0
  * the clearance below it is the list's end inset; the keyboard adds only what
  * it covers beyond that clearance (`keyboardOffset`).
  *
- * Android resizes the window for the keyboard unless keyboard-controller is
- * enabled, and every other screen relies on that resize, so the controller
- * is enabled only while a conversation shows without an overlay scene.
+ * Android's window does not shrink for the keyboard, and the page layouts
+ * make their own room for it (`usePageKeyboard`), so keyboard-controller,
+ * which changes how the window treats the keyboard, is enabled only while a
+ * conversation shows without an overlay scene.
  */
 export function useChatHistoryKeyboard(
   options: ChatHistoryKeyboardOptions
@@ -263,7 +264,8 @@ export function useChatHistoryKeyboard(
 /**
  * The chat history's keyboard coordination for the whole app. Android starts
  * disabled, and a conversation enables it (`useChatHistoryKeyboard`), because
- * an enabled controller stops the window resizing for other screens' fields.
+ * an enabled controller changes how the window treats the keyboard for every
+ * screen, and the page layouts make room for it themselves.
  */
 export function ChatKeyboardProvider(props: {
   children: React.ReactNode

@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, Keyboard, Platform } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { KeyboardListeners } from '../../test/keyboardListeners'
 import { fakeWindowSize } from '../../test/windowSize'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
@@ -1823,25 +1824,8 @@ describe('chat follow-up conversation message integration', function () {
 
   for (const platform of ['ios', 'android'] as const)
     it(`dismisses a visible ${platform} keyboard only on an older-directed user drag`, async function () {
-      const shown = new Map<
-        string,
-        (e: {
-          endCoordinates: { screenY: number; width: number; height: number }
-        }) => void
-      >()
-      const listen = mock.method(
-        Keyboard,
-        'addListener',
-        (
-          name: string,
-          handler: (e: {
-            endCoordinates: { screenY: number; width: number; height: number }
-          }) => void
-        ) => {
-          shown.set(name, handler)
-          return { remove: () => shown.delete(name) }
-        }
-      )
+      const shown = new KeyboardListeners()
+      const listen = mock.method(Keyboard, 'addListener', shown.add)
       const dismiss = mock.method(Keyboard, 'dismiss', () => {})
       const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
       try {
