@@ -14,6 +14,7 @@ import type {
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { responderDrag } from '../../test/responderDrag'
 import {
   fixtureCertifications,
@@ -781,6 +782,37 @@ describe('management.test.tsx', () => {
     await press('Enable umpire management')
     expect(settings.credits).equals(true)
   })
+  it('opens a line under the settings for a save that fails, and closes it with the next', async () => {
+    const f = fixture()
+    let settings = { management: true, credits: false }
+    let refuse = true
+    f.client.umpireSettings = async () => settings
+    f.client.setUmpireSettings = async (_l, next) => {
+      if (refuse) throw new Error('The league changed.')
+      return (settings = { ...settings, ...next })
+    }
+    await mount(
+      <UmpireSettingsCard client={f.client} league="demo" onOpen={() => {}} />
+    )
+    const said = (): Element | undefined =>
+      [...document.querySelectorAll('div')].find(
+        node =>
+          node.childElementCount === 0 &&
+          node.textContent === 'The league changed.'
+      )
+    expect(said()).equals(undefined)
+    await press('Enable Team Credits')
+    const line = said()
+    expect(line).not.equals(undefined)
+    expect(isLeaving(line)).equals(false)
+    refuse = false
+    await press('Enable Team Credits')
+    expect(said()).equals(line)
+    expect(isLeaving(line)).equals(true)
+    await motionSettled()
+    expect(said()).equals(undefined)
+  })
+
   it('ends with Send me notifications, under Enable Team Credits, open with management off', async () => {
     const f = fixture()
     f.client.umpireSettings = async () => ({

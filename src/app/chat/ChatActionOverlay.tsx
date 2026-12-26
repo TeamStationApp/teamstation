@@ -38,6 +38,9 @@ export interface ChatActionOverlayProps {
   onEntered?: () => void
 }
 
+/** The space between an action's words and its buttons. */
+export const ACTION_OVERLAY_GAP_REM = 0.25
+
 /** The selected content and controls stay above the blurred backdrop. */
 export function ChatActionOverlay(
   props: ChatActionOverlayProps
@@ -244,7 +247,7 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
                 borderColor: theme.defaultBorderColor,
                 borderWidth: 1,
                 padding: theme.rem(0.5),
-                gap: theme.rem(0.25)
+                gap: theme.rem(ACTION_OVERLAY_GAP_REM)
               }}
             >
               {props.children}

@@ -7,6 +7,7 @@ import type { AvailablePicture } from '../../common/pictureCatalog'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { EasedSwap } from './EasedSwap'
 import { GroupEmblem } from './GroupEmblem'
 import { personInitialsOf } from './initials'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
@@ -36,7 +37,8 @@ export function GroupPictureChooser({
   allowCatalog = false,
   value,
   onChange,
-  pickPhoto = pickAccountPhoto
+  pickPhoto = pickAccountPhoto,
+  eased = false
 }: {
   client: TeamStationClient
   name: string
@@ -45,8 +47,17 @@ export function GroupPictureChooser({
   value?: GroupPicture
   onChange: (picture: GroupPicture) => void
   pickPhoto?: typeof pickAccountPhoto
+  /**
+   * Eases what comes and goes in it (`ui-state-animation`): the errors, the
+   * preview, the sports pictures and the mark on the one chosen.
+   */
+  eased?: boolean
 } & PictureOwner): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(CHOICE_GAP_REM)
+  /** Which photo was picked: another one cross-fades with it. */
+  const [photos, setPhotos] = useState(0)
   const letters =
     person != null
       ? personInitialsOf(name)
@@ -72,6 +83,7 @@ export function GroupPictureChooser({
       const image = await pickPhoto()
       if (image != null) {
         onChange({ image })
+        setPhotos(value => value + 1)
         setError('')
       }
     } catch (error) {
@@ -82,48 +94,90 @@ export function GroupPictureChooser({
       )
     }
   }
-  return (
-    <View style={styles.choice}>
-      {error !== '' && (
-        <>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-          {allowCatalog && (
-            <Button
-              label="Retry pictures"
-              kind="secondary"
-              onPress={() => {
-                load().catch(() => undefined)
-              }}
-            />
-          )}
-        </>
-      )}
-      {value?.image != null && (
-        <>
-          <Image
-            accessibilityLabel="Your selected photo"
-            source={{
-              uri: `data:${value.image.contentType};base64,${value.image.base64}`
-            }}
-            style={styles.preview}
-          />
-          <Text style={styles.hint}>Your photo is selected.</Text>
-        </>
-      )}
-      {allowCatalog ? (
-        <PhotoGrid
-          entries={entries}
-          selectedId={value?.catalogId}
-          onSelect={catalogId => {
-            onChange({ catalogId })
-          }}
-          onUpload={() => {
-            upload().catch(() => undefined)
+  const failure = (
+    <>
+      <Text accessibilityRole="alert" style={styles.error}>
+        {error}
+      </Text>
+      {allowCatalog && (
+        <Button
+          label="Retry pictures"
+          kind="secondary"
+          onPress={() => {
+            load().catch(() => undefined)
           }}
         />
+      )}
+    </>
+  )
+  const photo = value?.image != null && (
+    <>
+      <Image
+        accessibilityLabel="Your selected photo"
+        source={{
+          uri: `data:${value.image.contentType};base64,${value.image.base64}`
+        }}
+        style={styles.preview}
+      />
+      <Text style={styles.hint}>Your photo is selected.</Text>
+    </>
+  )
+  const pictures = (
+    <PhotoGrid
+      entries={entries}
+      selectedId={value?.catalogId}
+      eased={eased}
+      onSelect={catalogId => {
+        onChange({ catalogId })
+      }}
+      onUpload={() => {
+        upload().catch(() => undefined)
+      }}
+    />
+  )
+  const usesInitials =
+    value != null && value.catalogId == null && value.image == null
+  const initials = usesInitials && (
+    <View
+      style={styles.initials}
+      accessibilityLabel={`Initials preview: ${letters}`}
+    >
+      {person != null ? (
+        <PersonEmblem
+          {...person}
+          name={name}
+          size={6}
+          fitInitials={fitInitials}
+        />
       ) : (
+        <GroupEmblem
+          {...group}
+          name={name}
+          size={6}
+          fitInitials={fitInitials}
+        />
+      )}
+      <Text style={styles.hint}>Initials selected.</Text>
+    </View>
+  )
+  return (
+    <View style={styles.choice}>
+      {eased ? (
+        <>
+          <EasedSwap id={error} open={error !== ''} gap={gap}>
+            <View style={styles.choice}>{failure}</View>
+          </EasedSwap>
+          <EasedSwap id={String(photos)} open={photo !== false} gap={gap}>
+            <View style={styles.choice}>{photo}</View>
+          </EasedSwap>
+        </>
+      ) : (
+        <>
+          {error !== '' && failure}
+          {photo}
+        </>
+      )}
+      {!allowCatalog ? (
         <Button
           label="Add Photo"
           kind="secondary"
@@ -131,6 +185,12 @@ export function GroupPictureChooser({
             upload().catch(() => undefined)
           }}
         />
+      ) : eased ? (
+        <EasedSwap id={entries.length === 0 ? 'none' : 'pictures'}>
+          {pictures}
+        </EasedSwap>
+      ) : (
+        pictures
       )}
       <Button
         label="Use initials"
@@ -139,35 +199,21 @@ export function GroupPictureChooser({
           onChange({ initials: true })
         }}
       />
-      {value != null && value.catalogId == null && value.image == null && (
-        <View
-          style={styles.initials}
-          accessibilityLabel={`Initials preview: ${letters}`}
-        >
-          {person != null ? (
-            <PersonEmblem
-              {...person}
-              name={name}
-              size={6}
-              fitInitials={fitInitials}
-            />
-          ) : (
-            <GroupEmblem
-              {...group}
-              name={name}
-              size={6}
-              fitInitials={fitInitials}
-            />
-          )}
-          <Text style={styles.hint}>Initials selected.</Text>
-        </View>
+      {eased ? (
+        <EasedSwap id="initials" open={usesInitials} gap={gap}>
+          {initials}
+        </EasedSwap>
+      ) : (
+        initials
       )}
     </View>
   )
 }
 
+const CHOICE_GAP_REM = 1
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  choice: { gap: theme.rem(1) },
+  choice: { gap: theme.rem(CHOICE_GAP_REM) },
   initials: { alignItems: 'center' as const, gap: theme.rem(0.5) },
   preview: {
     width: theme.rem(6),

@@ -250,6 +250,7 @@
 - fixed: On phones, the Roster tab of Set Team Rosters stays where it was scrolled after a look at another tab, and no longer jumps back later to where it was before
 - fixed: On a coach's game screen, saving a game plan on a connection that never answers gives up after ten seconds, says so and keeps the changes, instead of waiting for good
 - fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
+- changed: On a team's, a player's and a person's page, in the settings of teams, leagues and divisions, and in Account and User management, everything that appears, leaves or changes now eases into place instead of jumping, a button that saves keeps its width while it waits, and "Saved" notices show at the top of the screen
 
 ## 1.6.2 (2026-12-18)
 
