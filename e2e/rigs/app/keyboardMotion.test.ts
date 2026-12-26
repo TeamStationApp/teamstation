@@ -2,7 +2,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  comesIn,
   easeReach,
+  type Emblem,
+  emblemArrives,
   fieldTopPerFrame,
   type Frame,
   lineLevels,
@@ -266,7 +269,8 @@ describe('keyboard motion in a recording of the screen', function () {
   it('proves nothing from frames too few, or that lose the row', function () {
     // The whole ease fits between the two.
     expect(move([200, 260], 250).verdict).equals('unproven')
-    const few = move([200, 230, 260], 100)
+    // One place between, in frames that must show two.
+    const few = move([200, 230, 260], 67)
     expect(few.verdict).equals('unproven')
     expect(few.between).deep.equals([230])
     // The recording starts late.
@@ -275,6 +279,66 @@ describe('keyboard motion in a recording of the screen', function () {
       'unproven'
     )
     expect(() => rowMove([200], [], STOOD, REST)).throws('1 frames read at 0')
+  })
+
+  it('asks for no more places between than the film’s frames can show', function () {
+    // An Android phone's film, a frame each 67 ms: two or three of the ease.
+    const android = [1322, 1332, 1405, 1502, 1541, 1541]
+    const at = (ms: number): number[] => android.map((_, i) => (i * ms) / 1000)
+    expect(rowMove(android, at(67), 1322, 1541).verdict).equals('moved')
+    expect(move([200, 222, 252, 260], 67).verdict).equals('moved')
+    // At a frame each 100 ms the ease has time for two, one near its end.
+    const sparse = move([200, 230, 260], 100)
+    expect(sparse.verdict).equals('moved')
+    expect(sparse.between).deep.equals([230])
+    expect(move([200, 260, 260], 100).verdict).equals('jumped')
+  })
+
+  it('reads past frames that lose the row once it rests', function () {
+    // A message over the page fades away, frames after the move.
+    const eased = [200, 203, 215, 226, 238, 249, 255, 260, 260]
+    const faded = [page(null), page(null), 260, 260]
+    expect(move([...eased, ...faded], 17).verdict).equals('moved')
+    expect(move([200, 200, 260, 260, ...faded], 17).why).equals(
+      'from 200 to 260 in 17 ms'
+    )
+    // At rest on both sides of the message, and never seen on its way.
+    expect(move([page(null), 260, ...faded], 17).verdict).equals('jumped')
+  })
+
+  /** An emblem's top and foot in each frame, of 189 at rest. */
+  const emblems = (...shows: Array<[number, number]>): Emblem[] =>
+    shows.map(([top, foot]) => ({ top, foot }))
+
+  it('finds the frames that have a joining row’s emblem part way', function () {
+    const film = emblems([150, 9], [9, 0], [84, 10], [187, 187], [189, 189])
+    const { partWay, before } = emblemArrives(film)
+    expect(before).equals(1)
+    expect(partWay).deep.equals([{ top: 84 / 189, foot: 10 / 189 }])
+    // A frame shown twice counts once.
+    const twice = emblems([9, 0], [84, 10], [84, 10], [189, 189])
+    expect(emblemArrives(twice).partWay).length(1)
+    expect(emblemArrives(emblems([189, 189])).before).equals(-1)
+    expect(() => emblemArrives([])).throws('no frames')
+  })
+
+  it('calls a joining row come in over frames, or whole in one', function () {
+    const quick = { minimum: 2, sparse: false }
+    const slow = { minimum: 1, sparse: true }
+    const seen = emblemArrives(emblems([9, 0], [84, 10], [150, 90], [189, 189]))
+    const tops = [200, 224, 250, 260]
+    expect(comesIn(seen, tops, STOOD, REST, quick)).equals(true)
+    expect(comesIn(seen, tops, STOOD, REST, slow)).equals(true)
+    // Between two frames of a sparse film: the place had just begun to open.
+    const missed = emblemArrives(emblems([9, 0], [9, 0], [189, 189]))
+    expect(comesIn(missed, [200, 215, 250], STOOD, REST, slow)).equals(true)
+    expect(comesIn(missed, [200, 215, 250], STOOD, REST, quick)).equals(false)
+    // The place stood open, and the row was there in one frame.
+    expect(comesIn(missed, [240, 260, 260], STOOD, REST, slow)).equals(false)
+    // The row under it not seen before it was there.
+    expect(comesIn(missed, [200, undefined, 260], STOOD, REST, slow)).equals(
+      false
+    )
   })
 
   it('takes the last frames as at rest where the row cannot be seen there', function () {

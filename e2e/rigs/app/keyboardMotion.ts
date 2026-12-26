@@ -266,6 +266,16 @@ export function easeReach(distance: number, seconds: number): number {
   return distance * Math.sin((share * Math.PI) / 2) + SHIMMER
 }
 
+/**
+ * How many places between, three at most, a row's ease must show in frames
+ * `seconds` apart: those the ease has time for, but for one that can fall too
+ * near an end to tell from it. One at least, or nothing shows that it moved.
+ */
+function leastPlaces(seconds: number): number {
+  const frames = Math.floor(EASE_MS / (seconds * 1000))
+  return Math.min(3, Math.max(1, frames - 1))
+}
+
 /** What a recording shows of a row's move. */
 export interface RowMove {
   /**
@@ -282,19 +292,22 @@ export interface RowMove {
 /**
  * How a row went down from `from` to `to` (lines of the picture), from its
  * top in each frame (`rowTopPerFrame`) and the frames' `times` in seconds,
- * read back from the last frame, where it rests. It `moved` through at least
- * `minimum` places between, none farther from the next than its ease can go
- * in the time between their frames, back to where it stood, or to the first
- * frame that shows it, still within one such step of there: a page sliding
- * away can cover the row as it sets off. `restHidden` says that too little
- * of the row shows at `to` for the frames to have it there.
+ * read back from the last frame, where it rests. It `moved` through places
+ * between, as many as frames that far apart must show (`leastPlaces`), none
+ * farther from the next than its ease can go in the time between their
+ * frames, back to where it stood, or to the first frame that shows it, still
+ * within one such step of there: a page sliding away can cover the row as it
+ * sets off. Frames that lose the row between two that have it at rest say
+ * nothing of its move: a message can fade away over it later. `restHidden`
+ * says that too little of the row shows at `to` for the frames to have it
+ * there.
  */
 export function rowMove(
   positions: Array<number | undefined>,
   times: number[],
   from: number,
   to: number,
-  { restHidden = false, minimum = 3 } = {}
+  { restHidden = false } = {}
 ): RowMove {
   const places = new Set<number>()
   const answer = (verdict: RowMove['verdict'], why: string): RowMove => ({
@@ -308,13 +321,21 @@ export function rowMove(
   if (restHidden) while (last >= 0 && positions[last] == null) last--
   if (last < 0 || positions[last] == null)
     return answer('unproven', 'the last frame does not show the row')
-  let below = to
+  // The first frame of its rest.
+  let rests = last
   for (let i = last; i >= 0; i--) {
+    const y = positions[i]
+    if (y == null) continue
+    if (Math.abs(y - to) > SHIMMER) break
+    rests = i
+  }
+  let below = to
+  for (let i = rests; i >= 0; i--) {
     const y = positions[i]
     const gap = i + 1 < times.length ? times[i + 1] - times[i] : 0
     const reach = easeReach(to - from, gap)
     const started = (): RowMove =>
-      places.size >= minimum
+      places.size >= leastPlaces((times[rests] - times[i]) / (rests - i))
         ? answer('moved', `${places.size} places between`)
         : answer('unproven', `too few frames: ${places.size} places between`)
     if (y == null) {
@@ -335,6 +356,62 @@ export function rowMove(
     if (y < to - SHIMMER) places.add(y)
   }
   return answer('unproven', 'the recording has no frame of where it stood')
+}
+
+/** How dark a row's emblem is near its top and near its foot. */
+export interface Emblem {
+  top: number
+  foot: number
+}
+
+/** How a row's emblem came into a recording. */
+export interface Arrival {
+  /** The frames that have it part way, as shares of its rest, last first. */
+  partWay: Emblem[]
+  /** The last frame before it shows; -1 where every frame has it. */
+  before: number
+}
+
+/**
+ * How a row's emblem came in, in the frames just before it rests (the last
+ * ones). Read back until neither its top nor its foot is there, so the page
+ * sliding in before is not counted.
+ */
+export function emblemArrives(film: Emblem[]): Arrival {
+  const rest = film.at(-1)
+  if (rest == null) throw new Error('no frames to read')
+  const partWay: Emblem[] = []
+  for (let i = film.length - 1; i >= 0; i--) {
+    const top = film[i].top / rest.top
+    const foot = film[i].foot / rest.foot
+    if (top < 0.2 && foot < 0.2) return { partWay, before: i }
+    const last = partWay.at(-1)
+    if (top > 0.97 && foot > 0.97) continue
+    // A film sampled above the phone's own frames repeats each of them.
+    if (last?.top !== top || last.foot !== foot) partWay.push({ top, foot })
+  }
+  return { partWay, before: -1 }
+}
+
+/**
+ * Whether a row that joins a list came in over frames: its emblem is caught
+ * part way in at least `minimum` of them. The emblem comes in the middle
+ * third of the row's growth, about 60 ms, which frames farther apart can
+ * miss (`sparse`): then the row under it, which the growth pushes from
+ * `from` down to `to` (`positions`, as `rowMove` reads them), was still in
+ * the first half of its way in the last frame without the emblem. A row that
+ * stands whole in a place already open came in one frame.
+ */
+export function comesIn(
+  { partWay, before }: Arrival,
+  positions: Array<number | undefined>,
+  from: number,
+  to: number,
+  { minimum, sparse }: { minimum: number; sparse: boolean }
+): boolean {
+  if (partWay.length >= minimum) return true
+  const y = positions[before]
+  return sparse && y != null && y < (from + to) / 2
 }
 
 /** What one run of positions did between its two places. */

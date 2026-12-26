@@ -9,7 +9,6 @@ import {
   contactSheet,
   decodeFirstFrame,
   eachGrayFrame,
-  frames,
   frameTimes,
   type GrayFrame,
   recordScreen,
@@ -18,6 +17,9 @@ import {
 } from '../../../core/video'
 import {
   type Band,
+  comesIn,
+  type Emblem,
+  emblemArrives,
   lineLevels,
   restRow,
   rowMove,
@@ -58,9 +60,10 @@ import { apiAs } from '../divisions/divisionWeb'
  * recorded around the tap. Majors' emblem, read back from where it rests,
  * comes in over frames, from its top down: never in one. And the
  * Auto-Scheduler row, known in every frame by how it looked before, passes
- * through at least three places between where it stood and where it rests,
- * none farther from the next than the app's ease goes in the time between
- * them: never one jump. A recording that cannot tell blocks the scenario.
+ * through places between where it stood and where it rests, as many as the
+ * film's frames must show, none farther from the next than the app's ease
+ * goes in the time between them: never one jump. A recording that cannot
+ * tell blocks the scenario.
  *
  * `copy-picks-season`: on a season with no divisions, Add Division, Copy
  * divisions from a previous season: the season picker comes up as the sheet
@@ -207,34 +210,24 @@ function boxStarting(
 }
 
 /**
- * How a row's emblem came into the picture, in the frames just before it
- * rests (the last ones): how dark a band near its top and one near its foot
- * are, of what each is at rest. Read back until neither is there, so the
- * page sliding in before is not counted.
+ * How dark a row's emblem is in a frame, in a band near its top and one near
+ * its foot, down the `STRIP` columns from `x`.
  */
-function emblemArrives(
-  film: GrayFrame[],
+function emblemIn(
+  frame: GrayFrame,
+  x: number,
   row: { y: number; height: number }
-): Array<{ top: number; foot: number }> {
-  const dark = (frame: GrayFrame, from: number): number => {
-    const start = Math.round(row.y + from * row.height) * frame.width
-    const end = Math.round(row.y + (from + 0.1) * row.height) * frame.width
+): Emblem {
+  const dark = (from: number): number => {
+    const start = Math.round(row.y + from * row.height)
+    const end = Math.round(row.y + (from + 0.1) * row.height)
     let sum = 0
-    for (let i = start; i < end; i++) sum += 255 - frame.data[i]
-    return sum / (end - start)
+    for (let y = start; y < end; y++)
+      for (let k = 0; k < STRIP; k++)
+        sum += 255 - frame.data[y * frame.width + x + k]
+    return sum / (end - start) / STRIP
   }
-  const rest = film.at(-1)!
-  const arriving: Array<{ top: number; foot: number }> = []
-  for (const frame of [...film].reverse()) {
-    const top = dark(frame, 0.3) / dark(rest, 0.3)
-    const foot = dark(frame, 0.6) / dark(rest, 0.6)
-    if (top < 0.2 && foot < 0.2) break
-    const last = arriving.at(-1)
-    if (top > 0.97 && foot > 0.97) continue
-    // A film sampled above the phone's own frames repeats each of them.
-    if (last?.top !== top || last.foot !== foot) arriving.push({ top, foot })
-  }
-  return arriving
+  return { top: dark(0.3), foot: dark(0.6) }
 }
 
 /**
@@ -632,27 +625,12 @@ export default defineHarness({
         // was added floats over the row below), down the middle of it: it
         // stands as far in from the row's edge as from its top.
         const scale = size.height / screen
-        const film = await frames(file, {
-          x: Math.round((majors!.x + majors!.height / 2) * scale) - STRIP / 2,
-          y: 0,
-          width: STRIP,
-          height: size.height
-        })
-        const arriving = emblemArrives(film, {
+        const middle =
+          Math.round((majors!.x + majors!.height / 2) * scale) - STRIP / 2
+        const joined = {
           y: majors!.y * scale,
           height: majors!.height * scale
-        })
-        const percent = (part: number): number => Math.round(part * 100)
-        phone.lines.push(
-          `Majors' emblem before it rests, last first (top/foot, % of its rest): ${arriving.map(({ top, foot }) => `${percent(top)}/${percent(foot)}`).join(' ')}`
-        )
-        // An Android phone's film of 10 to 20 frames a second has two or
-        // three of the fifth of a second this takes.
-        check(
-          phone,
-          arriving.length >= (ios ? 3 : 2),
-          'Majors comes in over frames, never in one'
-        )
+        }
         const lines = (points: number): number =>
           Math.round((points * size.height) / screen)
         const rest = restRow(auto!.y, screen, size.height)
@@ -678,16 +656,23 @@ export default defineHarness({
           top: lines(band.top) - 4,
           bottom: lines(band.bottom) + 4
         }))
+        // Every frame the phone recorded, once each, whatever the time
+        // between them: both rows are read from the same ones.
         const levels: Float64Array[] = []
+        const film: Emblem[] = []
         await eachGrayFrame(file, size, frame => {
           levels.push(lineLevels(frame))
+          film.push(emblemIn(frame, middle, joined))
         })
         const times = frameTimes(file)
         const tops = rowTopPerFrame(levels, picture, stood, rest, bands)
         const move = rowMove(tops, times, stood, rest, {
           restHidden: !rowShows(picture, rest, bands)
         })
+        const arrival = emblemArrives(film)
+        const percent = (part: number): number => Math.round(part * 100)
         phone.lines.push(
+          `Majors' emblem before it rests, last first (top/foot, % of its rest): ${arrival.partWay.map(({ top, foot }) => `${percent(top)}/${percent(foot)}`).join(' ')}; none in frame ${arrival.before}`,
           `Auto-Scheduler top per frame, at ms: ${tops
             .map((y, i) => `${y ?? '-'}@${Math.round(times[i] * 1000)}`)
             .join(' ')}`,
@@ -697,6 +682,16 @@ export default defineHarness({
         )
         if (move.verdict === 'unproven')
           throw new BlockedError(`the row’s move is not proven: ${move.why}`)
+        // An iPhone's film has a frame every 17 ms, an Android phone's one
+        // every 50 to 100.
+        check(
+          phone,
+          comesIn(arrival, tops, stood, rest, {
+            minimum: ios ? 2 : 1,
+            sparse: !ios
+          }),
+          'Majors comes in over frames, never in one'
+        )
         check(
           phone,
           move.verdict === 'moved',
@@ -707,7 +702,7 @@ export default defineHarness({
         if (ios)
           check(
             phone,
-            arriving.some(({ top, foot }) => top - foot > 0.2),
+            arrival.partWay.some(({ top, foot }) => top - foot > 0.2),
             'Majors grows in from its top down'
           )
       } finally {
