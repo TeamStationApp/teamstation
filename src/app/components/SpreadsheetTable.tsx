@@ -51,7 +51,7 @@ import { Reveal, useLeaving } from './Reveal'
 import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
 import { useTextRem } from './useTextRem'
-import { WideTable, type WideTableSpan } from './WideTable'
+import { WideTable, type WideTableSpan, wideTableStrip } from './WideTable'
 
 type Input = React.ComponentRef<typeof TextInput>
 type Button = React.ComponentRef<typeof View>
@@ -685,57 +685,234 @@ const rowKey = (row: { id: string }): string => row.id
 type ColumnShare = SharedValue<number>
 
 /**
- * A table's columns as drawn: those given, and each one no longer given until
- * it has narrowed to nothing, with the share of its width every cell of it
- * reads.
+ * What stands in every row for the columns out of sight at the left while the
+ * others ease: one box as wide as they are together, on its way from one width
+ * to another as `clock` goes from 0 to 1.
  */
-function useColumns(columns: readonly SpreadsheetColumn[]): Array<{
-  column: SpreadsheetColumn
-  shown: boolean
-  share: ColumnShare
-}> {
+interface ColumnsAside {
+  widths: SharedValue<{ from: number; to: number }>
+  clock: SharedValue<number>
+}
+
+const NOTHING_ASIDE = { from: 0, to: 0 }
+
+/**
+ * Each column's left edge, those before it as wide as `shareOf` has them, and
+ * its width in full.
+ */
+function columnPlaces(
+  columns: ReadonlyArray<{ id: string; width: number }>,
+  start: number,
+  shareOf: (id: string) => number
+): { places: Map<string, WideTableSpan>; end: number } {
+  const places = new Map<string, WideTableSpan>()
+  let x = start
+  for (const { id, width } of columns) {
+    places.set(id, { x, width })
+    x += width * shareOf(id)
+  }
+  return { places, end: x }
+}
+
+/** Whether a column is in the part of the table that shows, or beside it. */
+function columnSide(
+  place: WideTableSpan | undefined,
+  { x, width }: WideTableSpan
+): 'in' | 'left' | 'right' {
+  // Until the table is laid out, any of them may show.
+  if (place == null || width <= 0) return 'in'
+  if (place.x + place.width <= x) return 'left'
+  return place.x >= x + width ? 'right' : 'in'
+}
+
+/**
+ * A table's columns as drawn: those given, and each one no longer given until
+ * the ones that change have eased, with the share of its width every cell of
+ * it reads. Only the columns in `sight` ease, or a table of a hundred would
+ * have every cell of it laid out again at each frame. One out of sight at the
+ * right is there or not there at once; those at the left ease as one box
+ * (`aside`), so that what is in sight stays where it is, and moves as it would
+ * beside them all.
+ */
+function useColumns(
+  columns: readonly SpreadsheetColumn[],
+  sight: React.RefObject<WideTableSpan>,
+  strip: number
+): {
+  drawn: Array<{
+    column: SpreadsheetColumn
+    shown: boolean
+    share: ColumnShare
+  }>
+  aside: ColumnsAside
+} {
   const reduced = useMotionPreference(true)
+  const textRem = useTextRem()
   const { entries, gone } = useLeaving(columns, rowKey)
   const [shares] = useState(
-    () => new Map<string, { share: ColumnShare; to: number }>()
+    () =>
+      new Map<
+        string,
+        {
+          share: ColumnShare
+          to: number
+          /** Out of sight, it takes its width once the others have eased. */
+          waits: boolean
+        }
+      >()
   )
+  const widths = useSharedValue(NOTHING_ASIDE)
+  const clock = useSharedValue(1)
+  /** The columns as last drawn, whose places those that go are at. */
+  const laid = useRef<Array<{ id: string; width: number }>>([])
+  // The ease under way, by its number, with the widths it was given.
+  const ease = useRef({ number: 0, running: false, ...NOTHING_ASIDE })
   const drawn = entries.map(({ key, item, shown, fresh }) => {
     let at = shares.get(key)
     if (at == null) {
       const to = fresh && !reduced ? 0 : 1
-      at = { share: makeMutable(to), to }
+      at = { share: makeMutable(to), to, waits: false }
       shares.set(key, at)
     }
     return { column: item, shown, share: at.share }
   })
+  const settle = useCallback(
+    (number: number): void => {
+      if (ease.current.number !== number) return
+      ease.current.running = false
+      for (const [key, at] of shares) {
+        at.waits = false
+        if (at.to === 0) gone(key)
+      }
+    },
+    [gone, shares]
+  )
   // After the cells' own effects, by which a new one follows its share.
   useEffect(() => {
     const keys = new Set(entries.map(({ key }) => key))
     for (const key of shares.keys()) if (!keys.has(key)) shares.delete(key)
-    for (const { key, shown } of entries) {
-      const at = shares.get(key)!
-      const to = shown ? 1 : 0
-      if (at.to === to) continue
-      at.to = to
-      if (reduced) {
+    const before = laid.current
+    const after = entries.map(({ key, item }) => ({
+      id: key,
+      width: textRem(item.widthRem)
+    }))
+    laid.current = after
+    const target = new Map(
+      entries.map(({ key, shown }) => [key, shown ? 1 : 0])
+    )
+    const changed = entries.filter(
+      ({ key }) => shares.get(key)!.to !== target.get(key)
+    )
+    if (changed.length === 0) return
+    if (reduced) {
+      for (const { key, shown } of changed) {
+        const at = shares.get(key)!
+        at.to = shown ? 1 : 0
         // One that goes keeps its width: the copy of the table that fades out
         // still draws it.
         if (shown) at.share.value = 1
         else gone(key)
-      } else
-        at.share.value = withPacedTiming(
-          to,
-          shown ? COLUMN_COMES : COLUMN_GOES,
-          done => {
-            // Said here: the worklets plugin prepares only a callback given to
-            // `withTiming` by name, and the phones run this on the UI thread.
-            'worklet'
-            if (done === true && to === 0) scheduleOnRN(gone, key)
-          }
-        )
+      }
+      return
     }
-  }, [entries, gone, reduced, shares])
-  return drawn
+    // One that takes over another goes on from where that one is, which the
+    // thread that draws has to be asked for.
+    const { running, number } = ease.current
+    const now = new Map(
+      [...shares].map(([key, { share, to }]) => [
+        key,
+        running ? share.value : to
+      ])
+    )
+    let from = running
+      ? ease.current.from + (ease.current.to - ease.current.from) * clock.value
+      : 0
+    let to = 0
+    const was = columnPlaces(before, from, id => now.get(id) ?? 0)
+    const will = columnPlaces(after, 0, id => target.get(id)!)
+    // As far as the table can scroll, which a table grown narrower may not
+    // have said yet.
+    const { x, width } = sight.current
+    const seen = {
+      x: Math.min(x, Math.max(0, was.end + strip - width)),
+      width
+    }
+    const ends = {
+      x: Math.min(seen.x, Math.max(0, will.end + strip - width)),
+      width
+    }
+    const waiting: ColumnShare[] = []
+    for (const [key, at] of shares) {
+      const next = target.get(key)!
+      if (at.to === next && !at.waits) continue
+      at.to = next
+      const share = now.get(key)!
+      const side =
+        next === 0 ||
+        (share > 0 && columnSide(was.places.get(key), seen) === 'in')
+          ? columnSide(was.places.get(key), seen)
+          : columnSide(will.places.get(key), ends)
+      at.waits = side !== 'in'
+      if (side === 'in') {
+        at.share.value = withPacedTiming(
+          next,
+          next === 1 ? COLUMN_COMES : COLUMN_GOES
+        )
+        continue
+      }
+      if (side === 'left') {
+        const full = textRem(
+          entries.find(entry => entry.key === key)!.item.widthRem
+        )
+        from += full * share
+        to += full * next
+      }
+      if (next === 1) waiting.push(at.share)
+      if (next === 0 || side === 'left') at.share.value = 0
+    }
+    const mine = number + 1
+    ease.current = { number: mine, running: true, from, to }
+    widths.value = { from, to }
+    clock.value = 0
+    clock.value = withPacedTiming(
+      1,
+      [...target.values()].includes(0) ? COLUMN_GOES : COLUMN_COMES,
+      done => {
+        // Said here: the worklets plugin prepares only a callback given to
+        // `withTiming` by name, and the phones run this on the UI thread.
+        'worklet'
+        if (done !== true) return
+        for (const share of waiting) share.value = 1
+        widths.value = NOTHING_ASIDE
+        scheduleOnRN(settle, mine)
+      }
+    )
+  }, [
+    clock,
+    entries,
+    gone,
+    reduced,
+    settle,
+    shares,
+    sight,
+    strip,
+    textRem,
+    widths
+  ])
+  return { drawn, aside: { widths, clock } }
+}
+
+/** The columns out of sight at the left, in one row, while the others ease. */
+function AsideBox({
+  aside: { widths, clock }
+}: {
+  aside: ColumnsAside
+}): React.ReactElement {
+  const eased = useAnimatedStyle(() => {
+    const { from, to } = widths.value
+    return { width: from + (to - from) * clock.value }
+  })
+  return <Animated.View testID="columns-aside" style={eased} />
 }
 
 /** One cell of a column that can come and go, at its share of its width. */
@@ -948,7 +1125,13 @@ function TableFrame<R extends SpreadsheetRow>({
   const dropped = useRef(false)
   const reordered = useReorderedTransition(rows.map(rowKey).join(' '), dropped)
   const reduced = useMotionPreference(true)
-  const drawnColumns = useColumns(columns)
+  /** The part of the table that shows; none until it is laid out. */
+  const sight = useRef<WideTableSpan>({ x: 0, width: 0 })
+  const { drawn: drawnColumns, aside } = useColumns(
+    columns,
+    sight,
+    wideTableStrip(theme)
+  )
   const columnsReordered = useReorderedTransition(
     columns.map(rowKey).join(' '),
     dropped
@@ -1089,13 +1272,19 @@ function TableFrame<R extends SpreadsheetRow>({
         ))}
       </View>
       <View style={styles.cells}>
-        <WideTable>
+        <WideTable
+          onShown={part => {
+            if (view != null) sight.current = part
+          }}
+        >
           <View style={head}>
+            {view != null && <AsideBox aside={aside} />}
             {drawnColumns.map(at => inColumn(at, headTitle(at.column)))}
           </View>
           {half(
             row => (
               <View style={body}>
+                {view != null && <AsideBox aside={aside} />}
                 {drawnColumns.map(at =>
                   inColumn(
                     at,

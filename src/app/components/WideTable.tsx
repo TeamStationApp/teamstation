@@ -9,6 +9,8 @@ export interface WideTableProps {
    * colour and rules then run to the edge.
    */
   flush?: boolean
+  /** Told which part of the table shows, as it is laid out and as it scrolls. */
+  onShown?: (part: WideTableSpan) => void
   children: React.ReactNode
 }
 
@@ -84,6 +86,9 @@ export function WideTable(props: WideTableProps): React.ReactElement {
   const offset = useRef(0)
   const viewport = useRef(0)
   const held = useRef<{ x: number; until: number } | undefined>(undefined)
+  const tell = (): void => {
+    props.onShown?.({ x: offset.current, width: viewport.current })
+  }
   const hold = useMemo<WideTableHold | undefined>(
     () =>
       Platform.OS === 'web'
@@ -111,6 +116,7 @@ export function WideTable(props: WideTableProps): React.ReactElement {
       scrollEventThrottle={16}
       onLayout={event => {
         viewport.current = event.nativeEvent.layout.width
+        tell()
       }}
       onScrollBeginDrag={() => {
         held.current = undefined
@@ -124,6 +130,7 @@ export function WideTable(props: WideTableProps): React.ReactElement {
           return
         }
         offset.current = x
+        tell()
       }}
       // The rows size themselves; the scroll view must not stretch them to its
       // own width, or there would be nothing to scroll.
