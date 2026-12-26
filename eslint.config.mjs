@@ -29,6 +29,7 @@ export default [
       // The app's own test helpers, in its project.
       'src/test/chatWakeCases.ts',
       'src/test/fakeScoreboardSocket.ts',
+      'src/test/gridDraws.ts',
       'src/test/PagedListStandIn.tsx',
       'src/test/responderDrag.ts',
       'src/test/scoringHelpers.ts'
@@ -66,6 +67,7 @@ export default [
     ignores: [
       'src/test/chatWakeCases.ts',
       'src/test/fakeScoreboardSocket.ts',
+      'src/test/gridDraws.ts',
       'src/test/scoringHelpers.ts',
       'src/test/scoringBrowser.e2e.ts',
       'src/test/nativeLocationFailure.ts',
