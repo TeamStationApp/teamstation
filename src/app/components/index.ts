@@ -44,7 +44,6 @@ export { SideCamera } from './SideCamera'
 export { Icon, type IconName } from './Icon'
 export { initialsOf, personInitialsOf } from './initials'
 export { ListRow } from './ListRow'
-export { ManageGear, type ManageGearProps } from './ManageGear'
 export { SettingsGear } from './SettingsGear'
 export { LivePill, LivePillHeld, type LivePillProps } from './LivePill'
 export {

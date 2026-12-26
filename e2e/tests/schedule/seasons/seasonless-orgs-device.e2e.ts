@@ -226,6 +226,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/InPlaceFade.tsx',
+    'src/app/components/HeroControls.tsx',
     'src/app/screens/LeaguePage.tsx',
     'src/app/screens/OrgsTab.tsx',
     'src/app/screens/SeasonScreen.tsx',
