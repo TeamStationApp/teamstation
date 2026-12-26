@@ -95,8 +95,29 @@ describe('a page held while its list is swapped', function () {
     expect(eased.at(-1)).equals(0)
     const falling = eased.slice(0, -1)
     expect(falling).deep.equals([...falling].sort((a, b) => b - a))
-    expect(falling.at(-1)).within(40, 60)
+    // At 600 the page is at its top: the rest is let go of unseen.
+    expect(falling.at(-1)).within(600, 603)
     expect(falling.length, falling.join(', ')).above(4)
+    const steps = falling
+      .slice(1)
+      .map((height, index) => falling[index] - height)
+    expect(Math.max(...steps), falling.join(', ')).most(30)
+  })
+
+  it('waits for what opens above the list, and stops where the page is at its top', async function () {
+    size(3000)
+    scrollTo(60)
+    await show('sent')
+    page.laidOut('sent', 0)
+    for (const error of [40, 80, 120]) {
+      await delay(60)
+      page.handleContentSizeChange(393, 3200 + error)
+      expect(least(), `with ${error} of the error open`).equals(3000)
+    }
+    const [first, second, ...rest] = await heights()
+    expect(first).equals(3000)
+    expect(second).within(480, 540)
+    expect(rest.at(-2)).within(480, 483)
   })
 
   it('lets go at once where a short list still fills the window', async function () {

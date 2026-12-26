@@ -55,9 +55,10 @@ export interface HeldPage {
  * for that of another `id` (`ui-state-animation`). Between the two the page
  * would be shorter than its window, and its scroller would go back to the
  * top in one frame. What holds the content keeps its height from the change
- * until the new content has laid out. When that is too short for the place
- * scrolled to, the page eases there: only the height that moves it is eased,
- * so it starts at once and ends where the scroller stops by itself.
+ * until the new content, and whatever opened above it, has laid out. When that
+ * is too short for the place scrolled to, the page eases there. Only the
+ * height that moves it is eased, from where it starts to move to where its
+ * scroller stops: the rest is below the window, and would use up the time.
  */
 export function useHeldPage(id: string): HeldPage {
   const { reducedMotion } = useStateMotion()
@@ -84,7 +85,8 @@ export function useHeldPage(id: string): HeldPage {
       height.current,
       Math.ceil(window + Math.max(offset, 0) - others)
     )
-    const to = drawn.current.height
+    // No lower than leaves it at its top: past that nothing moves.
+    const to = Math.max(drawn.current.height, Math.floor(window - others))
     if (to >= from) {
       least.value = 0
       return
@@ -137,8 +139,11 @@ export function useHeldPage(id: string): HeldPage {
   const handleContentSizeChange = useCallback(
     (_width: number, content: number): void => {
       page.current.content = content
+      // While it is held, only what is above it can have changed: an error
+      // that opens there is still growing.
+      if (holding.current) settle()
     },
-    []
+    [settle]
   )
   const onHeldLayout = useCallback(
     ({ nativeEvent }: LayoutChangeEvent): void => {
