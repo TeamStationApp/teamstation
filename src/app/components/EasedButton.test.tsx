@@ -32,17 +32,21 @@ const pills = (): HTMLElement[] => [
 const fill = (node: Element): string => getComputedStyle(node).backgroundColor
 const ink = (node: Element): string =>
   getComputedStyle(node.firstElementChild!).color
-/** Every fill `node` is drawn in until the page is still, each once. */
-async function fills(node: Element): Promise<string[]> {
-  const seen = [fill(node)]
+/** Every fill and label colour `node` is drawn in until the page is still. */
+async function colours(
+  node: Element
+): Promise<{ fills: Set<string>; inks: Set<string> }> {
+  const fills = new Set([fill(node)])
+  const inks = new Set([ink(node)])
   // Told of every frame drawn: a timer can miss them on a busy machine.
   const watch = new window.MutationObserver(() => {
-    if (seen.at(-1) !== fill(node)) seen.push(fill(node))
+    fills.add(fill(node))
+    inks.add(ink(node))
   })
-  watch.observe(node, { attributes: true })
+  watch.observe(node, { attributes: true, subtree: true })
   await pageStill()
   watch.disconnect()
-  return seen
+  return { fills, inks }
 }
 
 describe('a button whose kind eases', function () {
@@ -97,11 +101,11 @@ describe('a button whose kind eases', function () {
     const was = [fill(pill), ink(pill)]
     pill.focus()
     await draw(eased('primary'))
-    const seen = await fills(pill)
-    expect(
-      seen.filter(one => one !== was[0] && one !== fill(pill)).length,
-      'fills on the way'
-    ).above(0)
+    const { fills, inks } = await colours(pill)
+    for (const end of [was[0], fill(pill)]) fills.delete(end)
+    for (const end of [was[1], ink(pill)]) inks.delete(end)
+    expect(fills.size, 'fills on the way').above(0)
+    expect(inks.size, 'label colours on the way').above(0)
     expect(pills()).deep.equals([pill])
     expect(document.activeElement).equals(pill)
     const now = [fill(pill), ink(pill)]
