@@ -629,7 +629,8 @@ export function ConversationScreen(
   }, [expectKeyboard, returnToKeyboard])
   const keyboard = useKeyboard({
     closedClearance: viewport.closedClearance,
-    keyboardOffset: viewport.keyboardOffset,
+    // The same with the drawer drawn: the list hands its padding over then.
+    keyboardOffset: viewport.rideOffset,
     attachmentHandoff: viewport.attachmentHandoff,
     onKeyboardReturnSettled: viewport.keyboardReturnSettled,
     active,
@@ -2089,6 +2090,19 @@ export function ConversationScreen(
       scrolled.current.content +=
         insetOutsideContent(contentBottom) -
         insetOutsideContent(previous.bottom)
+    // An iPhone's list takes its one step last as a drawer opens. Until it has
+    // reached the new end a follower's mark is kept, as on Android, and goes
+    // as it lands there or as the end comes back.
+    if (Platform.OS === 'ios' && scrolled.current.content > 0) {
+      const { offset, height, content } = scrolled.current
+      const short = offset + height < content - FOLLOW_THRESHOLD
+      if (short && contentBottom > previous.bottom) {
+        if (scrolled.current.followNewest) atBottom.current = true
+      } else if (!short && atBottom.current) {
+        atBottom.current = false
+        scrolled.current.followNewest = true
+      }
+    }
     if (
       previous.top === viewport.readableTop &&
       (previous.bottom === contentBottom || managesEndInset)
@@ -3176,7 +3190,10 @@ export function ConversationScreen(
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
     // Arrived: the scroll position itself now says where the reader is.
-    if (scrolled.current.followNewest) headingToLatest.current = false
+    if (scrolled.current.followNewest) {
+      headingToLatest.current = false
+      if (Platform.OS === 'ios') atBottom.current = false
+    }
     // Follow-end stays set while a growing end runs ahead of the offset, not
     // once the browser reader has moved up past the threshold. A wheel is
     // read before it moves, so its own read can still say "at the edge". The
@@ -3866,8 +3883,15 @@ export function ConversationScreen(
               const following =
                 initialFollow.current ||
                 atBottom.current ||
+                // A phone's end inset grows ahead of the scroll that follows it.
+                (managesEndInset && scrolled.current.followNewest) ||
                 content === 0 ||
                 offset + scrolled.current.height >= content - 48
+              // An iPhone's follower whose list has yet to reach a new end.
+              const onTheWay =
+                atBottom.current &&
+                content > 0 &&
+                offset + scrolled.current.height < content - FOLLOW_THRESHOLD
               scrolled.current.content = height
               // Keep following on web and Android when a card grows again before
               // the previous end scroll arrives. User scrolling clears this flag.
@@ -3875,6 +3899,7 @@ export function ConversationScreen(
                 following &&
                 (Platform.OS === 'web' ||
                   Platform.OS === 'android' ||
+                  onTheWay ||
                   initialFollow.current)
               if (following) scroller.current?.scrollToEnd({ animated: false })
               else recaptureLiveAnchor()
@@ -3986,8 +4011,8 @@ export function ConversationScreen(
           </LiftedView>
         )}
         <LiftedView
+          ref={lift.bandRef}
           testID="chat-composer-band"
-          ref={keyboard.composerRef}
           pointerEvents="box-none"
           onLayout={event => {
             // The band includes the visible drawer. Record both dimensions from
@@ -4008,8 +4033,6 @@ export function ConversationScreen(
                     ) < 0.5
               return same ? previous : { height, drawer }
             })
-            lift.onBandLayout(event, drawer)
-            keyboard.onComposerLayout(event)
             lift.onBandLayout(event, drawer)
           }}
           lift={lift.raised}
@@ -4073,6 +4096,7 @@ export function ConversationScreen(
               drawerLeaving={lift.drawerLeaving}
               panelLift={lift.panel}
               expectKeyboard={lift.expectKeyboard}
+              beforeKeyboard={lift.beforeKeyboard}
               returnToKeyboard={handleReturnToKeyboard}
               returningToKeyboard={viewport.returningToKeyboard}
               registerFocus={registerComposerFocus}

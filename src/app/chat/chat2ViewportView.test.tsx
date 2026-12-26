@@ -609,9 +609,6 @@ describe('chat measured chrome and explicit focus', function () {
         const expectRest = (overlap: number | undefined): void => {
           expect(state.restBottom).equals(rest)
           expect(state.dockedOverlap).equals(overlap)
-          expect(state.rideOffset - state.keyboardOffset).equals(
-            state.attachmentHandoff ? 0 : rest - 8
-          )
         }
         expect(rest).greaterThan(state!.composerBottom)
         expectRest(undefined)

@@ -21,7 +21,11 @@ import {
   type ComposerProps
 } from './Composer'
 import { useComposerLift } from './ComposerLift'
-import type { ComposerLift, ComposerLiftOptions } from './composerLiftModel'
+import type {
+  BandView,
+  ComposerLift,
+  ComposerLiftOptions
+} from './composerLiftModel'
 import {
   ConversationScreen,
   type ConversationScreenProps
@@ -314,6 +318,37 @@ describe('a phone’s drawer in the conversation', function () {
       expect(drawn(), 'on return').equals(stays)
     })
 
+  it('has Reply measure the band and wait for the lift before it asks for the keyboard', async function () {
+    as('ios')
+    const bandRef = React.createRef<BandView>()
+    let ready: (() => void) | undefined
+    const useWaitingLift = (options: ComposerLiftOptions): ComposerLift => ({
+      ...useComposerLift(options),
+      bandRef,
+      beforeKeyboard: ask => {
+        ready = ask
+      }
+    })
+    await render(conversation().screen({ composerLift: useWaitingLift }))
+    expect(bandRef.current).equals(find('chat-composer-band'))
+    const press = async (label: string): Promise<void> => {
+      await act(async () => {
+        host.ownerDocument
+          .querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+          .click()
+        await settle()
+      })
+    }
+    await press('More message actions')
+    await press('Reply')
+    expect(host.textContent).contains('Replying to')
+    expect(document.activeElement).not.equals(find('chat-composer'))
+    await act(async () => {
+      ready!()
+    })
+    expect(document.activeElement).equals(find('chat-composer'))
+  })
+
   it('does not render the screen again for the band’s share of a drawer', async function () {
     as('android')
     const sizes: object[] = []
@@ -490,5 +525,39 @@ describe('the composer’s drawer', function () {
         await settle()
       })
       expect(drawn).deep.equals([waits])
+    })
+
+  for (const [why, then] of [
+    ['', {}],
+    [', but not where it may not write by then', { enabled: false }],
+    [', but not once the drawer was opened since', { picker: 'attachments' }]
+  ] as const)
+    it(`takes the focus once the screen has room for the keyboard${why}`, async function () {
+      asPhone('ios')
+      let focus: (() => void) | undefined
+      let ready: (() => void) | undefined
+      const input = props({
+        registerFocus: next => {
+          focus = next
+          return () => {}
+        },
+        beforeKeyboard: ask => {
+          ready = ask
+        }
+      })
+      await render(<Composer {...input} />)
+      let focused = 0
+      find('chat-composer')!.addEventListener('focus', () => {
+        focused += 1
+      })
+      await act(async () => {
+        focus!()
+      })
+      expect(focused, 'before there is room').equals(0)
+      await render(<Composer {...input} {...then} />)
+      await act(async () => {
+        ready!()
+      })
+      expect(focused).equals(why === '' ? 1 : 0)
     })
 })

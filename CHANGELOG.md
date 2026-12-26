@@ -346,7 +346,7 @@
 - fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
 - fixed: A list read again after its first row was deleted elsewhere no longer keeps that row at the top
 - fixed: A game page whose live connection gets no answer tries again after about 6 seconds, instead of showing an old score for half a minute or more
-- fixed: On iPhone and Android, a conversation's message field moves with the keyboard as it opens and closes, instead of jumping ahead of it. On Android it slides with the attachment drawer too
+- fixed: On iPhone and Android, a conversation's message field moves with the keyboard and the attachment drawer as they open and close, instead of jumping ahead of them
 
 ## 1.6.2 (2026-12-18)
 

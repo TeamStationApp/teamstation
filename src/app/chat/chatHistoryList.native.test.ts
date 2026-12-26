@@ -123,12 +123,6 @@ describe('native virtualized chat history', function () {
           return null
         }
       ),
-      useKeyboardChatComposerInset: () => ({
-        contentInsetEndAdjustment: { value: 56 },
-        onComposerLayout: () => {
-          calls.push('composer layout')
-        }
-      }),
       useKeyboardScrollToEnd: (options: {
         listRef: {
           current: { scrollToEnd: (o: object) => Promise<void> } | null
@@ -242,24 +236,16 @@ describe('native virtualized chat history', function () {
     })
   }
 
-  it('holds the existing keyboard inset while the source panel replaces the keyboard', async function () {
+  it('keeps the library still while the source panel replaces the keyboard', async function () {
     platform.OS = 'ios'
     const { element, state } = harness()
     await mount(element)
-    const layout: Parameters<ChatHistoryKeyboard['onComposerLayout']>[0] =
-      Object.create(null)
+    const frozen = (): boolean => (listProps.freeze as { value: boolean }).value
     state.keyboard.current!.holdKeyboardInset!()
     await mount(harness({ attachmentHandoff: true }).element)
-    expect((listProps.freeze as { value: boolean }).value).equals(true)
-    state.keyboard.current!.onComposerLayout(layout)
-    expect(calls.includes('composer layout')).equals(false)
-    expect(
-      (listProps.contentInsetEndAdjustment as { value: number }).value
-    ).equals(156)
+    expect(frozen()).equals(true)
     await mount(harness({ attachmentHandoff: false }).element)
-    expect((listProps.freeze as { value: boolean }).value).equals(false)
-    state.keyboard.current!.onComposerLayout(layout)
-    expect(calls.includes('composer layout')).equals(true)
+    expect(frozen()).equals(false)
   })
 
   it('releases an Android source-panel handoff after the controller delivers its last animation frame', async function () {
@@ -283,12 +269,10 @@ describe('native virtualized chat history', function () {
     expect(shown.size).equals(0)
   })
 
-  it('pads the end for the floating composer and lifts with the keyboard only at the end', async function () {
+  it('lifts with the keyboard only at the end, and adds no padding of its own', async function () {
     platform.OS = 'ios'
     const { element, state } = harness({ initialScroll: 'end' })
     await mount(element)
-    const inset = listProps.contentInsetEndAdjustment as { value: number }
-    expect(inset.value, 'Composer height plus closed clearance').equals(156)
     expect(listProps.keyboardOffset).equals(92)
     expect(listProps.keyboardLiftBehavior).equals('whenAtEnd')
     expect(listProps.scrollEventThrottle).equals(100)
@@ -299,10 +283,6 @@ describe('native virtualized chat history', function () {
     })
     expect(state.keyboard.current!.managesEndInset).equals(true)
     expect(state.keyboard.current!.endPadding(169)).equals(0)
-    const layout: Parameters<ChatHistoryKeyboard['onComposerLayout']>[0] =
-      Object.create(null)
-    state.keyboard.current!.onComposerLayout(layout)
-    expect(calls).deep.equals(['composer layout'])
     const render = listProps.renderItem as (info: {
       item: string
       index: number
@@ -916,12 +896,14 @@ describe('the Android history’s end', function () {
                 ): Promise<void> => {
                   if (turned++ === Math.max(0, at)) begin()
                   await frame()
-                  // The scroll goes by the room of the frame before.
-                  const most = Math.max(end, last())
-                  end = last()
-                  const low = Math.min(heard, phone.offset())
+                  // The drawer's ease goes by the offset and the room of the
+                  // frame before.
+                  const late = by === 'drawer'
+                  const from = late ? heard : phone.offset()
+                  const most = late && kind !== 'Go to latest' ? end : last()
                   heard = phone.offset()
-                  expect(low, why).at.most(most + 0.5)
+                  end = last()
+                  expect(Math.min(from, heard), why).at.most(most + 0.5)
                 }
                 const begin = (): void => {
                   if (kind === 'Go to latest')
@@ -948,12 +930,25 @@ describe('the Android history’s end', function () {
                   await turn(async () => await phone.keyboard('onEnd', 0))
                 } else await phone.set({ panel: false })
                 for (let left = 0; left < 60; left++)
-                  await turn(async () => await phone.run())
+                  await turn(async () => await phone.frame(10))
                 const { rows, foot } = phone.step()
                 expect(rows - foot, `${why}, at rest`).closeTo(ABOVE, 0.5)
               }
             }
           })
+
+  it('goes by where the list opened when that sent no scroll', async function () {
+    for (const opener of ['keyboard', 'drawer'] as const) {
+      await phone?.unmount()
+      phone?.restore()
+      phone = await openPhone({ silent: true })
+      if (opener === 'keyboard') expectTogether(await showKeyboard(phone))
+      else {
+        await phone.set({ panel: true })
+        expectTogether([phone.step(), ...(await phone.run(300))])
+      }
+    }
+  })
 
   /** Each step of a jump goes its way, and nothing else moves the list. */
   const expectJump = async (to: number, ms = 400): Promise<void> => {
@@ -1109,8 +1104,9 @@ describe('the Android history’s end', function () {
     })
     expect(phone.list().freeze.value).equals(false)
     phone.history().holdKeyboardInset!()
+    await phone.run()
     expect(phone.list().freeze.value).equals(true)
     phone.history().scrollToEnd(phone.handle(), true)
-    expect(phone.writes).deep.equals(['library'])
+    expect(phone.writes).deep.equals(['library', 'list animated'])
   })
 })

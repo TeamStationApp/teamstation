@@ -86,6 +86,8 @@ export interface ComposerProps {
   panelLift?: LiftMotion
   /** Called before the drawer closes for a field that asks for the keyboard. */
   expectKeyboard?: () => void
+  /** Runs the focus that brings the keyboard, once there is room for it. */
+  beforeKeyboard?: (ask: () => void) => void
   /** Register a synchronous user-action focus handoff, scoped to this mount. */
   registerFocus?: (focus: (selection?: ComposerSelection) => void) => () => void
 }
@@ -320,11 +322,20 @@ export function Composer(props: ComposerProps): React.ReactElement {
   // end at once.
   useLayoutEffect(() => {
     if (focusRevision === 0) return
-    const field = input.current
-    // Android keeps a field focused after Back hides its keyboard, and
-    // focusing it again shows nothing; refocusing brings the keyboard back.
-    if (Platform.OS === 'android' && field?.isFocused() === true) field.blur()
-    field?.focus()
+    const focus = (): void => {
+      const now = latest.current
+      if (!now.enabled || now.asleep === true) return
+      // Opened since, so the reader wants it and not the keyboard.
+      if (now.picker != null) return
+      const field = input.current
+      // Android keeps a field focused after Back hides its keyboard, and
+      // focusing it again shows nothing; refocusing brings the keyboard back.
+      if (Platform.OS === 'android' && field?.isFocused() === true) field.blur()
+      field?.focus()
+    }
+    const { beforeKeyboard } = latest.current
+    if (beforeKeyboard == null) focus()
+    else beforeKeyboard(focus)
   }, [focusRevision])
   useLayoutEffect(() => {
     const caret = pendingCaret.current

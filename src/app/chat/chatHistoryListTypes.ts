@@ -99,14 +99,12 @@ export interface ChatHistoryKeyboardOptions {
   keyboardOffset: number
   /** Whether this conversation owns the keyboard (shown, no overlay scene). */
   active: boolean
-  /** On Android, the composer's lift (`ComposerLift.history`): the end follows it. */
+  /** The composer's lift (`ComposerLift.history`): the end follows it. */
   lift?: unknown
 }
 
 export interface ChatHistoryKeyboard {
   holdKeyboardInset?: () => void
-  composerRef: React.RefObject<React.ComponentRef<typeof View> | null>
-  onComposerLayout: (event: LayoutChangeEvent) => void
   /** Spread into the list as its `keyboard` prop. */
   listProps: unknown
   /** The list itself pads its end for the composer and the keyboard. */

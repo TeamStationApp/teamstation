@@ -25,6 +25,8 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { dockShift } from '../screens/SearchDock.native'
 import { useTheme } from '../theme/ThemeContext'
 import {
+  atEndOf,
+  type BandView,
   type ComposerLift,
   type ComposerLiftOptions,
   endOf,
@@ -37,6 +39,11 @@ import {
   settledLift,
   strayed
 } from './composerLiftModel'
+import {
+  type DrawerEnd,
+  type DrawerLift,
+  useDrawerEnd
+} from './drawerEnd.native'
 
 const OPEN_MS = 200
 const CLOSE_MS = 150
@@ -49,7 +56,15 @@ const CHECK_MS = 600
 /** How long a closed drawer waits for a keyboard that sends no frame. */
 const HOLD_MS = 500
 
+/** How long the keyboard waits for a list that does not say it has scrolled. */
+const ROOM_MS = 200
+
 const android = Platform.OS === 'android'
+
+/** Android's list follows the lift's end, with a drawer as with a keyboard. */
+const useDrawer: (lift: DrawerLift) => DrawerEnd | undefined = android
+  ? () => undefined
+  : useDrawerEnd
 
 /** What React says, as one value: its parts reach the screen in one frame. */
 interface Places {
@@ -163,6 +178,8 @@ export interface HistoryLift {
   peak: SharedValue<number>
   /** Counts what may open under a reader: a drawer or a keyboard. */
   opened: SharedValue<number>
+  /** iPhone only, where the list follows nothing else of the lift. */
+  drawer?: DrawerEnd
 }
 
 /** The lift's own logic, all of it on the UI thread. */
@@ -215,12 +232,27 @@ function liftWorklets(
       following.value = false
   }
 
+  /**
+   * Where the next drawer mounts. A keyboard that has the field up covers the
+   * drawer's place, and an iPhone's drawer mounts there. Sent there only once
+   * mounted, it could move in the event that starts the keyboard down, where
+   * UIKit animates what moves, and come in from below behind it.
+   */
+  const park = (): void => {
+    'worklet'
+    if (floor.value != null) return
+    const now = places.value
+    const covered =
+      !android && target.value > 0 && rideOf(now, target.value, 1) > 0.5
+    slide.value = covered ? 0 : now.away
+  }
+
   const drop = (): void => {
     'worklet'
     floor.value = null
     goal.value = null
     phase.value = 'none'
-    slide.value = places.value.away
+    park()
     letGo()
     scheduleOnRN(gone, places.value.opening)
   }
@@ -243,6 +275,7 @@ function liftWorklets(
     height.value = places.value.seedHeight
     progress.value = places.value.seedProgress
     target.value = places.value.seedHeight
+    park()
     if (android && !places.value.active) following.value = false
   }
 
@@ -266,12 +299,6 @@ function liftWorklets(
     const running = goal.value
     if (running?.floor === next.floor && running.slide === next.slide) return
     goal.value = next
-    // The iPhone's history is not the lift's to move, so its drawer still
-    // opens and closes in one step, field and rows alike.
-    if (!android) {
-      arrive()
-      return
-    }
     if (places.value.reduced) {
       crossFade()
       return
@@ -414,13 +441,14 @@ function liftWorklets(
         else floor.value = next.settled
       }
     } else if (before.drawn) {
-      if (coming && (moving.value || (android && height.value === 0))) {
+      // The commit may come before the keyboard's own start event.
+      if (coming && (moving.value || height.value === 0)) {
         phase.value = 'waiting'
         waitingSince.value = Date.now()
         scheduleOnRN(armHold, HOLD_MS)
       } else release()
     } else if (phase.value === 'leaving' && goal.value != null) release()
-    else if (floor.value == null) slide.value = next.away
+    else park()
     letGo()
   }
 
@@ -490,7 +518,9 @@ function liftWorklets(
     moving.value = true
     if (to > 0 && target.value === 0) opened.value += 1
     target.value = to
-    if (!android) move(event)
+    if (android) return
+    move(event)
+    park()
   }
 
   /** An iPhone keyboard's frame says only that it is still on its way. */
@@ -513,6 +543,7 @@ function liftWorklets(
       (phase.value === 'waiting' && event.height > 0)
     )
       release()
+    park()
     if (places.value.settled === places.value.rest) letGo()
   }
 
@@ -568,13 +599,137 @@ function useLandings(
 }
 
 /**
+ * iPhone: the composer's height, and the keyboard asked for as it changes.
+ *
+ * As a keyboard starts, keyboard-controller works out where the history goes
+ * from the last offset it heard. The history scrolls by as much as the composer
+ * grew, and one still on its way there would end that much short, its newest
+ * message behind a reply or edit bar. So the keyboard is asked for once that
+ * scroll was heard.
+ */
+function useRoom(
+  values: Pick<LiftValues, 'places' | 'target' | 'floor'>,
+  controls: SharedValue<number>,
+  gap: number,
+  list: DrawerEnd | undefined
+): {
+  resize: (next: number) => void
+  beforeKeyboard: (next: number, ask: () => void) => void
+} {
+  const { places, target, floor } = values
+  const offset = list?.offset
+  const content = list?.content
+  const viewport = list?.viewport
+  /** Where the history goes for the composer's last growth, until it is there. */
+  const due = useSharedValue<number | null>(null)
+  /** The number of the ask that waits for it. */
+  const asked = useSharedValue(0)
+  const since = useSharedValue(0)
+  const looks = useSharedValue(0)
+  const pending = useRef<{ id: number; ask?: () => void }>({ id: 0 })
+  const [ui] = useState(() => {
+    const roomy = (id: number): void => {
+      const { ask } = pending.current
+      // A later ask waits for room of its own.
+      if (id !== pending.current.id) return
+      pending.current = { id }
+      ask?.()
+    }
+    const done = (): void => {
+      'worklet'
+      due.value = null
+      if (asked.value === 0) return
+      const id = asked.value
+      asked.value = 0
+      scheduleOnRN(roomy, id)
+    }
+    /**
+     * With a keyboard or a drawer there, nothing is worked out anew. It is for
+     * a keyboard that comes back while it still goes.
+     */
+    const settled = (): boolean => {
+      'worklet'
+      return floor.value != null || target.value > 0
+    }
+    const resize = (next: number, ask: number): void => {
+      'worklet'
+      // A height measured on screen differs from the laid out one in its last
+      // bits, and each new number is one more inset for the list.
+      const grown =
+        Math.abs(next - controls.value) < 0.01 ? 0 : next - controls.value
+      if (grown !== 0) controls.value = next
+      if (ask > 0) asked.value = ask
+      if (offset == null || content == null || viewport == null || settled()) {
+        done()
+        return
+      }
+      const from = due.value ?? offset.value
+      const last =
+        content.value -
+        viewport.value +
+        endOf(controls.value, gap, places.value.rest)
+      const to = Math.max(0, Math.min(from + grown, last))
+      if (
+        !atEndOf({
+          content: content.value,
+          viewport: viewport.value,
+          offset: from
+        }) ||
+        Math.abs(to - offset.value) < 1
+      ) {
+        done()
+        return
+      }
+      if (to !== due.value) since.value = Date.now()
+      due.value = to
+    }
+    const look = (): void => {
+      'worklet'
+      if (due.value == null || offset == null) return
+      looks.value += 1
+      if (
+        settled() ||
+        Math.abs(offset.value - due.value) <= 1 ||
+        Date.now() - since.value >= ROOM_MS
+      )
+        done()
+    }
+    return {
+      look,
+      resize: (next: number) => {
+        scheduleOnUI(resize, next, 0)
+      },
+      beforeKeyboard: (next: number, ask: () => void) => {
+        const id = pending.current.id + 1
+        pending.current = { id, ask }
+        scheduleOnUI(resize, next, id)
+      }
+    }
+  })
+  const { look } = ui
+  useAnimatedReaction(
+    () => ({ due: due.value, looks: looks.value }),
+    now => {
+      if (now.due != null) requestAnimationFrame(look)
+    }
+  )
+  return ui
+}
+
+/**
  * The composer rests in one place, and one transform raises it with the
  * keyboard, or to the attachment drawer's place. What stands above the
  * composer takes the same transform, so nothing steps when React hears of the
- * keyboard. On Android the transform follows the keyboard's own frames, and
- * the history's end takes the same number; for iPhone see `useIosLift`.
+ * keyboard.
+ *
+ * On Android the transform follows the keyboard's own frames, and the
+ * history's end takes the same number. On iPhone it is set once to the
+ * keyboard's end as it starts, and carried there by UIKit with the keyboard
+ * itself (`start`). The history stays with keyboard-controller's own list,
+ * which sets its inset and offset in the same call. The drawer eases as on
+ * Android, and the rows with it (`useDrawerEnd`).
  */
-function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
+export function useComposerLift(options: ComposerLiftOptions): ComposerLift {
   const { viewport, size, drawn, active } = options
   const theme = useTheme()
   const reduced = useMotionPreference(true)
@@ -584,7 +739,7 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
 
   // A drawer that should go stays drawn until the UI thread has put it away.
   const [shown, setShown] = useState(false)
-  if (android && drawn && !shown) setShown(true)
+  if (drawn && !shown) setShown(true)
   const drawerLeaving = shown && !drawn
   const measuredHeight = Math.max(
     0,
@@ -593,19 +748,21 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
       (viewport.dockedOverlap ?? Infinity) - panelGap
     )
   )
+  const { composerBottom, softwareKeyboardOpen, returningToKeyboard } = viewport
+  // An iPhone tells React of a returning keyboard as it starts, still below
+  // the drawer, and the viewport then leaves the drawer no height: it keeps
+  // its own, and the field its place, until the keyboard has covered it.
+  const returned = !android && returningToKeyboard && softwareKeyboardOpen
   const lastDrawer = useRef(measuredHeight)
-  if (drawn) lastDrawer.current = measuredHeight
-  const drawerHeight = drawerLeaving ? lastDrawer.current : measuredHeight
+  if (drawn && !returned) lastDrawer.current = measuredHeight
+  const drawerHeight =
+    drawerLeaving || (drawn && returned) ? lastDrawer.current : measuredHeight
   const drawer = drawn || drawerLeaving ? drawerHeight + panelGap : 0
 
   const rest = viewport.restBottom - half
   const under = viewport.rideOffset - rest
-  const { composerBottom, softwareKeyboardOpen, returningToKeyboard } = viewport
   const place = settledLift({ rest, composerBottom, half, drawer, drawn })
-  // An iPhone tells React of a returning keyboard as it starts, and the drawer
-  // gives up its height then: the field stays where the drawer had it.
   const drawerPlace = useRef<number>(undefined)
-  const returned = !android && returningToKeyboard && softwareKeyboardOpen
   if (!drawn) drawerPlace.current = undefined
   else if (!returned) drawerPlace.current = place
   const settled = drawerPlace.current ?? place
@@ -806,11 +963,16 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
     if (mending.value) top = Math.max(top, now.settled)
     return endOf(controls.value, gap, top)
   })
+  // With no lift in it, so that an ease leaves it the same number.
+  const base = useDerivedValue(() => endOf(controls.value, gap, 0))
+  const drawerEnd = useDrawer({ base, floor, goal, lift, moving, places })
+  const rows = drawerEnd?.rows
   const [history] = useState((): HistoryLift => ({
     end,
     running,
     peak,
-    opened
+    opened,
+    drawer: drawerEnd
   }))
 
   const landed = useLandings(() => {
@@ -818,6 +980,7 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
     const still =
       !running.value &&
       fade.value === 1 &&
+      (rows == null || Math.abs(rows.value) < 0.5) &&
       Math.abs(height.value - target.value) < 0.5
     return { still, lift: lift.value, slide: slide.value }
   })
@@ -826,13 +989,34 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
   const [motions] = useState(() => ({
     raised: { y, opacity: fade, landed },
     panel: { y: slide },
-    fade: { opacity: fade }
+    fade: { opacity: fade, y: rows }
   }))
+  const { resize, beforeKeyboard: askWithRoom } = useRoom(
+    values,
+    controls,
+    gap,
+    drawerEnd
+  )
   const onBandLayout = useCallback(
     (event: LayoutChangeEvent, share: number) => {
-      controls.value = event.nativeEvent.layout.height - share
+      const next = event.nativeEvent.layout.height - share
+      if (android) controls.value = next
+      else resize(next)
     },
-    [controls]
+    [controls, resize]
+  )
+  const bandRef = useRef<BandView>(null)
+  const shareNow = useRef(drawer)
+  shareNow.current = drawer
+  const beforeKeyboard = useCallback(
+    (ask: () => void) => {
+      // Its layout event comes only after this commit's effects.
+      const band = android ? null : bandRef.current
+      if (band == null) ask()
+      else
+        askWithRoom(band.getBoundingClientRect().height - shareNow.current, ask)
+    },
+    [askWithRoom]
   )
   const bottoms = restPlaces({
     controls: size.height - size.drawer,
@@ -849,33 +1033,19 @@ function useKeyboardLift(options: ComposerLiftOptions): ComposerLift {
       size.drawer +
       // A keyboard that covers less than the clearance (one that floats, a
       // key bar) leaves the composer at rest.
-      (drawn ? drawer : Math.max(0, viewport.restBottom - composerBottom)),
+      (drawn
+        ? settled + half - composerBottom
+        : Math.max(0, viewport.restBottom - composerBottom)),
     drawerHeight,
     drawerLeaving,
     ...motions,
     onBandLayout,
     expectKeyboard,
+    bandRef,
+    beforeKeyboard,
     history
   }
 }
-
-/**
- * iPhone: the same transform, set once to the keyboard's end as it starts, and
- * carried there by UIKit with the keyboard itself (`start`). The history stays
- * with keyboard-controller's own list, which sets its inset and offset in the
- * same call.
- */
-function useIosLift(options: ComposerLiftOptions): ComposerLift {
-  return {
-    ...useKeyboardLift(options),
-    fade: undefined,
-    history: undefined
-  }
-}
-
-/** How a conversation's composer is raised with the keyboard. */
-export const useComposerLift: (options: ComposerLiftOptions) => ComposerLift =
-  android ? useKeyboardLift : useIosLift
 
 type LiftedViewProps = React.ComponentProps<typeof View> & {
   lift?: LiftMotion
@@ -917,12 +1087,11 @@ function LandingView(props: LiftedViewProps): React.ReactElement {
 /** A view the lift raises: the composer band, its drawer, what stands above. */
 export const LiftedView = LandingView as React.ComponentType<LiftedViewProps>
 
-/** The history, which only a cross-fade under Reduce Motion touches. */
+/** The history: its cross-fade, and on iPhone its ease with the drawer. */
 export function FadedHistory(props: {
   fade: LiftMotion | undefined
   children: React.ReactElement
 }): React.ReactElement {
-  if (!android) return props.children
   return (
     <LiftedView lift={props.fade} style={{ flex: 1, minHeight: 0 }}>
       {props.children}

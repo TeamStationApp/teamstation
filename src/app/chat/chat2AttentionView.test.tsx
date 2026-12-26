@@ -3967,7 +3967,7 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
   // composer band the screen measures that clearance as 415.
   const ROWS = 2600
   const INSET = 415
-  async function insetPane(): Promise<{
+  async function insetPane(os: 'android' | 'ios' = 'android'): Promise<{
     history: HTMLElement
     owner: ChatDraftOwner
     end: number
@@ -3978,6 +3978,8 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
     ease: (top: number) => Promise<void>
     dragTo: (top: number) => Promise<void>
     arrive: () => Promise<void>
+    /** The last row, measured. */
+    taller: (by: number) => Promise<void>
     moves: number[]
     latestShown: () => boolean
     badgeShown: () => boolean
@@ -3985,7 +3987,7 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
     const savedPlatform = Object.getOwnPropertyDescriptor(Platform, 'OS')!
     Object.defineProperty(Platform, 'OS', {
       configurable: true,
-      value: 'android'
+      value: os
     })
     restorePlatform = () => {
       Object.defineProperty(Platform, 'OS', savedPlatform)
@@ -4103,6 +4105,13 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
           await wait()
         })
       },
+      taller: async by => {
+        rows += by
+        await act(async () => {
+          readingCallbacks(history).onContentSizeChange(360, rows)
+          await wait()
+        })
+      },
       latestShown: () =>
         node.querySelector('[data-testid="chat-jump-latest"]') != null,
       badgeShown: () =>
@@ -4179,12 +4188,93 @@ describe('an Android wheel or trackpad above the list’s own end inset', functi
     await expectFollows(pane, true)
   })
 
-  it('does not follow a reader who had scrolled away as a drawer opens', async function () {
-    const pane = await insetPane()
-    await pane.dragTo(pane.end - 300)
-    await pane.openDrawer(DRAWER)
-    await expectFollows(pane, false)
-  })
+  for (const os of ['android', 'ios'] as const) {
+    it(`follows a message that arrives before the list has moved for a drawer: ${os}`, async function () {
+      const pane = await insetPane(os)
+      // An iPhone's list takes its one step last, as the drawer has landed.
+      await pane.openDrawer(DRAWER)
+      await expectFollows(pane, true)
+      expect(pane.history.scrollTop, 'the newest message').equals(
+        pane.end + DRAWER + 100
+      )
+      expect(pane.latestShown()).equals(false)
+    })
+
+    /** The list still has its old room, and stops every scroll there. */
+    const oldRoom = (
+      pane: Awaited<ReturnType<typeof insetPane>>
+    ): { end: number } => {
+      const room = { end: pane.end }
+      const scroll = pane.history.scroll.bind(pane.history)
+      pane.history.scroll = ((options: ScrollToOptions) => {
+        scroll({ ...options, top: Math.min(options.top ?? 0, room.end) })
+      }) as typeof pane.history.scroll
+      return room
+    }
+    /** The rows grow, and the scroll that follows lands and is heard. */
+    const grow = async (
+      pane: Awaited<ReturnType<typeof insetPane>>,
+      room: { end: number },
+      why: string,
+      by?: number
+    ): Promise<void> => {
+      room.end += by ?? 100
+      const before = pane.moves.length
+      if (by == null) await pane.arrive()
+      else await pane.taller(by)
+      await until(() => pane.moves.length > before)
+      await act(async () => {
+        await wait()
+        await wait()
+      })
+      expect(pane.history.scrollTop, `${why}: at the old end`).equals(room.end)
+      expect(pane.latestShown(), `${why}: Go to latest`).equals(false)
+    }
+
+    it(`keeps following message after message until the list has moved for a drawer: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.openDrawer(DRAWER)
+      const room = oldRoom(pane)
+      await grow(pane, room, 'a message')
+      await grow(pane, room, 'one more')
+      await grow(pane, room, 'measured taller than its estimate', 60)
+      // The list's step lands.
+      room.end = Infinity
+      await pane.ease(pane.end + 260 + DRAWER)
+      expect(pane.latestShown(), 'landed').equals(false)
+      if (os === 'android') return
+      // The mark is gone: a tap on the status bar scrolls with no drag.
+      await pane.ease(0)
+      await expectFollows(pane, false)
+    })
+
+    it(`stops following a reader who scrolls up before the list has moved for a drawer: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.openDrawer(DRAWER)
+      await grow(pane, oldRoom(pane), 'a message')
+      await pane.dragTo(pane.end - 300)
+      await expectFollows(pane, false)
+    })
+
+    it(`follows on at the old end when the drawer goes before the list has moved: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.openDrawer(DRAWER)
+      await grow(pane, oldRoom(pane), 'a message')
+      await pane.openDrawer(-DRAWER)
+      expect(pane.latestShown()).equals(false)
+      await expectFollows(pane, true)
+      if (os === 'android') return
+      await pane.ease(0)
+      await expectFollows(pane, false)
+    })
+
+    it(`does not follow a reader who had scrolled away as a drawer opens: ${os}`, async function () {
+      const pane = await insetPane(os)
+      await pane.dragTo(pane.end - 300)
+      await pane.openDrawer(DRAWER)
+      await expectFollows(pane, false)
+    })
+  }
 
   for (const [name, short, follows] of [
     ['leaves the end', 260, false],
