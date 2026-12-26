@@ -37,12 +37,10 @@ import type { SponsoredRow } from '../../common/sponsors/types'
 import { type TabCorrection, useChatsTabGate } from '../chat/AgeGate'
 import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
 import {
-  Badge,
   Card,
   CardBand,
   GameRow,
   HandoffView,
-  ManageGear,
   PillBand,
   PillTabs,
   PinnedContent,
@@ -51,7 +49,6 @@ import {
   ScheduleRow,
   Screen,
   SectionHeader,
-  SettingsGear,
   type Stat,
   StatGrid,
   TeamEmblem,
@@ -63,8 +60,8 @@ import {
 } from '../components'
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { FollowButton } from '../components/FollowButton'
-import { KindPill } from '../components/KindPill'
+import { useFollowing } from '../components/FollowButton'
+import { HeroControls } from '../components/HeroControls'
 import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
@@ -82,6 +79,7 @@ import type { PinnedHead } from '../components/pinnedHead'
 import { positionLabel } from '../components/roleLabels'
 import { StatisticsTable } from '../components/StatisticsTable'
 import { ActiveView, TabPages } from '../components/TabPages'
+import { useMayManage } from '../components/useMayManage'
 import { EMPTY_PAGE, type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { lstrings, sprintf, videoCountLabel } from '../locales/strings'
@@ -530,6 +528,18 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   ])
 
   const follows = onManage == null && (publicDetail != null || nonMemberView)
+  const follow = useFollowing(
+    client,
+    { kind: 'team', id: team.id },
+    team.name,
+    follows
+  )
+  const mayManage = useMayManage(
+    client,
+    'team',
+    team.id,
+    onManage != null && publicDetail == null
+  )
   // Measure the card, since its reading-width cap can differ from the window.
   const nameBelowControls = nameGoesBelowControls(
     place != null,
@@ -624,43 +634,20 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
             ) : (
               identityWords
             )}
-            {place != null && onManage != null && (
-              <Badge label={placeLabel(place)} tone="honour" />
-            )}
-            <View
+            <HeroControls
               testID="team-card-end"
-              style={[
-                styles.identityEnd,
-                place == null && onManage == null && styles.identityEndLevel,
-                onManage != null && styles.identityEndRow
-              ]}
-            >
-              <KindPill label="Team" />
-              {place != null && onManage == null && (
-                <Badge label={placeLabel(place)} tone="honour" />
-              )}
-              {follows && (
-                <FollowButton
-                  client={client}
-                  group={{ kind: 'team', id: team.id }}
-                  name={team.name}
-                />
-              )}
-              {onManage != null && (
-                <View testID="team-card-gear" style={styles.gear}>
-                  {publicDetail == null ? (
-                    <ManageGear
-                      client={client}
-                      scopeType="team"
-                      scopeId={team.id}
-                      onPress={onManage}
-                    />
-                  ) : (
-                    <SettingsGear label="Team settings" onPress={onManage} />
-                  )}
-                </View>
-              )}
-            </View>
+              kind="Team"
+              place={place == null ? undefined : placeLabel(place)}
+              placeBeside={onManage != null}
+              follow={follow}
+              gear={{
+                shown: onManage != null && (publicDetail != null || mayManage),
+                label:
+                  publicDetail == null ? lstrings.manage_open : 'Team settings',
+                onPress: onManage,
+                testID: 'team-card-gear'
+              }}
+            />
           </View>
           {nameBelowControls && identityWords}
         </Card>
@@ -1400,26 +1387,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.containerBackgroundColor
-  },
-  // As tall as the row, the place pinned to its top and the gear or Follow
-  // to its bottom.
-  identityEnd: {
-    alignSelf: 'stretch',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: theme.rem(theme.spaceXsRem)
-  },
-  identityEndLevel: {
-    alignSelf: 'center'
-  },
-  // The kind pill to the left of the gear.
-  identityEndRow: {
-    flexDirection: 'row',
-    alignItems: 'center'
-  },
-  // The bottom corner, with or without a place above it.
-  gear: {
-    alignSelf: 'flex-start'
   },
   identityText: {
     flex: 1,

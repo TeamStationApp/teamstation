@@ -20,6 +20,16 @@ export interface FrameClock {
 
 export const FRAME_MS = 16
 
+/**
+ * Runs the real frames already asked for, before a clock is installed. A view
+ * drawn on the real clock follows its shared values only from its next real
+ * frame, which on a busy machine may come after the clock's first ones.
+ */
+export async function realFramesDone(): Promise<void> {
+  for (let frame = 0; frame < 2; frame++)
+    await new Promise(resolve => requestAnimationFrame(resolve))
+}
+
 export function installFrameClock(start = 1000): FrameClock {
   const scope = globalThis as unknown as {
     requestAnimationFrame: (callback: FrameRequestCallback) => number

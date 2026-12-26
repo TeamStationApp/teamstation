@@ -422,10 +422,10 @@ describe('the guardians world pages', function () {
   })
 
   describe('cardColumn', function () {
-    /** A team card whose name ends at `right`, beside a column from x = 200. */
+    /** A team card whose name ends at `right`, beside pieces from x = 200. */
     const card = (right: number): MeshSession => {
       const session = mesh(
-        `<div data-scene-role="top"><div data-testid="team-hero-words"><div data-box="0,0,${right},40">Demo Hawks</div></div><div data-box="200,0,300,20">1st Place</div><div data-testid="team-card-end"><div data-box="200,20,300,40">settings</div></div></div>`
+        `<div data-scene-role="top"><div data-testid="team-hero-words"><div data-box="0,0,${right},40">Demo Hawks</div></div><div data-testid="team-card-end"><div data-testid="settings-pill-badge" data-box="200,0,300,20">1st Place</div><div data-testid="team-card-gear"><div role="button" data-box="190,10,300,40"><div data-box="200,20,300,40">settings</div></div></div></div><div aria-label="Team sections"></div></div>`
       )
       drawBoxes(session)
       // A word is broken when its range covers two lines: here, "Hawks".

@@ -58064,6 +58064,121 @@
       "file": "e2e/tests/schedule/rsvp/eligibility.e2e.ts"
     },
     {
+      "id": "schedule/seasons/hero-pills#aligned",
+      "title": "The pills on a league, season, division or team card are level with its gear and evenly spaced",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroControls.tsx",
+        "src/app/components/SlideSlot.tsx",
+        "src/app/components/FollowButton.tsx",
+        "src/app/components/useMayManage.ts",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/hero-pills",
+      "file": "e2e/tests/schedule/seasons/hero-pills.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/hero-pills-device#aligned",
+      "title": "On a phone, the pills on a league, season, division or team card are level with its gear and evenly spaced",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HeroControls.tsx",
+        "src/app/components/SlideSlot.tsx",
+        "src/app/components/FollowButton.tsx",
+        "src/app/components/useMayManage.ts",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league",
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/seasons/hero-pills-device",
+      "file": "e2e/tests/schedule/seasons/hero-pills-device.e2e.ts"
+    },
+    {
       "id": "schedule/seasons/season-picker-device#long-list",
       "title": "The season picker on the phone app scrolls a long list under a header that stays, closes on Cancel, a choice and Back, and closes itself once when a slow league has no seasons",
       "kind": "e2e",
@@ -58342,6 +58457,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58416,6 +58532,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58490,6 +58607,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58564,6 +58682,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58638,6 +58757,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58712,6 +58832,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58786,6 +58907,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58860,6 +58982,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -58934,6 +59057,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59008,6 +59132,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59082,6 +59207,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59156,6 +59282,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59230,6 +59357,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59304,6 +59432,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59378,6 +59507,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59452,6 +59582,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59526,6 +59657,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59600,6 +59732,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59674,6 +59807,7 @@
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/leagueDivisionRows.ts",
         "src/app/screens/leagueTeamRows.ts",
@@ -59997,6 +60131,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/InPlaceFade.tsx",
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/OrgsTab.tsx",
         "src/app/screens/SeasonScreen.tsx",
@@ -60066,6 +60201,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/InPlaceFade.tsx",
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/OrgsTab.tsx",
         "src/app/screens/SeasonScreen.tsx",
@@ -60135,6 +60271,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/InPlaceFade.tsx",
+        "src/app/components/HeroControls.tsx",
         "src/app/screens/LeaguePage.tsx",
         "src/app/screens/OrgsTab.tsx",
         "src/app/screens/SeasonScreen.tsx",

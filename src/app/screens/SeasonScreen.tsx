@@ -16,13 +16,12 @@ import {
   GroupEmblem,
   ListCard,
   ListRow,
-  SectionHeader,
-  SettingsGear
+  SectionHeader
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { HeroControls } from '../components/HeroControls'
 import { InPlaceFade } from '../components/InPlaceFade'
-import { KindPill } from '../components/KindPill'
 import { MotionListCard } from '../components/MotionListCard'
 import {
   useMovedTransition,
@@ -395,15 +394,16 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                 >
                   <Text style={styles.name}>{season.name}</Text>
                 </View>
-                <KindPill label="Season" />
-                {season.canManage && (
-                  <SettingsGear
-                    label="Season settings"
-                    onPress={() => {
+                <HeroControls
+                  kind="Season"
+                  gear={{
+                    shown: season.canManage,
+                    label: 'Season settings',
+                    onPress: () => {
                       props.onSettings(seasonId)
-                    }}
-                  />
-                )}
+                    }
+                  }}
+                />
               </View>
               <Text style={styles.meta}>
                 {seasonPeriodLabel(season.startsOn, season.endsOn)}
