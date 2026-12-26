@@ -706,17 +706,26 @@ function pageKeys(parts: Parts): {
   }
 
   const apply = (): void => {
-    if (steady && Math.abs(laid - want) <= 1) {
+    const there = Math.abs(laid - want) <= 1
+    if (steady && there) {
       arrive()
       return
     }
-    steady = false
+    // Back at the height last laid out, before another was: no layout comes.
+    steady = there
     if (lowered) settle(SETTLE_LATEST_MS)
     else clearTimeout(settling)
     clearTimeout(arriving)
-    if (pending) arriving = setTimeout(arrive, ARRIVE_LATEST_MS)
     const { reduced, keyboardRoom, lead } = latest.current
     scheduleOnUI(resize, want, moving, reduced, keyboardRoom, lead)
+    if (there) arrive()
+    else if (pending)
+      arriving = setTimeout(() => {
+        // Taken as laid out, or every later focus would wait as long.
+        laid = want
+        steady = true
+        arrive()
+      }, ARRIVE_LATEST_MS)
   }
 
   /**
@@ -1170,7 +1179,12 @@ function pageKeys(parts: Parts): {
       laid = tallness
       top.value = y
       // Android lays out in whole pixels, so the two are seldom equal.
-      if (Math.abs(laid - want) > 1) return
+      if (Math.abs(laid - want) > 1) {
+        // One was on its way after all, and the last is still to come.
+        if (steady && want > 0) pending = true
+        steady = false
+        return
+      }
       steady = true
       if (lowered) {
         lowered = false

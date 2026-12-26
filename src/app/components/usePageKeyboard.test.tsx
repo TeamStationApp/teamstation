@@ -875,6 +875,50 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(asked).length(1)
     })
 
+    it('reveals at once after a hide and a show with no layout between, and for each focus after', async () => {
+      await mount({
+        low: { y: 700, h: 48 },
+        next: { y: 900, h: 48 },
+        last: { y: 1100, h: 48 }
+      })
+      await focus('low')
+      await show(500)
+      await act(async () => {
+        scrollTo(0)
+      })
+      forget()
+      await act(async () => {
+        keyboardTop = undefined
+        for (const listener of [...listeners.keyboardDidHide]) listener()
+        keyboardTop = 500
+        for (const listener of [...listeners.keyboardDidShow]) listener()
+        await wait(40)
+      })
+      expect(roomHeight()).equals(300)
+      await rest()
+      expect(foot('low')).equals(500 - GAP)
+      await focus('next')
+      expect(foot('next')).equals(500 - GAP)
+      // A layout that was on its way all the same, and the one after it.
+      await act(async () => {
+        scrollTo(0)
+        layOut(0)
+        layOut(300)
+      })
+      await rest()
+      expect(foot('next')).equals(500 - GAP)
+    })
+
+    it('waits for a layout that never comes only once', async () => {
+      await mount({ low: { y: 700, h: 48 }, next: { y: 900, h: 48 } })
+      laying = false
+      await focus('low')
+      await show(500, 700)
+      expect(foot('low')).equals(500 - GAP)
+      await focus('next')
+      expect(foot('next')).equals(500 - GAP)
+    })
+
     // U18
     it('cuts a closing room from where the page is as the worklet runs', async () => {
       content = 1000
