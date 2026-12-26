@@ -8,7 +8,7 @@ import { AccessibilityInfo, Dimensions, Platform, Text } from 'react-native'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { CrossFade, type CrossFadeProps } from './CrossFade'
-import { MovedView } from './MovedView'
+import { MovedView, PhoneMovedView } from './MovedView'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -540,6 +540,26 @@ describe('MovedView, beside a CrossFade', () => {
     expect(drawn.find(({ moved }) => moved)?.faded).equals(true)
     expect(at('outer').style.transform).not.includes('120px')
     expect(Number(at('outer').style.opacity)).equals(1)
+  })
+
+  it('on a phone, goes along with what is above it, by the layout alone', async () => {
+    await prefer(true)
+    placed()
+    const lined = (arrangement: string): React.ReactElement => (
+      <>
+        {arrangement !== '' && <Text testID="rows">{arrangement}</Text>}
+        <PhoneMovedView style={{ marginTop: 4 }} testID="outer">
+          <Text testID="inner">Below</Text>
+        </PhoneMovedView>
+      </>
+    )
+    await render(lined('rows'))
+    const drawn = at('outer').getAttribute('style')
+    expect(at('outer').contains(at('inner'))).equals(true)
+    expect(getComputedStyle(at('outer')).marginTop).equals('4px')
+    await render(lined(''))
+    await wait(50)
+    expect(at('outer').getAttribute('style')).equals(drawn)
   })
 
   it('with Reduce Motion on, does nothing for one the page keeps in its place', async () => {
