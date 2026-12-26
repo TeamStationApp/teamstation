@@ -131,6 +131,22 @@ function pin(
   if (opacity != null) box.style.opacity = String(opacity)
 }
 
+/**
+ * On the web, Reanimated starts the fade of a view that comes (`FADE_IN`) in
+ * the next animation frame. One drawn once that frame's have run would be
+ * painted whole before it: it stays unseen until the fade has it.
+ */
+function unseenUntilFading(view: React.ComponentRef<typeof View> | null): void {
+  if (Platform.OS !== 'web') return
+  const box = (view as unknown as HTMLElement | null)?.parentElement
+  if (box == null) return
+  box.style.opacity = '0'
+  // Asked for after Reanimated's own, so it runs after it in that frame.
+  requestAnimationFrame(() => {
+    box.style.opacity = ''
+  })
+}
+
 /** What hears each view's height, as the browser lays it out. */
 const watched = new Map<Element, (height: number) => void>()
 let watcher: ResizeObserver | undefined
@@ -572,7 +588,10 @@ function MovingReveal({
     heldBox.current = null
     if (shown && coming) {
       // With Reduce Motion on, or still, it fades in (`FADE_IN`).
-      if (!moving) return
+      if (!moving) {
+        unseenUntilFading(inner.current)
+        return
+      }
       growing.current = true
       pin(inner.current, 0, 0)
       height.value = least

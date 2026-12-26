@@ -68,6 +68,12 @@ export function motionPageOf(m: Web['m']): MotionPage {
 }
 
 /**
+ * How a sheet and the button in it change on the web, in one frame (#686):
+ * `known` leaves these out, and nothing that moves.
+ */
+const KNOWN = ['pop-in', 'pop-out', 'exit-snap', 'swap']
+
+/**
  * Runs `act`, which changes what the page shows, and fails unless something
  * moved, the page came to rest, and `checkMotion` flags no frame of it.
  */
@@ -76,7 +82,17 @@ export async function movesWell(
   web: Web,
   label: string,
   act: () => Promise<unknown>,
-  options: { maxMs?: number; ignore?: string[] } = {}
+  {
+    known = false,
+    drifts = false,
+    ...options
+  }: {
+    maxMs?: number
+    ignore?: Array<string | RegExp>
+    known?: boolean
+    /** A long line on the page goes on scrolling: it need not rest. */
+    drifts?: boolean
+  } = {}
 ): Promise<void> {
   const report = await checkMotion(motionPageOf(web.m), label, act, {
     dir: ctx.artifact('motion'),
@@ -84,12 +100,15 @@ export async function movesWell(
     ...options
   })
   expect(report.changed, `${label}: something changed`).equals(true)
-  expect(report.settled, `${label}: the page rests before and after`).deep.eq({
-    before: true,
-    after: true
-  })
+  if (!drifts)
+    expect(
+      report.settled,
+      `${label}: the page rests before and after`
+    ).deep.equals({ before: true, after: true })
   expect(
-    report.flags.map(flag => `${flag.kind}: ${flag.detail}`),
+    report.flags
+      .filter(flag => !known || !KNOWN.includes(flag.kind))
+      .map(flag => `${flag.kind}: ${flag.detail}`),
     `${label}: ${report.report}`
   ).deep.equals([])
 }

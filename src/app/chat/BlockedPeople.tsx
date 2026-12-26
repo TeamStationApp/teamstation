@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Text } from 'react-native'
+import { Text, View } from 'react-native'
 
 import type { ChatBlock, TeamStationClient } from '../../common/api'
 import type { GameSocket } from '../../common/gameSocket'
 import { Button, Screen } from '../components'
-import { ActionList, ActionRow } from '../components/ActionRow'
+import { ActionRow, CardThemeScope } from '../components/ActionRow'
+import { EasedSwap } from '../components/EasedSwap'
 import { Modal } from '../components/Modal'
+import { MotionListCard } from '../components/MotionListCard'
+import { columnSpace } from '../components/Screen'
 import { TextWidthButton } from '../components/TextWidthButton'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -70,46 +73,60 @@ export function BlockedPeople(props: {
       <ChatOverlayHost>
         <Screen>
           <Text style={styles.title}>{lstrings.chat_blocked_people}</Text>
-          {failed ? (
-            <>
-              <Text style={styles.error}>{lstrings.chat_cannot_load}</Text>
-              <Button
-                label={lstrings.common_retry}
-                kind="text"
-                onPress={() => {
-                  setRetry(retry + 1)
-                }}
-              />
-            </>
-          ) : blocks == null ? (
-            <Text style={styles.muted}>{lstrings.common_loading}</Text>
-          ) : blocks.length === 0 ? (
-            <Text style={styles.muted}>
-              {lstrings.chat_blocked_people_empty}
-            </Text>
-          ) : (
-            <ActionList bounded>
-              {blocks.map(person => (
-                <ActionRow
-                  key={person.userId}
-                  title={person.shortName}
-                  leading={<ChatAvatar identity={memberIdentity(person)} />}
-                  end={
-                    <TextWidthButton
-                      label={lstrings.chat_unblock}
-                      accessibilityLabel={sprintf(
-                        lstrings.chat_unblock_person,
-                        person.shortName
-                      )}
-                      onPress={() => {
-                        setSelected(person)
-                      }}
-                    />
-                  }
+          <EasedSwap
+            id={
+              failed
+                ? 'failed'
+                : blocks == null
+                  ? 'loading'
+                  : blocks.length === 0
+                    ? 'none'
+                    : 'listed'
+            }
+          >
+            {failed ? (
+              <View style={{ gap: columnSpace(theme) }}>
+                <Text style={styles.error}>{lstrings.chat_cannot_load}</Text>
+                <Button
+                  label={lstrings.common_retry}
+                  kind="text"
+                  onPress={() => {
+                    setRetry(retry + 1)
+                  }}
                 />
-              ))}
-            </ActionList>
-          )}
+              </View>
+            ) : blocks == null ? (
+              <Text style={styles.muted}>{lstrings.common_loading}</Text>
+            ) : blocks.length === 0 ? (
+              <Text style={styles.muted}>
+                {lstrings.chat_blocked_people_empty}
+              </Text>
+            ) : (
+              <CardThemeScope>
+                <MotionListCard quiet>
+                  {blocks.map(person => (
+                    <ActionRow
+                      key={person.userId}
+                      title={person.shortName}
+                      leading={<ChatAvatar identity={memberIdentity(person)} />}
+                      end={
+                        <TextWidthButton
+                          label={lstrings.chat_unblock}
+                          accessibilityLabel={sprintf(
+                            lstrings.chat_unblock_person,
+                            person.shortName
+                          )}
+                          onPress={() => {
+                            setSelected(person)
+                          }}
+                        />
+                      }
+                    />
+                  ))}
+                </MotionListCard>
+              </CardThemeScope>
+            )}
+          </EasedSwap>
           <Button
             label={lstrings.common_done}
             kind="text"
