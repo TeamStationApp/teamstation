@@ -232,7 +232,7 @@ function sent<T extends object>(cleaned: T): Sent<T> {
   // and one that lacks nothing is not copied.
   let whole = true
   for (const key in cleaned) if (cleaned[key] === undefined) whole = false
-  if (whole) return cleaned as unknown as Sent<T>
+  if (whole) return cleaned
   const present: Record<string, unknown> = {}
   for (const key in cleaned)
     if (cleaned[key] !== undefined) present[key] = cleaned[key]
