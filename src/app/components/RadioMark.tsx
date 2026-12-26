@@ -1,11 +1,21 @@
 import React from 'react'
 import { View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { useEasedToggle } from './easedToggle'
 
 export interface RadioMarkProps {
   /** Whether this is the chosen one. */
   on: boolean
+  /**
+   * Eases from one state to the other when `on` changes: the ring its colour,
+   * the dot its size. Without it both change at once.
+   */
+  eased?: boolean
   testID?: string
 }
 
@@ -27,12 +37,37 @@ export interface RadioMarkProps {
  * optical sizes in most faces.
  */
 export function RadioMark(props: RadioMarkProps): React.ReactElement {
-  const { on, testID } = props
+  const { on, eased = false, testID } = props
   const styles = getStyles(useTheme())
+  if (eased) return <EasedRadioMark on={on} testID={testID} />
   return (
     <View testID={testID} style={[styles.ring, on && styles.ringOn]}>
       {on && <View style={styles.dot} />}
     </View>
+  )
+}
+
+function EasedRadioMark({
+  on,
+  testID
+}: Omit<RadioMarkProps, 'eased'>): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const chosen = useEasedToggle(on)
+  const off = theme.secondaryTextColor
+  const lit = theme.activeColor
+  const ring = useAnimatedStyle(
+    () => ({ borderColor: interpolateColor(chosen.value, [0, 1], [off, lit]) }),
+    [off, lit]
+  )
+  const dot = useAnimatedStyle(() => ({
+    opacity: chosen.value,
+    transform: [{ scale: chosen.value }]
+  }))
+  return (
+    <Animated.View testID={testID} style={[styles.ring, ring]}>
+      <Animated.View style={[styles.dot, dot]} />
+    </Animated.View>
   )
 }
 

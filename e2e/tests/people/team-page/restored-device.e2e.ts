@@ -380,6 +380,23 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
     m
   )
   await p.tap('Include Exhibitions')
+  // A quick answer keeps the table where it was scrolled to, and Android
+  // lists only the columns on screen: back to its first ones.
+  await m.scrollUntilVisible({
+    element: { text: foxes },
+    centerElement: true,
+    timeout: 15000
+  })
+  const now = (await m.hierarchy()) as Node
+  const row = boundsOf(now, foxes)
+  expect(row, foxes).not.equals(undefined)
+  const rowY = percentOf(row!.y + row!.height / 2, viewportOf(now)!.height)
+  for (let i = 0; i < 4; i++)
+    await m.swipe({
+      start: `52%,${rowY}%`,
+      end: `90%,${rowY}%`,
+      duration: 400
+    })
   await p.show('.625')
   await ctx.checkpoint('exhibitions', { expect: [{ text: '.625' }] }, m)
 }

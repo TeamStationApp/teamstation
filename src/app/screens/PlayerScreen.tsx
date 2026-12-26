@@ -42,13 +42,16 @@ import {
   usePinnedHandoff,
   usePinnedTabs
 } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
 import { HeroSlug } from '../components/HeroSlug'
 import { listGap } from '../components/listGap'
+import { listState } from '../components/listStates'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { TabPages } from '../components/TabPages'
 import { usePagedList } from '../hooks/usePagedList'
 import { lstrings, sprintf } from '../locales/strings'
@@ -414,6 +417,8 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const [denied, setDenied] = useState(false)
   const [withoutVideo, setWithoutVideo] = useState(0)
   const [stats, setStats] = useState<PlayerStats | undefined>(undefined)
+  /** The filter whose figures `stats` holds. */
+  const [statsOf, setStatsOf] = useState<StatFilter>({})
   // Each tab keeps a filter of its own, starting from what the address or
   // the tap asked for, else the team the page was opened for, else a career.
   const [filter, setFilter] = useState<StatFilter>(() =>
@@ -422,7 +427,6 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const [videoFilter, setVideoFilter] = useState<StatFilter>(() =>
     startingFilter(initialVideoFilter, forTeam)
   )
-  const narrowed = isNarrowed(filter)
   /** Which tab's filter the sheet is open for. */
   const [filtering, setFiltering] = useState<'stats' | 'videos' | undefined>(
     undefined
@@ -492,6 +496,21 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     tab === 'settings' && rosterManager === true && !privateNameDenied
       ? (privateName ?? publicName ?? title ?? '')
       : (publicName ?? (privateNameDenied ? '' : title) ?? '')
+  // A full name only this viewer may read goes in the render that takes the
+  // right to it away: that name is not cross-faded, but drawn afresh.
+  const readsPrivate = rosterManager === true && !privateNameDenied
+  const nameRights = useRef({ manages: false, readsPrivate: false, lost: 0 })
+  const heldRights = nameRights.current
+  nameRights.current = {
+    manages: canManage === true,
+    readsPrivate,
+    lost:
+      heldRights.lost +
+      ((heldRights.manages && canManage !== true) ||
+      (heldRights.readsPrivate && !readsPrivate)
+        ? 1
+        : 0)
+  }
   // What a guardian invitation or request, or taking them off the team,
   // names the player by: the name the server gives the page, even where a
   // roster manager's Settings header shows the private one.
@@ -612,7 +631,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     client
       .playerStats(userId, filter)
       .then(loaded => {
-        if (!cancelled) setStats(loaded)
+        if (cancelled) return
+        setStats(loaded)
+        setStatsOf(filter)
       })
       .catch(() => {
         if (!cancelled) setStats(undefined)
@@ -650,6 +671,12 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   const onArranged = useCallback(() => {
     setArranged(count => count + 1)
   }, [])
+  // What stands between the form and the remove action, which it alone is
+  // below: the invitation's own lines, and the roles.
+  const [aboveRemoval, setAboveRemoval] = useState(0)
+  const onAboveRemoval = useCallback(() => {
+    setAboveRemoval(count => count + 1)
+  }, [])
   // Whether the viewer may use Settings turns on their roles and, on a page
   // opened for no team, on the player: with either not to be had, it says so.
   const access =
@@ -675,7 +702,9 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   }, [error])
   const aboveInvite = `${canManage} ${access} ${arranged}`
   const movedInvite = useMovedTransition(aboveInvite)
-  const movedRemove = useMovedTransition(`${aboveInvite} ${mayInvite}`)
+  const movedRemove = useMovedTransition(
+    `${aboveInvite} ${mayInvite} ${aboveRemoval}`
+  )
   // The form goes with its private fields in the render that takes it away,
   // even straight from a form on show.
   const couldManage = useRef(canManage)
@@ -683,8 +712,23 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
     couldManage.current = canManage
   }, [canManage])
 
+  // The page a reader is refused, once it had something of the player's to
+  // show, goes in that render, never fading.
+  const page = (
+    shows: 'page' | 'unavailable',
+    children: React.ReactElement
+  ): React.ReactElement => (
+    <StateCrossFade
+      key={denied && (player != null || canManage === true) ? 'refused' : ''}
+      id={shows}
+      fill
+    >
+      {children}
+    </StateCrossFade>
+  )
   if (denied)
-    return (
+    return page(
+      'unavailable',
       <Screen centreContent>
         <View testID="Player unavailable" style={styles.unavailable}>
           <Text accessibilityRole="header" style={styles.unavailableTitle}>
@@ -704,27 +748,57 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
       </Screen>
     )
 
-  return (
+  /** What Videos and Stats show, as the key each cross-fades by. */
+  const videosShow = `${listState(highlights)} ${JSON.stringify(videoFilter)}`
+  const statsShow =
+    stats == null
+      ? loadingStats
+        ? 'loading'
+        : 'failed'
+      : `${stats.batting == null && stats.pitching == null ? 'empty' : 'filled'} ${JSON.stringify(statsOf)}`
+  const videosFilter =
+    stats == null && player == null
+      ? lstrings.player_filter
+      : filterName(stats, videoFilter, player?.teams)
+  const statsScope = scopeOf(stats, filter, player?.teams)
+  const statsFilter = filterName(stats, filter, player?.teams)
+  const identityGap = theme.rem(IDENTITY_GAP_REM)
+
+  return page(
+    'page',
     <Screen {...pinned.screen} pagedList>
       <CardBand part={pinned.cardBand}>
         <Card style={styles.identity}>
           <View style={styles.identityTop}>
-            <PersonEmblem
-              userId={userId}
-              name={shown}
-              uri={player?.avatarUrl}
-              size={3.5}
-            />
+            {/* Before the player is in, it has no initials to draw. */}
+            <StateCrossFade id={`${shown === ''} ${player?.avatarUrl ?? ''}`}>
+              <PersonEmblem
+                userId={userId}
+                name={shown}
+                uri={player?.avatarUrl}
+                size={3.5}
+              />
+            </StateCrossFade>
             <View style={styles.identityText}>
-              <Text style={styles.playerName}>{shown}</Text>
+              {/* The gear takes width from it, so it can wrap anew. */}
+              <EasedSwap
+                key={`${userId} ${nameRights.current.lost}`}
+                id={`${shown} ${settingsShown}`}
+              >
+                <Text style={styles.playerName}>{shown}</Text>
+              </EasedSwap>
               {/*
                 Only when there is something to say. `B: —` claims we looked and
                 found nothing; a missing line claims nothing at all, which is
                 what an empty column actually means.
               */}
-              {handedness != null && (
+              <EasedSwap
+                id={handedness ?? ''}
+                open={handedness != null}
+                gap={identityGap}
+              >
                 <Text style={styles.playerMeta}>{handedness}</Text>
-              )}
+              </EasedSwap>
               {/*
                 Drawn from when the player lands, which fills the card in one
                 step: a request known by then stands in that same step, for
@@ -732,10 +806,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                 again. One the roles bring later grows in.
               */}
               {player != null && (
-                <Reveal
-                  shown={asksToGuard}
-                  gapBefore={theme.rem(IDENTITY_GAP_REM)}
-                >
+                <Reveal shown={asksToGuard} gapBefore={identityGap}>
                   {asksToGuard && (
                     <GuardianRequest
                       client={client}
@@ -775,18 +846,22 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
       </CardBand>
 
       <PillBand part={pinned.pillBand}>
-        <PillTabs
-          tabs={tabs}
-          selected={shownTab}
-          onSelect={next => {
-            selectTab(next)
-            setTab(next)
-            onTab?.(next)
-          }}
-          size="compact"
-          dense={tabs.length >= 5}
-          accessibilityLabel={lstrings.player_sections}
-        />
+        {/* Walk-up joins them once the reader's roles are in, and moves the
+            pills after it: they change over unseen. */}
+        <StateCrossFade id={tabs.map(({ id }) => id).join(' ')} sequential>
+          <PillTabs
+            tabs={tabs}
+            selected={shownTab}
+            onSelect={next => {
+              selectTab(next)
+              setTab(next)
+              onTab?.(next)
+            }}
+            size="compact"
+            dense={tabs.length >= 5}
+            accessibilityLabel={lstrings.player_sections}
+          />
+        </StateCrossFade>
       </PillBand>
 
       <TabPages
@@ -800,61 +875,61 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
         >
           {shownTab === 'videos' && (
             <View style={styles.section}>
-              <View style={styles.pillRow}>
-                <Button
-                  label={
-                    stats == null && player == null
-                      ? lstrings.player_filter
-                      : filterName(stats, videoFilter, player?.teams)
+              <EasedSwap id={videosFilter} sequential>
+                <View style={styles.pillRow}>
+                  <Button
+                    label={videosFilter}
+                    accessibilityLabel={lstrings.player_videos_filter}
+                    icon="filter_alt"
+                    kind="secondary"
+                    compact
+                    onPress={() => {
+                      setFiltering('videos')
+                    }}
+                  />
+                </View>
+              </EasedSwap>
+              <StateCrossFade id={videosShow} sequential>
+                <PagedList
+                  data={highlights.rows}
+                  keyOf={highlightKey}
+                  renderItem={renderHighlight}
+                  estimatedItemSize={HIGHLIGHT_ROW_HEIGHT}
+                  separator={ROW_GAP}
+                  empty={
+                    highlights.loading ? (
+                      <Card>
+                        <Text style={styles.muted}>
+                          {lstrings.player_loading}
+                        </Text>
+                      </Card>
+                    ) : highlights.failed ? null : (
+                      // A first page that could not be read lands here too:
+                      // the hero card and the stats are still worth showing.
+                      <Card>
+                        <Text style={styles.muted}>
+                          {withoutVideo > 0
+                            ? lstrings.player_videos_none_recorded
+                            : isNarrowed(videoFilter)
+                              ? lstrings.player_videos_filter_empty
+                              : lstrings.player_videos_empty}
+                        </Text>
+                        {isNarrowed(videoFilter) && (
+                          <Button
+                            label={lstrings.player_filter_clear}
+                            kind="secondary"
+                            onPress={() => {
+                              applyVideoFilter({})
+                            }}
+                          />
+                        )}
+                      </Card>
+                    )
                   }
-                  accessibilityLabel={lstrings.player_videos_filter}
-                  icon="filter_alt"
-                  kind="secondary"
-                  compact
-                  onPress={() => {
-                    setFiltering('videos')
-                  }}
+                  footer={<PagedListEnd list={highlights} />}
+                  onEndReached={readMoreHighlights}
                 />
-              </View>
-              <PagedList
-                data={highlights.rows}
-                keyOf={highlightKey}
-                renderItem={renderHighlight}
-                estimatedItemSize={HIGHLIGHT_ROW_HEIGHT}
-                separator={ROW_GAP}
-                empty={
-                  highlights.loading ? (
-                    <Card>
-                      <Text style={styles.muted}>
-                        {lstrings.player_loading}
-                      </Text>
-                    </Card>
-                  ) : highlights.failed ? null : (
-                    // A first page that could not be read lands here too:
-                    // the hero card and the stats are still worth showing.
-                    <Card>
-                      <Text style={styles.muted}>
-                        {withoutVideo > 0
-                          ? lstrings.player_videos_none_recorded
-                          : isNarrowed(videoFilter)
-                            ? lstrings.player_videos_filter_empty
-                            : lstrings.player_videos_empty}
-                      </Text>
-                      {isNarrowed(videoFilter) && (
-                        <Button
-                          label={lstrings.player_filter_clear}
-                          kind="secondary"
-                          onPress={() => {
-                            applyVideoFilter({})
-                          }}
-                        />
-                      )}
-                    </Card>
-                  )
-                }
-                footer={<PagedListEnd list={highlights} />}
-                onEndReached={readMoreHighlights}
-              />
+              </StateCrossFade>
             </View>
           )}
 
@@ -1001,15 +1076,19 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                   teamId={inviteAs === 'team' ? forTeam : undefined}
                   playerUserId={player?.userId ?? userId}
                   playerName={shortShown}
+                  onArranged={onAboveRemoval}
                 />
               </Reveal>
               {
                 // Staff edit anyone's roles. The player edits the roles they
-                // hold themselves, on their own page. In no Reveal: it may
-                // draw nothing, and an empty one would leave its gap.
+                // hold themselves, on their own page. It opens itself, with
+                // its gap, once its own read has something to draw.
                 forTeam != null &&
                   (coachesTeam(roles, forTeam) || ownPlayer) && (
                     <PlayerTeamRoles
+                      key={`${forTeam} ${player?.userId ?? userId}`}
+                      gap={gap}
+                      onArranged={onAboveRemoval}
                       client={client}
                       teamId={forTeam}
                       userId={player?.userId ?? userId}
@@ -1044,87 +1123,94 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
 
           {shownTab === 'stats' && (
             <View style={styles.section}>
-              <View style={styles.filterRow}>
-                <Text style={styles.scope}>
-                  {scopeOf(stats, filter, player?.teams)}
-                </Text>
-                <Button
-                  label={filterName(stats, filter, player?.teams)}
-                  accessibilityLabel="Filter stats"
-                  icon="filter_alt"
-                  kind="secondary"
-                  compact
-                  onPress={() => {
-                    setFiltering('stats')
-                  }}
-                />
-              </View>
+              <EasedSwap id={`${statsFilter}\n${statsScope}`} sequential>
+                <View style={styles.filterRow}>
+                  <Text style={styles.scope}>{statsScope}</Text>
+                  <Button
+                    label={statsFilter}
+                    accessibilityLabel="Filter stats"
+                    icon="filter_alt"
+                    kind="secondary"
+                    compact
+                    onPress={() => {
+                      setFiltering('stats')
+                    }}
+                  />
+                </View>
+              </EasedSwap>
+              <StateCrossFade id={statsShow} sequential>
+                <View style={styles.section}>
+                  {loadingStats && stats == null && (
+                    <Card>
+                      <Text style={styles.muted}>
+                        {lstrings.player_loading}
+                      </Text>
+                    </Card>
+                  )}
 
-              {loadingStats && stats == null && (
-                <Card>
-                  <Text style={styles.muted}>{lstrings.player_loading}</Text>
-                </Card>
-              )}
-
-              {stats != null &&
-                stats.batting == null &&
-                stats.pitching == null && (
-                  <Card>
-                    {/*
+                  {stats != null &&
+                    stats.batting == null &&
+                    stats.pitching == null && (
+                      <Card>
+                        {/*
                     Two different silences. "Nothing under this filter" is a
                     narrowing the reader chose and can undo; "no stats yet" is
                     about the player. Saying the second when the first is true
                     reads as a boy with twelve games having none.
                   */}
-                    <Text style={styles.muted}>
-                      {narrowed
-                        ? lstrings.player_filter_empty
-                        : lstrings.player_stats_empty}
-                    </Text>
-                    {narrowed && (
-                      <Button
-                        label={lstrings.player_filter_clear}
-                        kind="secondary"
-                        onPress={() => {
-                          setFilter({})
-                          onFilter?.({})
-                        }}
-                      />
+                        <Text style={styles.muted}>
+                          {isNarrowed(statsOf)
+                            ? lstrings.player_filter_empty
+                            : lstrings.player_stats_empty}
+                        </Text>
+                        {isNarrowed(statsOf) && (
+                          <Button
+                            label={lstrings.player_filter_clear}
+                            kind="secondary"
+                            onPress={() => {
+                              setFilter({})
+                              onFilter?.({})
+                            }}
+                          />
+                        )}
+                      </Card>
                     )}
-                  </Card>
-                )}
 
-              {stats?.batting != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_batting}
-                  </Text>
-                  <PlayerStatsTable stats={stats} kind="batting" />
-                </Card>
-              )}
+                  {stats?.batting != null && (
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_batting}
+                      </Text>
+                      <PlayerStatsTable stats={stats} kind="batting" />
+                    </Card>
+                  )}
 
-              {/*
+                  {/*
               A card that says why it is empty, rather than one that is not
               there: a pitcher with no plate appearances and a pitcher we have
               no figures for look identical when the card is simply dropped.
             */}
-              {stats?.batting == null && stats?.pitching != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_batting}
-                  </Text>
-                  <Text style={styles.muted}>{lstrings.player_no_batting}</Text>
-                </Card>
-              )}
+                  {stats?.batting == null && stats?.pitching != null && (
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_batting}
+                      </Text>
+                      <Text style={styles.muted}>
+                        {lstrings.player_no_batting}
+                      </Text>
+                    </Card>
+                  )}
 
-              {stats?.pitching != null && (
-                <Card>
-                  <Text style={styles.cardTitle}>
-                    {lstrings.player_pitching}
-                  </Text>
-                  <PlayerStatsTable stats={stats} kind="pitching" />
-                </Card>
-              )}
+                  {stats?.pitching != null && (
+                    <Card>
+                      <Text style={styles.cardTitle}>
+                        {lstrings.player_pitching}
+                      </Text>
+                      <PlayerStatsTable stats={stats} kind="pitching" />
+                    </Card>
+                  )}
+                </View>
+              </StateCrossFade>
             </View>
           )}
         </PinnedContent>
@@ -1298,7 +1384,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
   playerMeta: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.875),
-    color: theme.secondaryTextColor
+    color: theme.secondaryTextColor,
+    // As wide as its words: the gear that comes beside it moves nothing.
+    alignSelf: 'flex-start' as const
   },
   muted: {
     fontFamily: theme.regularTextFont,

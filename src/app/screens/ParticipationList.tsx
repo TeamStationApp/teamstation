@@ -2,8 +2,9 @@ import React, { useEffect, useRef } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
-import { SectionHeader } from '../components'
-import { ActionList } from '../components/ActionRow'
+import { CardThemeScope } from '../components/ActionRow'
+import { EasedHeader } from '../components/EasedHeader'
+import { MotionListCard } from '../components/MotionListCard'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import {
   GroupRelationshipRow,
@@ -11,7 +12,10 @@ import {
 } from './GroupRelationshipRow'
 import { participationExplanation } from './participationExplanation'
 
-const itself = (list: React.ReactElement): React.ReactElement => list
+const itself = (
+  list: React.ReactElement,
+  any: boolean
+): React.ReactElement | null => (any ? list : null)
 
 export function ParticipationList({
   client,
@@ -27,10 +31,11 @@ export function ParticipationList({
   disabled?: boolean
   onLeft: () => void
   /**
-   * What the list is drawn in, while there is one. The sheet that ended the
-   * last participation is drawn beside it, and stays until it has left.
+   * What the list is drawn in, told whether there is any of it. The sheet that
+   * ended the last participation is drawn beside it, and stays until it has
+   * left.
    */
-  around?: (list: React.ReactElement) => React.ReactElement
+  around?: (list: React.ReactElement, any: boolean) => React.ReactElement | null
 }): React.ReactElement {
   const divisionSide = owner.kind === 'division'
   const confirmation = useConfirmedAction(
@@ -56,66 +61,68 @@ export function ParticipationList({
     shown.current.id === owner.id
   const list = (
     <>
-      {divisionSide && <SectionHeader title="Participating teams" />}
+      {divisionSide && <EasedHeader title="Participating teams" />}
       {/* Each side's collection is one shared card. */}
-      <ActionList
-        bounded
-        testID={
-          divisionSide
-            ? 'participating-teams-list'
-            : 'division-participations-card'
-        }
-      >
-        {groups.map(group => (
-          <GroupRelationshipRow
-            key={group.id}
-            group={group}
-            action={divisionSide ? 'End' : 'Leave'}
-            label={
-              divisionSide
-                ? `End participation for ${group.name}`
-                : `Leave division ${group.name}`
-            }
-            detail={relationshipDetails(group)}
-            disabled={disabled || confirmation.busy}
-            onLeave={() => {
-              const team = divisionSide ? group : owner
-              const division = divisionSide ? owner : group
-              confirmation.open({
-                title: divisionSide
-                  ? `End participation for ${team.name} in ${division.name}?`
-                  : `Leave ${division.name}?`,
-                detail: participationExplanation,
-                sheetLabel: divisionSide
-                  ? 'End participation'
-                  : 'Leave division',
-                dismissLabel: divisionSide
-                  ? 'Cancel participation end'
-                  : 'Cancel division departure',
-                fallback: 'Participation could not end. Retry.',
-                testID: divisionSide
-                  ? 'confirm-participation-end'
-                  : 'confirm-division-departure',
-                label: divisionSide
-                  ? 'End participation'
-                  : `Leave ${division.name}`,
-                accessibilityLabel: divisionSide
-                  ? 'Confirm end participation'
-                  : undefined,
-                run: async () => {
-                  await client.endParticipation(division.id, team.id)
-                  if (sameOwner()) onLeft()
-                }
-              })
-            }}
-          />
-        ))}
-      </ActionList>
+      <CardThemeScope>
+        <MotionListCard
+          quiet
+          testID={
+            divisionSide
+              ? 'participating-teams-list'
+              : 'division-participations-card'
+          }
+        >
+          {groups.map(group => (
+            <GroupRelationshipRow
+              key={group.id}
+              group={group}
+              action={divisionSide ? 'End' : 'Leave'}
+              label={
+                divisionSide
+                  ? `End participation for ${group.name}`
+                  : `Leave division ${group.name}`
+              }
+              detail={relationshipDetails(group)}
+              disabled={disabled || confirmation.busy}
+              onLeave={() => {
+                const team = divisionSide ? group : owner
+                const division = divisionSide ? owner : group
+                confirmation.open({
+                  title: divisionSide
+                    ? `End participation for ${team.name} in ${division.name}?`
+                    : `Leave ${division.name}?`,
+                  detail: participationExplanation,
+                  sheetLabel: divisionSide
+                    ? 'End participation'
+                    : 'Leave division',
+                  dismissLabel: divisionSide
+                    ? 'Cancel participation end'
+                    : 'Cancel division departure',
+                  fallback: 'Participation could not end. Retry.',
+                  testID: divisionSide
+                    ? 'confirm-participation-end'
+                    : 'confirm-division-departure',
+                  label: divisionSide
+                    ? 'End participation'
+                    : `Leave ${division.name}`,
+                  accessibilityLabel: divisionSide
+                    ? 'Confirm end participation'
+                    : undefined,
+                  run: async () => {
+                    await client.endParticipation(division.id, team.id)
+                    if (sameOwner()) onLeft()
+                  }
+                })
+              }}
+            />
+          ))}
+        </MotionListCard>
+      </CardThemeScope>
     </>
   )
   return (
     <>
-      {groups.length > 0 && around(list)}
+      {around(list, groups.length > 0)}
       {confirmation.sheet}
     </>
   )

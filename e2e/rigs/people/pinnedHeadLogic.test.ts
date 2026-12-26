@@ -267,8 +267,10 @@ describe('pinned head logic', function () {
       { text: 'Schedule', bounds: box(205) },
       { text: 'Schedule' }
     ]
-    expect(pillNamed(nodes, 'Schedule', 200)).deep.equals(box(205))
-    expect(pillNamed(nodes, 'Videos', 200)).equals(undefined)
+    expect(pillNamed(nodes, 'Schedule', box(200))).deep.equals(box(205))
+    expect(pillNamed(nodes, 'Videos', box(200))).equals(undefined)
+    // The strip has scrolled its own Schedule away: the bar's is not it.
+    expect(pillNamed(nodes.slice(0, 1), 'Schedule', box(200))).equals(undefined)
     expect(centre(box(205, 30, 10, 100))).equals('60,220')
   })
 

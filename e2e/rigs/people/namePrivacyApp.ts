@@ -133,7 +133,13 @@ export async function withPrivacyPhone(
   }
   const open = async (path: string, text: string): Promise<void> => {
     await openInApp(phone, appId, appLink(path))
-    await phone.scrollUntilVisible({ element: { text }, timeout: 30000 })
+    // Centred, clear of the tab bar: a settings row left behind it is in
+    // view to the driver, and a tap on it opens the bar's Schedule.
+    await phone.scrollUntilVisible({
+      element: { text },
+      centerElement: true,
+      timeout: 30000
+    })
     await show(text)
   }
   const paths = {

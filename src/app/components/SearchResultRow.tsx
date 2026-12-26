@@ -25,6 +25,7 @@ import { Badge } from './Badge'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
+import { clearOf } from './easedToggle'
 import { GroupEmblem } from './GroupEmblem'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { PersonEmblem } from './PersonEmblem'
@@ -32,26 +33,6 @@ import { RemoveBadge } from './RemoveBadge'
 import { useStateMotion } from './stateMotion'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
-
-/**
- * `color` with no alpha, so a fill fading in from nothing stays its own hue
- * rather than passing through a grey. A colour it cannot read is
- * `transparent`.
- */
-export function clearOf(color: string): string {
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1]
-  if (hex != null) {
-    const full =
-      hex.length === 3
-        ? hex.replace(/./g, digit => digit + digit)
-        : hex.slice(0, 6)
-    const [r, g, b] = [0, 2, 4].map(at => parseInt(full.slice(at, at + 2), 16))
-    return `rgba(${r}, ${g}, ${b}, 0)`
-  }
-  const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(color)
-  if (rgb != null) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)`
-  return 'transparent'
-}
 
 const KIND_LABELS = {
   league: 'League',
