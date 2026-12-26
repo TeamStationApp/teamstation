@@ -2049,6 +2049,7 @@ describe('a page’s side of Android’s keyboard', function () {
               <View>
                 <TextInput testID="low" />
                 <TextInput testID="clear" />
+                <View testID="button" />
               </View>
             )}
             {room}
@@ -2081,6 +2082,27 @@ describe('a page’s side of Android’s keyboard', function () {
       await run(1100)
       expect(moved).deep.equals([0, 0])
       expect(asked).length(0)
+      expect(outs()).equals(1)
+      expect(fades.at(-1)).equals(1)
+
+      // A button a key takes the focus to waits for no keyboard.
+      await act(async () => {
+        byId('clear').blur()
+      })
+      await hide(900)
+      forget()
+      fields.button = { y: 1300, h: 48 }
+      await act(async () => {
+        fadeRef.current!(move)
+        ;(columnProp('onFocus') as (event: object) => void)({
+          target: byId('button')
+        })
+      })
+      await run(400)
+      expect(moved).deep.equals([0, 0, 0])
+      expect(asked).length(1)
+      await run(700)
+      expect(asked).length(1)
       expect(outs()).equals(1)
       expect(fades.at(-1)).equals(1)
 

@@ -983,6 +983,8 @@ function pageKeys(parts: Parts): {
     // A button can stand in what is pinned itself.
     const over = mine ? under() : headerHeight
     page.scroller.current?.measureInWindow((_x, y, _wide, tallness) => {
+      // Here and not before: the content measures for its own move first.
+      flush()
       const limit = y + tallness - bottom
       look(
         view,
