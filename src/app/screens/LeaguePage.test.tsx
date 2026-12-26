@@ -31,6 +31,7 @@ import {
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove } from '../../test/fiberProps'
 import { rowLeaf, rowTextColor } from '../../test/gameFormDom'
+import { heroRow } from '../../test/heroRow'
 import type { ChatAccess } from '../chat/AgeGate'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { divisionTint } from '../components/teamTile'
@@ -473,11 +474,9 @@ describe('the league page', () => {
       'rgb(31, 36, 24)'
     )
     // Its hero names what it is, left of the gear.
-    const pill = document.querySelector('[data-testid="hero-kind-pill"]')
-    expect(pill?.textContent).equals('League')
-    expect(
-      pill!.compareDocumentPosition(gear) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).not.equals(0)
+    const { kind, slot } = heroRow()
+    expect(kind).equals('League')
+    expect(slot.contains(gear)).equals(true)
     // Nobody handed it the Auto-Scheduler: no tab draws its row.
     for (const tab of ['Seasons', 'Divisions', 'Teams', 'People']) {
       await press(tab)
@@ -524,6 +523,9 @@ describe('the league page', () => {
     })
     await mount(render(api))
     await settle()
+    // Nor a gear, or room for one.
+    expect(parseFloat(heroRow().slot.style.width)).equals(0)
+    expect(button('League settings')).equals(undefined)
     expect(text()).includes('No seasons in this league yet.')
     expect(button('Create season')).equals(undefined)
     await press('Divisions')
