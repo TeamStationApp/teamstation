@@ -109,6 +109,11 @@ const requestIdOf = (item: Notification): string => item.requestId
 const failureOf = (error: unknown, otherwise: string): string =>
   error instanceof Error ? error.message : otherwise
 
+/** An error the list says: its own each time, though the words be the same. */
+interface Said {
+  words: string
+}
+
 /** The approval being decided on its card, and how. */
 interface Deciding {
   id: string
@@ -148,7 +153,15 @@ export function NotificationsScreen({
   const [mode, setMode] = useState<Mode>('pending')
   // A change of list leaves the page where it was scrolled to.
   const page = useHeldPage(mode)
-  const [error, setError] = useState('')
+  const [said, setSaid] = useState<Said | undefined>()
+  const error = said?.words ?? ''
+  const setError = (words: string): void => {
+    setSaid(words === '' ? undefined : { words })
+  }
+  /** Closes `open`, the error a press found, and none that opened since. */
+  const closeError = (open: Said | undefined): void => {
+    setSaid(now => (now === open ? undefined : now))
+  }
   const [dismissing, setDismissing] = useState<string | undefined>()
   const [deciding, setDeciding] = useState<Deciding | undefined>()
   const read = async (
@@ -199,6 +212,8 @@ export function NotificationsScreen({
    * Settles a reminder for good: it leaves Pending and moves to History. An
    * error that is open stays until the server answers, here and in `decide`:
    * closed at the press, it would open again half-way for a second refusal.
+   * One that is taken closes that error alone: the other action can be out at
+   * the same time, and what it was refused for since is still to be read.
    */
   const dismiss = useStableCallback(
     async (item: Notification): Promise<void> => {
@@ -206,7 +221,7 @@ export function NotificationsScreen({
       setDismissing(item.requestId)
       try {
         await client.dismissNotification(item.requestId)
-        setError('')
+        closeError(said)
         settled(item)
         onDismissed?.()
       } catch (error) {
@@ -232,7 +247,9 @@ export function NotificationsScreen({
           item.type === 'game'
             ? await client.decideGameRequest(item.requestId, action)
             : await client.decideRelationship(item.requestId, action)
-        setError(staleAnswer(item, action, answer.status) ?? '')
+        const stale = staleAnswer(item, action, answer.status)
+        if (stale == null) closeError(said)
+        else setError(stale)
         settled(item)
         onDecided?.()
       } catch (error) {

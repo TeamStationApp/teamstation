@@ -2187,6 +2187,65 @@ describe('motion on the Notifications list', function () {
     expect(cards()).deep.equals([])
   })
 
+  for (const [first, second] of [
+    ['Accept Title p.', 'Dismiss'],
+    ['Dismiss', 'Accept Title p.']
+  ])
+    for (const words of ['Not now', 'The request is busy'])
+      it(`keeps “${words}”, refused to ${first} while ${second} is out, when that one is taken`, async function () {
+        const inbox = new Inbox()
+        inbox.rows.pending = [row('p'), reminder('r')]
+        await mount(screen(inbox))
+        /** The answer each action waits for, by the button that asked. */
+        const answers = new Map<string, (refusal?: Error) => void>()
+        const asked = async (label: string): Promise<void> => {
+          await new Promise<void>((resolve, reject) => {
+            answers.set(label, refusal => {
+              if (refusal == null) resolve()
+              else reject(refusal)
+            })
+          })
+        }
+        Object.assign(inbox.client, {
+          dismissNotification: async () => {
+            await asked('Dismiss')
+          },
+          decideRelationship: async (id: string) => {
+            await asked('Accept Title p.')
+            return { id, status: 'accepted' }
+          }
+        })
+        const answered = async (
+          label: string,
+          refusal?: Error
+        ): Promise<void> => {
+          await act(async () => {
+            answers.get(label)!(refusal)
+            await delay(20)
+          })
+        }
+        // An error is open as both are pressed.
+        await tap(first)
+        await answered(first, new Error('The request is busy'))
+        await pageStill()
+        await tap(second)
+        await tap(first)
+        await answered(first, new Error(words))
+        await pageStill()
+        await answered(second)
+        expect(moving('notifications-error')).equals(false)
+        await pageStill()
+        expect(cards()).has.length(1)
+        expect(drawn('error-words')?.textContent).equals(words)
+        // Taken in its turn, it closes its own.
+        await tap(first)
+        await answered(first)
+        expect(moving('notifications-error')).equals(true)
+        await pageStill()
+        expect(drawn('notifications-error')).equals(null)
+        expect(cards()).deep.equals([])
+      })
+
   it('collapses a dismissed card with its gap, its pressed pill at its width, and takes no second press', async function () {
     const inbox = new Inbox()
     inbox.rows.pending = [reminder('a'), reminder('b'), reminder('c')]
