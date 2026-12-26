@@ -29,6 +29,22 @@ export function eased(duration: number): WithTimingConfig {
 }
 
 /**
+ * The same, sent further on its way: an ease begun anew stands still for its
+ * first frame, so it begins a frame in.
+ */
+export function easedOn(duration: number): WithTimingConfig {
+  const frame = 1000 / 60 / duration
+  return {
+    duration,
+    easing: progress => {
+      'worklet'
+      return EASE_OUT(progress + frame)
+    },
+    reduceMotion: ReduceMotion.Never
+  }
+}
+
+/**
  * The `layout` of a view that slides over as `arrangement`, which names its
  * neighbours, changes; with Reduce Motion on it fades to its new place. None
  * on the web, whose layout animations compare places in the window: there
