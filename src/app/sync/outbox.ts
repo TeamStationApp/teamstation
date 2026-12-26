@@ -1,3 +1,5 @@
+import { asMaybe, asObject, asOptional, asString, asValue } from 'cleaners'
+
 import {
   liveEventsBody,
   parseStoredGame,
@@ -10,6 +12,7 @@ import {
   tagMetadata
 } from '../../common/eventTags'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
+import { playerAddToldWords } from '../../common/notifications'
 import {
   placeholderSuffix,
   placeholderTeamName
@@ -537,6 +540,11 @@ export interface OutboxNotice {
    * him reads the game again too.
    */
   reread?: true
+  /**
+   * The write landed as asked: a confirmation, and nothing needs reading
+   * again.
+   */
+  added?: true
 }
 
 /** What one landing found to do once its transaction commits. */
@@ -857,6 +865,14 @@ function knownGumboId(
     .map(Number)
     .find(id => Number.isSafeInteger(id) && id > 0)
 }
+
+/** The notice an existing player's add was answered with: who was told. */
+const asAddNotice = asMaybe(
+  asObject({
+    requestId: asString,
+    told: asOptional(asValue('guardians', 'player', 'coaches'))
+  })
+)
 
 function namesOfRow(row: OutboxRow): DeviceNames | undefined {
   if (row.names == null) return undefined
@@ -3381,7 +3397,10 @@ export class Outbox {
       await this.awaitsApproval(tx, call, row, later, landing)
       return
     }
-    if (call.kind === 'existingPlayer') await this.foundAdded(tx, call)
+    if (call.kind === 'existingPlayer') {
+      this.toldOfAdd(call, row, answer, landing)
+      await this.foundAdded(tx, call)
+    }
     if (call.kind === 'existingPlayer' && call.teamId != null) {
       await this.landedPlayer(
         tx,
@@ -3401,6 +3420,34 @@ export class Outbox {
     const localId = row == null ? undefined : localIdOfRow(row.id)
     if (localId != null && typeof entry.gumboId === 'number')
       await tx.landPlayer(localId, entry.gumboId, JSON.stringify(entry))
+  }
+
+  /**
+   * Somebody who exists landed on a team or a game, and the server told his
+   * guardians, him or his coaches: the open screen says who. Nothing is said
+   * of a send whose caller waited for this answer, which says it itself.
+   */
+  private toldOfAdd(
+    call: Extract<QueuedCall, { kind: 'existingPlayer' }>,
+    row: OutboxRow | undefined,
+    answer: unknown,
+    landing: Landing
+  ): void {
+    if (row == null || this.direct.has(row.id) || !isJson(answer)) return
+    const notice = asAddNotice(answer.notice)
+    if (notice == null) return
+    const { userId } = (call.body ?? {}) as Json
+    const name =
+      (typeof userId === 'string' ? call.names?.[userId] : undefined) ??
+      answer.shortName
+    if (typeof name !== 'string') return
+    landing.notices.push({
+      ...(call.teamId == null
+        ? { gameId: call.gameId }
+        : { teamId: call.teamId }),
+      message: `${name} was added. ${playerAddToldWords(notice.told)}`,
+      added: true
+    })
   }
 
   /**

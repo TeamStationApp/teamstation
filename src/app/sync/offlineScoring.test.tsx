@@ -160,6 +160,17 @@ function dictateTo(
   throw new Error('Missing dictated scoring callback')
 }
 
+/** Counts the reads of default lineups, which a screen makes as it opens a game. */
+function opensOf(client: CachingClient): { count: number } {
+  const opens = { count: 0 }
+  const read = client.defaultLineup.bind(client)
+  client.defaultLineup = async (...args) => {
+    opens.count++
+    return await read(...args)
+  }
+  return opens
+}
+
 describe('scoring an upcoming game on the phone with no signal (S6)', function () {
   let dir: string
   let executors: SqlExecutor[]
@@ -889,6 +900,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
   })
   it('says on Coach Game when another device changed the lineup later, and shows theirs (newer)', async function () {
     const { client, net, rows } = await preparedPhone()
+    const opens = opensOf(client)
     const host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -922,6 +934,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     await click('Save Rosters')
     await settle(50)
     expect(document.body.textContent).not.includes(NEWER_LINEUP_MESSAGE)
+    const before = opens.count
     net.offline = false
     net.newer = true
     client.wakeOutbox(true)
@@ -931,6 +944,137 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     await settle(100)
     expect(await rows()).deep.equals([])
     expect(document.body.textContent).includes(NEWER_LINEUP_MESSAGE)
+    expect(opens.count, 'the game is read again').greaterThan(before)
+  })
+
+  describe('who was told of an existing player added with no signal', function () {
+    const TOLD = 'Mookie B was added. Their guardians were notified.'
+    const member = userIdOfGumbo(SERVER_GUMBO)
+    type Prepared = Awaited<ReturnType<typeof preparedPhone>>
+
+    /** The add as either screen makes it, queued on the phone. */
+    async function addOffline({ client, net }: Prepared): Promise<void> {
+      net.playerAddNotice = { requestId: 'req_1', told: 'guardians' }
+      net.offline = true
+      await act(async () => {
+        await client.addExistingRosterPlayer(
+          'home',
+          { userId: member, jersey: null, positions: [] },
+          { background: true, deviceNames: { [member]: 'Mookie B' } }
+        )
+        await client.drainOutbox()
+      })
+      await settle(50)
+    }
+    /** The signal is back, and the add lands. */
+    async function land({ client, net, rows }: Prepared): Promise<void> {
+      net.offline = false
+      client.wakeOutbox(true)
+      await act(async () => {
+        await client.drainOutbox()
+      })
+      await settle(50)
+      expect(await rows()).deep.equals([])
+    }
+    async function openCoachGame(client: CachingClient): Promise<void> {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <GestureHandlerRootView>
+              <CoachGameScreen
+                client={client}
+                gameId="g1"
+                teamId="home"
+                onExit={() => undefined}
+              />
+            </GestureHandlerRootView>
+          </ThemeProvider>
+        )
+      })
+      for (let i = 0; i < 100 && !hasLabel('Save Rosters'); i++)
+        await settle(10)
+    }
+    /** The confirmation on show, not one sinking away. */
+    const toast = (): string | null | undefined =>
+      document.querySelector(
+        '[data-testid="notice-toast"]:not([aria-hidden="true"])'
+      )?.textContent
+
+    it('is said on the scoring screen once the add lands, with nothing read again', async function () {
+      const phone = await preparedPhone()
+      const opens = opensOf(phone.client)
+      await open(phone.client)
+      const before = opens.count
+      expect(before, 'opening reads the default lineups').greaterThan(0)
+      await addOffline(phone)
+      expect(status()).equals(OFFLINE_BANNER)
+      expect(document.body.textContent).not.includes('was added')
+      await land(phone)
+      expect(status()).equals(TOLD)
+      expect(opens.count).equals(before)
+    })
+
+    it('is a confirmation on Coach Game, and leaves a staged lineup alone', async function () {
+      const phone = await preparedPhone()
+      const opens = opensOf(phone.client)
+      await openCoachGame(phone.client)
+      await click('Lineup')
+      const order = (): Array<string | null> =>
+        [...document.querySelectorAll('[aria-label^="Reorder "]')].map(node =>
+          node.getAttribute('aria-label')
+        )
+      const leadoff = document.querySelector<HTMLElement>(
+        '[aria-label^="Reorder "]'
+      )!
+      for (const key of ['Enter', 'ArrowDown', 'Enter'])
+        await act(async () => {
+          leadoff.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key, bubbles: true })
+          )
+        })
+      await settle()
+      const staged = order()
+      const before = opens.count
+      await addOffline(phone)
+      expect(toast()).equals(undefined)
+      await land(phone)
+      expect(toast()).equals(TOLD)
+      expect(opens.count, 'the game is not read again').equals(before)
+      expect(order()).deep.equals(staged)
+      expect(
+        document
+          .querySelector('[aria-label="Save Rosters"]')
+          ?.getAttribute('aria-disabled')
+      ).not.equals('true')
+    })
+
+    it('waits for Player Settings to close on Coach Game, and stands five seconds from then', async function () {
+      this.timeout(20000)
+      const phone = await preparedPhone()
+      await openCoachGame(phone.client)
+      await addOffline(phone)
+      await click('Roster')
+      const player = document.querySelector<HTMLElement>(
+        '[data-testid="Edit roster players"] [aria-label$="edit settings"]'
+      )!
+      await click(player.getAttribute('aria-label')!)
+      expect(document.body.textContent).includes('— Settings')
+      await land(phone)
+      await settle(1500)
+      expect(toast(), 'behind the open sheet').equals(undefined)
+      await click('Cancel')
+      const closedAt = Date.now()
+      await settle(50)
+      expect(document.body.textContent).not.includes('— Settings')
+      expect(toast()).equals(TOLD)
+      await settle(4500 - (Date.now() - closedAt))
+      expect(toast(), 'its five seconds start as the sheet closes').equals(TOLD)
+      await settle(1000)
+      expect(toast()).equals(undefined)
+    })
   })
 
   it('says on the scoring screen when another device changed a lineup queued here later (newer)', async function () {

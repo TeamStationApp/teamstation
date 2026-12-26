@@ -40930,6 +40930,107 @@
       "file": "e2e/tests/platform/dump-world/sign-in.e2e.ts"
     },
     {
+      "id": "platform/existing-player/coach-game-add#told-after-offline",
+      "title": "A coach adds an existing player with no network, from Coach Game and from scoring, and is told who was notified once the add is sent, on the app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/app/sync/outbox.ts",
+        "src/app/sync/useOffline.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/existing-player/coach-game-add",
+      "file": "e2e/tests/platform/existing-player/coach-game-add.e2e.ts"
+    },
+    {
+      "id": "platform/existing-player/coach-game-add#told-on-scoring-after-offline",
+      "title": "A coach adds an existing player with no network, from Coach Game and from scoring, and is told who was notified once the add is sent, on the app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/app/sync/outbox.ts",
+        "src/app/sync/useOffline.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/existing-player/coach-game-add",
+      "file": "e2e/tests/platform/existing-player/coach-game-add.e2e.ts"
+    },
+    {
       "id": "platform/existing-player/native-adds#guardian-rejects-add",
       "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
       "kind": "e2e",
@@ -59897,6 +59998,78 @@
       "sendsNoMail": true,
       "spec": "scoring/coach-game/dictated-lineup",
       "file": "e2e/tests/scoring/coach-game/dictated-lineup.e2e.ts"
+    },
+    {
+      "id": "scoring/coach-game/header-notices#conflict-then-read-again",
+      "title": "Coach Game's notices stand over its header and move nothing: a swap that reads the game again, a refused lineup, and another device's save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/scoring/ScoringNoticeBar.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/header-notices",
+      "file": "e2e/tests/scoring/coach-game/header-notices.e2e.ts"
+    },
+    {
+      "id": "scoring/coach-game/header-notices#read-again",
+      "title": "Coach Game's notices stand over its header and move nothing: a swap that reads the game again, a refused lineup, and another device's save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/scoring/ScoringNoticeBar.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/header-notices",
+      "file": "e2e/tests/scoring/coach-game/header-notices.e2e.ts"
     },
     {
       "id": "scoring/coach-game/roster-player-settings#jersey-saved-and-reopened",

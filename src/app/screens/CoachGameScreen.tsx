@@ -357,7 +357,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const rosteredRequests = useRef(0)
   // A save already shown that the server would not take once it was sent
   // (another device changed that lineup later), or an add that waits on
-  // approval: said here, and the game read again to show the server's.
+  // approval: said here, and the game read again to show the server's. An
+  // add that landed is a confirmation, and reads nothing again: what the
+  // coach has staged stays.
   const teams = state?.session.gameData.teams
   const outboxNotice = useOutboxNotice(
     client,
@@ -366,8 +368,12 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   )
   useEffect(() => {
     if (outboxNotice == null) return
-    setProblem(outboxNotice.text)
-    setReopened(value => value + 1)
+    if (outboxNotice.added)
+      setPlanNotice({ id: Date.now(), message: outboxNotice.text })
+    else {
+      setProblem(outboxNotice.text)
+      setReopened(value => value + 1)
+    }
     outboxNotice.dismiss()
   }, [outboxNotice])
 
@@ -1340,7 +1346,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           />
         </ScoringSheet>
       )}
-      <SuccessToast notice={planNotice} />
+      {/* Held while Player Settings covers it, to show as that closes. */}
+      <SuccessToast notice={editingPlayer == null ? planNotice : undefined} />
       {asking != null && (
         <Modal
           transparent
