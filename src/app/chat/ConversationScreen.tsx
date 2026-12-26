@@ -671,9 +671,12 @@ export function ConversationScreen(
   // arrives again.
   const drawnHistory = useRef<DrawnHistory>({ ids: new Set(), newest: 0 })
   const settledHistory = useRef(false)
-  // Messages about to grow in, until when each may be drawn first to do so.
+  // Messages about to come, until when each may be drawn first to do so.
   const arriving = useRef(new Map<string, number>())
-  const growingRows = useRef(new Set<string>())
+  // Until when growth at the end is a message's coming, which a follower rides.
+  const ridesUntil = useRef(0)
+  /** When the history first had something to show. */
+  const openedAt = useRef<number | undefined>(undefined)
   // The view the history's crossfade is about to put on show.
   const nextView = useRef<ConversationView | undefined>(undefined)
   const [resting, setResting] = useState<Resting>(NONE_REST)
@@ -771,7 +774,7 @@ export function ConversationScreen(
     ) {
       // What was drawn is hidden: the new view takes its place whole, unseen,
       // and the room of a draft that was sent goes with it.
-      setHeldEnd(undefined)
+      dropRoom.current()
       setResting('all')
       setView(next)
       return
@@ -780,6 +783,15 @@ export function ConversationScreen(
     const arrive = (): void => {
       if (change.how !== 'arrive') return
       const until = Date.now() + ARRIVAL_MS
+      ridesUntil.current = until
+      // One's own comes a moment before its draft clears.
+      if (
+        draftOwner.isSending(conversationId) &&
+        next.messages.some(
+          message => message.mine && change.ids.includes(message.id)
+        )
+      )
+        draftSent.current()
       for (const id of change.ids) arriving.current.set(id, until)
     }
     if (
@@ -811,6 +823,8 @@ export function ConversationScreen(
     committed.current += 1
     if (view == null) return
     const { current: drawn } = drawnHistory
+    // The first of it that shows, not the first that is followed.
+    if (view.messages.length > 0) openedAt.current ??= Date.now()
     for (const message of view.messages) {
       // The list gives a row it has not measured its estimated height.
       if (!drawn.ids.has(message.id) && arriving.current.has(message.id))
@@ -1055,49 +1069,96 @@ export function ConversationScreen(
       props.active !== false && mentionChoosing == null && reacting == null
   })
   const { endPadding, managesEndInset } = keyboard
-  // Until when a shorter composer band is a sent draft's room closing.
-  const sentUntil = useRef(0)
-  // With Reduce Motion on, that room stays until the rows have faded out for
-  // the message, which then takes their new places with them.
+  // The room a sent draft's composer gives up stays at the end of the history
+  // until its message has ridden into place, and then goes without moving a
+  // row. With Reduce Motion on, that is once the rows have faded out for the
+  // message, which then takes their new places with them.
   const [heldEnd, setHeldEnd] = useState<number>()
+  // Where the band's own closing will leave the end; and whether the rows are
+  // in the places that gives them.
+  const room = useRef<
+    { to: number; there: boolean; late?: boolean } | undefined
+  >(undefined)
   useEffect(() => {
     if (heldEnd == null) return
-    // No message came: the rows move unseen all the same.
     const timer = setTimeout(() => {
-      crossfadeHistory.current(() => {
-        setHeldEnd(undefined)
-      })
+      if (reducedNow.current) {
+        // No message came: the rows move unseen all the same.
+        crossfadeHistory.current(() => {
+          setHeldEnd(undefined)
+        })
+      } else if (room.current != null) {
+        room.current.late = true
+        // One who has scrolled away meanwhile is left there.
+        room.current.there ||= !readsAtEnd()
+        if (room.current.there) roomGoes.current()
+        else followGrowth.current(true)
+      }
     }, SENT_MS)
     return () => {
       clearTimeout(timer)
     }
   }, [heldEnd])
   const contentBottom = Math.max(viewport.contentBottom, heldEnd ?? 0)
-  /** A follower's own message is on its way, and its draft about to clear. */
-  const draftSent = (): void => {
-    if (!followsNewest()) return
-    sentUntil.current = Date.now() + SENT_MS
-    // The phones' list pads its own end (`onComposerLayout`).
-    if (reducedNow.current && !managesEndInset) setHeldEnd(contentBottom)
+  // Both ends met: the band has closed as far as was foreseen, or as far as it
+  // will, and the rows stand.
+  const roomGoes = useRef<() => void>(() => {})
+  roomGoes.current = () => {
+    const held = room.current
+    const off = viewport.contentBottom - (held?.to ?? 0)
+    if (held?.there !== true || (off > 1 && held.late !== true)) return
+    room.current = undefined
+    setHeldEnd(undefined)
+    keyboard.giveUpRoom?.()
+    // The band did not close as was foreseen: a line somebody types, say.
+    if (Math.abs(off) > 1)
+      requestAnimationFrame(() => {
+        if (mounted.current && readsAtEnd()) followGrowth.current(true)
+      })
   }
-  const endedAt = useRef(contentBottom)
-  useLayoutEffect(() => {
-    const gone = endedAt.current - contentBottom
-    endedAt.current = contentBottom
-    if (
-      gone <= 0 ||
-      managesEndInset ||
-      reducedNow.current ||
-      Date.now() >= sentUntil.current ||
-      !followsNewest()
-    )
+  useEffect(() => {
+    roomGoes.current()
+  }, [viewport.contentBottom])
+  /** Gives the room up while nothing of the history shows. */
+  const dropRoom = useRef<() => void>(() => {})
+  dropRoom.current = () => {
+    setHeldEnd(undefined)
+    if (room.current == null) return
+    room.current = undefined
+    stopEase.current()
+    keyboard.giveUpRoom?.()
+    requestAnimationFrame(() => {
+      if (mounted.current && readsAtEnd()) followEnd()
+    })
+  }
+  // The least the composer has been, which is with nothing written in it.
+  const composerNode = useRef<React.ComponentRef<typeof View>>(null)
+  const previewNode = useRef<React.ComponentRef<typeof View>>(null)
+  const leastComposer = useRef<number | undefined>(undefined)
+  const composerHeight = (): number =>
+    (composerNode.current?.getBoundingClientRect().height ?? 0) -
+    composerSize.drawer
+  /** A follower's own message is on its way, and its draft about to clear. */
+  const draftSent = useRef<() => void>(() => {})
+  draftSent.current = () => {
+    if (room.current != null || heldEnd != null || !followsNewest()) return
+    if (reducedNow.current) {
+      // The phones' list pads its own end (`onComposerLayout`).
+      if (!managesEndInset) setHeldEnd(contentBottom)
       return
-    // The end has dropped by as much as the offset could: the rows are drawn
-    // where they were, and ease down as their message grows them up. That is
-    // the emptied field's one step; the band then closes the rest eased.
-    sentUntil.current = 0
-    slideHistory.current(-Math.min(gone, Math.max(0, scrolled.current.offset)))
-  }, [contentBottom, managesEndInset])
+    }
+    const least =
+      leastComposer.current ??
+      theme.rem(Math.max(2.75, 1.25 * window.fontScale + 1.5)) +
+        2 * theme.rem(theme.spaceXsRem)
+    const goes =
+      Math.max(0, composerHeight() - least) +
+      (previewNode.current?.getBoundingClientRect().height ?? 0)
+    if (goes < 1) return
+    room.current = { to: contentBottom - goes, there: false }
+    setHeldEnd(contentBottom)
+    keyboard.holdRoom?.()
+  }
   // Clearance the list keeps as a scroll inset instead of content padding.
   const insetOutsideContent = useCallback(
     (contentBottom: number): number =>
@@ -1284,15 +1345,17 @@ export function ConversationScreen(
   >(undefined)
   const lastScrollOffset = useRef(0)
   // The reader being eased clear of a band that newly covers them.
-  const readerEase = useRef<{ at: number; dirty: boolean } | undefined>(
-    undefined
-  )
+  const readerEase = useRef<
+    { at: number; to?: number; dirty: boolean } | undefined
+  >(undefined)
   const stopEase = useRef<() => void>(() => {})
   stopEase.current = () => {
     if (readerEase.current == null) return
     scrolled.current.offset = readerEase.current.at
     readerEase.current = undefined
     historyMotion.stop()
+    if (room.current != null) room.current.there = true
+    roomGoes.current()
   }
   // Android cuts a scroll that its content has not grown for yet, and says
   // nothing of it: the offset a clearance moved to is asked for again until
@@ -1364,29 +1427,40 @@ export function ConversationScreen(
   const followEnd = useCallback((): void => {
     scroller.current?.scrollToEnd({ animated: false })
   }, [])
-  const opened = useRef<{ id: string; at: number } | undefined>(undefined)
   /**
-   * Takes a following reader to the end the content has just grown to. An
-   * iPhone is told of the growth by JavaScript, all at once when that was busy,
-   * so a step a person would see is eased, and one already on its way goes on
-   * to the new end. What the opening still measures, what a hold hides or its
-   * end has just brought back, more than a screen, and Reduce Motion go there
-   * at once; so does Android, whose own scrolling already keeps up, and which
-   * an ease beside it would only make waver.
+   * Takes a following reader to the end the content has just grown to: the one
+   * thing that moves the rows for a message that comes, by one eased offset
+   * (`rideOffset`). The row is laid out whole below the end first, which moves
+   * nothing, so neither its height nor the room of its draft has a clock of its
+   * own; one already on its way goes on to the new end. An iPhone rides to any
+   * step a person would see. What the opening still measures, what a hold hides
+   * or its end has just brought back, more than a screen, and Reduce Motion go
+   * there at once; so does other growth on Android and the web, whose own
+   * scrolling already keeps up. `late` rides whatever is left of the way.
    */
-  const followGrowth = useRef<() => void>(() => {})
+  const followGrowth = useRef<(late?: boolean) => void>(() => {})
   // Where a follower was last taken, until the list hears of that scroll.
   const taken = useRef<{ heard: number | undefined; at: number } | undefined>(
     undefined
   )
-  followGrowth.current = () => {
-    if (opened.current?.id !== conversationId)
-      opened.current = { id: conversationId, at: Date.now() }
-    const { content, height } = scrolled.current
-    const to = Math.max(0, content - height)
+  followGrowth.current = (late = false) => {
+    const web = Platform.OS === 'web'
+    // A browser lays the end out before it says so.
+    const live = web
+      ? readMessageScrollPosition(scroller.current, new Map())
+      : undefined
+    const { content, height } = live?.geometry ?? scrolled.current
+    // Less what a sent draft's room is about to give back: told from the
+    // first, no row goes further than its place.
+    const held = room.current
+    const to = Math.max(
+      0,
+      content - height - (held == null ? 0 : contentBottom - held.to)
+    )
     const heard = scroller.current?.state()?.scroll
     const from =
       readerEase.current?.at ??
+      live?.offset ??
       (taken.current != null && taken.current.heard === heard
         ? taken.current.at
         : (heard ?? scrolled.current.offset))
@@ -1396,35 +1470,54 @@ export function ConversationScreen(
         scrolled.current.offset = to
       }
       taken.current = { heard: scroller.current?.state()?.scroll, at: to }
+      if (room.current != null) room.current.there = true
+      roomGoes.current()
     }
+    const rides =
+      late ||
+      held != null ||
+      readerEase.current != null ||
+      Date.now() < ridesUntil.current
     if (
-      Platform.OS !== 'ios' ||
+      (Platform.OS !== 'ios' && !rides) ||
       reducedNow.current ||
       !paneActive.current ||
       menuReading.current != null ||
       height <= 0 ||
-      Date.now() - opened.current.at < OPENING_MS ||
+      Date.now() - (openedAt.current ?? Infinity) < OPENING_MS ||
       isHeld() ||
       Date.now() - heldRows.endedAt.current < HOLD_LAID_MS ||
-      to - from > height ||
-      (readerEase.current == null && to - from <= FOLLOW_STEP) ||
-      to <= from
+      Math.abs(to - from) > height ||
+      (readerEase.current == null && Math.abs(to - from) <= 1) ||
+      (!rides && to - from <= FOLLOW_STEP) ||
+      (held == null && to <= from)
     ) {
-      followEnd()
+      if (held == null) followEnd()
+      else scroller.current?.scrollTo({ y: to, animated: false })
       land()
       return
     }
+    if (readerEase.current?.to === to) return
     readerEase.current = {
       at: from,
+      to,
       dirty: readerEase.current?.dirty === true
     }
-    historyMotion.easeOffset(
+    const [list, inner] = [
+      scroller.current?.getNativeScrollRef(),
+      scroller.current?.getInnerViewRef()
+    ]
+    historyMotion.rideOffset(
+      web || list == null || inner == null
+        ? undefined
+        : { list, content: inner },
       from,
       to,
       y => {
         if (readerEase.current == null) return
         readerEase.current.at = y
-        scroller.current?.scrollTo({ y, animated: false })
+        if (web || list == null || inner == null)
+          scroller.current?.scrollTo({ y, animated: false })
       },
       () => {
         const dirty = readerEase.current?.dirty === true
@@ -3862,7 +3955,7 @@ export function ConversationScreen(
       return await engine.sendText(conversationId, body, quote)
     }
     const finish = (success: boolean, error?: unknown): void => {
-      if (success && submitted.editing == null) draftSent()
+      if (success && submitted.editing == null) draftSent.current()
       const next = draftOwner.finish(conversationId, submission, success, error)
       if (
         success &&
@@ -4618,12 +4711,7 @@ export function ConversationScreen(
         arrives={() => {
           const until = arriving.current.get(message.id)
           arriving.current.delete(message.id)
-          const comes = until != null && Date.now() < until
-          if (comes && !reducedNow.current) growingRows.current.add(message.id)
-          return comes
-        }}
-        onStanding={() => {
-          growingRows.current.delete(message.id)
+          return until != null && Date.now() < until
         }}
       >
         {hides => (
@@ -4637,8 +4725,7 @@ export function ConversationScreen(
             collapsable={false}
             onLayout={event => {
               const { height } = event.nativeEvent.layout
-              // A row still growing in is as tall as the list sees it drawn.
-              if (height > 0 && !growingRows.current.has(message.id))
+              if (height > 0)
                 scroller.current?.reportRowHeight(message.id, height + rowGap)
               acts.current?.rowPlaced(message.id)
             }}
@@ -4844,6 +4931,14 @@ export function ConversationScreen(
                   const { content, height } = at.geometry
                   const short = content - height - at.offset - by
                   if (short > FOLLOW_THRESHOLD) return
+                  if (
+                    readerEase.current != null ||
+                    Date.now() < ridesUntil.current
+                  ) {
+                    holdGrowth()
+                    followGrowth.current()
+                    return
+                  }
                   followEnd()
                   // One a little short of the end is eased there as well.
                   if (
@@ -5307,6 +5402,17 @@ export function ConversationScreen(
                 : { height, drawer }
             )
             keyboard.onComposerLayout(event)
+            const written =
+              text !== '' ||
+              picked.length > 0 ||
+              replyTo != null ||
+              editing != null
+            const composer = composerNode.current?.getBoundingClientRect()
+            if (!written && drawer === 0 && (composer?.height ?? 0) > 0)
+              leastComposer.current = Math.min(
+                leastComposer.current ?? Infinity,
+                composer!.height
+              )
           }}
           style={{
             position: 'absolute',
@@ -5321,34 +5427,36 @@ export function ConversationScreen(
             shown={draftPreview.preview != null}
             resizes
           >
-            <Card flush>
-              <CardThemeScope>
-                <ChatCrossfade
-                  inTurn
-                  id={
-                    draftPreview.preview == null
-                      ? undefined
-                      : JSON.stringify([
-                          draftPreview.preview.url,
-                          draftPreview.preview.siteName,
-                          draftPreview.preview.title,
-                          draftPreview.preview.description
-                        ])
-                  }
-                >
-                  {draftPreview.preview != null && (
-                    <ChatLinkPreviewCard
-                      preview={draftPreview.preview}
-                      onDismiss={() => {
-                        draftOwner.discardRetry(conversationId)
-                        draftPreview.handleDismiss()
-                      }}
-                      loadThumbnail={engine.openPreviewThumbnail}
-                    />
-                  )}
-                </ChatCrossfade>
-              </CardThemeScope>
-            </Card>
+            <View ref={previewNode}>
+              <Card flush>
+                <CardThemeScope>
+                  <ChatCrossfade
+                    inTurn
+                    id={
+                      draftPreview.preview == null
+                        ? undefined
+                        : JSON.stringify([
+                            draftPreview.preview.url,
+                            draftPreview.preview.siteName,
+                            draftPreview.preview.title,
+                            draftPreview.preview.description
+                          ])
+                    }
+                  >
+                    {draftPreview.preview != null && (
+                      <ChatLinkPreviewCard
+                        preview={draftPreview.preview}
+                        onDismiss={() => {
+                          draftOwner.discardRetry(conversationId)
+                          draftPreview.handleDismiss()
+                        }}
+                        loadThumbnail={engine.openPreviewThumbnail}
+                      />
+                    )}
+                  </ChatCrossfade>
+                </CardThemeScope>
+              </Card>
+            </View>
           </Reveal>
           <Reveal
             key={`${conversationId}:typing`}
@@ -5375,96 +5483,98 @@ export function ConversationScreen(
             shown={banner == null}
             still={!swapping}
           >
-            <Composer
-              key={conversationId}
-              files={files}
-              onOpenAttachments={() => {
-                if (viewport.attachmentHandoff) return
-                setHandoffWidth(viewport.dockedKeyboardWidth)
-                if (viewport.dockedKeyboardWidth != null)
-                  keyboard.holdKeyboardInset?.()
-              }}
-              picker={composerPicker}
-              onPickerChange={setComposerPicker}
-              attachmentPanelHeight={viewport.attachmentPanelHeight}
-              returnToKeyboard={viewport.returnToKeyboard}
-              returningToKeyboard={viewport.returningToKeyboard}
-              registerFocus={registerComposerFocus}
-              onRead={() => {
-                if (
-                  attentionSession.current == null ||
-                  isHeld() ||
-                  props.active === false ||
-                  !readableNow() ||
-                  isRestoringPopupFocus()
-                )
-                  return
-                readRevision.current =
-                  view.conversation.preferences?.manualUnreadRevision ?? 0
-                engine
-                  .markRead(conversationId, readRevision.current)
-                  .then(clearOnRead(conversationId))
-                  .catch(() => undefined)
-              }}
-              text={text}
-              onText={onText}
-              enabled={view.composer === 'enabled'}
-              asleep={props.active === false}
-              sending={sending}
-              preparing={preparing > 0}
-              context={
-                editing != null
-                  ? {
-                      kind: 'edit',
-                      saving: savingEdit,
-                      hasAttachments: editing.attachments.length > 0
-                    }
-                  : replyTo != null
+            <View ref={composerNode} collapsable={false}>
+              <Composer
+                key={conversationId}
+                files={files}
+                onOpenAttachments={() => {
+                  if (viewport.attachmentHandoff) return
+                  setHandoffWidth(viewport.dockedKeyboardWidth)
+                  if (viewport.dockedKeyboardWidth != null)
+                    keyboard.holdKeyboardInset?.()
+                }}
+                picker={composerPicker}
+                onPickerChange={setComposerPicker}
+                attachmentPanelHeight={viewport.attachmentPanelHeight}
+                returnToKeyboard={viewport.returnToKeyboard}
+                returningToKeyboard={viewport.returningToKeyboard}
+                registerFocus={registerComposerFocus}
+                onRead={() => {
+                  if (
+                    attentionSession.current == null ||
+                    isHeld() ||
+                    props.active === false ||
+                    !readableNow() ||
+                    isRestoringPopupFocus()
+                  )
+                    return
+                  readRevision.current =
+                    view.conversation.preferences?.manualUnreadRevision ?? 0
+                  engine
+                    .markRead(conversationId, readRevision.current)
+                    .then(clearOnRead(conversationId))
+                    .catch(() => undefined)
+                }}
+                text={text}
+                onText={onText}
+                enabled={view.composer === 'enabled'}
+                asleep={props.active === false}
+                sending={sending}
+                preparing={preparing > 0}
+                context={
+                  editing != null
                     ? {
-                        kind: 'reply',
-                        name: nameOf(
-                          view.messages.find(
-                            message => message.id === replyTo.id
-                          ) ?? { ...replyTo, senderName: undefined }
-                        ),
-                        snippet: replyExcerpt(
-                          view.messages.find(
-                            message => message.id === replyTo.id
-                          )
-                        ),
-                        hold,
-                        from
+                        kind: 'edit',
+                        saving: savingEdit,
+                        hasAttachments: editing.attachments.length > 0
                       }
-                    : undefined
-              }
-              shortcutsActive={shortcutsActive}
-              onEditLatest={editLatest}
-              onInterruptShortcut={() => {
-                shortcutRevision.current++
-              }}
-              onCancelContext={() => {
-                if (editingNow.current != null) cancelEditing()
-                else {
-                  replyNow.current = undefined
-                  setReplyTo(undefined)
+                    : replyTo != null
+                      ? {
+                          kind: 'reply',
+                          name: nameOf(
+                            view.messages.find(
+                              message => message.id === replyTo.id
+                            ) ?? { ...replyTo, senderName: undefined }
+                          ),
+                          snippet: replyExcerpt(
+                            view.messages.find(
+                              message => message.id === replyTo.id
+                            )
+                          ),
+                          hold,
+                          from
+                        }
+                      : undefined
                 }
-              }}
-              attachments={picked}
-              onRemoveAttachment={index => {
-                if (editingNow.current != null) return
-                const next = pickedNow.current.filter((_, at) => at !== index)
-                pickedNow.current = next
-                setPicked(next)
-              }}
-              sources={files.PICK_SOURCES}
-              onAttach={source => {
-                prepareFiles(
-                  async remaining => await files.pickFiles(source, remaining),
-                  'picker'
-                )
-              }}
-              onSend={send}
-            />
+                shortcutsActive={shortcutsActive}
+                onEditLatest={editLatest}
+                onInterruptShortcut={() => {
+                  shortcutRevision.current++
+                }}
+                onCancelContext={() => {
+                  if (editingNow.current != null) cancelEditing()
+                  else {
+                    replyNow.current = undefined
+                    setReplyTo(undefined)
+                  }
+                }}
+                attachments={picked}
+                onRemoveAttachment={index => {
+                  if (editingNow.current != null) return
+                  const next = pickedNow.current.filter((_, at) => at !== index)
+                  pickedNow.current = next
+                  setPicked(next)
+                }}
+                sources={files.PICK_SOURCES}
+                onAttach={source => {
+                  prepareFiles(
+                    async remaining => await files.pickFiles(source, remaining),
+                    'picker'
+                  )
+                }}
+                onSend={send}
+              />
+            </View>
           </Reveal>
           <Reveal
             key={`${conversationId}:banner`}

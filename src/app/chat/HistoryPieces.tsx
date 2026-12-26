@@ -6,22 +6,23 @@ import { ChatPresence } from './ChatPresence'
 import { HeldRow } from './HeldContent'
 
 /**
- * A row of the history. One that `arrives` as it is first drawn grows in from
- * nothing, the gap above it with it, and then stands.
+ * A row of the history. One that `arrives` as it is first drawn is there whole
+ * at once, below the end the reader is at, and only fades in: what brings it
+ * into view is the one ride of the offset (`rideOffset`). Grown there step by
+ * step, its height and the offset would each move the rows by a clock of its
+ * own.
  */
 export function HistoryRow(props: {
   /** Read once, as it is first drawn. */
   arrives: () => boolean
   /** The room above it. The list leaves none: a row could not grow into it. */
   gap: number
-  onStanding: () => void
   /** The number of the view the row was drawn from. */
   from: number | undefined
   /** Given the style of the row's own view while the chat is held back. */
   children: (hides: StyleProp<ViewStyle>) => React.ReactNode
 }): React.ReactElement {
   const [arrives] = useState(props.arrives)
-  const [stands, setStands] = useState(false)
   const row = (
     <HeldRow from={props.from} style={{ paddingTop: props.gap }}>
       {props.children}
@@ -29,16 +30,7 @@ export function HistoryRow(props: {
   )
   if (!arrives) return row
   return (
-    <Reveal
-      testID="chat-arriving-row"
-      appear
-      // Standing, it leaves each change inside it to that change's own motion.
-      still={stands}
-      onShown={() => {
-        setStands(true)
-        props.onStanding()
-      }}
-    >
+    <Reveal testID="chat-arriving-row" appear still>
       {row}
     </Reveal>
   )
