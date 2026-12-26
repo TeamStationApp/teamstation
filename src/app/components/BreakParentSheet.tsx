@@ -4,8 +4,9 @@ import { Pressable, Text, View } from 'react-native'
 import type { ParentPreview } from '../../common/groupLinks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
-import { Expanding } from './Expanding'
+import { EasedSwap } from './EasedSwap'
 import { Modal } from './Modal'
+import { SteadyButton } from './SteadyButton'
 import { useMotionPreference } from './useMotionPreference'
 
 export interface BreakParentSheetProps {
@@ -35,7 +36,7 @@ export function BreakParentSheet(
   const {
     preview,
     busy = false,
-    error,
+    error = '',
     onBreak,
     onKeep,
     title = 'Review relationship changes',
@@ -83,16 +84,17 @@ export function BreakParentSheet(
               {line}
             </Text>
           ))}
-          <Expanding
+          <EasedSwap
             testID="break-parent-error"
-            open={error != null && error !== ''}
+            id={error}
+            open={error !== ''}
             gap={theme.rem(theme.spaceSmRem)}
           >
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
-          </Expanding>
-          <Button
+          </EasedSwap>
+          <SteadyButton
             label={confirmLabel}
             color={danger ? theme.dangerColor : undefined}
             busy={busy}

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import { type LeavingEntry, useLeaving } from './Reveal'
 
-/** The rows that fill a phone's screen: only these move as a list changes. */
-export const SCREENFUL = 8
+/** The rows that fill a tall phone's screen: only these move as a list changes. */
+export const SCREENFUL = 10
 /** A little past the time a row takes to grow in (`Reveal`). */
 export const GROWN_MS = 300
 
@@ -62,9 +62,11 @@ export function useScreenful<T>(
     }
   }, [whole, items])
   const { entries, gone } = useLeaving(drawn, keyOf)
+  // The rows leaving above one that comes give their room up to it.
+  let standing = 0
   const near = entries.map((entry, index) => ({
     ...entry,
-    near: index < size
+    near: (entry.shown ? standing++ : index) < size
   }))
   useEffect(() => {
     for (const entry of near) if (!entry.shown && !entry.near) gone(entry.key)

@@ -227,6 +227,30 @@ describe('a player’s settings form', function () {
     expect(text()).includes('Saved.')
   })
 
+  it('gives no name fields after a save to a reader whose roster had none', async function () {
+    await render(
+      <PlayerSettingsTab
+        client={settingsClient([jordan], [], settings => ({
+          ...jordan,
+          jersey: settings.jersey ?? jordan.jersey,
+          nameDetails: {
+            firstName: 'Mookie',
+            lastName: 'Betts',
+            displayName: 'Mookie Betts'
+          }
+        }))}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+      />
+    )
+    expect(document.querySelector('[aria-label="First name"]')).equals(null)
+    await type('Jersey number', '14')
+    await press('Save')
+    expect(text()).includes('Saved.')
+    expect(document.querySelector('[aria-label="First name"]')).equals(null)
+    expect(saveDisabled()).equals(true)
+  })
+
   it('preserves complete legacy names when either or both imported parts are absent', async function () {
     for (const parts of [
       { firstName: 'Mookie', lastName: null },

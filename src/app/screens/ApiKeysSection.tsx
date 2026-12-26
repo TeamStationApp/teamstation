@@ -3,13 +3,9 @@ import { Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { type ApiKey, secretPreview } from '../../common/apiKeys'
-import {
-  ButtonIcon,
-  DangerText,
-  ListCard,
-  ListRow,
-  SectionHeader
-} from '../components'
+import { ButtonIcon, DangerText, ListRow, SectionHeader } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
+import { MotionListCard } from '../components/MotionListCard'
 import { useSceneShown } from '../components/sceneShown'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { lstrings, sprintf } from '../locales/strings'
@@ -30,11 +26,16 @@ export interface ApiKeysSectionProps {
  * deleted from the red Delete at its right, after the confirmation sheet a
  * field delete uses. The keys are read whenever Account opens, so a key made
  * on Create API key is here when Back returns.
+ *
+ * A letter typed in a field of the Account page does not draw it again.
  */
-export function ApiKeysSection(props: ApiKeysSectionProps): React.ReactElement {
+export const ApiKeysSection = React.memo(function ApiKeysSection(
+  props: ApiKeysSectionProps
+): React.ReactElement {
   const { client, onCreate, copy = copyToClipboard } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
   const [keys, setKeys] = useState<ApiKey[]>()
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
@@ -72,7 +73,7 @@ export function ApiKeysSection(props: ApiKeysSectionProps): React.ReactElement {
   return (
     <View style={styles.section}>
       <SectionHeader title={lstrings.account_api_keys} />
-      <ListCard>
+      <MotionListCard quiet>
         {(keys ?? []).map(key => (
           <ListRow
             key={key.id}
@@ -131,25 +132,26 @@ export function ApiKeysSection(props: ApiKeysSectionProps): React.ReactElement {
           />
         ))}
         <ListRow
+          key="create"
           title={lstrings.account_api_key_create}
           emblemIcon="key"
           onPress={onCreate}
         />
-      </ListCard>
-      {copiedKey != null && (
+      </MotionListCard>
+      <EasedSwap id={copied} open={copiedKey != null} gap={gap}>
         <Text accessibilityLiveRegion="polite" style={styles.note}>
-          {sprintf(lstrings.account_api_key_copied, copiedKey.name)}
+          {sprintf(lstrings.account_api_key_copied, copiedKey?.name ?? '')}
         </Text>
-      )}
-      {error !== '' && (
+      </EasedSwap>
+      <EasedSwap id={error} open={error !== ''} gap={gap}>
         <Text accessibilityLiveRegion="polite" style={styles.error}>
           {error}
         </Text>
-      )}
+      </EasedSwap>
       {confirm.sheet}
     </View>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   section: {

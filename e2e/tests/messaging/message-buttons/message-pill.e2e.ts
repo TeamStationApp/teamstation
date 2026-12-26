@@ -186,14 +186,18 @@ async function heroPlacement(
     `(() => {
       const pill = document.querySelector('[data-testid="person-message"]')
       const heading = [...document.querySelectorAll('[role="heading"]')].find(n => n.textContent === ${scriptLiteral(name)})
-      const row = heading?.parentElement?.parentElement
+      // The row is what holds the name and not the pill, however deep in it
+      // the name is; what holds both is the card, or, with the pill outside
+      // it, the page, which holds the tabs and the roles as well.
+      let row = heading
+      while (row?.parentElement != null && !row.parentElement.contains(pill)) row = row.parentElement
       const card = row?.parentElement
       const roles = [...document.querySelectorAll('div')].find(n => n.textContent === 'TEAM ROLES')
       if (pill == null || row == null || card == null) return { inCard: false, below: false, right: false, above: false }
       const p = pill.getBoundingClientRect()
       const r = row.getBoundingClientRect()
       return {
-        inCard: card.contains(pill) && !row.contains(pill),
+        inCard: card.querySelector('[role="tablist"]') == null && (roles == null || !card.contains(roles)),
         below: p.top >= r.bottom,
         right: Math.abs(p.right - r.right) < 2,
         above: roles == null || (pill.compareDocumentPosition(roles) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0

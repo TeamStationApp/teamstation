@@ -18,8 +18,10 @@ import { asGameScheduling } from '../../common/gameApprovals'
 import type { GroupRef } from '../../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { onSteadyClock } from '../../test/steadyClock'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -214,6 +216,9 @@ function nonMemberClient(follows = true): {
   return { client, asked }
 }
 
+// Its waits are counted in frames drawn, however busy the machine is.
+onSteadyClock()
+
 describe('a non-member’s team page', function () {
   async function team(
     initialTab: string,
@@ -251,6 +256,8 @@ describe('a non-member’s team page', function () {
         }}
       />
     )
+    // "Loading…" fades out before the tab is drawn.
+    await motionSettled(250)
     return { asked, opened, players }
   }
 
@@ -516,7 +523,10 @@ describe('the team card’s right-hand column', function () {
     const name = [...document.querySelectorAll<HTMLElement>('div')].find(
       node => node.textContent === 'Demo Hawks'
     )!
-    expect(getComputedStyle(name.parentElement!).flexGrow).equals('1')
+    const rest = [...end.parentElement!.children].find(child =>
+      child.contains(name)
+    )!
+    expect(getComputedStyle(rest).flexGrow).equals('1')
   })
 
   it('stacks the place over Follow for a non-member, and the place alone for a member', async function () {

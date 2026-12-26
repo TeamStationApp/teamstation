@@ -32,9 +32,15 @@ export function CardBand(props: {
   part: PinnedHead['cardBand']
   /** Outside a column with its gaps: none of them to reach over. */
   flat?: boolean
+  /**
+   * `content.ease` of the same head, for a card with boxes that ease: the
+   * page is then sized once as they end, not on every frame. The pills under
+   * the card still take the head's pin point with them on each.
+   */
+  ease?: PinnedHead['content']['ease']
   children: React.ReactNode
 }): React.ReactElement {
-  const { part, flat = false, children } = props
+  const { part, flat = false, ease, children } = props
   const styles = getStyles(useTheme())
   const { headerHeight } = useHeaderSlot()
   return (
@@ -59,7 +65,7 @@ export function CardBand(props: {
         // measures against the band's padded content box, not its edge.
         style={[styles.backdrop, { top: -headerHeight, height: headerHeight }]}
       />
-      {children}
+      <ContentEase.Provider value={ease}>{children}</ContentEase.Provider>
     </Band>
   )
 }
