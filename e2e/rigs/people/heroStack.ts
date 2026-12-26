@@ -11,14 +11,34 @@ import { HeroDriver, type Point } from './heroDriver'
 import type { HeroReader, HeroWorld } from './heroMotion'
 
 /**
- * The steps of the hero card's screens (`heroPages.ts`, `heroSettings.ts`)
- * on a stack: the groups and people they name, as rows beside a
+ * The steps of the hero card's screens (`heroPages.ts`, `heroSettings.ts`,
+ * `heroGroups.ts`) on a stack: the groups and people they name, as rows beside a
  * `settings-league` world's accounts, and the Mason browsers that make them,
  * one for each reader, with the fault server's rules on the stack's requests.
  */
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
+/** The oldest of the Demo League's. */
+const FIRST_SEASON = 'Demo First Season'
+
+/** What the steps' groups are called, by the table that holds them. */
+const GROUP_NAMES = {
+  teams: [
+    'Demo Thunderbird Hawks of the Valley',
+    'Demo Owls',
+    'Demo Gulls',
+    'Demo Terns'
+  ],
+  divisions: [
+    'Spring Weekends',
+    'Winter Weekends',
+    'Morning Weekends',
+    'Evening Weekends',
+    'Cove Weekends'
+  ],
+  leagues: ['Demo League', 'Demo Harbor League', 'Demo Cove League']
+}
 
 const place = (city: string): string =>
   JSON.stringify({
@@ -53,6 +73,12 @@ export async function heroWorldOn(
     `update users set display_name = 'Ken Griffey', first_name = 'Ken', last_name = 'Griffey'
       where display_name = 'Mookie Betts'`
   )
+  // So are its groups, each by its id, which no step looks for.
+  for (const [table, names] of Object.entries(GROUP_NAMES))
+    await sql(
+      `update ${table} set name = 'Former ' || id where name = any($1)`,
+      [names]
+    )
   const world = await ctx.fixture('settings-league')
   const of = (reader: HeroReader): FixtureAccount =>
     world.accounts[ROLES[reader]]
@@ -137,6 +163,79 @@ export async function heroWorldOn(
       active: true
     })
 
+  for (const at of Array.from({ length: 21 }).keys())
+    await insert(sql, 'seasons', {
+      id: makeId('season'),
+      league_id: league,
+      name: at === 0 ? FIRST_SEASON : `Demo Season ${2000 + at}`,
+      starts_on: `${2000 + at}-03-01`,
+      ends_on: `${2000 + at}-05-31`,
+      timezone: 'UTC'
+    })
+
+  // Two more leagues: one with a season of two divisions, one with none.
+  const [harbor, cove, season, morning, evening, lone, gulls, terns] = [
+    makeId('league'),
+    makeId('league'),
+    makeId('season'),
+    makeId('division'),
+    makeId('division'),
+    makeId('division'),
+    makeId('team'),
+    makeId('team')
+  ]
+  for (const [one, name] of [
+    [harbor, 'Demo Harbor League'],
+    [cove, 'Demo Cove League']
+  ])
+    await insert(sql, 'leagues', {
+      id: one,
+      name,
+      locality: place('Silverbrook')
+    })
+  const summer = {
+    starts_on: '2027-06-01',
+    ends_on: '2027-08-31',
+    timezone: 'UTC'
+  }
+  await insert(sql, 'seasons', {
+    id: season,
+    league_id: harbor,
+    name: 'Summer 2027',
+    ...summer
+  })
+  for (const [one, name, parent, within] of [
+    [morning, 'Morning Weekends', harbor, season],
+    [evening, 'Evening Weekends', harbor, season],
+    [lone, 'Cove Weekends', cove, null]
+  ] as const)
+    await insert(sql, 'divisions', {
+      id: one,
+      name,
+      league_id: parent,
+      season_id: within,
+      year: 2027,
+      ...summer
+    })
+  for (const [one, name] of [
+    [gulls, 'Demo Gulls'],
+    [terns, 'Demo Terns']
+  ]) {
+    await insert(sql, 'teams', {
+      id: one,
+      name,
+      league_id: harbor,
+      locality: place('Silverbrook'),
+      created_from: 'manual',
+      kind: 'full'
+    })
+    // Its child, and in none of its games: leaving, it is gone from there.
+    await insert(sql, 'division_team_parents', {
+      team_id: one,
+      division_id: morning
+    })
+  }
+
   // Who does what.
   const role = async (
     reader: HeroReader,
@@ -158,6 +257,14 @@ export async function heroWorldOn(
   await role('manager', 'team', team, 'coach', true)
   await role('manager', 'division', division, 'admin')
   await role('manager', 'league', league, 'admin')
+  await role('manager', 'league', harbor, 'admin')
+  await role('manager', 'league', cove, 'admin')
+  // A division leaves its league only with an administrator of its own.
+  for (const own of [morning, evening, lone])
+    await role('manager', 'division', own, 'admin')
+  await role('coach', 'league', harbor, 'videographer')
+  await role('coach', 'division', morning, 'coach')
+  await role('relative', 'division', morning, 'coach')
   await role('coach', 'team', team, 'coach')
   await role('coach', 'team', team, 'songkeeper')
   await role('relative', 'team', opponent, 'admin')
@@ -352,6 +459,16 @@ export async function heroWorldOn(
         name: 'Demo League',
         place: 'Silverbrook, Demo Region, US'
       },
+      groups: {
+        harbor: { id: harbor, name: 'Demo Harbor League' },
+        season: { id: season, name: 'Summer 2027' },
+        morning: { id: morning, name: 'Morning Weekends' },
+        evening: { id: evening, name: 'Evening Weekends' },
+        gulls: { id: gulls, name: 'Demo Gulls' },
+        terns: { id: terns, name: 'Demo Terns' },
+        cove: { id: cove, name: 'Demo Cove League' },
+        lone: { id: lone, name: 'Cove Weekends' }
+      },
       comingGame: games.get(1)!,
       finishedGame: finished,
       people: {
@@ -362,6 +479,7 @@ export async function heroWorldOn(
         teammate: person('teammate', 'Mookie Betts'),
         relative: person('relative', 'Lou Gehrig')
       },
+      firstSeason: FIRST_SEASON,
       invited,
       noGames: quiet,
       privacyRow: 'Player Name Privacy',
@@ -461,6 +579,13 @@ export class HeroStack extends HeroDriver {
       }
     }
     await this.web.m.openLink({ link: `${origin}${path}` })
+    // This browser gives a scroll bar 15 points of the page, so one that comes
+    // or goes moves everything; a phone's lies over it, and so do a Mac's.
+    await this.evaluate(() => {
+      const style = document.createElement('style')
+      style.textContent = '* { scrollbar-width: none !important }'
+      document.head.append(style)
+    })
     this.since = Date.now()
   }
 
@@ -476,10 +601,3 @@ export class HeroStack extends HeroDriver {
     this.reader = undefined
   }
 }
-    // This browser gives a scroll bar 15 points of the page, so one that comes
-    // or goes moves everything; a phone's lies over it, and so do a Mac's.
-    await this.evaluate(() => {
-      const style = document.createElement('style')
-      style.textContent = '* { scrollbar-width: none !important }'
-      document.head.append(style)
-    })

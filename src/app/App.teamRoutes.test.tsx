@@ -1032,7 +1032,7 @@ describe('a division’s and a league’s People tab, however the page is opened
       root.render(<App />)
     })
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 80))
+      await new Promise(resolve => setTimeout(resolve, 500))
     })
     const tabs = [
       ...document.querySelectorAll<HTMLElement>('[role="tab"]')

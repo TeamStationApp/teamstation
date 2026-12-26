@@ -10,6 +10,7 @@ import { recordScreen } from '../../../core/video'
 import type { Web } from '../../../core/webReads'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { player } from '../../../rigs/league/assessmentPeople'
+import { findGroups } from '../../../rigs/people/groupSlugs'
 import { limitedFields, opposingTeam } from '../../../rigs/people/slugFields'
 import { movesWell, paste, slugIn } from '../../../rigs/people/slugMotion'
 import {
@@ -43,7 +44,8 @@ import { insert, newId, stackSql } from '../../../rigs/umpires/seed'
  * A whole slug finds its one team or person in the Search tab, in Add
  * Player and in a league's Add players, by what the reader may be shown: a
  * stranger by their short name, with nothing to open. The other fields that
- * look for a team or a person are in `slugFields.ts`.
+ * look for a team or a person are in `slugFields.ts`, and what the slug of a
+ * league, a division or a season finds is in `groupSlugs.ts`.
  */
 
 const FIELD = byLabel(SEARCH_FIELD)
@@ -665,7 +667,7 @@ async function addPlayerOnPhone(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'people/slugs/find',
   title:
-    'A whole slug finds its one team or person in every field that looks for one',
+    'A whole slug finds its one group, season or person in every field that looks for one',
   kind: 'e2e',
   covers: [
     'src/server/slugs/**',
@@ -686,6 +688,7 @@ export default defineHarness({
     'src/app/components/SearchResultRow.tsx',
     'src/app/hooks/useRosterCandidates.ts',
     'src/app/screens/AddPlayerScene.tsx',
+    'src/app/screens/GroupLinkScreen.tsx',
     'src/app/screens/SearchFieldDock.tsx',
     'src/app/screens/SearchScreen.tsx',
     'src/app/scoring/ExistingPlayerSheet.tsx'
@@ -696,7 +699,8 @@ export default defineHarness({
     'existing-player',
     'game-form',
     'umpire-chat',
-    'settings-league'
+    'settings-league',
+    'seasonless-league'
   ],
   // It drops the stack's sockets, which are everybody's.
   exclusive: true,
@@ -715,6 +719,7 @@ export default defineHarness({
   scenarioOn: {
     'search-tab': ['web-chromium'],
     'opposing-team': ['web-chromium'],
+    groups: ['web-chromium'],
     'limited-fields': ['web-chromium']
   },
   services: [],
@@ -733,6 +738,7 @@ export default defineHarness({
       else await addPlayerInBrowser(ctx)
     },
     'opposing-team': opposingTeam,
+    groups: findGroups,
     'limited-fields': limitedFields
   }
 })
