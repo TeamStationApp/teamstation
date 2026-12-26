@@ -22,7 +22,7 @@
 - added: League administrators can use a Google place nobody has claimed for scheduling, without claiming it: turn on Use this venue for scheduling on the place, which the search that found it goes on listing
 - added: One Auto-Scheduler run can schedule several leagues together, each on its own fields: find the other leagues you administer, choose the season each is scheduled in, then build, publish and send them all as one schedule.
 - added: Divisions of the leagues in a run can be put in a group whose teams play each other. A group says how many interleague games each team plays and whether they are exhibitions; each is on the home team's league's field, and a team's home and away games come out even. As with any other game, changing or cancelling one takes both sides' approval.
-- added: A game between two divisions of a group is on both divisions' schedules and, unless the run turns it off, counts in both divisions' standings and stats, each division listing only its own teams.
+- added: A game between two divisions of a group is on both divisions' schedules and counts in both divisions' standings and stats, each division listing only its own teams. With the run's switch for this off, the game is on the home team's division's schedule only and counts there alone.
 - added: A league can rank its divisions' claims on each field, once for games and once for practices, in a table typed like a spreadsheet: a build gives a field to the division with the highest number first.
 - added: Each team can have preferred practice times, a day or hours for each weekday, typed or pasted into a table in Schedule Practices.
 - added: A division's Stats tab counts its season's games or its exhibitions too, with the same choice as its standings.
