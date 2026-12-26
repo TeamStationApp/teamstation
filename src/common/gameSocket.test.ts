@@ -3,6 +3,8 @@ import { describe, it } from 'mocha'
 
 import {
   type ChatSocketEvent,
+  CONNECT_LIMITS_MS,
+  CONNECT_SPREAD_MS,
   GAME_SOCKET_PROTOCOL,
   GameSocket,
   type GameSocketEvent,
@@ -20,6 +22,7 @@ import {
   type UserTopicEvent,
   type WebSocketLike
 } from './gameSocket'
+import { ScreenScopeGate } from './screenScope'
 import { userIdOfValue } from './userId'
 
 /** A WebSocket the test opens, closes and talks through by hand. */
@@ -63,39 +66,72 @@ class FakeSocket implements WebSocketLike {
   }
 }
 
-/** Timers the test fires by hand, in the order they were set. */
+/**
+ * Timers the test fires by hand, in the order they were set. A timer as long
+ * as one of `CONNECT_LIMITS_MS` is a connection attempt's limit and is told
+ * apart: no wait to retry is that long. The clock moves to each timer's end
+ * as it fires.
+ */
 function manualTimers(): {
   delays: number[]
   fire: () => void
   pending: () => number
+  limits: number[]
+  passLimit: () => void
+  pendingLimits: () => number
+  now: () => number
   setTimer: (run: () => void, ms: number) => unknown
   clearTimer: (timer: unknown) => void
 } {
-  const waiting = new Map<number, () => void>()
+  interface Waiting {
+    run: () => void
+    due: number
+  }
+  const waiting = new Map<number, Waiting>()
+  const waitingLimits = new Map<number, Waiting>()
   const delays: number[] = []
+  const limits: number[] = []
   let next = 1
+  let clock = 0
+  const fireFirst = (from: Map<number, Waiting>): void => {
+    const [id, { run, due }] = [...from.entries()][0]
+    from.delete(id)
+    clock = Math.max(clock, due)
+    run()
+  }
   return {
     delays,
     fire: () => {
-      const [id, run] = [...waiting.entries()][0]
-      waiting.delete(id)
-      run()
+      fireFirst(waiting)
     },
     pending: () => waiting.size,
+    limits,
+    passLimit: () => {
+      fireFirst(waitingLimits)
+    },
+    pendingLimits: () => waitingLimits.size,
+    now: () => clock,
     setTimer: (run, ms) => {
-      delays.push(ms)
+      const limit = CONNECT_LIMITS_MS.includes(ms)
       const id = next++
-      waiting.set(id, run)
+      ;(limit ? limits : delays).push(ms)
+      ;(limit ? waitingLimits : waiting).set(id, { run, due: clock + ms })
       return id
     },
     clearTimer: timer => {
       waiting.delete(timer as number)
+      waitingLimits.delete(timer as number)
     }
   }
 }
 
 function makeSocket(
-  options: { token?: string; baseUrl?: string; now?: () => number } = {}
+  options: {
+    token?: string
+    baseUrl?: string
+    now?: () => number
+    random?: () => number
+  } = {}
 ): {
   socket: GameSocket
   timers: ReturnType<typeof manualTimers>
@@ -108,7 +144,8 @@ function makeSocket(
     WebSocketImpl: FakeSocket,
     setTimer: timers.setTimer,
     clearTimer: timers.clearTimer,
-    now: options.now
+    now: options.now,
+    random: options.random ?? (() => 0)
   })
   return { socket, timers }
 }
@@ -291,6 +328,7 @@ describe('GameSocket (U16)', function () {
       expect(timers.delays[timers.delays.length - 1]).equals(1000)
       socket.close()
       expect(timers.pending()).equals(0)
+      expect(timers.pendingLimits()).equals(0)
     })
 
     it('treats an error as a drop', function () {
@@ -351,6 +389,620 @@ describe('GameSocket (U16)', function () {
       last().open()
       expect(heard).deep.equals([{ type: 'resync', gameId: 'g1' }])
       socket.close()
+    })
+  })
+
+  describe('a limit on each connection attempt', function () {
+    /**
+     * The attempt under way gets no answer: its limit passes and it is let
+     * go. As in a browser, its `close` event follows.
+     */
+    const hang = (timers: ReturnType<typeof manualTimers>): void => {
+      const hung = last()
+      timers.passLimit()
+      hung.drop()
+    }
+
+    /** When each attempt starts, in ms, when they end as `ends` says. */
+    const startsOf = (
+      ends: ReadonlyArray<'hung' | 'refused'>,
+      random = 0
+    ): number[] => {
+      const { socket, timers } = makeSocket({ random: () => random })
+      socket.subscribe('g1', () => undefined)
+      const starts = [timers.now()]
+      for (const end of ends) {
+        if (end === 'hung') hang(timers)
+        else last().drop()
+        timers.fire()
+        starts.push(timers.now())
+      }
+      expect(FakeSocket.made).lengthOf(ends.length + 1)
+      socket.close()
+      return starts
+    }
+
+    const HUNG = ['hung', 'hung', 'hung', 'hung', 'hung'] as const
+    const REFUSED = [
+      'refused',
+      'refused',
+      'refused',
+      'refused',
+      'refused'
+    ] as const
+
+    it('lets a first attempt go after 6 seconds and connects again at once, resyncing its games and chat', function () {
+      const { socket, timers } = makeSocket()
+      const game: GameSocketEvent[] = []
+      const chat: ChatSocketEvent[] = []
+      socket.subscribe('g1', event => game.push(event))
+      socket.subscribe('g2', event => game.push(event))
+      socket.onChat(event => chat.push(event))
+      const hung = last()
+      expect(timers.limits).deep.equals([6000])
+      expect(hung.closedWith).equals(undefined)
+      timers.passLimit()
+      expect(hung.closedWith).equals(1000)
+      expect(timers.delays).deep.equals([0])
+      expect(FakeSocket.made, 'the retry waits for its timer').lengthOf(1)
+      timers.fire()
+      expect(FakeSocket.made).lengthOf(2)
+      last().open()
+      expect(socket.connected).equals(true)
+      expect(
+        last().sent.map(frame => (frame as { gameId?: string }).gameId)
+      ).deep.equals(['g1', 'g2'])
+      expect(game).deep.equals([
+        { type: 'resync', gameId: 'g1' },
+        { type: 'resync', gameId: 'g2' }
+      ])
+      expect(chat).deep.equals([{ type: 'resync' }])
+      expect(timers.pendingLimits()).equals(0)
+      socket.close()
+    })
+
+    it('spreads the retry after a limit over a second, and no other retry', function () {
+      const { socket, timers } = makeSocket({ random: () => 0.5 })
+      socket.subscribe('g1', () => undefined)
+      hang(timers)
+      expect(timers.delays).deep.equals([500])
+      timers.fire()
+      last().open()
+      // An open socket that drops, and whose reconnect hangs.
+      last().drop()
+      expect(timers.delays.slice(1)).deep.equals([1000])
+      timers.fire()
+      expect(timers.limits.at(-1)).equals(6000)
+      hang(timers)
+      expect(timers.delays.slice(1)).deep.equals([1000, 500])
+      socket.close()
+    })
+
+    it('takes its spread from Math.random unless given one', function () {
+      const timers = manualTimers()
+      const socket = new GameSocket({
+        baseUrl: 'http://api.test:9100/api/v1',
+        WebSocketImpl: FakeSocket,
+        setTimer: timers.setTimer,
+        clearTimer: timers.clearTimer
+      })
+      socket.subscribe('g1', () => undefined)
+      hang(timers)
+      expect(timers.delays[0]).within(0, CONNECT_SPREAD_MS)
+      socket.close()
+    })
+
+    it('gives each attempt that follows a hung one longer: 6, 10, 20 and then 30 seconds', function () {
+      expect(CONNECT_LIMITS_MS).deep.equals([6000, 10000, 20000, 30000])
+      const { socket, timers } = makeSocket()
+      const stop = socket.subscribe('g1', () => undefined)
+      const twoHang = (): void => {
+        hang(timers)
+        timers.fire()
+        hang(timers)
+        timers.fire()
+      }
+      twoHang()
+      twoHang()
+      expect(timers.limits).deep.equals([6000, 10000, 20000, 30000, 30000])
+      // From 6 again after a success,
+      last().open()
+      last().drop()
+      timers.fire()
+      expect(timers.limits.at(-1)).equals(6000)
+      // after `reconnect`,
+      twoHang()
+      expect(timers.limits.at(-1)).equals(20000)
+      socket.reconnect()
+      expect(timers.limits.at(-1)).equals(6000)
+      // and after the socket went idle.
+      twoHang()
+      expect(timers.limits.at(-1)).equals(20000)
+      stop()
+      expect(timers.pendingLimits()).equals(0)
+      socket.subscribe('g1', () => undefined)
+      expect(timers.limits.at(-1)).equals(6000)
+      socket.close()
+    })
+
+    it('never connects more often than when every attempt is refused', function () {
+      const refused = startsOf(REFUSED)
+      expect(refused).deep.equals([0, 1000, 3000, 7000, 15000, 30000])
+      const hung = startsOf(HUNG)
+      expect(hung).deep.equals([0, 6000, 16000, 36000, 66000, 96000])
+      for (const [n, start] of hung.entries())
+        expect(start, `attempt ${n + 1}`).greaterThanOrEqual(refused[n])
+      // With nearly the whole spread each time.
+      expect(startsOf(HUNG, 0.999)).deep.equals([
+        0, 6999, 17998, 38997, 69996, 100995
+      ])
+      // Whatever a refusal follows, it waits as long as it does today.
+      expect(startsOf(REFUSED, 0.999)).deep.equals(refused)
+      // Every mix of six attempts, hung or refused.
+      for (let mix = 0; mix < 64; mix++) {
+        const ends = Array.from({ length: 6 }, (_, n): 'hung' | 'refused' =>
+          (mix >> n) % 2 === 1 ? 'hung' : 'refused'
+        )
+        const starts = startsOf(ends)
+        for (const [n, end] of ends.entries()) {
+          const today =
+            RECONNECT_DELAYS_MS[Math.min(n, RECONNECT_DELAYS_MS.length - 1)]
+          const gap = starts[n + 1] - starts[n]
+          const what = `${ends.join(', ')}: the gap after attempt ${n + 1}`
+          if (end === 'refused') expect(gap, what).equals(today)
+          else expect(gap, what).greaterThanOrEqual(today)
+        }
+      }
+    })
+
+    /** What a slow handshake cost: every one takes `handshakeMs`. */
+    const slowHandshake = async (
+      handshakeMs: number
+    ): Promise<{
+      attempts: number
+      scope: ScreenScopeEvent[]
+      game: GameSocketEvent[]
+      chat: ChatSocketEvent[]
+      topic: UserTopicEvent[]
+      loads: number
+    }> => {
+      const settle = async (): Promise<void> => {
+        for (let i = 0; i < 5; i++)
+          await new Promise(resolve => setImmediate(resolve))
+      }
+      const { socket, timers } = makeSocket({ token: 'tok' })
+      const scope: ScreenScopeEvent[] = []
+      const game: GameSocketEvent[] = []
+      const chat: ChatSocketEvent[] = []
+      const topic: UserTopicEvent[] = []
+      let loads = 0
+      const giveUps: Array<() => void> = []
+      socket.subscribe('g1', event => game.push(event))
+      socket.onChat(event => chat.push(event))
+      socket.onUserChanged('badge', event => topic.push(event))
+      const gate = new ScreenScopeGate({
+        load: async () => {
+          loads++
+        },
+        socket: {
+          subscribeScope: (held, listener) =>
+            socket.subscribeScope(held, event => {
+              scope.push(event)
+              listener(event)
+            })
+        },
+        setTimer: run => {
+          giveUps.push(run)
+          return run
+        },
+        clearTimer: () => undefined,
+        now: timers.now
+      })
+      gate.enter({ scope: 'event', gameId: 'g1' })
+      // Every handshake here outlasts the gate's 3 s.
+      giveUps[0]()
+      await settle()
+      expect(loads, 'the gate reads at its give-up').equals(1)
+      while (timers.limits.at(-1)! < handshakeMs) {
+        hang(timers)
+        await settle()
+        timers.fire()
+      }
+      last().open()
+      for (const frame of last().sent as Array<Record<string, unknown>>) {
+        const { type, id, topic: named, scope: asked, gameId } = frame
+        expect(type).equals('subscribe')
+        if (named != null)
+          last().receive({ type: 'subscribed', topic: named, id })
+        else if (asked != null)
+          last().receive({ type: 'subscribed', scope: asked, gameId, id })
+      }
+      await settle()
+      const attempts = FakeSocket.made.length
+      gate.leave()
+      socket.close()
+      return { attempts, scope, game, chat, topic, loads }
+    }
+
+    for (const { handshakeMs, attempts, unreachable, loads } of [
+      { handshakeMs: 8000, attempts: 2, unreachable: 0, loads: 2 },
+      { handshakeMs: 15000, attempts: 3, unreachable: 1, loads: 3 },
+      { handshakeMs: 25000, attempts: 4, unreachable: 2, loads: 3 }
+    ])
+      it(`connects in ${attempts} attempts when every handshake takes ${handshakeMs / 1000} seconds, and its screen reads ${loads} times`, async function () {
+        const heard = await slowHandshake(handshakeMs)
+        expect(heard.attempts).equals(attempts)
+        const down = Array.from({ length: unreachable }, () => ({
+          type: 'unreachable',
+          outage: 1
+        }))
+        expect(heard.scope).deep.equals([...down, { type: 'subscribed' }])
+        expect(heard.topic).deep.equals([
+          ...down,
+          { type: 'subscribed', afterGap: true }
+        ])
+        expect(heard.game).deep.equals([{ type: 'resync', gameId: 'g1' }])
+        expect(heard.chat).deep.equals([{ type: 'resync' }])
+        expect(heard.loads).equals(loads)
+      })
+
+    it('connects in one attempt when the handshake takes 5 seconds, with nothing to resync', async function () {
+      const heard = await slowHandshake(5000)
+      expect(heard.attempts).equals(1)
+      expect(heard.scope).deep.equals([{ type: 'subscribed' }])
+      expect(heard.topic).deep.equals([{ type: 'subscribed', afterGap: false }])
+      expect(heard.game).deep.equals([])
+      expect(heard.chat).deep.equals([])
+      expect(heard.loads).equals(2)
+    })
+
+    for (const next of ['a limit', 'a refusal'])
+      it(`keeps the first limit quiet, and says so at the next failure: ${next}`, function () {
+        const { socket, timers } = makeSocket({ token: 'tok' })
+        const heard: string[] = []
+        const hear =
+          (who: string) =>
+          (event: { type: string; outage?: number }): void => {
+            heard.push(`${who} ${event.type} ${String(event.outage)}`)
+          }
+        socket.subscribeScope({ scope: 'home' }, hear('home'))
+        socket.onUserChanged('badge', hear('badge'))
+        hang(timers)
+        expect(socket.outage).equals(0)
+        // Listeners who come while it waits, and while it tries again.
+        socket.subscribeScope({ scope: 'schedule' }, hear('schedule'))
+        timers.fire()
+        socket.onUserChanged('tess', hear('tess'))
+        expect(heard).deep.equals([])
+        if (next === 'a limit') hang(timers)
+        else last().drop()
+        expect(socket.outage).equals(1)
+        expect(heard).deep.equals([
+          'schedule unreachable 1',
+          'badge unreachable 1',
+          'tess unreachable 1'
+        ])
+        // One who comes now hears so at once.
+        socket.onUserChanged('offlineSet', hear('offlineSet'))
+        expect(heard.at(-1)).equals('offlineSet unreachable 1')
+        socket.close()
+      })
+
+    for (const first of ['a drop', 'a refusal'])
+      it(`says so at once when a limit follows ${first}, with that outage’s number`, function () {
+        const { socket, timers } = makeSocket()
+        const heard: UserTopicEvent[] = []
+        socket.onUserChanged('badge', event => heard.push(event))
+        if (first === 'a drop') last().open()
+        last().drop()
+        timers.fire()
+        hang(timers)
+        expect(heard).deep.equals([
+          { type: 'unreachable', outage: 1 },
+          { type: 'unreachable', outage: 1 }
+        ])
+        // The refusal's or drop's 1 s, then 2 s that the 6 s limit covers.
+        expect(timers.delays).deep.equals([1000, 0])
+        socket.close()
+      })
+
+    it('counts three limits in a row as one outage', function () {
+      const { socket, timers } = makeSocket()
+      const scope: ScreenScopeEvent[] = []
+      const topic: UserTopicEvent[] = []
+      socket.subscribeScope({ scope: 'home' }, event => scope.push(event))
+      socket.onUserChanged('badge', event => topic.push(event))
+      for (let i = 0; i < 3; i++) {
+        hang(timers)
+        timers.fire()
+      }
+      const twice = [
+        { type: 'unreachable', outage: 1 },
+        { type: 'unreachable', outage: 1 }
+      ]
+      expect(scope).deep.equals(twice)
+      expect(topic).deep.equals(twice)
+      expect(socket.outage).equals(1)
+      socket.close()
+    })
+
+    /** Three attempts let go with no `close` event, as on Android. */
+    const threeLetGo = (): {
+      socket: GameSocket
+      timers: ReturnType<typeof manualTimers>
+      letGo: FakeSocket[]
+      stop: () => void
+    } => {
+      const { socket, timers } = makeSocket()
+      const stop = socket.subscribe('g1', () => undefined)
+      for (let i = 0; i < 3; i++) {
+        timers.passLimit()
+        timers.fire()
+      }
+      const letGo = FakeSocket.made.slice(0, 3)
+      expect(letGo.map(one => one.closedWith)).deep.equals([1000, 1000, 1000])
+      expect(FakeSocket.made).lengthOf(4)
+      return { socket, timers, letGo, stop }
+    }
+
+    it('lets the fourth attempt run on while three let go are still pending', function () {
+      const { socket, timers } = threeLetGo()
+      const fourth = last()
+      timers.passLimit()
+      expect(fourth.closedWith).equals(undefined)
+      expect(FakeSocket.made).lengthOf(4)
+      expect(timers.pending()).equals(0)
+      expect(timers.pendingLimits()).equals(0)
+      fourth.open()
+      expect(socket.connected).equals(true)
+      expect(fourth.sent).lengthOf(1)
+      // Opening forgets the three: the next outage lets three go again.
+      fourth.drop()
+      timers.fire()
+      for (let i = 0; i < 3; i++) {
+        const attempt = last()
+        timers.passLimit()
+        expect(attempt.closedWith, `attempt ${i + 1}`).equals(1000)
+        timers.fire()
+      }
+      const eighth = last()
+      timers.passLimit()
+      expect(eighth.closedWith).equals(undefined)
+      socket.close()
+    })
+
+    for (const { how, end } of [
+      {
+        how: 'opens',
+        end: (one: FakeSocket) => {
+          one.open()
+        }
+      },
+      {
+        how: 'closes',
+        end: (one: FakeSocket) => {
+          one.drop()
+        }
+      },
+      {
+        how: 'gives an error and then closes',
+        end: (one: FakeSocket) => {
+          one.onerror?.({})
+          one.drop()
+        }
+      }
+    ])
+      it(`lets the overdue attempt go once one let go ${how}, and a fifth follows`, function () {
+        const { socket, timers, letGo } = threeLetGo()
+        const fourth = last()
+        timers.passLimit()
+        expect(fourth.closedWith, 'left to run on').equals(undefined)
+        end(letGo[0])
+        expect(fourth.closedWith, 'let go for the room').equals(1000)
+        expect(FakeSocket.made, 'the retry goes by its timer').lengthOf(4)
+        expect(timers.pending()).equals(1)
+        timers.fire()
+        expect(FakeSocket.made).lengthOf(5)
+        // The room went to the fourth, so the fifth waits for the next end.
+        const fifth = last()
+        expect(timers.limits.at(-1)).equals(30000)
+        timers.passLimit()
+        expect(fifth.closedWith, 'room for only one').equals(undefined)
+        expect(timers.pending()).equals(0)
+        end(letGo[1])
+        expect(fifth.closedWith).equals(1000)
+        timers.fire()
+        expect(FakeSocket.made).lengthOf(6)
+        // Room before the limit passes: the sixth has its whole limit.
+        const sixth = last()
+        end(letGo[2])
+        expect(sixth.closedWith).equals(undefined)
+        timers.passLimit()
+        expect(sixth.closedWith).equals(1000)
+        socket.close()
+      })
+
+    it('leaves an overdue attempt that has opened alone when those let go end', function () {
+      const { socket, timers, letGo } = threeLetGo()
+      const fourth = last()
+      timers.passLimit()
+      fourth.open()
+      letGo[0].open()
+      letGo[1].drop()
+      letGo[2].onerror?.({})
+      expect(socket.connected).equals(true)
+      expect(fourth.closedWith).equals(undefined)
+      expect(timers.pending()).equals(0)
+      expect(FakeSocket.made).lengthOf(4)
+      socket.close()
+    })
+
+    it('leaves the attempt that replaced an overdue one its whole limit', function () {
+      const { socket, timers, letGo } = threeLetGo()
+      timers.passLimit()
+      last().drop()
+      // Nothing is running while the retry waits.
+      letGo[0].drop()
+      expect(timers.pending()).equals(1)
+      timers.fire()
+      const fifth = last()
+      letGo[1].drop()
+      expect(fifth.closedWith).equals(undefined)
+      expect(timers.pendingLimits()).equals(1)
+      expect(FakeSocket.made).lengthOf(5)
+      socket.close()
+    })
+
+    it('makes no attempt when those let go end after the socket is closed for good', function () {
+      const { socket, timers, letGo } = threeLetGo()
+      timers.passLimit()
+      socket.close()
+      for (const one of letGo) one.drop()
+      expect(timers.pending()).equals(0)
+      expect(FakeSocket.made).lengthOf(4)
+    })
+
+    for (const { how, afresh } of [
+      {
+        how: 'reconnect()',
+        afresh: (socket: GameSocket) => {
+          socket.reconnect()
+        }
+      },
+      {
+        how: 'going idle and returning',
+        afresh: (socket: GameSocket, stop: () => void) => {
+          stop()
+          socket.subscribe('g1', () => undefined)
+        }
+      }
+    ])
+      it(`forgets three let go that never ended on ${how}`, function () {
+        const { socket, timers, letGo, stop } = threeLetGo()
+        timers.passLimit()
+        afresh(socket, stop)
+        expect(FakeSocket.made).lengthOf(5)
+        expect(timers.limits.at(-1)).equals(6000)
+        const newer: FakeSocket[] = []
+        for (let i = 0; i < 3; i++) {
+          newer.push(last())
+          timers.passLimit()
+          expect(last().closedWith, `attempt ${i + 1}`).equals(1000)
+          timers.fire()
+        }
+        // At the cap again: only the end of one of the newer three counts.
+        const current = last()
+        timers.passLimit()
+        letGo[0].closedWith = undefined
+        letGo[0].open()
+        letGo[1].drop()
+        expect(letGo[0].closedWith, 'closed when it opens late').equals(1000)
+        expect(current.closedWith).equals(undefined)
+        expect(timers.pending()).equals(0)
+        newer[0].drop()
+        expect(current.closedWith).equals(1000)
+        socket.close()
+      })
+
+    it('closes an attempt that opens after its limit, and leaves the newer one alone', function () {
+      const { socket, timers } = makeSocket()
+      const heard: GameSocketEvent[] = []
+      socket.subscribe('g1', event => heard.push(event))
+      const late = last()
+      timers.passLimit()
+      timers.fire()
+      const newer = last()
+      late.closedWith = undefined
+      late.open()
+      expect(late.closedWith).equals(1000)
+      expect(late.sent).deep.equals([])
+      late.receive({ type: 'resync', gameId: 'g1' })
+      expect(heard).deep.equals([])
+      expect(socket.connected).equals(false)
+      expect(newer.closedWith).equals(undefined)
+      expect(timers.pendingLimits()).equals(1)
+      newer.open()
+      expect(socket.connected).equals(true)
+      expect(newer.sent).lengthOf(1)
+      socket.close()
+    })
+
+    it('hears one drop whether the close event comes from inside close() or later', function () {
+      const { socket, timers } = makeSocket()
+      socket.subscribe('g1', () => undefined)
+      const inside = last()
+      inside.close = code => {
+        inside.closedWith = code
+        inside.drop()
+      }
+      timers.passLimit()
+      expect(timers.delays).deep.equals([0])
+      expect(timers.pending()).equals(1)
+      timers.fire()
+      const later = last()
+      timers.passLimit()
+      timers.fire()
+      later.drop()
+      expect(timers.delays).deep.equals([0, 0])
+      expect(timers.pending()).equals(0)
+      expect(FakeSocket.made).lengthOf(3)
+      socket.close()
+    })
+
+    it('leaves no limit behind once an attempt opens, drops, closes, goes idle or stops for a 401', function () {
+      const ends: Record<string, (socket: GameSocket) => void> = {
+        opens: () => {
+          last().open()
+        },
+        drops: () => {
+          last().drop()
+        },
+        closes: socket => {
+          socket.close()
+        }
+      }
+      for (const [how, end] of Object.entries(ends)) {
+        const { socket, timers } = makeSocket()
+        socket.subscribe('g1', () => undefined)
+        expect(timers.pendingLimits(), how).equals(1)
+        end(socket)
+        expect(timers.pendingLimits(), how).equals(0)
+        socket.close()
+      }
+      const idle = makeSocket()
+      const stop = idle.socket.subscribe('g1', () => undefined)
+      stop()
+      expect(idle.timers.pendingLimits()).equals(0)
+      idle.socket.close()
+      const refused = makeSocket()
+      refused.socket.subscribeScope({ scope: 'home' }, () => undefined)
+      refused.socket.authFailed()
+      expect(refused.timers.pendingLimits()).equals(0)
+      refused.socket.close()
+    })
+
+    it('starts one new 6 second limit on a new token or reconnect(), and none with nothing listening', function () {
+      const again: Record<string, (socket: GameSocket) => void> = {
+        setToken: socket => {
+          socket.setToken(`tok_${FakeSocket.made.length}`)
+        },
+        reconnect: socket => {
+          socket.reconnect()
+        }
+      }
+      for (const [how, act] of Object.entries(again)) {
+        const { socket, timers } = makeSocket({ token: 'tok_old' })
+        act(socket)
+        expect(timers.limits, how).deep.equals([])
+        socket.subscribe('g1', () => undefined)
+        hang(timers)
+        timers.fire()
+        expect(timers.limits.at(-1), how).equals(10000)
+        act(socket)
+        expect(timers.limits.at(-1), how).equals(6000)
+        expect(timers.pendingLimits(), how).equals(1)
+        socket.close()
+      }
     })
   })
 
@@ -611,6 +1263,7 @@ describe('GameSocket (U16)', function () {
       expect(timers.delays.slice(-1)).deep.equals([1000])
       socket.close()
       expect(timers.pending()).equals(0)
+      expect(timers.pendingLimits()).equals(0)
     })
 
     it('stops asking once the game is no longer wanted', function () {
@@ -621,6 +1274,7 @@ describe('GameSocket (U16)', function () {
       expect(timers.pending()).equals(1)
       stop()
       expect(timers.pending()).equals(0)
+      expect(timers.pendingLimits()).equals(0)
       expect(subscribes().length).equals(1)
       // Refused after it was dropped: nothing to ask again for.
       const again = socket.subscribe('g1', () => undefined)
@@ -652,6 +1306,7 @@ describe('GameSocket (U16)', function () {
       expect(timers.pending()).equals(1)
       socket.close()
       expect(timers.pending()).equals(0)
+      expect(timers.pendingLimits()).equals(0)
     })
 
     it('asks once, when another subscribe for the game is already out', function () {
@@ -822,6 +1477,7 @@ describe('GameSocket (U16)', function () {
       expect(open.onclose).equals(null)
       expect(() => socket.subscribe('g2', () => undefined)).throws(/closed/)
       expect(timers.pending()).equals(0)
+      expect(timers.pendingLimits()).equals(0)
 
       // Closed while waiting to reconnect.
       const waiting = makeSocket()
@@ -830,6 +1486,7 @@ describe('GameSocket (U16)', function () {
       expect(waiting.timers.pending()).equals(1)
       waiting.socket.close()
       expect(waiting.timers.pending()).equals(0)
+      expect(waiting.timers.pendingLimits()).equals(0)
     })
   })
 
@@ -1472,6 +2129,7 @@ describe('GameSocket chat (U9)', function () {
     expect(timers.pending()).equals(1)
     stop()
     expect(timers.pending()).equals(0)
+    expect(timers.pendingLimits()).equals(0)
     // Nobody missed anything, so the next connection does not resync.
     const heard: ChatSocketEvent[] = []
     socket.onChat(event => heard.push(event))
