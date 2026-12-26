@@ -51,6 +51,8 @@ const INBOX_READ = '/me/notifications(\\?|$)'
 const LINKS = '/chat/links$'
 const NONE = 'No approvals are waiting for you.'
 const SPINNER = '[progressbar]'
+/** The list's end while the next page is being read. */
+const READING_ON = '[data-testid="notifications-end"] [aria-label="Loading"]'
 
 const row = (id: string): string => `[data-testid="notification-row-${id}"]`
 const ACTIONS = '[data-testid="notification-approval"]'
@@ -277,7 +279,7 @@ async function scrolled(
   })
 }
 
-/** Scrolls the page to its end and keeps it there while the end grows open. */
+/** Scrolls the page to its end and keeps it there while its last cards lay out. */
 async function scrollToEnd(inbox: Inbox): Promise<void> {
   await inbox.session.web.evaluate(() => {
     let at: HTMLElement | null = document.querySelector('[role="heading"]')
@@ -425,7 +427,7 @@ async function inboxChanges(ctx: HarnessContext): Promise<void> {
     await m.waitForAnimationToEnd()
     await answers([{ url: 'cursor=', how: 'hold' }])
     await scrollToEnd(inbox)
-    await until('[data-testid="notifications-end"]')
+    await until(READING_ON)
     await sleep(1500)
     await check('end-refused', async () => {
       await answers([{ url: 'cursor=', how: 'refuse' }])
@@ -440,10 +442,12 @@ async function inboxChanges(ctx: HarnessContext): Promise<void> {
       'page-lands',
       async () => {
         await answers([])
-        await until('[data-testid="notifications-end"]', true)
+        await until(READING_ON, true)
       },
       ...LANDS_PLAIN
     )
+    // More pages remain: the end stands open, and empty, for the next.
+    expect(await inbox.has('[data-testid="notifications-end"]')).equals(true)
     const { left, height } = await scrolled(inbox)
     expect(left, 'rows landed below').above(height)
 

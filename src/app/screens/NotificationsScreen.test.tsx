@@ -2354,31 +2354,77 @@ describe('motion on the Notifications list', function () {
     expect(gaps().map(expandings)).deep.equals([0, 0, 0, 0, 0])
   })
 
-  it('grows its end open for the spinner and the failure, fades one into the other, and keeps the words as it collapses', async function () {
+  /** The list's end, and how high it is told its content is. */
+  const endOf = (): HTMLElement => drawn('notifications-end')!
+  const endIs = (height: number): void => {
+    layOut(endOf().firstElementChild!, 300, height)
+  }
+  const spins = (): boolean =>
+    endOf().querySelector('[aria-label="Loading"]') != null
+
+  it('keeps its end open and as high from page to page, and collapses it once, after the last', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 60)
+    await mount(screen(inbox))
+    expect(moving('notifications-end')).equals(false)
+    expect(spins()).equals(false)
+    // Empty, it is as high as it is with the spinner.
+    const rest = [...endOf().querySelectorAll<HTMLElement>('div')].map(
+      node => getComputedStyle(node).height
+    )
+    expect(rest).includes('48px')
+    endIs(64)
+    await pageStill()
+    const reading = async (): Promise<void> => {
+      inbox.hold()
+      await end()
+      expect(moving('notifications-end')).equals(false)
+      await pageStill()
+      expect(spins()).equals(true)
+      expect(endOf().style.height).equals('64px')
+      await inbox.release()
+    }
+    await reading()
+    expect(cards()).has.length(50)
+    expect(moving('notifications-end'), 'more to come').equals(false)
+    await pageStill()
+    expect(spins()).equals(false)
+    expect(endOf().style.height).equals('64px')
+    await reading()
+    expect(cards()).has.length(60)
+    expect(moving('notifications-end'), 'the last page').equals(true)
+    expect(spins(), 'what it last said').equals(true)
+    await pageStill()
+    expect(drawn('notifications-end')).equals(null)
+  })
+
+  it('grows its end for a failure and back, fading one into the other', async function () {
     const inbox = new Inbox()
     inbox.rows.pending = rows('p', 40)
     await mount(screen(inbox))
-    expect(drawn('notifications-end')).equals(null)
+    endIs(64)
+    await pageStill()
     const reads = inbox.reads
     inbox.hold()
     await end()
-    expect(moving('notifications-end')).equals(true)
     await pageStill()
-    expect(moving('notifications-end')).equals(false)
     inbox.refusal = new Error('The inbox went away')
     await inbox.release()
     // Both are drawn while one fades into the other.
-    const spinner = drawn('notifications-end')!.querySelector(
-      '[aria-label="Loading"]'
-    )!
+    const spinner = endOf().querySelector('[aria-label="Loading"]')!
     expect(leaving(spinner)).equals(true)
     expect(leaving(drawn('paged-list-end-failed')!)).equals(false)
+    endIs(120)
+    await wait(20)
+    expect(moving('notifications-end')).equals(true)
+    expect(parseFloat(endOf().style.height)).within(64.01, 119.99)
     await pageStill()
+    expect(endOf().style.height).equals('120px')
     // Its own space below it, which the list has taken back from the cards.
     expect(
-      [
-        ...drawn('notifications-end')!.querySelectorAll<HTMLElement>('div')
-      ].filter(node => getComputedStyle(node).paddingBottom === '16px')
+      [...endOf().querySelectorAll<HTMLElement>('div')].filter(
+        node => getComputedStyle(node).paddingBottom === '16px'
+      )
     ).has.length(1)
     // It was asked for once, and its growing height asked for no more.
     expect(inbox.reads).equals(reads + 1)
@@ -2388,15 +2434,24 @@ describe('motion on the Notifications list', function () {
     inbox.hold()
     await tap('Retry')
     expect(leaving(drawn('paged-list-end-failed')!)).equals(true)
+    endIs(64)
+    await wait(20)
+    expect(parseFloat(endOf().style.height)).within(64.01, 119.99)
     await pageStill()
     expect(drawn('paged-list-end-failed')).equals(null)
     await inbox.release()
     expect(cards()).has.length(40)
     expect(moving('notifications-end')).equals(true)
-    expect(
-      drawn('notifications-end')!.querySelector('[aria-label="Loading"]')
-    ).not.equals(null)
     await pageStill()
+    expect(drawn('notifications-end')).equals(null)
+  })
+
+  it('draws no end below a list of one page, or an empty one', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 25)
+    await mount(screen(inbox))
+    expect(drawn('notifications-end')).equals(null)
+    await press('Sent')
     expect(drawn('notifications-end')).equals(null)
   })
 
