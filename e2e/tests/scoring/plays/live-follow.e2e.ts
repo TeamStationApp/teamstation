@@ -10,7 +10,6 @@ import {
   openGame,
   openPlays,
   openPlaysApp,
-  pageAtRest,
   pagePosition,
   PHONE,
   type PlaysApp,
@@ -262,7 +261,7 @@ export default defineHarness({
               compare: 'ai',
               reference: opened,
               prompt:
-                "The reference is the same page a few pitches earlier. Compared with it, the page has followed the game down: the at-bat that was in progress at the bottom of the reference is now a finished line saying the batter singles, and a new batter's at-bat is now the last line, at the bottom of the list. The list ends at about the same height on the screen in both, a small margin above the tab bar, with no larger gap below it than in the reference. Neither screen shows a round 'Latest play' button with a downward chevron."
+                "The reference is the same page a few pitches earlier. Compared with it, the page has followed the game down: the at-bat that was in progress at the bottom of the reference is now a finished line saying the batter singles, and a new batter's at-bat is now the last line, at the bottom of the screen with no empty space below it. Neither screen shows a 'Latest play' button."
             },
             viewer.m
           )
@@ -288,7 +287,7 @@ export default defineHarness({
             (await latestShown(viewer)) ? true : undefined
           )
           note(`viewer: scrolled up to ${up.y} of ${up.end}; the button shows`)
-          await pageAtRest(viewer)
+          await viewer.m.waitForAnimationToEnd()
           const scrolledUp = await viewer.screenshot('live-scrolled-up.png')
           await tapControl(scorer, 'Ball')
           await viewer.until('the pitch to the next batter', async () =>
@@ -299,7 +298,8 @@ export default defineHarness({
           await viewer.until('the page grown', async () =>
             (await pagePosition(viewer)).end > up.end ? true : undefined
           )
-          const held = await pageAtRest(viewer)
+          await viewer.m.waitForAnimationToEnd()
+          const held = await pagePosition(viewer)
           expect(Math.abs(held.y - up.y)).lessThanOrEqual(1)
           expect(held.end).greaterThan(up.end)
           expect(await latestShown(viewer)).equals(true)
@@ -331,7 +331,7 @@ export default defineHarness({
               compare: 'ai',
               reference: scrolledUp,
               prompt:
-                "The reference is the same page scrolled up, with a round 'Latest play' button with a downward chevron near the bottom of the screen. This screen is at the end of the page instead: its last line is the at-bat in progress, with its pitches listed under it, at the bottom of the screen, and that round button is not shown."
+                "The reference is the same page scrolled up, with a 'Latest play' button. This screen is at the end of the page instead: its last line is the at-bat in progress, with its pitches listed under it, at the bottom of the screen, and no 'Latest play' button is shown."
             },
             viewer.m
           )
@@ -428,7 +428,7 @@ export default defineHarness({
             `scorer: undid the single, recorded a double; viewer: line ${muncy} reads the double`
           )
           // The recording ends on the settled page.
-          await pageAtRest(viewer)
+          await viewer.m.waitForAnimationToEnd()
         }
       )
       note('recorded plays-live-follow.mp4')

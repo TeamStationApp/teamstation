@@ -187,9 +187,7 @@ describe('field-plays', function () {
   it('reads, waits and acts on an open scorer', async function () {
     const steps: unknown[] = []
     const page = fakePage(css => !css.includes('absent'))
-    const f = fieldPlays(fakeCtx(steps), fakeScorer(page, steps), {
-      observeNetwork: true
-    })
+    const f = fieldPlays(fakeCtx(steps), fakeScorer(page, steps))
     page.emit('request', {
       url: () => 'https://stack.example.test/api/v1/games/1',
       method: () => 'PATCH'
@@ -284,8 +282,7 @@ describe('field-plays', function () {
     })
     const f = await openFieldPlays(ctx, {
       bats: 'left',
-      size: { width: 390, height: 844 },
-      observeNetwork: true
+      size: { width: 390, height: 844 }
     })
     expect(steps).deep.include(['fixture', 'scoring-field'])
     expect(steps).deep.include([
@@ -301,7 +298,7 @@ describe('field-plays', function () {
     ])
     expect(f.m).equals(m)
     steps.length = 0
-    await withFieldPlays(ctx, { observeNetwork: true }, async plays => {
+    await withFieldPlays(ctx, {}, async plays => {
       steps.push(['body', plays.page === page])
     })
     expect(steps).deep.include(['browser', { width: 1200, height: 900 }])

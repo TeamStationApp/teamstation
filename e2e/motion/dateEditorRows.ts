@@ -380,8 +380,7 @@ const STEPS: Record<Host | 'rows', MotionStep[]> = {
     }),
     {
       label: 'division: copy from another division',
-      // The sheet slides off or fades in a dialog that stays whole until then.
-      ignore: [...WEEK, '[dialog]'],
+      ignore: WEEK,
       prepare: async page => {
         await show(page, 'Copy from another division')
         await tap(page, 'Copy from another division')

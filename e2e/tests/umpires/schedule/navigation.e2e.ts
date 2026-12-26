@@ -6,7 +6,6 @@ import { NARROW, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
 import {
   contains,
   element,
-  evaluate,
   script,
   tap,
   tapCss,
@@ -105,14 +104,11 @@ export default defineHarness({
       await element(web, chip)
       await tap(web, 'Leaderboard', 'tab')
       await element(web, '[aria-label="Gold trophy"]')
-      const ranks = await evaluate(
-        web,
-        (css: string) =>
-          [...document.querySelectorAll(css)].map(n => ({
-            icon: n.getBoundingClientRect().x,
-            words: n.nextElementSibling!.getBoundingClientRect().x
-          })),
-        '[aria-label="Gold trophy"]'
+      const ranks = await web.page.$$eval('[aria-label="Gold trophy"]', nodes =>
+        nodes.map(n => ({
+          icon: n.getBoundingClientRect().x,
+          words: n.nextElementSibling!.getBoundingClientRect().x
+        }))
       )
       expect(ranks.length).at.least(2)
       expect(ranks.every(r => r.icon < r.words)).equals(true)

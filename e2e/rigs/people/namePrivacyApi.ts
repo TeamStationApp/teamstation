@@ -119,9 +119,7 @@ export function privacyApi(
     // The scoring records this checkout's app reads, and its protocol, as
     // the app names them: a read of a game's plays without the protocol is
     // refused as an older app's.
-    const { SCORING_FEATURES } =
-      await import('../../../src/common/scoring/actions')
-    const { SCORING_FEATURE_HEADER } =
+    const { SCORING_FEATURE_HEADER, SCORING_FEATURES } =
       await import('../../../src/common/scoring/teamRecord')
     const { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } =
       await import('../../../src/common/gameSocket')

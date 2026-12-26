@@ -286,8 +286,6 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     // hideKeyboard is no way to close it on iOS: it may swipe down, and this
     // sheet swipes to dismiss, so the editor closed unsaved (sweep 5).
     await m.pressKey({ key: 'Enter' })
-    // A saved editor slides away: its button is looked for once it has.
-    await m.waitForAnimationToEnd()
     await sleep(500)
     if ((await flat()).some(node => node.text === 'Save tag'))
       await touch('Save tag')

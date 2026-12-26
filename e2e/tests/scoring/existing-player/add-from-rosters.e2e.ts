@@ -2,13 +2,6 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
-import { signInByCookie } from '../../../rigs/cookieSignIn'
-import {
-  cutNetwork,
-  holdSearchSockets,
-  networkIsCut,
-  slowNetwork
-} from '../../../rigs/networkCut'
 
 /**
  * Adding a player who already exists, from Set Team Rosters, on the web
@@ -47,8 +40,7 @@ async function adding(
     })
     return JSON.parse((await browser.vars()).probe) as T
   }
-  const label = (name: string): string =>
-    `[aria-label="${name}"]:not([aria-hidden="true"] *)`
+  const label = (name: string): string => `[aria-label="${name}"]`
   const tap = async (name: string): Promise<void> => {
     await browser.tapOn({ css: label(name), timeout: 15000 })
   }
@@ -72,9 +64,13 @@ async function adding(
   const openAs = async (role: string, path: string): Promise<string> => {
     let m = browsers.get(role)
     if (m == null) {
-      const session = await ctx.browser({ width: 1280, height: 900 })
+      // The password form's signed-in check reads the phone layout's menu,
+      // so the browser signs in at a phone's width and then widens.
+      const session = await ctx.browser({ width: 390, height: 844 })
       m = session.m
-      tokens.set(role, await signInByCookie(ctx, m, world.accounts[role]))
+      await m.openLink({ link: `${APP}/` })
+      await ctx.signIn(role, m)
+      await session.resize({ width: 1280, height: 900 })
       browsers.set(role, m)
     }
     browser = m
@@ -155,13 +151,13 @@ async function adding(
         'Create Player',
         'Add Existing Player'
       ])
-      // One row: Back and Save, two buttons, either side of the microphone
+      // One row: Cancel and Save, two buttons, either side of the microphone
       // when the server dictates.
       expect(
         await probe<string>(
-          `Array.from(document.querySelectorAll('[data-testid="Roster footer bar"] [role="button"]')).filter(node => node.closest('[data-testid="Roster mic column"]') == null).map(node => node.getAttribute('aria-label')).join('|')`
+          `Array.from(document.querySelector('[data-testid="Roster footer bar"]').children).filter(child => child.getAttribute('data-testid') !== 'Roster mic').map(child => child.textContent + ':' + child.querySelectorAll('[role="button"]').length).join('|')`
         )
-      ).equals('Back|Save Rosters')
+      ).equals('Cancel:1|Save Rosters:1')
       await shot('web-roster-rows')
     },
     // W2 offers placeholders only, from Create Player, for the opposing team
@@ -415,9 +411,6 @@ async function adding(
     W8: async () => {
       coachToken = await openAs('coach', `/games/${world.ids.game}/score`)
       await openRosters()
-      // Before the search opens its socket: the browser's own latency and
-      // offline reach no socket.
-      await holdSearchSockets(browser)
       await tap('Home Team')
       // Online: the first page, and a search, found once.
       await tap('Add Existing Player')
@@ -451,7 +444,7 @@ async function adding(
       }
       // A slow network: the people found before are listed at once, and the
       // server's answer joins them when it comes.
-      await slowNetwork(browser, 4000)
+      await browser.setNetworkConditions({ latency: 4000 })
       try {
         const took = await shownWithin('Aaron J')
         console.log(
@@ -463,9 +456,7 @@ async function adding(
         console.log(`      the server's page still on its way: ${loadingMore}`)
         expect(took).lessThan(2500)
         expect(loadingMore).equals(true)
-        // Corbin Burnes, of the division, is one of the people found before, so
-        // he is listed at once; the server's answer to his name comes late,
-        // and takes the loading row away.
+        // Corbin Burnes, of the division, was not found before.
         await tap('Search players')
         await browser.inputText({ text: 'Corbin' })
         const started = Date.now()
@@ -473,23 +464,15 @@ async function adding(
           css: label('Choose Corbin B'),
           timeout: 30000
         })
-        const listed = Date.now() - started
-        await browser.assertNotVisible({
-          css: '[data-testid="Candidates loading more"]',
-          timeout: 30000
-        })
-        const answered = Date.now() - started
         console.log(
-          `      Corbin listed ${listed} ms after typing, the server's answer in after ${answered} ms`
+          `      a person not found before arrived from the server ${Date.now() - started} ms after typing`
         )
-        expect(answered, 'the network was slow').greaterThan(3500)
-        expect(await candidates()).includes('Corbin B')
         await closeSearch()
       } finally {
-        await slowNetwork(browser, 0)
+        await browser.setNetworkConditions({ latency: 0 })
       }
       // Offline: only the people found before, and the field still takes text.
-      await cutNetwork(browser, true)
+      await browser.setNetworkConditions({ offline: true })
       try {
         const took = await shownWithin('Aaron J')
         const text = await pageText()
@@ -510,10 +493,9 @@ async function adding(
           timeout: 5000
         })
         expect(await candidates()).not.includes('Aaron J')
-        await networkIsCut(browser)
         await closeSearch()
       } finally {
-        await cutNetwork(browser, false)
+        await browser.setNetworkConditions({ offline: false })
       }
     }
   }

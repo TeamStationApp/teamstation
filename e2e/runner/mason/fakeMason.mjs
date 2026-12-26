@@ -13,8 +13,6 @@
 // `testingSecrets`, when given, is the teamstation-e2e project's list of
 // secrets (names and variants, no values); without it the project is not
 // there (404), as on a master that holds none.
-// `state.publicAddressOf`, when set, gives a machine asked with `publicIp` its
-// `address` from the create on, as a VM host's machine has it.
 
 export const FAKE_KEY = 'fake-mason-key-value'
 
@@ -33,7 +31,6 @@ export function startFakeMason({
     filtersByLabel,
     ignoresCors: false,
     placedIn: undefined,
-    publicAddressOf: undefined,
     pairs: pairs.map(row => ({ state: 'free', region: 'sfo3', ...row })),
     snapshots: new Map(
       snapshots.map(row => [row.id ?? row.name, { state: 'available', ...row }])
@@ -133,10 +130,7 @@ export function startFakeMason({
           request: body,
           createdAt: Date.now(),
           expiresAt: Date.now() + (body.ttlMinutes ?? 60) * 60_000,
-          ending: state.endings.shift(),
-          ...(body.publicIp === true && state.publicAddressOf != null
-            ? { address: state.publicAddressOf(id) }
-            : {})
+          ending: state.endings.shift()
         }
         state.machines.set(id, machine)
         if (pair != null)

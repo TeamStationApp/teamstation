@@ -4,6 +4,7 @@ import { defineHarness } from '../../../core/spec'
 import type { HTTPResponse } from '../../../core/web'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 import {
+  installSceneProbe,
   maestroDriver,
   placeFielder,
   setTrajectory
@@ -107,14 +108,10 @@ export default defineHarness({
       )
       const token = await stack.signInAs(scorer)
 
-      // The answer to a rename is read off the page's own request.
-      const browser = await Browser.open(
-        ctx,
-        { width: WIDTH, height: HEIGHT },
-        { observeNetwork: true }
-      )
+      const browser = await Browser.open(ctx, { width: WIDTH, height: HEIGHT })
       const { m, page } = browser
       try {
+        await installSceneProbe(page)
         await browser.go('/')
         await browser.as(token)
 
@@ -359,7 +356,7 @@ export default defineHarness({
           `$ curl -H "authorization: Bearer $TOKEN" ${stack.api}/games/${gameId}/events\n# the answer names ${named.length} of ${batters.length} batters (${named.join(', ')}) and the guest as "${CORRECTED.firstName} M": ${read.includes(`${CORRECTED.firstName} M`)}`
         )
         expect(named).deep.equals(batters)
-        expect(await browser.errors(), 'page errors').deep.equals([])
+        expect(browser.errors, 'page errors').deep.equals([])
         stack.note(LOG, 'PASS E8')
       } catch (error) {
         // What the page offered when a step failed, in the run's log.

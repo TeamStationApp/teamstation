@@ -16,7 +16,6 @@ import {
   CARD_SWIPE,
   checkLiveAngles,
   chipRowSwipe,
-  chipSearch,
   CLOSE_TAPS,
   CLOSE_WITHIN_MS,
   closeAttempt,
@@ -273,40 +272,14 @@ describe('playback probe: phone steps', function () {
     assert.deepEqual(chipRowSwipe({ rowY: 426, rowH: 48 }, 852), {
       start: '85%,50.00%',
       end: '25%,50.00%',
-      duration: 800
+      duration: 300
     })
     // And back rightwards, to bring Primary on again.
     assert.deepEqual(chipRowSwipe({ rowY: 426, rowH: 48 }, 852, true), {
       start: '25%,50.00%',
       end: '85%,50.00%',
-      duration: 800
+      duration: 300
     })
-  })
-
-  it('searches the way the row is cut first, then the other way past where it began', function () {
-    const back = [true, true, true]
-    const on = [false, false, false]
-    // Cut on the left (an earlier chip, as when the strip centres Primary).
-    assert.deepEqual(chipSearch({ left: true, right: false }), [
-      ...back,
-      ...on,
-      ...on
-    ])
-    // Cut on the right (a later chip, as All angles).
-    assert.deepEqual(chipSearch({ left: false, right: true }), [
-      ...on,
-      ...back,
-      ...back
-    ])
-    // Cut on both or neither: back first, the way the strip scrolls a chip off.
-    assert.deepEqual(
-      chipSearch({ left: true, right: true }),
-      chipSearch({ left: true, right: false })
-    )
-    assert.deepEqual(
-      chipSearch({ left: false, right: false }),
-      chipSearch({ left: true, right: false })
-    )
   })
 
   it('lists the angles the game page has a chip for', function () {

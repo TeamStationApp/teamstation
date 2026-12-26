@@ -19,7 +19,6 @@ import {
   attribute,
   contains,
   element,
-  evaluate,
   fill,
   fitsWidth,
   present,
@@ -177,19 +176,12 @@ export default defineHarness({
       for (const name of names) await addType(web, world.ids.league, name)
       await openPath(ctx, web, `${base}/umpires`, 'Manage Umpires')
       for (const name of names) {
-        const geometry = await evaluate(
-          web,
-          (css: string) => {
-            const n = document.querySelector(css)!
-            return {
-              width: n.getBoundingClientRect().width,
-              parent: n.parentElement!.getBoundingClientRect().width,
-              height: n.getBoundingClientRect().height,
-              whiteSpace: getComputedStyle(n).whiteSpace
-            }
-          },
-          `[aria-label="${name}"]`
-        )
+        const geometry = await web.page.$eval(`[aria-label="${name}"]`, n => ({
+          width: n.getBoundingClientRect().width,
+          parent: n.parentElement!.getBoundingClientRect().width,
+          height: n.getBoundingClientRect().height,
+          whiteSpace: getComputedStyle(n).whiteSpace
+        }))
         expect(geometry.width).at.most(geometry.parent)
         expect(geometry.height).lessThan(24)
         expect(geometry.whiteSpace).equals('nowrap')

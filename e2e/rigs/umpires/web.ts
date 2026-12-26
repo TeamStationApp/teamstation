@@ -5,35 +5,14 @@ import { EMBLEMS } from '../tessWeb'
 /**
  * The umpire screens on the web, for the umpire specs: taps, fields, the
  * page's own API calls and what the page shows. Everything that acts goes
- * through Mason's steps (`tapOn`, `inputText`, `pressKey`,
- * `evalBrowserScript`); the page is read through the session's `web`, which
- * runs each read as one `evalBrowserScript`, so the rig works on any Mason
- * browser, a mesh browser with no puppeteer page included. A function sent
- * to the page closes over nothing and uses no `?.` or `??`: sucrase would
- * call a helper the page lacks.
+ * through maestro-d (`tapOn`, `inputText`, `pressKey`, `evalBrowserScript`);
+ * `web.page` is only read. Code a page runs here uses no `?.` or `??`:
+ * sucrase would call a helper the page lacks.
  */
 
-export type Web = Pick<WebSession, 'm' | 'web'>
+export type Web = Pick<WebSession, 'm' | 'page'>
 
-/**
- * How the rig waits: one `evalBrowserScript` every 250 ms (masonPage's own
- * poll), for at most 20 s, so a wait costs at most 1 + 20000 / 250 = 81
- * Mason calls, and one when what it waits for already holds.
- */
-const POLL = { pollMs: 250, timeout: 20000 }
-
-/**
- * Runs `fn` in the page with `args` and answers its value: the one way a
- * spec reads the page beyond the helpers below. `fn` closes over nothing and
- * takes and answers JSON values.
- */
-export async function evaluate<A extends unknown[], R>(
-  web: Web,
-  fn: (...args: A) => R,
-  ...args: A
-): Promise<Awaited<R>> {
-  return await web.web.evaluate(fn, ...args)
-}
+const POLL = { polling: 100, timeout: 20000 }
 
 /**
  * A golden of an umpire screen. The app tints every team, division and league
@@ -67,9 +46,9 @@ export async function contains(
   text: string,
   timeout = 20000
 ): Promise<void> {
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     (wanted: string) => document.body.innerText.includes(wanted),
-    { pollMs: POLL.pollMs, timeout },
+    { polling: 100, timeout },
     text
   )
 }
@@ -80,7 +59,11 @@ export async function until<A extends unknown[]>(
   check: (...args: A) => boolean,
   ...args: A
 ): Promise<void> {
-  await web.web.waitFor(check, POLL, ...args)
+  await web.page.waitForFunction(
+    check as never,
+    POLL,
+    ...(args as unknown as never[])
+  )
 }
 
 /** Waits for an element, or for it to be gone with `gone`. */
@@ -100,7 +83,7 @@ export async function element(
 
 /** Whether an element is on the page now. */
 export async function present(web: Web, css: string): Promise<boolean> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (selector: string) => document.querySelector(selector) !== null,
     css
   )
@@ -112,7 +95,7 @@ export async function attribute(
   css: string,
   name: string
 ): Promise<string | null> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (selector: string, attr: string) => {
       const node = document.querySelector(selector)
       return node === null ? null : node.getAttribute(attr)
@@ -124,7 +107,7 @@ export async function attribute(
 
 /** An element's text, or null. */
 export async function textOf(web: Web, css: string): Promise<string | null> {
-  return await web.web.evaluate((selector: string) => {
+  return await web.page.evaluate((selector: string) => {
     const node = document.querySelector(selector)
     return node === null ? null : String(node.textContent)
   }, css)
@@ -132,17 +115,17 @@ export async function textOf(web: Web, css: string): Promise<string | null> {
 
 /** The page's whole text. */
 export async function bodyText(web: Web): Promise<string> {
-  return await web.web.evaluate(() => document.body.innerText)
+  return await web.page.evaluate(() => document.body.innerText)
 }
 
 /** The page's whole text content, hidden text and all. */
 export async function allText(web: Web): Promise<string> {
-  return await web.web.evaluate(() => String(document.body.textContent))
+  return await web.page.evaluate(() => String(document.body.textContent))
 }
 
 /** The page's address now. */
-export async function address(web: Web): Promise<URL> {
-  return new URL(await web.web.url())
+export function address(web: Web): URL {
+  return new URL(web.page.url())
 }
 
 /**
@@ -212,7 +195,7 @@ export async function fill(
   const top = `[data-scene-role="top"] ${bare}`
   const css = (await present(web, top)) ? top : bare
   await tapCss(web, css)
-  const current = await web.web.evaluate(
+  const current = await web.page.evaluate(
     (selector: string) =>
       document.querySelector<HTMLInputElement>(selector)!.value,
     css
@@ -277,7 +260,7 @@ export async function api(
 
 /** The labels of the checked checkboxes, in page order. */
 export async function checkedBoxes(web: Web): Promise<string[]> {
-  return await web.web.evaluate(() =>
+  return await web.page.evaluate(() =>
     [
       ...document.querySelectorAll('[role="checkbox"][aria-checked="true"]')
     ].map(n => String(n.getAttribute('aria-label')))
@@ -306,7 +289,7 @@ export function inOrderOf(shown: string[], all: string[]): boolean {
 
 /** Whether the page is no wider than its window. */
 export async function fitsWidth(web: Web): Promise<boolean> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     () => document.documentElement.scrollWidth <= innerWidth
   )
 }

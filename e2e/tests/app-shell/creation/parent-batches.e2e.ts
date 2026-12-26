@@ -11,7 +11,7 @@ import {
   rows,
   until
 } from '../../../rigs/people/creationWeb'
-import { containing, lastPathPart } from '../../../rigs/people/creationWebLogic'
+import { containing } from '../../../rigs/people/creationWebLogic'
 
 /**
  * Parent changes sent as one batch from the link screen, and a team taking
@@ -84,7 +84,7 @@ async function sendable(page: CreationPage): Promise<void> {
   await until(
     'Send invitation to be enabled',
     async () =>
-      await page.web.web.evaluate(() =>
+      await page.web.page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>('[role="button"]')].some(
           node =>
             node.textContent === 'Send invitation' &&
@@ -171,7 +171,7 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
     )
     await owner.press('Send invitation')
     await owner.text('Pending')
-    const requestId = lastPathPart(await owner.web.web.url())
+    const requestId = owner.pathId()
     await owner.press('Accept invitation')
     await owner.text('Pending')
     await league.go(`/notifications/${requestId}`)
@@ -261,7 +261,7 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
     )
     await owner.press('Send invitation')
     await owner.text('Pending')
-    const moveId = lastPathPart(await owner.web.web.url())
+    const moveId = owner.pathId()
     // The league losing the team has nothing to decide.
     const leagueApi = await apiAs(ctx, accounts.leagueAdmin)
     expect(

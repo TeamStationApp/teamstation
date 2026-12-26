@@ -56,7 +56,7 @@ export default defineHarness({
       const link = `${new URL(origin).origin}/scoreboard/${game}`
       for (const window of WINDOWS) {
         const session = await windowAs(ctx, 'scorer', window)
-        const { m } = session
+        const { m, page } = session
         try {
           // The copied link is read back from the browser's own clipboard.
           await m.grantPermissions({
@@ -65,7 +65,7 @@ export default defineHarness({
           })
           await m.openLink({ link: `${origin}/games/${game}` })
           await m.tapOn({ text: '^Score$', timeout: 20000 })
-          await waitForText(session, 'Full game scoring')
+          await waitForText(page, 'Full game scoring')
           await ctx.checkpoint(`choices-${window.name}`, {
             expect: [
               { text: 'Full game scoring' },
@@ -73,22 +73,20 @@ export default defineHarness({
               { text: 'Copy scoreboard link' }
             ],
             readBack: async () => {
-              expect(await shownText(session)).includes(link)
+              expect(await shownText(page)).includes(link)
             }
           })
 
           await m.tapOn({ text: 'Copy scoreboard link' })
-          await waitForText(session, 'Copied')
+          await waitForText(page, 'Copied')
           expect(
-            await session.web.evaluate(
-              async () => await navigator.clipboard.readText()
-            ),
+            await page.evaluate('navigator.clipboard.readText()'),
             'the copied link'
           ).equals(link)
 
           await m.tapOn({ text: 'Full game scoring' })
           await waitForPath(
-            session,
+            page,
             path => path.endsWith(`/games/${game}/score`),
             'the scorer'
           )
@@ -96,20 +94,20 @@ export default defineHarness({
             expect: [{ text: 'Full game scoring', absent: true }]
           })
           await m.evalBrowserScript(BACK)
-          await waitForText(session, 'Full game scoring')
+          await waitForText(page, 'Full game scoring')
 
           await m.tapOn({ text: '^Scoreboard$' })
           await waitForPath(
-            session,
+            page,
             path => path.includes(`/games/${game}/scoreboard-override`),
             'the dashboard'
           )
-          await waitForText(session, world.ids.homeTeamName)
+          await waitForText(page, world.ids.homeTeamName)
           await ctx.checkpoint(`dashboard-${window.name}`, {
             expect: [{ text: world.ids.homeTeamName }]
           })
           await m.evalBrowserScript(BACK)
-          await waitForText(session, 'Full game scoring')
+          await waitForText(page, 'Full game scoring')
           await ctx.checkpoint(`choices-again-${window.name}`, {
             expect: [{ text: 'Full game scoring' }]
           })

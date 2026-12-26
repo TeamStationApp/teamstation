@@ -5,7 +5,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { waitForCss } from '../../../core/webReads'
 import {
   apiAs,
   bodyText,
@@ -38,8 +37,8 @@ const SPEC_ID = ['app-shell', 'home', 'cards'].join('/')
 /** Each control named `title`, with the words in it. */
 async function controls(session: WebSession, title: string): Promise<string[]> {
   return (
-    await session.web.evaluate(
-      (name: string) =>
+    await session.page.evaluate(
+      name =>
         [...document.querySelectorAll('[role="button"]')]
           .filter(node => node.getAttribute('aria-label') === name)
           .map(node => node.textContent),
@@ -130,10 +129,10 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
     css: '[aria-label="Alfonso Soriano"]',
     timeout: 15000
   })
-  await waitForCss(guardian, '[aria-label="Filter videos"]', {
+  await guardian.page.waitForSelector('[aria-label="Filter videos"]', {
     timeout: 20000
   })
-  const opened = await where(guardian)
+  const opened = where(guardian)
   expect(opened.pathname).equals(`/players/${ids.alfonso}`)
   expect(opened.search).equals('')
   expect(await tabNames(guardian)).deep.equals(['Videos', 'Stats', 'Teams'])
@@ -177,10 +176,10 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
 
   // Settings from Home: how he bats and throws, nothing about a team.
   await tap(guardian, 'Player settings')
-  await waitForCss(guardian, '[aria-label="Bats Switch"]', {
+  await guardian.page.waitForSelector('[aria-label="Bats Switch"]', {
     timeout: 20000
   })
-  const form = await guardian.web.evaluate(() => ({
+  const form = await guardian.page.evaluate(() => ({
     jersey: document.querySelectorAll('input[aria-label="Jersey number"]')
       .length,
     positions: document.querySelectorAll('[aria-label^="Player position "]')
@@ -202,7 +201,7 @@ async function guardianHome(ctx: HarnessContext): Promise<void> {
       'Throws Left'
     ].sort(byName)
   )
-  expect((await where(guardian)).searchParams.get('tab')).equals('settings')
+  expect(where(guardian).searchParams.get('tab')).equals('settings')
   await guardian.m.tapOn({ css: '[aria-label="Bats Switch"]', timeout: 15000 })
   await guardian.m.tapOn({ css: '[aria-label="Throws Left"]', timeout: 15000 })
   await scrollTap(guardian, 'Save')

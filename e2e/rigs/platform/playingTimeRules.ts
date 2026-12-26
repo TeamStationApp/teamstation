@@ -1,17 +1,14 @@
 import { expect } from 'chai'
 
 import type { PlayingTimeRules } from '../../../src/common/playingTimeRules'
-import type { HarnessContext } from '../../core/spec'
-import { exists, waitForCss, type Web } from '../../core/webReads'
+import type { HarnessContext, WebSession } from '../../core/spec'
 import { scriptLiteral } from '../pageScript'
 import { contains, readGroup } from './groupPages'
 
 /**
  * Playing Time Rules' navigation and page reads: a group's settings, its
  * rules screen, their switches, pills and steppers, and the rules the API
- * stores. Every tap and drag goes through a Mason step; the page is only
- * read, through the session's `web`. A function sent to the page closes over
- * nothing and uses no `?.` or `??`.
+ * stores. Every tap and drag goes through maestro-d; the page is only read.
  */
 
 export const DIVISION_SUBTITLE =
@@ -23,7 +20,7 @@ const DETAILS = { division: 'DIVISION DETAILS', team: 'TEAM DETAILS' }
 /** A group's settings, with its Details card on screen. */
 export async function openSettings(
   ctx: HarnessContext,
-  web: Web,
+  web: WebSession,
   kind: 'division' | 'team',
   id: string
 ): Promise<void> {
@@ -38,10 +35,10 @@ export async function openSettings(
 }
 
 /** How many checkpoints of each name a page has had, so each id is its own. */
-const steps = new WeakMap<Web, Map<string, number>>()
+const steps = new WeakMap<WebSession, Map<string, number>>()
 
 /** `name`, numbered from its second use on the page: `division-settings-2`. */
-function step(web: Web, name: string): string {
+function step(web: WebSession, name: string): string {
   const counts = steps.get(web) ?? new Map<string, number>()
   steps.set(web, counts)
   const count = (counts.get(name) ?? 0) + 1
@@ -51,14 +48,14 @@ function step(web: Web, name: string): string {
 
 /** Opens the Playing Time Rules row, which reads `detail`, of the settings on screen. */
 export async function openRules(
-  web: Web,
+  web: WebSession,
   detail: string,
   subtitle: string
 ): Promise<void> {
   const row = `[role="button"][aria-label="Playing Time Rules, ${detail}"]`
   // On a short screen the row starts under the tab bar, which takes the
   // tap: bring it to the middle of its scroller first.
-  await waitForCss(web, row, { timeout: 30000 })
+  await web.page.waitForSelector(row)
   await web.m.evalBrowserScript({
     script: `const row = document.querySelector(${scriptLiteral(row)})
       if (row !== null) row.scrollIntoView({ block: 'center' })`
@@ -66,30 +63,33 @@ export async function openRules(
   await web.m.tapOn({ css: row, timeout: 15000 })
   await contains(web, subtitle)
   // The rows come once the rules have loaded.
-  await waitForCss(web, switchOf('Require Defensive Playing Time'), {
-    timeout: 30000
-  })
+  await web.page.waitForSelector(
+    '[role="switch"][aria-label="Require Defensive Playing Time"]'
+  )
 }
 
 const switchOf = (label: string): string =>
   `[role="switch"][aria-label="${label}"]`
 
-export async function toggle(web: Web, label: string): Promise<void> {
+export async function toggle(web: WebSession, label: string): Promise<void> {
   await web.m.tapOn({ css: switchOf(label), timeout: 15000 })
 }
 
-export async function switched(web: Web, label: string): Promise<boolean> {
-  return await web.web.evaluate(
-    (css: string) => document.querySelector<HTMLInputElement>(css)!.checked,
-    switchOf(label)
+export async function switched(
+  web: WebSession,
+  label: string
+): Promise<boolean> {
+  return await web.page.$eval(
+    switchOf(label),
+    node => (node as HTMLInputElement).checked
   )
 }
 
 /** The labels of the switches that cannot be changed now. */
-export async function grayed(web: Web): Promise<string[]> {
-  return await web.web.evaluate(() =>
-    [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')]
-      .filter(node => node.disabled)
+export async function grayed(web: WebSession): Promise<string[]> {
+  return await web.page.$$eval('[role="switch"]', nodes =>
+    nodes
+      .filter(node => (node as HTMLInputElement).disabled)
       .map(node => String(node.getAttribute('aria-label')))
   )
 }
@@ -97,17 +97,15 @@ export async function grayed(web: Web): Promise<string[]> {
 /** Saves the rules, and waits for the settings they return to. */
 export async function save(
   ctx: HarnessContext,
-  web: Web,
+  web: WebSession,
   kind: 'division' | 'team'
 ): Promise<void> {
   // A screen scrolled down can leave Save under the header or the tab bar:
   // bring it to the middle first.
-  await web.web.waitFor(
-    () =>
-      Array.from(document.querySelectorAll('[role="button"]')).some(
-        node => String(node.textContent).trim() === 'Save'
-      ),
-    { timeout: 30000 }
+  await web.page.waitForFunction(() =>
+    Array.from(document.querySelectorAll('[role="button"]')).some(
+      node => String(node.textContent).trim() === 'Save'
+    )
   )
   await web.m.evalBrowserScript({
     script: `const save = Array.from(document.querySelectorAll('[role="button"]')).find(
@@ -130,7 +128,7 @@ export interface RulesRead {
 
 /** A group's rules, as the API stores them, read as the signed-in reader. */
 export async function readRules(
-  web: Web,
+  web: WebSession,
   kind: 'division' | 'team',
   id: string
 ): Promise<RulesRead> {
@@ -149,13 +147,13 @@ export const large = (label: string): string => `${label} (large rosters)`
 
 /** Taps `label` on the pill of `row`, and waits for it to be chosen. */
 export async function choose(
-  web: Web,
+  web: WebSession,
   row: string,
   label: string
 ): Promise<void> {
   const tab = `${pill(row)} [role="tab"][aria-label="${label}"]`
   await web.m.tapOn({ css: tab, timeout: 15000 })
-  await waitForCss(web, `${tab}[aria-selected="true"]`, { timeout: 30000 })
+  await web.page.waitForSelector(`${tab}[aria-selected="true"]`)
 }
 
 /**
@@ -163,7 +161,7 @@ export async function choose(
  * finger would, and waits for `to` to be chosen.
  */
 export async function drag(
-  web: Web,
+  web: WebSession,
   row: string,
   from: string,
   to: string
@@ -176,61 +174,57 @@ export async function drag(
     holdDuration: 50,
     duration: 800
   })
-  await waitForCss(web, `${tab(to)}[aria-selected="true"]`, { timeout: 30000 })
+  await web.page.waitForSelector(`${tab(to)}[aria-selected="true"]`)
 }
 
 /** The label of a pill's selected tab, and whether it can change. */
 export async function holds(
-  web: Web,
+  web: WebSession,
   row: string
 ): Promise<{ selected: string; disabled: boolean }> {
-  return await web.web.evaluate((css: string) => {
-    const node = document.querySelector(css)!
+  return await web.page.$eval(pill(row), node => {
     const tab = node.querySelector('[role="tab"][aria-selected="true"]')
     return {
       selected: String(tab == null ? null : tab.textContent),
       disabled: node.closest('[aria-disabled="true"]') != null
     }
-  }, pill(row))
+  })
 }
 
 /** A pill's tab labels, left to right. */
-export async function labels(web: Web, row: string): Promise<string[]> {
-  return await web.web.evaluate(
-    (css: string) =>
-      [...document.querySelectorAll(css)].map(node => String(node.textContent)),
-    `${pill(row)} [role="tab"]`
+export async function labels(web: WebSession, row: string): Promise<string[]> {
+  return await web.page.$$eval(`${pill(row)} [role="tab"]`, nodes =>
+    nodes.map(node => String(node.textContent))
   )
 }
 
 /** Whether anything labelled `label` is on the page. */
-export async function shown(web: Web, label: string): Promise<boolean> {
-  return await exists(web, `[aria-label="${label}"]`)
+export async function shown(web: WebSession, label: string): Promise<boolean> {
+  return (await web.page.$(`[aria-label="${label}"]`)) != null
 }
 
 /** The page's whole text. */
-export async function bodyText(web: Web): Promise<string> {
-  return await web.web.evaluate(() => String(document.body.textContent))
+export async function bodyText(web: WebSession): Promise<string> {
+  return await web.page.evaluate(() => String(document.body.textContent))
 }
 
 /** Each short pill tab's label, whether it fits, and whether it clears the pill's round end. */
 export async function pillTabs(
-  web: Web
+  web: WebSession
 ): Promise<Array<{ text: string; fits: boolean; clear: boolean }>> {
-  return await web.web.evaluate(() =>
-    [
-      ...document.querySelectorAll(
-        '[data-testid="segmented-pill"] [role="tab"]'
-      )
-    ].map(node => {
-      const label = node.firstElementChild as HTMLElement
-      const box = node.getBoundingClientRect()
-      return {
-        text: String(label.textContent),
-        fits: label.scrollWidth <= label.clientWidth,
-        clear: parseFloat(getComputedStyle(node).paddingLeft) >= box.height / 2
-      }
-    })
+  return await web.page.$$eval(
+    '[data-testid="segmented-pill"] [role="tab"]',
+    nodes =>
+      nodes.map(node => {
+        const label = node.firstElementChild as HTMLElement
+        const box = node.getBoundingClientRect()
+        return {
+          text: String(label.textContent),
+          fits: label.scrollWidth <= label.clientWidth,
+          clear:
+            parseFloat(getComputedStyle(node).paddingLeft) >= box.height / 2
+        }
+      })
   )
 }
 
@@ -251,39 +245,37 @@ export interface Placed {
 }
 
 /** Every pill on screen, once its slide (220 ms) is done. */
-export async function placed(web: Web): Promise<Placed[]> {
+export async function placed(web: WebSession): Promise<Placed[]> {
   await new Promise(resolve => setTimeout(resolve, 600))
-  return await web.web.evaluate(() =>
-    [...document.querySelectorAll('[data-testid="segmented-pill"]')].map(
-      node => {
-        const box = node.getBoundingClientRect()
-        const row = node.parentElement!
-        const rowBox = row.getBoundingClientRect()
-        const pad = parseFloat(getComputedStyle(row).paddingRight)
-        const name = row.firstElementChild!
-        const label = name.getBoundingClientRect()
-        const range = document.createRange()
-        range.selectNodeContents(name.firstElementChild!)
-        const tops = new Set(
-          [...range.getClientRects()].map(rect => Math.round(rect.top))
-        )
-        const tab = node.querySelector('[role="tab"][aria-selected="true"]')!
-        const fill = node.querySelector('[data-testid="segmented-pill-fill"]')!
-        const tabBox = tab.getBoundingClientRect()
-        const fillBox = fill.getBoundingClientRect()
-        return {
-          row: String(node.getAttribute('aria-label')),
-          right: Math.abs(rowBox.right - pad - box.right) < 1,
-          clear: label.right <= box.left,
-          below: label.bottom <= box.top,
-          covers:
-            Math.abs(fillBox.left - tabBox.left) < 1 &&
-            Math.abs(fillBox.width - tabBox.width) < 1,
-          nameWidth: label.width,
-          lines: tops.size
-        }
+  return await web.page.$$eval('[data-testid="segmented-pill"]', nodes =>
+    nodes.map(node => {
+      const box = node.getBoundingClientRect()
+      const row = node.parentElement!
+      const rowBox = row.getBoundingClientRect()
+      const pad = parseFloat(getComputedStyle(row).paddingRight)
+      const name = row.firstElementChild!
+      const label = name.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(name.firstElementChild!)
+      const tops = new Set(
+        [...range.getClientRects()].map(rect => Math.round(rect.top))
+      )
+      const tab = node.querySelector('[role="tab"][aria-selected="true"]')!
+      const fill = node.querySelector('[data-testid="segmented-pill-fill"]')!
+      const tabBox = tab.getBoundingClientRect()
+      const fillBox = fill.getBoundingClientRect()
+      return {
+        row: String(node.getAttribute('aria-label')),
+        right: Math.abs(rowBox.right - pad - box.right) < 1,
+        clear: label.right <= box.left,
+        below: label.bottom <= box.top,
+        covers:
+          Math.abs(fillBox.left - tabBox.left) < 1 &&
+          Math.abs(fillBox.width - tabBox.width) < 1,
+        nameWidth: label.width,
+        lines: tops.size
       }
-    )
+    })
   )
 }
 
@@ -292,7 +284,10 @@ export async function placed(web: Web): Promise<Placed[]> {
  * a pill may take its own line under its name, which keeps at least 120
  * points. Either way the name's title takes two lines at most.
  */
-export async function expectPlaced(web: Web, narrow = false): Promise<void> {
+export async function expectPlaced(
+  web: WebSession,
+  narrow = false
+): Promise<void> {
   const pills = await placed(web)
   expect(pills.length).greaterThan(0)
   for (const one of pills) {
@@ -314,27 +309,27 @@ export async function expectPlaced(web: Web, narrow = false): Promise<void> {
  * under it, at the row's right.
  */
 export async function steppers(
-  web: Web
+  web: WebSession
 ): Promise<
   Array<{ row: string; right: boolean; placed: boolean; nameWidth: number }>
 > {
-  return await web.web.evaluate(() =>
-    [
-      ...document.querySelectorAll('[role="button"][aria-label^="Increase "]')
-    ].map(node => {
-      const stepper = node.parentElement!
-      const row = stepper.parentElement!
-      const rowBox = row.getBoundingClientRect()
-      const box = stepper.getBoundingClientRect()
-      const pad = parseFloat(getComputedStyle(row).paddingRight)
-      const label = row.firstElementChild!.getBoundingClientRect()
-      return {
-        row: String(node.getAttribute('aria-label')),
-        right: Math.abs(rowBox.right - pad - box.right) < 1,
-        placed: label.right <= box.left || label.bottom <= box.top,
-        nameWidth: label.width
-      }
-    })
+  return await web.page.$$eval(
+    '[role="button"][aria-label^="Increase "]',
+    nodes =>
+      nodes.map(node => {
+        const stepper = node.parentElement!
+        const row = stepper.parentElement!
+        const rowBox = row.getBoundingClientRect()
+        const box = stepper.getBoundingClientRect()
+        const pad = parseFloat(getComputedStyle(row).paddingRight)
+        const label = row.firstElementChild!.getBoundingClientRect()
+        return {
+          row: String(node.getAttribute('aria-label')),
+          right: Math.abs(rowBox.right - pad - box.right) < 1,
+          placed: label.right <= box.left || label.bottom <= box.top,
+          nameWidth: label.width
+        }
+      })
   )
 }
 
@@ -343,7 +338,7 @@ export async function steppers(
  * frames the browser's window, which stays the phone's size, so a long
  * screen is checked a part at a time.
  */
-export async function showTop(web: Web, text: string): Promise<void> {
+export async function showTop(web: WebSession, text: string): Promise<void> {
   await web.m.evalBrowserScript({
     script: scrollerScript(text, 'node.scrollTop = 0')
   })
@@ -351,8 +346,8 @@ export async function showTop(web: Web, text: string): Promise<void> {
 }
 
 /** Brings the first element `css` finds to the middle of its scroller. */
-export async function showMiddle(web: Web, css: string): Promise<void> {
-  await waitForCss(web, css, { timeout: 30000 })
+export async function showMiddle(web: WebSession, css: string): Promise<void> {
+  await web.page.waitForSelector(css)
   await web.m.evalBrowserScript({
     script: `const node = document.querySelector(${scriptLiteral(css)})
       if (node !== null) node.scrollIntoView({ block: 'center' })`

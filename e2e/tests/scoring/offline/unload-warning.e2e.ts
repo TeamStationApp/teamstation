@@ -67,10 +67,7 @@ export default defineHarness({
           })
           await s.key('escape')
           await s.gone(FIRST_NAME)
-          // The player is queued, but his place on this game's roster is not
-          // saved: the rosters ask before they close.
           await s.key('escape')
-          await s.tap('Discard')
           await s.gone('[aria-label="Create Player"]')
           await s.tap('Open scoring menu')
           await s.tap('Exit Current Game')

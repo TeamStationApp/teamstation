@@ -6,7 +6,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { exists, waitForCss } from '../../../core/webReads'
 import {
   apiAs,
   atPath,
@@ -71,10 +70,10 @@ async function openWatch(
   stills: boolean
 ): Promise<void> {
   await session.m.openLink({ link: originOf(ctx) + watchPath(game) })
-  await waitForCss(session, PREVIEW, { timeout: 20000 })
-  await waitForCss(session, HIGHLIGHT, { timeout: 20000 })
+  await session.page.waitForSelector(PREVIEW, { timeout: 20000 })
+  await session.page.waitForSelector(HIGHLIGHT, { timeout: 20000 })
   if (stills)
-    await session.web.waitFor(
+    await session.page.waitForFunction(
       (preview: string, highlight: string) => {
         const images = [
           ...document.querySelectorAll<HTMLImageElement>(
@@ -90,12 +89,12 @@ async function openWatch(
       PREVIEW,
       HIGHLIGHT
     )
-  expect(await exists(session, '[data-testid="warningSheet"]')).equals(false)
+  expect(await session.page.$('[data-testid="warningSheet"]')).equals(null)
 }
 
 /** Nothing plays: no video element on the page. */
 async function nothingPlays(session: WebSession): Promise<void> {
-  expect(await exists(session, 'video')).equals(false)
+  expect(await session.page.$('video')).equals(null)
 }
 
 /**
@@ -127,8 +126,8 @@ async function guestPostersLogin(ctx: HarnessContext): Promise<void> {
   )
   await guest.m.tapOn({ text: 'Log in / Sign up', role: 'button' })
   await atPath(guest, '/sign-in')
-  expect((await where(guest)).searchParams.get('next')).equals(game)
-  expect(await exists(guest, 'input')).equals(true)
+  expect(where(guest).searchParams.get('next')).equals(game)
+  expect(await guest.page.$('input')).not.equals(null)
   await openWatch(ctx, guest, ids.game1, true)
   await nothingPlays(guest)
   await guest.m.tapOn({ css: HIGHLIGHT, index: 0 })
@@ -160,7 +159,7 @@ async function nonmemberRequest(ctx: HarnessContext): Promise<void> {
     grant.m
   )
   await grant.m.tapOn({ text: 'Request membership', role: 'button' })
-  await waitForCss(grant, '[role="radio"]', { timeout: 15000 })
+  await grant.page.waitForSelector('[role="radio"]', { timeout: 15000 })
   // A radio is found by its whole accessible name: maestro-d matches text
   // with a role exactly, never as a pattern.
   await grant.m.tapOn({ text: ids.teamAName, role: 'radio' })
@@ -235,7 +234,7 @@ async function approvalUnlocks(ctx: HarnessContext): Promise<void> {
   // The same browser, the page loaded afresh. A member's Watch tab has the
   // player where the gated poster was, so it waits for the highlights.
   await grant.m.openLink({ link: originOf(ctx) + watchPath(ids.game1) })
-  await waitForCss(grant, HIGHLIGHT, { timeout: 20000 })
+  await grant.page.waitForSelector(HIGHLIGHT, { timeout: 20000 })
   await eventually(async () => {
     expect(calls.answered, 'the page asked for the video').includes(200)
   })

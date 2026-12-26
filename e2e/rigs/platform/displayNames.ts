@@ -1,97 +1,19 @@
 /* eslint-disable @typescript-eslint/prefer-optional-chain -- Serialized browser callbacks cannot capture Sucrase's generated helper functions. */
 import { createHash, randomBytes } from 'node:crypto'
 
-import { expect } from 'chai'
 import { PNG } from 'pngjs'
 
 import { makeId } from '../../../src/common/ids'
 import type { FixtureManifest } from '../../core/fixtures'
-import { isWaitTimeout } from '../../core/masonPage'
 import { readJson } from '../../core/readback'
-import type { HarnessContext } from '../../core/spec'
-import type { Web } from '../../core/webReads'
+import type { HarnessContext, WebSession } from '../../core/spec'
 import { contains, control, open } from './groupPages'
 
 /**
  * The display names pass's navigation and page reads, on the
  * `display-names` world: where each screen is, and what its names, lines,
- * tiles and pictures read. Reads only, through the session's `web`; taps go
- * through Mason's steps.
+ * tiles and pictures read. Reads only; taps go through maestro-d.
  */
-
-/**
- * How long a screen is left alone, in ms, once its text shows: for what it
- * draws after its text (a picture's element among them) to be in the page.
- */
-const QUIET_MS = 500
-
-/** How long, in ms, the pictures on screen get to load. */
-const PICTURES_MS = 10000
-
-/**
- * Whether every picture shown on screen has loaded, or with `listing` the
- * address of each that has not: an image not complete with a width, or a
- * `url()` background whose picture, loaded again through an image of the
- * page's own (kept on `window` between reads), is not. What is hidden or
- * off screen is left out, as `picturesOf` leaves it out.
- */
-function unloadedPictures(listing: boolean): boolean | string[] {
-  if (!('e2ePictures' in window)) Object.assign(window, { e2ePictures: {} })
-  const preloads = (
-    window as unknown as { e2ePictures: Record<string, HTMLImageElement> }
-  ).e2ePictures
-  const loaded = (image: HTMLImageElement): boolean =>
-    image.complete && image.naturalWidth > 0
-  const pattern = /url\(\s*["']?([^"')]+)["']?\s*\)/g
-  const nodes = Array.from(document.querySelectorAll<HTMLElement>('body *'))
-  const waiting: string[] = []
-  for (const node of nodes) {
-    const box = node.getBoundingClientRect()
-    if (
-      box.width <= 0 ||
-      box.height <= 0 ||
-      box.bottom <= 0 ||
-      box.right <= 0 ||
-      box.top >= innerHeight ||
-      box.left >= innerWidth ||
-      !node.checkVisibility()
-    )
-      continue
-    if (node.tagName === 'IMG' && !loaded(node as HTMLImageElement))
-      waiting.push((node as HTMLImageElement).src)
-    const background = getComputedStyle(node).backgroundImage
-    for (const found of Array.from(background.matchAll(pattern))) {
-      const address = found[1]
-      if (preloads[address] === undefined) {
-        const image = document.createElement('img')
-        image.src = address
-        preloads[address] = image
-      }
-      if (!loaded(preloads[address])) waiting.push(address)
-    }
-  }
-  return listing ? waiting : waiting.length === 0
-}
-
-/**
- * Leaves the screen alone for QUIET_MS, for what it draws after its text to
- * be in the page, then waits up to PICTURES_MS, through `web`, for every
- * picture shown on it to load (`unloadedPictures`), failing with the
- * addresses of those that did not.
- */
-async function settle(web: Web): Promise<void> {
-  await new Promise(resolve => setTimeout(resolve, QUIET_MS))
-  try {
-    await web.web.waitFor(unloadedPictures, { timeout: PICTURES_MS }, false)
-  } catch (error) {
-    if (!isWaitTimeout(error) || error.lastError !== undefined) throw error
-    const waiting = (await web.web.evaluate(unloadedPictures, true)) as string[]
-    if (waiting.length > 0)
-      expect.fail(
-        `pictures shown that did not load within ${PICTURES_MS} ms: ${waiting.join(', ')}`
-      )
-  }
-}
 
 /** The world's screens, by what the legacy pass called them. */
 export function screens(world: FixtureManifest): Record<string, string> {
@@ -115,38 +37,37 @@ export function named(world: FixtureManifest, name: string): string {
 
 /**
  * Opens a chat screen at `path`, answering chat's one question of whether
- * its reader is 18 or older when it asks, waits for `ready` on it, then
- * settles it (`settle`): 500 ms, then up to 10 s for its pictures to load.
+ * its reader is 18 or older when it asks, and waits for `ready` on it.
  */
 export async function openChat(
   ctx: HarnessContext,
-  web: Web,
+  web: WebSession,
   path: string,
   ready: string
 ): Promise<void> {
   await web.m.openLink({ link: `${ctx.stack.origin}${path}` })
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     (wanted: string) => {
       const body = document.body.innerText
       return body.includes('18 or Older') || body.includes(wanted)
     },
-    { timeout: 30000 },
+    {},
     ready
   )
   if (
-    await web.web.evaluate(() =>
+    await web.page.evaluate(() =>
       document.body.innerText.includes('18 or Older')
     )
   )
     await web.m.tapOn({ text: 'I’m 18 or Older', timeout: 15000 })
   await contains(web, ready)
-  await settle(web)
+  await web.page.waitForNetworkIdle({ idleTime: 500 }).catch(() => undefined)
 }
 
 /** The new-message picker, with `query` typed in its Name field. */
 export async function openPicker(
   ctx: HarnessContext,
-  web: Web,
+  web: WebSession,
   query: string
 ): Promise<void> {
   await openChat(ctx, web, '/chat/new', 'Start conversation')
@@ -155,23 +76,23 @@ export async function openPicker(
   await web.m.inputText({ text: query, css: field })
 }
 
-/**
- * Opens `path` and waits for `text`, then settles it (`settle`): 500 ms,
- * then up to 10 s for every picture shown on it to load.
- */
+/** Opens `path` and waits for `text`, then for the pictures to load. */
 export async function openSettled(
   ctx: HarnessContext,
-  web: Web,
+  web: WebSession,
   path: string,
   text: string
 ): Promise<void> {
   await open(ctx, web, path, text)
-  await settle(web)
+  await web.page.waitForNetworkIdle({ idleTime: 500 }).catch(() => undefined)
 }
 
 /** The text of every leaf that holds `text`. */
-export async function leavesWith(web: Web, text: string): Promise<string[]> {
-  return await web.web.evaluate(
+export async function leavesWith(
+  web: WebSession,
+  text: string
+): Promise<string[]> {
+  return await web.page.evaluate(
     (wanted: string) =>
       Array.from(document.querySelectorAll<HTMLElement>('body *'))
         .filter(
@@ -186,7 +107,10 @@ export async function leavesWith(web: Web, text: string): Promise<string[]> {
 }
 
 /** How many leaves read exactly `text`. */
-export async function leavesReading(web: Web, text: string): Promise<number> {
+export async function leavesReading(
+  web: WebSession,
+  text: string
+): Promise<number> {
   return (await leavesWith(web, text)).filter(leaf => leaf === text).length
 }
 
@@ -195,11 +119,11 @@ export async function leavesReading(web: Web, text: string): Promise<number> {
  * (a CSS selector) when it is given.
  */
 export async function tilesOf(
-  web: Web,
+  web: WebSession,
   letters: string,
   within = 'body'
 ): Promise<string[]> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (wanted: string, scope: string) =>
       Array.from(document.querySelectorAll<HTMLElement>(`${scope} *`))
         .filter(
@@ -221,11 +145,11 @@ export async function tilesOf(
  * draws one with. What is hidden or off screen is left out.
  */
 export async function picturesOf(
-  web: Web,
+  web: WebSession,
   name: string,
   within = 'body'
 ): Promise<string[]> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (wanted: string, scope: string) =>
       Array.from(document.querySelectorAll<HTMLElement>(`${scope} *`))
         .filter(node => {
@@ -260,11 +184,11 @@ export async function picturesOf(
  * this row's.
  */
 export async function tileBeside(
-  web: Web,
+  web: WebSession,
   name: string,
   picture: string
 ): Promise<{ pictures: string[]; letters: string[] }> {
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (wanted: string, address: string) => {
       const leaf = Array.from(
         document.querySelectorAll<HTMLElement>('body *')
@@ -321,8 +245,8 @@ export async function tileBeside(
  * The row of the leaf reading exactly `name`: up to the first box holding
  * more than the name, so its affiliation line is in it.
  */
-export async function rowOf(web: Web, name: string): Promise<string> {
-  return await web.web.evaluate((wanted: string) => {
+export async function rowOf(web: WebSession, name: string): Promise<string> {
+  return await web.page.evaluate((wanted: string) => {
     const leaf = Array.from(
       document.querySelectorAll<HTMLElement>('body *')
     ).find(node => node.children.length === 0 && node.textContent === wanted)

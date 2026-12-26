@@ -649,7 +649,7 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('old-link', {
     expect: [{ text: holding(names.regular) }],
     readBack: async () => {
-      expect(await pathOf(web)).equals(`/divisions/${ids.division}`)
+      expect(pathOf(web)).equals(`/divisions/${ids.division}`)
     }
   })
 

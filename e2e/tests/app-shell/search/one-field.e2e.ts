@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 
-import type { Web } from '../../../core/webReads'
 import {
   alerts,
   answered,
@@ -39,16 +38,7 @@ const SEARCH_HINT =
   'Find leagues, divisions, teams and people. Public profiles show location, parent organizations, schedules and results.'
 
 /** The labels of the page's buttons and tabs. */
-async function controlLabels(web: Web): Promise<string[]> {
-  return await web.web.evaluate(() =>
-    [
-      ...document.querySelectorAll<HTMLElement>('[role="button"], [role="tab"]')
-    ].map(node => {
-      const label = node.getAttribute('aria-label')
-      return label === null || label === '' ? node.innerText.trim() : label
-    })
-  )
-}
+const CONTROLS = `[...document.querySelectorAll('[role="button"], [role="tab"]')].map(node => node.getAttribute('aria-label') || node.innerText.trim())`
 
 /**
  * How long the Jev stand-in waits before answering `jev-reorders`: with
@@ -79,7 +69,7 @@ export default searchSpec({
       await ctx.checkpoint('one-field', {
         expect: [{ text: exactly(SEARCH_HINT) }],
         readBack: async () => {
-          const controls = await controlLabels(web)
+          const controls = (await web.page.evaluate(CONTROLS)) as string[]
           for (const kind of ['Leagues', 'Divisions', 'Teams'])
             expect(controls, 'no kind buttons').not.includes(kind)
         }

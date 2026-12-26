@@ -14,7 +14,6 @@ import { scoringFrame } from '../../../../src/app/field/scoringFrame'
 import { runnerTargets } from '../../../../src/app/scoring/runnerDrag'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { filmed } from '../../../rigs/scoring/motionSteps'
 import {
   apiAs,
   type Bounds,
@@ -276,17 +275,13 @@ async function returned(
   f: Field,
   scenario: string,
   before: Proof,
-  to: number,
-  /** Taps the notice away, which else goes by itself after five seconds. */
-  dismiss = false
+  to: number
 ): Promise<Proof> {
   await f.shot(`${scenario}-return-after`)
-  const notice = `Runner did not advance on prior play. Sent back to ${['', '1st', '2nd', '3rd'][to]}.`
-  await f.m.assertVisible({ text: notice, timeout: 3000 })
-  if (dismiss) {
-    await f.m.tapOn({ text: notice, timeout: 2000 })
-    await f.m.assertNotVisible({ text: notice, timeout: 2000 })
-  }
+  await f.m.assertVisible({
+    text: `Runner did not advance on prior play. Sent back to ${['', '1st', '2nd', '3rd'][to]}.`,
+    timeout: 3000
+  })
   await until(
     async () => (await f.proof()).bases[to - 1] === f.runner,
     `The server never had Mookie back on base ${to}`,
@@ -410,16 +405,8 @@ export default defineHarness({
           undefined
         )
         await f.gesture([bodyOf(back!), (await f.landmarks()).feet[1]])
-        // The sheet slides down as the notice fades in, and a tap fades it out.
-        let after = before
-        await f.m.assertVisible({
-          text: 'Yes, send back runner',
-          timeout: 5000
-        })
-        await filmed(ctx, f.m, 'field-notice-motion.mp4', async () => {
-          await f.tap('Yes, send back runner')
-          after = await returned(f, 'pitched', before, 1, true)
-        })
+        await f.tap('Yes, send back runner')
+        const after = await returned(f, 'pitched', before, 1)
         await reopen(f, 'pitched')
         expect(
           await f.proof(),

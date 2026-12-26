@@ -1,19 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { HarnessContext } from '../../core/spec'
-import { fakeWeb, meshSession } from '../umpires/web.test'
 import {
   FIELDING,
   fieldLabel,
   onBase,
-  openSignedIn,
   pitchSelector,
-  playerIn,
-  SCORING_WINDOW
+  playerIn
 } from './scoringRunner'
-
-const ORIGIN = 'https://stack.example.test'
 
 describe('the scoring runner rig', function () {
   describe('pitchSelector', function () {
@@ -86,60 +80,6 @@ describe('the scoring runner rig', function () {
 
     it('names nobody at a position no one plays', function () {
       expect(playerIn('DH')).equals(undefined)
-    })
-  })
-
-  describe('openSignedIn', function () {
-    /** A run on `surface` over one fake browser, and what it was asked for. */
-    function run(surface: string): {
-      ctx: HarnessContext
-      web: ReturnType<typeof meshSession>
-      asked: unknown[][]
-    } {
-      const web = meshSession(fakeWeb(''))
-      const asked: unknown[][] = []
-      const ctx = {
-        surface,
-        stack: { origin: ORIGIN },
-        browser: async (...args: unknown[]) => {
-          asked.push(['browser', ...args])
-          return web
-        },
-        mobileBrowser: async (...args: unknown[]) => {
-          asked.push(['mobileBrowser', ...args])
-          return web.m
-        },
-        signIn: async (role: string, m: unknown) => {
-          asked.push(['signIn', role, m === web.m])
-        }
-      }
-      return { ctx: ctx as unknown as HarnessContext, web, asked }
-    }
-
-    it('asks for a browser any Mason mesh serves, with no script before the page, and reads no puppeteer page', async function () {
-      const { ctx, web, asked } = run('web-chromium')
-      // A mesh session's `page` throws, so reading it would fail here.
-      expect(await openSignedIn(ctx, '/games/gam_1/score')).equals(web.m)
-      expect(asked).deep.equals([
-        ['browser', SCORING_WINDOW],
-        ['signIn', 'scorer', true]
-      ])
-      expect(web.calls).deep.equals([
-        ['openLink', { link: `${ORIGIN}/sign-in` }],
-        ['openLink', { link: `${ORIGIN}/games/gam_1/score` }]
-      ])
-    })
-
-    it("opens the phone's own browser on Safari", async function () {
-      const { ctx, web, asked } = run('web-safari-ios')
-      expect(await openSignedIn(ctx, '/node')).equals(web.m)
-      expect(asked).deep.equals([
-        ['mobileBrowser', 'phone', `${ORIGIN}/sign-in`],
-        ['signIn', 'scorer', true]
-      ])
-      expect(web.calls).deep.equals([
-        ['openLink', { link: `${ORIGIN}/node`, browser: true }]
-      ])
     })
   })
 })

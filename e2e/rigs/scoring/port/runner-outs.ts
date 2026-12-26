@@ -6,13 +6,12 @@ import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { clearSignInLimits } from '../../coach/coachApp'
-import type { FieldDriver } from '../../fieldPointer'
-import { scorerApi } from '../../platform/scoringRunner'
 import {
-  openScoringBrowser,
-  requestList,
-  type WatchOptions
-} from '../scoringPage'
+  type FieldDriver,
+  installSceneProbe,
+  maestroDriver
+} from '../../fieldPointer'
+import { scorerApi } from '../../platform/scoringRunner'
 import { enabled, type WebScorer, webScorer } from '../webScorer'
 
 /**
@@ -33,16 +32,13 @@ export interface FieldScorer {
   scorer: WebScorer
   /** The field, pressed and dragged through Mason. */
   field: FieldDriver
-  /**
-   * The API writes the page sent that are no save (`unexpectedWrite`);
-   * needs `observeNetwork`.
-   */
+  /** The API writes the page sent that are no save (`unexpectedWrite`). */
   unexpected: string[]
   /** The scorer's API client, signed in once and kept. */
   api: () => Promise<TeamStationClient>
 }
 
-export interface FieldScorerOptions extends WatchOptions {
+export interface FieldScorerOptions {
   /** The browser's window. */
   size: { width: number; height: number }
   /** A phone's touch screen at that size: presses are touches. */
@@ -126,24 +122,24 @@ export async function openFieldScorer(
     ])
   }
   await clearSignInLimits(ctx)
-  const { observeNetwork } = options
-  const { session, page } = await openScoringBrowser(ctx, options.size, {
-    observeNetwork,
+  const session = await ctx.browser(options.size, {
+    observeNetwork: true,
     ...(options.touch === true ? { touch: options.size } : {})
   })
-  const { m } = session
+  const { page, m } = session
+  // The field's scene, which shows where runners and fielders stand.
+  await installSceneProbe(page)
   page.setDefaultTimeout(STEP_MS)
-  const unexpected = requestList<string>(options, '`unexpected`')
+  const unexpected: string[] = []
   // Counted from the scoring screen on: the sign-in form's own posts are
   // how the scorer got there, not the screen's writes.
   let scoring = false
-  if (observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (scoring && unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
-  const scorer = webScorer(session, ctx.stack.origin, { page, observeNetwork })
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (scoring && unexpectedWrite(request.method(), url.pathname))
+      unexpected.push(`${request.method()} ${url.pathname}`)
+  })
+  const scorer = webScorer(session, ctx.stack.origin)
   await scorer.go('/')
   await ctx.signIn('scorer', m)
   scoring = true
@@ -160,7 +156,7 @@ export async function openFieldScorer(
     m,
     page,
     scorer,
-    field: scorer.field(),
+    field: maestroDriver(m),
     unexpected,
     api: async () => {
       client ??= await scorerApi(ctx, world)

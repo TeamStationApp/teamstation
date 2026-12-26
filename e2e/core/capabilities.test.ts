@@ -5,7 +5,6 @@ import {
   browserNeedProblems,
   capabilityProblems,
   deviceNeedProblems,
-  FLAT_FILES,
   gpuProblems,
   isCapability,
   placement,
@@ -221,19 +220,6 @@ describe('capabilities', function () {
     expect(gpuProblems({ covers: ['src/app/chat/**'], surfaces })).deep.equals(
       []
     )
-    // The shared drag engine is flat, unless a 3D screen is covered with it.
-    expect(gpuProblems({ covers: [...FLAT_FILES], surfaces })).deep.equals([])
-    for (const glob of [
-      'src/app/scoring/ScoringScreen.tsx',
-      'src/app/scoring/RosterDrag*.tsx'
-    ]) {
-      expect(
-        gpuProblems({ covers: [...FLAT_FILES, glob], surfaces })
-      ).deep.equals([
-        'ios-app: role "scorer" covers a 3D screen without gpu',
-        'web-chromium: the browser covers a 3D screen without gpu'
-      ])
-    }
     // A phone's own browser draws on the phone: the role's gpu covers it.
     expect(
       gpuProblems({

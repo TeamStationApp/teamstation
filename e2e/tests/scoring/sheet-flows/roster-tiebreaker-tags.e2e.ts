@@ -185,9 +185,7 @@ async function rosterInteractions(run: Sheets): Promise<void> {
   await s.shown('Add Mike Trout to Lineup')
   await s.tap('Add Mike Trout to Lineup')
   assert.equal((await lineupOrder(run)).at(-1), 'Reorder Mike Trout')
-  // Cancel puts the order back and stays; Back closes the sheet.
   await s.tap('Cancel')
-  await s.tap('Back')
   await s.menu('Set Team Rosters')
   // Reopened, the sheet is on the Roster again.
   await toLineup(run)
@@ -195,7 +193,7 @@ async function rosterInteractions(run: Sheets): Promise<void> {
     'Reorder Mookie Betts',
     'Reorder Mike Trout'
   ])
-  await s.tap('Back')
+  await s.tap('Cancel')
 }
 
 async function overrideAppearance(run: Sheets): Promise<void> {
@@ -263,7 +261,6 @@ async function appearance(run: Sheets): Promise<void> {
   await s.tap('Create')
   await s.shown('Save Rosters')
   await s.tap('Cancel')
-  await s.tap('Back')
   for (const [label, key] of [
     ['End Half Inning', 'half'],
     ['End Game', 'game']

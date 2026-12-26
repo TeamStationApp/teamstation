@@ -55,11 +55,8 @@ async function scenario(
     await steps(run)
   } finally {
     if (run.browser != null) {
-      const errors = await run.browser
-        .errors()
-        .catch((error: unknown) => [String(error)])
-      if (errors.length > 0)
-        run.stack.note('browser-errors.log', errors.join('\n'))
+      if (run.browser.errors.length > 0)
+        run.stack.note('browser-errors.log', run.browser.errors.join('\n'))
       await run.browser.close()
     }
   }

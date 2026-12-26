@@ -1,21 +1,18 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Code that runs in the page is serialized without the test transform's helpers, so it spells out `??` as a ternary. */
 import { expect } from 'chai'
 
+import type { WebSession } from '../../../core/spec'
 import { defineHarness } from '../../../core/spec'
 import { wheel } from '../../../rigs/schedule/schedulerSteps'
 import {
   contains,
   DESKTOP,
-  evaluate,
   EVENING_CLOCK,
-  exists,
   go,
   literal,
   openSettings,
   PHONE,
-  tap,
-  waitForCss,
-  type Web
+  tap
 } from './settingsScreens'
 
 /**
@@ -30,13 +27,13 @@ import {
  */
 
 /** Scrolls the page down once and waits for the scroll itself to hold still. */
-async function scrollDown(web: Web, selector: string): Promise<void> {
-  await waitForCss(web, selector)
+async function scrollDown(web: WebSession, selector: string): Promise<void> {
+  await web.page.waitForSelector(selector)
   // A map or video can consume the wheel at the center of the viewport.
   await wheel(web.m, 600)
   // A playing video keeps the DOM changing, so it waits for the scroll to
   // settle rather than for the whole page to.
-  await web.web.waitFor(
+  await web.page.waitForFunction(
     () => {
       const scrolled = [...document.querySelectorAll('*')].reduce(
         (sum, node) => sum + node.scrollTop,
@@ -47,16 +44,15 @@ async function scrollDown(web: Web, selector: string): Promise<void> {
       w.__e2eScrolled = scrolled
       return settled
     },
-    { pollMs: 300, timeout: 10000 }
+    { polling: 300, timeout: 10000 }
   )
 }
 
 /** The top of `selector` within the window. */
-async function topOf(web: Web, selector: string): Promise<number> {
-  return await evaluate(
-    web,
-    (css: string) => document.querySelector(css)!.getBoundingClientRect().top,
-    selector
+async function topOf(web: WebSession, selector: string): Promise<number> {
+  return await web.page.$eval(
+    selector,
+    node => node.getBoundingClientRect().top
   )
 }
 
@@ -170,21 +166,16 @@ export default defineHarness({
         slugger.displayName
       )
       await contains(web, 'Career')
-      expect(await exists(web, '[aria-label="Filter stats"]')).equals(true)
+      expect(await web.page.$('[aria-label="Filter stats"]')).not.equals(null)
       await ctx.checkpoint('stats', { expect: [{ text: '.*Career.*' }] })
       const filterText = async (label: string): Promise<string> =>
-        await evaluate(
-          web,
-          (css: string) => {
-            const node = document.querySelector(css)!
-            return node.textContent === null ? '' : node.textContent
-          },
-          `[aria-label="${label}"]`
+        await web.page.$eval(`[aria-label="${label}"]`, node =>
+          node.textContent === null ? '' : node.textContent
         )
       await tap(web, 'Filter stats')
       await tap(web, `Spring ${nonce} 2026`, 'radio')
       await tap(web, 'Show these')
-      await web.web.waitFor(
+      await web.page.waitForFunction(
         () => {
           const node = document.querySelector('[aria-label="Filter stats"]')
           const text = node === null ? null : node.textContent
@@ -193,14 +184,14 @@ export default defineHarness({
         { timeout: 15000 }
       )
       // The chosen division survives a reload.
-      await web.m.openLink({ link: await web.web.url() })
-      await waitForCss(web, '[aria-label="Filter stats"]')
+      await web.m.openLink({ link: web.page.url() })
+      await web.page.waitForSelector('[aria-label="Filter stats"]')
       expect(await filterText('Filter stats')).includes('Spring')
       await ctx.checkpoint('stats-filtered', {
         expect: [{ text: '.*Spring.*' }]
       })
       await tap(web, 'Videos', 'tab')
-      await waitForCss(web, '[aria-label="Filter videos"]')
+      await web.page.waitForSelector('[aria-label="Filter videos"]')
       expect(await filterText('Filter videos')).includes('Career')
     }
   }

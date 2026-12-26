@@ -57,7 +57,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'paused-by-settings-and-hidden-tab': async ctx => {
-      await withGame(ctx, { observeNetwork: true }, async desk => {
+      await withGame(ctx, {}, async desk => {
         const left = async (): Promise<string | null> =>
           await attribute(desk, WINDOW, 'aria-valuenow')
         await chooseHit(desk, 'Single')

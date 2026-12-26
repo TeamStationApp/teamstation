@@ -5,7 +5,6 @@ import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 
 import { STACKS } from './attach'
-import { CappedBytes, TOOL_TEXT_CAP } from './cappedText'
 import { masonClientEnv } from './masonHome'
 import { HarnessError } from './result'
 import { runEnv } from './runScope'
@@ -120,8 +119,6 @@ export interface MachineDeps {
   settleMs?: number
   /** How long ending a group waits for it to exit before it is killed. */
   stopMs?: number
-  /** How many bytes of each stream a command's answer keeps: TOOL_TEXT_CAP. */
-  cap?: number
 }
 
 /**
@@ -257,7 +254,6 @@ export function machineRemote(
   const settleMs = deps.settleMs ?? 300
   const stopMs = deps.stopMs ?? 5000
   const kill: Kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal))
-  const cap = deps.cap ?? TOOL_TEXT_CAP
   const follows = new Map<ChildProcess, Held>()
 
   const execMason = async (
@@ -281,20 +277,15 @@ export function machineRemote(
       }
       hold(held)
       // Kept as bytes and read once at the end: a character split across
-      // two chunks is read whole. Each stream is held to the cap, its head
-      // and its last bytes (cappedText.ts CappedBytes): a command that
-      // prints more cannot build a string over V8's limit (L112).
-      const out = new CappedBytes(cap)
-      const err = new CappedBytes(cap)
-      const text = (bytes: CappedBytes): string => bytes.text('dropped')
+      // two chunks is read whole.
+      const out: Buffer[] = []
+      const err: Buffer[] = []
+      const text = (chunks: Buffer[]): string =>
+        Buffer.concat(chunks).toString('utf8')
       let timedOut = false
       let killing: ReturnType<typeof setTimeout> | undefined
-      child.stdout?.on('data', (bytes: Buffer) => {
-        out.push(bytes)
-      })
-      child.stderr?.on('data', (bytes: Buffer) => {
-        err.push(bytes)
-      })
+      child.stdout?.on('data', (bytes: Buffer) => out.push(bytes))
+      child.stderr?.on('data', (bytes: Buffer) => err.push(bytes))
       const timer =
         options.timeoutMs == null
           ? undefined

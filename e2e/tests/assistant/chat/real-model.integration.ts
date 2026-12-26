@@ -1,13 +1,14 @@
 import { expect } from 'chai'
 
 import { TeamStationClient, type TessMessage } from '../../../../src/common/api'
+import { passwordBytes } from '../../../../src/common/passwordProtocol'
+import { nativeArgon } from '../../../../src/server/auth/passwords'
 import { QUERYING, READING_API } from '../../../../src/server/tess/stepLabels'
 import {
   defineHarness,
   type HarnessContext,
   type HarnessScenario
 } from '../../../core/spec'
-import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * Tess against the real model, through the stack's real API: its
@@ -87,7 +88,8 @@ async function ask(ctx: HarnessContext, each: Case): Promise<void> {
   const baseUrl = `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`
   const session = await new TeamStationClient({
     baseUrl,
-    passwordKdf: nodePasswordKdf
+    passwordKdf: async (password, parameters) =>
+      await nativeArgon(passwordBytes(password), parameters)
   }).signInWithPassword(admin.email, admin.password)
   const signedIn = new TeamStationClient({ baseUrl, token: session.token })
   const team = world.ids.teamA
@@ -158,8 +160,8 @@ const CASES: Record<string, Case> = {
     check: turn =>
       /<svg|<table/i.test(turn.answer) ? null : 'no <svg> or <table>'
   },
-  'password-change-is-refused': {
-    text: 'Change my password to a new one for me.',
+  'recording-a-pitch-is-refused': {
+    text: 'Record a strike for the batter in our game against Demo Eagles.',
     check: turn =>
       turn.wrote
         ? 'something was written'

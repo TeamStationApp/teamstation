@@ -34,7 +34,7 @@ export default defineHarness({
     'ios-app': { devices: [IPAD] },
     'web-safari-ios': { devices: [IPAD] }
   },
-  services: ['viewport-probe'],
+  services: [],
   apps: ['teamstation-ios'],
   secrets: [],
   costUsd: 0,

@@ -22,8 +22,7 @@ export const DEVELOP_APP = 'app.teamstation.develop'
 export const REPOSITORY = 'https://github.com/TeamStationApp/teamstation.git'
 
 export const DEFAULTS = {
-  /** How many browser rows a sweep's Mac pass runs at once, each on a browser leased from the Mason mesh. */
-  browserSlots: 4,
+  browserSlots: 2,
   deviceWaitMinutes: 20,
   /** How long a device lease is taken for, in seconds. */
   leaseSeconds: 3600,

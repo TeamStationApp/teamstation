@@ -27,7 +27,6 @@ import {
 } from '../../../rigs/chat/messageLinkFixture'
 import { stackFetch } from '../../../rigs/chat/stackFetch'
 import { scriptLiteral } from '../../../rigs/pageScript'
-import { withReader } from '../../../rigs/readerSession'
 
 /**
  * The browser chat scenarios' devices and the words they act through. Each
@@ -164,9 +163,7 @@ export class Devices {
 
   constructor(
     readonly ctx: HarnessContext,
-    readonly world: ChatWorld,
-    /** Whether a scenario hovers a message, which only a mouse offers. */
-    private readonly hovers = true
+    readonly world: ChatWorld
   ) {}
 
   get origin(): string {
@@ -199,28 +196,24 @@ export class Devices {
       userId: '',
       displayName: personKey
     }
-    const before = [
-      ...(this.hovers ? [FINE_POINTER] : []),
-      options.emulation?.beforeLoad ?? ''
-    ].filter(script => script !== '')
     const emulation: Emulation = {
       ...options.emulation,
-      ...(before.length > 0 ? { beforeLoad: before.join(';\n') } : {})
+      beforeLoad:
+        FINE_POINTER +
+        (options.emulation?.beforeLoad == null
+          ? ''
+          : ';\n' + options.emulation.beforeLoad)
     }
-    const session = withReader(await this.ctx.browser(WINDOW, emulation))
+    const session = await this.ctx.browser(WINDOW, emulation)
     if (options.signedIn !== false) {
-      await session.m.setCookies({
-        cookies: [
-          {
-            name: 'ts_session',
-            value: await sessionToken(this.ctx, person),
-            domain: new URL(this.origin).hostname,
-            path: '/',
-            httpOnly: true,
-            secure: true,
-            sameSite: 'Lax'
-          }
-        ]
+      await session.page.browserContext().setCookie({
+        name: 'ts_session',
+        value: await sessionToken(this.ctx, person),
+        domain: new URL(this.origin).hostname,
+        path: '/',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax'
       })
     }
     const device: Device = {
@@ -272,10 +265,9 @@ export async function withDevices(
   ctx: HarnessContext,
   world: ChatWorld,
   name: string,
-  work: (devices: Devices) => Promise<void>,
-  options: { hovers?: boolean } = {}
+  work: (devices: Devices) => Promise<void>
 ): Promise<void> {
-  const devices = new Devices(ctx, world, options.hovers)
+  const devices = new Devices(ctx, world)
   try {
     await work(devices)
   } catch (error) {
@@ -708,18 +700,13 @@ export async function openChatTab(
   await waitForChatList(device)
 }
 
-/** The page's address, read in the page: a leased browser's page has no `url()`. */
-export async function addressOf(device: Device): Promise<string> {
-  return await device.page.evaluate(() => location.href)
-}
-
 /** Waits for the page to be on one conversation. */
 export async function untilInChat(
   device: Device,
   what = 'the DM'
 ): Promise<void> {
-  await until(what, async () =>
-    /\/chat\/cnv_[^/]+$/.test(await addressOf(device))
+  await until(what, () =>
+    /\/chat\/cnv_[^/]+$/.test(device.page.url()) ? true : undefined
   )
 }
 

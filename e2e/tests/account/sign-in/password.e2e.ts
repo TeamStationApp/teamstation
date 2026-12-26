@@ -4,7 +4,6 @@ import { VECTOR_PARAMETERS } from '../../../../src/common/passwordVectors'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import { type FixtureAccount, signInWithPassword } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
-import { signInOnAnySurface } from '../../../core/signIn'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 
@@ -92,13 +91,9 @@ async function signsInAndUpgrades(
   const account = (await ctx.fixture('team-with-roster')).accounts.player
   await seedDecomposedRecord(ctx, account)
   await openSignIn(ctx)
-  // The harness path: each field tapped and read back by its id, focus
-  // confirmed, three tries, so a key the phone keyboard dropped costs a try
-  // rather than the row.
-  await signInOnAnySurface(ctx.lastDevice(), {
+  await signInWithPassword(ctx.lastDevice(), {
     email: account.email,
-    password: typed,
-    displayName: account.displayName
+    password: typed
   })
   const first = account.displayName.split(' ')[0]
   await ctx.checkpoint('signed-in', {
@@ -145,11 +140,6 @@ export default defineHarness({
   guards: [],
   faults: ['missing-font'],
   manual: false,
-  // No iOS keyboard sends a combining mark alone, and the Mason iOS driver
-  // drops one: the decomposed password is typed on Android and the web only.
-  scenarioOn: {
-    'decomposed-record-decomposed-typed': ['android-app', 'web-chromium']
-  },
   scenarios: {
     'baseline-account': async ctx => {
       // A plain account of its own: the roster world's player, seeded for

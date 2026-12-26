@@ -7,13 +7,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { expression } from '../../../core/webReads'
-import { withReader } from '../../../rigs/readerSession'
-import {
-  colorsCross,
-  normalMotion,
-  slowMotion
-} from '../../../rigs/scoring/motionSteps'
 
 /**
  * A team's players in the app theme, in a desktop browser on the stack's
@@ -36,7 +29,7 @@ async function tap(session: WebSession, name: string): Promise<void> {
 
 /** Reads a value out of the page. Only reads. */
 async function probe<T>(session: WebSession, script: string): Promise<T> {
-  return await expression<T>(session, script)
+  return (await session.page.evaluate(script)) as T
 }
 
 /** The world's `role`, signed in through the real form, on `path`. */
@@ -46,7 +39,7 @@ async function openAs(
   path: string
 ): Promise<WebSession> {
   const origin = ctx.stack.origin.replace(/\/+$/, '')
-  const session = withReader(await ctx.browser(DESKTOP))
+  const session = await ctx.browser(DESKTOP)
   await session.m.openLink({ link: `${origin}/` })
   await ctx.signIn(role, session.m)
   await session.m.openLink({ link: `${origin}${path}` })
@@ -158,16 +151,7 @@ export default defineHarness({
         entry => entry.userId === kershaw
       )
       expect(before).to.include({ throws: 'left', bats: 'left', jersey: '22' })
-      await slowMotion(web.page)
-      // On and off again: the positions stay as they were.
-      for (let turn = 0; turn < 2; turn++)
-        await colorsCross(web.page, label('Player position 3B'), async () => {
-          await tap(web, 'Player position 3B')
-        })
-      await colorsCross(web.page, label('Throws Right'), async () => {
-        await tap(web, 'Throws Right')
-      })
-      await normalMotion(web.page)
+      await tap(web, 'Throws Right')
       await tap(web, 'Save')
       await web.m.assertVisible({ text: 'Saved.', timeout: 15000 })
       await ctx.checkpoint('throws-saved', {

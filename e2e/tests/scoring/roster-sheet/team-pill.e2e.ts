@@ -25,10 +25,8 @@ import {
 
 /** The batting lineup's text, which differs between the teams. */
 async function lineup(s: ScoringScreen): Promise<string> {
-  // One team's list fades into the other's: the one that is staying.
-  return await s.page.$eval(
-    '[aria-label="Batting lineup"]:not([aria-hidden="true"] *)',
-    n => String(n.textContent)
+  return await s.page.$eval('[aria-label="Batting lineup"]', n =>
+    String(n.textContent)
   )
 }
 
@@ -101,8 +99,6 @@ async function pill(ctx: HarnessContext, size: Size): Promise<void> {
   )
   await shot(s, `roster-pill-${size.width}`)
   // Tapping the right half picks the home team; dragging back picks away.
-  await tap(s, 'Lineup')
-  await shown(s, '[aria-label="Batting lineup"]')
   const awayLineup = await lineup(s)
   await tap(s, 'Home Team')
   await shown(s, '[aria-label="Home Team"][aria-selected="true"]')
@@ -131,7 +127,7 @@ async function pill(ctx: HarnessContext, size: Size): Promise<void> {
     },
     s.m
   )
-  await tap(s, 'Back')
+  await tap(s, 'Cancel')
 }
 
 export default defineHarness({

@@ -9,7 +9,6 @@ import {
 import {
   expectStored,
   placeRow,
-  reelViewsStored,
   ROW
 } from '../../../rigs/platform/sponsorEvents'
 import {
@@ -17,11 +16,6 @@ import {
   recordedReelGame,
   sponsorSetup
 } from '../../../rigs/platform/sponsorGame'
-import {
-  holdReel,
-  REEL_LEAD_SEC,
-  reelPlayedFor
-} from '../../../rigs/platform/sponsorReelPlay'
 
 /** The sponsor row's heading, as the page shows it. */
 const ROW_TITLE = ROW.title
@@ -29,12 +23,12 @@ const ROW_TITLE = ROW.title
 /**
  * Sponsor analytics on the web (#220): on the `sponsors` world, with a
  * recorded reel game and an American League row on the Yankees Schedule,
- * the Yankees player watches the reel past 5 s twice, keeps the
- * row on screen 6 s and taps it, then has it on screen 2 s, scrolls away and
+ * the Yankees player watches the reel for 6 s and again for 6 s, keeps the
+ * row on screen 6 s and taps it, then has it on screen 3 s, scrolls away and
  * back for 5 s; signed out, the public Yankees page keeps the row on screen
  * 6 s and it is tapped. `analytics.events` then holds two reel views with
  * the player's id, three row views (two the player's, one with the device
- * id), two taps (the player's and the device's), and nothing for the 2 s
+ * id), two taps (the player's and the device's), and nothing for the 3 s
  * stay. The iPhone app's run is `platform/analytics/sponsor-events-app`.
  */
 
@@ -58,7 +52,7 @@ async function openAt(
     link: `${ctx.stack.origin}/games/${link.gameId}?video=${link.video}&t=${Math.max(0, sec).toFixed(1)}`
   })
   await eventually(async () => {
-    const playing = await web.web.evaluate(() =>
+    const playing = await web.page.evaluate(() =>
       [...document.querySelectorAll('video')].some(
         one =>
           one.closest('[data-testid="sponsor-reel"]') === null &&
@@ -68,6 +62,13 @@ async function openAt(
     )
     expect(playing, 'the game is playing').equals(true)
   }, 60_000)
+}
+
+/** The reel drawn for `ms` by the page's own clock. */
+async function reelShownFor(web: WebSession, ms: number): Promise<void> {
+  await web.m.assertVisible({ id: 'sponsor-reel', timeout: 30_000 })
+  await wait(ms)
+  await web.m.assertVisible({ id: 'sponsor-reel', timeout: 1000 })
 }
 
 /** Scrolls the page's scroller so the row is in sight, or far out of it. */
@@ -89,7 +90,7 @@ async function scrollRow(web: WebSession, inSight: boolean): Promise<void> {
 
 /** Whether the row is at least half in the window. */
 async function rowInSight(web: WebSession): Promise<boolean> {
-  return await web.web.evaluate(() => {
+  return await web.page.evaluate(() => {
     const row = document.querySelector('[data-testid="sponsored-schedule-row"]')
     if (row == null) return false
     const box = row.getBoundingClientRect()
@@ -110,7 +111,7 @@ async function tapRow(web: WebSession): Promise<void> {
   })
   await web.m.tapOn({ css: '[data-testid="sponsored-schedule-row"]' })
   await eventually(async () => {
-    const opened = await web.web.evaluate(
+    const opened = await web.page.evaluate(
       () => (window as unknown as { opened: unknown[][] }).opened
     )
     expect(opened).deep.equals([[ROW.url, '_blank', 'noopener']])
@@ -137,26 +138,21 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
   await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
   await ctx.signIn('yankeesPlayer')
 
-  // The reel, past five seconds of the game's clock, then again from its
-  // start on another link. Each is opened before the reel comes on.
+  // The reel, 6 s, then again from its start for 6 s: the card opened a
+  // second before it, and again two seconds before it.
   const card = { gameId: setup.gameId, video: game.video }
-  await openAt(ctx, web, card, game.startSec - REEL_LEAD_SEC)
-  await reelPlayedFor(web)
-  // Held, or the reel ends while the checkpoint looks at the page.
-  await holdReel(web)
+  await openAt(ctx, web, card, game.startSec - 1)
+  await reelShownFor(web, 6500)
   await ctx.checkpoint('reel-viewed', {
-    expect: [{ id: 'sponsor-reel' }],
-    readBack: async () => {
-      await reelViewsStored(setup, 1)
-    }
-    // No golden: where the game is held differs from run to run; the reel
-    // shown and the stored events are what this checks.
+    expect: [{ id: 'sponsor-reel' }]
+    // No golden: the page plays a live game and the reel while it is
+    // framed, so what a mask covers changes between marking and comparing;
+    // the reel shown and the stored events are what this checks.
   })
-  await openAt(ctx, web, card, game.startSec - REEL_LEAD_SEC - 1)
-  // Left as soon as it is a view: leaving the page must not lose it.
-  await reelPlayedFor(web)
+  await openAt(ctx, web, card, game.startSec - 2)
+  await reelShownFor(web, 6500)
 
-  // The row: 6 s and a tap; then 2 s, away, and back for 5 s.
+  // The row: 6 s and a tap; then 3 s, away, and back for 5 s.
   await web.m.openLink({
     link: `${ctx.stack.origin}/teams/${setup.world.ids.yankees}?tab=schedule`
   })
@@ -175,8 +171,7 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
   await wait(1000)
   await scrollRow(web, true)
   expect(await rowInSight(web)).equals(true)
-  // Short of 5 s, with room for two slow page calls before it ends.
-  await wait(1500)
+  await wait(3000)
   await scrollRow(web, false)
   expect(await rowInSight(web)).equals(false)
   await wait(3000)

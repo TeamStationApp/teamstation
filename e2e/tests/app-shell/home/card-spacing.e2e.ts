@@ -50,7 +50,7 @@ async function measure(
   prefixes: string[],
   card: boolean
 ): Promise<{ rows: Measured[]; card: Measured | null }> {
-  return await session.web.evaluate(
+  return await session.page.evaluate(
     (wanted: string[], withCard: boolean) => {
       const rectOf = function (node: Element): {
         top: number
@@ -164,7 +164,9 @@ async function readerHome(
   const session = await ctx.browser(PHONE)
   if (dark) {
     // The browser's colour scheme, as a phone set to dark mode reports it.
-    await session.m.setDarkMode({ enabled: true })
+    await session.page.emulateMediaFeatures([
+      { name: 'prefers-color-scheme', value: 'dark' }
+    ])
   }
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   await session.m.openLink({ link: `${origin}/` })
@@ -180,7 +182,7 @@ async function geometry(ctx: HarnessContext, dark: boolean): Promise<void> {
   const name = dark ? 'geometry-dark' : 'geometry-light'
   if (dark) {
     expect(
-      await session.web.evaluate(
+      await session.page.evaluate(
         () => window.matchMedia('(prefers-color-scheme: dark)').matches
       ),
       'the page sees the dark colour scheme'
@@ -269,11 +271,11 @@ export default defineHarness({
 
     'cards-menus-roles': async ctx => {
       const { world, session, origin } = await readerHome(ctx)
-      const { m, web } = session
+      const { m, page } = session
       const { ids } = world
       const pathIs = async (want: string): Promise<void> => {
         await eventually(async () => {
-          expect(new URL(await web.url()).pathname).equals(want)
+          expect(new URL(page.url()).pathname).equals(want)
         }, 15000)
       }
 

@@ -238,8 +238,7 @@ describe('runner-outs port rig', function () {
       size: { width: 390, height: 844 },
       touch: true,
       bats: 'right',
-      logos: 'valid',
-      observeNetwork: true
+      logos: 'valid'
     })
     expect(s.game).equals('g')
     expect(size).deep.equals({ width: 390, height: 844 })
@@ -295,10 +294,7 @@ describe('runner-outs port rig', function () {
       },
       signIn: async () => undefined
     }
-    await openFieldScorer(ctx, {
-      size: { width: 1200, height: 900 },
-      observeNetwork: true
-    })
+    await openFieldScorer(ctx, { size: { width: 1200, height: 900 } })
     expect(sql).deep.equals([])
     let failed: unknown
     await openFieldScorer(

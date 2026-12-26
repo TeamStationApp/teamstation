@@ -45,9 +45,8 @@ export default defineHarness({
         await s.freshGame({ restart: true })
         await s.tap('Open scoring menu')
         await s.tap('Set Team Rosters')
-        // The roster sheet has no title now: its tabs show it open, as Save
-        // Rosters waits, disabled, for an edit.
-        await s.visible('^Defense$')
+        // The roster sheet has no title now: its Save Rosters bar shows it open.
+        await s.visible('^Save Rosters$')
         // The sheet opens on the Roster; the lineup's buttons are under Lineup.
         await s.tap('Lineup')
         // Enough players in the Roster column for it to scroll: the rest of

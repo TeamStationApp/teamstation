@@ -4,7 +4,6 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { exists } from '../../../core/webReads'
 import { pickPhotoFile } from '../../../rigs/app-shell/creationSteps'
 import {
   CREATION_CLOCK,
@@ -53,7 +52,10 @@ async function picture(
 }
 
 async function present(page: CreationPage, css: string): Promise<boolean> {
-  return await exists(page.web, css)
+  return await page.web.page.evaluate(
+    (wanted: string) => document.querySelector(wanted) != null,
+    css
+  )
 }
 
 /** The sheet offers a photo or initials, and nothing from the catalog. */

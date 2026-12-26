@@ -35,7 +35,7 @@ export default defineHarness({
     'exit-to-game-page': async ctx => {
       await withScoring(
         ctx,
-        { path: game => `/games/${game}/score`, observeNetwork: true },
+        { path: game => `/games/${game}/score` },
         async s => {
           await s.tap('Open scoring menu')
           await s.tap('Exit Current Game')

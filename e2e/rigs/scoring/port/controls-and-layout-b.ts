@@ -2,15 +2,13 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
-import type { FieldDriver } from '../../fieldPointer'
+import {
+  type FieldDriver,
+  installSceneProbe,
+  maestroDriver
+} from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
-import {
-  fieldDriver,
-  openScoringBrowser,
-  requestList,
-  type WatchOptions
-} from '../scoringPage'
 import { enabled, pressControl } from '../webScorer'
 
 /**
@@ -41,7 +39,7 @@ export interface Rect {
   right: number
 }
 
-export interface OpenOptions extends WatchOptions {
+export interface OpenOptions {
   /** The window; 1200×900 when not given. */
   size?: Size
   /** A phone's touch screen: the page is mobile and takes touches. */
@@ -59,7 +57,7 @@ export interface ScoringScreen {
   page: Page
   session: WebSession
   world: FixtureManifest
-  /** Writes to the API that are no save, each as `METHOD /path`; needs `observeNetwork`. */
+  /** Writes to the API that are no save, each as `METHOD /path`. */
   unexpected: string[]
 }
 
@@ -104,24 +102,24 @@ export async function openScoringScreen(
       world.ids.awayTeam
     ])
   const size = options.size ?? { width: 1200, height: 900 }
-  const { session, page } = await openScoringBrowser(ctx, size, {
-    observeNetwork: options.observeNetwork,
+  const session = await ctx.browser(size, {
+    observeNetwork: true,
     ...(options.touch === true ? { touch: size } : {})
   })
-  const { m } = session
+  const { m, page } = session
+  await installSceneProbe(page)
   page.setDefaultTimeout(15000)
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   await m.openLink({ link: `${origin}/` })
   await ctx.signIn('scorer', m)
   // Watched from the scoring screen on: the sign-in's own writes are not
   // the scoring screen's.
-  const unexpected = requestList<string>(options, '`unexpected`')
-  if (options.observeNetwork === true)
-    page.on('request', request => {
-      const url = new URL(request.url())
-      if (unexpectedWrite(request.method(), url.pathname))
-        unexpected.push(`${request.method()} ${url.pathname}`)
-    })
+  const unexpected: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (unexpectedWrite(request.method(), url.pathname))
+      unexpected.push(`${request.method()} ${url.pathname}`)
+  })
   await m.openLink({ link: `${origin}/games/${world.ids.game}/score` })
   await shown({ m, page }, '[aria-label="Open scoring menu"]', 60000)
   return { ctx, m, page, session, world, unexpected }
@@ -293,7 +291,7 @@ export function opacityOf(css: string): string {
 
 /** The field, driven through Mason. */
 export function field(s: Screen): FieldDriver {
-  return fieldDriver(s.m)
+  return maestroDriver(s.m)
 }
 
 /** Waits until the field has drawn. */

@@ -98,7 +98,7 @@ export default defineHarness({
     'switch-hitter': async ctx => {
       await withFieldGame(
         ctx,
-        { bats: 'switch', observeNetwork: true },
+        { bats: 'switch' },
         async ({ scorer, page, m, unexpected }) => {
           // A fresh browser has never dismissed the switch-hitter help.
           await shown(page, jordanBats('right'))

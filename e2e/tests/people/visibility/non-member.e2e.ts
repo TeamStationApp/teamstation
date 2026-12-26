@@ -5,7 +5,6 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { exists, waitForCss } from '../../../core/webReads'
 import {
   atPath,
   bodyText,
@@ -70,7 +69,7 @@ async function readable(
   words: string,
   on: 'page' | 'sheet' = 'page'
 ): Promise<void> {
-  const seen = await session.web.evaluate((text: string) => {
+  const seen = await session.page.evaluate(text => {
     const node = [...document.querySelectorAll('[role="alert"]')].find(
       item => item.textContent === text
     )
@@ -97,7 +96,7 @@ async function readable(
 
 /** Whether the player's box, which is black, is anywhere on the page. */
 async function playerBox(session: WebSession): Promise<boolean> {
-  return await session.web.evaluate(() =>
+  return await session.page.evaluate(() =>
     [...document.querySelectorAll('div')].some(
       node => getComputedStyle(node).backgroundColor === 'rgb(0, 0, 0)'
     )
@@ -106,7 +105,7 @@ async function playerBox(session: WebSession): Promise<boolean> {
 
 /** Every picture's address on the page. */
 async function pictures(session: WebSession): Promise<string[]> {
-  return await session.web.evaluate(() =>
+  return await session.page.evaluate(() =>
     [...document.querySelectorAll('img')].map(image => image.src)
   )
 }
@@ -130,7 +129,7 @@ async function nonMemberRoster(
   ).deep.equals([])
   // A player's page answers a non-member 404, so a name is not a button.
   expect(
-    await session.web.evaluate(
+    await session.page.evaluate(
       () =>
         document.querySelectorAll('[role="button"][aria-label^="Alfonso S"]')
           .length
@@ -205,9 +204,9 @@ async function follower(ctx: HarnessContext): Promise<void> {
   await topTab(grant, 'Schedule')
   // The team's own schedule leaves out its name: "vs <the visitors>, …".
   const card = `[data-scene-role="top"] [data-testid="schedule-display-row"][aria-label^="vs ${ids.standaloneTeamName}"]`
-  await waitForCss(grant, card, { timeout: 20000 })
+  await grant.page.waitForSelector(card, { timeout: 20000 })
   // The Videos pane beside it, mounted hidden, counts each game's videos.
-  const schedule = await grant.web.evaluate(() =>
+  const schedule = await grant.page.evaluate(() =>
     [...document.querySelectorAll('[role="button"][aria-label]')]
       .map(node => node.getAttribute('aria-label'))
       // eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- Sucrase would compile `?.` to a helper the page does not have.
@@ -234,7 +233,7 @@ async function follower(ctx: HarnessContext): Promise<void> {
   await topTab(grant, 'Videos')
   await shown(grant, 'Highlights')
   await settle(grant)
-  const hero = await grant.web.evaluate(() => {
+  const hero = await grant.page.evaluate(() => {
     // The card: the smallest block holding both sides' notes.
     const blocks = [...document.querySelectorAll('div')].filter(node => {
       const words = node.textContent
@@ -265,7 +264,7 @@ async function follower(ctx: HarnessContext): Promise<void> {
   expect(hero.text).not.includes(' BB')
   expect(hero.text).not.includes('Def:')
   expect(hero.ruled).equals(0)
-  expect(await exists(grant, 'video')).equals(false)
+  expect(await grant.page.$('video')).equals(null)
   await ctx.checkpoint(
     'follower-game',
     { expect: [{ text: literal('Highlights') }] },
@@ -297,8 +296,8 @@ async function follower(ctx: HarnessContext): Promise<void> {
   // A highlight seeks nothing and links nothing; the message above says
   // why, and says it again under the highlight tapped.
   const highlight = '[tabindex="0"]'
-  const index = await grant.web.evaluate(
-    (css: string) =>
+  const index = await grant.page.evaluate(
+    css =>
       [...document.querySelectorAll(css)].findIndex(item => {
         const words = item.textContent
         return (
@@ -319,14 +318,14 @@ async function follower(ctx: HarnessContext): Promise<void> {
   await settle(grant)
   // A highlight explains the rule in the same sheet as the preview does.
   expect(
-    await grant.web.evaluate(() =>
+    await grant.page.evaluate(() =>
       [...document.querySelectorAll('[role="alert"]')].map(
         node => node.textContent
       )
     )
   ).includes(VIDEOS_MEMBERS_ONLY)
-  expect((await where(grant)).searchParams.get('t')).equals(null)
-  expect(await exists(grant, 'video')).equals(false)
+  expect(where(grant).searchParams.get('t')).equals(null)
+  expect(await grant.page.$('video')).equals(null)
   expect(await playerBox(grant)).equals(false)
   await ctx.checkpoint(
     'follower-highlight',
@@ -379,10 +378,10 @@ async function follower(ctx: HarnessContext): Promise<void> {
   // another row shares the name (`openLabel` in SearchScreen.tsx): this
   // world's nonce-named team usually has its name to itself.
   const hawks = `[role="button"]:is([aria-label="Open ${ids.teamAName}"], [aria-label^="Open ${ids.teamAName}, Demo City"])`
-  await waitForCss(hank, hawks, { timeout: 20000 })
+  await hank.page.waitForSelector(hawks, { timeout: 20000 })
   await hank.m.tapOn({ css: hawks, timeout: 15000 })
-  await hank.web.waitFor(
-    (teamId: string) => location.pathname.includes(teamId),
+  await hank.page.waitForFunction(
+    teamId => location.pathname.includes(teamId),
     { timeout: 20000 },
     ids.teamA
   )
@@ -401,9 +400,9 @@ async function follower(ctx: HarnessContext): Promise<void> {
     (await pictures(hank)).filter(src => src.includes('avatar'))
   ).deep.equals([])
   expect(
-    await exists(hank, `[aria-label="Follow ${ids.teamAName}"]`),
+    await hank.page.$(`[aria-label="Follow ${ids.teamAName}"]`),
     'Follow, not Following'
-  ).equals(true)
+  ).not.equals(null)
   await ctx.checkpoint(
     'discover-team',
     {
@@ -434,7 +433,7 @@ async function follower(ctx: HarnessContext): Promise<void> {
   await settle(grant)
   await readable(grant, 'No videos')
   expect(await playerBox(grant)).equals(false)
-  expect(await exists(grant, 'video')).equals(false)
+  expect(await grant.page.$('video')).equals(null)
   expect(await topText(grant)).not.includes(VIDEOS_MEMBERS_ONLY)
   expect(await topText(grant)).not.includes('Highlights')
   await ctx.checkpoint(

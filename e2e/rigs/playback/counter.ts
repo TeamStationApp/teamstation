@@ -1,46 +1,13 @@
-import { readFileSync } from 'node:fs'
-
-import { PNG } from 'pngjs'
-
-import { cutBox, ocrBox, type RunTool } from '../../core/video'
-import { matchCounter } from './counterDigits'
+import { ocrBox, type RunTool } from '../../core/video'
 import type { Rect } from './motion'
 import { PATTERN_FPS } from './testPattern'
 
 /** One read of the burned-in frame counter. */
 export interface CounterReading {
-  /** The best guess at when the glass was read: the capture window's middle. */
   atMs: number
   /** The frame number, or null when the digits could not be read. */
   frame: number | null
-  /**
-   * The screenshot's capture window on this machine's clock: when it was
-   * asked for and when it came back. The glass was read at some moment
-   * inside it. Absent for pictures timed some other way (filmed frames).
-   */
-  askedMs?: number
-  returnedMs?: number
-  /** When the driver itself says the picture was captured: exact. */
-  capturedMs?: number
 }
-
-/**
- * The widest capture window (`askedMs` to `returnedMs`) a reading may have
- * and still be an end point of the rate, or evidence of a picture standing
- * still: past it, when inside the window the glass was read is anyone's
- * guess.
- */
-export const MAX_CAPTURE_WINDOW_MS = 1000
-
-/** How wide a reading's capture window is: 0 when its time is exact or the window is not known. */
-export function captureWindowMs(reading: CounterReading): number {
-  if (reading.capturedMs != null) return 0
-  if (reading.askedMs == null || reading.returnedMs == null) return 0
-  return Math.max(0, reading.returnedMs - reading.askedMs)
-}
-
-/** How the counter's rate was timed: the driver's capture times, the capture windows, or the windows' middles alone. */
-export type RateTiming = 'capture' | 'window' | 'midpoint'
 
 export interface CounterRules {
   /** Playback slower than this fraction of real time is a stutter. */
@@ -54,16 +21,6 @@ export const COUNTER_RULES: CounterRules = { minRate: 0.9, minReadable: 4 }
 export interface CounterVerdict {
   /** Frames advanced per real second, over the window, as a fraction of the pattern's rate. */
   rate: number | null
-  /**
-   * The fastest rate the end points' capture windows allow: the frames
-   * advanced over the shortest time between the two captures (the last one
-   * asked for less the first one back), or over the driver's exact capture
-   * times. What `minRate` is held to; null when there is no rate, or the
-   * windows overlap so that no time at all may have passed.
-   */
-  fastestRate: number | null
-  /** Which timing `fastestRate` used (`RateTiming`). */
-  rateTiming: RateTiming
   /** Consecutive readable samples that showed the same frame: a picture standing still. */
   repeats: Array<{ fromMs: number; toMs: number; frame: number }>
   /** Samples whose frame went backwards without the viewer moving it. */
@@ -76,9 +33,8 @@ export interface CounterVerdict {
 
 /**
  * Reads the seven-digit counter inside `box` of a screenshot: the assertion
- * layer cuts the box out to `scratch`, scaled up and dark on light
- * (`cutBox`), and each digit is matched against the pattern's own
- * (`matchCounter`). Null when any digit that counts is blank or unclear.
+ * layer cuts the box out, scales it up, turns it dark-on-light and gives it
+ * a white margin, and tesseract reads one line of digits (`ocrBox`).
  */
 export async function readCounter(
   png: string,
@@ -86,9 +42,7 @@ export async function readCounter(
   scratch: string,
   run?: RunTool
 ): Promise<number | null> {
-  cutBox(png, box, scratch, 'digits', run)
-  const digits = matchCounter(PNG.sync.read(readFileSync(scratch)))
-  return digits == null ? null : parseCounter(digits)
+  return parseCounter(ocrBox(png, box, scratch, 'digits', run))
 }
 
 /**
@@ -103,7 +57,7 @@ export async function readLabel(
   scratch: string,
   run?: RunTool
 ): Promise<string> {
-  return ocrBox(png, box, scratch, run)
+  return ocrBox(png, box, scratch, 'white', run)
 }
 
 /**
@@ -125,7 +79,8 @@ export function namesAngle(
 /**
  * Seven digits, or nothing: a partial read is not a frame number. The
  * pattern never reaches a million frames (4.6 hours at 60 fps), so its first
- * digit is always 0 and is not read: the frame is the other six.
+ * digit is always 0, and the frame is the other six. The font's slashed zero
+ * is often read as a 9 there (0134988 as 9134988), so that digit is not read.
  */
 export function parseCounter(text: string): number | null {
   const digits = text.replace(/\s+/g, '')
@@ -135,9 +90,8 @@ export function parseCounter(text: string): number | null {
 /**
  * Readings that are plainly misread: where the readings either side agree
  * with each other — the frame number between them moving at about real speed
- * — one that breaks that run is a digit read wrong, not the picture jumping
- * back (the OCR that once read the counter took 0003872 for 0003372, and
- * 0006683 for 0006633). It breaks the
+ * — one that breaks that run is a digit the OCR got wrong (0003872 read as
+ * 0003372, 0006683 as 0006633), not the picture jumping back. It breaks the
  * run when it lies more than `toleranceFrames` off the line between them, or
  * out of order with them (where the intervals either side are alike,
  * `MAX_INTERVAL_RATIO`): behind the reading before it or past the one after.
@@ -148,11 +102,11 @@ export function parseCounter(text: string): number | null {
  * next to them, no further out than those two are apart: a line drawn
  * through readings seconds apart says little about one seconds beyond.
  */
-export function withoutMisreads<T extends { atMs: number; frame: number }>(
-  readings: T[],
+export function withoutMisreads(
+  readings: Array<{ atMs: number; frame: number }>,
   fps: number = PATTERN_FPS,
   toleranceFrames = 90
-): T[] {
+): Array<{ atMs: number; frame: number }> {
   return readings.filter((reading, index) => {
     const before =
       readings[index - 1] ?? (index === 0 ? readings[2] : undefined)
@@ -224,7 +178,7 @@ export function cleanReadings(
     reading.frame == null ||
     kept.has(reading as { atMs: number; frame: number })
       ? reading
-      : { ...reading, frame: null }
+      : { atMs: reading.atMs, frame: null }
   )
 }
 
@@ -302,23 +256,6 @@ export function takeEndRules(
     reading => reading.atMs >= fromMs && reading.atMs <= endAtMs
   ).length
   return { ...rules, minReadable: Math.min(rules.minReadable, taken) }
-}
-
-/**
- * The counter's rules for a filmed scrub's screenshots after its film,
- * `taken` of them: it asks no more readable samples than were taken, as a
- * slow screenshot call leaves fewer, but never fewer than two. One reading
- * has no repeat to find and no rate to time, so it cannot show the counter
- * playing on, and the check fails on its count rather than passing.
- */
-export function countedRules(
-  taken: number,
-  rules: CounterRules = COUNTER_RULES
-): CounterRules {
-  return {
-    ...rules,
-    minReadable: Math.max(2, Math.min(rules.minReadable, taken))
-  }
 }
 
 /**
@@ -406,27 +343,6 @@ export function steadyFrom(
 }
 
 /**
- * Whether narrow-window end points `from` and `to` time nearly all of the
- * window `readings` cover: neither leaves more than `MAX_CAPTURE_WINDOW_MS`
- * between it and the window's end on its side, counted to the latest the
- * first reading can have been read and the earliest the last one can.
- */
-function spansWindow(
-  readings: readonly CounterReading[],
-  from: CounterReading,
-  to: CounterReading
-): boolean {
-  const start = readings[0]
-  const end = readings[readings.length - 1]
-  const startMs = start.capturedMs ?? start.returnedMs ?? start.atMs
-  const endMs = end.capturedMs ?? end.askedMs ?? end.atMs
-  return (
-    from.atMs - startMs <= MAX_CAPTURE_WINDOW_MS &&
-    endMs - to.atMs <= MAX_CAPTURE_WINDOW_MS
-  )
-}
-
-/**
  * Judges a play window from its counter readings: the frame number must keep
  * moving, and move at real speed.
  *
@@ -444,18 +360,6 @@ function spansWindow(
  * speed, but a frame standing still there is still a freeze. The rate's
  * steady start (`steadyFrom`) is looked for among the window's readings
  * alone; with no run there, the window is timed from its first reading.
- *
- * Each screenshot was read off the glass at an unknown moment inside its
- * capture window (`askedMs` to `returnedMs`), so the play is slow only when
- * even the fastest rate the windows allow — the frames advanced over the
- * last capture's ask less the first one's return — is below `minRate`
- * (`fastestRate`); a driver's own capture time (`capturedMs`) is exact. A
- * reading whose window is wider than `MAX_CAPTURE_WINDOW_MS` is no end
- * point of the rate where two narrower ones span the window (`spansWindow`),
- * and a run of one frame that holds one stands still only over the gap
- * from the first reading's window to the last's, when that gap is
- * `MAX_CAPTURE_WINDOW_MS` or longer. Readings with no
- * window are timed at `atMs`, as before.
  */
 export function judgeCounter(
   readings: CounterReading[],
@@ -465,88 +369,33 @@ export function judgeCounter(
 ): CounterVerdict {
   const cleaned = options.cleaned === true
   const numbered = readings.filter(
-    (reading): reading is CounterReading & { frame: number } =>
+    (reading): reading is { atMs: number; frame: number } =>
       reading.frame != null
   )
   const read = cleaned ? numbered : withoutMisreads(numbered, fps)
   const readable = read.slice(steadyFrom(read))
-  const narrow = (reading: CounterReading): boolean =>
-    captureWindowMs(reading) <= MAX_CAPTURE_WINDOW_MS
   const repeats: CounterVerdict['repeats'] = []
   let backwards = 0
   for (let i = 1; i < readable.length; i++) {
     const before = readable[i - 1]
     const now = readable[i]
-    if (now.frame < before.frame) backwards++
-  }
-  // A picture standing still: two narrow-window readings in a row of one
-  // frame, timed by their middles. A capture that took seconds may have
-  // read the glass at any moment in it, so a pair with a wide window is
-  // evidence only when the glass cannot have been read inside one span
-  // shorter than `MAX_CAPTURE_WINDOW_MS`: the last of the run was asked for
-  // at least that long after the first came back, and the picture stood
-  // still over that gap at least.
-  const stood: CounterVerdict['repeats'] = []
-  const still = readable.filter(narrow)
-  for (let i = 1; i < still.length; i++) {
-    if (still[i].frame === still[i - 1].frame)
-      stood.push({
-        fromMs: still[i - 1].atMs,
-        toMs: still[i].atMs,
-        frame: still[i].frame
-      })
-  }
-  // A run of readings in a row of one frame, any of them wide, is timed
-  // whole: from the latest the first can have been read to the earliest the
-  // last can. Back-to-back slow captures leave no gap between neighbours,
-  // but three of one frame still prove the middle one's span.
-  for (let start = 0; start < readable.length;) {
-    let end = start
-    while (
-      end + 1 < readable.length &&
-      readable[end + 1].frame === readable[start].frame
-    )
-      end++
-    const run = readable.slice(start, end + 1)
-    start = end + 1
-    if (run.length < 2 || run.every(narrow)) continue
-    const first = run[0]
-    const last = run[run.length - 1]
-    const fromMs = first.capturedMs ?? first.returnedMs ?? first.atMs
-    const toMs = last.capturedMs ?? last.askedMs ?? last.atMs
-    if (toMs - fromMs >= MAX_CAPTURE_WINDOW_MS)
-      stood.push({ fromMs, toMs, frame: first.frame })
-  }
-  stood.sort((a, b) => a.fromMs - b.fromMs)
-  for (const one of stood) {
-    const last = repeats[repeats.length - 1]
-    if (last?.frame === one.frame && one.fromMs <= last.toMs) {
-      last.toMs = Math.max(last.toMs, one.toMs)
-    } else {
-      repeats.push({ ...one })
+    if (now.frame === before.frame) {
+      const last = repeats[repeats.length - 1]
+      if (last?.toMs === before.atMs && last.frame === now.frame) {
+        last.toMs = now.atMs
+      } else {
+        repeats.push({ fromMs: before.atMs, toMs: now.atMs, frame: now.frame })
+      }
+    } else if (now.frame < before.frame) {
+      backwards++
     }
   }
   // The rate is timed from where steady play begins among the window's own
   // readings: a run that only finishes after the window says nothing of
   // the play in it, and a crawl through the window is timed whole.
-  // Its end points are the narrow-window readings nearest the window's
-  // ends, where there are two and neither leaves more than
-  // `MAX_CAPTURE_WINDOW_MS` of the window untimed: a capture that took
-  // seconds is no exact time to time it from, but play the narrow ones do
-  // not span is still judged, through every reading and `fastestRate`.
-  const inWindow = read.filter(
+  const windowed = read.filter(
     reading => reading.atMs <= (options.rateUntilMs ?? Infinity)
   )
-  const narrowInWindow = inWindow.filter(narrow)
-  const windowed =
-    narrowInWindow.length >= 2 &&
-    spansWindow(
-      inWindow,
-      narrowInWindow[0],
-      narrowInWindow[narrowInWindow.length - 1]
-    )
-      ? narrowInWindow
-      : inWindow
   const timed = windowed.slice(steadyFrom(windowed))
   const first = timed[0]
   const last = timed[timed.length - 1]
@@ -554,26 +403,6 @@ export function judgeCounter(
     timed.length >= 2 && last.atMs > first.atMs
       ? (last.frame - first.frame) / (((last.atMs - first.atMs) / 1000) * fps)
       : null
-  const timing: RateTiming =
-    rate == null
-      ? 'midpoint'
-      : first.capturedMs != null && last.capturedMs != null
-        ? 'capture'
-        : [first, last].some(
-              one => one.capturedMs != null || one.askedMs != null
-            )
-          ? 'window'
-          : 'midpoint'
-  let fastestRate: number | null = null
-  if (rate != null) {
-    // The shortest time between the two captures their windows allow.
-    const from = first.capturedMs ?? first.returnedMs ?? first.atMs
-    const to = last.capturedMs ?? last.askedMs ?? last.atMs
-    fastestRate =
-      to > from
-        ? (last.frame - first.frame) / (((to - from) / 1000) * fps)
-        : null
-  }
   const reasons: string[] = []
   if (readable.length < rules.minReadable) {
     reasons.push(`only ${readable.length} readable counter samples`)
@@ -589,19 +418,11 @@ export function judgeCounter(
     )
   }
   if (backwards > 0) reasons.push(`counter went backwards ${backwards} times`)
-  if (fastestRate != null && fastestRate < rules.minRate && rate != null) {
-    reasons.push(
-      timing === 'window'
-        ? `played at ${rate.toFixed(2)}× real time (at most ${fastestRate.toFixed(2)}× over the screenshots' capture windows)`
-        : timing === 'capture'
-          ? `played at ${fastestRate.toFixed(2)}× real time (by the driver's capture times)`
-          : `played at ${rate.toFixed(2)}× real time`
-    )
+  if (rate != null && rate < rules.minRate) {
+    reasons.push(`played at ${rate.toFixed(2)}× real time`)
   }
   return {
     rate,
-    fastestRate,
-    rateTiming: timing,
     repeats,
     backwards,
     readable: readable.length,

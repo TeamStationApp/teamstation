@@ -94,22 +94,6 @@ const EVENTS_SQL = `select event_name, user_id, properties from analytics.events
   where event_name like 'sponsor_%' and (properties->>'gm' = $1 or properties->>'er' = $2)
   order by occurred_at`
 
-/** Waits until a read finds exactly `count` views of the game's reels stored. */
-export async function reelViewsStored(
-  setup: SponsorSetup,
-  count: number,
-  timeoutMs = 60_000
-): Promise<void> {
-  await eventually(async () => {
-    const { rows } = await setup.control.sql(
-      `select event_id from analytics.events
-        where event_name = 'sponsor_reel_viewed' and properties->>'gm' = $1`,
-      [setup.gameId]
-    )
-    expect(rows, 'reel views stored').length(count)
-  }, timeoutMs)
-}
-
 /**
  * Waits for the sponsor events to be stored — two reel views by the
  * player, three row views (two the player's, one a signed-out device's) and

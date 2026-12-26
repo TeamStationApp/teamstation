@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { exists } from '../../../core/webReads'
 import { stableGolden } from '../../../rigs/platform/groupPages'
 import {
   type CapturedPush,
@@ -212,7 +211,7 @@ export default defineHarness({
       })
       // The card's last row, under Enable Team Credits.
       expect(
-        await web.web.evaluate(() => {
+        await web.page.evaluate(() => {
           const credits = document.querySelector(
             '[aria-label="Enable Team Credits"]'
           )
@@ -237,16 +236,20 @@ export default defineHarness({
           (await pathOf(web)) ===
             `/groups/league/${league}/umpire-notifications` &&
           (await pageText(web)).includes('Umpire Management Notifications') &&
-          (await exists(web, `[data-testid="${DAYS_CELL}"]`)),
+          (await web.page.evaluate(
+            (id: string) =>
+              document.querySelector(`[data-testid="${id}"]`) != null,
+            DAYS_CELL
+          )),
         60000
       )
       const gated = async (): Promise<string | null> =>
-        await web.web.evaluate((css: string) => {
+        await web.page.evaluate((css: string) => {
           const cell = document.querySelector(css)
           return cell == null ? null : cell.getAttribute('aria-disabled')
         }, DAYS)
       const days = async (): Promise<string | null> =>
-        await web.web.evaluate((id: string) => {
+        await web.page.evaluate((id: string) => {
           const cell = document.querySelector(`[data-testid="${id}"]`)
           return cell == null ? null : cell.textContent
         }, DAYS_CELL)
@@ -293,12 +296,16 @@ export default defineHarness({
 
       // 31 is refused and saves nothing; 1 saves.
       const typeDays = async (value: string): Promise<void> => {
-        const editing = await exists(web, `[data-testid="${DAYS_INPUT}"]`)
+        const editing = await web.page.evaluate(
+          (id: string) =>
+            document.querySelector(`[data-testid="${id}"]`) != null,
+          DAYS_INPUT
+        )
         if (!editing) await web.m.tapOn({ id: DAYS_CELL })
         await web.m.tapOn({ id: DAYS_INPUT, timeout: 10000 })
         // Typing replaces the field's whole text: erasing a count of
         // characters left a digit of the refused 31 behind.
-        await web.web.evaluate((id: string) => {
+        await web.page.evaluate((id: string) => {
           const input = document.querySelector(`[data-testid="${id}"]`)
           if (input instanceof HTMLInputElement) input.select()
         }, DAYS_INPUT)
@@ -306,7 +313,7 @@ export default defineHarness({
         await until(
           `the field to read ${value}`,
           async () =>
-            (await web.web.evaluate((id: string) => {
+            (await web.page.evaluate((id: string) => {
               const input = document.querySelector(`[data-testid="${id}"]`)
               return input instanceof HTMLInputElement ? input.value : null
             }, DAYS_INPUT)) === value
@@ -328,7 +335,11 @@ export default defineHarness({
         async () =>
           (await gated()) !== 'true' &&
           (await days()) === '1' &&
-          !(await exists(web, `[data-testid="${DAYS_INPUT}"]`))
+          !(await web.page.evaluate(
+            (id: string) =>
+              document.querySelector(`[data-testid="${id}"]`) != null,
+            DAYS_INPUT
+          ))
       )
       await ctx.checkpoint('umpire-notifications-days', {
         expect: [{ id: DAYS_CELL, text: '1' }],
@@ -431,7 +442,9 @@ export default defineHarness({
       await until(
         'the umpire schedule',
         async () => {
-          const url = new URL(await web.web.url())
+          const url = new URL(
+            await web.page.evaluate(() => window.location.href)
+          )
           return (
             url.pathname === `/umpires/${league}` &&
             url.searchParams.get('view') === 'league' &&
@@ -442,7 +455,7 @@ export default defineHarness({
       )
       /** Whether the middle of `id`'s row shows that row, not off screen or under the header. */
       const showing = async (id: string): Promise<boolean> =>
-        await web.web.evaluate((testId: string) => {
+        await web.page.evaluate((testId: string) => {
           const node = document.querySelector(`[data-testid="${testId}"]`)
           if (node == null) return false
           const box = node.getBoundingClientRect()

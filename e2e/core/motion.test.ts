@@ -71,13 +71,6 @@ describe('analyzeMotion', () => {
     expect(flags[0].times).to.deep.equal([0, 16])
   })
 
-  it('passes a move made in the frame it is faded out to nothing', () => {
-    const flags = analyzeMotion(
-      samples({ rows: [at(600, 0.5), at(600, 0.2), at(100, 0), at(100, 0)] })
-    )
-    expect(flags.filter(flag => flag.kind === 'snap')).to.have.length(0)
-  })
-
   it('passes an eased move, however large its first step', () => {
     expect(
       analyzeMotion(
@@ -113,18 +106,6 @@ describe('analyzeMotion', () => {
     expect(
       analyzeMotion(samples({ a: [100, 120, 120, 100].map(y => at(y)) })).length
     ).to.be.greaterThan(0)
-  })
-
-  it('passes a place taken while transparent, and flags the same move once it shows', () => {
-    const first = (opacity: number): Box[] => [
-      [10, 339, 100, 20, opacity, 1],
-      [10, 351, 100, 20, 0.7, 1],
-      [10, 351, 100, 20, 1, 1]
-    ]
-    expect(analyzeMotion(samples({ a: first(0) }))).to.deep.equal([])
-    expect(
-      analyzeMotion(samples({ a: first(0.3) })).map(f => f.kind)
-    ).to.include('snap')
   })
 
   it('groups elements that jumped together into one flag', () => {
@@ -1086,22 +1067,6 @@ describe('SAMPLER', () => {
     expect(flags[0].detail).to.equal(
       '"status: Saved" became "status: Failed" at full opacity in one frame'
     )
-  })
-
-  it('passes a text that gives up its test id as it stands', () => {
-    const { window, install } = samplerDom(
-      '<span id="status" data-testid="status" data-rect="10,100,100,20">Saved</span>'
-    )
-    const motion = install()
-    motion.sample()
-    window.document.getElementById('status')!.removeAttribute('data-testid')
-    motion.sample()
-    const s = motion.stop()
-    expect(Object.values(s.tracks)).to.deep.equal([
-      { label: 'status', text: true, content: 'Saved' },
-      { label: 'Saved', text: true, swapOf: '0' }
-    ])
-    expect(analyzeMotion(s)).to.deep.equal([])
   })
 
   it('flags a text under a test id drawn squashed', () => {

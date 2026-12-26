@@ -74,7 +74,7 @@ export default defineHarness({
             },
             f.session.m
           )
-          await f.click('Back')
+          await f.click('Cancel')
         }
       )
     }

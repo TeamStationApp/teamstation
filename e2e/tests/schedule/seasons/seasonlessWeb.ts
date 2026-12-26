@@ -1,10 +1,8 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { MOTION_FRAMES_GAP, pageFor } from '../../../core/masonGap'
 import { checkMotion, type MotionReport } from '../../../core/motion'
 import type { HarnessContext, WebSession } from '../../../core/spec'
-import { expression, waitForExpression } from '../../../core/webReads'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { visit } from '../divisions/divisionWeb'
 
@@ -13,9 +11,8 @@ import { visit } from '../divisions/divisionWeb'
  * `schedule/seasons/seasonless-divisions`: its names (each league, division
  * and team name ends in the world's nonce; seasons are named plainly), a
  * browser signed in as one of its people, the steps a person takes as
- * maestro-d commands, and each state change, which a `-motion` scenario wraps
- * in `checkMotion`. The page is only read, each read a Mason script
- * (`core/webReads.ts`), so all but those checks run on a mesh browser.
+ * maestro-d commands, and each state change wrapped in `checkMotion`. The
+ * page is only read.
  */
 
 export const WORLD = 'seasonless-league'
@@ -31,21 +28,15 @@ export interface Seasonless {
   ids: Record<string, string>
   /** A league, division or team name as the world wrote it: `Majors <nonce>`. */
   n: (name: string) => string
-  /** Whether the scenario checks its state changes with `checkMotion`. */
-  motion: boolean
 }
 
-export async function seasonlessOf(
-  ctx: HarnessContext,
-  motion = false
-): Promise<Seasonless> {
+export async function seasonlessOf(ctx: HarnessContext): Promise<Seasonless> {
   const world = await ctx.fixture(WORLD)
   return {
     ctx,
     world,
     ids: world.ids,
-    n: name => `${name} ${world.nonce}`,
-    motion
+    n: name => `${name} ${world.nonce}`
   }
 }
 
@@ -53,41 +44,36 @@ export async function seasonlessOf(
 export interface Session {
   ctx: HarnessContext
   web: WebSession
-  /** Whether `motion` checks each change, or only makes it. */
-  checked: boolean
   reduced: boolean
   reports: MotionReport[]
 }
 
 /**
- * A browser of `size` signed in as `role`, Reduce Motion on with `reduced`,
- * taking touches with `touch` (a phone's screen, and a mobile page). When the
- * scenario checks motion it needs the puppeteer page, so a mesh browser's row
- * is Blocked here, naming the gap, before any step is taken.
+ * A browser of `size`, Reduce Motion on with `reduced`, taking touches with
+ * `touch`, signed in as `role`.
  */
 export async function session(
-  w: Seasonless,
+  ctx: HarnessContext,
   role: string,
   size: { width: number; height: number },
-  { reduced = false, touch = false } = {}
+  reduced = false,
+  /** A phone's screen: touches, and a mobile page. */
+  touch = false
 ): Promise<Session> {
-  const { ctx } = w
   const web = await ctx.browser(size, {
     ...(reduced ? { reducedMotion: true } : {}),
     ...(touch ? { touch: size } : {})
   })
-  if (w.motion) pageFor(web, MOTION_FRAMES_GAP)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
-  return { ctx, web, checked: w.motion, reduced, reports: [] }
+  return { ctx, web, reduced, reports: [] }
 }
 
 /**
- * Makes a state change, and waits for the page to come to rest. In a scenario
- * that checks motion it is wrapped in `checkMotion`: its report, and its strip
- * (drawn even when clean, as the change's proof), in the run's `motion`
- * directory. A flag is kept for `motionClean` to judge at the end, so one run
- * records every change.
+ * Wraps a state change in `checkMotion`: its report, and its strip (drawn
+ * even when clean, as the change's proof), in the run's `motion` directory.
+ * A flag is kept for `motionClean` to judge at the end, so one run records
+ * every change.
  */
 export async function motion(
   s: Session,
@@ -95,8 +81,8 @@ export async function motion(
   act: () => Promise<unknown>,
   ignore: Array<string | RegExp> = [],
   options: { settledOk?: boolean } = {}
-): Promise<void> {
-  // Scrollbars overlay the page through the change, as they do on a phone
+): Promise<MotionReport> {
+  // Scrollbars overlay the page through the check, as they do on a phone
   // and a Mac: a page that grows past the window there moves nothing, where
   // the rig's classic scrollbar would narrow every row by its width. Taken
   // away again after, so screenshots and goldens see the page as it is.
@@ -113,11 +99,7 @@ export async function motion(
   // A few frames for the page to lay out without them.
   await new Promise(resolve => setTimeout(resolve, 100))
   try {
-    if (s.checked) await checked(s, label, act, ignore, options)
-    else {
-      await act()
-      await settle(s.web)
-    }
+    return await checked(s, label, act, ignore, options)
   } finally {
     await s.web.m.evalBrowserScript({
       script: `(function () {
@@ -134,9 +116,9 @@ async function checked(
   act: () => Promise<unknown>,
   ignore: Array<string | RegExp>,
   options: { settledOk?: boolean }
-): Promise<void> {
+): Promise<MotionReport> {
   const report = await checkMotion(
-    pageFor(s.web, MOTION_FRAMES_GAP),
+    s.web.page,
     s.reduced ? `${label} (reduced)` : label,
     act,
     {
@@ -152,6 +134,7 @@ async function checked(
   s.reports.push(
     options.settledOk === true ? { ...report, changed: true } : report
   )
+  return report
 }
 
 /** No motion check of the session flagged anything, and each saw its change. */
@@ -208,17 +191,10 @@ const FIND_NAMED = `function (named) {
   return found
 }`
 
-/** Gives `css` the keyboard's focus, as a Tab to it would. */
-export async function focus(web: WebSession, css: string): Promise<void> {
-  await web.m.evalBrowserScript({
-    script: `document.querySelector(${scriptLiteral(css)}).focus()`
-  })
-}
-
 /** Waits for the button `named` describes, and presses it through maestro-d. */
 export async function press(web: WebSession, named: Named): Promise<void> {
   const find = `(${FIND_NAMED})(${scriptLiteral(named)})`
-  await waitForExpression(web, `${find} !== null`, { timeout: 20000 })
+  await web.page.waitForFunction(`${find} !== null`, { timeout: 20000 })
   // Under the tab bar or past the fold, it is brought to the middle first.
   await web.m.evalBrowserScript({
     script: `var node = ${find}
@@ -249,7 +225,7 @@ export async function bringIntoView(
   name: string
 ): Promise<void> {
   const find = `(${FIND_NAMED})(${scriptLiteral({ exact: [name] })})`
-  await waitForExpression(web, `${find} !== null`, { timeout: 20000 })
+  await web.page.waitForFunction(`${find} !== null`, { timeout: 20000 })
   await web.m.evalBrowserScript({
     script: `var node = ${find}
       if (node !== null) node.scrollIntoView({ block: 'center', inline: 'center' })`
@@ -267,8 +243,7 @@ export async function offered(
   name: string,
   timeout = 30000
 ): Promise<void> {
-  await waitForExpression(
-    web,
+  await web.page.waitForFunction(
     `(${FIND_NAMED})(${scriptLiteral({ exact: [name] })}) !== null`,
     { timeout }
   )
@@ -279,10 +254,9 @@ export async function hasNamed(
   web: WebSession,
   name: string
 ): Promise<boolean> {
-  return await expression(
-    web,
+  return (await web.page.evaluate(
     `(${FIND_NAMED})(${scriptLiteral({ exact: [name] })}) !== null`
-  )
+  )) as boolean
 }
 
 /** The root of the screen on top, in page functions. */
@@ -327,8 +301,7 @@ export async function shows(
   not = false,
   timeout = 30000
 ): Promise<void> {
-  await waitForExpression(
-    web,
+  await web.page.waitForFunction(
     `${TEXT_ON_TOP}.toLowerCase().includes(${scriptLiteral(
       text.toLowerCase()
     )}) !== ${String(not)}`,
@@ -341,7 +314,7 @@ export async function shows(
  * case: section titles are drawn in capitals.
  */
 export async function topText(web: WebSession): Promise<string> {
-  return String(await expression(web, TEXT_ON_TOP)).toLowerCase()
+  return String(await web.page.evaluate(TEXT_ON_TOP)).toLowerCase()
 }
 
 /** Waits for a shown element on top or over it labelled exactly `label` (a button or tab with no label: reading it), or its absence. */
@@ -351,8 +324,7 @@ export async function labelled(
   not = false,
   timeout = 30000
 ): Promise<void> {
-  await waitForExpression(
-    web,
+  await web.page.waitForFunction(
     `${NAMES_ON_TOP}.includes(${scriptLiteral(label)}) !== ${String(not)}`,
     { timeout }
   )
@@ -363,7 +335,7 @@ export async function labelsOnTop(
   web: WebSession,
   wanted: (label: string) => boolean
 ): Promise<string[]> {
-  const labels = await expression<string[]>(web, NAMES_ON_TOP)
+  const labels = (await web.page.evaluate(NAMES_ON_TOP)) as string[]
   return labels.filter(wanted).filter((l, i, all) => all.indexOf(l) === i)
 }
 
@@ -377,9 +349,7 @@ const STRIP = `(${TOP}.querySelector('[role="tablist"]') || ${TOP})`
 export async function tabsOnTop(
   web: WebSession
 ): Promise<{ names: string[]; selected: string[] }> {
-  return await expression(
-    web,
-    `(() => {
+  return (await web.page.evaluate(`(() => {
     const names = []
     const selected = []
     for (const node of Array.from(${STRIP}.querySelectorAll('[role="tab"]'))) {
@@ -388,8 +358,7 @@ export async function tabsOnTop(
       if (node.getAttribute('aria-selected') === 'true') selected.push(name)
     }
     return { names, selected }
-  })()`
-  )
+  })()`)) as { names: string[]; selected: string[] }
 }
 
 /** Waits until the main tab strip on top reads `names`. */
@@ -397,8 +366,7 @@ export async function tabsRead(
   web: WebSession,
   names: string[]
 ): Promise<void> {
-  await waitForExpression(
-    web,
+  await web.page.waitForFunction(
     `Array.from(${STRIP}.querySelectorAll('[role="tab"]'))
       .map(n => String(n.textContent).trim()).join('|') === ${scriptLiteral(names.join('|'))}`,
     { timeout: 30000 }
@@ -427,8 +395,7 @@ export async function settle(web: WebSession): Promise<void> {
   const deadline = Date.now() + 15000
   while (Date.now() < deadline) {
     const now = String(
-      await expression(
-        web,
+      await web.page.evaluate(
         `${TEXT_ON_TOP} + '|' + document.querySelectorAll('[aria-label]').length`
       )
     )
@@ -459,34 +426,23 @@ export async function into(web: WebSession, label: string): Promise<void> {
   await web.m.waitForAnimationToEnd()
 }
 
-/**
- * The bounds of each shown element labelled one of `labels`, by label: in the
- * window, or its place `onPage`, however far the page is scrolled (a press
- * scrolls its button into view, which moves no row of the page).
- */
+/** The bounds of each shown element labelled one of `labels`, by label. */
 export async function boundsOf(
   web: WebSession,
-  labels: string[],
-  onPage = false
+  labels: string[]
 ): Promise<Record<string, number[]>> {
-  return await expression(
-    web,
-    `(() => {
+  return (await web.page.evaluate(`(() => {
     const out = {}
     for (const label of ${scriptLiteral(labels)}) {
       const node = Array.from(document.querySelectorAll('[aria-label]')).find(
         n => n.getAttribute('aria-label') === label && n.getClientRects().length > 0)
       if (node) {
         const b = node.getBoundingClientRect()
-        let scrolled = 0
-        for (let up = ${onPage ? 'node.parentElement' : 'null'}; up != null; up = up.parentElement)
-          scrolled += up.scrollTop
-        out[label] = [b.x, b.y + scrolled, b.width, b.height].map(Math.round)
+        out[label] = [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]
       }
     }
     return out
-  })()`
-  )
+  })()`)) as Record<string, number[]>
 }
 
 /** Waits for the kind pill on the hero (`KindPill`) to read `kind`. */
@@ -494,8 +450,7 @@ export async function kindPill(
   web: WebSession,
   kind: 'League' | 'Season' | 'Division' | 'Team'
 ): Promise<void> {
-  await waitForExpression(
-    web,
+  await web.page.waitForFunction(
     `Array.from(${TOP}.querySelectorAll('[data-testid="hero-kind-pill"]')).some(n =>
       n.getAttribute('aria-label') === ${scriptLiteral(kind)} && n.getClientRects().length > 0)`,
     { timeout: 30000 }
@@ -511,9 +466,7 @@ export async function pillBeforeGear(
   web: WebSession,
   gear: string
 ): Promise<boolean> {
-  return await expression(
-    web,
-    `(() => {
+  return (await web.page.evaluate(`(() => {
     const pill = Array.from(${TOP}.querySelectorAll('[data-testid="hero-kind-pill"]'))
       .find(n => n.getClientRects().length > 0)
     const cog = Array.from(${TOP}.querySelectorAll(${scriptLiteral(gear)}))
@@ -523,8 +476,7 @@ export async function pillBeforeGear(
     const g = cog.getBoundingClientRect()
     // Left of it, in its row: the two overlap from top to bottom.
     return p.right <= g.left + 1 && p.top < g.bottom && p.bottom > g.top
-  })()`
-  )
+  })()`)) as boolean
 }
 
 /**
@@ -537,9 +489,7 @@ export async function dragAbove(
   moving: string,
   onto: string
 ): Promise<void> {
-  const points = await expression<{ from: number[]; to: number[] } | null>(
-    web,
-    `(() => {
+  const points = (await web.page.evaluate(`(() => {
     const root = ${TOP}
     const card = name => Array.from(root.querySelectorAll('[data-roster-target]')).find(
       node => node.querySelector('[aria-label="Open ' + name + '"]') !== null ||
@@ -552,8 +502,7 @@ export async function dragAbove(
     const g = grip.getBoundingClientRect()
     const t = target.getBoundingClientRect()
     return { from: [g.x + g.width / 2, g.y + g.height / 2], to: [t.x + t.width / 2, t.y + 3] }
-  })()`
-  )
+  })()`)) as { from: number[]; to: number[] } | null
   expect(points, `grips for ${moving} and ${onto}`).not.equals(null)
   await web.m.dragAndDrop({
     from: { point: points!.from.map(Math.round).join(',') },
@@ -561,8 +510,7 @@ export async function dragAbove(
     holdDuration: 200,
     duration: 1000
   })
-  await waitForExpression(
-    web,
+  await web.page.waitForFunction(
     `document.querySelector('[data-testid="Roster dragged card"]') === null`,
     { timeout: 15000 }
   )
@@ -576,14 +524,11 @@ export async function sortedNames(
   web: WebSession,
   names: string[]
 ): Promise<string[]> {
-  const drawn = await expression<string[][]>(
-    web,
-    `(() => {
+  const drawn = (await web.page.evaluate(`(() => {
     const root = ${TOP}
     return Array.from(root.querySelectorAll('[data-roster-target^="division-"]'))
       .map(node => String(node.innerText).split('\\n').map(l => l.trim()))
-  })()`
-  )
+  })()`)) as string[][]
   return drawn
     .map(lines => names.find(name => lines.includes(name)))
     .filter((name): name is string => name != null)
@@ -594,22 +539,14 @@ async function rowBox(
   web: WebSession,
   name: string
 ): Promise<{ x: number; y: number; width: number; height: number }> {
-  const box = await expression<{
-    x: number
-    y: number
-    width: number
-    height: number
-  } | null>(
-    web,
-    `(() => {
+  const box = (await web.page.evaluate(`(() => {
     const root = ${TOP}
     const row = Array.from(root.querySelectorAll('[data-roster-target^="division-"]')).find(
       node => String(node.innerText).split('\\n').map(l => l.trim()).includes(${scriptLiteral(name)}))
     if (!row) return null
     const { x, y, width, height } = row.getBoundingClientRect()
     return { x, y, width, height }
-  })()`
-  )
+  })()`)) as { x: number; y: number; width: number; height: number } | null
   expect(box, `the row ${name}`).not.equals(null)
   return box!
 }
@@ -652,8 +589,7 @@ export async function dropOn(
     await pause(400)
   }
   await m.pointerUp({ pointerType })
-  await waitForExpression(
-    web,
+  await web.page.waitForFunction(
     `document.querySelector('[data-testid="Roster dragged card"]') === null`,
     { timeout: 15000 }
   )

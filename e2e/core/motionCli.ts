@@ -2,9 +2,9 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { localChrome } from './browserCdp'
+import type { Page } from 'puppeteer'
+
 import { checkMotion, type MotionReport } from './motion'
-import type { Page } from './web'
 
 /**
  * Runs a motion job in a local Chrome: `npm run -s motion-check -- <job.ts>
@@ -295,9 +295,8 @@ async function main(): Promise<void> {
 
   const loaded = require(args.job) as { default?: MotionJob }
   const job = loaded.default ?? (loaded as unknown as MotionJob)
-  if (
-    needsBrowser(await localChrome.executablePath(), existsSync, process.env)
-  ) {
+  const { default: puppeteer } = await import('puppeteer')
+  if (needsBrowser(await puppeteer.executablePath(), existsSync, process.env)) {
     const installed = spawnSync(
       'npx',
       ['puppeteer', 'browsers', 'install', 'chrome'],
@@ -308,7 +307,7 @@ async function main(): Promise<void> {
         'could not install Chrome: npx puppeteer browsers install chrome'
       )
   }
-  const browser = (await localChrome
+  const browser = (await puppeteer
     .launch(launchOptions(process.getuid?.(), process.env))
     .catch((error: unknown) => {
       throw new Error(

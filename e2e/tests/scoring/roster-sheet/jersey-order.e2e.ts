@@ -2,7 +2,6 @@ import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
-import { fieldRef } from '../../../rigs/appFieldIds'
 import {
   gone,
   openScoringScreen,
@@ -35,7 +34,7 @@ async function createPlayer(
     ['Last Name', last],
     ['Jersey Number', jersey]
   ])
-    if (text !== '') await typeIntoField(s.m, fieldRef(field), text)
+    if (text !== '') await typeIntoField(s.m, { id: field, name: field }, text)
   await tap(s, 'Create Player')
   await gone(s, '[aria-label="First Name"]')
 }
@@ -113,8 +112,6 @@ export default defineHarness({
       if (!closed && (await present(s, '[aria-label="First Name"]')))
         await s.m.pressKey({ key: 'escape' })
       await gone(s, '[aria-label="First Name"]')
-      await tap(s, 'Lineup')
-      await shown(s, '[data-roster-target="roster"] [data-roster-player]')
       const rows = await roster(s)
       await ctx.checkpoint(
         'roster-by-number',
@@ -164,9 +161,7 @@ export default defineHarness({
         },
         s.m
       )
-      // Cancel drops the added batter and stays; Back closes the sheet.
       await tap(s, 'Cancel')
-      await tap(s, 'Back')
     }
   }
 })

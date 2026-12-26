@@ -4,9 +4,6 @@ import type { CheckpointSpec } from './checkpoint'
 import type { FixtureAccount, FixtureManifest } from './fixtures'
 import type { ServerError } from './invariants'
 import type { JevControl, JevView } from './jevStub'
-import type { MasonPage } from './masonPage'
-
-export type { MasonPage } from './masonPage'
 
 /** The contract every end-to-end and integration test declares. */
 export const SURFACES = [
@@ -70,8 +67,6 @@ export const SERVICES = [
   // Other web and API builds made and served on the stack (`ctx.stack.builds`);
   // only an `exclusive` spec may declare it.
   'stack-builds',
-  // The viewport probe pages in the stack's web build, which a phone browser's layout is read through.
-  'viewport-probe',
   // Apple push from the stack, with the caller's `apns` key.
   'real-push',
   // The stack's publisher machine and its synthetic cameras.
@@ -278,11 +273,6 @@ export interface WebSession {
   m: any
   /** For reading what maestro-d cannot, never for acting on the UI. */
   page: BrowserPage
-  /**
-   * Reads the page through Mason's `evalBrowserScript`, on any Mason
-   * browser: a mesh browser has no `page`. Never for acting on the UI.
-   */
-  web: MasonPage
   deviceClass: string
   /** Emulates another window size, keeping the page and what it holds. */
   resize: (size: { width: number; height: number }) => Promise<void>
@@ -568,12 +558,6 @@ export interface E2eSpec {
    * the scenario's needs carry them (`e2e/core/scenarioNeeds.ts`).
    */
   scenarioNeeds?: Record<string, string[]>
-  /**
-   * Scenario name → the only surfaces it runs on, among the spec's own: a
-   * case that cannot happen on the others (no iOS keyboard sends a combining
-   * mark alone). The manifest lists it on these alone.
-   */
-  scenarioOn?: Record<string, Surface[]>
 }
 
 const ID = /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+$/

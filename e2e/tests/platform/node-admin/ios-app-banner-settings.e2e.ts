@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import type { NodeSettings } from '../../../../src/common/nodeSettings'
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import {
   defineHarness,
@@ -32,7 +31,7 @@ async function visit(
     text: 'Use a password instead',
     timeout: 60000
   })
-  const actual = await session.web.evaluate(() => ({
+  const actual = await session.page.evaluate(() => ({
     tags: Array.from(
       document.head.querySelectorAll('meta[name="apple-itunes-app"]'),
       tag => tag.getAttribute('content')
@@ -57,9 +56,7 @@ async function visitWithStalledBanner(
   session: WebSession,
   address: string
 ): Promise<void> {
-  // The hold and the timed reads that measure it, all on the one page.
-  const held = pageFor(session, REQUEST_HOLD_GAP)
-  const cdp = await held.createCDPSession()
+  const cdp = await session.page.createCDPSession()
   await cdp.send('Fetch.enable', {
     patterns: [
       { urlPattern: '*/node/ios-app-banner', resourceType: 'Stylesheet' }
@@ -74,11 +71,12 @@ async function visitWithStalledBanner(
     await eventually(async () => {
       expect(pausedAt).greaterThan(0)
     })
-    await held.waitForFunction(() => document.getElementById('root') != null, {
-      timeout: 3500
-    })
+    await session.page.waitForFunction(
+      () => document.getElementById('root') != null,
+      { timeout: 3500 }
+    )
     expect(performance.now() - pausedAt).lessThan(3500)
-    expect(await held.$('meta[name="apple-itunes-app"]')).equals(null)
+    expect(await session.page.$('meta[name="apple-itunes-app"]')).equals(null)
   } finally {
     await cdp.detach()
     await opened
@@ -138,7 +136,7 @@ export default defineHarness({
       const fixture = await ctx.fixture('search')
       const admin = await apiClient(ctx, fixture.accounts.nodeAdmin)
       const original: NodeSettings = await admin.nodeSettings()
-      const { m, web } = await ctx.browser(size)
+      const { m, page } = await ctx.browser(size)
       const node = ctx.stack.origin + '/node'
       const address = ctx.stack.origin + '/sign-in'
       const row = { css: byLabelStart(label + ': ') }
@@ -149,7 +147,7 @@ export default defineHarness({
         // bring the target near first, once the card has drawn it. (No `?.`
         // or `??` in here: the spec's compiler turns them into helpers the
         // page does not have.)
-        await web.waitFor(
+        await page.waitForFunction(
           (css: string | null, text: string | null) => {
             let target: Element | null = null
             if (css != null) target = document.querySelector(css)
@@ -175,7 +173,7 @@ export default defineHarness({
         )
         const above =
           'css' in element &&
-          (await web.evaluate((css: string) => {
+          (await page.evaluate(css => {
             const target = document.querySelector(css)
             return target != null && target.getBoundingClientRect().top < 0
           }, element.css))
@@ -188,11 +186,7 @@ export default defineHarness({
       }
       const field = 'input' + byLabel(label)
       const held = async (): Promise<string> =>
-        await web.evaluate((css: string) => {
-          const one = document.querySelector<HTMLInputElement>(css)
-          if (one === null) throw new Error(`no element matches ${css}`)
-          return one.value
-        }, field)
+        await page.$eval(field, one => (one as HTMLInputElement).value)
       const edit = async (value: string): Promise<void> => {
         await m.tapOn({ css: field })
         // The whole link selected and deleted, then typed, until the field
@@ -200,11 +194,9 @@ export default defineHarness({
         // busy stack.
         await eventually(async () => {
           if ((await held()).length > 0) {
-            await web.evaluate((css: string) => {
-              const one = document.querySelector<HTMLInputElement>(css)
-              if (one === null) throw new Error(`no element matches ${css}`)
-              one.select()
-            }, field)
+            await page.$eval(field, one => {
+              ;(one as HTMLInputElement).select()
+            })
             await m.pressKey({ key: 'Backspace' })
           }
           expect(await held(), 'Erased link').equals('')

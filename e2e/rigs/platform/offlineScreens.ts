@@ -306,25 +306,21 @@ export class OfflinePhone {
   }
 
   /**
-   * Swipes the page up until the row is on screen above the tab bar, as
-   * `lift` does for one under the tab bar (`find` sees only what is on
-   * screen, so a row below the fold is looked for in the tree). iOS's
-   * tree holds the rows below the fold, so a row it lacks is not on the page;
-   * Android's holds only what is on screen, so there a missing row is swiped
-   * for, at most five times (queued-writes' Create Player under a full
-   * roster, Galaxy S23 and Pixel 10).
+   * Swipes a row the screen holds below its visible part up into reach,
+   * as `lift` does for one under the tab bar: `find` sees only what is on
+   * screen, so a row below the fold (a sheet with more rows than fit) is
+   * found in the whole hierarchy.
    */
   async reveal(name: RegExp): Promise<void> {
-    const tries = this.platform === 'android' ? 5 : 3
-    for (let i = 0; i < tries; i++) {
+    for (let i = 0; i < 3; i++) {
       const row = (await this.nodes()).find(
         n =>
           (name.test(label(n)) || name.test(n.id ?? '')) &&
           n.bounds != null &&
           n.bounds.width > 0
       )
-      if (row == null && this.platform !== 'android') return
-      if (row != null && this.onScreen(row) && this.aboveTabBar(row)) return
+      if (row == null) return
+      if (this.onScreen(row) && this.aboveTabBar(row)) return
       await this.swipeUp(0.7, 0.35)
     }
   }
@@ -643,15 +639,8 @@ export async function readBanner(phone: OfflinePhone): Promise<BannerRead> {
       phone.inTabBar(n) &&
       n.bounds != null
   )
-  // The app's own bar by its test id where the tree has it: Android's
-  // three-button bar, below the banner, has a Home of its own.
-  const capsule = all.filter(
-    n => n.id?.endsWith('tab-bar-capsule') === true && n.bounds != null
-  )
   const tabBarBottom = Math.max(
-    ...(capsule.length > 0 ? capsule : tabs).map(
-      n => n.bounds!.y + n.bounds!.height
-    ),
+    ...tabs.map(n => n.bounds!.y + n.bounds!.height),
     -1
   )
   if (banner?.bounds == null) return { tabBarBottom }

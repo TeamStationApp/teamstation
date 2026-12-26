@@ -2,13 +2,11 @@ import {
   type NavTabId,
   navTabId
 } from '../../../src/app/components/tabBarModel'
-import { pageFor, PUSH_DELIVERY_GAP } from '../../core/masonGap'
 import type {
   HarnessContext,
   PermissionSetting,
   WebSession
 } from '../../core/spec'
-import { exists, type Web } from '../../core/webReads'
 import { scriptLiteral } from '../pageScript'
 import type { CapturedPush } from './captured'
 import { apiOf, pause, until } from './pushWorld'
@@ -16,17 +14,14 @@ import { apiOf, pause, until } from './pushWorld'
 /**
  * The notification scenarios in a browser of the run's own: the page's
  * notification permission, Account's three switches, the app's ask, and the
- * notifications its service worker shows. The UI is driven through Mason
- * steps (`web.m`); the page is read through the session's `web`, by functions
- * that close over nothing and use no `?.` or `??`.
+ * notifications its service worker shows. The UI is driven through
+ * maestro-d (`web.m`); the page is read through Puppeteer (`web.page`).
  *
  * What a browser's push service and its notification centre would do has
  * no UI to drive: a push the stack's push capture took is handed to the
  * page's service worker as the push service would hand it
  * (`ServiceWorker.deliverPushMessage`), and a tap on a notification is the
- * `notificationclick` the browser would fire, dispatched in the worker. No
- * Mason step does either yet: both go through
- * `pageFor(web, PUSH_DELIVERY_GAP)`.
+ * `notificationclick` the browser would fire, dispatched in the worker.
  */
 
 export const MESSAGES = 'Notify for direct messages and mentions'
@@ -79,11 +74,11 @@ export async function setNotifications(
  * so a page that reads otherwise is a failure, not a state to test.
  */
 export async function expectPermission(
-  web: Web,
+  web: WebSession,
   state: NotificationState
 ): Promise<void> {
   const want = state === 'prompt' ? 'default' : state
-  const found = await web.web.evaluate(() => Notification.permission)
+  const found = await web.page.evaluate(() => Notification.permission)
   if (found !== want) {
     throw new Error(
       `The page's notification permission is ${found}, not the ${want} the browser was given`
@@ -94,7 +89,7 @@ export async function expectPermission(
 /** Opens `path` on the stack's web build. */
 export async function open(
   ctx: HarnessContext,
-  web: Web,
+  web: WebSession,
   path: string
 ): Promise<void> {
   await web.m.openLink({
@@ -103,12 +98,21 @@ export async function open(
 }
 
 /** The page's path, as `location` has it. */
-export async function pathOf(web: Web): Promise<string> {
-  // A tap that navigates can break a read under way: `waitFor` counts a read
-  // that throws as not yet, and reads again once the next page is up.
-  return await web.web.waitFor(() => window.location.pathname, {
-    timeout: 10000
-  })
+export async function pathOf(web: WebSession): Promise<string> {
+  // A tap that navigates destroys the page's context while it is read
+  // (`reminder-and-taps`, 2026-12-03): read it again once the next page is up.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await web.page.evaluate(() => window.location.pathname)
+    } catch (error) {
+      const navigating =
+        /Execution context was destroyed|Cannot find context|navigation/i.test(
+          String(error)
+        )
+      if (!navigating || attempt >= 40) throw error
+      await pause(250)
+    }
+  }
 }
 
 /** Signs `role` in through the real password form, on the stack's Home. */
@@ -123,26 +127,34 @@ export async function signedIn(
   await expectPermission(web, state)
 }
 
-export async function pageText(web: Web): Promise<string> {
-  return await web.web.evaluate(() => document.body.innerText)
+export async function pageText(web: WebSession): Promise<string> {
+  return await web.page.evaluate(() => document.body.innerText)
 }
 
 /** Opens Account and waits for its notification switches. */
 export async function openAccount(
   ctx: HarnessContext,
-  web: Web
+  web: WebSession
 ): Promise<void> {
   await open(ctx, web, '/account')
   await until(
     'Account’s notification switches',
-    async () => await exists(web, `input[aria-label="${MESSAGES}"]`),
+    async () =>
+      await web.page.evaluate(
+        (label: string) =>
+          document.querySelector(`input[aria-label="${label}"]`) != null,
+        MESSAGES
+      ),
     60000
   )
 }
 
-export async function checked(web: Web, label: string): Promise<boolean> {
+export async function checked(
+  web: WebSession,
+  label: string
+): Promise<boolean> {
   // No ?. or ?? in the page: sucrase turns them into helpers it lacks.
-  return await web.web.evaluate((name: string) => {
+  return await web.page.evaluate((name: string) => {
     const input = document.querySelector<HTMLInputElement>(
       `input[aria-label="${name}"]`
     )
@@ -152,51 +164,29 @@ export async function checked(web: Web, label: string): Promise<boolean> {
 }
 
 /** Taps a switch. */
-export async function flip(web: Web, label: string): Promise<void> {
+export async function flip(web: WebSession, label: string): Promise<void> {
   await web.m.tapOn({ css: `input[aria-label="${label}"]` })
 }
 
-/**
- * Waits, without a reload, for a switch to show `on`; answers how long it
- * took. Each read is a Mason round trip inside `WITHIN_MS`, so it logs how
- * many it made and their mean time: a missed window then says whether slow
- * reads (few, a long mean) or the app (many) missed it.
- */
+/** Waits, without a reload, for a switch to show `on`; answers how long it took. */
 export async function follows(
-  web: Web,
+  web: WebSession,
   label: string,
   on: boolean,
   started = Date.now()
 ): Promise<number> {
-  const what = `${label} ${on ? 'on' : 'off'}`
-  let reads = 0
-  let spent = 0
-  try {
-    await until(
-      what,
-      async () => {
-        const asked = Date.now()
-        try {
-          return (await checked(web, label)) === on
-        } finally {
-          reads++
-          spent += Date.now() - asked
-        }
-      },
-      WITHIN_MS,
-      100
-    )
-  } finally {
-    console.log(
-      `follows ${what}: ${reads} read(s), mean ${Math.round(spent / reads)} ms a read`
-    )
-  }
+  await until(
+    `${label} ${on ? 'on' : 'off'}`,
+    async () => (await checked(web, label)) === on,
+    WITHIN_MS,
+    100
+  )
   return Date.now() - started
 }
 
 /** Account's section headers, top to bottom, among those the switches sit between. */
-export async function sections(web: Web): Promise<string[]> {
-  return await web.web.evaluate(() =>
+export async function sections(web: WebSession): Promise<string[]> {
+  return await web.page.evaluate(() =>
     [...document.querySelectorAll('div')]
       .filter(node => node.childElementCount === 0)
       .map(node => String(node.textContent))
@@ -207,16 +197,18 @@ export async function sections(web: Web): Promise<string[]> {
 }
 
 /** Whether the app's ask about notifications is on show. */
-export async function askShown(web: Web): Promise<boolean> {
-  return await exists(web, '[data-testid="notification-ask"]')
+export async function askShown(web: WebSession): Promise<boolean> {
+  return await web.page.evaluate(
+    () => document.querySelector('[data-testid="notification-ask"]') != null
+  )
 }
 
 /** Waits for the ask, and answers what it says. */
-export async function askText(web: Web): Promise<string> {
+export async function askText(web: WebSession): Promise<string> {
   return await until(
     'the notification ask',
     async () =>
-      await web.web.evaluate(() => {
+      await web.page.evaluate(() => {
         const ask = document.querySelector<HTMLElement>(
           '[data-testid="notification-ask"]'
         )
@@ -228,36 +220,36 @@ export async function askText(web: Web): Promise<string> {
 
 /** Presses one of the ask's answers. */
 export async function answerAsk(
-  web: Web,
+  web: WebSession,
   id: 'continue' | 'not-now' | 'done'
 ): Promise<void> {
   await web.m.tapOn({ id: `notification-ask-${id}` })
 }
 
 /** Waits for the ask to go. */
-export async function askGone(web: Web): Promise<void> {
+export async function askGone(web: WebSession): Promise<void> {
   await until('the ask to go', async () => !(await askShown(web)), 60000)
 }
 
 /** Waits `ms`, then says whether the ask is on show. */
-export async function askAfter(web: Web, ms: number): Promise<boolean> {
+export async function askAfter(web: WebSession, ms: number): Promise<boolean> {
   await pause(ms)
   return await askShown(web)
 }
 
 /** Taps one of the app's tabs. */
-export async function tab(web: Web, id: NavTabId): Promise<void> {
+export async function tab(web: WebSession, id: NavTabId): Promise<void> {
   await web.m.tapOn({ id: navTabId(id), timeout: 60000 })
 }
 
 /** This browser's ask record and switches for `userId`, as `localStorage` keeps them. */
 export async function keptFor(
-  web: Web,
+  web: WebSession,
   userId: string
 ): Promise<{ asked: string | null; switches: string | null }> {
   const { askedKey, switchesKey } =
     await import('../../../src/app/platform/notificationSwitches')
-  return await web.web.evaluate(
+  return await web.page.evaluate(
     (asked: string, switches: string) => ({
       asked: window.localStorage.getItem(asked),
       switches: window.localStorage.getItem(switches)
@@ -273,7 +265,7 @@ export async function keptFor(
  * it has saved: the app never asks over the sheet.
  */
 export async function rsvpInApp(
-  web: Web,
+  web: WebSession,
   userId: string,
   index: number
 ): Promise<void> {
@@ -283,7 +275,7 @@ export async function rsvpInApp(
   await until(
     'the RSVP saved',
     async () =>
-      await web.web.evaluate((id: string) => {
+      await web.page.evaluate((id: string) => {
         const answer = document.querySelector(`[data-testid="${id}"]`)
         return (
           // eslint-disable-next-line @typescript-eslint/prefer-optional-chain -- sucrase turns ?. into a helper the page lacks
@@ -308,8 +300,8 @@ export interface Shown {
 }
 
 /** What the page's service worker registration is showing now. */
-export async function shown(web: Web): Promise<Shown[]> {
-  return await web.web.evaluate(async () => {
+export async function shown(web: WebSession): Promise<Shown[]> {
+  return await web.page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready
     return (await registration.getNotifications()).map(note => ({
       title: note.title,
@@ -362,8 +354,7 @@ export async function pushService(
   web: WebSession
 ): Promise<PushService> {
   const origin = ctx.stack.origin.replace(/\/+$/, '')
-  const page = pageFor(web, PUSH_DELIVERY_GAP)
-  const cdp = await page.createCDPSession()
+  const cdp = await web.page.createCDPSession()
   let registrationId: string | undefined
   cdp.on('ServiceWorker.workerRegistrationUpdated', event => {
     for (const registration of event.registrations)
@@ -391,7 +382,7 @@ export async function pushService(
       })
     },
     tap: async tag => {
-      const target = await page
+      const target = await web.page
         .browser()
         .waitForTarget(
           found =>

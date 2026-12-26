@@ -96,8 +96,6 @@ const PLAY_ON_SECONDS = 5
 const GUARD_MS = (VIDEO_SECONDS + 60) * 1000
 /** Between reads while waiting on the player. */
 const POLL_MS = 250
-/** A hang guard on the wait for the controls to hide: they hide 2 s after the last call, then fade for 250 ms. */
-const CONTROLS_HIDE_GUARD_MS = 15_000
 /** Two reads this far apart show a playing video's clock move. */
 const STILL_MS = 1500
 
@@ -280,7 +278,7 @@ interface PlayerState {
 
 /** The full viewer's `<video>`, read and never acted on. */
 async function playerState(web: WebSession): Promise<PlayerState | null> {
-  return await web.web.evaluate(() => {
+  return await web.page.evaluate(() => {
     const video = [...document.querySelectorAll('video')].find(
       one => one.closest('#root') == null
     )
@@ -288,41 +286,6 @@ async function playerState(web: WebSession): Promise<PlayerState | null> {
       ? null
       : { paused: video.paused, t: video.currentTime, ready: video.readyState }
   })
-}
-
-/**
- * Waits, bounded, until the full viewer's controls have hidden themselves.
- * The pause's key shows them for two seconds (`useMultiCam.ts`
- * `useAutoHide`, `BAR_HIDE_MS`), so a capture that does not wait lands on
- * either side of that deadline by how fast the browser answers. Hidden is
- * the ✕'s layer and the bar, past its 250 ms fade (`MultiCamBar.tsx`), both
- * drawn at opacity 0. A read in the page moves no pointer, so it calls
- * nothing back up.
- */
-async function controlsHidden(web: WebSession): Promise<void> {
-  await web.web.waitFor(
-    () => {
-      // The full viewer's own, outside the page's root.
-      const viewer = (one: Element): boolean => one.closest('#root') == null
-      const exits = [
-        ...document.querySelectorAll('[role="button"][aria-label="Close"]')
-      ]
-        .filter(viewer)
-        .map(one => one.parentElement)
-      const bars = [...document.querySelectorAll('[role="slider"]')]
-        .filter(viewer)
-        .map(one => one.closest('[aria-hidden]'))
-      const layers = [...exits, ...bars]
-      return (
-        exits.length > 0 &&
-        bars.length > 0 &&
-        layers.every(
-          layer => layer != null && getComputedStyle(layer).opacity === '0'
-        )
-      )
-    },
-    { timeout: CONTROLS_HIDE_GUARD_MS }
-  )
 }
 
 /** A read of the `<video>`, and when it was taken. */
@@ -408,8 +371,6 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
       playhead: [stopped.state.t, stopped.state.t]
     }
   ])
-  // One state on every browser, however fast it answers: the controls hidden.
-  await controlsHidden(web)
   await ctx.checkpoint('paused-full-screen', {
     expect: [{ text: 'Close' }],
     readBack: async () => {

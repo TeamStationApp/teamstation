@@ -33,7 +33,6 @@ import { fakeRemoteFor, startFakeMason } from '../mason/fakeMason.mjs'
 import { fakeRemote } from '../mason/fakeRemote.mjs'
 import { masonMachines } from '../mason/machines.mjs'
 import { execFile, remote } from '../mason/remote.mjs'
-import { GOLDEN_CHROMIUM_BUILD } from '../meshBrowsers.mjs'
 import { Blocked } from '../secrets.mjs'
 import { labelFromBranch } from '../stacks/names.mjs'
 import {
@@ -42,17 +41,14 @@ import {
   fakeReadyLocalDaemon,
   faultServer,
   hubAway,
-  meshBrowser,
   meshDevice,
   PRINCIPAL
 } from '../test/fakes.mjs'
 import {
-  browserNeedOf,
   dealLongestFirst,
   expectedSeconds,
   itemsOf,
   keyOf,
-  leasesBrowser,
   longestFirst,
   placementOf,
   readDurations,
@@ -67,6 +63,7 @@ import {
   HUB_OUTAGE_RETRIES,
   neverMet,
   outageRetry,
+  ownBrowser,
   QUARANTINE_AFTER,
   runMacPass,
   StackSlots,
@@ -76,7 +73,6 @@ import {
   checkoutFor,
   claimSweepDir,
   installMismatch,
-  oneStackNote,
   refRefused,
   RUN_RELEASE_GRACE_MS,
   runSweep,
@@ -88,7 +84,6 @@ import {
   stackNames,
   stacksNeeded,
   sweepBuilds,
-  sweepDefaults,
   sweepDevSpace,
   sweepSecrets,
   sweepVariants
@@ -626,27 +621,8 @@ describe('the sweep scheduler', () => {
       }),
       { wait: 'no simulator slot is free' }
     )
-    assert.equal(
-      leasesBrowser({
-        roles: [],
-        surface: 'web-chromium',
-        browser: { needs: [] }
-      }),
-      true
-    )
-    assert.equal(leasesBrowser({ roles: [], surface: 'web-chromium' }), true)
-    assert.equal(
-      leasesBrowser({
-        roles: [ios()],
-        surface: 'web-safari-ios',
-        browser: { needs: [] }
-      }),
-      true
-    )
-    assert.equal(
-      leasesBrowser({ roles: [ios()], surface: 'ios-app', browser: undefined }),
-      false
-    )
+    assert.equal(ownBrowser({ roles: [], browser: { needs: [] } }), true)
+    assert.equal(ownBrowser({ roles: [ios()], browser: undefined }), false)
   })
 
   it('holds no more physical devices of a class than maxDevices, taking a simulator where one is allowed', () => {
@@ -853,17 +829,11 @@ describe('the sweep scheduler', () => {
     } = {}
   ) => {
     const started = []
-    // The browser the pass handed each started row, and the row's onBrowser hook, by the row's key.
-    const handed = new Map()
     const finishers = new Map()
     const said = []
     let poll
     const run = runMacPass(items, {
-      start: async (
-        item,
-        { stack, assigned, avoid, browser, onBrowser, claimedElsewhere }
-      ) => {
-        handed.set(keyOf(item), { browser, onBrowser, claimedElsewhere })
+      start: async (item, { stack, assigned, avoid }) => {
         started.push({
           key: keyOf(item),
           stack: stack.name,
@@ -902,15 +872,7 @@ describe('the sweep scheduler', () => {
       finishers.get(key)(status)
       await tick()
     }
-    return {
-      run,
-      started,
-      handed,
-      done,
-      tick,
-      said,
-      poll: () => poll?.()
-    }
+    return { run, started, done, tick, said, poll: () => poll?.() }
   }
 
   it('starts a scenario only when every one of its roles can be met, and a waiting one never holds back one behind it', async () => {
@@ -1152,392 +1114,6 @@ describe('the sweep scheduler', () => {
       ]
     )
     assert.equal((await sweep.run).length, 3)
-  })
-
-  it('starts a browser row only once the mesh lists a free browser no started row has claimed, holding no stack while it waits, and blocks one no browser carries', async () => {
-    const gpu = meshBrowser('browser-gpu-1', {
-      features: ['gpu'],
-      lease: { id: 'another-lane' }
-    })
-    const devices = [meshBrowser('browser-generic-1'), gpu]
-    const browserOf = needs => ({
-      'web-chromium': { devices: [], browser: { role: 'browser', needs } }
-    })
-    const items = itemsOf([
-      scenario('a/x/gpu#s', { minutes: 5, surfaces: browserOf(['gpu']) }),
-      scenario('a/x/video#s', { minutes: 4, surfaces: browserOf(['video']) }),
-      scenario('a/x/one#s', { minutes: 3 }),
-      scenario('a/x/two#s', { minutes: 2 })
-    ])
-    const sweep = pass(items, { devices, browserSlots: 4 })
-    await sweep.tick()
-    // The GPU browser is another holder's and the only generic one goes to the longest generic row.
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium']
-    )
-    // A check before the started row has leased its browser (its stack setup runs first) starts nothing on it.
-    sweep.poll()
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium']
-    )
-    // The started row's runner leases the generic browser, and says so.
-    Object.assign(devices[0], { lease: { id: 'lease-one' }, available: false })
-    sweep.handed
-      .get('a/x/one#s@web-chromium')
-      .onBrowser('browser-generic-1@node-m')
-    // Another holder lets the GPU browser go: its row starts; the second generic row still waits.
-    delete gpu.lease
-    gpu.available = true
-    sweep.poll()
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium', 'a/x/gpu#s@web-chromium']
-    )
-    // The first row ends and lets its browser go: the second generic row starts on it.
-    delete devices[0].lease
-    devices[0].available = true
-    await sweep.done('a/x/one#s@web-chromium')
-    assert.equal(sweep.started.at(-1).key, 'a/x/two#s@web-chromium')
-    await sweep.done('a/x/gpu#s@web-chromium')
-    await sweep.done('a/x/two#s@web-chromium')
-    const rows = await sweep.run
-    assert.deepEqual(
-      rows.find(row => row.key === 'a/x/video#s@web-chromium'),
-      {
-        key: 'a/x/video#s@web-chromium',
-        id: 'a/x/video#s',
-        surface: 'web-chromium',
-        status: 'blocked',
-        reason:
-          'runner:needs-mason-browser:videoDecode: no free Mason browser carries videoDecode (the mesh lists browser-generic-1@node-m, browser-gpu-1@node-m [gpu] (held))',
-        placement: 'mac',
-        seconds: 0
-      }
-    )
-  })
-
-  it('G6 golden build: a golden item claims only a browser of the pinned Chromium build, and waits for one while another build is free; a plain item takes either', async () => {
-    const other = `Chrome/${Number(GOLDEN_CHROMIUM_BUILD) + 1}.0.8200.0`
-    const pinned = meshBrowser('browser-generic-2', {
-      model: `Chrome/${GOLDEN_CHROMIUM_BUILD}.0.8127.0`,
-      lease: { id: 'another-lane' }
-    })
-    const devices = [meshBrowser('browser-generic-1', { model: other }), pinned]
-    const items = itemsOf(
-      [
-        scenario('a/x/golden#s', { minutes: 5 }),
-        scenario('a/x/plain#s', { minutes: 3 })
-      ],
-      { golden: id => id === 'a/x/golden#s' }
-    )
-    assert.deepEqual(
-      items.map(item => [keyOf(item), item.golden === true]),
-      [
-        ['a/x/golden#s@web-chromium', true],
-        ['a/x/plain#s@web-chromium', false]
-      ]
-    )
-    assert.equal(browserNeedOf(items[0]).build, GOLDEN_CHROMIUM_BUILD)
-    assert.equal(browserNeedOf(items[1]).build, undefined)
-    const sweep = pass(items, { devices, browserSlots: 2 })
-    await sweep.tick()
-    // The pinned build is held: the golden row waits, and the plain row starts on the other build.
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/plain#s@web-chromium']
-    )
-    assert.equal(
-      sweep.handed.get('a/x/plain#s@web-chromium').browser,
-      'browser-generic-1@node-m'
-    )
-    Object.assign(devices[0], {
-      lease: { id: 'lease-plain' },
-      available: false
-    })
-    sweep.handed
-      .get('a/x/plain#s@web-chromium')
-      .onBrowser('browser-generic-1@node-m')
-    // The pinned build frees: the golden row starts on it.
-    delete pinned.lease
-    pinned.available = true
-    sweep.poll()
-    await sweep.tick()
-    assert.equal(sweep.started.at(-1).key, 'a/x/golden#s@web-chromium')
-    assert.equal(
-      sweep.handed.get('a/x/golden#s@web-chromium').browser,
-      'browser-generic-2@node-m'
-    )
-    await sweep.done('a/x/plain#s@web-chromium')
-    await sweep.done('a/x/golden#s@web-chromium')
-    assert.equal((await sweep.run).length, 2)
-  })
-
-  it('U6 claim: keeps a claim on a browser listed not ready, attached or busy without a lease, and drops it once the browser is listed leased', async () => {
-    const devices = [meshBrowser('browser-generic-1')]
-    const items = itemsOf([
-      scenario('a/x/one#s', { minutes: 3 }),
-      scenario('a/x/two#s', { minutes: 2 })
-    ])
-    const sweep = pass(items, { devices, browserSlots: 4 })
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium']
-    )
-    assert.equal(
-      sweep.handed.get('a/x/one#s@web-chromium').browser,
-      'browser-generic-1@node-m'
-    )
-    // Briefly not ready, attached or busy, but not leased: the claim holds, the second row waits.
-    for (const brief of [
-      { ready: false },
-      { attached: true },
-      { busy: true }
-    ]) {
-      Object.assign(devices[0], brief)
-      sweep.poll()
-      await sweep.tick()
-      Object.assign(devices[0], { ready: true, attached: false, busy: false })
-      sweep.poll()
-      await sweep.tick()
-      assert.deepEqual(
-        sweep.started.map(row => row.key),
-        ['a/x/one#s@web-chromium'],
-        JSON.stringify(brief)
-      )
-    }
-    // The listing shows it leased by another holder: the claim drops (the listing guards it now), and the first row's run leases another.
-    devices[0].lease = { id: 'lease-one' }
-    sweep.poll()
-    await sweep.tick()
-    sweep.handed
-      .get('a/x/one#s@web-chromium')
-      .onBrowser('browser-generic-9@node-m')
-    // That lease ends while the first row still runs: the second row may now start on it.
-    delete devices[0].lease
-    sweep.poll()
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium', 'a/x/two#s@web-chromium']
-    )
-    assert.equal(
-      sweep.handed.get('a/x/two#s@web-chromium').browser,
-      'browser-generic-1@node-m'
-    )
-    await sweep.done('a/x/one#s@web-chromium')
-    await sweep.done('a/x/two#s@web-chromium')
-    assert.equal((await sweep.run).length, 2)
-  })
-
-  it('U6d claim: while a started row whose claimed browser another holder leased has leased none, no new browser row starts, so the next free browser is left to it', async () => {
-    const devices = [meshBrowser('browser-generic-1')]
-    const items = itemsOf([
-      scenario('a/x/one#s', { minutes: 3 }),
-      scenario('a/x/two#s', { minutes: 2 })
-    ])
-    const sweep = pass(items, { devices, browserSlots: 4 })
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium']
-    )
-    // Another holder leases the first row's browser during its setup, and a second browser frees up.
-    devices[0].lease = { id: 'theirs' }
-    devices.push(meshBrowser('browser-generic-2'))
-    sweep.poll()
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium'],
-      'the second row waits while the first has no browser'
-    )
-    // The first row's run leases the free browser and says so: the second row waits for a browser of its own.
-    devices[1].lease = { id: 'one' }
-    sweep.handed
-      .get('a/x/one#s@web-chromium')
-      .onBrowser('browser-generic-2@node-m')
-    delete devices[0].lease
-    sweep.poll()
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium', 'a/x/two#s@web-chromium']
-    )
-    assert.equal(
-      sweep.handed.get('a/x/two#s@web-chromium').browser,
-      'browser-generic-1@node-m'
-    )
-    await sweep.done('a/x/one#s@web-chromium')
-    await sweep.done('a/x/two#s@web-chromium')
-    assert.equal((await sweep.run).length, 2)
-  })
-
-  it('U6e claim: a starved row keeps only the free browser it would lease: a row another browser serves starts on that one meanwhile', async () => {
-    // The GPU browser is another holder's at first, so only the first row can start.
-    const gpu = meshBrowser('browser-gpu-1', {
-      features: ['gpu'],
-      lease: { id: 'another-lane' }
-    })
-    const devices = [meshBrowser('browser-generic-1'), gpu]
-    const browserOf = needs => ({
-      'web-chromium': { devices: [], browser: { role: 'browser', needs } }
-    })
-    const items = itemsOf([
-      scenario('a/x/one#s', { minutes: 5 }),
-      scenario('a/x/gpu#s', { minutes: 4, surfaces: browserOf(['gpu']) }),
-      scenario('a/x/two#s', { minutes: 3 })
-    ])
-    const sweep = pass(items, { devices, browserSlots: 4 })
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium']
-    )
-    // Another holder leases the first row's browser; a GPU browser and a second generic one free up.
-    devices[0].lease = { id: 'theirs' }
-    delete gpu.lease
-    gpu.available = true
-    devices.push(meshBrowser('browser-generic-2'))
-    sweep.poll()
-    await sweep.tick()
-    // The GPU row starts on the GPU browser; the generic one is kept for the first row, so the second generic row waits.
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium', 'a/x/gpu#s@web-chromium']
-    )
-    assert.equal(
-      sweep.handed.get('a/x/gpu#s@web-chromium').browser,
-      'browser-gpu-1@node-m'
-    )
-    // The kept browser is the first row's: the GPU row's run passes over it, and the first row's does not.
-    assert.deepEqual(
-      sweep.handed.get('a/x/gpu#s@web-chromium').claimedElsewhere(),
-      ['browser-generic-2@node-m']
-    )
-    assert.deepEqual(
-      sweep.handed.get('a/x/one#s@web-chromium').claimedElsewhere(),
-      ['browser-gpu-1@node-m']
-    )
-    await sweep.done('a/x/one#s@web-chromium')
-    await sweep.done('a/x/gpu#s@web-chromium')
-    assert.equal(sweep.started.at(-1).key, 'a/x/two#s@web-chromium')
-    await sweep.done('a/x/two#s@web-chromium')
-    assert.equal((await sweep.run).length, 3)
-  })
-
-  it('U6f claim: a browser row the wait fallback starts without a browser still gets the claim hooks, and the next free browser is kept for it', async () => {
-    // Every browser is another holder's: nothing can start, so the pass starts the first row to wait in its runner.
-    const devices = [
-      meshBrowser('browser-generic-1', { lease: { id: 'theirs' } })
-    ]
-    const items = itemsOf([
-      scenario('a/x/one#s', { minutes: 5 }),
-      scenario('a/x/two#s', { minutes: 3 })
-    ])
-    const sweep = pass(items, { devices, browserSlots: 4 })
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium']
-    )
-    const one = sweep.handed.get('a/x/one#s@web-chromium')
-    assert.equal(one.browser, undefined)
-    assert.equal(typeof one.onBrowser, 'function')
-    // The browser frees up: it is kept for the waiting row, so the second row does not start on it.
-    delete devices[0].lease
-    sweep.poll()
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium']
-    )
-    assert.deepEqual(one.claimedElsewhere(), [])
-    // The waiting row leases it and says so; a second browser frees up and the second row starts on it.
-    devices[0].lease = { id: 'one' }
-    one.onBrowser('browser-generic-1@node-m')
-    devices.push(meshBrowser('browser-generic-2'))
-    sweep.poll()
-    await sweep.tick()
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/one#s@web-chromium', 'a/x/two#s@web-chromium']
-    )
-    const two = sweep.handed.get('a/x/two#s@web-chromium')
-    assert.equal(two.browser, 'browser-generic-2@node-m')
-    await sweep.done('a/x/one#s@web-chromium')
-    await sweep.done('a/x/two#s@web-chromium')
-    assert.equal((await sweep.run).length, 2)
-  })
-
-  it('U6 claim: drops a claim when its row ends, so a waiting browser row starts on the browser', async () => {
-    const devices = [meshBrowser('browser-generic-1')]
-    const items = itemsOf([
-      scenario('a/x/one#s', { minutes: 3 }),
-      scenario('a/x/two#s', { minutes: 2 })
-    ])
-    const sweep = pass(items, { devices, browserSlots: 4 })
-    await sweep.tick()
-    sweep.poll()
-    await sweep.tick()
-    assert.equal(sweep.started.length, 1)
-    await sweep.done('a/x/one#s@web-chromium')
-    assert.equal(sweep.started.at(-1).key, 'a/x/two#s@web-chromium')
-    assert.equal(
-      sweep.handed.get('a/x/two#s@web-chromium').browser,
-      'browser-generic-1@node-m'
-    )
-    await sweep.done('a/x/two#s@web-chromium')
-    assert.equal((await sweep.run).length, 2)
-  })
-
-  it('holds a web-chromium row without a browser need and a row with phones beside its browser until the mesh lists a free browser', async () => {
-    const generic = meshBrowser('browser-generic-1', {
-      lease: { id: 'another-lane' }
-    })
-    const devices = [meshDevice('IPHONE1'), generic]
-    const items = itemsOf([
-      scenario('a/x/plain#s', {
-        minutes: 3,
-        surfaces: { 'web-chromium': { devices: [] } }
-      }),
-      scenario('a/x/mixed#s', {
-        minutes: 5,
-        surfaces: {
-          'web-safari-ios': {
-            devices: [ios()],
-            browser: { role: 'browser', needs: [] }
-          }
-        }
-      })
-    ])
-    const sweep = pass(items, { devices, browserSlots: 4 })
-    await sweep.tick()
-    // Both wait on the held browser: with nothing running, the longest goes to the runner to wait for it.
-    assert.deepEqual(
-      sweep.started.map(row => row.key),
-      ['a/x/mixed#s@web-safari-ios']
-    )
-    assert.ok(
-      sweep.said.includes(
-        'a/x/mixed#s@web-safari-ios waits on a held device: the runner waits for it'
-      )
-    )
-    // The other holder lets it go and the running row leases it: the plain row still waits.
-    generic.lease = { id: 'mixed' }
-    sweep.poll()
-    await sweep.tick()
-    assert.equal(sweep.started.length, 1)
-    delete generic.lease
-    generic.available = true
-    await sweep.done('a/x/mixed#s@web-safari-ios')
-    assert.equal(sweep.started.at(-1).key, 'a/x/plain#s@web-chromium')
-    await sweep.done('a/x/plain#s@web-chromium')
-    assert.equal((await sweep.run).length, 2)
   })
 
   it('blocks a manual scenario and one no device on the mesh could meet without a runner call, and hands one waiting on a held device to the runner once nothing else runs', async () => {
@@ -1892,7 +1468,7 @@ describe('the sweep scheduler', () => {
         [
           'a/x/web#s@web-chromium',
           'blocked',
-          'needs a Mason mesh browser, and the sweep has no browser slots (--browser-slots 0)'
+          'needs a browser on this Mac, and the sweep has no Mac browser slots (--browser-slots 0)'
         ]
       ]
     )
@@ -2665,151 +2241,6 @@ describe('a sweep', () => {
       ...extra
     }
   }
-
-  /** A Mason client whose listing is `devices`, read anew each time; `onListing(n)` hears each listing's count. */
-  const listingClient = (devices, onListing = () => {}) => {
-    let listings = 0
-    return {
-      Mason: {
-        connect: async () => ({
-          devices: async () => {
-            onListing(++listings)
-            return devices.map(device => ({ ...device }))
-          },
-          close: async () => {}
-        })
-      }
-    }
-  }
-  /** The scenario's name, as its spec file names it. */
-  const rowOf = options => options.file.split('/').at(-1).replace('.e2e.ts', '')
-
-  it("U5 prefer: the Mac pass hands the browser it claimed for a row to that row's runner as preferBrowser, with an onBrowser hook", async () => {
-    const runs = []
-    const deps = depsOf({
-      scenarios: [scenario('a/x/one#s')],
-      runOne: async options => {
-        runs.push(options)
-        return {
-          code: 0,
-          result: { status: 'passed', runner: { placement: 'mac' } }
-        }
-      },
-      loadMasonClient: () => listingClient([meshBrowser('browser-generic-1')])
-    })
-    const { code } = await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
-    assert.equal(code, 0, said.join('\n'))
-    assert.equal(runs.length, 1)
-    assert.equal(runs[0].preferBrowser, 'browser-generic-1@node-m')
-    assert.equal(typeof runs[0].onBrowser, 'function')
-  })
-
-  it('U6b claim: a row that leased another browser than it claimed frees the claimed one at once, and a third row waits rather than start on the leased one', async () => {
-    const A = 'browser-generic-a@node-m'
-    const B = 'browser-generic-b@node-m'
-    // B is another holder's at first, so the first row is the only one that can start, on A.
-    const devices = [
-      meshBrowser('browser-generic-a'),
-      meshBrowser('browser-generic-b', { lease: { id: 'another-lane' } })
-    ]
-    const events = []
-    let openGate
-    const gate = new Promise(resolve => (openGate = resolve))
-    // The listing when the second row started: five listings later, with the third row still waiting, the first two end.
-    let atTwo
-    const deps = depsOf({
-      scenarios: [
-        scenario('a/x/one#s', { minutes: 5 }),
-        scenario('a/x/two#s', { minutes: 4 }),
-        scenario('a/x/three#s', { minutes: 3 })
-      ],
-      runOne: async options => {
-        const row = rowOf(options)
-        events.push(`${row} prefers ${options.preferBrowser}`)
-        if (row === 'one') {
-          // B frees up and this row's first lease takes it, before any listing shows that lease.
-          delete devices[1].lease
-          devices[1].available = true
-          options.onBrowser(B)
-          await gate
-        }
-        if (row === 'two') {
-          atTwo = 0
-          await gate
-        }
-        events.push(`${row} ends`)
-        return {
-          code: 0,
-          result: { status: 'passed', runner: { placement: 'mac' } }
-        }
-      },
-      loadMasonClient: () =>
-        listingClient(devices, () => {
-          if (atTwo == null) return
-          if (++atTwo >= 5) openGate()
-        })
-    })
-    const { code } = await runSweep(
-      { stacks: 1, browserDroplets: 0, browserSlots: 4 },
-      deps
-    )
-    assert.equal(code, 0, said.join('\n'))
-    // The claim moved from A to B: the second row started on A while the first still ran.
-    assert.deepEqual(events.slice(0, 2), [
-      `one prefers ${A}`,
-      `two prefers ${A}`
-    ])
-    // The third row did not start on B while the first row held its claim: only once a row ended.
-    const third = events.findIndex(event => event.startsWith('three prefers'))
-    assert.ok(third > events.indexOf('one ends'), events.join('\n'))
-    assert.ok(atTwo >= 5, `listings while the third row waited: ${atTwo}`)
-  })
-
-  it("U6c claim: each row's run hears the browsers the other rows claimed, and a row's onBrowser after it ended moves no claim", async () => {
-    const A = 'browser-generic-a@node-m'
-    const B = 'browser-generic-b@node-m'
-    const hooks = {}
-    const views = {}
-    let openGate
-    const gate = new Promise(resolve => (openGate = resolve))
-    const deps = depsOf({
-      scenarios: [
-        scenario('a/x/one#s', { minutes: 5 }),
-        scenario('a/x/two#s', { minutes: 4 }),
-        scenario('a/x/three#s', { minutes: 3 })
-      ],
-      runOne: async options => {
-        const row = rowOf(options)
-        hooks[row] = options
-        if (row === 'two') await gate
-        if (row === 'three') {
-          // The first row ended: its late report (a run abandoned past its ceiling) moves nothing.
-          hooks.one.onBrowser(B)
-          views.three = hooks.three.claimedElsewhere()
-          views.two = hooks.two.claimedElsewhere()
-          openGate()
-        }
-        return {
-          code: 0,
-          result: { status: 'passed', runner: { placement: 'mac' } }
-        }
-      },
-      loadMasonClient: () =>
-        listingClient([
-          meshBrowser('browser-generic-a'),
-          meshBrowser('browser-generic-b')
-        ])
-    })
-    const { code } = await runSweep(
-      { stacks: 1, browserDroplets: 0, browserSlots: 4 },
-      deps
-    )
-    assert.equal(code, 0, said.join('\n'))
-    assert.equal(hooks.one.preferBrowser, A)
-    assert.equal(hooks.two.preferBrowser, B)
-    assert.equal(hooks.three.preferBrowser, A)
-    assert.deepEqual(views, { three: [B], two: [A] })
-  })
 
   it("hands --fault and --accept-goldens to every run, the Mac's and the browser droplets', and refuses accepting into a shared stage before anything is up", async () => {
     const macRuns = []
@@ -5564,7 +4995,7 @@ describe('a sweep', () => {
     }
   })
 
-  it('brings every stack up with stack-builds, log-collector and viewport-probe when items declare them, making no stack for them, and one more for real-model, with them too', async () => {
+  it('brings every stack up with stack-builds and log-collector when items declare them, making no stack for them, and one more for real-model, with them too', async () => {
     const anthropic = 'anthropic-model-key-value-66'
     const scenarios = [
       scenario('messaging/history-recovery/segments#automatic-recovery', {
@@ -5573,9 +5004,6 @@ describe('a sweep', () => {
       }),
       scenario('platform/observability/web-errors#collector-cors', {
         services: ['log-collector']
-      }),
-      scenario('scoring/layout/side-column#ipad', {
-        services: ['viewport-probe']
       }),
       scenario('account/settings/cancel-audit#date-range')
     ]
@@ -5610,10 +5038,10 @@ describe('a sweep', () => {
         ups: deps.ups.map(row => [row.services ?? [], row.secrets ?? {}])
       }
     }
-    // One plain stack, brought up with all three: no stack for any.
+    // One plain stack, brought up with both: no stack for either.
     assert.deepEqual(await sweepWith([]), {
       code: 0,
-      ups: [[['stack-builds', 'log-collector', 'viewport-probe'], {}]]
+      ups: [[['stack-builds', 'log-collector'], {}]]
     })
     assert.ok(
       said.includes(
@@ -5621,7 +5049,7 @@ describe('a sweep', () => {
       ),
       said.join('\n')
     )
-    // With real-model: one stack more, brought up with it on the caller's key and with all three.
+    // With real-model: one stack more, brought up with it on the caller's key and with both.
     const model = await sweepWith(
       [
         scenario('assistant/chat/real-model#off-topic-declined-with-no-tool', {
@@ -5634,12 +5062,9 @@ describe('a sweep', () => {
     assert.deepEqual(model, {
       code: 0,
       ups: [
-        [['stack-builds', 'log-collector', 'viewport-probe'], {}],
-        [['stack-builds', 'log-collector', 'viewport-probe'], {}],
-        [
-          ['real-model', 'stack-builds', 'log-collector', 'viewport-probe'],
-          { anthropic }
-        ]
+        [['stack-builds', 'log-collector'], {}],
+        [['stack-builds', 'log-collector'], {}],
+        [['real-model', 'stack-builds', 'log-collector'], { anthropic }]
       ]
     })
     // A full sweep's --names: the plain stacks, real-dictation's, google-maps' and real-model's; one short blocks naming the set.
@@ -5666,95 +5091,6 @@ describe('a sweep', () => {
         serviced: sets
       }),
       { plain: 1, count: 4 }
-    )
-  })
-
-  it('brings one plain stack up by default and one more for each set of keyed services, as before, and names --stacks 2 when an exclusive scenario would hold the others up', async () => {
-    assert.equal(sweepDefaults.stacks, 1)
-    const anthropic = 'anthropic-model-key-value-66'
-    const speech = 'xai-speech-key-value-77'
-    const plain = [
-      scenario('platform/offline/cached-screens#offline-cached-screens', {
-        exclusive: true
-      }),
-      scenario('account/settings/cancel-audit#date-range'),
-      scenario('a/x/one#s')
-    ]
-    const serviced = [
-      scenario('assistant/chat/real-model#off-topic-declined-with-no-tool', {
-        services: ['real-model'],
-        secrets: ['anthropic']
-      }),
-      scenario('scoring/dictation/real#ball-one', {
-        services: ['real-dictation'],
-        secrets: ['speech']
-      })
-    ]
-    const sweepWith = async (scenarios, options = {}) => {
-      said = []
-      const deps = depsOf({
-        scenarios,
-        secrets: { ...SECRETS, speech, anthropic }
-      })
-      const { code } = await runSweep(
-        { stacks: sweepDefaults.stacks, browserDroplets: 0, ...options },
-        deps
-      )
-      return { code, ups: deps.ups.map(row => row.services ?? []) }
-    }
-    const note =
-      'one stack for 3 scenarios: 1 hold it alone while they run (platform/offline/cached-screens#offline-cached-screens@web-chromium), and the rest wait; --stacks 2 runs the rest beside them'
-    // One plain stack, and one each for real-model and real-dictation, on their own keys as before.
-    const swept = await sweepWith([...plain, ...serviced])
-    assert.equal(swept.code, 0)
-    assert.deepEqual(swept.ups, [[], ['real-model'], ['real-dictation']])
-    assert.ok(
-      said.some(line => line.startsWith('bringing 3 pool stack(s) of ')),
-      said.join('\n')
-    )
-    assert.ok(said.includes(note), said.join('\n'))
-    // --stacks 2 still asks for more, and the note goes.
-    const two = await sweepWith([...plain, ...serviced], { stacks: 2 })
-    assert.deepEqual(two.ups, [[], [], ['real-model'], ['real-dictation']])
-    assert.ok(!said.includes(note), said.join('\n'))
-    // With no exclusive scenario on the plain stack, nothing is said.
-    await sweepWith([...plain.slice(1), ...serviced])
-    assert.ok(
-      !said.some(line => line.startsWith('one stack for ')),
-      said.join('\n')
-    )
-  })
-
-  it('says a sweep with one plain stack is held up by its exclusive scenarios only when others wait for them', () => {
-    const item = (id, exclusive = false) => ({
-      id,
-      surface: 'web-chromium',
-      exclusive
-    })
-    const shared = [item('a/b/c#one'), item('a/b/c#two')]
-    assert.equal(
-      oneStackNote({ plain: 1, plainItems: [item('a/b/x#e', true)] }),
-      undefined
-    )
-    assert.equal(oneStackNote({ plain: 1, plainItems: shared }), undefined)
-    assert.equal(
-      oneStackNote({
-        plain: 2,
-        plainItems: [item('a/b/x#e', true), ...shared]
-      }),
-      undefined
-    )
-    assert.equal(
-      oneStackNote({
-        plain: 1,
-        plainItems: [
-          ...['e1', 'e2', 'e3', 'e4', 'e5'].map(id =>
-            item(`a/b/x#${id}`, true)
-          ),
-          ...shared
-        ]
-      }),
-      'one stack for 7 scenarios: 5 hold it alone while they run (a/b/x#e1@web-chromium, a/b/x#e2@web-chromium, a/b/x#e3@web-chromium, and 2 more), and the rest wait; --stacks 2 runs the rest beside them'
     )
   })
 
@@ -6540,7 +5876,7 @@ describe('the run ceiling', () => {
     )
   })
 
-  it("gives a run the device wait once per role and once for its Mason browser, the settings' wait or 20 minutes", async () => {
+  it("gives a run the device wait once per role, and none to a browser-only item, the settings' wait or 20 minutes", async () => {
     const asked = async (item, config) => {
       const waits = []
       await runItem(item, {
@@ -6568,28 +5904,14 @@ describe('the run ceiling', () => {
       50
     )
     assert.equal(
-      // A browser-only row may wait for a Mason browser another holder has.
       await asked(itemsOf([scenario('a/x/web#s', { minutes: 1 })])[0], {
         deviceWaitMinutes: 20
       }),
-      30
+      10
     )
     assert.equal(
       await asked(deviceItem('a/x/one#s', 1), { deviceWaitMinutes: 5 }),
       15
-    )
-    // A web-chromium row with no browser need still leases a Mason browser.
-    assert.equal(
-      await asked(
-        itemsOf([
-          scenario('a/x/plain#s', {
-            minutes: 1,
-            surfaces: { 'web-chromium': { devices: [] } }
-          })
-        ])[0],
-        { deviceWaitMinutes: 20 }
-      ),
-      30
     )
     assert.equal(await asked(deviceItem('a/x/one#s', 1), {}), 30)
   })

@@ -3,15 +3,13 @@ import { expect } from 'chai'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, StackControl, WebSession } from '../../core/spec'
 import type { GoldenOptions } from '../../core/visual'
-import type { Web } from '../../core/webReads'
 import { scriptLiteral } from '../pageScript'
 
 /**
  * What the group hierarchy's web specs share: an iPhone-sized touch page on
  * the stack, signed in as a world's role, and the page reads both specs
- * make. The page is read through the session's `web`, never acted on: every
- * tap, scroll and resize goes through a Mason step or the session. A function
- * sent to the page closes over nothing and uses no `?.` or `??`.
+ * make. The page is read here, never acted on: every tap, scroll and resize
+ * goes through maestro-d or the session.
  */
 
 /** An iPhone's window, as the legacy passes drove it. */
@@ -33,6 +31,7 @@ export async function signedInPage(
     touch: size,
     ...(options.still === true ? { reducedMotion: true } : {})
   })
+  web.page.setDefaultTimeout(30000)
   await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
   await ctx.signIn(role, web.m)
   return web
@@ -41,7 +40,7 @@ export async function signedInPage(
 /** Opens `path` on the stack and waits for `text` on it. */
 export async function open(
   ctx: HarnessContext,
-  web: Web,
+  web: WebSession,
   path: string,
   text: string
 ): Promise<void> {
@@ -53,22 +52,22 @@ export async function open(
  * Waits for `text` on the page as shown: `innerText`, so a hidden tab pane
  * or a scene behind the top one does not count.
  */
-export async function contains(web: Web, text: string): Promise<void> {
-  await web.web.waitFor(
+export async function contains(web: WebSession, text: string): Promise<void> {
+  await web.page.waitForFunction(
     (wanted: string) => document.body.innerText.includes(wanted),
-    { timeout: 30000 },
+    {},
     text
   )
 }
 
 /** Fails when `text` is anywhere in the page. */
-export async function absent(web: Web, text: string): Promise<void> {
-  const body = await web.web.evaluate(() => String(document.body.textContent))
+export async function absent(web: WebSession, text: string): Promise<void> {
+  const body = await web.page.evaluate(() => String(document.body.textContent))
   expect(body, `"${text}" is not on the page`).not.includes(text)
 }
 
 /** Brings the first leaf reading exactly `text` to the middle of its scroller. */
-export async function scrollTo(web: Web, text: string): Promise<void> {
+export async function scrollTo(web: WebSession, text: string): Promise<void> {
   await web.m.evalBrowserScript({
     script: `const leaf = Array.from(document.querySelectorAll('body *')).find(
       node => node.children.length === 0 && node.textContent === ${scriptLiteral(text)})
@@ -98,7 +97,7 @@ const INITIALS_TILE = '[data-testid="emblem"]'
  * seeded at, such as an event's day and time.
  */
 export async function stableGolden(
-  web: Web,
+  web: WebSession,
   nonce: string,
   also: string[] = [],
   texts: RegExp[] = []
@@ -151,8 +150,8 @@ export function control(ctx: HarnessContext): StackControl {
 }
 
 /** A group's detail as the signed-in reader's API answers it. */
-export async function readGroup<T>(web: Web, path: string): Promise<T> {
-  const answer = await web.web.evaluate(async (where: string) => {
+export async function readGroup<T>(web: WebSession, path: string): Promise<T> {
+  const answer = await web.page.evaluate(async (where: string) => {
     const response = await fetch(where, { credentials: 'include' })
     return { status: response.status, body: await response.text() }
   }, `/api/v1${path}`)

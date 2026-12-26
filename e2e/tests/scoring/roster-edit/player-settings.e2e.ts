@@ -8,11 +8,8 @@ import {
   type HarnessContext,
   type HarnessScenario
 } from '../../../core/spec'
-import { typeIntoField } from '../../../core/typeInto'
-import { fieldRef } from '../../../rigs/appFieldIds'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { safeSwipe } from '../../../rigs/scoring/phoneScorer'
-import { leaveRosters } from '../../../rigs/scoring/rosterFooter'
 import {
   type Book,
   bookReader,
@@ -29,7 +26,6 @@ import {
   textOf,
   until
 } from '../../../rigs/scoring/scorerSheets'
-import { playerSheetTop } from '../../../rigs/scoring/sheetHeader'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -123,7 +119,7 @@ async function stored(
   }
 }
 
-export async function shown(run: Roster, label: string): Promise<void> {
+async function shown(run: Roster, label: string): Promise<void> {
   // A player's settings can take a while to open on a cold phone.
   await run.s.shown(
     literal(label),
@@ -141,7 +137,7 @@ async function screenNodes(run: Roster): Promise<Node[]> {
  * rather than a heading that reads the same, a roster row by its
  * edit-settings entry, else the last button or field of that name.
  */
-export async function press(run: Roster, label: string): Promise<void> {
+async function press(run: Roster, label: string): Promise<void> {
   const { s } = run
   await s.m.waitForAnimationToEnd({ timeout: 3000 })
   const matches = (await s.nodes()).filter(node => {
@@ -179,7 +175,7 @@ export async function press(run: Roster, label: string): Promise<void> {
  * scoring screen the score link opened, to Your Home (sweep 11, names, after
  * Jose Altuve's Save). In the app, Back is the header's alone.
  */
-export async function pageBack(s: Scorer): Promise<void> {
+async function pageBack(s: Scorer): Promise<void> {
   if (s.native) {
     await s.tap('Back')
     return
@@ -224,10 +220,9 @@ const CREATE_ACTIONS = [
 
 /**
  * Scrolls until `label` sits clear of what covers the list: the app's
- * bottom navigation, the roster's Save Rosters footer, the header of the
- * player form's sheet and, in the app, the Roster / Lineup / Defense tabs a
- * row scrolls behind (a press there lands on the header or the tab). It
- * scrolls back up when `label` is above that strip.
+ * bottom navigation, the roster's Save Rosters footer and, in the app, the
+ * Roster / Lineup / Defense tabs a row scrolls behind (a press there lands on
+ * the tab). It scrolls back up when `label` is above that strip.
  */
 async function reach(run: Roster, label: string): Promise<void> {
   const { s } = run
@@ -280,11 +275,7 @@ async function reach(run: Roster, label: string): Promise<void> {
       ? nodes.find(node => textOf(node) === 'Lineup' && node.bounds != null)
           ?.bounds
       : undefined
-    const lower = Math.max(
-      130,
-      (segment?.y ?? 0) + (segment?.height ?? 0) + 8,
-      (playerForm ? playerSheetTop(nodes) : undefined) ?? 0
-    )
+    const lower = Math.max(130, (segment?.y ?? 0) + (segment?.height ?? 0) + 8)
     const centre = target == null ? undefined : target.y + target.height / 2
     if (centre != null && centre > lower && centre < limit - 8) return
     const above = centre != null && centre <= lower
@@ -362,7 +353,7 @@ async function reach(run: Roster, label: string): Promise<void> {
 }
 
 /** A player's row on the roster, once the roster has loaded and he is clear. */
-export async function tapPlayer(run: Roster, label: string): Promise<void> {
+async function tapPlayer(run: Roster, label: string): Promise<void> {
   const loading = async (): Promise<boolean> =>
     (await run.s.nodes()).some(
       node =>
@@ -438,14 +429,10 @@ async function keyboardGone(run: Roster): Promise<void> {
 }
 
 /**
- * Types `value` into the field named `label`, through `typeIntoField`: the
- * field is tapped by its testID where the tree has it (the app on iOS and
- * Android), else by its label as the field node's id (Safari), never its
- * label's text, and on iOS read back by id and retyped on a miss, as a
- * whole string typed at once could lose letters ("Jose" arrived as "Je").
- * A field with its own Clear is emptied by it first, as its text set from
- * outside the page comes back on the next render; an empty value is only
- * that, as a field without a Clear holds no text.
+ * Types `value` into the field named `label`. A field with its own Clear is
+ * emptied by it, as its text set from outside the page comes back on the
+ * next render; and on iOS a whole string typed at once can lose letters
+ * ("Jose" arrived as "Je" and "Jse"), so it is typed a key at a time.
  */
 async function typeInto(
   run: Roster,
@@ -453,12 +440,23 @@ async function typeInto(
   value: string
 ): Promise<void> {
   const { s } = run
-  const clear = (await s.nodes()).find(
+  const nodes = await s.nodes()
+  const field = nodes
+    .filter(
+      node =>
+        (textOf(node) === label || node.id === label) &&
+        /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
+    )
+    .at(-1)?.bounds
+  if (field == null) throw new Error(`No field ${label}`)
+  const clear = nodes.find(
     node => textOf(node) === `Clear ${label}` && node.bounds != null
   )?.bounds
   if (clear != null)
     await s.point(clear.x + clear.width / 2, clear.y + clear.height / 2)
-  if (value !== '') await typeIntoField(s.m, fieldRef(label), value)
+  await s.point(field.x + field.width / 2, field.y + field.height / 2)
+  if (clear == null) await s.m.eraseText({ characters: 200 })
+  for (const key of value) await s.m.inputText({ text: key })
 }
 
 /** Types into a settings field, then puts the keyboard away. */
@@ -471,7 +469,7 @@ async function input(run: Roster, label: string, value: string): Promise<void> {
 }
 
 /** Safari's own Back or Forward. */
-export async function browserStep(
+async function browserStep(
   run: Roster,
   direction: 'Back' | 'Forward'
 ): Promise<void> {
@@ -487,7 +485,7 @@ async function keyboardAway(run: Roster): Promise<void> {
 }
 
 /** The open game's scoring screen and its Set Team Rosters. */
-export async function openRosters(run: Roster): Promise<void> {
+async function openRosters(run: Roster): Promise<void> {
   const { s } = run
   await s.open(`games/${run.game}/score`)
   try {
@@ -505,7 +503,7 @@ export async function openRosters(run: Roster): Promise<void> {
   await pause(1500)
 }
 
-export async function menuRosters(run: Roster): Promise<void> {
+async function menuRosters(run: Roster): Promise<void> {
   const { s } = run
   for (let attempt = 0; attempt < 6; attempt++) {
     if ((await s.find('Set Team Rosters')) != null) break
@@ -803,7 +801,9 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
       { cause: error }
     )
   }
-  // Back up to his name in short strokes, and only while it is out of view.
+  // Back up to his name in short strokes, and only while it is out of view:
+  // a long drag down at the top of the page is Safari's pull-to-refresh,
+  // which reloads the player page and loses the scoring screen under it.
   for (let count = 0; count < 3; count++) {
     if ((await screenNodes(run)).some(node => textOf(node) === 'Jose Altuve'))
       break
@@ -812,13 +812,15 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
   await shown(run, 'Jose Altuve')
   await s.capture('names-local-saved')
   await pageBack(s)
-  // The page's Back is App.tsx `pop` -> `backFromScoringPlayer`
-  // (navigation/useAddressBar.ts): it steps to the scoring screen this visit
-  // opened from, whose roster editor is still open, as the page holds a pull
-  // down while the visit lasts (`usePullContained`). The scoring screen with
-  // the editor closed means a pull reloaded the page: the wait below ends at
-  // its limit there, and its message says so. Your Home means the visit lost
-  // its way back to scoring, so it is named, not read as a missing roster.
+  // Sweeps 20261201-034759, 20261201-100352 and 20261202-043321 (Safari
+  // only; the app passes): this Back, the second player visit of one roster
+  // sheet and the first Back after a Save on it, landed on Your Home, with
+  // Scorer.tap('Back') and with the page's own Back (pageBack) alike, while
+  // Mookie Betts's Back after his Save and Jose Ramirez's first Back (no
+  // Save) both returned to the roster. The page's Back is App.tsx `pop` ->
+  // `backFromScoringPlayer` (navigation/useAddressBar.ts), one browser
+  // history step on the web: a Your Home beneath the saved player page is
+  // the app's to explain, so it is named, not read as a missing roster.
   const landed = await until(
     async () => {
       const texts = await s.texts()
@@ -827,13 +829,13 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
       return undefined
     },
     where => where != null,
-    'the roster (or Your Home) after Back from the saved settings; the scoring screen with the roster editor closed means the page was reloaded',
+    'the roster (or Your Home) after Back from the saved settings',
     30000
   )
   if (landed === 'home') {
     await s.capture('names-local-back-home')
     throw new Error(
-      "The page's own Back from Jose Altuve's saved settings landed on Your Home, not on the open roster editor: the visit lost its way back to scoring, App.tsx pop / backFromScoringPlayer on the web (see names-local-saved and names-local-back-home)"
+      "The page's own Back from Jose Altuve's saved settings (his second visit from this roster sheet) left the scoring visit for Your Home instead of returning to the roster: App.tsx pop / backFromScoringPlayer on the web (see names-local-saved and names-local-back-home)"
     )
   }
   await shown(run, 'Tap player to edit.')
@@ -856,7 +858,7 @@ async function names(run: Roster, persistedOnly: boolean): Promise<void> {
     await hasPitch(run),
     "Editing the created player's settings must retain the scored pitch"
   )
-  await leaveRosters(s.m)
+  await s.tap('Cancel')
   await reopen()
   await rowOf('Jose Altuve')
   await tapPlayer(run, 'Jose Altuve')
@@ -1103,7 +1105,7 @@ async function settings(run: Roster, name: string): Promise<boolean> {
       "insert into scope_roles (id, user_id, scope_type, scope_id, role, granted_at) values ($1, $2, 'team', $3, 'scorekeeper', now())",
       [makeId('scopeRole'), run.world.accounts.scorer.userId, team]
     )
-  await leaveRosters(s.m)
+  await s.tap('Cancel')
   await s.tap('Open scoring menu')
   await s.tap('Set Team Rosters')
   await press(run, 'Roster')
@@ -1239,7 +1241,7 @@ async function regressions(run: Roster): Promise<void> {
     duration: 1000
   })
   await shown(run, 'Clear P')
-  await leaveRosters(s.m)
+  await s.tap('Cancel')
   // The server refuses the pitch: the screen says so and keeps it to undo.
   await refuseScoring(run, true)
   try {
@@ -1261,8 +1263,9 @@ async function regressions(run: Roster): Promise<void> {
   } finally {
     await refuseScoring(run, false)
   }
-  // When the Undo strip does not read Ball, the book is kept to show what was
-  // recorded after the pitch.
+  // When the Undo strip stops reading Ball (sweeps showed "Roster changed"
+  // under "Undo Last play" with no roster edit made), the stored actions say
+  // what was recorded after the pitch.
   const keepBook = async (): Promise<void> => {
     writeFileSync(
       run.ctx.artifact('undo-ball-book.json'),
@@ -1277,7 +1280,7 @@ async function regressions(run: Roster): Promise<void> {
       throw error
     }
   }
-  await leaveRosters(s.m)
+  await s.tap('Cancel')
   await undoBall()
   await s.tap('Undo Ball')
   await shown(run, 'Nothing to undo')
@@ -1305,7 +1308,6 @@ async function regressions(run: Roster): Promise<void> {
   await s.tap('Dismiss scoring history')
   await s.tapStarts('Undo ')
   await shown(run, 'Nothing to undo')
-  await s.capture('undo-spent')
 }
 
 /** The team's roster page, and a player's settings from his row there. */
@@ -1384,7 +1386,7 @@ function section(name: string): HarnessScenario {
     await shown(run, 'Mookie Betts')
     await s.tap('Away Team')
     if (name !== 'm1' && (await settings(run, name))) return
-    await leaveRosters(s.m)
+    await s.tap('Cancel')
     if (name === 'all') await teamPlayerSettings(run)
     await linkedPlayerSettings(run)
     if (name === 'm1') await s.capture('player-settings')
@@ -1408,9 +1410,6 @@ export default defineHarness({
     "A scorekeeper edits the roster and players' settings from the scoring screen without losing the book",
   kind: 'e2e',
   covers: [
-    'src/app/field/useFieldSurface.ts',
-    'src/app/navigation/scoringPlayerReturn.ts',
-    'src/app/navigation/useAddressBar.ts',
     'src/app/scoring/ScoringScreen.tsx',
     'src/app/scoring/scoringRosterEdit.ts',
     'src/app/scoring/PlayerEntrySheet.tsx',

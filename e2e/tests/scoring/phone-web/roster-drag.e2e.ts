@@ -5,7 +5,6 @@ import {
   rotateNotice,
   withPhoneScorer
 } from '../../../rigs/scoring/phoneWebScorer'
-import { backFromRosters } from '../../../rigs/scoring/rosterFooter'
 
 /** A finger slid across a selector, through its middle, at once. */
 async function swipeTabs(s: PhoneScorer, a: string, b: string): Promise<void> {
@@ -83,10 +82,7 @@ export default defineHarness({
         const target = center(await s.find(/^Drag Player 3$/))
         await s.gesture([source, target], 0)
         await s.shot('immediate-lineup-reorder')
-        // Cancel puts the order back in the sheet, which stays open.
         await s.tap('Cancel')
-        await s.visible('^Reorder Jordan K\\.$')
-        await backFromRosters(s.m)
         await s.tap('Open scoring menu')
         await s.tap('Set Team Rosters')
         await s.tap('Lineup')
@@ -96,13 +92,15 @@ export default defineHarness({
           s.m
         )
         await s.shot('cancel-restores-roster')
-        await backFromRosters(s.m)
+        await s.tap('Cancel')
         // The rosters are portrait only too: sideways, the sheet asks to be
         // turned back, and is there again upright (Paul, 2026-12-01).
         await s.tap('Open scoring menu')
         await s.tap('Set Team Rosters')
         await rotateNotice(s, 'roster-landscape')
-        await backFromRosters(s.m)
+        // Save Rosters waits, disabled, for a change: Cancel shows the sheet.
+        await s.visible('^Cancel$')
+        await s.touch(center(await s.find(/^Cancel$/)))
         s.log(
           'PASS roster immediate drag, append, defense replacement, slider swipes and cancel in Safari'
         )
