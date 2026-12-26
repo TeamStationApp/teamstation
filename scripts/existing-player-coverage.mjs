@@ -82,6 +82,12 @@ const appSuites = [
   'src/app/screens/UserManagementScreen.test.tsx',
   'src/app/screens/PersonProfileScreen.test.tsx',
   'src/app/screens/TeamScreen.test.tsx',
+  'src/app/screens/LeaguePage.test.tsx',
+  'src/app/screens/SeasonScreen.test.tsx',
+  'src/app/screens/DivisionPresentation.test.tsx',
+  'src/app/screens/GroupLinkScreen.test.tsx',
+  'src/app/screens/LevelPeopleTab.test.tsx',
+  'src/app/components/Reveal.test.tsx',
   'src/app/chat/GuardianPickerModal.test.tsx',
   'src/app/chat/chatBlocksView.test.tsx',
   'src/app/chat/entityChats.test.tsx',
@@ -226,7 +232,13 @@ for (const [index, suite] of appSuites.entries()) {
         'react-native-web/dist/modules/AssetRegistry'
     },
     stdin: {
-      contents: `import './${suite}'`,
+      // In a suite of its own, as build-scoring-tests.mjs loads it: a hook the
+      // file declares outside its describe blocks then runs before the setup's,
+      // which empties the page.
+      contents: `import { describe } from 'mocha'
+describe('', () => {
+  require('./${suite}')
+})`,
       resolveDir: process.cwd(),
       sourcefile: `existing-player-test-${index}.ts`
     },

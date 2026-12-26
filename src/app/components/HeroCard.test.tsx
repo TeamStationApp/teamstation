@@ -144,10 +144,18 @@ describe('a hero card', function () {
     expect(document.body.textContent).not.contains('demo@ghosts.example.test')
   })
 
-  it('has no such line for a league or a division', async () => {
+  it('has the same line for a league or a division', async () => {
     for (const kind of ['league', 'division'] as const) {
-      await draw(<HeroCard group={{ kind, id: `${kind}_a` }} name="Demo" />)
-      expect(heroSlugLines(), kind).deep.equals([])
+      await draw(
+        <HeroCard
+          group={{ kind, id: `${kind}_a` }}
+          name="Demo"
+          slug="demo-7k2q9xwd"
+        />
+      )
+      expect(heroSlugLines(), kind).deep.equals([
+        { slug: 'demo-7k2q9xwd', copy: 'Copy the slug of Demo', first: 'slug' }
+      ])
       await act(async () => {
         root!.unmount()
       })

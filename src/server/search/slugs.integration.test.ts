@@ -8,6 +8,7 @@ import WebSocket from 'ws'
 import type { PoolCandidatePage } from '../../common/assessmentEnrollment'
 import { makeId } from '../../common/ids'
 import {
+  asSearchResult,
   asSearchServerFrame,
   type Location,
   SEARCH_SOCKET_PATH,
@@ -151,6 +152,7 @@ describe('searching by slug', function () {
   before(async () => {
     f = await groupFixture()
     db = f.h.db
+    await seasonOfLeagueA(f)
     jev = await fakeJev()
     deps = { space: f.h.space, jevBaseUrl: jev.baseUrl, log: () => undefined }
     await db
@@ -238,8 +240,46 @@ describe('searching by slug', function () {
       ).deep.equals(['person Shohei O'])
     })
 
+    it('finds a league, a division and a season alone, signed out too, and a season by nothing else', async () => {
+      const season = DEMO_SEASON
+      const league = (await search(reader, 'Demo League A')).results.find(
+        row => row.kind === 'league' && row.id === f.leagueA
+      )
+      expect(league).not.equals(undefined)
+      for (const who of [reader, null]) {
+        for (const [kind, id] of [
+          ['league', f.leagueA],
+          ['division', f.divisionA]
+        ] as const) {
+          const { results } = await search(who, await slug({ kind, id }))
+          expect(results).length(1)
+          expect(results[0]).includes({ kind, id })
+        }
+        const typed = await slug({ kind: 'season', id: season })
+        const answer = await search(who, typed, { location: farCity })
+        const [row] = answer.results
+        expect(answer.results).length(1)
+        if (row.kind !== 'season') throw new Error(`Found a ${row.kind}`)
+        expect(row).deep.equals({
+          kind: 'season',
+          id: season,
+          name: row.name,
+          league: { id: f.leagueA, name: league?.name },
+          imageUrl: null,
+          associations: league?.name
+        })
+        expect(
+          (await search(who, row.name)).results.filter(
+            result => result.kind === 'season'
+          )
+        ).deep.equals([])
+        expect(asSearchResult(row)).deep.equals(row)
+      }
+    })
+
     it('suggests no place and asks Jev nothing', async () => {
       for (const typed of [
+        await slug({ kind: 'season', id: DEMO_SEASON }),
         await slugOfTeam(FALCONS),
         await slugOfPerson('Shohei Ohtani')
       ]) {
@@ -403,7 +443,6 @@ describe('searching by slug', function () {
       `/users?poolRole=${role}&poolLeague=${f.leagueA}&q=${q}`
 
     before(async () => {
-      await seasonOfLeagueA(f)
       await db
         .insertInto('division_teams')
         .values({ division_id: f.divisionA, team_id: f.teamA })
