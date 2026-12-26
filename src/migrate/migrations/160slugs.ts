@@ -12,23 +12,36 @@ const LOCK_HELD_MS = 1000
 const PERSON_BASE =
   "ts_slug_base('user', u.display_name, u.first_name, u.last_name)"
 
+/** The groups that have slugs: each kind, its column in `slugs`, its table. */
+const GROUPS = [
+  { kind: 'team', column: 'team_id', table: 'teams' },
+  { kind: 'league', column: 'league_id', table: 'leagues' },
+  { kind: 'division', column: 'division_id', table: 'divisions' },
+  { kind: 'season', column: 'season_id', table: 'seasons' }
+] as const
+const TABLES = ['users', ...GROUPS.map(group => group.table)].join(', ')
+
 /**
- * Gives a slug to every team, and every person who is not deleted, that has
+ * Gives a slug to every group, and every person who is not deleted, that has
  * none, and answers how many collided and still have none.
  */
 const MINT_MISSING = `
 with missing as materialized (
-  select u.id as user_id, null as team_id, ${PERSON_BASE} as base
+  select 'user' as kind, u.id, ${PERSON_BASE} as base
     from users u
    where u.deleted_at is null
      and not exists (select 1 from slugs s where s.user_id = u.id)
-  union all
-  select null, t.id, ts_slug_base('team', t.name)
-    from teams t
-   where not exists (select 1 from slugs s where s.team_id = t.id)
+${GROUPS.map(
+  ({ kind, column, table }) => `  union all
+  select '${kind}', g.id, ts_slug_base('${kind}', g.name)
+    from ${table} g
+   where not exists (select 1 from slugs s where s.${column} = g.id)`
+).join('\n')}
 ), minted as (
-  insert into slugs (slug, user_id, team_id)
-  select ts_slug_draw(base), user_id, team_id from missing
+  insert into slugs (slug, user_id, ${GROUPS.map(group => group.column).join(', ')})
+  select ts_slug_draw(base), case when kind = 'user' then id end,
+    ${GROUPS.map(({ kind }) => `case when kind = '${kind}' then id end`).join(', ')}
+    from missing
   on conflict (slug) do nothing
   returning 1
 )
@@ -46,8 +59,8 @@ async function mintMissing(
 
 /**
  * Gives every row there is its slug. `slugs` has no foreign key yet, so the
- * inserts check none and lock no row of `users` or `teams`: the server goes
- * on writing both, and `settle` puts right what it changes meanwhile.
+ * inserts check none and lock no row of the tables they read: the server goes
+ * on writing them, and `settle` puts right what it changes meanwhile.
  */
 export async function fill(client: PoolClient): Promise<void> {
   // Compiling the statements here and in `settle` takes longer than they do.
@@ -57,13 +70,13 @@ export async function fill(client: PoolClient): Promise<void> {
 }
 
 /**
- * Takes the lock that keeps every other session from writing `users` and
- * `teams` until the commit, and answers when it was asked for
+ * Takes the lock that keeps every other session from writing `users` and the
+ * groups' tables until the commit, and answers when it was asked for
  * (`performance.now()`), which is where `settle`'s second starts.
  *
  * It never queues (`nowait`), because every write behind a queued lock waits
  * too: refused, it lets go and asks again, for up to `waitMs`. It is granted
- * only when no open transaction has written to either table, so `settle` sees
+ * only when no open transaction has written to any of them, so `settle` sees
  * every earlier write, and it lets reads and row locks go on, so no
  * transaction that already locked its rows can deadlock with it.
  */
@@ -77,7 +90,7 @@ export async function cutOver(
     const askedAt = performance.now()
     try {
       await client.query(
-        'lock table users, teams in share row exclusive mode nowait'
+        `lock table ${TABLES} in share row exclusive mode nowait`
       )
       await client.query('release savepoint slugs_cut_over')
       return askedAt
@@ -87,7 +100,7 @@ export async function cutOver(
       await client.query('rollback to savepoint slugs_cut_over')
       if (performance.now() >= deadline)
         throw new Error(
-          `users and teams were being written to for ${waitMs} ms: run the migration again`
+          `${TABLES} were being written to for ${waitMs} ms: run the migration again`
         )
     }
     await new Promise(resolve => setTimeout(resolve, LOCK_RETRY_MS))
@@ -110,7 +123,7 @@ export async function settle(
     const left = Math.floor(lockedAt + heldMs - performance.now())
     if (left < 1)
       throw new Error(
-        `the lock on users and teams was held for ${heldMs} ms: run the migration again`
+        `the lock on ${TABLES} was held for ${heldMs} ms: run the migration again`
       )
     await client.query(`set local statement_timeout = ${left}`)
   }
@@ -126,8 +139,10 @@ export async function settle(
      where (s.user_id is not null and not exists (
              select 1 from users u
               where u.id = s.user_id and u.deleted_at is null))
-        or (s.team_id is not null and not exists (
-             select 1 from teams t where t.id = s.team_id))`)
+        ${GROUPS.map(
+          ({ column, table }) => `or (s.${column} is not null and not exists (
+             select 1 from ${table} g where g.id = s.${column}))`
+        ).join('\n        ')}`)
   // Made from the signup placeholder, for a person who has a name now. The
   // names are read as they are: working out each base would take too long.
   await query(`
@@ -143,38 +158,42 @@ export async function settle(
     create trigger users_slug_updated
       after update of display_name, first_name, last_name, deleted_at on users
       for each row execute function ts_user_slug()`)
-  await query(`
-    create trigger teams_slug_inserted after insert on teams
-      for each row execute function ts_team_slug()`)
+  for (const { kind, table } of GROUPS)
+    await query(`
+      create trigger ${table}_slug_inserted after insert on ${table}
+        for each row execute function ts_group_slug('${kind}')`)
   await query(`
     alter table slugs
       add constraint slugs_user_id_fkey
         foreign key (user_id) references users(id) on delete cascade,
-      add constraint slugs_team_id_fkey
-        foreign key (team_id) references teams(id) on delete cascade`)
+      ${GROUPS.map(
+        ({ column, table }) => `add constraint slugs_${column}_fkey
+        foreign key (${column}) references ${table}(id) on delete cascade`
+      ).join(',\n      ')}`)
   // What is left covers the runner's own last statement too.
   await limit()
 }
 
 /**
- * Every team and every person who is not deleted has one slug, unique across
- * both: `moob-7k2q9xwd` for Mookie Betts, `sandiego-4f8m` for San Diego
- * Padres. `slugOf` in `common/slug.ts` reads the same format.
+ * Every person who is not deleted, and every team, league, division and
+ * season, has one slug, unique across all of them: `moob-7k2q9xwd` for Mookie
+ * Betts, `sandiego-4f8m` for San Diego Padres. `slugOf` in `common/slug.ts` reads the same format.
  *
  * - The base is the first 3 characters of a person's first name and the first
  *   of their last name, never a whole longer name: anybody who may open a
  *   person's page reads the slug, whatever name privacy shows them. Without
  *   either name it is the same from the first and last words of
- *   `display_name`. A team's is its first word, and its second too when the
- *   first has fewer than 5 characters.
+ *   `display_name`. A group's is its first word, and its second too when the
+ *   first has fewer than 5 characters; a season's is always both, for its year
+ *   (`spring2027`).
  * - The suffix is random, from 34 characters (no `l` or `o`), and longer the
  *   shorter the base is.
  *
  * Triggers mint and remove slugs, so every code path, fixture and older
- * server that writes the two tables keeps them right. A rename keeps the
+ * server that writes those tables keeps them right. A rename keeps the
  * slug, except the first one away from the signup placeholder `New account`.
  *
- * `up` locks neither table and `steps` locks both only at its end, briefly,
+ * `up` locks none of them and `steps` locks them only at its end, briefly,
  * because the old server goes on serving while this runs.
  */
 export const migration160Slugs: Migration = {
@@ -184,8 +203,13 @@ create table slugs (
   slug text primary key,
   user_id text unique,
   team_id text unique,
+  league_id text unique,
+  division_id text unique,
+  season_id text unique,
   created_at timestamptz not null default now(),
-  constraint slugs_one_owner check (num_nonnulls(user_id, team_id) = 1)
+  constraint slugs_one_owner check (
+    num_nonnulls(user_id, team_id, league_id, division_id, season_id) = 1
+  )
 );
 
 create function ts_slug_word(word text) returns text
@@ -206,10 +230,12 @@ begin
           with ordinality as parts(part, place)
     ) cleaned
    where word <> '';
-  if kind = 'team' then
+  if kind <> 'user' then
     base := coalesce(words[1], '');
-    if length(base) < 5 then base := base || coalesce(words[2], ''); end if;
-    return left(coalesce(nullif(base, ''), 'team'), 30);
+    if kind = 'season' or length(base) < 5 then
+      base := base || coalesce(words[2], '');
+    end if;
+    return left(coalesce(nullif(base, ''), kind), 30);
   end if;
   first := ts_slug_word(first_name);
   last := ts_slug_word(last_name);
@@ -249,11 +275,14 @@ create function ts_mint_slug(kind text, id text, base text) returns void
 language plpgsql volatile as $mint$
 begin
   loop
-    insert into slugs (slug, user_id, team_id)
+    insert into slugs (slug, user_id, team_id, league_id, division_id, season_id)
     values (
       ts_slug_draw(base),
       case when kind = 'user' then id end,
-      case when kind = 'team' then id end
+      case when kind = 'team' then id end,
+      case when kind = 'league' then id end,
+      case when kind = 'division' then id end,
+      case when kind = 'season' then id end
     )
     on conflict (slug) do nothing;
     exit when found;
@@ -292,23 +321,27 @@ begin
 end
 $user$;
 
-create function ts_team_slug() returns trigger
-language plpgsql as $team$
+-- Its argument is the kind of group its table holds.
+create function ts_group_slug() returns trigger
+language plpgsql as $group$
 begin
-  perform ts_mint_slug('team', new.id, ts_slug_base('team', new.name));
+  perform ts_mint_slug(tg_argv[0], new.id, ts_slug_base(tg_argv[0], new.name));
   return null;
 end
-$team$;
+$group$;
 `,
   steps: async client => {
     await fill(client)
     await settle(client, await cutOver(client))
   },
   down: `
+drop trigger seasons_slug_inserted on seasons;
+drop trigger divisions_slug_inserted on divisions;
+drop trigger leagues_slug_inserted on leagues;
 drop trigger teams_slug_inserted on teams;
 drop trigger users_slug_updated on users;
 drop trigger users_slug_inserted on users;
-drop function ts_team_slug();
+drop function ts_group_slug();
 drop function ts_user_slug();
 drop function ts_slug_unnamed(text, text, text);
 drop function ts_mint_slug(text, text, text);

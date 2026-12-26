@@ -35,10 +35,7 @@ export function HeroCard({
   onEdit?: () => void
   /** At the card's far edge, such as the gear that opens its settings. */
   end?: React.ReactNode
-  /**
-   * A team's or a person's slug, on a line of its own below the rest. A
-   * league and a division have none.
-   */
+  /** The group's or person's slug, on a line of its own below the rest. */
   slug?: string
   /** Keeps that line's room until the read that brings the slug (`HeroSlug`). */
   slugRoom?: boolean
@@ -122,7 +119,7 @@ export function HeroCard({
         {end}
       </View>
       <HeroSlug
-        of={person != null ? 'person' : 'team'}
+        of={person != null ? 'person' : 'group'}
         name={name}
         slug={slug}
         room={slugRoom}
