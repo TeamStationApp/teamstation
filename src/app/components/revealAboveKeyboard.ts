@@ -27,9 +27,10 @@ export function revealAboveKeyboard(
 
 /**
  * A screen's `scrollToKeyboard`, built from its `Screen`'s `scrollRef`, as
- * the Auto-Scheduler's grid and every week of hours take it: scrolls the page, up or down and never above its top, so `input` sits
- * `gap` above the keyboard. React Native's sum takes the scroll view to start
- * at the window's top; the measured top keeps it right if not.
+ * the Auto-Scheduler's grid and every week of hours take it: scrolls the page,
+ * up or down and never above its top, so `input` sits `gap` above the keyboard.
+ * React Native's sum takes the scroll view to start at the window's top; the
+ * measured top keeps it right if not.
  */
 export function scrollPageToKeyboard(
   page: React.RefObject<React.ComponentRef<typeof ScrollView> | null>
