@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Linking,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -48,6 +49,7 @@ import { PagedListEnd, PagedListStart } from '../components/PagedListEnd'
 import { usePageScroll } from '../components/pageScroll'
 import { PillButton, PillTabs } from '../components/PillTabs'
 import { useSceneShown } from '../components/sceneShown'
+import { useScreenReader } from '../components/screenReader'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TickerText } from '../components/TickerText'
 import { useMotionPreference } from '../components/useMotionPreference'
@@ -384,6 +386,7 @@ export function UmpireScheduleScreen({
   const bodyWidth = useRef(0)
   const fadeWith = useRef<FadeWith>(undefined)
   const reduced = useMotionPreference(true)
+  const reader = useScreenReader()
   const showsSchedule = schedule != null && route.pill !== 'leaderboard'
   useEffect(() => {
     // Reset for remounts, not inline note saves that preserve the scroll views.
@@ -406,14 +409,16 @@ export function UmpireScheduleScreen({
     other.current?.scrollTo({ x, animated: false })
   }
   /**
-   * On Android the page scrolls the note above the keyboard itself
+   * On Android the page scrolls what takes focus into its space itself
    * (`usePageKeyboard`), and here the table goes sideways as far as it must
    * to show the whole of it: with Reduce Motion, while the page is out.
    */
-  const showNote = (input: React.ComponentRef<typeof TextInput>): void => {
+  const showAcross = (
+    view: Pick<React.ComponentRef<typeof View>, 'measureLayout'>
+  ): void => {
     const table = bodyScroll.current?.getInnerViewRef()
     if (table == null) return
-    input.measureLayout(table, (x, _y, width) => {
+    view.measureLayout(table, (x, _y, width) => {
       const from = horizontalOffset.current
       const to = offsetShowing(from, bodyWidth.current, { x, width })
       if (Math.abs(to - from) < 0.5) return
@@ -424,6 +429,17 @@ export function UmpireScheduleScreen({
       if (reduced && fadeWith.current != null) fadeWith.current(go)
       else go()
     })
+  }
+  /** A button of the table: Android gives one focus only for a key. */
+  const showFocused = (event: NativeSyntheticEvent<unknown>): void => {
+    if (Platform.OS !== 'android') return
+    const target = event.target as unknown as Partial<
+      React.ComponentRef<typeof TextInput>
+    > | null
+    // The note's own input is told of by its editor.
+    if (typeof target?.isFocused === 'function') return
+    if (typeof target?.measureLayout === 'function')
+      showAcross(target as React.ComponentRef<typeof View>)
   }
   // The opening row moves as rows above it are measured, so it is followed
   // until somebody takes the page from it.
@@ -670,7 +686,7 @@ export function UmpireScheduleScreen({
     editable: schedule?.isAdmin === true,
     onFocus: input => {
       if (Platform.OS === 'android') {
-        showNote(input)
+        showAcross(input)
         return
       }
       if (Platform.OS !== 'ios') return
@@ -1239,8 +1255,10 @@ export function UmpireScheduleScreen({
               keyboardShouldPersistTaps="handled"
               // Android's own scroll to a field that takes focus as it is
               // mounted, before it has a place, runs to the table's start
-              // and back: `showNote` does it instead.
-              scrollsChildToFocus={false}
+              // and back: `showAcross` does it instead. A screen reader asks
+              // for what it reads by that same way, which only Android hears.
+              scrollsChildToFocus={reader}
+              onFocus={showFocused}
               scrollEventThrottle={16}
               onLayout={e => {
                 bodyWidth.current = e.nativeEvent.layout.width

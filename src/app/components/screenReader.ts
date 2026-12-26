@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
 /**
@@ -42,4 +43,9 @@ export function watchScreenReader(changed?: () => void): () => void {
     stop?.()
     stop = undefined
   }
+}
+
+/** `screenReaderOn`, for a component that draws by it; never on in a browser. */
+export function useScreenReader(): boolean {
+  return useSyncExternalStore(watchScreenReader, screenReaderOn, () => false)
 }

@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Linking, Platform } from 'react-native'
+import { AccessibilityInfo, Linking, Platform } from 'react-native'
 
 import { TeamStationClient, type UmpireSchedulePage } from '../../common/api'
 import type { UmpireAvailability } from '../../common/umpires'
@@ -389,6 +389,23 @@ describe('scheduleUi.test.tsx', () => {
       await focusAt(200, 100)
       expect(sent).deep.equals([350, 200])
       expect(revealed).length(1)
+      // A button a key takes the focus to, past the table's right edge.
+      await act(async () => {
+        props(body).onScroll({ nativeEvent: { contentOffset: { x: 200 } } })
+      })
+      await act(async () => {
+        props(body).onFocus({
+          target: {
+            measureLayout: (
+              _from: unknown,
+              tell: (...at: number[]) => void
+            ) => {
+              tell(900, 0, 90, 48)
+            }
+          }
+        })
+      })
+      expect(sent).deep.equals([350, 200, 590])
     } finally {
       Platform.OS = os
       scroll.scrollResponderScrollNativeHandleToKeyboard = reveal
@@ -422,6 +439,55 @@ describe('scheduleUi.test.tsx', () => {
     expect(document.body.textContent).not.contains('Note unavailable')
     await press('Schedule filters')
     expect(document.body.textContent).contains('Apply filters')
+  })
+  it('leaves the table’s sideways scroll to Android for a screen reader alone', async () => {
+    const os = Platform.OS
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+    const { isScreenReaderEnabled, addEventListener } = AccessibilityInfo
+    let changed: ((on: boolean) => void) | undefined
+    AccessibilityInfo.isScreenReaderEnabled = async () => false
+    AccessibilityInfo.addEventListener = ((
+      event: string,
+      listener: (on: boolean) => void
+    ) => {
+      if (event === 'screenReaderChanged') changed = listener
+      return { remove: () => undefined }
+    }) as typeof AccessibilityInfo.addEventListener
+    const given = (): unknown => {
+      const node = document.querySelector(
+        '[data-testid="umpire-table-body-scroll"]'
+      )!
+      let at = (node as any)[
+        Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+      ]
+      while (at.memoizedProps?.scrollsChildToFocus == null) at = at.return
+      return at.memoizedProps.scrollsChildToFocus
+    }
+    try {
+      Platform.OS = 'android'
+      const f = fixture()
+      await mount(
+        <UmpireScheduleScreen
+          client={f.client}
+          leagues={[]}
+          route={{ name: 'umpireSchedule', id: 'demo' }}
+          onRoute={() => undefined}
+        />
+      )
+      expect(given()).equals(false)
+      await act(async () => {
+        changed!(true)
+      })
+      expect(given()).equals(true)
+      await act(async () => {
+        changed!(false)
+      })
+      expect(given()).equals(false)
+    } finally {
+      Platform.OS = os
+      AccessibilityInfo.isScreenReaderEnabled = isScreenReaderEnabled
+      AccessibilityInfo.addEventListener = addEventListener
+    }
   })
   it('keeps star ranks in trophy-sized clusters in both leaderboards', async () => {
     const people = UMPIRE_RANK_SYMBOLS.map((symbol, index) => ({
