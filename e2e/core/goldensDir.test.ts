@@ -494,6 +494,9 @@ describe('the iPhone status bar box', function () {
     expect(
       iosStatusBarBox('ios-simulator-402x874-27', frame(402, 874))
     ).deep.equals({ x: 0, y: 0, width: 402, height: 62 })
+    expect(
+      iosStatusBarBox('ios-device-428x926-27', frame(1284, 2778))
+    ).deep.equals({ x: 0, y: 0, width: 1284, height: 141 })
   })
 
   it('is none off iOS, and none in landscape', function () {
