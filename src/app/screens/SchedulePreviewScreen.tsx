@@ -1106,6 +1106,7 @@ export function SchedulePreviewScreen({
                   <>
                     <Reveal
                       shown={!published && preview.options.length > 1}
+                      holdsPage
                       gapAfter={gap}
                     >
                       <PillTabs
@@ -1261,6 +1262,7 @@ export function SchedulePreviewScreen({
                         />
                         <Reveal
                           shown={open && shownOption != null}
+                          holdsPage
                           gapBefore={gap}
                         >
                           <Button

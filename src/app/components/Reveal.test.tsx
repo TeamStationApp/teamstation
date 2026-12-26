@@ -1888,6 +1888,45 @@ describe('Reveal, on the phones, each frame turned by hand', () => {
       }
     })
 
+  it('asked to hold the page, tells it once how much shorter it gets as it goes, for longer than its ease takes, and nothing with Reduce Motion on', async () => {
+    const drawn = laidOutAsDrawn({ r: 100, plain: 60 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    for (const reduced of [false, true]) {
+      await prefer(reduced)
+      const told: Array<[number, number]> = []
+      const ease = (change: number, ms: number): void => {
+        told.push([change, ms])
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <ContentEase.Provider value={ease}>
+          <Reveal testID="r" shown={shown} holdsPage>
+            <Text>Publish this option</Text>
+          </Reveal>
+          <Reveal testID="plain" shown={shown}>
+            <Text>40 games scheduled.</Text>
+          </Reveal>
+        </ContentEase.Provider>
+      )
+      await render(view(true))
+      await frames(600)
+      expect(told).deep.equals([])
+      await render(view(false))
+      await frames(600)
+      expect(told).deep.equals(
+        reduced
+          ? []
+          : [
+              [-100, 400],
+              [-60, 220]
+            ]
+      )
+    }
+  })
+
   it('comes at its own height while it only fades, and at nothing once it moves again, however that changed while it was not in the page', async () => {
     const drawn = laidOutAsDrawn({ r: 100 })
     const web = onPhone()
