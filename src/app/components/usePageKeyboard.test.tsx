@@ -766,6 +766,31 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(asked).length(3)
     })
 
+    it('keeps a field in place as what is above it grows, but not on a page taken away from it', async () => {
+      const push = async (by: number): Promise<void> => {
+        fields.low = { ...fields.low, y: fields.low.y + by }
+        content += by
+        await rest()
+      }
+      await mount({ low: { y: 700, h: 48 } })
+      await focus('low')
+      await show(500)
+      forget()
+      await push(60)
+      expect(asked).deep.equals([356])
+      expect(foot('low')).equals(500 - GAP)
+      await push(-60)
+      // Clear still, higher up.
+      expect(asked).deep.equals([356])
+      await act(async () => {
+        scrollTo(0)
+      })
+      forget()
+      await push(60)
+      expect(asked).deep.equals([])
+      expect(scroller().scrollTop).equals(0)
+    })
+
     // U14
     it('reveals though the phone lays the room out half a point short', async () => {
       await mount({ low: { y: 700, h: 48 } })
@@ -1704,6 +1729,14 @@ describe('a page’s side of Android’s keyboard', function () {
       // There at once, by no place between.
       expect(offsets).length(2)
       expect(offsets[1] - offsets[0]).equals(LINE)
+      // Moved by a row above it, the same.
+      forget()
+      fields.note = { ...fields.note, y: fields.note.y + 60 }
+      content += 60
+      await rest(400)
+      expect(offsets).length(2)
+      expect(offsets[1] - offsets[0]).equals(60)
+      expect(fades).deep.equals([1])
       // Cleared, the page scrolls back in a fade.
       forget()
       await grow('note', 96 - fields.note.h, 700)

@@ -7,6 +7,11 @@
 export interface Aim {
   /** The view's top in the page's content. */
   y: number
+  /**
+   * Where that top was, when what is above the view has just moved it: a page
+   * that did not show it there was taken away from it, and is left alone.
+   */
+  was?: number
   /** How far below its top the part that must show begins, and ends. */
   top: number
   foot: number
@@ -28,11 +33,15 @@ export interface Aim {
  */
 export function placeFor(aim: Aim, at: number): number | undefined {
   'worklet'
-  const window = aim.y - at + aim.pageTop
+  const gone = aim.y - at + aim.pageTop + aim.top < aim.under - 1
   // A point of rounding is not a cover.
-  const covered = window + aim.foot + aim.gap > aim.limit + 1
-  const gone = window + aim.top < aim.under - 1
-  if (!covered && !gone) return undefined
+  const shows = (y: number, gap: number): boolean =>
+    y - at + aim.pageTop + aim.foot + gap <= aim.limit + 1 &&
+    y - at + aim.pageTop + aim.top >= aim.under - 1
+  if (shows(aim.y, aim.gap)) return undefined
+  // One that shows still lost no more than its space, if it had that.
+  const had = shows(aim.y, 0) ? aim.gap : 0
+  if (aim.was != null && !shows(aim.was, had)) return undefined
   const place =
     gone && aim.nearest ? aim.top - aim.under : aim.foot + aim.gap - aim.limit
   const to = Math.max(0, Math.min(aim.end, aim.y + aim.pageTop + place))

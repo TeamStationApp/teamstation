@@ -29,6 +29,12 @@ describe('where a page goes for its focused field', function () {
     ['at that end already', { end: 200 }, 200, undefined],
     ['never above the page’s top', { y: 100 }, 400, 0],
     ['on a page that starts lower in the window', { pageTop: 20 }, 0, 316],
+    ['moved behind the keyboard, shown before', { was: 640 }, 236, 296],
+    ['moved there from its last bit of space', { was: 660 }, 210, 296],
+    ['moved, out of sight before', { was: 640 }, 0, undefined],
+    ['moved within the space it kept', { was: 690 }, 286, 296],
+    ['moved, with less than its space before', { was: 690 }, 270, undefined],
+    ['moved up behind the header', { was: 900 }, 660, 296],
     ['the part asked for alone', { top: 100, foot: 124 }, 0, 372]
   ]
   for (const [what, change, at, to] of places)

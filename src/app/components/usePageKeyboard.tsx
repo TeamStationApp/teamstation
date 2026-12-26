@@ -513,6 +513,8 @@ function pageKeys(parts: Parts): {
   /** The page's field last focused, and its height as last measured. */
   let input: Input | undefined
   let tall: number | undefined
+  /** Its top in the page's content, as last measured. */
+  let stood: number | undefined
   /**
    * How far below the field's top the line being typed is, where it was last
    * tapped; undefined while the field holds its foot.
@@ -850,6 +852,7 @@ function pageKeys(parts: Parts): {
       inner.measureInWindow((_left, _top, _width, content) => {
         view.measureLayout(inner, (_atX, y, _across, tall) => {
           if (!attached || !still()) return
+          if (view === input) stood = y
           const aim = aimed(tall)
           scheduleOnUI(
             seek,
@@ -892,9 +895,10 @@ function pageKeys(parts: Parts): {
   /**
    * Scrolls the page so the field, or in one too tall for the space the line
    * being typed, stands clear of the keyboard and of the header; `change` is
-   * the field's own change of height.
+   * the field's own change of height, and `was` where it stood before what is
+   * above it moved it.
    */
-  function reveal(change?: number): void {
+  function reveal(change?: number, was?: number): void {
     flush()
     const field = held()
     const limit = Keyboard.metrics()?.screenY
@@ -908,11 +912,12 @@ function pageKeys(parts: Parts): {
           under: under(),
           limit,
           nearest: false,
-          // A field growing by a line keeps its foot in place on the screen:
-          // a fade would blink the text being typed.
+          was,
+          // A field that grows by a line, or is moved, keeps its foot in place
+          // on the screen: a fade would blink the text being typed.
           by: !latest.current.reduced
             ? 'motion'
-            : change != null && change > 0
+            : was != null || (change != null && change > 0)
               ? 'step'
               : 'fade'
         }),
@@ -978,13 +983,20 @@ function pageKeys(parts: Parts): {
     })
   }
 
-  /** The room has a new place: the field may have changed its height. */
+  /** The room has a new place: the field may have a new height, or place. */
   const grown = (): void => {
     const field = held()
-    field?.measureInWindow((_x, _y, _width, now) => {
+    const inner = page.scroller.current?.getInnerViewRef()
+    if (field == null || inner == null) return
+    field.measureLayout(inner, (_x, y, _width, now) => {
       if (held() !== field) return
+      const was = stood
+      stood = y
       const change = now - (tall ?? now)
-      if (tall != null && Math.abs(change) < 0.5) return
+      if (tall != null && Math.abs(change) < 0.5) {
+        if (was != null && Math.abs(y - was) >= 0.5) reveal(undefined, was)
+        return
+      }
       // A line added or removed at the cursor moves the cursor with it, and
       // never out of the field.
       if (line != null)
@@ -1012,6 +1024,7 @@ function pageKeys(parts: Parts): {
     clearTimeout(bare)
     input = field
     tall = undefined
+    stood = undefined
     line = tap?.field === field ? tap.y : undefined
     tap = undefined
     field.measureInWindow((_x, _y, _width, now) => {
