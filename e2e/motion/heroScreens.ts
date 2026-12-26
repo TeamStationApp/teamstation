@@ -8,6 +8,7 @@ import { buildSync } from 'esbuild'
 
 import type { JobPage, MotionJob, MotionStep } from '../core/motionCli'
 import { HeroDriver, type Point } from '../rigs/people/heroDriver'
+import { HERO_GROUPS } from '../rigs/people/heroGroups'
 import {
   type HeroChange,
   type HeroReader,
@@ -20,10 +21,11 @@ import { HERO_WORLD, HeroServer } from './heroServer'
 
 /**
  * A motion job (`npm run -s motion-check -- e2e/motion/heroScreens.ts`): what
- * the Team, Player and person pages, the settings, Account and User
- * management change once they are on show, at a phone's width and a
- * desktop's. The changes are the scenario's (`people/slugs/show#motion`), in
- * `e2e/rigs/people/heroPages.ts` and `heroSettings.ts`; here the app is
+ * the Team, Player, person, Division and League pages, the settings, Account
+ * and User management change once they are on show, at a phone's width and a
+ * desktop's. The changes are the scenarios' (`people/slugs/show#motion` and
+ * `#group-motion`), in `e2e/rigs/people/heroPages.ts`, `heroSettings.ts` and
+ * `heroGroups.ts`; here the app is
  * bundled as the job loads and `heroServer.ts` answers it, so it needs no
  * stack. `HERO_SCREENS` names the screens to run, by commas, for whoever is
  * writing one.
@@ -181,7 +183,7 @@ const fromStored = (width: number, height: number): MotionStep => ({
   }
 })
 
-const screens = { ...HERO_PAGES, ...HERO_SETTINGS }
+const screens = { ...HERO_PAGES, ...HERO_SETTINGS, ...HERO_GROUPS }
 const asked = process.env.HERO_SCREENS?.split(',') ?? Object.keys(screens)
 
 const job: MotionJob = {

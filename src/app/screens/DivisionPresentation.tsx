@@ -52,17 +52,25 @@ import {
   useHeaderSlot,
   usePaneWidth
 } from '../components'
-import { ActionList } from '../components/ActionRow'
+import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { EasedHeader } from '../components/EasedHeader'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding } from '../components/Expanding'
 import { FollowButton } from '../components/FollowButton'
+import { HeroSlug } from '../components/HeroSlug'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { KindOverFollow, KindPill } from '../components/KindPill'
 import { AfterRows, listGap } from '../components/listGap'
+import { listState } from '../components/listStates'
+import { MotionListCard } from '../components/MotionListCard'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
+import { columnSpace } from '../components/Screen'
 import { SegmentedPill } from '../components/SegmentedPill'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { StatisticsTable } from '../components/StatisticsTable'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TabPages } from '../components/TabPages'
@@ -76,6 +84,7 @@ import { gameCountLabel, videoCountLabel } from '../locales/strings'
 import {
   isSponsored,
   keyWithSponsored,
+  sponsoredRowsKey,
   type WithSponsored,
   withSponsoredRows
 } from '../sponsors/sponsoredRows'
@@ -148,6 +157,8 @@ export interface DivisionPresentationProps {
   onWhen?: (when: When) => void
   /** Public callers supply the server's private-view permission. */
   publicDetail?: GroupDetail
+  /** Keeps Follow's room until the reader's follows are read. */
+  signedIn?: boolean
   /** Given only to the division's administrators. */
   management?: DivisionManagement
   scheduleActions?: React.ReactNode
@@ -297,6 +308,7 @@ export function DivisionPresentation(
   // changes after the summary was taken.
   const [loadedLeague, setLoadedLeague] = useState<GroupDetail['parents'][0]>()
   const [loadedGroup, setLoadedGroup] = useState<GroupDetail['group']>()
+  const [loadedSlug, setLoadedSlug] = useState<string>()
   const groupRead = useRef<{ client: TeamStationClient; id: string }>(null)
   // The division's Settings, or its season moved on a screen pushed over this
   // page, changes what it shows.
@@ -314,6 +326,7 @@ export function DivisionPresentation(
       setLoadedPeople(undefined)
       setLoadedLeague(undefined)
       setLoadedGroup(undefined)
+      setLoadedSlug(undefined)
     }
     try {
       const detail = await client.divisionBrief(division.id)
@@ -322,6 +335,7 @@ export function DivisionPresentation(
       setLoadedPeople(detail.canSeePeople)
       setLoadedLeague(detail.parents.find(parent => parent.kind === 'league'))
       setLoadedGroup(detail.group)
+      setLoadedSlug(detail.slug)
     } catch {
       // Nothing answered: what a read showed stays, and before the first one
       // the tab the address asks for is still waited for.
@@ -398,7 +412,12 @@ export function DivisionPresentation(
   const [error, setError] = useState('')
   const [standingsLoading, setStandingsLoading] = useState(mayView)
   const [standingsError, setStandingsError] = useState('')
-  const [statsLoading, setStatsLoading] = useState(false)
+  // Whose statistics have been read: until these are the division's, Stats
+  // says that it is loading, not that nobody has played.
+  const [statsRead, setStatsRead] = useState<{
+    client: TeamStationClient
+    id: string
+  }>()
   const [statsError, setStatsError] = useState('')
   const [divisionRetry, setDivisionRetry] = useState(0)
   const [standingsRetry, setStandingsRetry] = useState(0)
@@ -409,7 +428,6 @@ export function DivisionPresentation(
     id: string
     includeExhibitions: boolean
   }>(null)
-  const statsLoaded = useRef<{ client: TeamStationClient; id: string }>(null)
   const { headerHeight } = useHeaderSlot()
   const handoff = useHandoff(headerHeight)
   const progress = handoff.progress
@@ -541,7 +559,7 @@ export function DivisionPresentation(
     if (!mayView) {
       divisionLoaded.current = null
       standingsLoaded.current = null
-      statsLoaded.current = null
+      setStatsRead(undefined)
       setTeams([])
       setStandings([])
       setBatting([])
@@ -621,16 +639,12 @@ export function DivisionPresentation(
   useEffect(() => {
     if (!mayView || tab !== 'stats') return
     let active = true
-    const hasLoaded =
-      statsLoaded.current?.client === client &&
-      statsLoaded.current.id === division.id
-    setStatsLoading(!hasLoaded)
     setStatsError('')
     client
       .divisionStats(division.id)
       .then(found => {
         if (active) {
-          statsLoaded.current = { client, id: division.id }
+          setStatsRead({ client, id: division.id })
           setBatting(found.batting)
           setPitching(found.pitching)
         }
@@ -640,9 +654,6 @@ export function DivisionPresentation(
           setStatsError(
             caught instanceof Error ? caught.message : 'Cannot load statistics'
           )
-      })
-      .finally(() => {
-        if (active) setStatsLoading(false)
       })
     return () => {
       active = false
@@ -720,45 +731,47 @@ export function DivisionPresentation(
     ].map(team => [team.id, team.locality])
   )
   const teamCards = (list: TeamSummary[]): React.ReactNode => (
-    <ActionList bounded={list.length > 0}>
-      {list.map(team => {
-        const locality = localities.get(team.id)
-        const record =
-          team.record == null
-            ? (team.shortName ?? undefined)
-            : `${team.record.w}–${team.record.l}${team.record.t > 0 ? `–${team.record.t}` : ''}`
-        return (
-          <GroupRelationshipRow
-            key={team.id}
-            group={{
-              id: team.id,
-              kind: 'team',
-              name: team.name,
-              imageUrl: team.logoUrl
-            }}
-            detail={[
-              team.kind === 'external' ? 'Placeholder team' : undefined,
-              record,
-              locality == null ? undefined : localityLabel(locality)
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            onOpen={() => {
-              onOpenTeam(team)
-            }}
-            label={`Leave ${team.name} from ${division.name}`}
-            disabled={breaker.busy}
-            onLeave={
-              management == null || !childTeamIds.has(team.id)
-                ? undefined
-                : () => {
-                    breaker.review({ kind: 'team', id: team.id }, divisionRef)
-                  }
-            }
-          />
-        )
-      })}
-    </ActionList>
+    <CardThemeScope>
+      <MotionListCard quiet>
+        {list.map(team => {
+          const locality = localities.get(team.id)
+          const record =
+            team.record == null
+              ? (team.shortName ?? undefined)
+              : `${team.record.w}–${team.record.l}${team.record.t > 0 ? `–${team.record.t}` : ''}`
+          return (
+            <GroupRelationshipRow
+              key={team.id}
+              group={{
+                id: team.id,
+                kind: 'team',
+                name: team.name,
+                imageUrl: team.logoUrl
+              }}
+              detail={[
+                team.kind === 'external' ? 'Placeholder team' : undefined,
+                record,
+                locality == null ? undefined : localityLabel(locality)
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              onOpen={() => {
+                onOpenTeam(team)
+              }}
+              label={`Leave ${team.name} from ${division.name}`}
+              disabled={breaker.busy}
+              onLeave={
+                management == null || !childTeamIds.has(team.id)
+                  ? undefined
+                  : () => {
+                      breaker.review({ kind: 'team', id: team.id }, divisionRef)
+                    }
+              }
+            />
+          )
+        })}
+      </MotionListCard>
+    </CardThemeScope>
   )
   const teamActions =
     management == null
@@ -798,6 +811,38 @@ export function DivisionPresentation(
           ).values()
         ]
 
+  const standingsState =
+    standingsError !== ''
+      ? 'failed'
+      : standingsLoading
+        ? 'loading'
+        : standings.length === 0
+          ? 'none'
+          : 'listed'
+  const statsState =
+    statsError !== ''
+      ? 'failed'
+      : statsRead?.client === client && statsRead.id === division.id
+        ? 'listed'
+        : 'loading'
+  const teamsIn = (
+    category: (typeof categories)[number]['id']
+  ): TeamSummary[] =>
+    teams.filter(team => (team.divisionCategory ?? 'unscheduled') === category)
+  const inSeason = teamsIn('inSeason')
+  const teamsHeaded =
+    !mayView ||
+    (!loading &&
+      (teamActions != null || teams.length === 0 || inSeason.length > 0))
+  // Its numbers come with the reads below it, and change as a team leaves.
+  const figures = [
+    {
+      label: 'Teams',
+      value: String(loading || error !== '' ? division.teams : teams.length)
+    },
+    { label: 'Games', value: String(counts?.total ?? division.games) },
+    { label: 'Videos', value: String(counts?.videos ?? division.videos) }
+  ]
   return (
     <StickySectionLayout
       pagedList
@@ -827,6 +872,7 @@ export function DivisionPresentation(
                     client={client}
                     group={{ kind: 'division', id: division.id }}
                     name={division.name}
+                    room={props.signedIn === true}
                   />
                 </KindOverFollow>
               ) : (
@@ -840,6 +886,7 @@ export function DivisionPresentation(
                     scopeId={division.id}
                     onPress={props.onSettings}
                     accessibilityLabel="Division settings"
+                    room
                   />
                 ) : (
                   <SettingsGear
@@ -882,38 +929,37 @@ export function DivisionPresentation(
                 )}
           </Text>
           {mayView && (
-            <StatGrid
-              columns={3}
-              stats={[
-                {
-                  label: 'Teams',
-                  value: String(
-                    loading || error !== '' ? division.teams : teams.length
-                  )
-                },
-                {
-                  label: 'Games',
-                  value: String(counts?.total ?? division.games)
-                },
-                {
-                  label: 'Videos',
-                  value: String(counts?.videos ?? division.videos)
-                }
-              ]}
-            />
+            <StateCrossFade id={figures.map(({ value }) => value).join(' ')}>
+              <StatGrid columns={3} stats={figures} />
+            </StateCrossFade>
           )}
+          <HeroSlug
+            of="group"
+            name={division.name}
+            slug={isPublic ? publicDetail.slug : loadedSlug}
+            room={!isPublic && loadedGroup == null}
+            gap={theme.rem(theme.spaceMdRem)}
+          />
         </Card>
       }
       sections={
-        <PillTabs
-          tabs={tabs}
-          selected={tab}
-          onSelect={chooseTab}
-          accessibilityLabel="Division sections"
-        />
+        // The read that says the reader sees its people adds People, which
+        // moves Orgs: the pills change over unseen.
+        <StateCrossFade id={tabs.map(({ id }) => id).join(' ')} sequential>
+          <PillTabs
+            tabs={tabs}
+            selected={tab}
+            onSelect={chooseTab}
+            accessibilityLabel="Division sections"
+          />
+        </StateCrossFade>
       }
     >
-      {shownError !== '' && (
+      <EasedSwap
+        id={shownError}
+        open={shownError !== ''}
+        gap={columnSpace(theme)}
+      >
         <View style={styles.section}>
           <Text accessibilityRole="alert" style={styles.error}>
             {shownError}
@@ -927,8 +973,10 @@ export function DivisionPresentation(
             }}
           />
         </View>
-      )}
-      {opening && <Text style={styles.muted}>Loading…</Text>}
+      </EasedSwap>
+      <EasedSwap id="loading" open={opening} gap={columnSpace(theme)}>
+        <Text style={styles.muted}>Loading…</Text>
+      </EasedSwap>
       {/* Kept built: its schedule and standings run the length of a division. */}
       <TabPages keep page={tab} index={tabs.findIndex(item => item.id === tab)}>
         <View key={tab} style={styles.page}>
@@ -942,30 +990,28 @@ export function DivisionPresentation(
                 }}
                 accessibilityLabel="Standings games"
               />
-              <SectionHeader
+              <EasedHeader
                 title="Standings"
                 note={`${standings.length} teams`}
               />
-              {standingsError !== '' && (
-                <View style={styles.section}>
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {standingsError}
-                  </Text>
-                  <Button
-                    label="Retry standings"
-                    accessibilityLabel="Retry standings"
-                    kind="secondary"
-                    onPress={() => {
-                      setStandingsRetry(value => value + 1)
-                    }}
-                  />
-                </View>
-              )}
-              {standingsLoading ? (
-                <Text style={styles.muted}>Loading standings…</Text>
-              ) : (
-                standingsError === '' &&
-                (standings.length === 0 ? (
+              <EasedSwap id={standingsState}>
+                {standingsState === 'failed' ? (
+                  <View style={styles.section}>
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {standingsError}
+                    </Text>
+                    <Button
+                      label="Retry standings"
+                      accessibilityLabel="Retry standings"
+                      kind="secondary"
+                      onPress={() => {
+                        setStandingsRetry(value => value + 1)
+                      }}
+                    />
+                  </View>
+                ) : standingsState === 'loading' ? (
+                  <Text style={styles.muted}>Loading standings…</Text>
+                ) : standingsState === 'none' ? (
                   <Card>
                     <Text style={styles.muted}>
                       No games have been scored in this division yet.
@@ -973,51 +1019,54 @@ export function DivisionPresentation(
                   </Card>
                 ) : (
                   <DivisionStandings rows={standings} onOpen={openStanding} />
-                ))
-              )}
+                )}
+              </EasedSwap>
             </View>
           )}
-          {tab === 'schedule' && !opening && (
-            <View style={styles.section}>
-              <PillTabs
-                tabs={WHEN_TABS}
-                selected={when}
-                onSelect={chooseWhen}
-                accessibilityLabel="Which games"
-              />
-              <TabPages
-                keep
-                page={when}
-                index={WHEN_TABS.findIndex(item => item.id === when)}
-              >
-                <View key={when} style={styles.page}>
-                  <SectionHeader
-                    title="Schedule"
-                    note={
-                      counts == null
-                        ? undefined
-                        : gameCountLabel(countFor(counts, when))
-                    }
+          {tab === 'schedule' && (
+            <InPlaceFade id={opening ? 'opening' : 'open'}>
+              {!opening && (
+                <View style={styles.section}>
+                  <PillTabs
+                    tabs={WHEN_TABS}
+                    selected={when}
+                    onSelect={chooseWhen}
+                    accessibilityLabel="Which games"
                   />
-                  <DivisionGames
-                    key={mayView ? 'member' : 'public'}
-                    list={mayView ? memberLists[when] : publicLists[when]}
-                    when={when}
-                    sponsored={sponsored.rows}
-                    nonMemberView={!mayView}
-                    footer={props.scheduleActions}
-                    onOpenGame={openGame}
-                  />
+                  <TabPages
+                    keep
+                    page={when}
+                    index={WHEN_TABS.findIndex(item => item.id === when)}
+                  >
+                    <View key={when} style={styles.page}>
+                      <EasedHeader
+                        title="Schedule"
+                        note={
+                          counts == null
+                            ? undefined
+                            : gameCountLabel(countFor(counts, when))
+                        }
+                      />
+                      <DivisionGames
+                        key={mayView ? 'member' : 'public'}
+                        list={mayView ? memberLists[when] : publicLists[when]}
+                        when={when}
+                        sponsored={sponsored.rows}
+                        nonMemberView={!mayView}
+                        footer={props.scheduleActions}
+                        onOpenGame={openGame}
+                      />
+                    </View>
+                  </TabPages>
                 </View>
-              </TabPages>
-            </View>
+              )}
+            </InPlaceFade>
           )}
           {mayView && tab === 'stats' && (
-            <View style={styles.section}>
-              {statsLoading && (
+            <EasedSwap id={statsState}>
+              {statsState === 'loading' ? (
                 <Text style={styles.muted}>Loading statistics…</Text>
-              )}
-              {statsError !== '' && (
+              ) : statsState === 'failed' ? (
                 <View style={styles.section}>
                   <Text accessibilityRole="alert" style={styles.error}>
                     {statsError}
@@ -1031,9 +1080,8 @@ export function DivisionPresentation(
                     }}
                   />
                 </View>
-              )}
-              {!statsLoading && statsError === '' && (
-                <>
+              ) : (
+                <View style={styles.section}>
                   <SectionHeader
                     title="Batting"
                     note={`${batting.length} players`}
@@ -1074,90 +1122,102 @@ export function DivisionPresentation(
                       <StatsKey kind="pitching" />
                     </Card>
                   )}
-                </>
+                </View>
               )}
-            </View>
+            </EasedSwap>
           )}
-          {mayView && tab === 'videos' && !opening && (
-            <View style={styles.section}>
-              <SectionHeader
-                title="Game videos"
-                note={
-                  counts == null ? undefined : gameCountLabel(counts.withVideo)
-                }
-              />
-              <DivisionVideos
-                list={memberLists.videos}
-                columns={columnsForWidth(width)}
-                onOpenGame={openGame}
-              />
-            </View>
+          {mayView && tab === 'videos' && (
+            <InPlaceFade id={opening ? 'opening' : 'open'}>
+              {!opening && (
+                <View style={styles.section}>
+                  <EasedHeader
+                    title="Game videos"
+                    note={
+                      counts == null
+                        ? undefined
+                        : gameCountLabel(counts.withVideo)
+                    }
+                  />
+                  <DivisionVideos
+                    list={memberLists.videos}
+                    columns={columnsForWidth(width)}
+                    onOpenGame={openGame}
+                  />
+                </View>
+              )}
+            </InPlaceFade>
           )}
-          {tab === 'teams' && !loading && (
+          {tab === 'teams' && (
             <View style={styles.section}>
-              {breaker.error !== '' && (
+              <EasedSwap
+                id={breaker.error}
+                open={breaker.error !== ''}
+                gap={theme.rem(theme.spaceMdRem)}
+              >
                 <Text accessibilityRole="alert" style={styles.error}>
                   {breaker.error}
                 </Text>
-              )}
+              </EasedSwap>
+              {/* The teams' read opens the list, a team that leaves closes its
+                  row, and the last of a category takes its heading along. */}
+              <Expanding
+                quiet
+                open={teamsHeaded}
+                gap={theme.rem(theme.spaceMdRem)}
+              >
+                <EasedHeader
+                  title="Teams"
+                  note={String(mayView ? inSeason.length : publicTeams.length)}
+                  actions={teamActions}
+                />
+              </Expanding>
               {mayView ? (
                 <>
-                  {(teamActions != null ||
-                    teams.length === 0 ||
-                    teams.some(
-                      team =>
-                        (team.divisionCategory ?? 'unscheduled') === 'inSeason'
-                    )) && (
-                    <SectionHeader
-                      title="Teams"
-                      note={String(
-                        teams.filter(
-                          team =>
-                            (team.divisionCategory ?? 'unscheduled') ===
-                            'inSeason'
-                        ).length
-                      )}
-                      actions={teamActions}
-                    />
-                  )}
-                  {teams.length === 0 && (
+                  <Expanding
+                    quiet
+                    open={!loading && teams.length === 0}
+                    gap={theme.rem(theme.spaceMdRem)}
+                  >
                     <Card>
                       <Text style={styles.muted}>
                         No teams in this division yet.
                       </Text>
                     </Card>
-                  )}
+                  </Expanding>
                   {categories.map(category => {
-                    const list = teams.filter(
-                      team =>
-                        (team.divisionCategory ?? 'unscheduled') === category.id
-                    )
-                    return list.length === 0 ? null : (
-                      <View key={category.id} style={styles.section}>
-                        {category.id !== 'inSeason' && (
-                          <SectionHeader
-                            title={category.title}
-                            note={String(list.length)}
-                          />
-                        )}
-                        {category.id === 'unscheduled' && (
-                          <Text style={styles.muted}>
-                            These teams are in the division but don&apos;t have
-                            scheduled games.
-                          </Text>
-                        )}
-                        {teamCards(list)}
-                      </View>
+                    const list = teamsIn(category.id)
+                    return (
+                      <Expanding
+                        key={category.id}
+                        quiet
+                        open={!loading && list.length > 0}
+                        gap={theme.rem(theme.spaceMdRem)}
+                      >
+                        <View style={styles.section}>
+                          {category.id !== 'inSeason' && (
+                            <EasedHeader
+                              title={category.title}
+                              note={String(list.length)}
+                            />
+                          )}
+                          {category.id === 'unscheduled' && (
+                            <Text style={styles.muted}>
+                              These teams are in the division but don&apos;t
+                              have scheduled games.
+                            </Text>
+                          )}
+                          {teamCards(list)}
+                        </View>
+                      </Expanding>
                     )
                   })}
                 </>
               ) : (
-                <>
-                  <SectionHeader
-                    title="Teams"
-                    note={String(publicTeams.length)}
-                    actions={teamActions}
-                  />
+                <Expanding
+                  quiet
+                  open={publicTeams.length > 0}
+                  gap={theme.rem(theme.spaceMdRem)}
+                >
                   {teamCards(
                     publicTeams.map(team => ({
                       id: team.id,
@@ -1171,7 +1231,7 @@ export function DivisionPresentation(
                       divisionCategory: 'unscheduled'
                     }))
                   )}
-                </>
+                </Expanding>
               )}
             </View>
           )}
@@ -1379,42 +1439,50 @@ function DivisionGames(props: {
     [onOpenGame, nonMemberView]
   )
   return (
-    <PagedList
-      data={items}
-      keyOf={scheduleKey}
-      renderItem={renderRow}
-      estimatedItemSize={ROW_HEIGHT.schedule}
-      separator={SCHEDULE_GAP}
-      onViewableKeys={rowViews}
-      // A list that could not be read says so above the pills.
-      empty={
-        <PagedListEmpty
-          list={list}
-          loadingLabel="Loading games"
-          saysFailure={false}
-          none={
-            nonMemberView ? null : (
-              <Card>
-                <Text style={styles.muted}>Nothing here yet.</Text>
-              </Card>
-            )
+    // Its first answer takes the spinner's place, and the sponsors', a read of
+    // their own, take theirs among the games, each unseen.
+    <StateCrossFade id={listState(list)} sequential>
+      <StateCrossFade id={sponsoredRowsKey(sponsored)} sequential>
+        <PagedList
+          data={items}
+          keyOf={scheduleKey}
+          renderItem={renderRow}
+          estimatedItemSize={ROW_HEIGHT.schedule}
+          separator={SCHEDULE_GAP}
+          onViewableKeys={rowViews}
+          // A list that could not be read says so above the pills.
+          empty={
+            <PagedListEmpty
+              list={list}
+              loadingLabel="Loading games"
+              saysFailure={false}
+              none={
+                nonMemberView ? null : (
+                  <Card>
+                    <Text style={styles.muted}>Nothing here yet.</Text>
+                  </Card>
+                )
+              }
+            />
           }
-        />
-      }
-      footer={
-        <>
-          <PagedListEnd list={list} />
-          {/* A member's or visitor's division has no actions: `false`, not
+          footer={
+            <>
+              <PagedListEnd list={list} />
+              {/* A member's or visitor's division has no actions: `false`, not
               a footer, and no gap for one. */}
-          {footer != null && typeof footer !== 'boolean' && footer !== '' && (
-            <AfterRows gap={SCHEDULE_GAP}>{footer}</AfterRows>
-          )}
-        </>
-      }
-      onEndReached={() => {
-        loadMore().catch(() => undefined)
-      }}
-    />
+              {footer != null &&
+                typeof footer !== 'boolean' &&
+                footer !== '' && (
+                  <AfterRows gap={SCHEDULE_GAP}>{footer}</AfterRows>
+                )}
+            </>
+          }
+          onEndReached={() => {
+            loadMore().catch(() => undefined)
+          }}
+        />
+      </StateCrossFade>
+    </StateCrossFade>
   )
 }
 
@@ -1436,30 +1504,32 @@ function DivisionVideos(props: {
     [onOpenGame, styles.videoCell]
   )
   return (
-    <PagedList
-      data={rows}
-      keyOf={gameId}
-      renderItem={renderRow}
-      numColumns={columns}
-      estimatedItemSize={ROW_HEIGHT.videos}
-      separator={VIDEO_GAP}
-      empty={
-        <PagedListEmpty
-          list={list}
-          loadingLabel="Loading games"
-          saysFailure={false}
-          none={
-            <Card>
-              <Text style={styles.muted}>No recorded games here yet.</Text>
-            </Card>
-          }
-        />
-      }
-      footer={<PagedListEnd list={list} />}
-      onEndReached={() => {
-        loadMore().catch(() => undefined)
-      }}
-    />
+    <StateCrossFade id={listState(list)} sequential>
+      <PagedList
+        data={rows}
+        keyOf={gameId}
+        renderItem={renderRow}
+        numColumns={columns}
+        estimatedItemSize={ROW_HEIGHT.videos}
+        separator={VIDEO_GAP}
+        empty={
+          <PagedListEmpty
+            list={list}
+            loadingLabel="Loading games"
+            saysFailure={false}
+            none={
+              <Card>
+                <Text style={styles.muted}>No recorded games here yet.</Text>
+              </Card>
+            }
+          />
+        }
+        footer={<PagedListEnd list={list} />}
+        onEndReached={() => {
+          loadMore().catch(() => undefined)
+        }}
+      />
+    </StateCrossFade>
   )
 }
 

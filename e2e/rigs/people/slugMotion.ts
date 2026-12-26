@@ -6,15 +6,15 @@ import type { Web } from '../../core/webReads'
 import { stackSql } from '../umpires/seed'
 
 /**
- * What the slug scenarios share: the slug of a team or person as the stack's
+ * What the slug scenarios share: the slug of a group or person as the stack's
  * database holds it, text put in a field in one go, as a paste does, and a
  * change watched frame by frame in a Mason browser.
  */
 
-/** The slug of a team or a person. */
+/** The slug of a group, a season or a person. */
 export async function slugIn(
   ctx: HarnessContext,
-  kind: 'team' | 'user',
+  kind: 'team' | 'league' | 'division' | 'season' | 'user',
   id: string
 ): Promise<string> {
   const { rows } = await stackSql(ctx)(

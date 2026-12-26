@@ -29,7 +29,25 @@ export interface HeroWorld {
   team: Group
   opponent: Group
   division: Group
+  /** It has one season more than its page shows at first. */
   league: Group
+  /**
+   * Another league the manager runs, whose one season holds two divisions,
+   * the first with two teams under it, and the coach and the relative on its
+   * staff; and one
+   * with a division and no season.
+   */
+  groups: Record<
+    | 'harbor'
+    | 'season'
+    | 'morning'
+    | 'evening'
+    | 'gulls'
+    | 'terns'
+    | 'cove'
+    | 'lone',
+    { id: string; name: string }
+  >
   comingGame: string
   /** A game that has been played, with a video. */
   finishedGame: string
@@ -44,6 +62,8 @@ export interface HeroWorld {
     /** A guardian of the player. */
     relative: Person
   }
+  /** The one its league's page shows last, after See more. */
+  firstSeason: string
   /** Who has been invited to the team and has not answered. */
   invited: string
   /** A division in which the player has no game. */
@@ -156,7 +176,8 @@ export const answered = (
   label: string,
   kind: string,
   text: string,
-  before?: HeroChange['before']
+  before?: HeroChange['before'],
+  gone?: string
 ): HeroChange => ({
   label,
   before: async on => {
@@ -165,6 +186,7 @@ export const answered = (
   },
   act: async on => {
     await on.release(kind)
+    if (gone !== undefined) await on.gone(gone)
     await on.sees(text)
   }
 })
@@ -173,8 +195,7 @@ export const pressed = (
   label: string,
   control: string,
   shows: string,
-  before?: HeroChange['before'],
-  gone?: string
+  before?: HeroChange['before']
 ): HeroChange => ({
   label,
   before: async on => {
@@ -186,7 +207,6 @@ export const pressed = (
     await on.sees(shows)
   }
 })
-    if (gone !== undefined) await on.gone(gone)
 
 /** A change that a sheet comes, goes or is busy in (`HeroChange.known`). */
 export const inSheet = (change: HeroChange): HeroChange => ({

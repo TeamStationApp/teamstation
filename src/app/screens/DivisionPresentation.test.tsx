@@ -7,8 +7,10 @@ import { Text } from 'react-native'
 import {
   asDivisionGame,
   asDivisionSummary,
+  asTeamSummary,
   type GamesPageQuery,
-  type TeamStationClient
+  type TeamStationClient,
+  type TeamSummary
 } from '../../common/api'
 import {
   asGroupDetail,
@@ -23,14 +25,26 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { FakeScopeSocket } from '../../test/fakeScreenScope'
+import { propsAbove, propsOf } from '../../test/fiberProps'
+import { heroSlugLines } from '../../test/heroSlugTesting'
 import { expectSpacedRows } from '../../test/listGaps'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
+import { EasedHeader } from '../components/EasedHeader'
+import { Expanding } from '../components/Expanding'
+import { FollowButton } from '../components/FollowButton'
+import { ManageGear } from '../components/ManageGear'
 import { SceneShownProvider } from '../components/sceneShown'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
-import { DivisionPresentation } from './DivisionPresentation'
+import {
+  DivisionPresentation,
+  type DivisionPresentationProps
+} from './DivisionPresentation'
 
 /** A division's page links to the division's chats its viewer is in. */
 let root: Root | undefined
@@ -361,6 +375,8 @@ describe('U34 a division’s sponsored rows', function () {
       })
     )
     expect(asked).deep.equals([{ division: 'sea_spring', public: true }])
+    await motionSettled()
+    await motionSettled()
     expect(document.body.textContent).includes('Harbor Bakery')
   })
 })
@@ -740,6 +756,7 @@ describe("a division's Orgs tab", function () {
     expect(pillTabs().selected).equals('Orgs')
     expect(corrected).deep.equals([])
     await show(false)
+    await motionSettled()
     expect(pillTabs().labels).not.includes('Orgs')
     expect(pillTabs().selected).equals('Standings')
     expect(corrected).deep.equals([['standings', true]])
@@ -832,6 +849,8 @@ describe("a division's Orgs tab", function () {
       socket.ack()
       await delay(20)
     })
+    // Pills the read adds or takes change over once the old have faded out.
+    await motionSettled()
     return {
       answer: next => {
         held = next
@@ -958,6 +977,7 @@ describe("a division's Orgs tab", function () {
       shown.socket.deliver({ type: 'changed' })
       await delay(COALESCE_MS + 100)
     })
+    await motionSettled()
     expect(pillTabs().labels).not.includes('Orgs')
     expect(pillTabs().selected).equals('Standings')
   })
@@ -1024,5 +1044,296 @@ describe("a division's Orgs tab", function () {
     await open({ ...orgsSummary, season: null }, reads('refused'), 'orgs')
     expect(document.body.textContent).not.includes('PARENT LEAGUE')
     expect(document.body.textContent).includes('No organizations you can see')
+  })
+})
+
+describe('a division’s card, and what changes under it', function () {
+  const SLUG = 'spring2027-4f8m'
+  const brief = (extra: Partial<GroupDetail> = {}): GroupDetail => ({
+    ...asGroupDetail({
+      group: asPublicGroup({
+        id: 'sea_spring',
+        kind: 'division',
+        name: 'Spring 2027',
+        imageUrl: null,
+        locality: null
+      }),
+      parents: [],
+      children: [],
+      participatingDivisions: [],
+      competingTeams: [],
+      staff: [],
+      games: [],
+      nonMemberView: false,
+      canManage: false,
+      canViewPrivate: true
+    }),
+    ...extra
+  })
+  const team = (id: string, name: string): TeamSummary =>
+    asTeamSummary({
+      id,
+      name,
+      shortName: null,
+      logoPath: null,
+      logoUrl: null,
+      record: null,
+      kind: 'full',
+      divisionCategory: 'inSeason'
+    })
+  /** A read that waits until it is let go. */
+  const held = <T,>(answer: T): { read: () => Promise<T>; go: () => void } => {
+    let go = (): void => {}
+    const wait = new Promise<void>(resolve => {
+      go = resolve
+    })
+    return {
+      read: async () => {
+        await wait
+        return answer
+      },
+      go: () => {
+        go()
+      }
+    }
+  }
+  /** The division with `reads` answered, everything else read as nothing. */
+  async function open(
+    reads: Record<string, unknown>,
+    props: Partial<DivisionPresentationProps> = {}
+  ): Promise<(props?: Partial<DivisionPresentationProps>) => Promise<void>> {
+    const answers: Record<string | symbol, unknown> = {
+      divisionBrief: async () => brief(),
+      divisionStats: async () => ({ batting: [], pitching: [] }),
+      divisionGamesPage: async (_id: string, query: GamesPageQuery) =>
+        pageOfGames([], query),
+      invites: async () => ({ canInvite: true, invites: [] }),
+      offline: false,
+      ...reads
+    }
+    const read = new Proxy(answers, {
+      get: (target, name) => target[name] ?? (async () => [])
+    }) as unknown as TeamStationClient
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const render = async (
+      extra: Partial<DivisionPresentationProps> = {}
+    ): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <CoverableScene>
+              <DivisionPresentation
+                client={read}
+                division={division}
+                onOpenGame={() => undefined}
+                onOpenTeam={() => undefined}
+                {...props}
+                {...extra}
+              />
+            </CoverableScene>
+          </ThemeProvider>
+        )
+        await delay(20)
+      })
+    }
+    await render()
+    return render
+  }
+  const text = (): string => document.body.textContent ?? ''
+  const letGo = async (go: () => void): Promise<void> => {
+    await act(async () => {
+      go()
+      await delay(20)
+    })
+  }
+  const fades = (): string[] =>
+    propsOf<{ id: string }>(StateCrossFade).map(({ id }) => id)
+
+  it('keeps the slug’s room until its brief read answers, then shows it at the right', async function () {
+    const { read, go } = held(brief({ slug: SLUG }))
+    await open({ divisionBrief: read })
+    expect(heroSlugLines()).deep.equals([
+      { slug: null, copy: null, first: 'copy' }
+    ])
+    await letGo(go)
+    await motionSettled()
+    expect(heroSlugLines()).deep.equals([
+      { slug: SLUG, copy: 'Copy the slug of Spring 2027', first: 'slug' }
+    ])
+  })
+
+  it('closes that room when the read brings none', async function () {
+    const { read, go } = held(brief())
+    await open({ divisionBrief: read })
+    expect(heroSlugLines()).has.length(1)
+    await letGo(go)
+    await motionSettled()
+    expect(heroSlugLines()).deep.equals([])
+  })
+
+  it('has a visitor’s slug at once, and no room for one that was not sent', async function () {
+    const visited = brief({ nonMemberView: true, canViewPrivate: false })
+    await open({}, { publicDetail: { ...visited, slug: SLUG } })
+    expect(heroSlugLines()[0].slug).equals(SLUG)
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    await open({}, { publicDetail: visited })
+    expect(heroSlugLines()).deep.equals([])
+  })
+
+  it('keeps the room of Follow signed in, none signed out, and that of an administrator’s gear', async function () {
+    const visited = brief({ nonMemberView: true, canViewPrivate: false })
+    const show = await open({}, { publicDetail: visited, signedIn: true })
+    const room = (): boolean | undefined =>
+      propsOf<{ room?: boolean }>(FollowButton)[0].room
+    expect(room()).equals(true)
+    await show({ signedIn: false })
+    expect(room()).equals(false)
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    await open({}, { onSettings: () => undefined })
+    expect(propsOf<{ room?: boolean }>(ManageGear)[0].room).equals(true)
+  })
+
+  it('changes its pills in one fade when the read adds People', async function () {
+    const { read, go } = held(brief({ canSeePeople: true }))
+    await open({ divisionBrief: read })
+    const pills = (): string =>
+      fades().find(id => id.split(' ').includes('standings'))!
+    const before = pills()
+    expect(before.split(' ')).not.includes('people')
+    await letGo(go)
+    expect(pills().split(' ')).includes('people')
+    expect(pills()).not.equals(before)
+    await motionSettled()
+    expect(pillTabs().labels).includes('People')
+  })
+
+  it('fades its three numbers as one when any changes', async function () {
+    const { read, go } = held([team('tem_a', 'Alpha'), team('tem_b', 'Bravo')])
+    await open({ divisionTeams: read })
+    expect(fades()).includes('0 0 0')
+    await letGo(go)
+    expect(fades()).includes('2 0 0').and.not.includes('0 0 0')
+  })
+
+  it('says Stats is loading from its first draw, never "0 players", then fails, then lists', async function () {
+    let answer: () => Promise<unknown> = async () => {
+      throw new Error('Stats offline')
+    }
+    const first = held(undefined)
+    await open(
+      {
+        divisionStats: async () => {
+          await first.read()
+          return await answer()
+        }
+      },
+      { initialTab: 'stats' }
+    )
+    expect(text()).includes('Loading statistics…').and.not.includes('0 players')
+    await letGo(first.go)
+    expect(fades()).includes('failed')
+    await motionSettled()
+    expect(text()).includes('Stats offline').and.not.includes('0 players')
+    answer = async () => ({ batting: [], pitching: [] })
+    await act(async () => {
+      document.querySelector<HTMLElement>('[aria-label="Retry stats"]')!.click()
+      await delay(20)
+    })
+    await motionSettled()
+    expect(fades()).includes('listed').and.not.includes('failed')
+    expect(text()).includes('0 players').and.not.includes('Stats offline')
+  })
+
+  it('has a key for each look of Standings and of the schedule', async function () {
+    const standings = held([])
+    await open({ standings: standings.read }, { initialTab: 'standings' })
+    // The page's own Loading… line, shut, has that key too.
+    const loading = (): number => fades().filter(id => id === 'loading').length
+    expect(loading()).equals(2)
+    await letGo(standings.go)
+    expect(loading()).equals(1)
+    expect(fades()).includes('none')
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    await open({}, { initialTab: 'schedule' })
+    expect(fades()).includes('empty')
+  })
+
+  it('changes the schedule’s key as the sponsors’ rows come', async function () {
+    const { read, go } = held([
+      {
+        id: 'srw_al',
+        leagueId: 'lea_al',
+        logoUrl: '',
+        backgroundUrl: '',
+        title: 'Harbor Bakery',
+        message: 'Fresh bread after games.',
+        url: 'https://example.test/bread',
+        textColor: 'dark',
+        startsAt: '2027-04-10T17:00:00.000Z'
+      }
+    ])
+    await open(
+      { sponsorRows: read },
+      { initialTab: 'schedule', initialWhen: 'all' }
+    )
+    expect(fades()).not.includes('srw_al')
+    await letGo(go)
+    expect(fades()).includes('srw_al')
+  })
+
+  it('eases the counts of Schedule, Game videos and Teams', async function () {
+    const headed = (): string[] =>
+      propsOf<{ title: string }>(EasedHeader).map(({ title }) => title)
+    await open({}, { initialTab: 'schedule' })
+    expect(headed()).includes('Schedule')
+    for (const [pill, title] of [
+      ['Videos', 'Game videos'],
+      ['Teams', 'Teams']
+    ]) {
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(`[role="tab"][aria-label="${pill}"]`)!
+          .click()
+        await delay(20)
+      })
+      expect(headed(), pill).includes(title)
+    }
+  })
+
+  it('closes the row of a team that leaves, and with the last the card, opening the empty words', async function () {
+    let teams = [team('tem_a', 'Alpha'), team('tem_b', 'Bravo')]
+    await open({ divisionTeams: async () => teams }, { initialTab: 'teams' })
+    const row = (name: string): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => (node.getAttribute('aria-label') ?? '').includes(name)
+      )
+    const alpha = row('Alpha')!
+    teams = teams.slice(0, 1)
+    await coverAndReveal()
+    await motionSettled()
+    expect(row('Alpha'), 'the other row stands').equals(alpha)
+    expect(row('Bravo')).equals(undefined)
+    teams = []
+    await coverAndReveal()
+    expect(
+      propsAbove<{ open?: boolean }>(alpha, Expanding).some(
+        one => one.open === false
+      ),
+      'the card closes'
+    ).equals(true)
+    await motionSettled()
+    expect(row('Alpha')).equals(undefined)
+    expect(text()).includes('No teams in this division yet.')
   })
 })

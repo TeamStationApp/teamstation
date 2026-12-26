@@ -782,30 +782,26 @@ describe('group settings identity and individual saves', () => {
         expect(opened).deep.equals([{ kind, id: 'canonical' }])
       }
     })
-  it('shows a team its slug, and a league or a division none', async () => {
+  it('shows a team, a division and a league its slug', async () => {
     for (const kind of ['team', 'division', 'league'] as const) {
       const { client } = fixture(kind)
       const read = client.group.bind(client)
       client.group = async ref => ({
         ...(await read(ref)),
-        ...(kind === 'team' && { slug: 'bluebirds-0a1b2c3d4' })
+        slug: 'bluebirds-0a1b2c3d4'
       })
       await mount(
         <GroupSettingsScreen client={client} groupRef={{ kind, id: 'alias' }} />
       )
       await settle()
       expect(text()).includes('Bluebirds')
-      expect(heroSlugLines(), kind).deep.equals(
-        kind === 'team'
-          ? [
-              {
-                slug: 'bluebirds-0a1b2c3d4',
-                copy: 'Copy the slug of Bluebirds',
-                first: 'slug'
-              }
-            ]
-          : []
-      )
+      expect(heroSlugLines(), kind).deep.equals([
+        {
+          slug: 'bluebirds-0a1b2c3d4',
+          copy: 'Copy the slug of Bluebirds',
+          first: 'slug'
+        }
+      ])
       await unmount()
     }
   })

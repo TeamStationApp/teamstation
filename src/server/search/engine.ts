@@ -8,7 +8,8 @@ import type {
   SearchAsk,
   SearchGroupResult,
   SearchPersonResult,
-  SearchResult
+  SearchResult,
+  SearchSeasonResult
 } from '../../common/search/types'
 import { seasonBeside } from '../../common/seasons'
 import { asUserId } from '../../common/userId'
@@ -34,7 +35,8 @@ import {
   type Gathered,
   type GatherOptions,
   type GroupCandidate,
-  listsEveryone
+  listsEveryone,
+  type SlugSeason
 } from './gather'
 import { JEV_MAX_CANDIDATES, jevRank } from './jev'
 import {
@@ -401,6 +403,21 @@ async function resultsOf(
   return { results, followed }
 }
 
+/** The row of a season its slug found: drawn as its league's. */
+function seasonResult(
+  season: SlugSeason,
+  space: SpaceSettings
+): SearchSeasonResult {
+  return {
+    kind: 'season',
+    id: season.id,
+    name: season.name,
+    league: { id: season.leagueId, name: season.leagueName },
+    imageUrl: imageUrl(space, season.leagueLogoPath, PROFILE_SIZE),
+    associations: season.leagueName
+  }
+}
+
 function emptyContext(ask: SearchAsk): SearchContext {
   return {
     ask,
@@ -511,15 +528,21 @@ export async function searchOnce(
       ([first, rest]) => new Map([...first, ...rest])
     )
   }
-  const { results, followed } = await resultsOf(
-    db,
-    actor,
-    gathered,
-    ordered,
-    { affiliations, groups: groupLines },
-    reads,
-    deps
-  )
+  const { results, followed } =
+    gathered.season == null
+      ? await resultsOf(
+          db,
+          actor,
+          gathered,
+          ordered,
+          { affiliations, groups: groupLines },
+          reads,
+          deps
+        )
+      : {
+          results: [seasonResult(gathered.season, deps.space)],
+          followed: new Set<string>()
+        }
   return {
     results: results.slice(0, RESULTS_MAX),
     // Told apart among the pills shown, not the twelve Jev may choose from.

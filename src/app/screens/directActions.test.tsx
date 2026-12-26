@@ -11,16 +11,22 @@ import {
   fill,
   find,
   mount,
-  press,
+  press as pressNow,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { motionSettled } from '../../test/motionTesting'
 import { AddPeopleScreen } from './AddPeopleScreen'
 import { GroupLinkScreen } from './GroupLinkScreen'
 import { GroupPeoplePage } from './GroupPeoplePage'
 import { PromoteExternalScreen } from './PromoteExternalScreen'
 
+/** Presses it, and lets what the press changed fade to its new look. */
+const press = async (label: string): Promise<void> => {
+  await pressNow(label)
+  await motionSettled()
+}
 const source = { kind: 'division' as const, id: 'division_demo' }
 const target = asPublicGroup({
   kind: 'team',
@@ -460,6 +466,7 @@ describe('direct action request forms', () => {
     await act(async () => {
       finishNew(detail({ ...source, id: 'another_division' }))
     })
+    await motionSettled()
     expect(find('Save')).not.equals(undefined)
   })
   for (const email of [
