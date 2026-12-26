@@ -36,7 +36,8 @@ export const VIDEO_META_MS = 3000
 /** A video's pixel size and length, where the browser can read them. */
 async function videoMeta(
   file: Blob,
-  waitMs: number
+  waitMs: number,
+  signal?: AbortSignal
 ): Promise<{ width: number; height: number; durationMs: number } | undefined> {
   const doc = typeof document === 'undefined' ? undefined : document
   if (doc == null || typeof URL.createObjectURL !== 'function') return undefined
@@ -63,22 +64,35 @@ async function videoMeta(
             : undefined
         )
       })
-      video.addEventListener('error', () => {
+      const stop = (): void => {
         clearTimeout(timer)
         resolve(undefined)
-      })
+      }
+      video.addEventListener('error', stop)
+      signal?.addEventListener('abort', stop)
       video.src = url
     })
   } finally {
+    if (signal?.aborted === true) {
+      video.removeAttribute('src')
+      video.load()
+    }
     URL.revokeObjectURL(url)
   }
 }
 
-/** Reads the files an input was given, as the engine sends them. */
+/** How many files are read at once. */
+const READ_AT_ONCE = 3
+
+/**
+ * Reads the files an input was given, as the engine sends them, and answers
+ * them in their order. Told to stop, it reads no further one.
+ */
 export async function readPicked(
   files: Iterable<File>,
   waitMs = VIDEO_META_MS,
-  remaining = MAX_ATTACHMENTS
+  remaining = MAX_ATTACHMENTS,
+  signal?: AbortSignal
 ): Promise<PickedFile[]> {
   const chosen = Array.from(files)
   const problem = attachmentProblem(
@@ -87,22 +101,38 @@ export async function readPicked(
   )
   if (problem != null) throw new Error(problem)
   const picked: PickedFile[] = []
-  for (const file of chosen) {
-    const contentType = contentTypeOf(file.name, file.type)
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    const size = contentType.startsWith('image/')
-      ? await imageSize(file)
-      : contentType.startsWith('video/')
-        ? await videoMeta(file, waitMs)
-        : undefined
-    picked.push({
-      bytes,
-      contentType,
-      fileName: file.name,
-      ...(size ?? {})
-    })
+  let next = 0
+  let failed = false
+  const reader = async (): Promise<void> => {
+    while (next < chosen.length && !failed) {
+      signal?.throwIfAborted()
+      const at = next++
+      picked[at] = await readOne(chosen[at], waitMs, signal).catch(
+        (error: unknown) => {
+          failed = true
+          throw error
+        }
+      )
+    }
   }
+  await Promise.all(Array.from({ length: READ_AT_ONCE }, reader))
   return picked
+}
+
+async function readOne(
+  file: File,
+  waitMs: number,
+  signal: AbortSignal | undefined
+): Promise<PickedFile> {
+  const contentType = contentTypeOf(file.name, file.type)
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  signal?.throwIfAborted()
+  const size = contentType.startsWith('image/')
+    ? await imageSize(file)
+    : contentType.startsWith('video/')
+      ? await videoMeta(file, waitMs, signal)
+      : undefined
+  return { bytes, contentType, fileName: file.name, ...(size ?? {}) }
 }
 
 /**
@@ -112,11 +142,10 @@ export async function readPicked(
  */
 export async function pickFiles(
   source: PickSource,
-  docOrRemaining: Document | number = document,
-  remaining = MAX_ATTACHMENTS
+  remaining = MAX_ATTACHMENTS,
+  signal?: AbortSignal,
+  doc: Document = document
 ): Promise<PickedFile[]> {
-  const doc = typeof docOrRemaining === 'number' ? document : docOrRemaining
-  if (typeof docOrRemaining === 'number') remaining = docOrRemaining
   const input = doc.createElement('input')
   input.type = 'file'
   if (source === 'photos') input.accept = 'image/*,video/*'
@@ -130,9 +159,12 @@ export async function pickFiles(
       input.addEventListener('cancel', () => {
         resolve([])
       })
+      signal?.addEventListener('abort', () => {
+        resolve([])
+      })
       input.click()
     })
-    return await readPicked(files, undefined, remaining)
+    return await readPicked(files, undefined, remaining, signal)
   } finally {
     input.remove()
   }

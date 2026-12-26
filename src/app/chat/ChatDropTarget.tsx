@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Image, StyleSheet, Text, View } from 'react-native'
+import { Image, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { tsLogoSource } from '../assets'
+import { CardThemeScope } from '../components/ActionRow'
 import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { lstrings } from '../locales/strings'
-import { useTheme } from '../theme/ThemeContext'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { readPicked } from './chatFiles'
 import type { ChatDropTargetProps } from './chatFileTypes'
 
@@ -15,7 +16,7 @@ export function ChatDropTarget(props: ChatDropTargetProps): React.ReactElement {
   const latest = useRef(props)
   latest.current = props
   const [active, setActive] = useState(false)
-  const theme = useTheme()
+  const styles = getStyles(useTheme())
   useEffect(() => {
     const pane = target.current
     if (!(pane instanceof HTMLElement)) return
@@ -74,7 +75,9 @@ export function ChatDropTarget(props: ChatDropTargetProps): React.ReactElement {
         current.onReject(current.disabledReason)
       else
         current.onPrepare(
-          async remaining => await readPicked(files, undefined, remaining)
+          async (remaining, signal) =>
+            await readPicked(files, undefined, remaining, signal),
+          { name: files[0]?.name }
         )
     }
     const key = (event: KeyboardEvent): void => {
@@ -111,33 +114,42 @@ export function ChatDropTarget(props: ChatDropTargetProps): React.ReactElement {
           pointerEvents="none"
           testID="chat-drop-overlay"
           accessibilityLiveRegion="polite"
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              zIndex: 20,
-              backgroundColor: 'rgba(255,255,255,0.82)',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: theme.rem(1)
-            }
-          ]}
+          style={[styles.over, styles.overlay]}
         >
+          {/* The words stand on the card, not in what makes it translucent. */}
+          <View style={[styles.over, styles.card]} />
           <Image
             source={tsLogoSource}
             accessibilityLabel="TeamStation"
-            style={{ width: theme.rem(4), height: theme.rem(4) }}
+            style={styles.logo}
           />
-          <Text
-            style={{
-              color: '#1d301b',
-              fontFamily: theme.semiBoldTextFont,
-              fontSize: theme.rem(1.25)
-            }}
-          >
-            {lstrings.chat_attaching_file}
-          </Text>
+          <CardThemeScope>
+            <OverlayWords />
+          </CardThemeScope>
         </Animated.View>
       )}
     </View>
   )
 }
+
+function OverlayWords(): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return <Text style={styles.words}>{lstrings.chat_drop_to_attach}</Text>
+}
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  over: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
+  overlay: {
+    zIndex: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: theme.rem(1)
+  },
+  card: { backgroundColor: theme.cardBackgroundColor, opacity: 0.92 },
+  logo: { width: theme.rem(4), height: theme.rem(4) },
+  words: {
+    color: theme.primaryTextColor,
+    fontFamily: theme.semiBoldTextFont,
+    fontSize: theme.rem(1.25)
+  }
+}))
