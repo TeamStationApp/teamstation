@@ -192,9 +192,10 @@ export function useEasedValue(
 /** The style of a view that stands where it is as it dims and brightens. */
 export function useEasedOpacity(
   to: number,
-  frames = 0
+  frames = 0,
+  onDone?: (reached: number) => void
 ): ReturnType<typeof useAnimatedStyle<{ opacity: number }>> {
-  const opacity = useEasedValue(to, frames)
+  const opacity = useEasedValue(to, frames, onDone)
   return useAnimatedStyle(() => ({ opacity: opacity.value }))
 }
 

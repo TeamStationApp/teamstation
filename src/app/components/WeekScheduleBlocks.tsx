@@ -1,7 +1,7 @@
 import React, {
-  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react'
@@ -16,22 +16,18 @@ import {
 } from 'react-native'
 import Animated, {
   interpolateColor,
-  useAnimatedReaction,
   useAnimatedStyle
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
 
 import { clockLabel, compactClockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/weeklyHours'
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { CardContent } from './Card'
-import { CrossFade } from './CrossFade'
 import { START_FRAMES } from './drawnStart'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
+import { useHeaderSlot } from './headerSlot'
 import { FIELD_HEIGHT_REM } from './keyboardGap'
 import { useEasedValue } from './presenceMotion'
-import { Reveal } from './Reveal'
 import {
   SharedMotionPreference,
   useMotionPreference
@@ -64,7 +60,11 @@ import {
   type WeekDraft,
   withValue
 } from './weekScheduleDraft'
-import { WeekScheduleFrame } from './WeekScheduleFrame'
+import {
+  MESSAGE_LINE_REM,
+  type WeekFrameMessage,
+  WeekScheduleFrame
+} from './WeekScheduleFrame'
 import {
   WeekScheduleTrack,
   type WeekScheduleTrackProps
@@ -73,6 +73,7 @@ import { useWideTableHold, type WideTableSpan } from './WideTable'
 
 type Input = React.ComponentRef<typeof TextInput>
 type DayButton = React.ComponentRef<typeof View>
+type MessageBox = React.ComponentRef<typeof View>
 
 export interface WeekScheduleBlocksProps {
   /** One entry per day that is on; weekday 0 is Sunday. */
@@ -241,6 +242,7 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
   inCard = false,
   scrollToKeyboard
 }: WeekScheduleBlocksProps): React.ReactElement {
+  const { headerHeight } = useHeaderSlot()
   const [draft, setDraft] = useState(() => draftOf(value))
   const current = useRef(draft)
   const update = (next: WeekDraft): void => {
@@ -255,6 +257,18 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
     setEditingState(next)
   }
   const [error, setError] = useState('')
+  // Bumped by each refusal, so the same message twice is brought into view
+  // twice.
+  const [refusals, setRefusals] = useState(0)
+  // The row and column of the field last focused, which the message is by.
+  const [messageAt, setMessageAt] =
+    useState<Pick<WeekFrameMessage, 'row' | 'index'>>()
+  const [messageBoxes] = useState(() => new Map<string, MessageBox>())
+  // What names the message on show among those still fading out.
+  const messageName =
+    error === '' || messageAt == null
+      ? undefined
+      : `${messageAt.row} ${messageAt.index} ${error}`
   // The field whose edit a drag or step on its day set aside (`takeDay`).
   const aside = useRef<FieldKey | undefined>(undefined)
   const focused = useRef<string | undefined>(undefined)
@@ -265,8 +279,15 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
   const actions = useRef<WeekActions>(undefined as unknown as WeekActions)
   const [handlers] = useState(() => weekHandlers(actions, inputs, dayButtons))
   const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const latest = useRef({ onChange, readOnly, minuteStep, scrollToKeyboard })
-  latest.current = { onChange, readOnly, minuteStep, scrollToKeyboard }
+  const now = {
+    onChange,
+    readOnly,
+    minuteStep,
+    scrollToKeyboard,
+    headerHeight
+  }
+  const latest = useRef(now)
+  latest.current = now
 
   const send = (unmounting = false): void => {
     const ended = endBurst(current.current, unmounting)
@@ -288,8 +309,10 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
         latest.current.minuteStep
       )
       if (typeof times === 'string') {
-        if (!quiet)
+        if (!quiet) {
           setError(times === 'notTime' ? NOT_TIME_MESSAGE : ORDER_MESSAGE)
+          setRefusals(count => count + 1)
+        }
         return times
       }
       current.current = typeTimes(current.current, edit.weekday, times)
@@ -349,20 +372,36 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
     []
   )
   // A phone's keyboard covers the bottom of the screen; a focused field there
-  // scrolls up above it once the keyboard is up.
+  // scrolls up above it once the keyboard is up, and so does the message
+  // under it, which must not leave the field behind the header either.
   useEffect(() => {
     if (focusedId == null || Platform.OS === 'web') return
     const reveal = (): void => {
       const scroll = latest.current.scrollToKeyboard
-      if (scroll != null)
-        revealAboveKeyboard(inputs.get(focusedId) ?? null, scroll)
+      const input = inputs.get(focusedId)
+      if (scroll == null || input == null) return
+      const box =
+        messageName == null ? undefined : messageBoxes.get(messageName)
+      if (box == null) {
+        revealAboveKeyboard(input, scroll)
+        return
+      }
+      box.measureInWindow((_boxX, boxY, _boxWidth, boxHeight) => {
+        input.measureInWindow((_x, y) => {
+          revealAboveKeyboard(input, scroll, {
+            foot: boxY + boxHeight - y,
+            top: 0,
+            under: latest.current.headerHeight
+          })
+        })
+      })
     }
     const shown = Keyboard.addListener('keyboardDidShow', reveal)
     if (Keyboard.isVisible()) reveal()
     return () => {
       shown.remove()
     }
-  }, [focusedId, inputs])
+  }, [focusedId, messageName, refusals, inputs, messageBoxes])
 
   const focusField = (key: FieldKey): void => {
     // Held as focused at once: on a phone the old field's blur can reach
@@ -392,6 +431,10 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
     }
     focused.current = id
     setFocusedId(id)
+    setMessageAt({
+      row: key.role,
+      index: WEEK_COLUMNS.findIndex(day => day.weekday === key.weekday)
+    })
     clearTimeout(leaving.current)
     if (held.current == null || fieldId(held.current) !== id) {
       const text = clockLabel(dayTimes(current.current, key.weekday)[key.role])
@@ -553,6 +596,17 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
   // The seven tracks take it from the week, and set up no listener each.
   const reducedMotion = useMotionPreference(true)
   const busy = draft.burst || saving
+  const messageNode = useMemo(
+    () =>
+      messageName == null ? null : (
+        <WeekMessage text={error} name={messageName} boxes={messageBoxes} />
+      ),
+    [error, messageName, messageBoxes]
+  )
+  const message =
+    error === '' || messageAt == null
+      ? undefined
+      : { ...messageAt, text: error, node: messageNode }
   return (
     <View
       testID="week-schedule-blocks"
@@ -562,6 +616,7 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
       <SharedMotionPreference.Provider value={reducedMotion}>
         <WeekScheduleFrame
           inCard={inCard}
+          message={message}
           renderDayButton={index => {
             const day = WEEK_COLUMNS[index]
             return (
@@ -596,89 +651,43 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
           }}
         />
       </SharedMotionPreference.Provider>
-      <WeekMessage error={error} inCard={inCard} />
     </View>
   )
 })
 
-interface WeekMessageProps {
-  /** Why the last time typed was refused; empty for none. */
-  error: string
-  inCard: boolean
-}
-
-/** An opacity too low to see: the last of a fade eases on below it. */
-const FAINT = 0.04
-
-/**
- * Fades what it holds out where it stands, and back in if it stays after all.
- * It comes and goes with what it holds, so it is at full from the first:
- * coming, that has the fade of its `Reveal` alone. Going, it is read out no
- * more, and `onGone` hears as soon as it can be seen no more, so that what
- * follows starts with no pause.
- */
-function GoingFade({
-  going,
-  onGone,
-  children
+/** Why a typed time was refused, on the card's own background. */
+function WeekMessage({
+  text,
+  name,
+  boxes
 }: {
-  going: boolean
-  onGone: () => void
-  children: React.ReactNode
+  text: string
+  /** What its box goes by in `boxes`. */
+  name: string
+  /** Every message drawn, those fading out too, for the week to measure. */
+  boxes: Map<string, MessageBox>
 }): React.ReactElement {
-  // Its end is told too: one turned back and off again below `FAINT` crosses
-  // it no more.
-  const shade = useEasedValue(going ? 0 : 1, startFrames(), reached => {
-    if (reached === 0) onGone()
-  })
-  useAnimatedReaction(
-    () => shade.value <= FAINT,
-    (faint, was) => {
-      if (faint && was === false) scheduleOnRN(onGone)
+  const styles = getStyles(useTheme())
+  const own = useRef<MessageBox>(null)
+  useLayoutEffect(() => {
+    const box = own.current
+    if (box == null) return
+    boxes.set(name, box)
+    return () => {
+      // One that has faded out lets go of its own box alone: another can have
+      // its name by now, as the week's width changes where messages stand.
+      if (boxes.get(name) === box) boxes.delete(name)
     }
-  )
-  const fade = useAnimatedStyle(() => ({ opacity: shade.value }))
+  }, [boxes, name])
   return (
-    <Animated.View aria-hidden={going} style={fade}>
-      {children}
-    </Animated.View>
+    // Never flattened away on Android: the week measures where it stands.
+    <View ref={own} collapsable={false} style={styles.message}>
+      <Text testID="week-error" accessibilityRole="alert" style={styles.error}>
+        {text}
+      </Text>
+    </View>
   )
 }
-
-/** The message under a refused time, which comes and goes on its own. */
-const WeekMessage = React.memo(function WeekMessage({
-  error,
-  inCard
-}: WeekMessageProps): React.ReactElement {
-  const styles = getStyles(useTheme())
-  // The message fades out where it stands, and only then gives up its space:
-  // the space closing would cut it before it was seen to fade, and with Reduce
-  // Motion a card cuts what is drawn past its own end.
-  const [fading, setFading] = useState('')
-  const message = error !== '' ? error : fading
-  if (fading !== message) setFading(message)
-  const faded = useCallback(() => {
-    setFading('')
-  }, [])
-  const line = (
-    <GoingFade going={error === ''} onGone={faded}>
-      <CrossFade of={message}>
-        <Text
-          testID="week-error"
-          accessibilityRole="alert"
-          style={styles.error}
-        >
-          {message}
-        </Text>
-      </CrossFade>
-    </GoingFade>
-  )
-  return (
-    <Reveal shown={message !== ''} waits>
-      {inCard ? <CardContent>{line}</CardContent> : line}
-    </Reveal>
-  )
-})
 
 /**
  * A day's button: `Mon` … `Sun` in `Button`'s compact pill shell, a switch
@@ -932,9 +941,15 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor,
     borderStyle: 'dashed' as const
   },
+  message: {
+    padding: theme.rem(theme.spaceXsRem),
+    borderRadius: theme.rem(theme.radiusRem),
+    backgroundColor: theme.cardBackgroundColor
+  },
   error: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
+    lineHeight: theme.rem(MESSAGE_LINE_REM),
     color: theme.dangerColor
   }
 }))

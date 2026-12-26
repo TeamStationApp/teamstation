@@ -54999,6 +54999,103 @@
       "file": "e2e/tests/schedule/auto-scheduler/practice-only-field.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/refused-time-keyboard#above-keyboard",
+      "title": "On a phone, a time a week of hours refuses says why directly under its field, both between the header and the keyboard, wherever the focus goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/WeekScheduleFrame.tsx",
+        "src/app/components/GridNumberCell.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/screens/LeagueFieldTimesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/refused-time-keyboard",
+      "file": "e2e/tests/schedule/auto-scheduler/refused-time-keyboard.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/refused-time-keyboard#league-hours",
+      "title": "On a phone, a time a week of hours refuses says why directly under its field, both between the header and the keyboard, wherever the focus goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/WeekScheduleFrame.tsx",
+        "src/app/components/GridNumberCell.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/screens/LeagueFieldTimesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/refused-time-keyboard",
+      "file": "e2e/tests/schedule/auto-scheduler/refused-time-keyboard.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/run-fields#unclaimed-field",
       "title": "A division's run takes a field of a venue nobody has claimed, builds and publishes on it, and keeps it listed once unchecked",
       "kind": "e2e",
