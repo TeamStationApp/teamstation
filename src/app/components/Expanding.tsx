@@ -322,7 +322,9 @@ export function Expanding({
  * from nothing would learn its padding's height alone, ease to that, and
  * jump to its full height at the end.
  */
-export const clipping = { overflow: web ? 'hidden' : 'scroll' } as const
+export const clipping = {
+  overflow: Platform.OS === 'web' ? 'hidden' : 'scroll'
+} as const
 const clipWeb = { overflow: 'hidden' } as const
 const clipPhone = { overflow: 'scroll' } as const
 
@@ -338,7 +340,7 @@ const freed = { position: 'absolute', top: 0, left: 0, right: 0 } as const
  * one would never learn how high its content is: it keeps a sliver, less
  * than a pixel.
  */
-export const LEAST_HEIGHT = web ? 0 : 0.1
+export const LEAST_HEIGHT = Platform.OS === 'web' ? 0 : 0.1
 const LEAST_PHONE_HEIGHT = 0.1
 
 /** One item of `useKept`: shut while it collapses after it was taken away. */
