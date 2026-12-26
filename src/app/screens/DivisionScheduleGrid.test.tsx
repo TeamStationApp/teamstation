@@ -348,7 +348,12 @@ describe('the division schedule grid', () => {
       [
         'Auto-schedule Demo Regular',
         'Demo Regular Preferred days: Weekend'
-      ].map(label => find(label)!.getAttribute('aria-disabled') === 'true')
+      ].map(
+        label =>
+          document
+            .querySelector(`[aria-label="${label}"]`)!
+            .getAttribute('aria-disabled') === 'true'
+      )
     expect(locked()).deep.equals([false, false])
     const { drawn, stop } = gridDraws()
     try {

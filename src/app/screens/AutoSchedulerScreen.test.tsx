@@ -1539,7 +1539,9 @@ describe('the Auto-Scheduler setup', () => {
         await tapLabel('Auto-schedule East Fall')
         // Each league's boxes and toggles wait for it, and no grid is drawn.
         const waits = (label: string): string | null =>
-          find(label)!.getAttribute('aria-disabled')
+          document
+            .querySelector(`[aria-label="${label}"]`)!
+            .getAttribute('aria-disabled')
         expect(waits('Auto-schedule Demo Regular')).equals('true')
         expect(waits('Demo Regular Preferred days: Weekend')).equals('true')
         expect(drawn).deep.equals([])
@@ -1551,7 +1553,7 @@ describe('the Auto-Scheduler setup', () => {
         expect(drawn).deep.equals(['sea_e', 'sea_f'])
         drawn.length = 0
         // A number saved in the run's own league.
-        await tapLabel('Demo Regular Total games: 4')
+        await tapLabel('Demo Regular Total games: 3')
         await fill('Edit Demo Regular Total games', '6')
         await act(async () => {
           document.querySelector('input')!.blur()
