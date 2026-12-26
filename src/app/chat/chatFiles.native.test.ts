@@ -213,15 +213,35 @@ describe('attachments on a phone', function () {
         { assets: [{ uri: 'file:///tmp/empty-capture.jpg' }] }
       ]) {
         camera = result
-        await assert.rejects(
-          twin.pickFiles('camera'),
-          /attachment could not be opened/
-        )
+        await assert.rejects(twin.pickFiles('camera'), /Could not open file/)
       }
     } finally {
       os = previous
       permission = 'granted'
       camera = {}
+    }
+  })
+
+  it('names what the picker made a name up for by what it is', async () => {
+    const id = '0B8F3E52-97C1-4A53-8E0D-2C1F9A7B6D4E'
+    for (const [fileName, type, name] of [
+      [`${id}.jpg`, 'image/jpg', 'Photo.jpg'],
+      [`${id.toLowerCase()}.heic`, 'image/heic', 'Photo.heic'],
+      [`${id}.mov`, 'video/quicktime', 'Video.mov'],
+      [id, 'image/jpg', 'Photo'],
+      // Android's: the number of its row in the library.
+      ['334.mp4', 'video/mp4', 'Video.mp4'],
+      ['1000000334.jpg', 'image/jpeg', 'Photo.jpg'],
+      ['334', 'image/png', 'Photo'],
+      ['20261224_101500.jpg', 'image/jpeg', '20261224_101500.jpg'],
+      ['IMG_1234.mov', 'video/quicktime', 'IMG_1234.mov'],
+      [`Team ${id}.jpg`, 'image/jpg', `Team ${id}.jpg`]
+    ]) {
+      files.set('/tmp/picked', b64([1]))
+      library = { assets: [{ uri: 'file:///tmp/picked', type, fileName }] }
+      const [picked] = await twin.pickFiles('photos')
+      expect(picked.fileName).equals(name)
+      expect(picked.contentType).equals(type)
     }
   })
 
@@ -254,12 +274,19 @@ describe('attachments on a phone', function () {
       {
         bytes: new Uint8Array([4]),
         contentType: 'application/octet-stream',
-        fileName: 'photo',
+        fileName: 'Video',
         durationMs: 12500
       }
     ])
     expect(log[0]).equals('library {"mediaType":"mixed","selectionLimit":1}')
     expect(log).includes('read /tmp/IMG 1.jpg base64')
+
+    log.length = 0
+    expect(
+      await twin.pickFiles('photos', 10, AbortSignal.abort()),
+      'stopped, it reads nothing more'
+    ).deep.equals([])
+    expect(log.some(line => line.startsWith('read'))).equals(false)
 
     library = { didCancel: true }
     expect(await twin.pickFiles('photos')).deep.equals([])
@@ -301,6 +328,10 @@ describe('attachments on a phone', function () {
       'read /cache/Roster_1_.pdf base64',
       'unlink /cache/Roster_1_.pdf'
     ])
+    // A document's name is its own, a number or not.
+    files.set('content://doc/2', b64([9]))
+    documents = [{ uri: 'content://doc/2', name: '334.mp4', type: 'video/mp4' }]
+    expect((await twin.pickFiles('files'))[0].fileName).equals('334.mp4')
     documents = [{ uri: 'content://doc/unreadable', name: null, type: null }]
     let refused: unknown
     await twin.pickFiles('files').catch((error: unknown) => {

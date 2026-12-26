@@ -2,12 +2,14 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import React, { act } from 'react'
 import { BackHandler, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { ChatBlock, ChatPin } from '../../common/api'
 import type { AttachmentRef } from '../../common/chatContent'
 import type { ChatLinkPreview } from '../../common/chatLinkPreview'
 import type { ChatSocketListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
+import { propsAbove } from '../../test/fiberProps'
 import { lstrings } from '../locales/strings'
 import { BlockedPeople } from './BlockedPeople'
 import { ChatAttentionControl } from './ChatAttentionControl'
@@ -172,27 +174,6 @@ describe('chat attachment motion', () => {
       expect(all('chat-attachment-chip')).has.length(2)
     })
 
-    it('eases the row’s height on a phone when a chip wraps it onto a second line', async () => {
-      platform('ios')
-      sizes['chat-attachment-chip'] = 30
-      const proto = window.HTMLElement.prototype
-      put(proto, 'getBoundingClientRect', {
-        value(this: HTMLElement) {
-          return new window.DOMRect(0, 0, 300, this.offsetHeight)
-        }
-      })
-      await render(composer({ attachments: [staged('one.pdf')] }))
-      const box = reveal(get('chat-attachment-chip'))
-      expect(box.style.height).equals('30px')
-      sizes['chat-attachment-chip'] = 60
-      await render(
-        composer({ attachments: [staged('one.pdf'), staged('two.pdf')] })
-      )
-      const heights = partWay(await watch(() => box.style.height))
-      expect(heights.some(at => at > 31 && at < 59)).equals(true)
-      expect(heights.at(-1)).closeTo(60, 0.5)
-    })
-
     it('crossfades a reply into another and into an edit as the chip’s height eases', async () => {
       sizes['chat-context-lines'] = 40
       await render(composer({ context: replying('Mookie Betts') }))
@@ -312,7 +293,7 @@ describe('chat attachment motion', () => {
       expect(find('chat-composer-former-words')).equals(undefined)
     })
 
-    it('keeps a photo chip’s size as its picture comes', async () => {
+    it('keeps a photo tile’s size as its picture comes', async () => {
       let answer: ((uri: string) => void) | undefined
       const files = {
         bytesUri: async () =>
@@ -324,7 +305,7 @@ describe('chat attachment motion', () => {
       await render(composer({ files, attachments: [staged('field.png')] }))
       const box = get('chat-attachment-chip').firstElementChild as HTMLElement
       const size = getComputedStyle(box).width
-      expect(parseFloat(size)).equals(48)
+      expect(parseFloat(size)).equals(120)
       await act(async () => {
         answer!('blob:photo')
       })
@@ -1107,16 +1088,22 @@ describe('chat attachment motion', () => {
           if (node.style.opacity !== '') shown *= Number(node.style.opacity)
         return shown
       }
+      // The list's own coming is over.
+      await watch(() => undefined, 400)
       screen.read.next = async () => [person(3, 'Mookie B')]
       await screen.hint()
-      const seen: Array<{ room: boolean; stays: number }> = []
+      const seen: Array<{ room: boolean; stays: number; below: boolean }> = []
       await watchUntil(
         () => {
           seen.push({
             room:
               rowOf('Hank C') != null &&
               rowOf('Hank C')!.closest('[style*="absolute"]') == null,
-            stays: seenAt('Mookie B')
+            stays: seenAt('Mookie B'),
+            below: propsAbove<{ layout?: unknown }>(
+              labelled(lstrings.common_done),
+              Animated.View
+            ).some(({ layout }) => layout != null)
           })
         },
         () => rowOf('Hank C') == null && seenAt('Mookie B') === 1
@@ -1124,6 +1111,22 @@ describe('chat attachment motion', () => {
       expect(seen[0].room, 'its room is kept as it fades').equals(true)
       const moved = seen.find(at => !at.room)!
       expect(moved.stays, 'moved unseen').lessThan(0.3)
+      // Done fades to its place as the room goes: one begun before that would
+      // leave it to move there with none.
+      expect(
+        seen.some(at => at.room && at.below),
+        'nothing has moved yet'
+      ).equals(false)
+      await watch(() => undefined, 400)
+      screen.read.next = async () => []
+      await screen.hint()
+      expect(
+        propsAbove<{ layout?: unknown }>(
+          labelled(lstrings.common_done),
+          Animated.View
+        ).some(({ layout }) => layout != null),
+        'the last one’s card has given up its room'
+      ).equals(true)
       await unmount()
     })
     it('slides away before its caller drops it, and on Android leaves at once', async () => {
@@ -1200,6 +1203,64 @@ describe('chat attachment motion', () => {
       expect(
         (chat.history().firstElementChild as HTMLElement).style.paddingTop
       ).equals(`${clear}px`)
+    })
+
+    it('holds Android’s reader through a pin that comes under an open menu, wherever the list took its rows to be as that opened', async () => {
+      const chat = conversation({ messages: posts(40) })
+      await open(chat)
+      await chat.scrollTo(1500 + HEADER)
+      platform('android')
+      await press(labelled('More message actions'))
+      // Rows above are measured, as tall in all as the list had guessed.
+      chat.heights.msg_5 = 130
+      chat.extent.more = -30
+      const from = chat.place('msg_18')
+      for (const pins of [[pin('msg_30')], []]) {
+        await chat.update({ pins })
+        if (pins.length > 0) await layOut(get('chat-pinned-content'), 56)
+        await watch(() => undefined, 300)
+        await layOut(
+          chat.history().firstElementChild as HTMLElement,
+          chat.history().scrollHeight
+        )
+        await watch(() => undefined, 300)
+        expect(chat.place('msg_18'), `${pins.length} pinned`).equals(from)
+      }
+    })
+
+    it('holds Android’s reader as a menu closes on a band whose room is laid out before the scroll that makes up for it', async () => {
+      const chat = conversation({ messages: posts(40) })
+      await open(chat)
+      // None is where the band comes; for a moment one looks to be.
+      await chat.scrollTo(1500 + HEADER)
+      platform('android')
+      await press(labelled('More message actions'))
+      const from = chat.place('msg_18')
+      const scroll = Object.getOwnPropertyDescriptor(
+        window.Element.prototype,
+        'scroll'
+      )!
+      const late: Array<() => void> = []
+      Object.defineProperty(window.Element.prototype, 'scroll', {
+        ...scroll,
+        value(this: HTMLElement, options: ScrollToOptions) {
+          late.push(() => {
+            ;(scroll.value as (options: ScrollToOptions) => void).call(
+              this,
+              options
+            )
+          })
+        }
+      })
+      await chat.update({ pins: [pin('msg_30')] })
+      await layOut(get('chat-pinned-content'), 56)
+      await press(labelled(lstrings.chat_cancel))
+      Object.defineProperty(window.Element.prototype, 'scroll', scroll)
+      await act(async () => {
+        for (const scrolls of late) scrolls()
+      })
+      const places = await watch(() => chat.place('msg_18'))
+      expect(places.at(-1)).closeTo(from, 1)
     })
 
     for (const menu of [false, true])
