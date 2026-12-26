@@ -209,6 +209,26 @@ describe('the search for leagues to schedule with', () => {
     expect(document.activeElement).equals(input())
   })
 
+  it('adds nothing with Enter until what was typed last is answered', async () => {
+    await show(fake().client)
+    await fill(FIELD, 'east')
+    await settle(30)
+    expect(cards()).deep.equals([['Eastside', true]])
+    // Typed over, the last answer's leagues stand until the next one comes.
+    const { answer } = server
+    server.answer = undefined
+    await fill(FIELD, 'north')
+    expect(cards()).deep.equals([['Eastside', true]])
+    expect(await key('Enter')).equals(true)
+    expect(added()).deep.equals([])
+    server.answer = answer
+    await fill(FIELD, 'norths')
+    await settle(30)
+    expect(cards()).deep.equals([['Northside', true]])
+    await key('Enter')
+    expect(added()).deep.equals(['Northside'])
+  })
+
   it('lists a league with no season, which neither a tap nor the keyboard adds', async () => {
     const { client } = fake()
     server.answer = () => ({

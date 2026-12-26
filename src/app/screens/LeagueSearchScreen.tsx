@@ -246,8 +246,11 @@ export function LeagueSearchScreen({
       return true
     }
     if (key !== 'Enter') return false
+    // Until what was typed last is answered, the results on show are of what
+    // was typed before it.
+    const current = answer?.seq === latest.current
     const choice = choices.at(at)
-    if (run.loaded && choice != null) add(choice)
+    if (run.loaded && current && choice != null) add(choice)
     return true
   }
   const field = (
