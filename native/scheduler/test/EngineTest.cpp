@@ -880,6 +880,11 @@ std::map<std::string, Tally> checked(const Run& run, const json::Value& option) 
       CHECK(game.day >= parseDate(division->startsOn));
       CHECK(game.day <= parseDate(division->endsOn));
       for (const std::string& date : division->blackouts) CHECK(game.day != parseDate(date));
+      CHECK(std::any_of(division->windows.begin(), division->windows.end(),
+                        [&](const fixtures::Period& period) {
+                          return game.day >= parseDate(period.from) &&
+                                 (period.until.empty() || game.day <= parseDate(period.until));
+                        }));
     }
     teams[game.home].games++;
     teams[game.away].games++;
@@ -1095,6 +1100,55 @@ TEST_CASE("dates that never overlap leave the crossovers unmet, never refused") 
     CHECK(fixtures::text(line->find("rule")) == "noSharedTimes");
   }
   CHECK(fixtures::number(built.find("groups")->array.front().find("placed")) == 0);
+}
+
+TEST_CASE("a visitor never plays between its own division's date windows") {
+  Run run = fixtures::twoLeagues(4, 6, 2);
+  const std::vector<fixtures::Hours> open = run.divisions[2].windows.front().hours;
+  // The days on Westside's field that an Eastside team is free to visit.
+  const auto visits = [&run] {
+    const auto context = fixtures::context(run);
+    const DivisionContext& west = context->divisions[0];
+    const std::vector<uint8_t>* free = west.freeOf(context->input->teams.find("tem_eastmajors_1"));
+    REQUIRE(free != nullptr);
+    std::set<int> days;
+    for (const Slot& slot : west.slots)
+      if ((*free)[static_cast<size_t>(slot.index)] == kFree) days.insert(slot.point.day);
+    return days;
+  };
+  const std::set<int> all = visits();
+  const int march31 = parseDate("2027-03-31");
+  const int may1 = parseDate("2027-05-01");
+  REQUIRE(all.count(march31 + 1) == 1);
+
+  // March, then May on: no visit in April, and each other day as before.
+  run.divisions[2].windows = {{"2027-05-01", "", open}, {"2027-03-01", "2027-03-31", open}};
+  std::set<int> outside;
+  for (const int day : all)
+    if (day <= march31 || day >= may1) outside.insert(day);
+  CHECK(outside.count(march31) == 1);
+  CHECK(outside.count(may1) == 1);
+  CHECK(visits() == outside);
+  run.divisions[2].blackouts = {"2027-03-31"};
+  outside.erase(march31);
+  CHECK(visits() == outside);
+  // A division with no windows is held to its dates and blackout days alone.
+  run.divisions[2].windows.clear();
+  std::set<int> dates = all;
+  dates.erase(march31);
+  CHECK(visits() == dates);
+
+  // Westside plays in April only: neither can visit the other.
+  run.divisions[2].blackouts.clear();
+  run.divisions[2].windows = {{"2027-03-01", "2027-03-31", open}, {"2027-05-01", "", open}};
+  run.divisions[0].windows = {{"2027-04-01", "2027-04-30", open}};
+  const json::Value built = fixtures::build(run);
+  const json::Value& option = firstOption(built);
+  for (const auto& [team, tally] : checked(run, option)) CHECK(tally.crossovers() == 0);
+  const auto lines = unmetOf(option, "interleague");
+  CHECK(lines.size() == 8);
+  for (const json::Value* line : lines)
+    CHECK(fixtures::text(line->find("rule")) == "noSharedTimes");
 }
 
 TEST_CASE("divisions of nothing but crossovers that never overlap are blocked, with the cause") {

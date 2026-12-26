@@ -117,6 +117,19 @@ bool contains(const std::vector<int>& values, int value) {
   return std::find(values.begin(), values.end(), value) != values.end();
 }
 
+// `DivisionContext::playDays`: the days of its date windows but its blackout
+// days, as the server's rules read them. With no date windows, all its dates
+// count: it has no games of its own, and the app builds no run with it.
+std::vector<uint8_t> playDaysOf(const Settings& settings) {
+  std::vector<uint8_t> days;
+  for (int day = settings.startsOn; day <= settings.endsOn; ++day) {
+    const bool within =
+        settings.windows.empty() || periodOn(settings.windows, day) != nullptr;
+    days.push_back(within && !contains(settings.blackouts, day) ? 1 : 0);
+  }
+  return days;
+}
+
 // divisionZones: the selected fields' zones, or the first field's, or UTC.
 std::vector<std::string> divisionZones(const Input& input,
                                      const Settings& settings) {
@@ -374,6 +387,7 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
     out.teams = division.participants;
     out.zones = divisionZones(*input, division.settings);
     out.bufferMs = division.settings.bufferMinutes * kMinute;
+    out.playDays = playDaysOf(division.settings);
     divisionSlots(*input, division, static_cast<int>(index), clock, out);
     groupSlots(out);
     out.firstDay = INT32_MAX;
@@ -589,13 +603,10 @@ bool Occupancy::runsInto(const std::unordered_map<int, DayBuckets>& holds,
 
 uint8_t Occupancy::teamAvailability(const DivisionContext& division, int team,
                                     const Slot& slot) const {
-  // A visitor plays only on its own division's dates too.
-  if (const int own = context_.visitsFrom(team, division.index); own >= 0) {
-    const Settings& settings = context_.input->divisions[own].settings;
-    if (slot.point.day < settings.startsOn || slot.point.day > settings.endsOn ||
-        contains(settings.blackouts, slot.point.day))
-      return kBusy;
-  }
+  // A visitor plays only on its own division's days too.
+  if (const int own = context_.visitsFrom(team, division.index);
+      own >= 0 && !context_.divisions[own].playsOn(slot.point.day))
+    return kBusy;
   const TeamLimits limits = context_.limitsFor(division, team);
   const auto buckets = teams_.find(team);
   if (buckets != teams_.end())

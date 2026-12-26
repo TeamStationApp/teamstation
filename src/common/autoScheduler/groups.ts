@@ -1,3 +1,4 @@
+import { periodOn } from '../fieldAvailability'
 import {
   divisionSlotsSteps,
   type DivisionWindow,
@@ -245,13 +246,22 @@ function* candidateCountSteps(
   return chosen.size
 }
 
-/** Every pairing of a visitor with an on-grid slot on a day its own division plays. */
+/**
+ * Every pairing of a visitor with an on-grid slot on a day its own division
+ * plays (`playDaysOf`, native/scheduler/Context.cpp).
+ */
 function visits(home: Member, away: Member): number {
-  const { startsOn, endsOn, blackouts } = away.division.settings
+  const { startsOn, endsOn, blackouts, windows } = away.division.settings
   const closed = new Set(blackouts)
   let slots = 0
   for (const [date, starts] of home.gridOn)
-    if (date >= startsOn && date <= endsOn && !closed.has(date)) slots += starts
+    if (
+      date >= startsOn &&
+      date <= endsOn &&
+      !closed.has(date) &&
+      (windows.length === 0 || periodOn(windows, date) != null)
+    )
+      slots += starts
   const visitors = away.teams.filter(
     team => !home.division.participants.includes(team)
   ).length

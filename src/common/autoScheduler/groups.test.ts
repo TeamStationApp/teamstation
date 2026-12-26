@@ -98,6 +98,21 @@ describe('division groups: the size of a run’s model', function () {
     expect(runColumns(run)).equals(300 + 256 + 2 * 4 * 256)
   })
 
+  it('counts no visitor between its own division’s date windows', function () {
+    const run = manyLeagues([2, 2], 4, 2)
+    const { settings } = run.divisions[1]
+    const [{ hours }] = settings.windows
+    // March, then May on: 45 of the 75 days of 4 slots.
+    settings.windows = [
+      { from: '2027-05-01', hours },
+      { from: '2027-03-01', until: '2027-03-31', hours }
+    ]
+    expect(runColumns(run)).equals(300 + 180 + 2 * 4 * 180)
+    // With no windows it hosts nothing, and its own dates alone hold it.
+    settings.windows = []
+    expect(runColumns(run)).equals(300 + 4 * 300)
+  })
+
   it('counts only the teams of a partial run, and a field no league’s times open as nothing', function () {
     const run = twoLeagues()
     const all = runColumns(run)
