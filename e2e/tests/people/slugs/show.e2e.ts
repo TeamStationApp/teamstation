@@ -810,7 +810,7 @@ const FILMS: Record<
     ['player', 'the player comes', 2]
   ],
   'late-sections': [
-    ['team', 'they ask for membership from Stats', 3],
+    ['team', 'they ask for membership from Stats', 4],
     ['team', 'a reply is refused', 3],
     ['player', 'a request to be a guardian is refused', 4],
     ['person', 'a role is refused', 2],
@@ -827,7 +827,7 @@ const FILMS: Record<
     ['division-settings', 'the range is refused', 2],
     ['account', 'the password form opens', 7]
   ],
-  'time-frame-dialog': [['division-settings', 'the time frame opens', 12]],
+  'time-frame-dialog': [['division-settings', 'the time frame is left', 11]],
   'person-states': [['users', 'the search fails', 5]],
   'name-saved-toast': [
     ['account', 'the refusal goes, with the next save held', 2]

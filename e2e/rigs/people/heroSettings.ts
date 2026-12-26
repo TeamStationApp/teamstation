@@ -18,6 +18,8 @@ const LONG =
 /** As long, with the manager's own initials, which the app's header draws. */
 const LONG_PERSON =
   'Babe Thunderbird Hawk of the Valley and the Meadows beyond the Old River'
+/** What the team is called before its settings rename it, and after. */
+const TEAM = 'Hawks'
 /** The reader's own picture in the app's header, which says who they are. */
 const HEADER = [/^Account, /]
 const settingsOf = (kind: string, id: string): string =>
@@ -185,13 +187,29 @@ export const teamSettings: HeroChanges = ({
   return named('Team settings', [
     answered('the cards come', 'group-read', 'Team Details', async on => {
       await on.hold('group-read')
-      await on.hold('group-people')
-      await on.hold('game-requests')
       await on.open(address, 'manager')
       await on.sees('Loading…')
     }),
-    answered('the game proposals come', 'game-requests', 'Game proposals'),
-    answered('the people come above them', 'group-people', invited),
+    answered(
+      'the game proposals come',
+      'game-requests',
+      'Game proposals',
+      async on => {
+        await on.hold('game-requests')
+        await on.open(address, 'manager')
+        await on.sees(invited)
+      }
+    ),
+    answered(
+      'the people come above them',
+      'group-people',
+      invited,
+      async on => {
+        await on.hold('group-people')
+        await on.open(address, 'manager')
+        await on.sees('Game proposals')
+      }
+    ),
     answered(
       'the people cannot be read',
       'group-people',
@@ -364,22 +382,16 @@ export const divisionSettings: HeroChanges = ({
     await on.gone('Use this range')
   }
   return named('Division settings', [
-    // Reanimated puts the dialog at the start of its scale later in the frame
-    // that draws it, once the checker has read it whole: so it is flagged.
-    inSheet({
-      label: 'the time frame opens',
+    // Its opening is filmed and not judged: Reanimated puts the dialog at the
+    // start of its scale later in the frame that draws it, once the checker
+    // has read it whole.
+    {
+      label: 'the time frame is left',
       before: async on => {
         await on.open(settingsOf('division', division.id), 'manager')
         await on.sees('Division Details')
-        await on.near(division.place)
+        await frame(on)
       },
-      act: async on => {
-        await on.tap(division.place)
-        await on.sees('Use this range')
-      }
-    }),
-    {
-      label: 'and is left',
       act: async on => {
         await on.tap('Cancel')
         await on.gone('Use this range')
@@ -444,7 +456,9 @@ export const divisionSettings: HeroChanges = ({
       },
       ignore: DIALOG
     },
-    privacy(privacyRow),
+    // Unseen as its words change, the row is a line shorter at once, and so
+    // its chevron higher; the page, scrolled to its end, then moves down.
+    { ...privacy(privacyRow), ignore: [...DIALOG, 'chevron_right'] },
     ...givenUp(
       'a competing team’s leaving',
       `End participation for ${opponent.name}`,
@@ -456,7 +470,6 @@ export const divisionSettings: HeroChanges = ({
 
 export const account: HeroChanges = ({
   people,
-  team,
   opponent,
   blocked,
   apiKey,
@@ -523,7 +536,7 @@ export const account: HeroChanges = ({
       async on => {
         // The page's last sections.
         await on.sees(apiKey)
-        await on.sees(team.name)
+        await on.sees(opponent.name)
       }
     ),
     {
@@ -637,7 +650,6 @@ export const account: HeroChanges = ({
       label: 'the affiliations come',
       before: async on => {
         await on.hold('affiliations')
-        await on.hold('api-keys')
         await on.open('/account', 'manager')
         await on.sees('Save name')
       },
@@ -646,7 +658,11 @@ export const account: HeroChanges = ({
         await on.sees(opponent.name)
       }
     },
-    answered('the API keys come', 'api-keys', apiKey),
+    answered('the API keys come', 'api-keys', apiKey, async on => {
+      await on.hold('api-keys')
+      await on.open('/account', 'manager')
+      await on.sees(opponent.name)
+    }),
     inSheet({
       label: 'one is unfollowed',
       before: async on => {
@@ -690,7 +706,7 @@ export const account: HeroChanges = ({
         await on.asksForNotifications()
         // What is above it has come, so it stays where it is brought.
         await on.sees(apiKey)
-        await on.sees(team.name)
+        await on.sees(TEAM)
         await on.near(messages, 'switch')
         await on.tap(messages, 'switch')
         await on.open('/', 'manager')
@@ -698,7 +714,7 @@ export const account: HeroChanges = ({
         await on.tap(`Account, ${renamed}`)
         await on.tap('Account')
         await on.sees(apiKey)
-        await on.sees(team.name)
+        await on.sees(TEAM)
         await on.near('Allow notifications on this device')
       },
       act: async on => {

@@ -100,6 +100,23 @@ describe('a view that grows open and collapses shut', function () {
     }
   })
 
+  it('takes no focus while a quiet one shuts, so nothing scrolls it', async function () {
+    const view = (open: boolean, quiet = true): React.ReactElement => (
+      <Expanding testID="shuts" open={open} quiet={quiet}>
+        <Text>Row</Text>
+      </Expanding>
+    )
+    await draw(view(true))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(false)
+    await draw(view(false))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(true)
+    await draw(view(true))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(false)
+    // One that is not quiet is left as it was.
+    await draw(view(false, false))
+    expect(drawn('shuts')!.hasAttribute('inert')).eq(false)
+  })
+
   it('draws what the screen first shows at once, and keeps it drawn while it collapses', async function () {
     const view = (open: boolean, label: string): React.ReactElement => (
       <Expanding testID="grows" open={open} gap={10}>

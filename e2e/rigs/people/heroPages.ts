@@ -15,6 +15,18 @@ import {
  * and puts the page in its place in one frame once it has landed.
  */
 const FIRST_VISIT = ['Loading']
+/** What the Chats tab draws: its words, and a row for each chat there is. */
+const CHATS = [
+  /^entity-chat/,
+  'CHATS',
+  'No chats available.',
+  'emblem',
+  'chat',
+  'chevron_right',
+  'Fans',
+  'Members',
+  'Staff'
+]
 /** Player Settings' own lines, which stand still under Reduce Motion. */
 const OWN_LINES = 'Reveal'
 /** The replies' own pill, `EventRsvpPill`, swaps its middle words. */
@@ -34,21 +46,33 @@ export const teamPage: HeroChanges = ({
       'standings',
       '1st',
       async on => {
-        for (const kind of [
-          'team-games',
-          'standings',
-          'scope-invites',
-          'sponsor-rows'
-        ])
-          await on.hold(kind)
+        await on.hold('team-games')
+        await on.hold('standings')
         await on.open(`${path}?tab=schedule`, 'manager')
         await on.waits('team-games')
         await on.release('team-games')
       }
     ),
-    answered('the gear comes', 'scope-invites', 'settings'),
+    // Each late part on a page of its own: the app gives a read ten seconds
+    // before it takes itself to be offline.
+    answered('the gear comes', 'scope-invites', 'settings', async on => {
+      await on.hold('scope-invites')
+      await on.open(`${path}?tab=schedule`, 'manager')
+      await on.sees('Demo Park')
+      await on.sees('1st')
+    }),
     {
-      ...answered('the sponsored rows come', 'sponsor-rows', 'Demo Outfitters'),
+      ...answered(
+        'the sponsored rows come',
+        'sponsor-rows',
+        'Demo Outfitters',
+        async on => {
+          await on.hold('sponsor-rows')
+          await on.open(`${path}?tab=schedule`, 'manager')
+          await on.sees('Demo Park')
+          await on.sees('1st')
+        }
+      ),
       ignore: TAB_BAR
     },
     {
@@ -63,11 +87,18 @@ export const teamPage: HeroChanges = ({
         await on.tap('Chats', 'tab')
         await on.gone('Loading…')
       },
-      ignore: [...FIRST_VISIT, 'entity-chats', 'CHATS', 'No chats available.']
+      ignore: [...FIRST_VISIT, ...CHATS]
     },
     {
       label: 'and the schedule again',
       cuts: 'TabPages',
+      before: async on => {
+        await on.hold('team-games')
+        await on.open(`${path}?tab=schedule`, 'manager')
+        await on.sees('Loading…')
+        await on.tap('Chats', 'tab')
+        await on.gone('Loading…')
+      },
       act: async on => {
         await on.tap('Schedule', 'tab')
         await on.release('team-games')
@@ -76,7 +107,7 @@ export const teamPage: HeroChanges = ({
       // Leaving, it goes down with the card as the record comes, and is out
       // of sight before the page moves to the next game. The tab's own box is
       // still checked, so a page that moves under it is not missed.
-      ignore: ['entity-chats', 'CHATS', 'No chats available.']
+      ignore: CHATS
     },
     answered(
       'a read that fails opens its line above the pills’ content',
@@ -111,12 +142,16 @@ export const teamPage: HeroChanges = ({
       'Follow',
       async on => {
         await on.hold('follows')
-        await on.hold('standings')
         await on.open(path, 'outsider')
         await on.sees(team.name)
+        await on.sees('1st')
       }
     ),
-    answered('the place opens above Follow', 'standings', '1st'),
+    answered('the place opens above Follow', 'standings', '1st', async on => {
+      await on.hold('standings')
+      await on.open(path, 'outsider')
+      await on.sees('Follow')
+    }),
     {
       label: 'they follow the team, with the answer held',
       before: async on => {
@@ -153,9 +188,22 @@ export const teamPage: HeroChanges = ({
     pressed('the request is refused', 'Send request', FAILED, async on => {
       await on.refuse('relationship-request')
     }),
-    pressed('and sent', 'Send request', 'Membership request sent', async on => {
-      await on.release('relationship-request')
-    }),
+    {
+      label: 'the refusal goes, with the next request held',
+      before: async on => {
+        await on.hold('relationship-request')
+        await on.near('Send request')
+      },
+      act: async on => {
+        await on.tap('Send request')
+        await on.waits('relationship-request')
+      }
+    },
+    answered(
+      'and it is sent',
+      'relationship-request',
+      'Membership request sent'
+    ),
     // The same request, in the sheet that a finished game's Replay opens.
     inSheet(
       pressed(
@@ -181,14 +229,22 @@ export const teamPage: HeroChanges = ({
         }
       )
     ),
+    inSheet({
+      label: 'the refusal goes from it, with the next request held',
+      before: async on => {
+        await on.hold('relationship-request')
+        await on.near('Send request')
+      },
+      act: async on => {
+        await on.tap('Send request')
+        await on.waits('relationship-request')
+      }
+    }),
     inSheet(
-      pressed(
-        'and sent from it',
-        'Send request',
-        'Membership request sent',
-        async on => {
-          await on.release('relationship-request')
-        }
+      answered(
+        'and it is sent from it',
+        'relationship-request',
+        'Membership request sent'
       )
     ),
     // Nobody signed in.
@@ -277,12 +333,16 @@ export const playerPage: HeroChanges = ({ team, people, noGames }) => {
   return named('Player page', [
     answered('the player comes', 'player', player.name, async on => {
       await on.hold('player')
-      await on.hold('player-highlights')
       await on.open(inTeam, 'coach')
-      await on.sees('Loading…')
     }),
     {
       label: 'their highlights come',
+      before: async on => {
+        await on.hold('player-highlights')
+        await on.open(inTeam, 'coach')
+        await on.sees(player.name)
+        await on.waits('player-highlights')
+      },
       act: async on => {
         await on.release('player-highlights')
         await on.gone('Loading…')
@@ -293,23 +353,24 @@ export const playerPage: HeroChanges = ({ team, people, noGames }) => {
       await on.open(`${address}?tab=stats&onTeam=${team.id}`, 'coach')
       await on.sees('Loading…')
     }),
-    inSheet({
-      label: 'a filter leaves no game',
-      before: async on => {
-        await on.tap('Filter stats')
-        await on.sees('Which games?')
-      },
-      act: async on => {
-        await on.tap(noGames)
-        await on.tap('Show these')
-        await on.sees('No games under this filter.')
+    // The filter offers only what has games: an address can name another.
+    answered(
+      'a filter leaves no game',
+      'player-stats',
+      'No games under this filter.',
+      async on => {
+        await on.hold('player-stats')
+        await on.open(
+          `${address}?tab=stats&division=${noGames}&onTeam=${team.id}`,
+          'coach'
+        )
+        await on.sees('Loading…')
       }
-    }),
+    ),
     pressed('and is cleared', 'Show every game', 'Total'),
     answered('the player cannot be read', 'player', FAILED, async on => {
       await on.hold('player', 'fail')
       await on.open(inTeam, 'coach')
-      await on.sees('Loading…')
     }),
     // Somebody who may ask to be their guardian.
     inSheet({
@@ -500,6 +561,8 @@ export const personPage: HeroChanges = ({ team, people }) => {
       label: 'and given',
       before: async on => {
         await on.release('role-give')
+        // The refusal's line has moved it down.
+        await on.near('Songkeeper', 'switch')
       },
       act: async on => {
         await on.tap('Songkeeper', 'switch')
@@ -524,7 +587,8 @@ export const personPage: HeroChanges = ({ team, people }) => {
       label: 'they become head coach in place of another',
       known: true,
       before: async on => {
-        await on.open(pageOf(teammate.userId), 'coach')
+        // A coach cannot replace one who administers the team.
+        await on.open(pageOf(teammate.userId), 'manager')
         await on.near(head, 'switch')
         await on.tap(head, 'switch')
         await on.sees('will replace')
@@ -546,7 +610,9 @@ export const personPage: HeroChanges = ({ team, people }) => {
       act: async on => {
         await on.tap('Confirm removal')
         await on.gone('Remove Coach from')
-      }
+      },
+      // The account button and the sidebar take their dot in one frame.
+      ignore: [/otifications( waiting)?$/]
     }
   ])
 }

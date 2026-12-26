@@ -46,7 +46,7 @@ export interface HeroWorld {
   }
   /** Who has been invited to the team and has not answered. */
   invited: string
-  /** A choice of the statistics' filter that leaves the player no game. */
+  /** A division in which the player has no game. */
   noGames: string
   /** The row that says how players' names show, in a team's and a division's. */
   privacyRow: string
@@ -151,7 +151,7 @@ export const TAB_BAR = [/^tab-/, 'Home', 'Videos', 'Schedule', 'Search', 'Chat']
 /** What the fault server says when it fails a request. */
 export const FAILED = 'The fault server failed this request'
 
-/** A held answer let go, and what shows once it has come. */
+/** A held answer let go, and what shows, and what no longer, once it has come. */
 export const answered = (
   label: string,
   kind: string,
@@ -173,7 +173,8 @@ export const pressed = (
   label: string,
   control: string,
   shows: string,
-  before?: HeroChange['before']
+  before?: HeroChange['before'],
+  gone?: string
 ): HeroChange => ({
   label,
   before: async on => {
@@ -185,6 +186,7 @@ export const pressed = (
     await on.sees(shows)
   }
 })
+    if (gone !== undefined) await on.gone(gone)
 
 /** A change that a sheet comes, goes or is busy in (`HeroChange.known`). */
 export const inSheet = (change: HeroChange): HeroChange => ({

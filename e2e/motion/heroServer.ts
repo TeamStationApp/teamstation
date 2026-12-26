@@ -63,7 +63,7 @@ export const HERO_WORLD: HeroWorld = {
     relative: { userId: at(106), name: 'Honus Wagner', short: 'Honus W' }
   },
   invited: 'demo.guest@example.test',
-  noGames: 'Spring Weekends',
+  noGames: SPRING,
   privacyRow: 'Player Name Privacy',
   blocked: 'Tim R',
   apiKey: 'Demo display',

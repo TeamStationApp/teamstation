@@ -363,9 +363,9 @@ export async function heroWorldOn(
         relative: person('relative', 'Lou Gehrig')
       },
       invited,
-      noGames: 'Winter Weekends',
+      noGames: quiet,
       privacyRow: 'Player Name Privacy',
-      blocked: 'Tim R',
+      blocked: 'Tim Raines',
       apiKey: 'Demo display',
       newAddress: ctx.address('hero-second')
     }
@@ -476,3 +476,10 @@ export class HeroStack extends HeroDriver {
     this.reader = undefined
   }
 }
+    // This browser gives a scroll bar 15 points of the page, so one that comes
+    // or goes moves everything; a phone's lies over it, and so do a Mac's.
+    await this.evaluate(() => {
+      const style = document.createElement('style')
+      style.textContent = '* { scrollbar-width: none !important }'
+      document.head.append(style)
+    })

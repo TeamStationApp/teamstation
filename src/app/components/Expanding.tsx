@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { useLeavingCopy } from './leavingCopy'
 import {
   easeInOutCubic,
   easeOutCubic,
@@ -114,7 +115,9 @@ export function Expanding({
   gentle?: boolean
   /**
    * Out of reach while it shuts: hidden from assistive tech, and it takes no
-   * touch, so a control that is going cannot be pressed.
+   * touch, so a control that is going cannot be pressed. On the web it takes
+   * no focus either: a sheet that closes gives focus back to the button that
+   * opened it, and the browser would scroll the closing box to that button.
    */
   quiet?: boolean
   /**
@@ -267,6 +270,7 @@ export function Expanding({
     opacity: fades ? fade.value : progress.value,
     marginTop: -gap * (1 - progress.value)
   }))
+  const leaving = useLeavingCopy(quiet && !open)
   if (!open && shut) return null
   /**
    * Whether it listens for its content's layout. On a phone a layout event
@@ -279,6 +283,7 @@ export function Expanding({
     <Animated.View
       testID={testID}
       {...(quiet && unreachable(!open))}
+      {...leaving}
       style={[
         style,
         (clipped || resizing) && clipping,

@@ -13,6 +13,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PlayerScreen } from './PlayerScreen'
@@ -67,6 +68,7 @@ async function render(element: React.ReactElement): Promise<void> {
     root!.render(<ThemeProvider>{element}</ThemeProvider>)
     await wait()
   })
+  await motionSettled()
 }
 const text = (): string => host.textContent ?? ''
 const leaves = (): string[] =>
@@ -264,6 +266,7 @@ describe('expanded statistics screens', function () {
       )
       await wait()
     })
+    await motionSettled()
     expect(text()).includes('Synthetic failure')
   })
   it('shares player columns and removes the absent pitching card', async function () {
@@ -290,6 +293,7 @@ describe('expanded statistics screens', function () {
       )
       await wait()
     })
+    await motionSettled()
     expect(text()).not.includes('Pitching').and.not.includes('never pitched')
     expect(text()).includes('Batting')
   })

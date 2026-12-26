@@ -343,6 +343,7 @@ describe('creation and organization interface behavior', () => {
     )
     expect(document.body.textContent).includes('1–4')
     expect(document.body.textContent).includes(
+    await settle()
       'Withdrawal — Demo Guest withdrew'
     )
     expect(document.body.textContent!.match(/Canceled/g)).has.lengthOf(2)
@@ -1390,6 +1391,7 @@ describe('creation and organization interface behavior', () => {
       'No game has a video attached yet.'
     )
     expect(document.body.textContent).not.includes('Manage people')
+    await settle()
     await act(async () => {
       root!.unmount()
     })
