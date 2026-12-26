@@ -638,25 +638,32 @@ export function stoodAfterReload(
 
 /**
  * What is wrong with where a tap played a standing picture on from, by a film
- * of the tap: the first frame that moved is no earlier than the paused one,
- * and no further past it than the film ran since it last stood there, plus a
- * second. The command's own times are no part of it: it can answer long after
+ * of the tap: the first frame that moved is no earlier than the one it stood
+ * at, and no further past it than the film ran since it last stood there, plus
+ * a second. It stands at the paused frame, or up to the platform's
+ * `REDRAW_FRAMES` past it after a return. The command's own times are no part of it: it can answer long after
  * the picture has moved. A film that does not show it stand and then move
  * measured nothing, which is never a pass.
  */
 export function playedFrom(
   paused: readonly CounterReading[],
-  film: readonly CounterReading[]
+  film: readonly CounterReading[],
+  platform: keyof typeof REDRAW_FRAMES
 ): string[] {
   const stood = numbered(paused).at(-1)
   if (stood == null)
     return ['the tap was not measured: no counter read while paused']
   const read = numbered(film)
-  if (read.at(0)?.frame !== stood.frame)
+  const standing = read.at(0)?.frame
+  if (
+    standing == null ||
+    standing < stood.frame ||
+    standing > stood.frame + REDRAW_FRAMES[platform]
+  )
     return [
       `the tap was not measured: the film does not show frame ${stood.frame} before it`
     ]
-  const moved = read.findIndex(one => one.frame !== stood.frame)
+  const moved = read.findIndex(one => one.frame !== standing)
   if (moved === -1)
     return ['the tap was not measured: the film shows no frame that moved']
   const last = read[moved - 1]

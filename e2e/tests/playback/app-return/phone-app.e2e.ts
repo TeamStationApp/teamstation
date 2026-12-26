@@ -779,7 +779,9 @@ class PhoneApp {
       else if (!moved.moving) reasons.push(`${name} did not play after the tap`)
       if (paused != null && film != null)
         reasons.push(
-          ...playedFrom(paused[name], film[name]).map(one => `${name} ${one}`)
+          ...playedFrom(paused[name], film[name], this.platform).map(
+            one => `${name} ${one}`
+          )
         )
     }
     this.judge(step, reasons)

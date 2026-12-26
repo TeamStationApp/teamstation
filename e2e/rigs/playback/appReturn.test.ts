@@ -713,50 +713,87 @@ describe('playedFrom', () => {
 
   it('passes a tap that plays on from the frame it stood at, however late the command answers', () => {
     assert.deepEqual(
-      playedFrom(paused, [...stands, ...playing(RETURN + 1500, 3620, 8)]),
+      playedFrom(
+        paused,
+        [...stands, ...playing(RETURN + 1500, 3620, 8)],
+        'ios'
+      ),
       []
     )
   })
 
   it('allows the film time between the two readings and a second', () => {
     const next = (frame: number): string[] =>
-      playedFrom(paused, [
-        ...stands,
-        at(RETURN + 1200, null),
-        at(RETURN + 1500, frame)
-      ])
+      playedFrom(
+        paused,
+        [...stands, at(RETURN + 1200, null), at(RETURN + 1500, frame)],
+        'ios'
+      )
     assert.deepEqual(next(3690), [])
     assert.match(next(3691).join(), /from frame 3691, past 3690/)
   })
 
   it('fails a jump of two seconds, and one back', () => {
     assert.match(
-      playedFrom(paused, [
-        ...stands,
-        ...playing(RETURN + 1500, 3720, 8)
-      ]).join(),
+      playedFrom(
+        paused,
+        [...stands, ...playing(RETURN + 1500, 3720, 8)],
+        'ios'
+      ).join(),
       /played on from frame 3720, past 3690/
     )
     assert.match(
-      playedFrom(paused, [
-        ...stands,
-        ...playing(RETURN + 1500, 3480, 8)
-      ]).join(),
+      playedFrom(
+        paused,
+        [...stands, ...playing(RETURN + 1500, 3480, 8)],
+        'ios'
+      ).join(),
       /played on from frame 3480, before 3600/
     )
   })
 
   it('has measured nothing without a standing picture before it, or one that moved', () => {
     const unseen = /not measured: the film does not show frame 3600/
-    assert.match(playedFrom(paused, playing(RETURN, 3610, 8)).join(), unseen)
-    assert.match(playedFrom(paused, dark).join(), unseen)
     assert.match(
-      playedFrom(paused, stands).join(),
+      playedFrom(paused, playing(RETURN, 3610, 8), 'ios').join(),
+      unseen
+    )
+    assert.match(playedFrom(paused, dark, 'ios').join(), unseen)
+    assert.match(
+      playedFrom(paused, stands, 'ios').join(),
       /not measured: the film shows no frame that moved/
     )
     assert.match(
-      playedFrom([], stands).join(),
+      playedFrom([], stands, 'ios').join(),
       /not measured: no counter read while paused/
+    )
+  })
+
+  it('takes the frame Android redraws on a return for the paused one, and measures from there', () => {
+    const held = standing(0, 13_459, 4)
+    const from = (
+      stood: number,
+      next: number,
+      platform: 'ios' | 'android'
+    ): string =>
+      playedFrom(
+        held,
+        [...standing(RETURN, stood, 3), at(RETURN + 1500, next)],
+        platform
+      ).join()
+    const unseen = /not measured: the film does not show frame 13459/
+    assert.equal(from(13_460, 13_481, 'android'), '')
+    assert.match(from(13_460, 13_481, 'ios'), unseen)
+    assert.match(from(13_461, 13_481, 'android'), unseen)
+    assert.match(from(13_458, 13_481, 'android'), unseen)
+    assert.equal(from(13_460, 13_550, 'android'), '')
+    assert.match(
+      from(13_460, 13_551, 'android'),
+      /played on from frame 13551, past 13550/
+    )
+    assert.match(
+      from(13_460, 13_459, 'android'),
+      /played on from frame 13459, before 13460/
     )
   })
 })
