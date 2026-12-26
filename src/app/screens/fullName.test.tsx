@@ -14,6 +14,7 @@ import {
   type TeamStationClient
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -39,6 +40,7 @@ async function render(element: React.ReactElement): Promise<void> {
     root!.render(<ThemeProvider>{element}</ThemeProvider>)
     await delay(10)
   })
+  await motionSettled()
 }
 
 async function press(label: string): Promise<void> {
@@ -58,6 +60,7 @@ async function press(label: string): Promise<void> {
     found!.click()
     await delay(10)
   })
+  await motionSettled()
 }
 
 const text = (): string => document.body.textContent ?? ''
