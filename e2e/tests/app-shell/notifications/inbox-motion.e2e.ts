@@ -37,8 +37,8 @@ import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
  * approval's actions replace one another in one frame. The header's dot for
  * waiting notices is the header's own, and goes in one frame with the last of
  * them. A page read on lands plain, also where the reader stands at the list's
- * end. Nor is it motion when the list draws a new card with the elements of
- * one far out of sight.
+ * end, its cards' words with them. Nor is it motion when the list draws a new
+ * card with the elements of one far out of sight.
  *
  * The page's scrollbar is hidden, so it lies over the page as in a phone's
  * browser. A desktop's takes 15 px from every page of the app the moment it
@@ -51,8 +51,12 @@ const INBOX_READ = '/me/notifications(\\?|$)'
 const LINKS = '/chat/links$'
 const NONE = 'No approvals are waiting for you.'
 const SPINNER = '[progressbar]'
+/** The list's end while the next page is being read. */
+const READING_ON = '[data-testid="notifications-end"] [aria-label="Loading"]'
 
-const row = (id: string): string => `[data-testid="notification-row-${id}"]`
+/** How a card's name starts. */
+const CARD = 'notification-row-'
+const row = (id: string): string => `[data-testid="${CARD}${id}"]`
 const ACTIONS = '[data-testid="notification-approval"]'
 
 /** What may change in one frame at one step, and why. */
@@ -80,6 +84,8 @@ const HEADER_DOT: Accepted = {
   why: 'the header’s dot for waiting notices'
 }
 
+const LANDED = 'a page read on lands plain'
+
 /** For a reader who stands at the very end; most often it lands out of sight. */
 const LANDS_PLAIN: Accepted[] = [
   {
@@ -88,9 +94,9 @@ const LANDS_PLAIN: Accepted[] = [
     why: 'a page read on lands plain, and its rows push the end down'
   },
   {
-    elements: ['notification-row-'],
+    elements: [CARD],
     kinds: ['pop-in'],
-    why: 'a page read on lands plain'
+    why: LANDED
   }
 ]
 
@@ -131,6 +137,34 @@ function reused(samples: MotionSamples, f: MotionFlag): boolean {
       boxes[before].join() !== boxes[after].join()
   )
   return moved.length > 0 && moved.every(([, boxes]) => boxes[before]![5] === 0)
+}
+
+/**
+ * Whether what flag `f` names came in the same frame as a card, inside it: the
+ * words of a card the list drew with new elements.
+ */
+function inNewCard(samples: MotionSamples, f: MotionFlag): boolean {
+  const [before, after] = f.frames
+  const came = [...seriesOf(samples)].flatMap(([id, boxes]) => {
+    const box = boxes[after]
+    return boxes[before] === undefined && box !== undefined
+      ? [{ label: samples.tracks[id].label, box }]
+      : []
+  })
+  const cards = came.filter(({ label }) => label.startsWith(CARD))
+  const named = came.filter(({ label }) => f.elements.includes(label))
+  return (
+    named.length > 0 &&
+    named.every(({ box: [left, top, width, height] }) =>
+      cards.some(
+        ({ box: card }) =>
+          left >= card[0] &&
+          top >= card[1] &&
+          left + width <= card[0] + card[2] &&
+          top + height <= card[1] + card[3]
+      )
+    )
+  )
 }
 
 function inboxOf(ctx: HarnessContext, session: WebSession): Inbox {
@@ -179,7 +213,11 @@ function inboxOf(ctx: HarnessContext, session: WebSession): Inbox {
           )?.why ??
           (flag.kind === 'snap' && reused(samples, flag)
             ? 'a new card drawn with the elements of one out of sight'
-            : undefined)
+            : flag.kind === 'pop-in' &&
+                accepted.some(({ why }) => why === LANDED) &&
+                inNewCard(samples, flag)
+              ? `${LANDED}, its words with it`
+              : undefined)
         )
       }
       const flags = report.flags.filter(flag => why(flag) === undefined)
@@ -277,7 +315,7 @@ async function scrolled(
   })
 }
 
-/** Scrolls the page to its end and keeps it there while the end grows open. */
+/** Scrolls the page to its end and keeps it there while its last cards lay out. */
 async function scrollToEnd(inbox: Inbox): Promise<void> {
   await inbox.session.web.evaluate(() => {
     let at: HTMLElement | null = document.querySelector('[role="heading"]')
@@ -425,7 +463,7 @@ async function inboxChanges(ctx: HarnessContext): Promise<void> {
     await m.waitForAnimationToEnd()
     await answers([{ url: 'cursor=', how: 'hold' }])
     await scrollToEnd(inbox)
-    await until('[data-testid="notifications-end"]')
+    await until(READING_ON)
     await sleep(1500)
     await check('end-refused', async () => {
       await answers([{ url: 'cursor=', how: 'refuse' }])
@@ -440,10 +478,12 @@ async function inboxChanges(ctx: HarnessContext): Promise<void> {
       'page-lands',
       async () => {
         await answers([])
-        await until('[data-testid="notifications-end"]', true)
+        await until(READING_ON, true)
       },
       ...LANDS_PLAIN
     )
+    // More pages remain: the end stands open, and empty, for the next.
+    expect(await inbox.has('[data-testid="notifications-end"]')).equals(true)
     const { left, height } = await scrolled(inbox)
     expect(left, 'rows landed below').above(height)
 
@@ -627,18 +667,18 @@ async function singleNotice(ctx: HarnessContext): Promise<void> {
     })
 
     // 2. An answer the server refuses, then one it takes.
+    const answering = 'Somebody is answering this now.'
     await m.mockNetwork({
       url: '*/api/v1/relationship-requests/*/accept',
       method: 'POST',
-      response: json(409, {
-        error: { code: 'conflict', message: 'Somebody is answering this now.' }
-      })
+      response: json(409, { code: 'conflict', message: answering })
     })
     await check(
       'answer-refused',
       async () => {
         await m.tapOn({ text: '^Accept invitation$' })
         await until(part('error'))
+        await says(answering)
       },
       PRESSED
     )
@@ -705,8 +745,23 @@ async function singleNotice(ctx: HarnessContext): Promise<void> {
 const LONG =
   'Somebody else is answering this invitation at this very moment, so your answer was not taken. Read it again before you answer.'
 
-/** How much of the Decline button showed, in every sampled frame. */
-function declineShown(samples: MotionSamples, top: number): number[] {
+/** The top of the button that says `label`. */
+async function topOf({ web }: WebSession, label: string): Promise<number> {
+  return await web.evaluate(
+    (wanted: string) =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="settings-pill-button"]'
+        )
+      ]
+        .find(node => node.textContent === wanted)!
+        .getBoundingClientRect().top,
+    label
+  )
+}
+
+/** How much showed of the button that was at `top`, in every sampled frame. */
+function buttonShown(samples: MotionSamples, top: number): number[] {
   return [...seriesOf(samples)]
     .filter(
       ([id, boxes]) =>
@@ -717,15 +772,91 @@ function declineShown(samples: MotionSamples, top: number): number[] {
     .flatMap(([, boxes]) => boxes.map(box => (box === undefined ? 0 : box[5])))
 }
 
+/** The button that was at `top` was never cut off. */
+function stayedWhole(samples: MotionSamples, top: number, what: string): void {
+  const shown = buttonShown(samples, top)
+  expect(shown.length, `${what}: frames of it`).above(30)
+  expect(Math.min(...shown), `${what}: the least of it that showed`).above(0.99)
+}
+
+/** The button that was at `top` faded before its closing block cut it off. */
+function fadedWhole(samples: MotionSamples, top: number, what: string): void {
+  const fading = [...seriesOf(samples)]
+    .filter(
+      ([id, boxes]) =>
+        samples.tracks[id].label === 'settings-pill-button' &&
+        boxes[0] !== undefined &&
+        Math.abs(boxes[0][1] - top) < 1
+    )
+    .flatMap(([, boxes]) =>
+      boxes.flatMap(box => (box === undefined || box[4] >= 1 ? [] : [box]))
+    )
+  expect(fading.length, `${what}: frames it faded in`).above(1)
+  for (const [, , , , opacity, shown] of fading)
+    if (opacity >= 0.5)
+      expect(shown, `${what}: shown at opacity ${opacity}`).above(0.8)
+}
+
+/**
+ * One notice whose reader may no longer read it: opened slowly, taken away
+ * with the next read, and back with Retry. Its buttons fade with the rest.
+ * `other` is a notice to answer elsewhere, which has the page read again.
+ */
+async function readerRefused(
+  inbox: Inbox,
+  name: string,
+  id: string,
+  other: () => Promise<void>
+): Promise<void> {
+  const { answers, check, says, session, until } = inbox
+  const { m, web } = session
+  const read = `/me/notifications/${id}`
+  await answers([{ url: `${read}$`, how: 'hold' }])
+  await web.evaluate((to: string) => {
+    window.history.pushState({}, '', to)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, `/notifications/${id}`)
+  await says('Loading invitation…')
+  await m.waitForAnimationToEnd()
+  await check(`${name}-loads`, async () => {
+    await answers([])
+    await until(part('answers'))
+  })
+  const refused = 'You may no longer read this invitation.'
+  await m.mockNetwork({
+    url: `*/api/v1${read}`,
+    method: 'GET',
+    response: json(403, { code: 'forbidden', message: refused })
+  })
+  await check(`${name}-forbidden`, async () => {
+    await other()
+    await until(part('answers'), true)
+    await says(refused)
+  })
+  await m.clearNetworkMocks()
+  await check(`${name}-back`, async () => {
+    await m.tapOn({ text: '^Retry invitation$' })
+    await until(part('answers'))
+    await until(part('error'), true)
+  })
+}
+
 /**
  * An open error whose words change for longer ones and for shorter ones, on
- * the list and on one notice: what is below moves with their height. As the
- * notice's saved line opens above its buttons, none of them is cut off.
+ * the list and on one notice: what is below moves with their height, and an
+ * answer refused again leaves it open, as does a read the bell asks for. An
+ * answer that is taken closes the list's, whose Retry fades with the rest. The
+ * last card gone, the list says so below the reason. As
+ * the notice's saved line opens above its buttons, none of them is cut off.
+ * Then `readerRefused`. The list's closing, its last card and `readerRefused`
+ * run under Reduce Motion too.
  */
 async function errorWords(ctx: HarnessContext): Promise<void> {
   const person = await reader(ctx, 'paged')
-  const [asked, other] = await person.pending()
-  expect([asked.canAct, other.canAct]).deep.equals([true, true])
+  const [asked, other, third, fourth, fifth] = await person.pending()
+  expect(
+    [asked, other, third, fourth, fifth].map(({ canAct }) => canAct)
+  ).deep.equals([true, true, true, true, true])
   await clearSignInLimits(ctx)
   const session = await ctx.browser(PHONE_WINDOW)
   const inbox = inboxOf(ctx, session)
@@ -738,6 +869,87 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       method: 'POST',
       response: json(409, { code: 'conflict', message })
     })
+  }
+  const accept = `${row(asked.requestId)} [data-testid="notification-accept"]`
+  /** Has Accept taken, in the page alone, with the list's error open. */
+  const listErrorCloses = async (label: string): Promise<void> => {
+    await m.clearNetworkMocks()
+    await m.mockNetwork({
+      url: '*/api/v1/relationship-requests/*/accept',
+      method: 'POST',
+      response: json(200, { id: asked.requestId, status: 'accepted' })
+    })
+    const retry = await topOf(session, 'Retry notifications')
+    const samples = await check(
+      label,
+      async () => {
+        await m.tapOn({ css: accept })
+        await until('[data-testid="notifications-error"]', true)
+      },
+      PRESSED
+    )
+    fadedWhole(samples, retry, `${label}: Retry`)
+    await m.clearNetworkMocks()
+  }
+  /**
+   * Pending's one card, answered by somebody else first: it collapses while
+   * the reason opens above it and the empty line below. Retry closes the
+   * reason alone. `open` opens the page.
+   */
+  const lastCardGoes = async (
+    label: string,
+    open: () => Promise<unknown>
+  ): Promise<void> => {
+    const pendingIs = async (items: Notification[]): Promise<void> => {
+      await m.mockNetwork({
+        url: `*${INBOX}`,
+        method: 'GET',
+        response: json(200, {
+          items,
+          hasPending: items.length > 0,
+          nextCursor: null
+        })
+      })
+    }
+    const error = '[data-testid="notifications-error"]'
+    const why = 'Somebody else already declined this.'
+    await m.clearNetworkMocks()
+    await m.mockNetwork({
+      url: '*/api/v1/relationship-requests/*/accept',
+      method: 'POST',
+      response: json(200, { id: asked.requestId, status: 'declined' })
+    })
+    await pendingIs([asked])
+    await open()
+    await until(row(asked.requestId))
+    await until(row(fourth.requestId), true)
+    await hideScrollbar(session)
+    await m.waitForAnimationToEnd()
+    await check(
+      `${label}-goes`,
+      async () => {
+        await m.tapOn({ css: accept })
+        await says(why)
+        await says(NONE)
+        await until(row(asked.requestId), true)
+      },
+      PRESSED,
+      HEADER_DOT
+    )
+    await says(why)
+    await says(NONE)
+    await m.clearNetworkMocks()
+    await pendingIs([])
+    await check(
+      `${label}-retried`,
+      async () => {
+        await m.tapOn({ text: '^Retry notifications$' })
+        await until(error, true)
+      },
+      HEADER_DOT
+    )
+    await says(NONE)
+    await m.clearNetworkMocks()
   }
   const height = async (): Promise<number> =>
     await web.evaluate(
@@ -762,7 +974,6 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await says('The server answered 503')
     await m.waitForAnimationToEnd()
     const short = await height()
-    const accept = `${row(asked.requestId)} [data-testid="notification-accept"]`
     await refuseAccept(LONG)
     await check(
       'list-longer-words',
@@ -784,6 +995,39 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     )
     expect(await height(), 'shrunk to the shorter words').closeTo(short, 1)
 
+    // With no failed read behind it, a refusal is all that holds it open.
+    await answers([])
+    await m.tapOn({ text: '^Retry notifications$' })
+    await until('[data-testid="notifications-error"]', true)
+    await m.tapOn({ css: accept })
+    await says('Not now.')
+    // The bell has the list read again, and the refusal is still to be read.
+    await until(row(third.requestId))
+    await person.decline(third.requestId)
+    await until(row(third.requestId), true)
+    await m.waitForAnimationToEnd()
+    await says('Not now.')
+    const listRetry = await topOf(session, 'Retry notifications')
+    await refuseAccept(LONG)
+    stayedWhole(
+      await check(
+        'list-refused-again',
+        async () => {
+          await m.tapOn({ css: accept })
+          await says(LONG)
+        },
+        PRESSED
+      ),
+      listRetry,
+      'the list’s Retry'
+    )
+    await listErrorCloses('list-error-ends')
+    await lastCardGoes(
+      'last-card',
+      async () =>
+        await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+    )
+
     // 2. One notice: an answer refused, then its Retry with other words.
     await refuseAccept(LONG)
     await m.openLink({
@@ -796,16 +1040,27 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await says(LONG)
     await m.waitForAnimationToEnd()
     const long = await height()
-    const top = await web.evaluate(
-      () =>
-        [
-          ...document.querySelectorAll<HTMLElement>(
-            '[data-testid="settings-pill-button"]'
-          )
-        ]
-          .find(node => node.textContent === 'Decline invitation')!
-          .getBoundingClientRect().top
-    )
+    // Refused again, for shorter words and for longer ones.
+    for (const [label, words] of [
+      ['notice-refused-shorter', 'Not now.'],
+      ['notice-refused-longer', LONG]
+    ]) {
+      const retry = await topOf(session, 'Retry invitation')
+      await refuseAccept(words)
+      stayedWhole(
+        await check(
+          label,
+          async () => {
+            await m.tapOn({ text: '^Accept invitation$' })
+            await says(words)
+          },
+          PRESSED
+        ),
+        retry,
+        `${label}: Retry`
+      )
+    }
+    const top = await topOf(session, 'Decline invitation')
     await answers([
       { url: `/me/notifications/${asked.requestId}$`, how: 'refuse' }
     ])
@@ -815,9 +1070,7 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       await says('The server answered 503')
     })
     expect(await height(), 'shrunk to the shorter words').below(long - 15)
-    const shown = declineShown(samples, top)
-    expect(shown.length, 'frames of Decline').above(30)
-    expect(Math.min(...shown), 'the least of Decline that showed').above(0.99)
+    stayedWhole(samples, top, 'Decline')
     await answers([])
     await check('notice-error-ends', async () => {
       await m.tapOn({ text: '^Retry invitation$' })
@@ -825,6 +1078,28 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       await until(part('saved'), true)
     })
     await m.clearNetworkMocks()
+
+    // 3. The reader refused, with motion and with less of it.
+    await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+    await until(row(asked.requestId))
+    await hideScrollbar(session)
+    await readerRefused(inbox, 'notice', asked.requestId, async () => {
+      await person.decline(fifth.requestId)
+    })
+    await openReduced(m, web, ctx.stack.origin, '/notifications')
+    await until(row(asked.requestId))
+    await hideScrollbar(session)
+    await refuseAccept('Not now.')
+    await m.tapOn({ css: accept })
+    await says('Not now.')
+    await m.waitForAnimationToEnd()
+    await listErrorCloses('reduced-list-error-ends')
+    await readerRefused(inbox, 'reduced-notice', asked.requestId, async () => {
+      await person.decline(fourth.requestId)
+    })
+    await lastCardGoes('reduced-last-card', async () => {
+      await openReduced(m, web, ctx.stack.origin, '/notifications')
+    })
   }
   await recordScreen(m, ctx.runDir, 'error-words-motion', steps)
   await session.close()
@@ -1090,6 +1365,19 @@ async function changesWhileScrolled(
     ).equals(3)
     stayed(three, down, 'three lists, fast')
 
+    // Taken back at once, while both pills still ease: the second press
+    // counts, and the page never goes on to History. Only Pending dismisses.
+    const back = await during('there-and-back', async () => {
+      await pressFast('History', 'Pending')
+      await says('Dismiss')
+    })
+    expect(
+      back.reduce((sum, { presses }) => sum + presses, 0),
+      'the presses that landed'
+    ).equals(2)
+    stayed(back, down, 'History, taken back')
+    await says('Dismiss')
+
     // And ending on the empty one: it eases once, to its top.
     easedToTop(
       await during('three-fast-to-sent', async () => {
@@ -1123,6 +1411,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/NotificationsScreen.tsx',
+    'src/app/components/EasedButton.tsx',
     'src/app/components/HeldWidth.tsx',
     'src/app/components/useHeldPage.ts',
     'src/app/components/EasingRow.tsx',
