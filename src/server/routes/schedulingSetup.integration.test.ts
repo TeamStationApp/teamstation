@@ -1707,6 +1707,19 @@ describe('scheduling setup routes', function () {
       const [first] = args
       const text =
         typeof first === 'string' ? first : (first as { text: string }).text
+    // Another change by somebody who is not shown them keeps them saved.
+    await json(
+      await f.h.request('PUT', path, {
+        crossSchedule: { ...(await read(west.now)), countInBoth: true },
+        seasonId: west.now
+      })
+    )
+    const { crossSchedule } = await scheduleSetup(f.h.db, west.league)
+    expect(crossSchedule).deep.include({
+      leagues: run.leagues,
+      countInBoth: true
+    })
+    expect(crossSchedule.groups).have.deep.members(run.groups)
       if (
         !/^(begin|commit|rollback|start transaction|insert into "audit_log")/i.test(
           text
@@ -1745,7 +1758,8 @@ describe('scheduling setup routes', function () {
         await fill(league, null, 2025, 20)
       }
     }
-    await saveCrossSchedule(f.h.db, west.league, {
+    const actor = { userId: userIdOfGumbo(101), scopes: [], isAdmin: false }
+    await saveCrossSchedule(f.h.db, actor, west.league, {
       leagues: [east, north].map(({ league, now }) => ({
         leagueId: league,
         seasonId: now
@@ -1831,7 +1845,7 @@ describe('scheduling setup routes', function () {
     expect(first['west GET'] - checks).equals(15 + 7)
     // Its lock, what it read before, and its write.
     expect(first['coach PUT'] - first['PUT checks']).equals(15 + 3)
-    expect(first['run PUT'] - first['PUT checks']).equals(1)
+    expect(first['run PUT'] - first['PUT checks']).equals(3)
   })
 
   it('prepares a run of three leagues in 30 statements more than a run of one, whatever the leagues’ history', async () => {

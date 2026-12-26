@@ -164,7 +164,8 @@ export function schedulingSetupRoutes(
           crossSchedule: await saveCrossSchedule(
             db,
             leagueId,
-            choice.crossSchedule
+            choice.crossSchedule,
+            choice.seasonId
           )
         })
         return
@@ -179,6 +180,7 @@ export function schedulingSetupRoutes(
       res.json(setup)
     })
   )
+            actor(req),
   // A league uses a venue it does not own through its fields: a write of
   // the league's own list, so the league's route rather than the venue's.
   // It takes the fields turned on and off, never the venue's whole list.

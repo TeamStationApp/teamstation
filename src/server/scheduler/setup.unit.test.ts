@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
@@ -9,6 +10,7 @@ import type { CrossSchedule } from '../../common/divisionScheduling'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
+import * as locks from '../db/advisoryLocks'
 import {
   readableCrossSchedule,
   saveCrossSchedule,
@@ -290,22 +292,150 @@ describe('what a run takes in', () => {
     mock.restoreAll()
   })
 
-  it('is saved in one statement of its own column, with no lock and no read', async () => {
+  /** What a save of `sent` leaves stored, by who administers these leagues. */
+  const saving = async (
+    stored: CrossSchedule | undefined,
+    sent: CrossSchedule,
+    reader: {
+      leagueIds?: string[]
+      seasonId?: string | null
+      gone?: string[]
+    } = {}
+  ): Promise<CrossSchedule> => {
+    const { leagueIds = [], seasonId, gone = [] } = reader
+    const lock = mock.method(locks, 'lockKeys', async () => undefined)
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(leagueIds),
+      isAdmin: false
+    }))
+    let written: CrossSchedule | undefined
     await withQueryReplies(
-      [
-        [
-          'insert into "league_schedule_setups" ("league_id", "cross_schedule")',
-          [{ cross_schedule: run }],
-          query => {
-            expect(query.sql).includes('do update set "cross_schedule" = ')
-            expect(query.sql).not.includes('updated_at')
-            expect(query.parameters).includes(JSON.stringify(run))
-          }
-        ]
-      ],
+      ({ sql, parameters }) => {
+        if (sql.startsWith('insert into "league_schedule_setups"')) {
+          expect(sql).includes('do update set "cross_schedule" = ')
+          written = JSON.parse(String(parameters[1])) as CrossSchedule
+          return []
+        }
+        if (sql.includes('from "league_schedule_setups"'))
+          return stored == null ? [] : [{ cross_schedule: stored }]
+        // `div_a2` is of its league's next season; the rest are of this one.
+        if (sql.includes('from "divisions"'))
+          return parameters
+            .map(String)
+            .filter(id => !gone.includes(id))
+            .map(id => ({
+              id,
+              league_id: `lg_${id[4]}`,
+              season_id: `szn_${id.slice(4)}`
+            }))
+        if (sql.includes('from "seasons"'))
+          return parameters
+            .map(String)
+            .filter(id => !gone.includes(id))
+            .map(id => ({ id, league_id: `lg_${id[4]}` }))
+        throw new Error(sql)
+      },
       async db => {
-        expect(await saveCrossSchedule(db, 'lg_a', run)).deep.equals(run)
+        expect(
+          await saveCrossSchedule(db, actor, 'lg_a', sent, seasonId)
+        ).deep.equals(sent)
       }
+    )
+    expect(lock.mock.calls.map(call => call.arguments[1])).deep.equals([
+      ['schedule-setup:lg_a']
+    ])
+    mock.restoreAll()
+    return written!
+  }
+
+  it('is saved as it is sent by somebody who was shown the whole of it', async () => {
+    expect(await saving(undefined, run)).deep.equals(run)
+    const nothing = { leagues: [], groups: [], countInBoth: true }
+    const all = { leagueIds: ['lg_b', 'lg_c'], seasonId: 'szn_a' }
+    expect(await saving(run, nothing, all)).deep.equals(nothing)
+  })
+
+  it('keeps a league its sender does not administer, in its place and in its group', async () => {
+    const [b, c] = run.leagues
+    const [majors] = run.groups
+    const seen: CrossSchedule = {
+      leagues: [c],
+      groups: [{ ...majors, divisionIds: ['div_a', 'div_c'] }],
+      countInBoth: true
+    }
+    const some = { leagueIds: ['lg_c'], seasonId: 'szn_a' }
+    expect(await saving(run, seen, some)).deep.equals({
+      leagues: [b, c],
+      groups: [{ ...majors, divisionIds: ['div_a', 'div_c', 'div_b'] }],
+      countInBoth: true
+    })
+    // A league and a group they were shown go, and the other league stays.
+    expect(
+      await saving(run, { ...seen, leagues: [], groups: [] }, some)
+    ).deep.equals({ leagues: [b], groups: [], countInBoth: true })
+    // One with no season any more has no place in a run.
+    expect(
+      await saving(run, seen, { ...some, gone: ['szn_b', 'div_b'] })
+    ).deep.equals(seen)
+  })
+
+  it('keeps the groups of the league’s other seasons', async () => {
+    const [majors] = run.groups
+    const spring = { ...majors, id: 'grp_s', divisionIds: ['div_a', 'div_b'] }
+    const fall = { ...majors, id: 'grp_f', divisionIds: ['div_a2', 'div_c'] }
+    const stored = { ...run, groups: [spring, fall] }
+    const all = { leagueIds: ['lg_b', 'lg_c'], seasonId: 'szn_a2' }
+    // Opened on the fall, which shows its own group alone.
+    const changed = { ...run, groups: [fall], countInBoth: true }
+    expect(await saving(stored, changed, all)).deep.equals({
+      ...changed,
+      groups: [fall, spring]
+    })
+    expect(
+      (await saving(stored, { ...changed, groups: [] }, all)).groups
+    ).deep.equals([spring])
+    // A division is in one group: the one it was just put in.
+    const taken = { ...fall, divisionIds: ['div_a2', 'div_c', 'div_b'] }
+    expect(
+      (await saving(stored, { ...changed, groups: [taken] }, all)).groups
+    ).deep.equals([taken])
+    // Its other league has left the run.
+    expect(
+      (
+        await saving(
+          stored,
+          { ...changed, leagues: [run.leagues[1]], groups: [fall] },
+          all
+        )
+      ).groups
+    ).deep.equals([fall])
+  })
+
+  it('refuses more leagues or groups than a run takes, with the ones kept', async () => {
+    const leagues = Array.from({ length: 7 }, (_, n) => ({
+      leagueId: `lg_x${n}`,
+      seasonId: `szn_x${n}`
+    }))
+    await assert.rejects(saving(run, { ...run, leagues }), {
+      status: 400,
+      message:
+        'Choose at most 7 other leagues. 2 you don’t administer are already in this schedule.'
+    })
+    mock.restoreAll()
+    const [majors] = run.groups
+    const many = Array.from({ length: 32 }, (_, n) => ({
+      ...majors,
+      id: `grp_${n}`,
+      divisionIds: [`div_a2_${n}`, `div_c_${n}`]
+    }))
+    const all = { leagueIds: ['lg_b', 'lg_c'], seasonId: 'szn_a2' }
+    await assert.rejects(
+      saving(
+        { ...run, groups: [{ ...majors, divisionIds: ['div_a', 'div_b'] }] },
+        { ...run, groups: many },
+        all
+      ),
+      { status: 400 }
     )
   })
 

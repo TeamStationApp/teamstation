@@ -644,14 +644,23 @@ export function schedulingSetupPaths(
           'Choose the divisions and fields of the league’s next schedule',
         security: [{ bearer: [] }],
         description:
-          'For a league admin. With crossSchedule, alone in the body, saves what the run takes in beside the league’s own season and answers { crossSchedule }. Otherwise: divisions must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every division of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
+          'For a league admin. With crossSchedule, alone in the body but for seasonId, saves what the run takes in beside the league’s own season and answers { crossSchedule } as sent. What a GET for that seasonId does not show the caller is kept: the leagues they do not administer, and the groups’ divisions outside the season. A league or group it does show and the body leaves out is removed. Otherwise: divisions must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every division of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
           oneOf: [
             {
               required: ['crossSchedule'],
-              maxProperties: 1
+              maxProperties: 2,
+              not: {
+                anyOf: [
+                  { required: ['divisionIds'] },
+                  { required: ['fieldIds'] },
+                  { required: ['addedFieldIds'] },
+                  { required: ['removedFieldIds'] },
+                  { required: ['avoidHeadCoachConflicts'] }
+                ]
+              }
             },
             { required: ['divisionIds', 'fieldIds'] },
             {
@@ -671,7 +680,7 @@ export function schedulingSetupPaths(
             seasonId: {
               type: ['string', 'null'],
               description:
-                'The season whose divisions divisionIds chooses and the answered setup lists; null for the divisions in no season. The divisions chosen in the league’s other seasons stay chosen. Omitted, every division.'
+                'The season whose divisions divisionIds chooses and the answered setup lists; null for the divisions in no season. The divisions chosen in the league’s other seasons stay chosen. With crossSchedule, the season it was read for. Omitted, every division.'
             },
             divisionIds: {
               type: 'array',

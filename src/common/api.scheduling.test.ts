@@ -143,6 +143,7 @@ describe('api client scheduling setup', () => {
     }
     const { api, calls } = client([
       { ...SETUP, crossSchedule },
+      { crossSchedule },
       { crossSchedule }
     ])
     expect(
@@ -151,10 +152,13 @@ describe('api client scheduling setup', () => {
     expect(await api.saveCrossSchedule('lea/a', crossSchedule)).deep.equals(
       crossSchedule
     )
+    // With the season it was read for, so that the others' part is kept.
+    await api.saveCrossSchedule('lea/a', crossSchedule, 'szn_a')
     const path = '/api/v1/leagues/lea%2Fa/schedule-setup'
     expect(calls).deep.equals([
       ['GET', `${path}?seasonId=szn_a`, undefined],
-      ['PUT', path, { crossSchedule }]
+      ['PUT', path, { crossSchedule }],
+      ['PUT', path, { crossSchedule, seasonId: 'szn_a' }]
     ])
   })
 

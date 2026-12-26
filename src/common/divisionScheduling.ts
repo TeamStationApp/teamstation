@@ -616,19 +616,28 @@ export type ScheduleSetupChoice =
 /** What a run takes in, saved alone. */
 export interface CrossScheduleChoice {
   crossSchedule: CrossSchedule
+  /**
+   * The season of the league's own it was read for, null for no season; left
+   * out, any. What that read did not show is kept.
+   */
+  seasonId?: string | null
 }
 
 export function asScheduleSetupChoice(
   raw: unknown
 ): ScheduleSetupChoice | CrossScheduleChoice {
   if (!isRecord(raw)) throw new TypeError('Choose divisions and fields')
-  if (raw.crossSchedule !== undefined) {
-    if (Object.keys(raw).length > 1)
-      throw new TypeError('Save the leagues and groups of a run on their own')
-    return { crossSchedule: asCrossSchedule(raw.crossSchedule) }
-  }
   const season =
     raw.seasonId === undefined ? {} : { seasonId: asRunSeason(raw.seasonId) }
+  if (raw.crossSchedule !== undefined) {
+    if (
+      Object.keys(raw).some(
+        key => key !== 'crossSchedule' && key !== 'seasonId'
+      )
+    )
+      throw new TypeError('Save the leagues and groups of a run on their own')
+    return { crossSchedule: asCrossSchedule(raw.crossSchedule), ...season }
+  }
   if (
     raw.divisionIds === undefined &&
     raw.fieldIds === undefined &&
