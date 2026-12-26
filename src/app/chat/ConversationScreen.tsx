@@ -66,6 +66,7 @@ import { copyChatText } from './chatClipboard'
 import { sendAllowed } from './chatComposeModel'
 import { ChatConversationIdentity } from './ChatConversationIdentity'
 import { ChatCrossfade } from './ChatCrossfade'
+import { say, traceSend } from './SendTrace'
 import { ChatDropTarget } from './ChatDropTarget'
 import * as platformFiles from './chatFiles'
 import type { PickedFile, PickSource, StagedFile } from './chatFileTypes'
@@ -375,6 +376,44 @@ function noticesIn(view: ConversationView | undefined): Map<number, Notice[]> {
  * swipe-to-reply on phones; and the composer, which shows only where the
  * person may post and is held off while history is locked.
  */
+function told<T>(list: T): T {
+  say(
+    'to',
+    String(new Error().stack)
+      .split('\n')
+      .slice(2, 4)
+      .map(line => line.trim().slice(-26))
+      .join(' < ')
+  )
+  return list
+}
+
+function watched(name: string, ref: { current: unknown }): void {
+  const own = ref as { current: unknown; seen?: true }
+  if (own.seen === true) return
+  let value = ref.current
+  own.seen = true
+  Object.defineProperty(own, 'current', {
+    get: () => value,
+    set: next => {
+      if ((next == null) !== (value == null) || typeof next === 'boolean')
+        if (next !== value)
+          say(
+            name,
+            typeof next === 'object'
+              ? JSON.stringify(next)?.slice(0, 60)
+              : String(next),
+            String(new Error().stack)
+              .split('\n')
+              .slice(2, 5)
+              .map(line => line.trim().slice(-26))
+              .join(' < ')
+          )
+      value = next
+    }
+  })
+}
+
 export function ConversationScreen(
   props: ConversationScreenProps
 ): React.ReactElement {
@@ -865,6 +904,7 @@ export function ConversationScreen(
   useLayoutEffect(() => {
     committed.current += 1
     if (view == null) return
+    say('view', view.messages.length, view.messages.at(-1)?.id.slice(-4))
     const { current: drawn } = drawnHistory
     // The first of it that shows, not the first that is followed.
     if (view.messages.length > 0) openedAt.current ??= Date.now()
@@ -1161,6 +1201,7 @@ export function ConversationScreen(
     room.current = undefined
     setHeldEnd(undefined)
     keyboard.giveUpRoom?.()
+    say('room-goes', off)
     // The band did not close as was foreseen: a line somebody types, say.
     if (Math.abs(off) > 1)
       requestAnimationFrame(() => {
@@ -1192,6 +1233,7 @@ export function ConversationScreen(
   /** A follower's own message is on its way, and its draft about to clear. */
   const draftSent = useRef<() => void>(() => {})
   draftSent.current = () => {
+    say('draft-sent', followsNewest())
     if (room.current != null || heldEnd != null || !followsNewest()) return
     if (reducedNow.current) {
       // The phones' list pads its own end (`onComposerLayout`).
@@ -1207,6 +1249,7 @@ export function ConversationScreen(
       (previewNode.current?.getBoundingClientRect().height ?? 0)
     if (goes < 1) return
     letGo.current?.()
+    say('hold', contentBottom, goes, least)
     room.current = { to: contentBottom - goes, there: false }
     setHeldEnd(contentBottom)
     keyboard.holdRoom?.()
@@ -1402,6 +1445,15 @@ export function ConversationScreen(
   >(undefined)
   const stopEase = useRef<() => void>(() => {})
   stopEase.current = () => {
+    if (readerEase.current != null)
+      say(
+        'stop',
+        String(new Error().stack)
+          .split('\n')
+          .slice(2, 4)
+          .join(' ')
+          .slice(0, 160)
+      )
     if (readerEase.current == null) return
     scrolled.current.offset = readerEase.current.at
     readerEase.current = undefined
@@ -1428,7 +1480,7 @@ export function ConversationScreen(
           Math.abs(lastScrollOffset.current - offset) < 1
         )
           return
-        scroller.current?.scrollTo({ y: offset, animated: false })
+        told(scroller.current)?.scrollTo({ y: offset, animated: false })
         if (left > 1) ask(left - 1)
       }, ASK_AGAIN_MS)
     }
@@ -1481,6 +1533,7 @@ export function ConversationScreen(
   useEffect(() => endGrowth, [conversationId, endGrowth])
   /** Holds a following reader at the end of the history: its one owner. */
   const followEnd = useCallback((): void => {
+    say('end')
     scroller.current?.scrollToEnd({ animated: false })
   }, [])
   /**
@@ -1500,6 +1553,11 @@ export function ConversationScreen(
     undefined
   )
   followGrowth.current = (late = false) => {
+    say(
+      'follow',
+      scrolled.current.content - scrolled.current.height,
+      growing.current != null
+    )
     const web = Platform.OS === 'web'
     // A browser lays the end out before it says so.
     const live = web
@@ -1555,6 +1613,7 @@ export function ConversationScreen(
     }
     if (readerEase.current?.to === to) return
     letGo.current?.()
+    say('ride', from, to, heard)
     readerEase.current = {
       at: from,
       to,
@@ -1573,8 +1632,9 @@ export function ConversationScreen(
       y => {
         if (readerEase.current == null) return
         readerEase.current.at = y
+        say('at', y)
         if (web || list == null || inner == null)
-          scroller.current?.scrollTo({ y, animated: false })
+          told(scroller.current)?.scrollTo({ y, animated: false })
       },
       () => {
         const dirty = readerEase.current?.dirty === true
@@ -1631,6 +1691,16 @@ export function ConversationScreen(
   // of the way once they are over.
   const landFollower = useRef<() => void>(() => {})
   landFollower.current = () => {
+    say(
+      'land',
+      scrolled.current.content - scrolled.current.height,
+      scrolled.current.offset,
+      scroller.current?.state()?.scroll,
+      taken.current?.at,
+      taken.current?.heard,
+      readerEase.current == null,
+      room.current == null
+    )
     if (
       Platform.OS !== 'android' ||
       !paneActive.current ||
@@ -1670,6 +1740,7 @@ export function ConversationScreen(
     if (Platform.OS !== 'android') return
     let followed = false
     const listening = AppState.addEventListener('change', state => {
+      say('app', state, readsAtEndNow.current(), followed)
       if (state !== 'active') {
         followed ||= readsAtEndNow.current()
         return
@@ -2298,7 +2369,7 @@ export function ConversationScreen(
     const place = (y: number): void => {
       if (readerEase.current == null) return
       readerEase.current.at = y
-      scroller.current?.scrollTo({ y, animated: false })
+      told(scroller.current)?.scrollTo({ y, animated: false })
     }
     const settle = (): void => {
       const dirty = readerEase.current?.dirty === true
@@ -2392,7 +2463,7 @@ export function ConversationScreen(
       // can still describe the locked rows and must not replace the saved goal.
       restoreTarget.current = target
       scrolled.current.offset = target
-      scroller.current?.scrollTo({ y: target, animated: false })
+      told(scroller.current)?.scrollTo({ y: target, animated: false })
     }
     return true
   }
@@ -2426,7 +2497,7 @@ export function ConversationScreen(
     const target = Math.max(0, at + drift)
     restoreTarget.current = target
     scrolled.current.offset = target
-    scroller.current?.scrollTo({ y: target, animated: false })
+    told(scroller.current)?.scrollTo({ y: target, animated: false })
   }
   const settleRestoredAnchor = (): void => {
     if (settleTimer.current != null) return
@@ -2467,7 +2538,7 @@ export function ConversationScreen(
               anchor,
               true
             )
-            scroller.current?.scrollTo({ y: target, animated: false })
+            told(scroller.current)?.scrollTo({ y: target, animated: false })
           }
           if (settling.checks < 3) settleRestoredAnchor()
         })
@@ -2520,7 +2591,7 @@ export function ConversationScreen(
           place,
           true
         )
-        scroller.current?.scrollTo({ y: target, animated: false })
+        told(scroller.current)?.scrollTo({ y: target, animated: false })
       })
       .catch(() => undefined)
       .finally(() => {
@@ -2652,7 +2723,7 @@ export function ConversationScreen(
               Math.max(0, y - currentAnchor.relativeY),
               currentAnchor
             )
-            scroller.current?.scrollTo({ y: target, animated: false })
+            told(scroller.current)?.scrollTo({ y: target, animated: false })
           }
         }
         return next
@@ -3030,7 +3101,7 @@ export function ConversationScreen(
       after = web ? read() : reachableOffset(Infinity)
     } else if (Platform.OS !== 'ios')
       // On iOS the list moves the offset with its own top padding.
-      scroller.current?.scrollTo({ y: after, animated: false })
+      told(scroller.current)?.scrollTo({ y: after, animated: false })
     scrolled.current.offset = after
     askAgain.current(after)
     if (restoreTarget.current != null) restoreTarget.current += after - before
@@ -3073,7 +3144,7 @@ export function ConversationScreen(
         ...anchor,
         relativeY: anchor.relativeY + by
       })
-      scroller.current?.scrollTo({ y: to, animated: false })
+      told(scroller.current)?.scrollTo({ y: to, animated: false })
     } else easeReaderNow.current(anchor, by)
   }
   useLayoutEffect(() => {
@@ -3083,6 +3154,14 @@ export function ConversationScreen(
   }, [pinHeight])
   useEffect(() => {
     const previous = previousClearances.current
+    say(
+      'clear',
+      previous.bottom,
+      contentBottom,
+      readsAtEnd(),
+      scrolled.current.content,
+      scrolled.current.offset
+    )
     previousClearances.current = {
       top: viewport.readableTop,
       bottom: contentBottom,
@@ -4444,12 +4523,24 @@ export function ConversationScreen(
     onDraftChange?.(currentDraft())
   }
 
+  watched('anchor', restoreAnchor)
+  watched('atBottom', atBottom)
+  watched('ease', readerEase)
+  watched('growing', growing)
   const rememberNativeScroll = (
     event: NativeSyntheticEvent<NativeScrollEvent>,
     end?: 'drag' | 'momentum'
   ): void => {
     if (!mounted.current || !paneActive.current) return
     const input = nativeUserScroll.current
+    say(
+      'scroll',
+      event.nativeEvent.contentOffset.y,
+      event.nativeEvent.contentSize?.height,
+      event.nativeEvent.layoutMeasurement?.height,
+      String(input),
+      scrolled.current.followNewest
+    )
     const owned =
       Platform.OS !== 'web' && input != null && (end == null || end === input)
     if (
@@ -5131,13 +5222,14 @@ export function ConversationScreen(
                   restoreAnchor.current == null &&
                   widthLayoutReady()
                 )
-                  scroller.current?.scrollTo({
+                  told(scroller.current)?.scrollTo({
                     y: restoreTarget.current,
                     animated: false
                   })
                 restoreReadingAnchor()
               }}
               onContentSizeChange={(width, contentHeight) => {
+                say('content', contentHeight)
                 if (!mounted.current) return
                 if (!paneActive.current && growing.current == null) return
                 // The reader's extent includes the end clearance wherever the
@@ -5193,7 +5285,10 @@ export function ConversationScreen(
                       const target = rememberPosition(
                         Math.max(0, previous.offset + height - previous.content)
                       )
-                      scroller.current?.scrollTo({ y: target, animated: false })
+                      told(scroller.current)?.scrollTo({
+                        y: target,
+                        animated: false
+                      })
                     }
                     if (
                       previous.anchor != null &&
@@ -5216,7 +5311,7 @@ export function ConversationScreen(
                             Math.max(0, y - anchor.relativeY),
                             anchor
                           )
-                          scroller.current?.scrollTo({
+                          told(scroller.current)?.scrollTo({
                             y: measured,
                             animated: false
                           })
@@ -5240,7 +5335,7 @@ export function ConversationScreen(
                     restoreAnchor.current = held.anchor
                     restoreReadingAnchor()
                   } else
-                    scroller.current?.scrollTo({
+                    told(scroller.current)?.scrollTo({
                       y: held.offset,
                       animated: false
                     })
@@ -5256,7 +5351,7 @@ export function ConversationScreen(
                     restoreAnchor.current == null &&
                     widthLayoutReady()
                   )
-                    scroller.current?.scrollTo({
+                    told(scroller.current)?.scrollTo({
                       y: restoreTarget.current,
                       animated: false
                     })
@@ -5534,6 +5629,7 @@ export function ConversationScreen(
                 key={conversationId}
                 files={files}
                 onOpenAttachments={() => {
+                  traceSend(9000)
                   if (viewport.attachmentHandoff) return
                   setHandoffWidth(viewport.dockedKeyboardWidth)
                   if (viewport.dockedKeyboardWidth != null)
@@ -5614,13 +5710,17 @@ export function ConversationScreen(
                 }}
                 sources={files.PICK_SOURCES}
                 onAttach={source => {
+                  say('photos')
                   prepareFiles(
                     async (remaining, signal) =>
                       await files.pickFiles(source, remaining, signal),
                     { picker: true }
                   )
                 }}
-                onSend={send}
+                onSend={() => {
+                  traceSend()
+                  send()
+                }}
               />
             </View>
           </Reveal>

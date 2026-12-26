@@ -37,6 +37,7 @@ import type {
   ChatHistoryListProps
 } from './chatHistoryListTypes'
 import { eased } from './chatMotion'
+import { say, useSendTrace } from './SendTrace'
 
 export type { ChatHistoryHandle } from './chatHistoryListTypes'
 
@@ -135,6 +136,12 @@ export function ChatHistoryList<T>(
     ...rest
   } = props
   const keys = keyboard as NativeKeyboardProps | undefined
+  useSendTrace(
+    () => scroll(),
+    () => scroll()?.getInnerViewRef?.(),
+    keys?.contentInsetEndAdjustment,
+    keys?.freeze
+  )
   return (
     <KeyboardAwareLegendList
       {...rest}
@@ -285,6 +292,7 @@ export function useChatHistoryKeyboard(
       const steps =
         !reduced && from != null && Math.abs(height - from) <= STEP_MOST
       if (height === from) return
+      say('band', height)
       if (roomHeld.current != null && height <= roomHeld.current) {
         onComposerLayout(event)
         return
