@@ -113,6 +113,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/autoSchedulerSeason.js',
   'server/dev/fixtures/ageGate.js',
   'server/dev/fixtures/baseline.js',
+  'server/dev/fixtures/baselineRoles.js',
   'server/dev/fixtures/browserChat.js',
   'server/dev/fixtures/chatBlocks.js',
   'server/dev/fixtures/chatLeague.js',

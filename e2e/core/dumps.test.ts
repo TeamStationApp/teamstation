@@ -13,15 +13,18 @@ import { after, before, describe, it } from 'mocha'
 
 import {
   accountsPath,
+  baselineAccounts,
   DUMP_MAILBOX,
   dumpAccount,
   dumpArgs,
   dumpPath,
   dumpProblems,
   EXCLUDED_TABLES,
+  heldSql,
   isDumpWorld,
   makeDump,
   MAX_DUMP_BYTES,
+  pgFailure,
   type PgTool,
   tablesWithData
 } from './dumps'
@@ -201,6 +204,174 @@ describe('dump worlds', function () {
     expect(() => dumpAccount(at, [], 'coach')).to.throw('(none)')
   })
 
+  describe('the accounts stack up’s baseline seed made', function () {
+    const row = (
+      id: string,
+      first: string,
+      last: string,
+      admin: boolean,
+      ...emails: string[]
+    ): string =>
+      [id, first, last, String(admin), emails.join('\u001e')].join('\u001f')
+    const admin = row(
+      'usr_a',
+      'Ichiro',
+      'Suzuki',
+      true,
+      'e2e+baseline-admin-0a1b2c3d@example.test'
+    )
+    const member = row(
+      'usr_m',
+      'Ken',
+      'Griffey',
+      false,
+      'e2e+baseline-member-0a1b2c3d@example.test'
+    )
+
+    it('names baseline’s accounts when they are all the stack holds', function () {
+      expect(baselineAccounts(`${admin}\n${member}\n`)).deep.equals([
+        'usr_a',
+        'usr_m'
+      ])
+      expect(baselineAccounts(member)).deep.equals(['usr_m'])
+    })
+
+    it('proves nothing of any other account, or of one baseline would not have made', function () {
+      const not = (listed: string): void => {
+        expect(baselineAccounts(listed), listed).equals(null)
+      }
+      not('')
+      // Somebody else beside them keeps them all.
+      not(
+        `${admin}\n${row('usr_x', 'Aaron', 'Judge', false, 'dumps+x@example.test')}`
+      )
+      // Each mismatch on its own: another nonce, mailbox, person, flag or role.
+      not(
+        `${admin}\n${row('usr_m', 'Ken', 'Griffey', false, 'e2e+baseline-member-99999999@example.test')}`
+      )
+      not(
+        row(
+          'usr_a',
+          'Ichiro',
+          'Suzuki',
+          true,
+          'dumps+baseline-admin-0a1b2c3d@example.test'
+        )
+      )
+      not(
+        row(
+          'usr_a',
+          'Ichiro',
+          'Suzuki',
+          true,
+          'e2e+baseline-admin-0a1b2c3d@example.org'
+        )
+      )
+      not(
+        row(
+          'usr_a',
+          'Ichiro',
+          'Suzuki',
+          true,
+          'e2e+baseline-member-0a1b2c3d@example.test'
+        )
+      )
+      not(
+        row(
+          'usr_a',
+          'Ichiro',
+          'Suzuki',
+          false,
+          'e2e+baseline-admin-0a1b2c3d@example.test'
+        )
+      )
+      not(
+        row(
+          'usr_a',
+          'Ken',
+          'Griffey',
+          true,
+          'e2e+baseline-admin-0a1b2c3d@example.test'
+        )
+      )
+      not(
+        row(
+          'usr_a',
+          'Ichiro',
+          'Suzuki',
+          true,
+          'e2e+baseline-admin-xyz@example.test'
+        )
+      )
+      // Two addresses, none, or the same role twice.
+      not(
+        row(
+          'usr_a',
+          'Ichiro',
+          'Suzuki',
+          true,
+          'e2e+baseline-admin-0a1b2c3d@example.test',
+          'e2e+other@example.test'
+        )
+      )
+      not(row('usr_a', 'Ichiro', 'Suzuki', true))
+      not(`${admin}\n${admin.replace('usr_a', 'usr_b')}`)
+      // An id that could not go into the statement as it is.
+      not(admin.replace('usr_a', "usr'a"))
+    })
+  })
+
+  describe('what else names baseline’s accounts', function () {
+    it('asks every table that references them but the two baseline fills, through users and gumbo ids', function () {
+      const references = [
+        'gumbo_ids\u001fuser_id\u001fusers',
+        'memberships\u001fuser_id\u001fusers',
+        '"eventCredits"\u001f"creditGumboId"\u001fgumbo_ids',
+        'user_emails\u001fuser_id\u001fusers'
+      ].join('\n')
+      expect(heldSql(references, ['usr_a', 'usr_m'])).equals(
+        "select distinct held from (select 'memberships.user_id' as held from memberships where user_id::text in ('usr_a', 'usr_m') union all " +
+          `select '"eventCredits"."creditGumboId"' as held from "eventCredits" where "creditGumboId" in (select gumbo_id from gumbo_ids where user_id::text in ('usr_a', 'usr_m')) union all ` +
+          "select 'push_reminders_sent.user_id' as held from push_reminders_sent where user_id::text in ('usr_a', 'usr_m')) h order by 1"
+      )
+      // By address too: a code asked for it, an invitation sent to it.
+      expect(
+        heldSql('', ['usr_a'], ['e2e+baseline-admin-0a1b2c3d@example.test'])
+      ).equals(
+        "select distinct held from (select 'push_reminders_sent.user_id' as held from push_reminders_sent where user_id::text in ('usr_a') union all " +
+          "select 'email_codes.email' as held from email_codes where lower(email) in ('e2e+baseline-admin-0a1b2c3d@example.test') union all " +
+          "select 'invites.for_email' as held from invites where lower(for_email) in ('e2e+baseline-admin-0a1b2c3d@example.test')) h order by 1"
+      )
+      // A reminder names its account with no key, so it is asked anyway.
+      expect(
+        heldSql('user_emails\u001fuser_id\u001fusers\n', ['usr_a'])
+      ).equals(
+        "select distinct held from (select 'push_reminders_sent.user_id' as held from push_reminders_sent where user_id::text in ('usr_a')) h order by 1"
+      )
+    })
+
+    it('reports what psql said, never the command and its database password', function () {
+      const failed = Object.assign(
+        new Error(
+          'Command failed: psql --dbname=postgres://stack:s3cret@10.0.0.1:5432/teamstation'
+        ),
+        {
+          stderr: Buffer.from('ERROR:  update or delete violates foreign key\n')
+        }
+      )
+      expect(pgFailure(failed)).equals(
+        'ERROR:  update or delete violates foreign key'
+      )
+      const bare = new Error(
+        'Command failed: psql --dbname=postgres://stack:s3cret@10.0.0.1:5432/teamstation'
+      )
+      expect(pgFailure(bare)).equals(
+        'Command failed: psql --dbname=postgres://10.0.0.1:5432/teamstation'
+      )
+      expect(pgFailure(bare)).not.contains('s3cret')
+    })
+  })
+
   describe('e2e dump', function () {
     const manifest = {
       world: 'coach-game',
@@ -321,6 +492,174 @@ describe('dump worlds', function () {
       expect(await attempt(tools('0', [], []), 'nowhere')).contains(
         'no dump world "nowhere"'
       )
+    })
+
+    /** A stack holding `listed` accounts: they go only by the statement that deletes them. */
+    function stackHolding(
+      listed: string,
+      ran: Array<[string, string[]]>,
+      refuseDelete = false,
+      holding = '',
+      settings = ''
+    ): PgTool {
+      let accounts = listed.split('\n').filter(Boolean).length
+      return (tool, args) => {
+        ran.push([tool, args])
+        const sql = args.find(arg => arg.startsWith('--command='))
+        if (tool !== 'psql') {
+          const out = args.find(arg => arg.startsWith('--file='))?.slice(7)
+          writeFileSync(String(out), Buffer.alloc(64))
+          return ''
+        }
+        if (sql?.includes('count(*)') === true) return `${accounts}\n`
+        if (sql?.includes('pg_constraint') === true)
+          return [
+            'memberships\u001fuser_id\u001fusers',
+            'user_emails\u001fuser_id\u001fusers'
+          ].join('\n')
+        if (sql?.includes('delete from users') === true) {
+          if (refuseDelete) throw new Error('violates foreign key constraint')
+          accounts = 0
+          return ''
+        }
+        if (sql?.includes('select distinct held') === true) return holding
+        if (sql?.includes('from system_settings') === true) return settings
+        if (sql?.includes('concat_ws') === true) return `${listed}\n`
+        return [MIGRATIONS[0], MIGRATIONS[27]].join('\n')
+      }
+    }
+
+    it('takes baseline’s accounts off a stack that holds only them, then seeds and dumps', async function () {
+      const scratch = join(root, `scratch-${n++}`)
+      mkdirSync(scratch, { recursive: true })
+      const ran: Array<[string, string[]]> = []
+      const seeded: string[] = []
+      const listed = [
+        [
+          'usr_a',
+          'Ichiro',
+          'Suzuki',
+          'true',
+          'e2e+baseline-admin-0a1b2c3d@example.test'
+        ],
+        [
+          'usr_m',
+          'Ken',
+          'Griffey',
+          'false',
+          'e2e+baseline-member-0a1b2c3d@example.test'
+        ]
+      ]
+        .map(fields => fields.join('\u001f'))
+        .join('\n')
+      const made = await makeDump({
+        root: join(root, `make-${n++}`),
+        world: 'coach-season-dump',
+        databaseUrl: 'postgres://stack/teamstation',
+        seed: async (source, mailbox) => {
+          seeded.push(`${source} ${mailbox}`)
+          return manifest
+        },
+        migrations: MIGRATIONS,
+        scratch,
+        pg: stackHolding(listed, ran)
+      })
+      const statements = ran.map(
+        ([, args]) =>
+          args.find(arg => arg.startsWith('--command='))?.slice(10) ?? ''
+      )
+      const deleted = statements.find(sql => sql.includes('delete from users'))
+      // Locked, asked again inside the transaction, then deleted.
+      expect(deleted).match(
+        /^begin; select id from users where id in \('usr_a', 'usr_m'\) for update; select gumbo_id from gumbo_ids where user_id::text in \('usr_a', 'usr_m'\) for update; lock table push_reminders_sent, email_codes, invites in share mode; do \$guard\$ .*select distinct held from \(select 'memberships\.user_id' .*lower\(email\) in \('e2e\+baseline-admin-0a1b2c3d@example\.test', 'e2e\+baseline-member-0a1b2c3d@example\.test'\).*raise exception 'baseline''s accounts hold rows in %'.* delete from user_emails where user_id in \('usr_a', 'usr_m'\); delete from users where id in \('usr_a', 'usr_m'\); commit$/
+      )
+      // Counted again before the world is seeded on the emptied stack.
+      expect(statements.indexOf(deleted!)).lessThan(
+        statements.lastIndexOf('select count(*) from users')
+      )
+      expect(seeded).deep.equals([`coach-game ${DUMP_MAILBOX}`])
+      expect(made.bytes).equals(64)
+    })
+
+    it('refuses a stack with any other account, and one whose baseline accounts will not go, deleting nothing it cannot prove', async function () {
+      const attempt = async (pg: PgTool): Promise<string> => {
+        const scratch = join(root, `scratch-${n++}`)
+        mkdirSync(scratch, { recursive: true })
+        try {
+          await makeDump({
+            root: join(root, `make-${n++}`),
+            world: 'coach-season-dump',
+            databaseUrl: 'postgres://stack/teamstation',
+            seed: async () => manifest,
+            migrations: MIGRATIONS,
+            scratch,
+            pg
+          })
+        } catch (error) {
+          return (error as Error).message
+        }
+        return 'made'
+      }
+      const admin = [
+        'usr_a',
+        'Ichiro',
+        'Suzuki',
+        'true',
+        'e2e+baseline-admin-0a1b2c3d@example.test'
+      ].join('\u001f')
+      const other = [
+        'usr_x',
+        'Aaron',
+        'Judge',
+        'false',
+        'dumps+x@example.test'
+      ].join('\u001f')
+      const ran: Array<[string, string[]]> = []
+      expect(await attempt(stackHolding(`${admin}\n${other}`, ran))).contains(
+        "already holds 2 accounts, not only baseline's"
+      )
+      expect(
+        ran.some(([, args]) => args.some(arg => arg.includes('delete from')))
+      ).equals(false)
+      expect(await attempt(stackHolding(admin, [], true))).contains(
+        "baseline's 1 accounts could not be taken off the stack: psql failed: violates foreign key constraint"
+      )
+      const held: Array<[string, string[]]> = []
+      expect(
+        await attempt(stackHolding(admin, held, false, 'memberships.user_id'))
+      ).contains(
+        "baseline's accounts already hold rows in memberships.user_id: dump on a fresh stack"
+      )
+      expect(
+        held.some(([, args]) => args.some(arg => arg.includes('delete from')))
+      ).equals(false)
+      const throttled: Array<[string, string[]]> = []
+      expect(
+        await attempt(
+          stackHolding(admin, throttled, false, '', 'test.rateLimitScale')
+        )
+      ).contains(
+        'the stack holds test settings (test.rateLimitScale): dump on a fresh stack'
+      )
+      expect(
+        throttled.some(([, args]) =>
+          args.some(arg => arg.includes('delete from'))
+        )
+      ).equals(false)
+      // pg_dump fails on a stack holding nobody: its password stays out of it.
+      const dumpFails: PgTool = (tool, args) => {
+        if (tool === 'pg_dump') {
+          throw new Error(
+            `Command failed: pg_dump ${args.join(' ')} --dbname=postgres://stack:s3cret@10.0.0.1/teamstation`
+          )
+        }
+        const sql = args.find(arg => arg.startsWith('--command='))
+        if (sql?.includes('count(*)') === true) return '0\n'
+        return [MIGRATIONS[0], MIGRATIONS[27]].join('\n')
+      }
+      const failed = await attempt(dumpFails)
+      expect(failed).contains('pg_dump failed: Command failed: pg_dump')
+      expect(failed).not.contains('s3cret')
     })
   })
 })

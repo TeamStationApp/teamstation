@@ -8,6 +8,7 @@ import {
   makeNonce
 } from './accounts'
 import { isTestAddress } from './address'
+import { BASELINE_ROLES } from './baselineRoles'
 import { NODE_SETTINGS } from './nodeSettings'
 
 /**
@@ -32,11 +33,6 @@ export async function refuseRealAddresses(
     )
   }
   return emails
-}
-
-const ROLES = {
-  admin: { person: { first: 'Ichiro', last: 'Suzuki' }, isAdmin: true },
-  member: { person: { first: 'Ken', last: 'Griffey' }, isAdmin: false }
 }
 
 /**
@@ -66,7 +62,7 @@ export async function runBaseline(
     }
     const context = { db: trx, mailbox, nonce }
     const made: Record<string, FixtureAccount> = {}
-    for (const [role, { person, isAdmin }] of Object.entries(ROLES)) {
+    for (const [role, { person, isAdmin }] of Object.entries(BASELINE_ROLES)) {
       if (emails.some(email => email.includes(`+baseline-${role}-`))) continue
       made[role] = await createAccount(context, 'baseline', role, person, {
         isAdmin
