@@ -44,6 +44,7 @@ import {
 } from '../../test/gameFormDom'
 import { gridDraws } from '../../test/gridDraws'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
+import { onPhone } from '../../test/revealDom'
 import {
   hasLabel,
   tapLabel,
@@ -3239,6 +3240,39 @@ describe('the Auto-Scheduler setup', () => {
         undo()
       }
     })
+
+  it('gives the early warnings and the note that there are none a box each on a phone, whose lines then move the page themselves', async () => {
+    const check = (message: string): SchedulingCheck => ({
+      kind: 'oddTotal',
+      divisionId: 'sea_a',
+      message,
+      blocking: false
+    })
+    let draw: (checks: SchedulingCheck[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [checks, setChecks] = React.useState([check('One.')])
+      draw = setChecks
+      return <EarlyWarnings checks={checks} gap={16} />
+    }
+    const undo = [preferMotion(false), onPhone()]
+    try {
+      await mount(<Host />)
+      const boxes = (): RevealProps[] => propsOf<RevealProps>(Reveal)
+      // None of them learns its height from the line in it.
+      expect(boxes().some(({ resizes }) => resizes === true)).equals(false)
+      expect(propsOf(CrossFade)).length(0)
+      expect(text()).equals('One.')
+      await act(async () => {
+        draw([])
+      })
+      // The words that go stand while they fade, as the others come.
+      expect(text()).includes('One.')
+      expect(text()).includes('No early warnings.')
+      expect(boxes().some(({ resizes }) => resizes === true)).equals(false)
+    } finally {
+      for (const one of undo.reverse()) one()
+    }
+  })
 
   it('moves its buttons with Reduce Motion on as an early warning or the previous preview comes or goes above them', async () => {
     const fake = fakeClient(setupOf())

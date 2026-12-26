@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Platform,
   type ScrollView,
   Switch,
   Text,
@@ -1731,10 +1732,13 @@ function RunRows({
 
 /**
  * The early warnings: the yellow card, or that there are none; neither until
- * every league is read, when the right one comes in. With motion on
+ * every league is read, when the right one comes in. On the web with motion on
  * one fades over the other in a box that grows or shrinks once between them.
- * With Reduce Motion on each comes and goes where it stands: a box whose
- * height changes would not fade over to a new place on the page.
+ * On the phones each has a box of its own, one growing just as the other
+ * shrinks: one box around both would learn the height of a line that comes or
+ * goes in the card on the JS thread, a frame late. With Reduce Motion on each
+ * comes and goes where it stands: a box whose height changes would not fade
+ * over to a new place on the page.
  */
 export function EarlyWarnings({
   checks,
@@ -1756,7 +1760,7 @@ export function EarlyWarnings({
   }))
   const none = lines.length === 0
   const note = <Text style={styles.meta}>No early warnings.</Text>
-  return reduced ? (
+  return reduced || Platform.OS !== 'web' ? (
     <>
       <MovedReveal shown={known && none} gapBefore={gap}>
         {note}
