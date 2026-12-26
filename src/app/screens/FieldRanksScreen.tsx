@@ -37,6 +37,12 @@ import {
 
 type Ranks = ReadonlyMap<string, FieldRanks>
 
+/** A field's new numbers, by division. */
+interface RankChange {
+  fieldId: string
+  changed: ReadonlyMap<string, number>
+}
+
 const TITLES: Record<RankKind, string> = {
   games: 'Rank fields for games',
   practices: 'Rank fields for practices'
@@ -55,11 +61,7 @@ function ranksOf(divisions: readonly SetupDivision[], kind: RankKind): Ranks {
 }
 
 /** The numbers with a field's new ones over them. */
-function withRanks(
-  ranks: Ranks,
-  fieldId: string,
-  changed: ReadonlyMap<string, number>
-): Ranks {
+function withRanks(ranks: Ranks, { fieldId, changed }: RankChange): Ranks {
   return new Map(
     [...ranks].map(([divisionId, numbers]) => {
       const rank = changed.get(divisionId)
@@ -75,8 +77,8 @@ function withRanks(
  * One league's divisions and the fields they use, with each division's
  * priority on each field, for its games or its practices. A number is shown
  * at once and saved with every other number it moved; when one of those saves
- * fails, they all go back. The divisions are those of the season the run
- * schedules the league in.
+ * fails, they all go back, but for a number typed since. The divisions are
+ * those of the season the run schedules the league in.
  */
 export function FieldRanksScreen({
   client,
@@ -112,9 +114,9 @@ export function FieldRanksScreen({
   // a save is on its way.
   const stored = useRef<Ranks>(ranks)
   const shown = useRef<Ranks>(ranks)
-  // Counts the failures: a change made before one, over numbers that have
-  // gone back, is not saved after it.
-  const failures = useRef(0)
+  // The changes still to be saved. A failure drops them: they were made over
+  // numbers that go back. One made after it, while they go back, is kept.
+  const waiting = useRef<RankChange[]>([])
   /** The season whose divisions are shown; undefined for every division. */
   const season = useRef<string | undefined>(undefined)
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
@@ -170,11 +172,10 @@ export function FieldRanksScreen({
   }
   const save = async (
     divisions: SetupDivision[],
-    fieldId: string,
-    changed: ReadonlyMap<string, number>
+    change: RankChange
   ): Promise<void> => {
     const before = stored.current
-    const after = withRanks(before, fieldId, changed)
+    const after = withRanks(before, change)
     const results = await Promise.allSettled(
       divisions.map(async division => {
         await saveDivisionRanks(client, kind, division, after.get(division.id)!)
@@ -185,7 +186,7 @@ export function FieldRanksScreen({
       if (leagueId !== runLeagueId) markLeagueChanged(client, leagueId)
       return
     }
-    failures.current++
+    waiting.current = []
     // Those that were saved go back with the rest.
     const back = await Promise.allSettled(
       divisions
@@ -206,7 +207,7 @@ export function FieldRanksScreen({
         .catch(() => undefined)
       if (found != null) stored.current = ranksOf(found.divisions, kind)
     }
-    show(stored.current)
+    show(waiting.current.reduce(withRanks, stored.current))
     onNotice(
       'The priorities could not be saved. They are back as they were.',
       'error'
@@ -218,11 +219,14 @@ export function FieldRanksScreen({
     notice: string | undefined
   ): void => {
     const divisions = setup!.divisions.filter(({ id }) => changed.has(id))
-    show(withRanks(shown.current, fieldId, changed))
+    const change = { fieldId, changed }
+    show(withRanks(shown.current, change))
     if (notice != null) onNotice(notice)
-    const asked = failures.current
+    waiting.current.push(change)
     queueRankWrite(client, async () => {
-      if (failures.current === asked) await save(divisions, fieldId, changed)
+      if (!waiting.current.includes(change)) return
+      waiting.current = waiting.current.filter(each => each !== change)
+      await save(divisions, change)
     }).catch(() => undefined)
   }
   const handleFocus = useCallback((next: RankFocus) => {
