@@ -24,6 +24,11 @@ describe('the cross-fade that stands in for a page’s motion', function () {
   const move = (): void => {
     made.push(opacity.value)
   }
+  const tell = async (what: () => void): Promise<void> => {
+    await act(async () => {
+      what()
+    })
+  }
   const run = async (ms: number): Promise<void> => {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, ms))
@@ -38,7 +43,7 @@ describe('the cross-fade that stands in for a page’s motion', function () {
   beforeEach(async () => {
     made = []
     opacity = makeMutable(1)
-    fader = pageFade({}, opacity, () => 40)
+    fader = pageFade({}, opacity, () => 150)
     fader.start()
     root = createRoot(document.createElement('div'))
     await act(async () => {
@@ -56,14 +61,21 @@ describe('the cross-fade that stands in for a page’s motion', function () {
   })
 
   it('makes every move of one fade while the page is out, under the header’s own glass', async () => {
-    fader.fade(move)
-    fader.fade(move)
-    await run(0)
+    await tell(() => {
+      await tell(() => {
+        fader.fade(move)
+      })
+      await tell(() => {
+        fader.fade(move)
+      })
+    })
     expect(carried).equals(false)
     await until(() => made.length > 0)
     expect(made).deep.equals([0, 0])
     // Out still: at once.
-    fader.fade(move)
+    await tell(() => {
+      fader.fade(move)
+    })
     expect(made).deep.equals([0, 0, 0])
     expect(carried).equals(false)
     await until(() => carried)
@@ -71,14 +83,64 @@ describe('the cross-fade that stands in for a page’s motion', function () {
   })
 
   it('makes a move beside a reveal as the reveal comes', async () => {
-    fader.beside(move)
+    await tell(() => {
+      fader.beside(move)
+    })
     await run(60)
     expect(opacity.value).equals(1)
-    fader.flush()
-    fader.flush()
+    await tell(() => {
+      fader.flush()
+    })
+    await tell(() => {
+      fader.flush()
+    })
     await until(() => made.length > 0)
-    fader.stay()
+    await tell(() => {
+      fader.stay()
+    })
     await until(() => carried)
     expect(made).deep.equals([0])
+  })
+
+  it('makes no move and holds no glass once stopped', async () => {
+    await tell(() => {
+      fader.stop()
+    })
+    await tell(() => {
+      fader.fade(move)
+    })
+    await run(300)
+    expect(made).deep.equals([])
+    expect(carried).equals(true)
+  })
+
+  it('is whole, and fades again, when stopped and started in the middle of one', async () => {
+    // On its way out, and out.
+    for (const moves of [0, 1]) {
+      made = []
+      await tell(() => {
+        fader.fade(move)
+      })
+      await until(() => (moves === 0 ? opacity.value < 1 : made.length > 0))
+      expect(opacity.value).lessThan(1)
+      await tell(() => {
+        fader.stop()
+      })
+      await run(20)
+      expect(opacity.value).equals(1)
+      expect(carried).equals(true)
+      await tell(() => {
+        fader.start()
+      })
+      await run(300)
+      expect(made).length(moves)
+      await tell(() => {
+        fader.fade(move)
+      })
+      await until(() => made.length > moves)
+      expect(made.at(-1)).equals(0)
+      await until(() => carried)
+      expect(opacity.value).equals(1)
+    }
   })
 })

@@ -1934,5 +1934,36 @@ describe('a page’s side of Android’s keyboard', function () {
       await draw(<AppHeader title="Demo" glassHandover />)
       expect(own()).equals(false)
     })
+
+    it('takes no hold for a page that goes before the UI thread’s answer comes', async () => {
+      await page()
+      await act(async () => {
+        markPinned(band, true)
+      })
+      await focus('low')
+      await show(400, 900)
+      expect(own()).equals(false)
+      // The answer comes as a microtask: held until the page has gone.
+      const held: Array<() => void> = []
+      const queue = globalThis.queueMicrotask
+      keyboardTop = undefined
+      for (const listener of [...listeners.keyboardDidHide]) listener()
+      await Promise.resolve()
+      globalThis.queueMicrotask = task => {
+        held.push(task)
+      }
+      try {
+        await wait(50)
+      } finally {
+        globalThis.queueMicrotask = queue
+      }
+      expect(held).length.greaterThan(0)
+      await draw(<AppHeader title="Demo" glassHandover />)
+      await act(async () => {
+        for (const task of held) task()
+      })
+      await run(400)
+      expect(own()).equals(false)
+    })
   })
 })

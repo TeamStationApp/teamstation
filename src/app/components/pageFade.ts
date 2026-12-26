@@ -44,7 +44,7 @@ export interface PageFade {
   /** Counts the time the column stays out from now, if it is out. */
   stay: () => void
   start: () => void
-  /** Ends it all, with the header's glass let go. */
+  /** Ends it all: the column back, no move left, the header's glass let go. */
   stop: () => void
 }
 
@@ -91,6 +91,9 @@ export function pageFade(
     comeBack()
   }
   const fade = (move: () => void): void => {
+    // The UI thread can ask for a move after the page has gone: the header's
+    // glass held for it then would never be let go.
+    if (!live) return
     if (column === 'out') {
       move()
       comeBack()
@@ -136,6 +139,9 @@ export function pageFade(
     stop: () => {
       live = false
       besides = undefined
+      moves = []
+      if (column !== 'in') opacity.value = 1
+      column = 'in'
       clearTimeout(returning)
       clearTimeout(waiting)
       if (frame != null) cancelAnimationFrame(frame)
