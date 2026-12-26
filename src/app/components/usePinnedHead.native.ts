@@ -32,6 +32,7 @@ import {
   IN_STEP,
   leading,
   pillsOffset,
+  pinnedBandRef,
   type PinnedHead,
   type PinnedHeadOptions,
   rowAnchored,
@@ -1003,6 +1004,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       },
       cardBand: { ref: cardRef, style: cardStyle },
       pillBand: {
+        ref: pinnedBandRef,
         style: pillStyle,
         glassKey,
         glassStyle,

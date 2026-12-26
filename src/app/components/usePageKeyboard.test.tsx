@@ -6,6 +6,7 @@ import {
   AccessibilityInfo,
   Dimensions,
   Keyboard,
+  type LayoutChangeEvent,
   PixelRatio,
   Platform,
   ScrollView,
@@ -18,8 +19,11 @@ import { hearPlaces, standInLayout } from '../../test/placedPage'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AppHeader } from './AppHeader'
 import { HeaderSlotProvider } from './headerSlot'
+import { PillBand } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
+import type { PinnedHead } from './pinnedHead'
 import { Screen, type ScreenProps } from './Screen'
+import { StickySectionLayout } from './StickySectionLayout.native'
 import { TabPages, useActiveRef } from './TabPages'
 import { TextField } from './TextField'
 import {
@@ -28,6 +32,7 @@ import {
   MULTILINE_MIN_REM,
   usePageKeyboard
 } from './usePageKeyboard'
+import { usePinnedHead } from './usePinnedHead.native'
 
 /*
  * The page is a model of a phone's: jsdom lays nothing out, so a field's
@@ -45,8 +50,8 @@ interface Field {
   /** Its top in the scroll content, and its height. */
   y: number
   h: number
-  /** Its top in the window, where a transform pins it. */
-  pinned?: number
+  /** The test id of the band it is in, which a transform pins. */
+  band?: string
 }
 
 type Listener = () => void
@@ -100,6 +105,12 @@ describe('a page’s side of Android’s keyboard', function () {
   let asked: number[]
   let moved: number
   let undoLayout: () => void
+  /**
+   * How far each band was moved at React's last commit. A phone measures by
+   * that and by today's scroll: what moves a band between commits goes to its
+   * view alone.
+   */
+  let committed: Record<string, number>
   /** Commits of the page and of a child of it. */
   let commits: number
   let childRenders: number
@@ -116,6 +127,9 @@ describe('a page’s side of Android’s keyboard', function () {
   const columnNode = (): HTMLElement =>
     host.querySelector<HTMLElement>('[data-testid="page-keyboard-column"]') ??
     host.querySelector<HTMLElement>('[data-breakpoint]')!
+  /** How far a transform draws the band `id` from its place, on the screen. */
+  const shift = (id: string): number =>
+    Number(/translateY\(([^p]+)px/.exec(byId(id)?.style.transform)?.[1] ?? 0)
   const scroller = (): HTMLElement => columnNode().parentElement!.parentElement!
   const opacity = (): number => {
     const value = columnNode().style.opacity
@@ -146,6 +160,7 @@ describe('a page’s side of Android’s keyboard', function () {
     clamps = 0
     asked = []
     moved = 0
+    committed = {}
     commits = 0
     childRenders = 0
     AccessibilityInfo.isReduceMotionEnabled = async () => reduced
@@ -192,7 +207,10 @@ describe('a page’s side of Android’s keyboard', function () {
         const field = fields[this.dataset.testid ?? '']
         if (field != null)
           return {
-            top: field.pinned ?? field.y - scroller().scrollTop,
+            top:
+              field.y +
+              (committed[field.band ?? ''] ?? 0) -
+              scroller().scrollTop,
             left: 0,
             width: 300,
             height: field.h
@@ -264,6 +282,8 @@ describe('a page’s side of Android’s keyboard', function () {
               id="page"
               onRender={() => {
                 commits++
+                for (const { band } of Object.values(fields))
+                  if (band != null) committed[band] = shift(band)
               }}
             >
               {node}
@@ -358,18 +378,25 @@ describe('a page’s side of Android’s keyboard', function () {
     })
     await rest(ms)
   }
-  /** What React was given for the column, as `name`. */
-  const columnProp = (name: string): unknown => {
-    const node = columnNode() as unknown as Record<string, any>
+  /** What React was given for `from`, or above it below `until`, as `name`. */
+  const propOf = (
+    from: HTMLElement,
+    name: string,
+    until?: unknown
+  ): unknown => {
+    const node = from as unknown as Record<string, any>
     const key = Object.keys(node).find(k => k.startsWith('__reactFiber$'))!
     let fiber = node[key]
     while (fiber != null) {
-      if (fiber.stateNode === scroller()) return undefined
+      if (fiber.stateNode === until) return undefined
       if (fiber.memoizedProps?.[name] != null) return fiber.memoizedProps[name]
       fiber = fiber.return
     }
     return undefined
   }
+  /** The same for the column. */
+  const columnProp = (name: string): unknown =>
+    propOf(columnNode(), name, scroller())
   /** A tap `y` points down `target`, which focuses it if it has no focus. */
   async function tap(target: string | HTMLElement, y: number): Promise<void> {
     const node = typeof target === 'string' ? byId(target) : target
@@ -1423,18 +1450,100 @@ describe('a page’s side of Android’s keyboard', function () {
       await rest(60)
     }
 
-    it('leaves the page for a button that shows where it is pinned', async () => {
-      fields = { pill: { y: 300, h: 40, pinned: 80 } }
-      await draw(
-        <Screen>
-          <View testID="pill" />
-        </Screen>
-      )
+    /** A pill laid out at 300, in a band that pins at 228. */
+    const inBand = (band: string): void => {
+      fields = { pill: { y: 300, h: 40, band } }
+    }
+    /** The page is scrolled past the pin, and on with no render between. */
+    const leavesPinned = async (band: string): Promise<void> => {
       await act(async () => {
-        scrollTo(1000)
+        scrollTo(400)
       })
+      await run(100)
+      const rendered = commits
+      await act(async () => {
+        scrollTo(1100)
+      })
+      await run(100)
+      expect(commits).equals(rendered)
+      // The phone draws the pill under the header, and measures it far above.
+      expect(300 + shift(band) - scroller().scrollTop).equals(HEADER)
+      expect(byId('pill').getBoundingClientRect().top).lessThan(0)
+      forget()
       await takeButton('pill')
       expect(asked).deep.equals([])
+      expect(scroller().scrollTop).equals(1100)
+      // Under the keyboard, and not yet pinned, it comes up as any other.
+      await act(async () => {
+        scrollTo(0)
+      })
+      await run(100)
+      forget()
+      keyboardTop = 320
+      await takeButton('pill')
+      expect(asked).deep.equals([20])
+    }
+
+    it('leaves the page for a pill the head keeps pinned, wherever the phone measures it', async () => {
+      inBand('pill-band')
+      let head!: PinnedHead
+      function Headed(): React.ReactElement {
+        head = usePinnedHead({
+          headerHeight: HEADER,
+          ready: true,
+          tab: 'info',
+          anchorOnRow: false,
+          tail: 0,
+          onScroll: () => undefined
+        })
+        return (
+          <Screen {...head.screen}>
+            <PillBand part={head.pillBand}>
+              <View testID="pill" />
+            </PillBand>
+          </Screen>
+        )
+      }
+      await draw(<Headed />)
+      const layout = (y: number, height: number): LayoutChangeEvent =>
+        ({
+          nativeEvent: { layout: { x: 0, y, width: 400, height } }
+        }) as unknown as LayoutChangeEvent
+      await act(async () => {
+        head.screen.onLayout!(layout(0, VIEWPORT))
+        head.pillBand.handleLayout!(layout(300 - HEADER, 40))
+        head.content.handleLayout!(layout(340 - HEADER, 1660))
+      })
+      // The first tab lands, through the anchor's own retries.
+      await run(1200)
+      await leavesPinned('pill-band')
+    })
+
+    it('leaves the page for a pill in a pinned section, wherever the phone measures it', async () => {
+      const band = 'sticky-season-sections'
+      inBand(band)
+      await draw(
+        <StickySectionLayout
+          hero={<View />}
+          sections={<View testID="pill" />}
+          onScroll={() => undefined}
+        >
+          <Child />
+        </StickySectionLayout>
+      )
+      standIn()
+      await act(async () => {
+        const sized = propOf(scroller(), 'onContentSizeChange')
+        ;(sized as (width: number, height: number) => void)(400, content)
+        const laidOut = propOf(byId(band), 'onLayout')
+        ;(laidOut as (event: object) => void)({
+          nativeEvent: {
+            layout: { x: 0, y: 300 - HEADER, width: 400, height: 40 }
+          }
+        })
+      })
+      await run(100)
+      await leavesPinned(band)
     })
 
     it('brings a button above the keyboard that is still up from a field', async () => {

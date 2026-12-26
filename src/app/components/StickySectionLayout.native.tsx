@@ -25,7 +25,7 @@ import { useHeaderSlot } from './headerSlot'
 import { useNavAnimatedScroll, useNavCompactScroll } from './navCompact'
 import { pageScroller } from './PageScrollView'
 import { isHandback, markPinned, usePinned } from './pinnedGlass'
-import { glassCarried, glassGrowth, IN_STEP } from './pinnedHead'
+import { glassCarried, glassGrowth, IN_STEP, pinnedBandRef } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import { useScreenBottom } from './Screen'
 import type { StickySectionLayoutProps } from './stickySectionLayoutProps'
@@ -209,6 +209,7 @@ export function StickySectionLayout({
             {hero}
             <Animated.View
               testID="sticky-season-sections"
+              ref={pinnedBandRef}
               onLayout={event => {
                 sectionTop.value = headerHeight + event.nativeEvent.layout.y
                 sectionHeight.value = event.nativeEvent.layout.height

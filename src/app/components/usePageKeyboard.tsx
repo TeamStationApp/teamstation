@@ -38,6 +38,7 @@ import { type Theme, useTheme } from '../theme/ThemeContext'
 import { type Aim, partOf, placeFor } from './fieldPlace'
 import { useHeaderSlot } from './headerSlot'
 import { ARRIVE_LATEST_MS, type FadeWith, pageFade, timing } from './pageFade'
+import { inPinnedBand } from './pinnedHead'
 import { EASE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -983,36 +984,35 @@ function pageKeys(parts: Parts): {
     const mine = view === input
     // A button can stand in what is pinned itself.
     const over = mine ? under() : headerHeight
+    // Scrolled past, a pinned band is drawn under the header, though its place
+    // in the page is above it: nothing in one is ever to be brought down.
+    const pinned = inPinnedBand((view as unknown as HostNode).parentElement)
     page.scroller.current?.measureInWindow((_x, y, _wide, tallness) => {
       // Here and not before: the content measures for its own move first.
       flush()
       // A key can take the focus from a field with its keyboard still up.
       const keyboard = Keyboard.metrics()?.screenY ?? Infinity
       const limit = Math.min(y + tallness - bottom, keyboard)
-      view.measureInWindow((_left, at, _width, high) => {
-        // Only the window says where a view stands that a transform pins.
-        if (at >= over && at + high <= limit) return
-        look(
-          view,
-          whole => {
-            const space = limit - over
-            return {
-              ...(whole <= space || (mine && line != null)
-                ? part(whole, space)
-                : { top: 0, foot: Math.min(whole, latest.current.line) }),
-              gap: 0,
-              under: over,
-              limit,
-              nearest: true,
-              by: out ? 'step' : reduced ? 'fade' : 'motion'
-            }
-          },
-          still,
-          () => {
-            show(view, still, true)
+      look(
+        view,
+        whole => {
+          const space = limit - over
+          return {
+            ...(whole <= space || (mine && line != null)
+              ? part(whole, space)
+              : { top: 0, foot: Math.min(whole, latest.current.line) }),
+            gap: 0,
+            under: pinned ? -Infinity : over,
+            limit,
+            nearest: true,
+            by: out ? 'step' : reduced ? 'fade' : 'motion'
           }
-        )
-      })
+        },
+        still,
+        () => {
+          show(view, still, true)
+        }
+      )
     })
   }
   /** No keyboard came for the field: a hardware one types in it. */

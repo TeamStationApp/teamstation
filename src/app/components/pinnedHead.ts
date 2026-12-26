@@ -70,6 +70,30 @@ export function leading(state: HeadState, lead: number | undefined): HeadState {
  */
 export const IN_STEP = { position: 'relative' } as const
 
+/** The views a transform keeps pinned under the header, while they live. */
+const bands = new WeakSet<object>()
+
+/**
+ * The ref of a band pinned under the header, for a page that must know what
+ * is in one (`inPinnedBand`): on the phone neither the band's layout nor its
+ * measured place says where its transform draws it now.
+ */
+export function pinnedBandRef(node: object | null): void {
+  if (node != null) bands.add(node)
+}
+
+/** Whether a view, given by its parent, is in a band pinned that way. */
+export function inPinnedBand(parent: ParentNode | null): boolean {
+  for (let node = parent; node != null; node = node.parentElement)
+    if (bands.has(node)) return true
+  return false
+}
+
+/** What is read of a host node, on the phone as in the DOM. */
+interface ParentNode {
+  parentElement: ParentNode | null
+}
+
 /** How far the card is drawn below where the page would put it. */
 export function cardOffset(state: HeadState): number {
   'worklet'
