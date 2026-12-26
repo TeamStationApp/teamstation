@@ -22,6 +22,7 @@ import {
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 // A phone-only module, so it takes the phone's owner by name.
 import { useKeyboardControllerOwner } from '../components/keyboardControllerOwner.native'
@@ -245,8 +246,12 @@ export function useChatHistoryKeyboard(
       }
     }
   })
+  // The room of a sent draft, as tall as the band was, and whether the list is
+  // to take a change of its inset without scrolling by it.
+  const roomHeld = useRef<number | undefined>(undefined)
+  const quietly = useSharedValue(false)
   const freezeInset = useDerivedValue(
-    () => heldInset.value != null || freeze.value
+    () => heldInset.value != null || freeze.value || quietly.value
   )
   useKeyboardControllerOwner(options.active)
   return {
@@ -265,8 +270,33 @@ export function useChatHistoryKeyboard(
       const steps =
         !reduced && from != null && Math.abs(height - from) <= STEP_MOST
       if (height === from) return
+      if (roomHeld.current != null && height <= roomHeld.current) {
+        onComposerLayout(event)
+        return
+      }
+      roomHeld.current = undefined
       band.value = steps ? withTiming(height, eased(STEP_MS)) : height
       onComposerLayout(event)
+    },
+    holdRoom: () => {
+      if (!reduced && !holdingInset.current) roomHeld.current ??= last.current
+    },
+    giveUpRoom: () => {
+      const to = last.current
+      if (roomHeld.current == null || to == null) return
+      roomHeld.current = undefined
+      scheduleOnUI(() => {
+        'worklet'
+        quietly.value = true
+        requestAnimationFrame(() => {
+          band.value = to
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              quietly.value = false
+            })
+          })
+        })
+      })
     },
     listProps: {
       // Read only by the scroll view's worklets.

@@ -211,7 +211,7 @@ describe('chat attachment motion', () => {
       expect(going.at(-1)).not.contains('Aaron Judge')
     })
 
-    it('brings what stands over a long draft down with it as it is sent, and nothing as it is typed', async () => {
+    it('closes the field of a long draft as it is sent, with what stands over it, and nothing as it is typed', async () => {
       const long = 'Practice moves to the far field on Thursday'
       const over = { attachments: [staged('one.pdf')] }
       const rowOf = (): HTMLElement =>
@@ -224,7 +224,11 @@ describe('chat attachment motion', () => {
       const height = (): number =>
         parseFloat(find('chat-composer-room')?.style.height ?? '0')
       const heights = await watch(height, 350)
-      expect(heights[0], 'from all of it').within(20, 84)
+      expect(heights[0], 'from all of it').within(62, 126)
+      expect(
+        get('chat-composer-field').contains(find('chat-composer-room') ?? null),
+        'the field’s own'
+      ).equals(find('chat-composer-room') != null)
       expect(heights).deep.equals([...heights].sort((a, b) => b - a))
       expect(find('chat-composer-room')).equals(undefined)
       // A line gives up no room.
@@ -1494,8 +1498,9 @@ describe('chat attachment motion', () => {
         chat.extent.more += by
         await layOut(content, chat.history().scrollHeight)
       }
-      for (let grown = 0; grown < 300; grown += 30) {
-        await grow(30)
+      // Steps nobody sees: a larger one is eased there.
+      for (let grown = 0; grown < 200; grown += 8) {
+        await grow(8)
         expect(chat.history().scrollTop).equals(
           chat.history().scrollHeight - VIEWPORT
         )

@@ -632,8 +632,8 @@ export function Composer(props: ComposerProps): React.ReactElement {
   useEffect(() => {
     rowStood.current = attachments.length > 0
   })
-  // A long draft gone at once, as it is sent, leaves the field one line: what
-  // stands over it comes down with the room it gave up.
+  // A long draft gone at once, as it is sent, leaves the field one line: it
+  // closes to that from the height it had, and what stands over it with it.
   const rowHeight = useRef(0)
   const wrote = useRef(text)
   const [given, setGiven] = useState<{ room: number; time: number }>()
@@ -770,14 +770,6 @@ export function Composer(props: ComposerProps): React.ReactElement {
           ))}
         </View>
       </Reveal>
-      {given != null && (
-        <ClosingRoom
-          key={given.time}
-          from={given.room}
-          gap={gap}
-          onGone={taken}
-        />
-      )}
       <Reanimated.View
         layout={web ? lifted : undefined}
         onLayout={event => {
@@ -847,6 +839,14 @@ export function Composer(props: ComposerProps): React.ReactElement {
             testID="chat-composer-field"
             style={[styles.field, fieldTone]}
           >
+            {given != null && (
+              <ClosingRoom
+                key={given.time}
+                from={given.room + theme.rem(SEND_REM) - 2}
+                to={theme.rem(SEND_REM) - 2}
+                onGone={taken}
+              />
+            )}
             {Platform.OS === 'ios' && (
               // UITextView can change its intrinsic height on blur. Measure the
               // draft at the same width so the field and buttons keep their size
@@ -1011,24 +1011,24 @@ export function Composer(props: ComposerProps): React.ReactElement {
   )
 }
 
-/** Room that eases shut, in a column that leaves `gap` between its children. */
+/** Holds the field it stands in open, less and less, down to one line. */
 function ClosingRoom(props: {
   from: number
-  gap: number
+  to: number
   onGone: () => void
 }): React.ReactElement {
-  const { from, gap, onGone } = props
+  const { from, to, onGone } = props
   const height = useSharedValue(from)
   useEffect(() => {
-    height.value = withTiming(0, eased(220), done => {
+    height.value = withTiming(to, eased(220), done => {
       if (done === true) scheduleOnRN(onGone)
     })
-  }, [height, onGone])
+  }, [height, to, onGone])
   const animated = useAnimatedStyle(() => ({ height: height.value }))
   return (
     <Reanimated.View
       testID="chat-composer-room"
-      style={[{ marginBottom: -gap, pointerEvents: 'none' }, animated]}
+      style={[{ width: 0, pointerEvents: 'none' }, animated]}
     />
   )
 }

@@ -202,23 +202,34 @@ describe('chat history motion', () => {
   }
 
   describe('a message arrives', () => {
-    it('grows in from nothing for a follower, two together, one during another’s growth', async () => {
-      const page = await following()
-      await page.update({ messages: posts(6) })
-      const steps = partWay(await watch(() => grows('msg_6')!.style.height))
-      rises(steps)
-      await page.update({ messages: posts(8) })
-      const first = grows('msg_7')!
-      const both = await watch(
-        () => [first.style.height, grows('msg_8')!.style.height],
-        60
+    it('is there whole below the end, which a follower rides to, on to a later one, never back', async () => {
+      const short = await following()
+      await short.update({ messages: posts(6) })
+      expect(plays(grows('msg_6')!, 'FadeIn'), 'fades in').equals(true)
+      expect(partWay([grows('msg_6')!.style.height])).deep.equals([])
+      const page = await following(20)
+      // Its opening is over.
+      await settle(550)
+      const from = page.place('msg_20')
+      const come = async (count: number): Promise<void> => {
+        await page.update({ messages: posts(count) })
+        await layOut(
+          page.history().firstElementChild as HTMLElement,
+          page.history().scrollHeight
+        )
+      }
+      await come(21)
+      const first = page.place('msg_20')
+      expect(first, 'its coming alone moves nothing').within(from - 45, from)
+      const places = await watch(() => page.place('msg_20'), 100)
+      await come(23)
+      places.push(...(await watch(() => page.place('msg_20'))))
+      falls(places)
+      expect(new Set(places).size, 'a step a frame').above(5)
+      expect(places.at(-1)).equals(from - 3 * STEP)
+      expect(page.history().scrollTop).equals(
+        page.history().scrollHeight - VIEWPORT
       )
-      for (const [one, other] of both)
-        expect(parseFloat(one)).closeTo(parseFloat(other), 1)
-      await page.update({ messages: posts(9) })
-      expect(grows('msg_7'), 'not begun again').equals(first)
-      const on = partWay(await watch(() => first.style.height))
-      expect(on).deep.equals([...on].sort((a, b) => a - b))
     })
 
     it('plays nothing for what an opening draws, an older page, or a reader further up', async () => {
@@ -329,12 +340,9 @@ describe('chat history motion', () => {
       expect(page.history().scrollTop).equals(end)
     })
 
-    for (const [os, reduced] of [
-      ['ios', true],
-      ['android', false]
-    ] as const)
-      it(`takes a follower to the end at once on ${os}${reduced ? ' with Reduce Motion on' : ''}`, async () => {
-        await prefer(reduced)
+    for (const os of ['ios', 'android'] as const)
+      it(`takes a follower to the end at once on ${os} with Reduce Motion on`, async () => {
+        await prefer(true)
         const page = await following(20)
         platform(os)
         await page.show({ active: true })
@@ -355,6 +363,8 @@ describe('chat history motion', () => {
     const sendTall = async (): Promise<{
       page: ReturnType<typeof conversation>
       send: () => Promise<void>
+      /** The server has it, and the draft clears. */
+      clear: () => Promise<void>
     }> => {
       let answer: () => void = () => {}
       const page = conversation({ messages: posts(20) })
@@ -368,36 +378,90 @@ describe('chat history motion', () => {
         draft: { text: 'Bring the green bases', picked: [], scrollOffset: 0 }
       })
       await open(page)
+      // The composer alone is in the band: with nothing written, 60.
+      sizes['chat-composer'] = 200
       await layOut(get('chat-composer-band'), 200)
       await page.scrollTo(page.history().scrollHeight)
       await settle()
+      const clear = async (): Promise<void> => {
+        await act(async () => {
+          answer()
+        })
+      }
       return {
         page,
+        clear,
         send: async () => {
           await press(labelled(lstrings.chat_send))
-          await act(async () => {
-            answer()
-          })
-          await layOut(get('chat-composer-band'), 60)
+          await clear()
         }
       }
     }
-    it('eases the room of its own draft closed, never dropping the rows by it', async () => {
+    /** What a composer with nothing written in it takes, and a tall one's rest. */
+    const LEAST = 52
+    const CLOSES = 200 - LEAST
+    for (const [os, before] of [
+      ['web', false],
+      ['web', true],
+      ['android', false]
+    ] as const)
+      it(`takes the rows from their draft’s room to the message’s own, on ${os}, by one way alone${before ? ', the message coming first' : ''}`, async () => {
+        const { page, send, clear } = await sendTall()
+        if (os !== 'web') platform(os)
+        const from = page.place('msg_20')
+        // Its band closes in steps of its own, later than the message comes.
+        const close = async (): Promise<number[]> => {
+          const places: number[] = []
+          for (const height of [140, 90, LEAST]) {
+            sizes['chat-composer'] = height
+            await layOut(get('chat-composer-band'), height)
+            places.push(...(await watch(() => page.place('msg_20'), 30)))
+          }
+          return places
+        }
+        const messages = posts(21)
+        messages[20] = { ...messages[20], mine: true }
+        page.heights.msg_21 = CLOSES + 120
+        const come = async (): Promise<void> => {
+          await page.update({ messages })
+          if (os !== 'web')
+            await layOut(
+              page.history().firstElementChild as HTMLElement,
+              page.history().scrollHeight
+            )
+        }
+        if (before) {
+          await press(labelled(lstrings.chat_send))
+          await come()
+          await clear()
+        } else {
+          await send()
+          await come()
+        }
+        const places = [page.place('msg_20'), ...(await close())]
+        places.push(...(await watch(() => page.place('msg_20'), 700)))
+        expect(places[0], 'where it was').closeTo(from, 45)
+        falls(places)
+        expect(places.at(-1)).closeTo(from - 120, 1)
+      })
+
+    it('eases the rows down into the room of a draft whose message does not come', async () => {
       const { page, send } = await sendTall()
       const from = page.place('msg_20')
       await send()
-      const places = await watch(() => page.place('msg_20'))
-      // Drawn where they were, and down to their place by the band's change.
-      expect(places[0]).within(from - 1, from + 110)
-      rises(places.filter(at => at > from + 1 && at < from + 139))
-      expect(places.at(-1)).closeTo(from + 140, 1)
+      await layOut(get('chat-composer-band'), LEAST)
+      const places = await watch(() => page.place('msg_20'), 1200)
+      expect(places[0], 'it waits for the message').equals(from)
+      rises(places)
+      expect(new Set(places).size, 'a step a frame').above(3)
+      expect(places.at(-1)).closeTo(from + CLOSES, 1)
       // No draft of its own closing: down with the band at once.
       await layOut(get('chat-composer-band'), 200)
       await settle(600)
       const before = page.place('msg_20')
-      await layOut(get('chat-composer-band'), 60)
+      await layOut(get('chat-composer-band'), LEAST)
       for (const at of await watch(() => page.place('msg_20'), 200))
-        expect(at).closeTo(before + 140, 1)
+        expect(at).closeTo(before + CLOSES, 1)
     })
 
     it('with Reduce Motion on, keeps its draft’s room until the rows have faded out', async () => {
@@ -405,6 +469,7 @@ describe('chat history motion', () => {
       const { page, send } = await sendTall()
       const from = page.place('msg_20')
       await send()
+      await layOut(get('chat-composer-band'), LEAST)
       expect(page.place('msg_20')).closeTo(from, 1)
       await page.update({ messages: posts(21) })
       let faded = false
@@ -422,7 +487,7 @@ describe('chat history motion', () => {
           ).equals(true)
       expect(seenAt.some(({ opacity }) => opacity < 0.1)).equals(true)
       expect(fade()).equals(1)
-      expect(seenAt.at(-1)!.at).closeTo(from + 140 - STEP, 1)
+      expect(seenAt.at(-1)!.at).closeTo(from + CLOSES - STEP, 1)
     })
 
     it('with Reduce Motion on, gives its draft’s room up unseen as a hold ends', async () => {
@@ -433,6 +498,7 @@ describe('chat history motion', () => {
       await page.update({ doubt })
       const from = page.place('msg_20')
       await send()
+      await layOut(get('chat-composer-band'), LEAST)
       expect(page.place('msg_20')).closeTo(from, 1)
       doubt = undefined
       await page.update({ rereading: true })
@@ -443,7 +509,7 @@ describe('chat history motion', () => {
         700
       )
       for (const { at, opacity } of places) {
-        expect(at).closeTo(from + 140 - STEP, 1)
+        expect(at).closeTo(from + CLOSES - STEP, 1)
         expect(opacity, 'no crossfade of its own after it').equals(1)
       }
     })

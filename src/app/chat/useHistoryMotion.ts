@@ -2,14 +2,19 @@ import { useCallback, useMemo, useRef } from 'react'
 import { Platform, type View } from 'react-native'
 import {
   cancelAnimation,
+  measure,
+  scrollTo,
   useAnimatedReaction,
+  useAnimatedRef,
   useAnimatedStyle,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
-import { eased } from './chatMotion'
+import { eased, easedOn } from './chatMotion'
+
+type HostView = React.ComponentRef<typeof View>
 
 export interface HistoryMotion {
   /** For the view around the whole history, with `ref`. */
@@ -32,6 +37,18 @@ export interface HistoryMotion {
     step: (offset: number) => void,
     done: () => void
   ) => void
+  /**
+   * The same, on from where it is if it is on its way. A phone's list is
+   * scrolled on the UI thread itself, from where it is drawn there: `step`
+   * then only says where it is. No other clock may move the rows meanwhile.
+   */
+  rideOffset: (
+    phone: { list: HostView; content: HostView } | undefined,
+    from: number,
+    to: number,
+    step: (offset: number) => void,
+    done: () => void
+  ) => void
   /** Leaves the offset where it is. */
   stop: () => void
 }
@@ -42,6 +59,13 @@ export function useHistoryMotion(): HistoryMotion {
   const shift = useSharedValue(0)
   const opacity = useSharedValue(1)
   const offset = useSharedValue(0)
+  const list = useAnimatedRef<View>()
+  const inner = useAnimatedRef<View>()
+  // Whether the UI thread is scrolling the list to `offset`.
+  const rides = useSharedValue(false)
+  // The ease asked for last, on both threads: none once it is stopped.
+  const asked = useRef(0)
+  const turn = useSharedValue(0)
   const style = useAnimatedStyle(() => ({
     opacity: opacity.value,
     transform: [{ translateY: shift.value }]
@@ -52,7 +76,9 @@ export function useHistoryMotion(): HistoryMotion {
   const step = useCallback((at: number): void => {
     easing.current?.step(at)
   }, [])
-  const done = useCallback((): void => {
+  const done = useCallback((own: number): void => {
+    // Another has gone on from it by now.
+    if (own !== asked.current) return
     const ended = easing.current
     easing.current = undefined
     // The last step can report after the ease's own end does.
@@ -62,7 +88,9 @@ export function useHistoryMotion(): HistoryMotion {
   useAnimatedReaction(
     () => offset.value,
     (at, before) => {
-      if (before != null && at !== before) scheduleOnRN(step, at)
+      if (before == null || at === before) return
+      if (rides.value) scrollTo(list, 0, at, false)
+      scheduleOnRN(step, at)
     }
   )
   const changing = useRef<(() => void) | undefined>(undefined)
@@ -104,16 +132,59 @@ export function useHistoryMotion(): HistoryMotion {
       },
       easeOffset: (from, to, onStep, onDone) => {
         easing.current = { to, step: onStep, done: onDone }
+        const own = ++asked.current
+        turn.value = own
+        rides.value = false
         offset.value = from
         offset.value = withTiming(to, eased(220), finished => {
-          if (finished === true) scheduleOnRN(done)
+          if (finished === true) scheduleOnRN(done, own)
+        })
+      },
+      rideOffset: (phone, from, to, onStep, onDone) => {
+        const underWay = easing.current != null
+        easing.current = { to, step: onStep, done: onDone }
+        const own = ++asked.current
+        turn.value = own
+        const ended = (finished?: boolean): void => {
+          'worklet'
+          if (finished !== true) return
+          // The last step is told of only after this.
+          if (rides.value) scrollTo(list, 0, to, false)
+          rides.value = false
+          scheduleOnRN(done, own)
+        }
+        const [begins, goesOn] = [eased(220), easedOn(220)]
+        if (phone == null) {
+          // What JavaScript last heard of one on its way is where it was.
+          if (!underWay) offset.value = from
+          // A browser's next frame can be told an earlier time than this: one
+          // begun a frame in would step back in it.
+          offset.value = withTiming(to, begins, ended)
+          return
+        }
+        list(phone.list)
+        inner(phone.content)
+        scheduleOnUI(() => {
+          'worklet'
+          if (turn.value !== own) return
+          const underWay = rides.value
+          if (!underWay) {
+            const [pane, rows] = [measure(list), measure(inner)]
+            offset.value =
+              pane == null || rows == null ? from : pane.pageY - rows.pageY
+          }
+          rides.value = true
+          offset.value = withTiming(to, underWay ? goesOn : begins, ended)
         })
       },
       stop: () => {
         easing.current = undefined
+        asked.current++
+        turn.value = 0
+        rides.value = false
         cancelAnimation(offset)
       }
     }),
-    [style, shift, opacity, offset, change, done]
+    [style, shift, opacity, offset, list, inner, rides, turn, change, done]
   )
 }
