@@ -19,6 +19,8 @@ import * as access from '../access'
 import * as locks from '../db/advisoryLocks'
 import * as rights from '../groups/rights'
 import {
+  discardPreparation,
+  latestPreview,
   lockGameClosures,
   lockLeaguesForWrite,
   preparePreview,
@@ -237,19 +239,73 @@ describe('writing to every league of a run', function () {
     expect(sqls).length(1)
   })
 
-  it('opens a run’s preview to an admin of its league, and writes it only for an admin of them all', async function () {
+  it('opens a run’s preview only to an admin of every league in it', async function () {
     administers('lea_west')
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     await withQueryReplies(tables([spv]), async db => {
+      await assert.rejects(previewFor(db, actor, 'spv_1'), {
+        status: 403,
+        message: 'Only an administrator of Eastside can schedule it'
+      })
+    })
+    mock.restoreAll()
+    administers('lea_west', 'lea_east')
+    await withQueryReplies(tables([spv]), async db => {
       expect(await previewFor(db, actor, 'spv_1')).includes({ id: 'spv_1' })
-      await assert.rejects(
-        previewFor(db, actor, 'spv_1', { everyLeague: true }),
-        {
-          status: 403,
-          message: 'Only an administrator of Eastside can schedule it'
+    })
+  })
+
+  it('discards a run still being built for whoever prepared it, and otherwise for an admin of every league in it', async function () {
+    administers('lea_west')
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const discard = async (createdBy: string): Promise<string[]> => {
+      const deleted: string[] = []
+      const building = { ...spv, status: 'building', created_by: createdBy }
+      const read = tables([building])
+      await withQueryReplies(
+        query => {
+          if (!query.sql.startsWith('delete')) return read(query)
+          deleted.push(String(query.parameters[0]))
+          return []
+        },
+        async db => {
+          await discardPreparation(db, actor, 'spv_1')
         }
       )
-    })
+      return deleted
+    }
+    expect(await discard(actor.userId)).deep.equals(['spv_1'])
+    await assert.rejects(discard('usr_other'), { status: 403 })
+  })
+
+  it('offers the latest preview among those whose every league the person administers', async function () {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const asked = async (): Promise<CompiledQuery> => {
+      let query: CompiledQuery | undefined
+      await withQueryReplies(
+        sent => {
+          query = sent
+          return []
+        },
+        async db => {
+          expect(await latestPreview(db, actor, 'lea_west')).equals(null)
+        }
+      )
+      return query!
+    }
+    administers('lea_west', 'lea_north')
+    const limited = await asked()
+    expect(limited.sql).includes(
+      `coalesce(input->'engine'->'leagues', '[]'::jsonb) <@`
+    )
+    expect(limited.parameters).includes('["lea_west","lea_north"]')
+    mock.restoreAll()
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    mock.method(access, 'adminScopes', async () => ({
+      isAdmin: true,
+      leagueIds: new Set()
+    }))
+    expect((await asked()).sql).not.includes('<@')
   })
 
   it('names a run’s leagues and groups, and each division’s league', async function () {
@@ -473,7 +529,10 @@ describe('preparing a run', function () {
       league_id: 'lea_west',
       status: 'open',
       mode: 'full',
-      input: snapshotFor(RUN),
+      input: {
+        ...snapshotFor(RUN),
+        engine: { ...input(), leagues: ['lea_west', 'lea_east'] }
+      },
       options: [{ games: [], fairness: [], reasons: [], unmet: [], score: [] }],
       edits: { option: 0, rejectedGameKeys: [], addedGames: [] }
     }
@@ -490,12 +549,39 @@ describe('preparing a run', function () {
       (read.mock.calls[0].arguments[1] as { run?: PreviewRun }).run
     ).deep.equals(RUN)
     expect(calls()).greaterThan(0)
+    // The run as it was asked for, with what its preview left out of it: a
+    // division of another season, and the group that leaves too small.
+    const [west, east] = RUN.leagues
+    await prepare(
+      {
+        ...again,
+        run: {
+          ...RUN,
+          leagues: [
+            west,
+            { ...east, divisionIds: ['sea_past', ...east.divisionIds] }
+          ],
+          groups: [
+            group,
+            { ...group, id: 'grp_past', divisionIds: ['sea_east', 'sea_past'] }
+          ]
+        }
+      },
+      [earlier]
+    )
+    expect(
+      (read.mock.calls[1].arguments[1] as { run?: PreviewRun }).run
+    ).deep.equals(RUN)
     await assert.rejects(
       prepare({ ...again, run: { ...RUN, countInBoth: false } }, [earlier]),
       {
         status: 400,
         message: 'A recalculation keeps the leagues of its preview'
       }
+    )
+    await assert.rejects(
+      prepare({ ...again, run: { ...RUN, leagues: [west] } }, [earlier]),
+      { status: 400 }
     )
     // Eastside's administrator no more.
     mock.restoreAll()

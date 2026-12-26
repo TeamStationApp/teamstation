@@ -116,7 +116,7 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              'Counts of cleared and kept games, and deleted practices; and in interleagueLeft the games against another league that stay because the caller does not administer it, with those leagues’ names.',
+              'Counts of cleared and kept games, and deleted practices; and in interleagueLeft the games against another league, those waiting for approval included, that stay because the caller does not administer it, with those leagues’ names.',
             content: {
               'application/json': {
                 schema: {
@@ -268,7 +268,7 @@ export function schedulePreviewPaths(
         summary: 'List the league’s published games that need rescheduling',
         security: [{ bearer: [] }],
         description:
-          'For a league admin: games the Auto-Scheduler published that were declined, withdrawn, not answered in time, canceled or rejected, and not yet placed again.',
+          'For a league admin: games of the league’s divisions that the Auto-Scheduler published, in this league’s run or another’s, that were declined, withdrawn, not answered in time, canceled or rejected, and not yet placed again. A game between two leagues is listed by its home team’s.',
         parameters: [pathId('leagueId')],
         responses: {
           200: {
@@ -285,7 +285,7 @@ export function schedulePreviewPaths(
         security: [{ bearer: [] }],
         parameters: [pathId('previewId')],
         description:
-          'Only a league admin can complete a building preview. The device built the options by the rules it was given, and they are stored as sent, with their summaries; games are checked against live bookings of every league when the preview is published. Up to three options of at most 20,000 games each, with a 64 MiB authenticated request limit. Identical retries return the stored preview. Conflicting results or a changed recalculation source return 409.',
+          'Only an admin of every league the preview schedules can complete a building preview. The device built the options by the rules it was given, and they are stored as sent, with their summaries; games are checked against live bookings of every league when the preview is published. Up to three options of at most 20,000 games each, with a 64 MiB authenticated request limit. Identical retries return the stored preview. Conflicting results or a changed recalculation source return 409.',
         requestBody: jsonBody({
           type: 'object',
           required: ['options', 'blocking'],
@@ -332,7 +332,7 @@ export function schedulePreviewPaths(
         summary: 'Discard a build still waiting for its device',
         security: [{ bearer: [] }],
         description:
-          'For an admin of the preview’s league, when the build is canceled: a preview still in building state is deleted, so nothing of it is left. One already built answers 409.',
+          'For the person who prepared it, or an admin of every league the preview schedules, when the build is canceled: a preview still in building state is deleted, so nothing of it is left. One already built answers 409.',
         parameters: [pathId('previewId')],
         responses: {
           200: { description: '{ discarded: true }' },
@@ -345,7 +345,7 @@ export function schedulePreviewPaths(
         summary: 'The league’s most recent schedule preview',
         security: [{ bearer: [] }],
         description:
-          'For an admin of the league. The most recent open or published preview, so a build made earlier can be opened again, or null when the league has none.',
+          'For an admin of the league. The most recent open or published preview the caller can open, so a build made earlier can be opened again, or null when there is none. One that schedules several leagues is offered only to an admin of them all.',
         parameters: [pathId('leagueId')],
         responses: {
           200: {
@@ -360,7 +360,7 @@ export function schedulePreviewPaths(
       get: {
         summary: 'Read a schedule preview',
         security: [{ bearer: [] }],
-        description: 'For an admin of the preview’s league.',
+        description: 'For an admin of every league the preview schedules.',
         parameters: [pathId('previewId')],
         responses: { 200: preview, ...errors }
       },

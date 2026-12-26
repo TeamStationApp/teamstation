@@ -14,7 +14,10 @@ import {
   requestStatus,
   type StoredRequest
 } from '../groups/requests'
-import { withdrawGameRequest } from '../schedule/gameApprovals'
+import {
+  type CrossoverFiling,
+  withdrawGameRequest
+} from '../schedule/gameApprovals'
 import { cancelAsRescheduled, changedDivisions, type Tallies } from './cancel'
 import { markSchedulesChanged } from './scheduleChanges'
 
@@ -43,7 +46,14 @@ interface Linked {
     timezone: string | null
     exhibition: boolean
     field_id: string | null
+    cross_division_id: string | null
+    counts_in_both: boolean
   } | null
+}
+
+/** A listed game, with how it was filed when it is between two divisions. */
+export interface ListedGame extends GameToReschedule {
+  crossover: CrossoverFiling | null
 }
 
 async function linked(db: Db, rows: RowFacts[]): Promise<Linked[]> {
@@ -74,7 +84,9 @@ async function linked(db: Db, rows: RowFacts[]): Promise<Linked[]> {
             'end_at',
             'timezone',
             'exhibition',
-            'field_id'
+            'field_id',
+            'cross_division_id',
+            'counts_in_both'
           ])
           .where('id', 'in', gameIds)
           .execute()
@@ -150,18 +162,41 @@ export async function publishedStates(
   })
 }
 
-/** These leagues' published games that need rescheduling, soonest first. */
+/** A crossover's filing, from its game or else the proposal it stopped at. */
+function filingOf({ game, request }: Linked): CrossoverFiling | null {
+  const terms = request?.terms as GameRequestTerms | undefined
+  const crossDivisionId =
+    game == null ? terms?.crossDivisionId : game.cross_division_id
+  return crossDivisionId == null
+    ? null
+    : {
+        crossDivisionId,
+        countsInBoth:
+          game == null ? terms?.countsInBoth === true : game.counts_in_both
+      }
+}
+
+/**
+ * The published games of these leagues' divisions that need rescheduling,
+ * soonest first, whichever league's run published them. A game between two
+ * leagues is its home division's.
+ */
 export async function gamesToReschedule(
   db: Db,
   leagueIds: readonly string[],
   clock: Clock
-): Promise<GameToReschedule[]> {
+): Promise<ListedGame[]> {
   const rows = await db
     .selectFrom('schedule_preview_games')
     .innerJoin(
       'schedule_previews',
       'schedule_previews.id',
       'schedule_preview_games.preview_id'
+    )
+    .innerJoin(
+      'divisions',
+      'divisions.id',
+      'schedule_preview_games.division_id'
     )
     .leftJoin('games', 'games.id', 'schedule_preview_games.game_id')
     .leftJoin(
@@ -170,7 +205,7 @@ export async function gamesToReschedule(
       'schedule_preview_games.request_id'
     )
     .selectAll('schedule_preview_games')
-    .where('schedule_previews.league_id', 'in', leagueIds)
+    .where('divisions.league_id', 'in', leagueIds)
     .where('schedule_previews.status', '=', 'published')
     .where('schedule_preview_games.resolved_at', 'is', null)
     // Only the rows that can need rescheduling (`reasonOf` has the last
@@ -248,7 +283,8 @@ export async function gamesToReschedule(
         fieldId: item.game?.field_id ?? terms?.game.fieldId ?? null,
         // The zone it was placed in: its field's, as it was proposed.
         timezone: item.game?.timezone ?? terms?.game.timezone ?? 'UTC',
-        reason
+        reason,
+        crossover: filingOf(item)
       }
     })
     .sort((a, b) =>

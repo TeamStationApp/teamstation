@@ -293,10 +293,7 @@ export async function publishPreview(
 ): Promise<Publication> {
   return await atomic(db, async trx => {
     await lockKeys(trx, [`schedule-preview:${previewId}`])
-    const row = await previewFor(trx, actor, previewId, {
-      forUpdate: true,
-      everyLeague: true
-    })
+    const row = await previewFor(trx, actor, previewId, { forUpdate: true })
     const leagueIds = runLeagueIds(snapshotOf(row), row.league_id)
     // One publication of each of its leagues at a time, so each sees the last.
     await lockLeaguesForWrite(trx, actor, leagueIds)

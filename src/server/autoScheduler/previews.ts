@@ -35,6 +35,7 @@ import { atomic } from '../db/atomic'
 import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
+import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { chosenDivisionIds, divisionRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { datesOf } from '../venues/venues'
@@ -61,6 +62,7 @@ import {
   type RescheduleRef,
   runDivisionOf,
   runGames,
+  runGroups,
   type Snapshot,
   snapshot,
   upcoming
@@ -73,14 +75,29 @@ type Db = Kysely<Database>
 export type PreviewRow = Selectable<SchedulePreviewsTable>
 
 /**
- * A preview's row, for an admin of its league, or with `everyLeague` of
- * every league it schedules, for a write that reaches them all.
+ * A preview's row, for an admin of every league it schedules: to read it as
+ * to change it, since it holds the teams, fields and games of them all.
  */
 export async function previewFor(
   db: Db,
   actor: Actor,
   previewId: string,
-  options: { forUpdate?: boolean; everyLeague?: boolean } = {}
+  options: { forUpdate?: boolean } = {}
+): Promise<PreviewRow> {
+  const row = await previewRow(db, previewId, options)
+  await requireLeaguesAdmin(
+    db,
+    actor,
+    runLeagueIds(snapshotOf(row), row.league_id)
+  )
+  return row
+}
+
+/** A preview's row, before any check of who asks. */
+async function previewRow(
+  db: Db,
+  previewId: string,
+  options: { forUpdate?: boolean }
 ): Promise<PreviewRow> {
   let query = db
     .selectFrom('schedule_previews')
@@ -90,20 +107,14 @@ export async function previewFor(
   if (options.forUpdate === true) query = query.forNoKeyUpdate()
   const row = await query.executeTakeFirst()
   if (row == null) throw notFound()
-  await requireLeaguesAdmin(
-    db,
-    actor,
-    options.everyLeague === true
-      ? runLeagueIds(snapshotOf(row), row.league_id)
-      : [row.league_id]
-  )
   return row
 }
 
 /**
- * The league's most recent open or published preview, so an admin can go
- * back to a build made earlier; null when it has none. For an admin of the
- * league.
+ * The league's most recent open or published preview that the person can
+ * open, so an admin can go back to a build made earlier; null when there is
+ * none. For an admin of the league; one of several leagues is offered to an
+ * admin of them all.
  */
 export async function latestPreview(
   db: Db,
@@ -111,8 +122,9 @@ export async function latestPreview(
   leagueId: string
 ): Promise<LatestPreview | null> {
   await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
+  const scopes = await adminScopes(db, actor.userId, actor.isAdmin)
   // Only the division ids of the snapshot, which can be megabytes.
-  const row = await db
+  let query = db
     .selectFrom('schedule_previews')
     .select([
       'id',
@@ -130,7 +142,11 @@ export async function latestPreview(
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .limit(1)
-    .executeTakeFirst()
+  if (!scopes.isAdmin)
+    query = query.where(
+      sql<boolean>`coalesce(input->'engine'->'leagues', '[]'::jsonb) <@ ${JSON.stringify([...scopes.leagueIds])}::jsonb`
+    )
+  const row = await query.executeTakeFirst()
   if (row == null) return null
   return {
     id: row.id,
@@ -229,6 +245,38 @@ async function runOf(
       )
     }))
   }
+}
+
+/**
+ * Refuses a recalculation of another run than its preview's. What the
+ * preview left out of the run it was asked for, a division outside its
+ * league's season or a group that left too small, is left out here too.
+ */
+async function requireSameRun(
+  db: Db,
+  leagueId: string,
+  asked: PreviewRun,
+  stored: PreviewRun | undefined
+): Promise<void> {
+  if (stored != null) {
+    if (isDeepStrictEqual(asked, stored)) return
+    const run = await runOf(db, leagueId, asked)
+    const inOrder = (each: PreviewRun): PreviewRun => ({
+      ...each,
+      leagues: each.leagues.map(league => ({
+        ...league,
+        divisionIds: league.divisionIds.toSorted()
+      }))
+    })
+    if (
+      isDeepStrictEqual(
+        inOrder({ ...run, groups: runGroups(run) }),
+        inOrder(stored)
+      )
+    )
+      return
+  }
+  throw badRequest('A recalculation keeps the leagues of its preview')
 }
 
 /**
@@ -461,6 +509,7 @@ export async function preparePreview(
     let teamIds = request.teamIds ?? null
     let keep: PlannedGame[] | undefined
     let required: NonNullable<EngineInput['required']> | undefined
+    let crossings: Snapshot['crossings']
     let avoid: EngineBooking[] = []
     let earlier: PreviewRow | undefined
     if (request.fromPreviewId != null) {
@@ -474,14 +523,8 @@ export async function preparePreview(
       const earlierSnap = snapshotOf(earlier)
       // It places its games again in the run it was built for.
       run = earlierSnap.run
-      if (request.run != null && !isDeepStrictEqual(request.run, run))
-        throw badRequest('A recalculation keeps the leagues of its preview')
-      if (run != null && run.leagues.length > 1)
-        await requireRunAdmin(
-          trx,
-          actor,
-          run.leagues.map(league => league.leagueId)
-        )
+      if (request.run != null)
+        await requireSameRun(trx, leagueId, request.run, run)
       existing = earlierSnap.existing
       teamIds = earlierSnap.teamIds
       const edits = editsOf(earlier)
@@ -516,6 +559,29 @@ export async function preparePreview(
         awayTeamId: game.awayTeamId,
         exhibition: game.exhibition
       }))
+      const crossoverOf = crossoversOf(earlierSnap)
+      crossings = {
+        ...Object.fromEntries(
+          [...rejected, ...unselected].flatMap(
+            (game): Array<[string, CrossoverFiling]> => {
+              const crossover = crossoverOf(game)
+              return crossover == null
+                ? []
+                : [
+                    [
+                      game.key,
+                      {
+                        crossDivisionId: crossover.divisionId,
+                        countsInBoth: run?.countInBoth === true
+                      }
+                    ]
+                  ]
+            }
+          )
+        ),
+        // The kept games' too: they are proposed with the ones placed again.
+        ...earlierSnap.crossings
+      }
       avoid = rejected.map(game => ({
         key: `rejected:${game.key}`,
         fieldId: game.fieldId,
@@ -566,6 +632,11 @@ export async function preparePreview(
     // Recalculating just some teams places each listed game again, away
     // from where it was, with the games it replaces.
     if (request.fromPreviewId == null && teamIds != null) {
+      crossings = Object.fromEntries(
+        listed.flatMap((game): Array<[string, CrossoverFiling]> =>
+          game.crossover == null ? [] : [[rescheduleKey(game), game.crossover]]
+        )
+      )
       required = listed.map(game => ({
         key: rescheduleKey(game),
         divisionId: game.divisionId,
@@ -601,6 +672,7 @@ export async function preparePreview(
         keep,
         reschedules,
         required,
+        crossings,
         avoid,
         requireReplaced: request.fromPreviewId == null && teamIds != null
       },
@@ -658,7 +730,8 @@ export async function preparePreview(
 /**
  * Discards a preview still waiting for its device's result, as when the
  * admin cancels the build, so nothing of it is left behind. One already
- * built is kept.
+ * built is kept. The person who prepared it can always discard it, also when
+ * they have since stopped administering a league of its run.
  */
 export async function discardPreparation(
   db: Db,
@@ -666,7 +739,13 @@ export async function discardPreparation(
   previewId: string
 ): Promise<void> {
   await atomic(db, async trx => {
-    const row = await previewFor(trx, actor, previewId, { forUpdate: true })
+    const row = await previewRow(trx, previewId, { forUpdate: true })
+    if (row.created_by !== actor.userId)
+      await requireLeaguesAdmin(
+        trx,
+        actor,
+        runLeagueIds(snapshotOf(row), row.league_id)
+      )
     if (row.status !== 'building')
       throw conflict('This schedule was already built')
     await trx.deleteFrom('schedule_previews').where('id', '=', row.id).execute()
@@ -977,10 +1056,7 @@ export async function editPreview(
   supportsScheduleSend = true
 ): Promise<SchedulePreview> {
   return await atomic(db, async trx => {
-    const row = await previewFor(trx, actor, previewId, {
-      forUpdate: true,
-      everyLeague: true
-    })
+    const row = await previewFor(trx, actor, previewId, { forUpdate: true })
     const snap = snapshotOf(row)
     const leagueIds = runLeagueIds(snap, row.league_id)
     const options = optionsOf(row)
