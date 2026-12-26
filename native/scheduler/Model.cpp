@@ -1376,7 +1376,10 @@ std::vector<Relaxed> rulesFor(const RunContext& context, const Spec& spec) {
   std::vector<Relaxed> rules;
   if (managers) rules.push_back(Relaxed::Managers);
   rules.push_back(Relaxed::WeekParts);
-  if (spec.division->settings().doubleheaders == Doubleheaders::Never)
+  // A team may be held to one game a day by another division it plays in.
+  if (std::any_of(spec.active.begin(), spec.active.end(), [&](int team) {
+        return context.limitsFor(*spec.division, team).oneADay;
+      }))
     rules.push_back(Relaxed::Doubleheaders);
   rules.push_back(Relaxed::Fields);
   return rules;

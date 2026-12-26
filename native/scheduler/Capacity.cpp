@@ -180,9 +180,11 @@ bool weekPartCause(const RunContext& context, const DivisionContext& division,
     // Rebuilt, availability too: zero or full caps make teamFree busy.
     if (withoutLimits == nullptr) {
       auto input = std::make_shared<Input>(*context.input);
-      Settings& settings = input->divisions[division.index].settings;
-      settings.maxGamesOnWeekdays = 9007199254740991LL;
-      settings.maxGamesOnWeekend = 9007199254740991LL;
+      // In every division: a team in several keeps the least of theirs.
+      for (Division& each : input->divisions) {
+        each.settings.maxGamesOnWeekdays = 9007199254740991LL;
+        each.settings.maxGamesOnWeekend = 9007199254740991LL;
+      }
       withoutLimits = buildContext(input);
     }
     if (capped <

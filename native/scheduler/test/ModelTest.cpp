@@ -684,6 +684,25 @@ TEST_CASE("team rows: one game at a time across divisions, doubleheaders and wee
   CHECK(held.settlement.targets[0].regular == 2);
   CHECK(cause(held.settlement) == "doubleheaders");
 
+  // Hawks also play in a division that never has two a day, which holds them
+  // to one in this division too.
+  Run shared = small({"tem_hawks", "tem_owls"}, 2);
+  fixtures::Division& open = shared.divisions[0];
+  open.startsOn = open.endsOn = "2027-03-06";
+  open.windows = {{"2027-03-06", "2027-03-06", {{{6}, "08:00", "18:00"}}}};
+  fixtures::Division strict = open;
+  strict.id = "sea_other";
+  strict.participants = {"tem_hawks", "tem_foxes"};
+  strict.doubleheaders = "never";
+  strict.regularGames = 1;
+  strict.startsOn = strict.endsOn = "2027-03-13";
+  strict.windows = {{"2027-03-13", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
+  shared.divisions = {open, strict};
+  const Settled both = settled(shared);
+  CHECK(both.settlement.targets[0].regular == 1);
+  CHECK(both.settlement.targets[1].regular == 1);
+  CHECK(cause(both.settlement) == "doubleheaders");
+
   Run weekly = small(kFour, 4);
   weekly.divisions[0].maxWeekdays = 0;
   weekly.divisions[0].maxWeekend = 1;

@@ -640,6 +640,17 @@ TEST_CASE("capacity heuristics: field time, team time and the weekly maximums") 
   CHECK(weekPartCause(*capped, capped->divisions[0],
                       divisionMatchups(*capped, capped->divisions[0], {4}, 7)));
   CHECK(capacityCause(*capped, capped->divisions[0], GameKind::Regular, 4).rule == Rule::WeekParts);
+  // The maximum of another division one of its teams plays in is named too.
+  Run shared = run;
+  fixtures::Division other = shared.divisions[0];
+  other.id = "sea_other";
+  other.participants = {"tem_hawks", "tem_wolves"};
+  other.maxWeekend = 0;
+  shared.divisions.push_back(other);
+  const auto held = fixtures::context(shared);
+  CHECK(weekPartCause(*held, held->divisions[0],
+                      divisionMatchups(*held, held->divisions[0], {4}, 7)));
+  CHECK(capacityCause(*held, held->divisions[0], GameKind::Regular, 4).rule == Rule::WeekParts);
   CHECK(weekPartMaximum(Settings{}, true) == 1);
   CHECK(gameWeekPart(parseDate("2027-03-13")).key == gameWeekPart(parseDate("2027-03-14")).key);
   CHECK(gameWeekPart(parseDate("2027-03-14")).key != gameWeekPart(parseDate("2027-03-15")).key);
