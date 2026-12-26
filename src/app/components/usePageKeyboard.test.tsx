@@ -1701,6 +1701,9 @@ describe('a page’s side of Android’s keyboard', function () {
       await grow('note', LINE, 400)
       expect(asked).length(1)
       expect(fades).deep.equals([1])
+      // There at once, by no place between.
+      expect(offsets).length(2)
+      expect(offsets[1] - offsets[0]).equals(LINE)
       // Cleared, the page scrolls back in a fade.
       forget()
       await grow('note', 96 - fields.note.h, 700)

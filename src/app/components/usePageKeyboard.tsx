@@ -473,9 +473,12 @@ function belongsTo(input: Host | Input, column: HostNode | null): boolean {
   return false
 }
 
-interface Fades {
-  /** With Reduce Motion, unless the text being typed would blink. */
-  fades: boolean
+/**
+ * How the page goes there. With Reduce Motion it fades, or, where the text
+ * being typed would blink, is there at once: nothing glides.
+ */
+interface Way {
+  by: 'motion' | 'fade' | 'step'
 }
 
 /** One page's keyboard: what it holds between events, and what each does. */
@@ -824,20 +827,20 @@ function pageKeys(parts: Parts): {
    * is going, as this runs.
    */
   const seek = (
-    aim: Aim & Fades,
+    aim: Aim & Way,
     lead: SharedValue<number | undefined> | undefined
   ): void => {
     'worklet'
     const to = placeFor(aim, going.value ?? offset.value)
     if (to == null) return
-    if (aim.fades) scheduleOnRN(swapTo, to)
-    else ride(to, false, lead)
+    if (aim.by === 'fade') scheduleOnRN(swapTo, to)
+    else ride(to, aim.by === 'step', lead)
   }
 
   /** `view`'s place in the page, and what shows of the page, then `seek`. */
   const look = (
     view: Host | Input,
-    aimed: (tall: number) => Omit<Aim, 'y' | 'pageTop' | 'end'> & Fades,
+    aimed: (tall: number) => Omit<Aim, 'y' | 'pageTop' | 'end'> & Way,
     still: () => boolean
   ): void => {
     const scroller = page.scroller.current
@@ -907,7 +910,11 @@ function pageKeys(parts: Parts): {
           nearest: false,
           // A field growing by a line keeps its foot in place on the screen:
           // a fade would blink the text being typed.
-          fades: latest.current.reduced && !(change != null && change > 0)
+          by: !latest.current.reduced
+            ? 'motion'
+            : change != null && change > 0
+              ? 'step'
+              : 'fade'
         }),
         () => held() === field
       )
@@ -937,7 +944,7 @@ function pageKeys(parts: Parts): {
             under: over,
             limit,
             nearest: true,
-            fades: reduced
+            by: reduced ? 'fade' : 'motion'
           }
         },
         still
