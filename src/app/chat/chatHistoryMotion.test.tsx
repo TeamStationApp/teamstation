@@ -10,7 +10,11 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { AttachmentView } from './AttachmentView'
 import { ChatAside } from './ChatAside'
-import { type HistoryChange, historyChange } from './chatHistoryChange'
+import {
+  closesTiles,
+  type HistoryChange,
+  historyChange
+} from './chatHistoryChange'
 import {
   all,
   type Chat,
@@ -39,7 +43,14 @@ import {
   watchUntil
 } from './chatMotion.test.helpers'
 import { ChatSlide } from './ChatSlide'
-import { chat, member, message, view } from './chatViews.test.helpers'
+import {
+  chat,
+  member,
+  message,
+  PHONE_ROOM,
+  view
+} from './chatViews.test.helpers'
+import type { MessageView } from './engine/apply'
 import { HistoryBubble } from './HistoryBubble'
 import { MessageActions } from './MessageActions'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
@@ -127,6 +138,7 @@ const bubble = (
       saveFile: async () => {}
     }}
     maxWidth={273}
+    media={PHONE_ROOM}
     swipe={false}
     onLongPress={() => {}}
     onReply={() => {}}
@@ -176,6 +188,29 @@ describe('how a new list of messages takes the place of the one on show', () => 
     expect(change({ next: from(1, 9), short: true }).how).equals('crossfade')
     expect(change({ next: from(5, 9), saysNone: true }).how).equals('rest')
     expect(change({ next: from(1, 3) }, []).how).equals('rest')
+  })
+  it('crossfades what would close under a follower in steps the rows are late for', () => {
+    expect(change({ next: from(5, 9), closes: true }).how).equals('crossfade')
+    expect(
+      change({ next: from(5, 9), closes: true, follows: false }).how
+    ).equals('rest')
+    const file = (contentType: string): AttachmentRef =>
+      ({ id: 'cat_1', contentType, fileName: 'a' }) as unknown as AttachmentRef
+    const photo = message({ id: 'm1', attachments: [file('image/png')] })
+    const plan = message({ id: 'm2', attachments: [file('application/pdf')] })
+    const gone = (one: MessageView): MessageView => ({
+      ...one,
+      status: 'removed',
+      attachments: []
+    })
+    const shows = (): boolean => true
+    expect(closesTiles([photo, plan], [gone(photo), plan], shows)).equals(true)
+    expect(closesTiles([photo, plan], [photo, gone(plan)], shows)).equals(false)
+    expect(
+      closesTiles([photo], [gone(photo)], () => false),
+      'out of sight'
+    ).equals(false)
+    expect(closesTiles([photo], [], shows), 'a block’s own rules').equals(false)
   })
   it('gives “No messages yet” over to a loaded history, or to its first message', () => {
     const none = { saysNone: true, settled: false }
@@ -551,6 +586,36 @@ describe('chat history motion', () => {
         () => row('msg_6') != null && fade() === 1
       )
       expect(at[0]).lessThan(0.1)
+    })
+
+    it('crossfades for a follower on Android as a photo is deleted, whose room would shut under them', async () => {
+      const files = [
+        {
+          id: 'cat_1',
+          contentType: 'image/png',
+          fileName: 'field.png',
+          size: 2
+        } as unknown as AttachmentRef
+      ]
+      const whole = posts(5)
+      whole[3] = { ...whole[3], attachments: files }
+      const deleted = posts(5)
+      deleted[3] = { ...deleted[3], status: 'removed', body: '' }
+      for (const os of ['android', 'ios'] as const) {
+        const page = conversation({ messages: whole })
+        await open(page)
+        platform(os)
+        await page.update({ messages: deleted })
+        const seen = await watch(
+          () => Number(get('chat-history-frame').style.opacity),
+          300
+        )
+        expect(seen.some(at => at < 1)).equals(os === 'android')
+        expect(seen.at(-1)).equals(1)
+        expect(document.body.textContent).contains(lstrings.chat_removed_author)
+        platform('web' as never)
+        await render(<></>)
+      }
     })
 
     it('gives “No messages yet” over: to a loaded history by a crossfade, to a first message by growth', async () => {
@@ -1365,7 +1430,7 @@ describe('chat history motion', () => {
         attachment={attachment}
         engine={{ openAttachment }}
         files={files}
-        maxWidth={240}
+        side={130}
       />
     )
     const files = {
@@ -1393,13 +1458,22 @@ describe('chat history motion', () => {
         '[aria-label="field.png"]'
       )!
       const size = [box.style.width, box.style.height]
-      const drawn = box.querySelector<HTMLElement>('[aria-label="field.png"]')!
-      expect(seen(drawn), 'until it has loaded').equals(0)
+      // What covers it, which fades off it and goes.
+      const cover = box.children[1] as HTMLElement
+      const covers = (): number => {
+        const over = box.children[1] as HTMLElement | undefined
+        if (over == null) return 0
+        return over.style.opacity === '' ? 1 : Number(over.style.opacity)
+      }
+      await step(200)
+      expect(cover.isConnected, 'until it has loaded').equals(true)
+      expect(covers()).equals(1)
       await act(async () => {
         images.at(-1)?.onload?.({ target: {} })
       })
-      const coming = await watch(() => seen(drawn), 260)
+      const coming = await watch(() => 1 - covers(), 300)
       rises(coming.filter(at => at > 0))
+      expect(coming.at(-1)).equals(1)
       expect([box.style.width, box.style.height]).deep.equals(size)
     })
 
@@ -1427,12 +1501,15 @@ describe('chat history motion', () => {
         sprintf(lstrings.chat_open_attachment, 'clip.mp4')
       )
       await press(button)
-      expect(button.querySelector('[role="progressbar"]')).not.equals(null)
+      expect(document.querySelector('[role="progressbar"]')).not.equals(null)
       await settle()
-      expect(button.querySelector('[role="progressbar"]')).equals(null)
+      expect(document.querySelector('[role="progressbar"]')).equals(null)
       expect(words()).contains(lstrings.chat_attachment_failed)
       expect(document.querySelector('video')).equals(null)
       fails = false
+      await press(labelled(lstrings.common_retry))
+      await settle()
+      expect(document.querySelector('video')).not.equals(null)
     })
 
     it('fades the player in over the box, which then goes', async () => {
@@ -1445,7 +1522,7 @@ describe('chat history motion', () => {
       await press(button)
       await step(20)
       const video = document.querySelector('video')!
-      expect(button.isConnected, 'fading out under it').equals(true)
+      expect(button.isConnected, 'the player takes the presses').equals(false)
       const coming = await watch(() => seen(video), 300)
       expect(coming.some(at => at > 0 && at < 1)).equals(true)
       expect(button.isConnected).equals(false)

@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
-import type { StyleProp, ViewStyle } from 'react-native'
+import { type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -20,6 +20,13 @@ interface ChatScaleProps {
    * made under a transparent parent; glass already drawn may fade out.
    */
   fadesIn: boolean
+  /**
+   * What is on show when this first draws is a plain view until it goes, which
+   * draws its children anew: for what a list draws many of.
+   */
+  plain?: boolean
+  /** How long it takes to go, if not the usual time. */
+  goesIn?: number
   style?: StyleProp<ViewStyle>
   testID?: string
   children: React.ReactNode
@@ -32,19 +39,31 @@ interface ChatScaleProps {
  * show when this first draws stands there at once.
  */
 export function ChatScale(props: ChatScaleProps): React.ReactElement | null {
-  const { drawn, gone } = useDrawn(props.shown)
+  const { shown, plain = false } = props
+  const { drawn, gone } = useDrawn(shown)
   const first = useRef(true)
   useEffect(() => {
     first.current = false
   }, [])
+  const stood = useRef(plain && shown)
+  if (!shown) stood.current = false
   if (!drawn) return null
-  return <Scaled {...props} comes={!first.current} onGone={gone} />
+  if (stood.current)
+    return (
+      <View testID={props.testID} style={props.style}>
+        {props.children}
+      </View>
+    )
+  return <Scaled {...props} comes={shown && !first.current} onGone={gone} />
 }
 
 function Scaled(
-  props: ChatScaleProps & { comes: boolean; onGone: () => void }
+  props: Omit<ChatScaleProps, 'plain'> & {
+    comes: boolean
+    onGone: () => void
+  }
 ): React.ReactElement {
-  const { shown, from, fadesIn, comes, onGone } = props
+  const { shown, from, fadesIn, comes, onGone, goesIn = 120 } = props
   const reduced = useMotionPreference(true)
   const scale = useSharedValue(comes && !reduced ? from : 1)
   const opacity = useSharedValue(comes && fadesIn ? 0 : 1)
@@ -62,7 +81,7 @@ function Scaled(
     if (wasShown.current === shown) return
     wasShown.current = shown
     aim.value = shown
-    const timing = eased(shown ? 160 : 120)
+    const timing = eased(shown ? 160 : goesIn)
     // What makes it come or go can keep an Android phone from drawing for a
     // few frames, in which most of so short a motion would be over.
     afterDrawn(
@@ -79,7 +98,7 @@ function Scaled(
         })
       }
     )
-  }, [shown, reduced, from, scale, opacity, aim, onGone])
+  }, [shown, reduced, from, goesIn, scale, opacity, aim, onGone])
   return (
     <Animated.View
       testID={props.testID}

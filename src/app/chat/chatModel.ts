@@ -1,4 +1,4 @@
-import type { ChatContent } from '../../common/chatContent'
+import type { AttachmentRef, ChatContent } from '../../common/chatContent'
 import { lstrings } from '../locales/strings'
 import type { MessageView } from './engine/apply'
 import type {
@@ -276,24 +276,11 @@ export function sizeLabel(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/**
- * The size of an image's placeholder: as wide as `maxWidth` allows and in
- * the picture's own proportion, before its bytes are opened.
- */
-export function placeholderSize(
-  width: number | undefined,
-  height: number | undefined,
-  maxWidth: number,
-  maxHeight: number
-): { width: number; height: number } {
-  if (width == null || height == null || width <= 0 || height <= 0) {
-    return { width: maxWidth, height: Math.round((maxWidth * 3) / 4) }
-  }
-  const scale = Math.min(maxWidth / width, maxHeight / height, 1)
-  return {
-    width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale))
-  }
+/** Whether an attachment is drawn as a tile, rather than a document's row. */
+export function isMedia(
+  attachment: Pick<AttachmentRef, 'contentType'>
+): boolean {
+  return /^(image|video)\//.test(attachment.contentType)
 }
 
 /** The sixteen comparison words, ready for the four-column grid. */

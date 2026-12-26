@@ -1,4 +1,5 @@
 /** Native focus/back are handled by accessible views and BackHandler. */
+import type { PrepareFiles } from './chatFileTypes'
 import type { ChatBounds } from './chatInteractionModel'
 export { useEffect as useChatOverlayCommit } from 'react'
 export function readDocumentActive(): boolean {
@@ -23,6 +24,13 @@ export function bindAttachmentMenu(
   _returnToField: () => void,
   _dismiss: () => void
 ): undefined {}
+/** Files come from the pickers alone. */
+export function bindAttachmentPaste(
+  _view: unknown,
+  _onPrepare: PrepareFiles
+): () => void {
+  return () => {}
+}
 export function watchComposerWidth(_view: unknown): undefined {}
 /** Hidden views leave the accessibility tree, and the focus with it. */
 export function leaveHidden(_rest: unknown): undefined {}

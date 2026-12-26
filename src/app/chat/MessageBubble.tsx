@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   type GestureResponderEvent,
-  Image,
   Platform,
   Pressable,
   Text,
   View
 } from 'react-native'
 
+import type { AttachmentRef } from '../../common/chatContent'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { lstrings, sprintf } from '../locales/strings'
 import { lightHaptic } from '../scoring/lightHaptic'
@@ -17,12 +17,7 @@ import {
   type ChatFileOps,
   type LoadedChatPicture
 } from './AttachmentView'
-import {
-  BUBBLE_GAP_REM,
-  BubbleFrame,
-  BubbleLane,
-  bubbleSides
-} from './BubbleFrame'
+import { BUBBLE_GAP_REM, BubbleFrame, BubbleLane } from './BubbleFrame'
 import { ChatAside } from './ChatAside'
 import { ChatAvatar } from './ChatAvatar'
 import { ChatCrossfade } from './ChatCrossfade'
@@ -34,13 +29,14 @@ import {
   pressStamp
 } from './chatInteractionModel'
 import { ChatLinkPreviewCard } from './ChatLinkPreviewCard'
+import { ChatMediaTile } from './ChatMediaTile'
 import { chatLinkSpans } from './chatMessageLinks'
 import { captureMessageBounds, type MessageSource } from './chatMessageSource'
 import { ChatMessageText } from './ChatMessageText'
 import {
+  isMedia,
   type MessageAction,
   messagePreview,
-  placeholderSize,
   readLine
 } from './chatModel'
 import { ChatPresence } from './ChatPresence'
@@ -53,6 +49,7 @@ import {
 import type { MessageView } from './engine/apply'
 import type { ConversationListItem, MemberView } from './engine/engine'
 import { firstPreviewUrl } from './linkPreview'
+import { mediaGrid, type MediaRoom, mediaRows } from './mediaTileLayout'
 import { MessageActions } from './MessageActions'
 import { quoteId, ReplyQuote } from './ReplyQuote'
 import type { ChatScreenEngine } from './screenEngine'
@@ -65,6 +62,8 @@ export interface MessageBubbleProps {
   engine: Pick<ChatScreenEngine, 'openAttachment' | 'openPreviewThumbnail'>
   files: ChatFileOps
   maxWidth: number
+  /** The room for its photos and videos: the row's, whatever the bubble's is. */
+  media: MediaRoom
   /** Whether a swipe replies now. */
   swipe: boolean
   /** Whether one ever does here: on a phone. */
@@ -99,6 +98,29 @@ const clock = (iso: string): string =>
 
 const BUBBLE_ROW_GAP_REM = 0.25
 const AVATAR_REM = 1.75
+/** Reply, React and More beside a bubble, as wide as any font draws them. */
+const HOVER_ACTIONS_REM = 6.25
+/** The three dots of More beside a bubble on a phone, and the room around them. */
+const DOTS_REM = 1.05
+const MORE_PADDING_REM = 0.375
+
+/**
+ * How much of a row is not the bubble's: the sender's lane, and the actions
+ * beside the bubble at their widest, with the gaps. The same whichever of them
+ * the message has now, so that its tiles keep their size as those come and go.
+ */
+export function besideBubble(
+  theme: Theme,
+  mine: boolean,
+  fontScale: number
+): number {
+  const gap = theme.rem(BUBBLE_ROW_GAP_REM)
+  const dots = DOTS_REM * fontScale
+  const actions = isFinePointer()
+    ? theme.rem(HOVER_ACTIONS_REM)
+    : theme.rem(dots + 2 * MORE_PADDING_REM)
+  return actions + gap + (mine ? 0 : theme.rem(AVATAR_REM) + gap)
+}
 
 /** What a message that cannot be read says instead of its words. */
 function statusText(message: MessageView): string | undefined {
@@ -129,20 +151,20 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const gap = theme.rem(BUBBLE_GAP_REM)
-  // maxWidth caps the complete bubble, so media uses only its inner box.
-  // Adjacent actions can shrink that box further on a narrow viewport. A width
-  // says so only of the content it was laid out with.
-  const laidOutFor = `${message.status}:${props.maxWidth}`
-  const [laidOut, setLaidOut] = useState<{ width: number; of: string }>()
-  const attachmentWidth = Math.max(
-    0,
-    Math.min(
-      props.maxWidth,
-      Platform.OS === 'web' && laidOut?.of === laidOutFor
-        ? laidOut.width
-        : props.maxWidth
-    ) - bubbleSides(theme, message.mine)
+  const [photos, documents] = useMemo(
+    () => [
+      message.attachments.filter(isMedia),
+      message.attachments.filter(attachment => !isMedia(attachment))
+    ],
+    [message.attachments]
   )
+  const tileGap = theme.rem(theme.spaceXsRem)
+  const grid = mediaGrid({
+    count: photos.length,
+    side: props.media.side,
+    available: message.mine ? props.media.sent : props.media.received,
+    gap: tileGap
+  })
   const desktop = isFinePointer()
   const BubbleContainer = props.selected === true ? View : Pressable
   const row = useRef<React.ComponentRef<typeof View>>(null)
@@ -379,9 +401,9 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
   // with a deletion goes as it was drawn.
   const grouped = useRef(false)
   if (said == null) grouped.current = message.attachments.length > 0
-  const words = (shown: boolean): React.ReactElement => (
+  const words = (shown: boolean, above = false): React.ReactElement => (
     <ChatPresence shown={shown} outgoing resizes>
-      <ChatCrossfade id={message.body}>
+      <ChatCrossfade id={message.body} style={above ? styles.above : undefined}>
         <ChatMessageText
           body={message.body}
           style={styles.body}
@@ -391,6 +413,20 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
         />
       </ChatCrossfade>
     </ChatPresence>
+  )
+  const shownAttachment = (attachment: AttachmentRef): React.ReactElement => (
+    <AttachmentView
+      key={attachment.id}
+      attachment={attachment}
+      engine={props.engine}
+      files={props.files}
+      side={grid.side}
+      messageGesture={messageGesture}
+      onPicture={picture => {
+        if (picture == null) pictures.current.delete(attachment.id)
+        else pictures.current.set(attachment.id, picture)
+      }}
+    />
   )
   const bubbleRow = (
     <View
@@ -463,14 +499,6 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
             muted={said != null}
             maxWidth={props.maxWidth}
             fixed={props.selected === true}
-            onWidth={width => {
-              setLaidOut(previous =>
-                previous?.of === laidOutFor &&
-                Math.abs(previous.width - width) < 0.5
-                  ? previous
-                  : { width, of: laidOutFor }
-              )
-            }}
           >
             {!message.mine && (
               <BubbleLane>
@@ -523,34 +551,28 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
                 {/* Words alone need no box around their own. */}
                 {grouped.current ? (
                   <ChatPresence shown={said == null} outgoing>
-                    {words(message.body !== '')}
-                    {message.attachments.map(attachment => {
-                      if (props.selected === true) {
-                        const picture = props.pictures?.get(attachment.id)
-                        if (
-                          picture?.attachment === attachment &&
-                          picture.valid()
-                        ) {
-                          const size = placeholderSize(
-                            picture.width,
-                            picture.height,
-                            attachmentWidth,
-                            theme.rem(20)
-                          )
-                          return (
-                            <Image
-                              key={attachment.id}
-                              accessibilityLabel={attachment.fileName}
-                              source={{ uri: picture.uri }}
-                              style={[
-                                size,
-                                { borderRadius: theme.rem(theme.radiusRem) }
-                              ]}
-                              resizeMode="cover"
-                            />
-                          )
-                        }
-                        return (
+                    {words(message.body !== '', true)}
+                    {/* As wide as the widest of them, not as the bubble, whose
+                        width a changed caption eases. */}
+                    <View style={styles.attachments}>
+                      {mediaRows(photos, grid.columns).map(tiles => (
+                        <View key={tiles[0].id} style={styles.tiles}>
+                          {tiles.map(attachment =>
+                            props.selected === true ? (
+                              <LiftedTile
+                                key={attachment.id}
+                                attachment={attachment}
+                                side={grid.side}
+                                picture={props.pictures?.get(attachment.id)}
+                              />
+                            ) : (
+                              shownAttachment(attachment)
+                            )
+                          )}
+                        </View>
+                      ))}
+                      {documents.map(attachment =>
+                        props.selected === true ? (
                           <Text key={attachment.id} style={styles.body}>
                             {messagePreview({
                               ...message,
@@ -558,24 +580,11 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
                               attachments: [attachment]
                             })}
                           </Text>
+                        ) : (
+                          shownAttachment(attachment)
                         )
-                      }
-                      return (
-                        <AttachmentView
-                          key={attachment.id}
-                          attachment={attachment}
-                          engine={props.engine}
-                          files={props.files}
-                          maxWidth={attachmentWidth}
-                          messageGesture={messageGesture}
-                          onPicture={picture => {
-                            if (picture == null)
-                              pictures.current.delete(attachment.id)
-                            else pictures.current.set(attachment.id, picture)
-                          }}
-                        />
-                      )
-                    })}
+                      )}
+                    </View>
                   </ChatPresence>
                 ) : (
                   words(said == null && message.body !== '')
@@ -656,7 +665,7 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
               onPress={() => {
                 presentActions(false)
               }}
-              style={{ padding: theme.rem(0.375) }}
+              style={{ padding: theme.rem(MORE_PADDING_REM) }}
             >
               <ButtonIcon name="more">
                 <Text style={styles.meta}>•••</Text>
@@ -735,7 +744,35 @@ export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
   )
 }
 
+/** A photo or a video in the copy that a message's menu lifts: as it stands. */
+function LiftedTile(props: {
+  attachment: AttachmentRef
+  side: number
+  picture: LoadedChatPicture | undefined
+}): React.ReactElement {
+  const { attachment, side, picture } = props
+  const known =
+    picture?.attachment === attachment && picture.valid() ? picture : undefined
+  return (
+    <ChatMediaTile
+      side={side}
+      kind={attachment.contentType.startsWith('image/') ? 'photo' : 'video'}
+      name={attachment.fileName}
+      uri={known?.uri}
+      failed={known != null && known.uri == null}
+    />
+  )
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
+  // A name stands closer to its own tile than to the one below it.
+  attachments: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    gap: theme.rem(theme.spaceSmRem)
+  },
+  tiles: { flexDirection: 'row', gap: theme.rem(theme.spaceXsRem) },
+  above: { paddingBottom: theme.rem(theme.spaceSmRem) },
   bubbleRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',

@@ -7,8 +7,12 @@ import type {
   ConversationView,
   MemberView
 } from './engine/engine'
+import type { MediaRoom } from './mediaTileLayout'
 
 /** Views as the engine hands them to the chat screens, for their tests. */
+
+/** A phone's room for tiles, 390 points wide. */
+export const PHONE_ROOM: MediaRoom = { side: 130, sent: 249, received: 247 }
 
 /** Wait for rendered geometry and public animation opacity, with a fixed bound. */
 export async function settleChatMessageActions(
