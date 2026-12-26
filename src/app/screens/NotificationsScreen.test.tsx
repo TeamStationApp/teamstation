@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -2540,6 +2540,99 @@ describe('motion on the Notifications list', function () {
     expect(expandings(card('link')!)).equals(0)
     expect(expandings(card('b')!)).equals(0)
   })
+})
+
+describe('words that can grow, on a phone', function () {
+  /** Whether the view with `id` lets a text in it be taller than itself. */
+  const roomy = (id: string): boolean =>
+    getComputedStyle(drawn(id)!).overflowY === 'scroll'
+  const approval = {
+    ...invitation,
+    requestId: 'link',
+    type: 'chatDeviceApproval'
+  }
+  const client = (refused: boolean): TeamStationClient =>
+    ({
+      notifications: async () => {
+        if (refused) throw new Error('The inbox went away')
+        return { items: [approval], hasPending: true, nextCursor: null }
+      },
+      notification: async () => approval,
+      viewNotification: async () => undefined
+    }) as unknown as TeamStationClient
+  const platform = Platform.OS
+  /** Has the screens draw as on `os` for `act`, which mounts one. */
+  async function drawnOn(
+    os: typeof Platform.OS,
+    act: () => Promise<void>
+  ): Promise<void> {
+    Platform.OS = os
+    try {
+      await act()
+    } finally {
+      Platform.OS = platform
+    }
+  }
+
+  for (const os of ['ios', 'android', 'web'] as const) {
+    const phone = os !== 'web'
+    it(`${phone ? 'are not bounded by' : 'need no room past'} the height they had, on ${os}`, async function () {
+      await drawnOn(os, async () => {
+        await mount(
+          <NotificationsScreen client={client(true)} onOpen={() => undefined} />
+        )
+        expect(text()).includes('The inbox went away')
+        expect(roomy('error-words')).equals(phone)
+      })
+    })
+
+    it(`have room in a device approval only while it shows no button, on ${os}`, async function () {
+      for (const [id, element] of [
+        [
+          'notification-approval',
+          <NotificationsScreen
+            key="list"
+            client={client(false)}
+            onOpen={() => undefined}
+          />
+        ],
+        [
+          'notice-approval',
+          <NotificationDetailScreen
+            key="notice"
+            id="link"
+            client={client(false)}
+            onChanged={() => undefined}
+          />
+        ]
+      ] as const)
+        await drawnOn(os, async () => {
+          const { controller, publish } = approvalsOf()
+          await mount(
+            <DeviceApprovalContext.Provider value={controller}>
+              {element}
+            </DeviceApprovalContext.Provider>
+          )
+          expect(roomy(id), `${id}, loading`).equals(phone)
+          // This device is not approved for chat: longer words.
+          await publish({ settled: true })
+          expect(drawn(id)!.textContent).equals(
+            'Open this request on a device already approved for chat.'
+          )
+          expect(roomy(id), `${id}, longer words`).equals(phone)
+          await publish({ settled: true, readError: 'No approvals now' })
+          await pageStill()
+          expect(roomy(id), `${id}, with Retry`).equals(false)
+          await publish({ ...waiting('link'), readError: undefined })
+          await pageStill()
+          expect(roomy(id), `${id}, with its buttons`).equals(false)
+          await publish({ links: [] })
+          expect(roomy(id), `${id}, decided`).equals(phone)
+          await act(async () => root?.unmount())
+          document.body.replaceChildren()
+        })
+    })
+  }
 })
 
 describe('the font on Notifications', function () {

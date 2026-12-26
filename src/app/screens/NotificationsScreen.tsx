@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View, type ViewStyle } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import type { Page, TeamStationClient } from '../../common/api'
@@ -26,6 +26,7 @@ import {
   DeviceApprovalActions,
   useDeviceApprovals
 } from '../chat/DeviceApprovalPrompt'
+import type { ApprovalState } from '../chat/deviceApprovals'
 import { Button, Card, Screen } from '../components'
 import { EasedButton } from '../components/EasedButton'
 import { EasingRow } from '../components/EasingRow'
@@ -661,12 +662,10 @@ function NotificationRow(props: {
         </Pressable>
         <Text style={styles.status}>{statusLine(item, mode)}</Text>
         {item.canAct && (
-          <Expanding testID="notification-approval" open resize>
-            <DeviceApprovalActions
-              id={item.requestId}
-              onDecided={props.onApprovalDecided}
-            />
-          </Expanding>
+          <CardApproval
+            id={item.requestId}
+            onDecided={props.onApprovalDecided}
+          />
         )}
       </Card>
     )
@@ -897,6 +896,46 @@ function NotificationRow(props: {
   )
 }
 
+/** A device approval's actions on its card, whose height follows theirs. */
+function CardApproval(props: {
+  id: string
+  onDecided: () => void
+}): React.ReactElement {
+  const { id, onDecided } = props
+  const { state } = useDeviceApprovals()
+  return (
+    <Expanding
+      testID="notification-approval"
+      open
+      resize
+      style={wordsAlone(state, id) && roomToGrow()}
+    >
+      <DeviceApprovalActions id={id} onDecided={onDecided} />
+    </Expanding>
+  )
+}
+
+/** Whether `DeviceApprovalActions` shows words alone for `id`, and no button. */
+function wordsAlone(state: ApprovalState, id: string): boolean {
+  if (!state.settled) return true
+  return state.ready
+    ? !state.links.some(link => link.id === id)
+    : state.readError == null
+}
+
+/**
+ * For an `Expanding open resize` that holds words alone, whose line count can
+ * change. At rest it stands at the height its words had, and on a phone Yoga
+ * lays a text in a view of a set height out no taller than that, unless the
+ * view scrolls: longer words would be cut off there, and never ease to their
+ * own height. It clips, which would cut a button's shadow; a block with a
+ * button needs none of this, as the button makes it grow. A browser bounds no
+ * text.
+ */
+function roomToGrow(): ViewStyle | undefined {
+  return Platform.OS === 'web' ? undefined : { overflow: 'scroll' }
+}
+
 /**
  * What a notification's state is, in a word or two. Somebody being added to
  * a group needed nobody's approval: it is new until opened, then added.
@@ -1121,6 +1160,7 @@ function NotificationDetail({
                 <NoticePart
                   testID="notice-approval"
                   resize
+                  wordsAlone={wordsAlone(approvals, item.requestId)}
                   open={item.canAct && !readUnavailable}
                 >
                   <DeviceApprovalActions
@@ -1250,9 +1290,11 @@ function NoticePart(props: {
   open: boolean
   /** Whether a change of its own height eases too. */
   resize?: boolean
+  /** With `resize`, whether it holds no button now: see `roomToGrow`. */
+  wordsAlone?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const { testID, open, resize, children } = props
+  const { testID, open, resize, wordsAlone = false, children } = props
   const ms = useNoticeMs()
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -1264,7 +1306,7 @@ function NoticePart(props: {
       gentle
       resize={resize}
       gap={theme.rem(CARD_GAP_REM)}
-      style={!open && NO_PRESS}
+      style={[!open && NO_PRESS, wordsAlone && roomToGrow()]}
     >
       <View style={styles.card}>{children}</View>
     </Expanding>
@@ -1280,7 +1322,7 @@ function ErrorWords(props: { children: string }): React.ReactElement {
   const { children: words } = props
   const styles = getStyles(useTheme())
   return (
-    <Expanding testID="error-words" open resize="gentle">
+    <Expanding testID="error-words" open resize="gentle" style={roomToGrow()}>
       <StateCrossFade id={words}>
         <Text accessibilityRole="alert" style={styles.error}>
           {words}
