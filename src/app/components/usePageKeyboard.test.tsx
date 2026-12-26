@@ -52,6 +52,8 @@ interface Field {
   h: number
   /** The test id of the band it is in, which a transform pins. */
   band?: string
+  /** How far a scroller in the page, around it, has scrolled. */
+  scrolled?: number
 }
 
 type Listener = () => void
@@ -210,6 +212,7 @@ describe('a page’s side of Android’s keyboard', function () {
             top:
               field.y +
               (committed[field.band ?? ''] ?? 0) -
+              (field.scrolled ?? 0) -
               scroller().scrollTop,
             left: 0,
             width: 300,
@@ -1544,6 +1547,24 @@ describe('a page’s side of Android’s keyboard', function () {
       })
       await run(100)
       await leavesPinned(band)
+    })
+
+    it('leaves the page for a button that shows in a scroller of its own', async () => {
+      // The second stands a fraction of a point under the header's foot.
+      fields = {
+        photo: { y: 1300, h: 48, scrolled: 900 },
+        edge: { y: 1300, h: 48, scrolled: 1300 - HEADER + 0.4 }
+      }
+      await draw(
+        <Screen>
+          <View testID="photo" />
+          <View testID="edge" />
+        </Screen>
+      )
+      await takeButton('photo')
+      await takeButton('edge')
+      expect(asked).deep.equals([])
+      expect(scroller().scrollTop).equals(0)
     })
 
     it('brings a button above the keyboard that is still up from a field', async () => {

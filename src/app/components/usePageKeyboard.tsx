@@ -993,26 +993,38 @@ function pageKeys(parts: Parts): {
       // A key can take the focus from a field with its keyboard still up.
       const keyboard = Keyboard.metrics()?.screenY ?? Infinity
       const limit = Math.min(y + tallness - bottom, keyboard)
-      look(
-        view,
-        whole => {
-          const space = limit - over
-          return {
-            ...(whole <= space || (mine && line != null)
-              ? part(whole, space)
-              : { top: 0, foot: Math.min(whole, latest.current.line) }),
-            gap: 0,
-            under: pinned ? -Infinity : over,
-            limit,
-            nearest: true,
-            by: out ? 'step' : reduced ? 'fade' : 'motion'
+      const bring = (): void => {
+        look(
+          view,
+          whole => {
+            const space = limit - over
+            return {
+              ...(whole <= space || (mine && line != null)
+                ? part(whole, space)
+                : { top: 0, foot: Math.min(whole, latest.current.line) }),
+              gap: 0,
+              under: pinned ? -Infinity : over,
+              limit,
+              nearest: true,
+              by: out ? 'step' : reduced ? 'fade' : 'motion'
+            }
+          },
+          still,
+          () => {
+            show(view, still, true)
           }
-        },
-        still,
-        () => {
-          show(view, still, true)
-        }
-      )
+        )
+      }
+      if (pinned) {
+        bring()
+        return
+      }
+      view.measureInWindow((_left, at, _width, high) => {
+        // One that shows whole stays, whatever a scroller between it and the
+        // page has scrolled: its place in the page does not count that. A
+        // point of rounding is not a cover.
+        if (at < over - 1 || at + high > limit + 1) bring()
+      })
     })
   }
   /** No keyboard came for the field: a hardware one types in it. */
