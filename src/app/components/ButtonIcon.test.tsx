@@ -1,14 +1,20 @@
 import { expect } from 'chai'
+import { readFileSync } from 'fs'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, Platform, Pressable, Text, View } from 'react-native'
 
+import { cmapGlyphs, fontLine, glyphInk } from '../../test/fontTables'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { UmpireMask } from '../umpires/UmpireMask'
 import { ButtonIcon } from './ButtonIcon'
 import { Icon } from './Icon'
+import { iconCodepoints } from './iconCodepoints'
 
+const iconFont = readFileSync(
+  'src/app/assets/fonts/MaterialSymbolsOutlined.ttf'
+)
 let root: Root | undefined
 let host: HTMLDivElement | undefined
 const originalOS = Platform.OS
@@ -85,6 +91,50 @@ describe('button icon placement', function () {
       })
     }
   }
+  it('gives a phone glyph a box as tall as its font line, in a slot that stays 1em', async function () {
+    const line = fontLine(iconFont)
+    for (const os of ['ios', 'android'] as const) {
+      Platform.OS = os
+      for (const size of [1.25, 2]) {
+        const points = size * 16
+        const node = await render(<ButtonIcon name="share" size={size} />)
+        const slot = node.firstElementChild as HTMLElement
+        const glyph = slot.firstElementChild as HTMLElement
+        const height = parseFloat(glyph.style.height)
+        expect(height).closeTo(points * (line.ascent + line.descent), 0.001)
+        // It takes up 1em of the slot, so its top stays at the slot's top.
+        expect(height + parseFloat(glyph.style.marginBottom)).closeTo(
+          points,
+          0.001
+        )
+        expect(slot.style.height).equals(`${points}px`)
+        expect(glyph.style.transform).contains(`translateY(${-points / 10}px)`)
+      }
+    }
+  })
+  it('cuts no icon the app names: its ink is inside the glyph box and the slot', async function () {
+    Platform.OS = 'ios'
+    const node = await render(<ButtonIcon name="share" size={1} />)
+    const glyph = node.firstElementChild!.firstElementChild as HTMLElement
+    const box = parseFloat(glyph.style.height) / 16
+    const lift = 0.1
+    const { ascent } = fontLine(iconFont)
+    const glyphs = cmapGlyphs(iconFont)
+    const inkOf = glyphInk(iconFont)
+    for (const [name, codepoint] of Object.entries(iconCodepoints)) {
+      const ink = inkOf(glyphs(codepoint))
+      if (ink == null) throw new Error(`${name} draws nothing`)
+      // Down from the box's top, where the font's line starts.
+      const top = ascent - ink.top
+      const bottom = ascent - ink.bottom
+      expect(top, `${name}, top of the box`).least(0)
+      expect(bottom, `${name}, bottom of the box`).most(box)
+      expect(top - lift, `${name}, top of the slot`).least(-1e-9)
+      expect(bottom - lift, `${name}, bottom of the slot`).most(1)
+      expect(ink.left, `${name}, left of the slot`).least(0)
+      expect(ink.right, `${name}, right of the slot`).most(1)
+    }
+  })
   it('takes size and color from existing custom text and centers the native menu strokes', async function () {
     Platform.OS = 'ios'
     const node = await render(
