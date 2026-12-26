@@ -416,8 +416,12 @@ export default defineHarness({
       await nativeTap(m, 'Include Exhibitions')
       await m.assertVisible({ text: '.625', timeout: 15000 })
       const docked = await dockDivisionStrip(m)
-      expect(docked.bounds.y).at.least(250)
-      expect(docked.bounds.y).lessThan(400)
+      // Right under the app's header, whose height is each phone's own.
+      const header = flatten(await m.hierarchy()).find(
+        n => n.id?.endsWith('app-header') === true
+      )?.bounds
+      expect(header, 'the app header').not.equals(undefined)
+      expect(docked.bounds.y).closeTo(header!.y + header!.height, 2)
       const nameBefore = flatten(await m.hierarchy()).find(
         n => n.text === s.names.Hawks
       )

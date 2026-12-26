@@ -86,6 +86,20 @@ export function swipeUpFromRow(
   }
 }
 
+/**
+ * The row a swipe up starts from: the first whose middle is a third of the
+ * way down the panel or lower. The panel's own scroll leaves the rows at any
+ * height under its head, and a swipe of a few points from one beside it is
+ * read as a tap, which chooses that person and closes the panel.
+ */
+export function swipeRow(rows: ViewNode[], panel: Bounds): Bounds | undefined {
+  return rows.find(
+    ({ bounds }) =>
+      bounds != null &&
+      bounds.y + bounds.height / 2 >= panel.y + panel.height / 3
+  )?.bounds
+}
+
 /** Whether the row labelled `label` lies wholly inside the panel's box. */
 export function rowInside(panel: ViewNode | undefined, label: string): boolean {
   const box = panel?.bounds

@@ -13,6 +13,7 @@ import {
   missingPeople,
   resultRows,
   rowInside,
+  swipeRow,
   swipeUpFromRow,
   textFields,
   type ViewNode
@@ -152,7 +153,7 @@ export default defineHarness({
       // reached by scrolling the panel itself.
       await search(phone, prefix)
       await m.assertVisible({ text: `Select ${name(0)}`, timeout: 15000 })
-      // Short, slow swipes from the second row, which sits right under the
+      // Short, slow swipes from a row near the
       // field, until the fifth row is inside the panel. The legacy swiped
       // from the panel's foot; on a cloud Pixel the panel was gone after
       // that swipe, and again after one from the second row whose panel
@@ -184,8 +185,9 @@ export default defineHarness({
         pass++
       ) {
         const rows = resultRows(panel)
-        const row = (rows[1] ?? rows[0])?.bounds
-        if (panel?.bounds == null || row == null) break
+        if (panel?.bounds == null) break
+        const row = swipeRow(rows, panel.bounds)
+        if (row == null) break
         const swipe = swipeUpFromRow(row, panel.bounds)
         seen.push(
           `${at()} pass ${pass}: panel ${JSON.stringify(panel.bounds)}, ${rows.length} rows, field ${await fieldBox()}, swipe ${JSON.stringify(swipe)}`

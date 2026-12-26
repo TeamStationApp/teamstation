@@ -1,10 +1,17 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import { Text, View } from 'react-native'
 
 import type { PersonProfile, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { Role } from '../../common/roles'
 import { Button, SectionHeader } from '../components'
+import { EasedSwap } from '../components/EasedSwap'
 import {
   type RoleRowKind,
   RoleRows,
@@ -21,6 +28,10 @@ export interface PlayerTeamRolesProps {
   userId: string
   /** After a role changes, so the shell reloads the viewer's own. */
   onChanged?: () => void
+  /** The gap its container puts between children, which it comes and goes with. */
+  gap?: number
+  /** It came, went, or a line in it did, called in the step that draws it so. */
+  onArranged?: () => void
 }
 
 /**
@@ -35,8 +46,9 @@ export interface PlayerTeamRolesProps {
 export function PlayerTeamRoles(
   props: PlayerTeamRolesProps
 ): React.ReactElement {
-  const { client, teamId, userId, onChanged } = props
-  const styles = getStyles(useTheme())
+  const { client, teamId, userId, onChanged, gap, onArranged } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const [profile, setProfile] = useState<PersonProfile | undefined>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
@@ -89,6 +101,18 @@ export function PlayerTeamRoles(
     client,
     `team:${teamId}:${userId}:${profile == null || section == null ? '' : roleRowsIdentity(section, profile.viewer, true)}`
   )
+  const unread = readError != null || savedUnavailable
+  const listed =
+    !unread && section != null && profile?.person.canHoldRoles === true
+  const arrangement = `${unread} ${listed} ${error ?? ''}`
+  const arranged = useRef(onArranged)
+  arranged.current = onArranged
+  const wasArranged = useRef(arrangement)
+  useLayoutEffect(() => {
+    if (wasArranged.current === arrangement) return
+    wasArranged.current = arrangement
+    arranged.current?.()
+  }, [arrangement])
 
   const change = async (role: RoleRowKind, give: boolean): Promise<void> => {
     if (writing.current) return
@@ -162,76 +186,83 @@ export function PlayerTeamRoles(
       }
     }
   }
-  let body: React.ReactElement | null = null
-  if (readError != null || savedUnavailable)
-    body = (
-      <View style={styles.section}>
-        <Text style={styles.muted}>
-          Change saved.{' '}
-          {savedUnavailable
-            ? 'These roles are no longer available.'
-            : 'These roles could not be refreshed.'}
-        </Text>
-        {readError != null && (
-          <>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {readError}
-            </Text>
-            <Button
-              label="Retry"
-              onPress={() => {
-                const current = beginWrite()
-                setReadError(undefined)
-                refreshSaved(current).catch(() => undefined)
-              }}
-            />
-          </>
-        )}
-      </View>
-    )
-  else if (profile != null && section != null && profile.person.canHoldRoles)
-    body = (
-      <View style={styles.section} testID="playerTeamRoles">
-        <SectionHeader title={lstrings.player_team_roles} />
-        {error != null && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
-        <RoleRows
-          section={section}
-          confirmation={confirmation}
-          owner={client}
-          ownerLabel={profile.person.fullName ?? profile.person.shortName}
-          ownerIdentity={`team:${teamId}:${userId}`}
-          canHoldRoles={profile.person.canHoldRoles}
-          viewer={profile.viewer}
-          player
-          home
-          busy={busy}
-          userId={userId}
-          onAdd={async role => {
-            await change(role, true)
-          }}
-          onRemove={async role => {
-            await change(role, false)
-          }}
-          onStepDown={async (role: Role) => {
-            await resign(async () => {
-              await client.stepDown('team', teamId, role)
-            })
-          }}
-          onLeave={async () => {
-            await resign(async () => {
-              await client.leaveGroup('team', teamId)
-            })
-          }}
-        />
-      </View>
-    )
   return (
     <>
-      {body}
+      {/* Roles the viewer may no longer see go in this render, never fading. */}
+      <EasedSwap
+        key={savedUnavailable ? 'refused' : 'roles'}
+        id={unread ? 'unread' : 'roles'}
+        open={unread || listed}
+        gap={gap}
+      >
+        {unread ? (
+          <View style={styles.section}>
+            <Text style={styles.muted}>
+              Change saved.{' '}
+              {savedUnavailable
+                ? 'These roles are no longer available.'
+                : 'These roles could not be refreshed.'}
+            </Text>
+            {readError != null && (
+              <>
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {readError}
+                </Text>
+                <Button
+                  label="Retry"
+                  onPress={() => {
+                    const current = beginWrite()
+                    setReadError(undefined)
+                    refreshSaved(current).catch(() => undefined)
+                  }}
+                />
+              </>
+            )}
+          </View>
+        ) : listed ? (
+          <View style={styles.section} testID="playerTeamRoles">
+            <SectionHeader title={lstrings.player_team_roles} />
+            <EasedSwap
+              id={error ?? ''}
+              open={error != null}
+              gap={theme.rem(theme.spaceMdRem)}
+            >
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            </EasedSwap>
+            <RoleRows
+              section={section}
+              confirmation={confirmation}
+              owner={client}
+              ownerLabel={profile.person.fullName ?? profile.person.shortName}
+              ownerIdentity={`team:${teamId}:${userId}`}
+              canHoldRoles={profile.person.canHoldRoles}
+              viewer={profile.viewer}
+              player
+              home
+              busy={busy}
+              userId={userId}
+              onAdd={async role => {
+                await change(role, true)
+              }}
+              onRemove={async role => {
+                await change(role, false)
+              }}
+              onStepDown={async (role: Role) => {
+                await resign(async () => {
+                  await client.stepDown('team', teamId, role)
+                })
+              }}
+              onLeave={async () => {
+                await resign(async () => {
+                  await client.leaveGroup('team', teamId)
+                })
+              }}
+            />
+          </View>
+        ) : null}
+      </EasedSwap>
       {confirmation.sheet}
     </>
   )

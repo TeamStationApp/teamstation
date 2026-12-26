@@ -111,6 +111,8 @@ interface DateRangeChoice extends StoredDateRange {
   onNoEnd?: (startsOn: string) => void
   /** Offers `Clear dates`. */
   onClear?: () => void
+  /** Eases what a choice in the calendar changes (`DateRangePicker`). */
+  eased?: boolean
 }
 
 /**
@@ -125,6 +127,7 @@ export function DateRangeCalendar({
   onChoose,
   onNoEnd,
   onClear,
+  eased,
   onClose
 }: DateRangeChoice & { onClose: () => void }): React.ReactElement {
   // A lone date opens its month with nothing chosen: seeded as the start, the
@@ -157,6 +160,7 @@ export function DateRangeCalendar({
       now={lone == null ? now : new Date(lone + 'T12:00:00')}
       seasons={seasons}
       other={other}
+      eased={eased}
       onChoose={range => {
         onClose()
         onChoose(range)
