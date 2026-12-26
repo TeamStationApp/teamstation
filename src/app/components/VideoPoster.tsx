@@ -15,6 +15,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useCachedPicture } from './CachedPicture'
 import { Gradient } from './Gradient'
 import { Icon } from './Icon'
+import { PlayDisc } from './PlayDisc'
 
 export interface VideoPosterProps {
   /**
@@ -341,9 +342,7 @@ export function VideoPoster(props: VideoPosterProps): React.ReactElement {
 
       {showPlay && !moving && onPlay == null ? (
         <View style={styles.playTarget}>
-          <View style={[styles.disc, hero && styles.discHero]}>
-            <View style={[styles.triangle, hero && styles.triangleHero]} />
-          </View>
+          <PlayDisc size={size} />
         </View>
       ) : showPlay && !moving ? (
         <Pressable
@@ -357,9 +356,7 @@ export function VideoPoster(props: VideoPosterProps): React.ReactElement {
             pressed && styles.pressed
           ]}
         >
-          <View style={[styles.disc, hero && styles.discHero]}>
-            <View style={[styles.triangle, hero && styles.triangleHero]} />
-          </View>
+          <PlayDisc size={size} />
         </Pressable>
       ) : null}
     </View>
@@ -446,37 +443,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     minHeight: theme.rem(2.75),
     alignItems: 'flex-start',
     justifyContent: 'flex-start'
-  },
-  disc: {
-    width: theme.rem(1.75),
-    height: theme.rem(1.75),
-    borderRadius: theme.radiusPill,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  discHero: {
-    width: theme.rem(2.75),
-    height: theme.rem(2.75)
-  },
-  // A triangle out of borders, so there is no glyph to load and no font to
-  // wait for before the button looks like a button.
-  triangle: {
-    width: 0,
-    height: 0,
-    marginLeft: theme.rem(0.125),
-    borderTopWidth: theme.rem(0.375),
-    borderBottomWidth: theme.rem(0.375),
-    borderLeftWidth: theme.rem(0.625),
-    borderTopColor: 'transparent',
-    borderBottomColor: 'transparent',
-    borderLeftColor: '#ffffff',
-    borderStyle: 'solid'
-  },
-  triangleHero: {
-    borderTopWidth: theme.rem(0.5625),
-    borderBottomWidth: theme.rem(0.5625),
-    borderLeftWidth: theme.rem(0.9375)
   },
   pressed: {
     opacity: 0.8

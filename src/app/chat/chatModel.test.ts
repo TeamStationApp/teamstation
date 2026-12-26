@@ -15,7 +15,6 @@ import {
   groupChats,
   hasUnread,
   messagePreview,
-  placeholderSize,
   readLine,
   safetyGroups,
   sizeLabel,
@@ -328,29 +327,6 @@ describe('the small words of the chat screens', function () {
     expect(sizeLabel(812)).equals('812 B')
     expect(sizeLabel(48209)).equals('47 KB')
     expect(sizeLabel(20526514)).equals('19.6 MB')
-  })
-
-  it('sizes a placeholder from the picture, never larger than it is', function () {
-    expect(placeholderSize(1280, 960, 320, 400)).deep.equals({
-      width: 320,
-      height: 240
-    })
-    expect(placeholderSize(600, 2000, 320, 400)).deep.equals({
-      width: 120,
-      height: 400
-    })
-    expect(placeholderSize(100, 50, 320, 400)).deep.equals({
-      width: 100,
-      height: 50
-    })
-    expect(placeholderSize(undefined, 50, 320, 400)).deep.equals({
-      width: 320,
-      height: 240
-    })
-    expect(placeholderSize(0, 0, 320, 400)).deep.equals({
-      width: 320,
-      height: 240
-    })
   })
 
   it('keeps comparison words in reading order and ignores surrounding whitespace', function () {

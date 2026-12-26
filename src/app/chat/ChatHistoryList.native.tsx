@@ -17,8 +17,11 @@ import {
   KeyboardProvider
 } from 'react-native-keyboard-controller'
 import {
+  scrollTo,
   type SharedValue,
+  useAnimatedRef,
   useDerivedValue,
+  useFrameCallback,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
@@ -168,6 +171,9 @@ export function ChatHistoryList<T>(
 const STEP_MS = 180
 const STEP_MOST = 160
 
+/** Past any history's end: the list goes as far as it can. */
+const PAST_THE_END = 1e6
+
 /** The scroll view's inset already holds the composer and the keyboard. */
 const noEndPadding = (): number => 0
 
@@ -250,8 +256,17 @@ export function useChatHistoryKeyboard(
   // to take a change of its inset without scrolling by it.
   const roomHeld = useRef<number | undefined>(undefined)
   const quietly = useSharedValue(false)
+  // Whether the list is held at its end: it scrolls by no step of its inset
+  // then, only as far as it goes, in each frame.
+  const holds = useSharedValue(false)
+  const held = useAnimatedRef<View>()
+  const frames = useFrameCallback(() => {
+    'worklet'
+    if (holds.value) scrollTo(held, 0, PAST_THE_END, false)
+  }, false)
   const freezeInset = useDerivedValue(
-    () => heldInset.value != null || freeze.value || quietly.value
+    () =>
+      heldInset.value != null || freeze.value || quietly.value || holds.value
   )
   useKeyboardControllerOwner(options.active)
   return {
@@ -297,6 +312,17 @@ export function useChatHistoryKeyboard(
           })
         })
       })
+    },
+    holdAtEnd: list => {
+      if (Platform.OS !== 'android' || holdingInset.current) return
+      held(list)
+      holds.value = true
+      frames.setActive(true)
+    },
+    letGoOfEnd: () => {
+      if (!frames.isActive) return
+      holds.value = false
+      frames.setActive(false)
     },
     listProps: {
       // Read only by the scroll view's worklets.

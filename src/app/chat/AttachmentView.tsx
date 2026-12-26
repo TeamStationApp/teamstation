@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
-  Image,
   Pressable,
+  type StyleProp,
   StyleSheet,
   Text,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
 import Animated, {
   useAnimatedStyle,
@@ -22,7 +23,8 @@ import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ChatCrossfade } from './ChatCrossfade'
 import type { MessagePressGesture } from './chatInteractionModel'
-import { placeholderSize, sizeLabel } from './chatModel'
+import { ChatMediaTile } from './ChatMediaTile'
+import { sizeLabel } from './chatModel'
 import { eased } from './chatMotion'
 import { ChatScale } from './ChatScale'
 import { ChatVideo } from './ChatVideo'
@@ -50,8 +52,8 @@ export interface AttachmentViewProps {
   attachment: AttachmentRef
   engine: Pick<ChatScreenEngine, 'openAttachment'>
   files: ChatFileOps
-  /** The widest the picture may draw, in pixels. */
-  maxWidth: number
+  /** The side of a photo's or a video's tile. */
+  side: number
   messageGesture?: MessagePressGesture
   /** A passive image snapshot; its original view alone owns the URI. */
   onPicture?: (picture: LoadedChatPicture | undefined) => void
@@ -59,9 +61,8 @@ export interface AttachmentViewProps {
 
 export interface LoadedChatPicture {
   attachment: AttachmentRef
-  uri: string
-  width: number
-  height: number
+  /** None of one that could not be opened. */
+  uri?: string
   valid: () => boolean
 }
 
@@ -71,7 +72,7 @@ function useOpened(
   engine: AttachmentViewProps['engine'],
   files: ChatFileOps,
   wanted: boolean
-): { uri: string | undefined; failed: boolean } {
+): { uri: string | undefined; failed: boolean; retry: () => void } {
   const [opened, setOpened] = useState<{
     attachment: AttachmentRef
     engine: AttachmentViewProps['engine']
@@ -135,6 +136,10 @@ function useOpened(
       if (made != null) files.releaseUri(made).catch(() => undefined)
     }
   }, [attachment, engine, files, wanted, round])
+  const retry = useCallback(() => {
+    setFailed(false)
+    setRound(value => value + 1)
+  }, [])
   return {
     uri:
       opened?.attachment === attachment &&
@@ -142,66 +147,72 @@ function useOpened(
       opened.files === files
         ? opened.uri
         : undefined,
-    failed
+    failed,
+    retry
   }
 }
 
-/** What fades in over what stands in its place, once it is `ready`. */
+/** What fades in over what stands in its place, covering it whole. */
 function FadesOver(props: {
-  ready: boolean
   /** Once it covers what was there. */
-  onCovers?: () => void
+  onCovers: () => void
+  style: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
-  const { ready, onCovers } = props
   const opacity = useSharedValue(0)
   const animated = useAnimatedStyle(() => ({ opacity: opacity.value }))
-  const covers = useRef(onCovers)
-  covers.current = onCovers
+  const covers = useRef(props.onCovers)
+  covers.current = props.onCovers
   const covered = useCallback(() => {
-    covers.current?.()
+    covers.current()
   }, [])
   useEffect(() => {
-    if (!ready) return
     opacity.value = withTiming(1, eased(180), done => {
       if (done === true) scheduleOnRN(covered)
     })
-  }, [ready, opacity, covered])
+  }, [opacity, covered])
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, animated]}>
+    <Animated.View style={[StyleSheet.absoluteFill, props.style, animated]}>
       {props.children}
     </Animated.View>
   )
 }
 
 /**
- * One attachment in a bubble. A picture shows at once as a neutral box of
- * its own proportions, then its decrypted self. A video shows its name
- * until tapped, then decrypts and plays. Any other file saves (or, on a
- * phone, goes to the share sheet) when tapped.
+ * One attachment in a bubble. A picture is a square tile that shows its
+ * decrypted self once it is there. A video's plays in its square when tapped.
+ * Any other file saves (or, on a phone, goes to the share sheet) when tapped.
  */
 export function AttachmentView(props: AttachmentViewProps): React.ReactElement {
-  const { attachment, engine, files, maxWidth } = props
-  const shown = {
-    attachment,
-    engine,
-    files,
-    maxWidth,
-    messageGesture: props.messageGesture,
-    onPicture: props.onPicture
-  }
+  const { attachment, engine, files, side, messageGesture, onPicture } = props
   if (attachment.contentType.startsWith('image/')) {
-    return <PictureAttachment {...shown} />
+    return (
+      <PictureAttachment
+        attachment={attachment}
+        engine={engine}
+        files={files}
+        side={side}
+        onPicture={onPicture}
+      />
+    )
   }
   if (attachment.contentType.startsWith('video/')) {
-    return <VideoAttachment {...shown} />
+    return (
+      <VideoAttachment
+        attachment={attachment}
+        engine={engine}
+        files={files}
+        side={side}
+        messageGesture={messageGesture}
+      />
+    )
   }
   return (
     <FileAttachment
       attachment={attachment}
       engine={engine}
       files={files}
-      messageGesture={props.messageGesture}
+      messageGesture={messageGesture}
     />
   )
 }
@@ -209,18 +220,8 @@ export function AttachmentView(props: AttachmentViewProps): React.ReactElement {
 function PictureAttachment(
   props: Omit<AttachmentViewProps, 'messageGesture'>
 ): React.ReactElement {
-  const { attachment, engine, files, maxWidth } = props
-  const theme = useTheme()
-  const styles = getStyles(theme)
-  const { uri, failed } = useOpened(attachment, engine, files, true)
-  const size = placeholderSize(
-    attachment.width,
-    attachment.height,
-    maxWidth,
-    theme.rem(20)
-  )
-  const onPicture = props.onPicture
-  const { width, height } = size
+  const { attachment, engine, files, side, onPicture } = props
+  const { uri, failed, retry } = useOpened(attachment, engine, files, true)
   const displayed = useRef({ attachment, uri, loaded: false })
   if (
     displayed.current.attachment !== attachment ||
@@ -228,133 +229,80 @@ function PictureAttachment(
   )
     displayed.current = { attachment, uri, loaded: false }
   const image = displayed.current
-  const [ready, setReady] = useState<string>()
   useEffect(() => {
     let live = true
-    if (uri != null)
+    if (uri != null || failed)
       onPicture?.({
         attachment,
         uri,
-        width,
-        height,
-        valid: () => live && image.loaded
+        valid: () => live && (uri == null || image.loaded)
       })
     return () => {
       live = false
       onPicture?.(undefined)
     }
-  }, [attachment, uri, width, height, onPicture, image])
+  }, [attachment, uri, failed, onPicture, image])
   return (
-    <View
-      style={[styles.picture, size]}
-      accessibilityLabel={attachment.fileName}
-    >
-      <ChatScale shown={failed && uri == null} from={1} fadesIn>
-        <Text style={styles.failed}>{lstrings.chat_attachment_failed}</Text>
-      </ChatScale>
-      {uri != null && (
-        <FadesOver key={uri} ready={ready === uri}>
-          <Image
-            accessibilityLabel={attachment.fileName}
-            source={{ uri }}
-            style={size}
-            resizeMode="cover"
-            onLoad={() => {
-              image.loaded = true
-              setReady(uri)
-            }}
-            onError={() => {
-              image.loaded = false
-            }}
-          />
-        </FadesOver>
-      )}
-    </View>
+    <ChatMediaTile
+      side={side}
+      kind="photo"
+      name={attachment.fileName}
+      hint={lstrings.chat_photo_hint}
+      uri={uri}
+      failed={failed && uri == null}
+      onRetry={retry}
+      onPicture={drawn => {
+        image.loaded = drawn
+      }}
+    />
   )
 }
 
-function VideoAttachment(props: AttachmentViewProps): React.ReactElement {
-  const { attachment, engine, files, maxWidth } = props
+function VideoAttachment(
+  props: Omit<AttachmentViewProps, 'onPicture'>
+): React.ReactElement {
+  const { attachment, engine, files, side } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const [wanted, setWanted] = useState(false)
-  const { uri, failed } = useOpened(attachment, engine, files, wanted)
-  // A video's box is 16:9 when the sender's picker said nothing of it.
-  const size =
-    attachment.width == null || attachment.height == null
-      ? { width: maxWidth, height: Math.round((maxWidth * 9) / 16) }
-      : placeholderSize(
-          attachment.width,
-          attachment.height,
-          maxWidth,
-          theme.rem(20)
-        )
-  const opening = wanted && !failed
+  const { uri, failed, retry } = useOpened(attachment, engine, files, wanted)
+  // What a hold has hidden takes no tap: a key reaches it on Android.
+  const may = useMayHandOver()
   const [covered, setCovered] = useState<string>()
-  // The box gives way to the player over it, each on the same timing.
-  const under = useSharedValue(1)
-  const box = useAnimatedStyle(() => ({ opacity: under.value }))
-  const opened = uri != null
-  useEffect(() => {
-    under.value = opened ? withTiming(0, eased(180)) : 1
-  }, [opened, under])
   return (
-    <View style={size}>
-      {(uri == null || covered !== uri) && (
-        <Animated.View
-          style={[box, opened && { pointerEvents: 'none' as const }]}
-          aria-hidden={opened}
-        >
-          <Pressable
-            {...props.messageGesture?.pressProps}
-            accessibilityRole="button"
-            accessibilityLabel={sprintf(
-              lstrings.chat_open_attachment,
-              attachment.fileName
-            )}
-            onPress={event => {
-              if (props.messageGesture?.canOpen(event) === false) return
-              setWanted(true)
-            }}
-            style={[styles.picture, styles.video, size]}
-          >
-            <BusyIcon busy={opening} name="play_circle" sizeRem={2.5} />
-            <Text style={styles.name} numberOfLines={1}>
-              {attachment.fileName}
-            </Text>
-            {/* A failure can take a second line, and the name above moves. As
-                wide as the box, it keeps the words that leave in their place. */}
-            <View style={styles.across}>
-              <Reveal resizes>
-                <ChatCrossfade id={failed ? 'failed' : 'size'}>
-                  <Text style={[styles.size, styles.centred]}>
-                    {failed
-                      ? lstrings.chat_attachment_failed
-                      : sizeLabel(attachment.size)}
-                  </Text>
-                </ChatCrossfade>
-              </Reveal>
-            </View>
-          </Pressable>
-        </Animated.View>
-      )}
+    <ChatMediaTile
+      side={side}
+      kind={uri != null && covered === uri ? undefined : 'video'}
+      name={attachment.fileName}
+      label={sprintf(lstrings.chat_open_attachment, attachment.fileName)}
+      hint={lstrings.chat_video_hint}
+      busy={wanted && !failed && uri == null}
+      failed={failed}
+      onRetry={retry}
+      gesture={props.messageGesture}
+      onPress={event => {
+        if (props.messageGesture?.canOpen(event) === false) return
+        if (may()) setWanted(true)
+      }}
+      pressed={uri != null}
+    >
       {uri != null && (
         <FadesOver
           key={uri}
-          ready
+          style={styles.player}
           onCovers={() => {
             setCovered(uri)
           }}
         >
           <ChatVideo
             uri={uri}
-            width={size.width}
-            height={size.height}
+            width={side}
+            height={side}
             label={attachment.fileName}
           />
         </FadesOver>
       )}
-    </View>
+    </ChatMediaTile>
   )
 }
 
@@ -379,6 +327,7 @@ function BusyIcon(props: {
       {[false, true].map(spins => (
         <ChatScale
           key={String(spins)}
+          plain
           shown={busy === spins}
           from={1}
           fadesIn
@@ -400,7 +349,7 @@ function BusyIcon(props: {
 }
 
 function FileAttachment(
-  props: Omit<AttachmentViewProps, 'maxWidth'>
+  props: Omit<AttachmentViewProps, 'side' | 'onPicture'>
 ): React.ReactElement {
   const { attachment, engine, files } = props
   const theme = useTheme()
@@ -472,16 +421,11 @@ function FileAttachment(
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  picture: {
-    borderRadius: theme.rem(theme.radiusRem),
+  // Opaque, so what it fades in over is out of sight once it is in.
+  player: {
     overflow: 'hidden',
-    backgroundColor: theme.inactiveBackgroundColor,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  video: {
-    gap: theme.rem(0.25),
-    padding: theme.rem(theme.spaceSmRem)
+    borderRadius: theme.rem(theme.radiusRem),
+    backgroundColor: theme.videoBackgroundColor
   },
   file: {
     flexDirection: 'row',
@@ -492,8 +436,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingHorizontal: theme.rem(theme.spaceSmRem),
     paddingVertical: theme.rem(theme.spaceXsRem)
   },
-  across: { alignSelf: 'stretch' },
-  centred: { textAlign: 'center' },
   fileText: {
     flexShrink: 1
   },
@@ -507,11 +449,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.75),
     color: theme.secondaryTextColor
-  },
-  failed: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.8125),
-    color: theme.dangerColor,
-    padding: theme.rem(theme.spaceSmRem)
   }
 }))

@@ -18,6 +18,7 @@ import {
   chat,
   member,
   message,
+  PHONE_ROOM,
   settleChatMessageActions,
   untilGone,
   view
@@ -684,6 +685,7 @@ describe('chat follow-up message hold', function () {
         engine={{ openAttachment: async () => new Uint8Array() }}
         files={files}
         maxWidth={320}
+        media={PHONE_ROOM}
         swipe={false}
         gestureGeneration={generation}
         onLongPress={value => opens.push(value)}
@@ -808,6 +810,7 @@ describe('chat follow-up message hold', function () {
         }}
         files={files}
         maxWidth={320}
+        media={PHONE_ROOM}
         swipe={false}
         gestureGeneration={generation}
         onLongPress={pressed => opens.push(pressed)}
@@ -1131,6 +1134,7 @@ describe('chat follow-up reply and personal pin views', function () {
         engine={{ openAttachment: async () => new Uint8Array() }}
         files={files}
         maxWidth={320}
+        media={PHONE_ROOM}
         swipe={false}
         actions={['reply', 'react', 'copy', 'pin', 'delete']}
         onLongPress={(value, anchor) => calls.push(['menu', value.id, anchor])}
@@ -1318,6 +1322,7 @@ describe('chat follow-up reply and personal pin views', function () {
         }}
         files={files}
         maxWidth={320}
+        media={PHONE_ROOM}
         swipe={false}
         selected
         pinned

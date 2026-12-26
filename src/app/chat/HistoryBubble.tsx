@@ -38,6 +38,7 @@ export function sameBubble(
     'engine',
     'files',
     'maxWidth',
+    'media',
     'swipe',
     'swipes',
     'userId',

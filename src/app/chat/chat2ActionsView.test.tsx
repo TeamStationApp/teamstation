@@ -11,20 +11,26 @@ import {
   Platform
 } from 'react-native'
 
+import type { AttachmentRef } from '../../common/chatContent'
 import { userIdOfGumbo } from '../../common/userId'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { lstrings } from '../locales/strings'
+import { type Theme, ThemeProvider } from '../theme/ThemeContext'
 import { ChatActionOverlay } from './ChatActionOverlay'
 import type { ChatBounds } from './chatInteractionModel'
 import type { MessageSource } from './chatMessageSource'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import { watchReducedTransparency } from './chatTransparency'
 import { watchReducedTransparency as watchNativeTransparency } from './chatTransparency.native'
-import { chat, member, message } from './chatViews.test.helpers'
+import { chat, member, message, PHONE_ROOM } from './chatViews.test.helpers'
 import {
   MessageActionOverlay,
   type MessageActionOverlayProps
 } from './MessageActionOverlay'
-import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
+import {
+  besideBubble,
+  MessageBubble,
+  type MessageBubbleProps
+} from './MessageBubble'
 import { MessageMenu, type MessageMenuProps } from './MessageMenu'
 
 let root: Root | undefined
@@ -170,6 +176,7 @@ describe('chat message presentation', function () {
     engine: { openAttachment: async () => new Uint8Array() },
     files: fileOps,
     maxWidth: 210,
+    media: PHONE_ROOM,
     swipe: false,
     onLongPress: () => {},
     onReply: () => {},
@@ -521,7 +528,125 @@ describe('chat message presentation', function () {
       expect(node.querySelector('[data-testid^="chat-avatar-lane"]')).equals(
         null
       )
-      expect(node.textContent).contains('Photo')
+      expect(node.textContent).contains('image.jpg')
+      expect(node.textContent).contains('clip.mp4')
+    })
+  })
+
+  describe('the tiles of a message', function () {
+    const media = (count: number, contentType = 'image/png'): AttachmentRef[] =>
+      Array.from({ length: count }, (_, at) => ({
+        id: `cat_${contentType}_${at}`,
+        key: 'A'.repeat(43),
+        digest: 'A'.repeat(43),
+        size: 2048,
+        contentType,
+        fileName: `${at}.${contentType.split('/')[1]}`,
+        width: 640,
+        height: 480
+      }))
+    const sides = (node: Element): string[] =>
+      [...node.querySelectorAll<HTMLElement>('[aria-label]')]
+        .filter(at => /^(Open )?\d\.(png|mp4)$/.test(at.ariaLabel ?? ''))
+        .map(at => (at.style.width === '' ? at.parentElement! : at).style.width)
+    const rowsOf = (node: Element, name: string): number =>
+      [
+        ...node.querySelector(`[aria-label="${name}"]`)!.parentElement!
+          .parentElement!.children
+      ].length
+
+    it('stand two to a row in a phone’s bubble, whatever else is in it', async function () {
+      const node = await render(
+        <MessageBubble
+          {...bubble({
+            maxWidth: 273,
+            message: message({
+              attachments: [...media(4), ...media(1, 'application/pdf')]
+            })
+          })}
+        />
+      )
+      expect(sides(node)).deep.equals(['121px', '121px', '121px', '121px'])
+      expect(rowsOf(node, '0.png')).equals(2)
+      const column = node.querySelector('[aria-label="0.png"]')!.parentElement!
+        .parentElement!.parentElement!
+      expect(getComputedStyle(column).alignSelf).equals('flex-start')
+      expect(column.lastElementChild?.textContent).contains('0.pdf')
+    })
+
+    it('take the whole grid at once in a message that was locked', async function () {
+      const locked = message({ mine: true, status: 'locked', body: '' })
+      const node = await render(
+        <MessageBubble {...bubble({ message: locked })} />
+      )
+      expect(sides(node)).deep.equals([])
+      await render(
+        <MessageBubble
+          {...bubble({
+            message: message({ mine: true, attachments: media(4) })
+          })}
+        />
+      )
+      expect(sides(node)).deep.equals(['122px', '122px', '122px', '122px'])
+    })
+
+    it('are lifted as they stand, a failed one and one still loading too', async function () {
+      const attachments = [...media(3), ...media(1, 'video/mp4')]
+      const node = await render(
+        <MessageBubble
+          {...bubble({
+            selected: true,
+            maxWidth: 210,
+            message: message({ attachments }),
+            pictures: new Map([
+              [
+                attachments[0].id,
+                {
+                  attachment: attachments[0],
+                  uri: 'blob:one',
+                  valid: () => true
+                }
+              ],
+              [
+                attachments[1].id,
+                { attachment: attachments[1], valid: () => true }
+              ]
+            ])
+          })}
+        />
+      )
+      expect(node.querySelectorAll('img')).has.length(1)
+      expect(
+        node.textContent?.split(lstrings.chat_attachment_failed)
+      ).has.length(2)
+      expect(
+        [...node.querySelectorAll('[role="button"],button')].some(
+          at => at.textContent === lstrings.common_retry
+        )
+      ).equals(false)
+      expect(
+        [...node.querySelectorAll<HTMLElement>('*')].filter(
+          at => at.style.width === '121px' && at.style.height === '121px'
+        ).length
+      ).at.least(4)
+    })
+
+    it('leave the row the room it needs beside them', function () {
+      const theme = { rem: (size: number) => size * 16 } as unknown as Theme
+      const pointer = (matches: boolean): void => {
+        Object.defineProperty(globalThis, 'matchMedia', {
+          configurable: true,
+          value: () => ({ matches })
+        })
+      }
+      pointer(true)
+      const fine = besideBubble(theme, true, 1)
+      expect(besideBubble(theme, false, 1) - fine).equals(32)
+      pointer(false)
+      expect(besideBubble(theme, true, 1)).lessThan(fine)
+      expect(besideBubble(theme, true, 2)).greaterThan(
+        besideBubble(theme, true, 1)
+      )
     })
   })
 
