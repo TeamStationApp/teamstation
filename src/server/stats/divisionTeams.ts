@@ -4,7 +4,10 @@ import type {
   DivisionResult,
   DivisionTeam
 } from '../../common/divisionStandings'
+import { crossDivisionScope } from '../access'
 import type { Database } from '../db/database'
+import { isRealVideo } from '../db/realVideos'
+import { visibleScheduleGame } from '../schedule/visibleGames'
 
 type Participant = DivisionTeam & {
   activeMember: boolean
@@ -33,9 +36,10 @@ function byDivision<R extends { division_id: string }>(
  * Each division's participants, by division id: five reads however many
  * divisions there are. Owned children, competition members and committed
  * participants share one read-only list. A crossover's away team plays in its
- * own division, so the one the game is filed in does not list it. A team's `exhibition` flag is the one
- * its division admin set. A team's games are counted in one grouped read, so
- * the list never reads the divisions' game rows.
+ * own division, where the game counts in both, and never in the one the game
+ * is filed in. A team's `exhibition` flag is the one its division admin set. A
+ * team's games are counted in one grouped read, so the list never reads the
+ * divisions' game rows.
  */
 async function participantsOf(
   db: Kysely<Database>,
@@ -80,6 +84,8 @@ async function participantsOf(
       select division_id, home_team_id as team_id, status, exhibition from games where division_id = any(${divisionIds}::text[])
       union all
       select division_id, away_team_id, status, exhibition from games where division_id = any(${divisionIds}::text[]) and cross_division_id is null
+      union all
+      select cross_division_id, away_team_id, status, exhibition from games where cross_division_id = any(${divisionIds}::text[]) and counts_in_both
     ) sides
     group by division_id, team_id
   `.execute(db)
@@ -226,6 +232,51 @@ export async function divisionResults(
   return games.map(game => ({ ...game, startAt: game.startAt.toISOString() }))
 }
 
+/**
+ * The games each division's schedule lists as filed in it or as a crossover
+ * that counts in it, and their videos, by division id; one with no game is
+ * left out. One read however many divisions there are.
+ */
+export async function divisionGameCounts(
+  db: Kysely<Database>,
+  divisionIds: string[]
+): Promise<Map<string, { games: number; videos: number }>> {
+  const counts = new Map<string, { games: number; videos: number }>()
+  if (divisionIds.length === 0) return counts
+  const rows = await db
+    .selectFrom('games')
+    .leftJoin('videos', join =>
+      join.onRef('videos.game_id', '=', 'games.id').on(isRealVideo)
+    )
+    .select([
+      'games.division_id as divisionId',
+      crossDivisionScope.as('crossDivisionId')
+    ])
+    .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
+    .where(eb =>
+      eb.or([
+        eb('games.division_id', 'in', divisionIds),
+        eb.and([
+          eb('games.cross_division_id', 'in', divisionIds),
+          eb('games.counts_in_both', '=', true)
+        ])
+      ])
+    )
+    .where(visibleScheduleGame())
+    .groupBy('games.id')
+    .execute()
+  const asked = new Set(divisionIds)
+  for (const row of rows)
+    for (const id of [row.divisionId, row.crossDivisionId]) {
+      if (id == null || !asked.has(id)) continue
+      const held = counts.get(id) ?? { games: 0, videos: 0 }
+      held.games += 1
+      held.videos += Number(row.videoCount)
+      counts.set(id, held)
+    }
+  return counts
+}
+
 /** Batched card counts use the same canonical identity union as the team collection. */
 export async function divisionParticipantCounts(
   db: Kysely<Database>,
@@ -256,6 +307,14 @@ export async function divisionParticipantCounts(
         .select(['division_id as divisionId', 'away_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
         .where('cross_division_id', 'is', null)
+        .$narrowType<{ divisionId: string }>()
+    )
+    .union(
+      db
+        .selectFrom('games')
+        .select(['cross_division_id as divisionId', 'away_team_id as teamId'])
+        .where('cross_division_id', 'in', divisionIds)
+        .where('counts_in_both', '=', true)
         .$narrowType<{ divisionId: string }>()
     )
   const rows = await db

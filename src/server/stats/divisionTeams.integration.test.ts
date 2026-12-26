@@ -20,6 +20,7 @@ import type { Database } from '../db/database'
 import { divisionRoutes } from '../routes/divisions'
 import { statsRoutes } from '../routes/stats'
 import {
+  divisionGameCounts,
   divisionParticipantCounts,
   divisionParticipants,
   divisionResults,
@@ -272,6 +273,7 @@ describe('division teams and standings without the division game rows', function
     const world = await crossDivisionWorld(db, 'crossover')
     const { teams } = world
     const own = [teams.c1, teams.c2].sort()
+    const earlier = await divisionGameCounts(db, [world.c, world.d])
     for (const countsInBoth of [true, false]) {
       const game = await addCrossover(db, world, {
         home: 'c1',
@@ -311,6 +313,12 @@ describe('division teams and standings without the division game rows', function
       expect(home[teams.c1]).equals(1)
       expect(home).not.have.property(teams.d1)
       expect((await table(world.d))[teams.d1]).equals(countsInBoth ? 1 : 0)
+      // Its cards count the game where its schedule lists it.
+      const cards = await divisionGameCounts(db, [world.c, world.d])
+      expect(cards.get(world.c)!.games).equals(earlier.get(world.c)!.games + 1)
+      expect(cards.get(world.d)!.games).equals(
+        earlier.get(world.d)!.games + (countsInBoth ? 1 : 0)
+      )
       // As an exhibition it counts in either only with every game shown.
       await db
         .updateTable('games')
