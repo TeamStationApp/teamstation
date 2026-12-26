@@ -2053,8 +2053,7 @@ export function ConversationScreen(
     ) {
       // The list's own end inset grew: a saved reader held short of its place
       // can reach it now. A keyboard or drawer lifts the end on its own, also
-      // in the render where it closes (an Android window resized for the
-      // keyboard grows the end as it closes).
+      // in the render where it closes.
       const short = heldShort.current
       if (
         viewport.contentBottom > previous.bottom &&

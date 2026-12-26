@@ -4444,8 +4444,7 @@ describe('a phone reader restored near the end before its end clearance', functi
       }
       windowAt(row, () => rowY - history.scrollTop)
       windowAt(content, () => -history.scrollTop)
-      // Android resizes the window for the keyboard (adjustResize): the frame
-      // ends at the keyboard's top while it shows.
+      // The chat's frame ends at the keyboard's top while it shows.
       let frameHeight = 844
       Object.defineProperty(
         node.querySelector<HTMLElement>('[data-testid="chat-viewport"]')!,
@@ -4889,7 +4888,7 @@ describe('a phone reader restored near the end before its end clearance', functi
     windowAt(rowOf(current.id), () => rowY - history.scrollTop)
     windowAt(rowOf(quoted.id), () => quotedY - history.scrollTop)
     windowAt(content, () => -history.scrollTop)
-    // Android resizes the window for the keyboard (adjustResize).
+    // The chat's frame ends at the keyboard's top while it shows.
     let frameHeight = 844
     windowAt(
       node.querySelector<HTMLElement>('[data-testid="chat-viewport"]')!,
