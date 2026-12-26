@@ -37,6 +37,7 @@ import { ActionList, CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { useFollowing } from '../components/FollowButton'
 import { HeroControls } from '../components/HeroControls'
+import { HeroTop } from '../components/HeroTop'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { PillButton } from '../components/PillTabs'
 import { useMovedTransition } from '../components/presenceMotion'
@@ -1028,7 +1029,8 @@ function LeagueHeroContent({
   detail: GroupDetail
   onSettings: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const { group } = detail
   // A visitor who neither runs this league nor belongs to it follows it where
   // an administrator has the gear.
@@ -1038,32 +1040,40 @@ function LeagueHeroContent({
     group.name,
     !detail.canManage && detail.canSeePeople !== true
   )
+  const place =
+    group.locality == null ? 'Location not set' : localityLabel(group.locality)
   return (
     <>
-      <View style={styles.identityTop}>
-        <GroupEmblem
-          kind="league"
-          id={group.id}
-          name={group.name}
-          uri={group.imageUrl}
-          size={2.25}
-        />
-        <Text style={styles.name}>{group.name}</Text>
-        <HeroControls
-          kind="League"
-          follow={follow}
-          gear={{
-            shown: detail.canManage,
-            label: 'League settings',
-            onPress: onSettings
-          }}
-        />
-      </View>
-      <Text style={styles.meta}>
-        {group.locality == null
-          ? 'Location not set'
-          : localityLabel(group.locality)}
-      </Text>
+      <HeroTop
+        emblem={
+          <InPlaceFade id={`${group.name}\n${group.imageUrl ?? ''}`} hold>
+            <GroupEmblem
+              kind="league"
+              id={group.id}
+              name={group.name}
+              uri={group.imageUrl}
+              size={2.25}
+            />
+          </InPlaceFade>
+        }
+        name={group.name}
+        nameStyle={styles.name}
+        gapRem={theme.spaceSmRem}
+        controls={
+          <HeroControls
+            kind="League"
+            follow={follow}
+            gear={{
+              shown: detail.canManage,
+              label: 'League settings',
+              onPress: onSettings
+            }}
+          />
+        }
+      />
+      <InPlaceFade id={place} hold>
+        <Text style={styles.meta}>{place}</Text>
+      </InPlaceFade>
     </>
   )
 }
@@ -1085,14 +1095,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontWeight: '700'
   },
   identity: { gap: theme.rem(theme.spaceMdRem) },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.rem(theme.spaceSmRem)
-  },
   name: {
-    flex: 1,
-    minWidth: 0,
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.5),
     fontWeight: '700',
