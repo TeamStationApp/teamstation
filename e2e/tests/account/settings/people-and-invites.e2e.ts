@@ -6,7 +6,6 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
   contains,
-  exists,
   expectCancel,
   go,
   labelled,
@@ -15,7 +14,8 @@ import {
   type Opened,
   openSettings,
   sql,
-  tap
+  tap,
+  waitForCss
 } from './settingsScreens'
 
 /**
@@ -390,7 +390,8 @@ export default defineHarness({
       await eventually(async () => {
         expect(await labelled(web, 'Confirm removal')).equals(false)
       })
-      expect(await exists(web, '[role="switch"]')).equals(false)
+      // What the page showed before may still be fading.
+      await waitForCss(web, '[role="switch"]', { hidden: true })
       await ctx.checkpoint('final-membership-removed', {
         expect: [{ text: '.*no longer available in this group.*' }],
         readBack: async () => {

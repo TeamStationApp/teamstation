@@ -12,6 +12,7 @@ import {
 import type { GroupRef } from '../../common/groupCreation'
 import { userIdOfGumbo } from '../../common/userId'
 import { settle } from '../../test/gameFormDom'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AffiliationList, affiliationPills } from './AffiliationList'
 import { SceneShownProvider } from './sceneShown'
@@ -179,7 +180,7 @@ describe('the account’s affiliations', function () {
       'Demo Eagles leaves your Home and its updates stop.'
     )
     await press('Cancel')
-    await settle(0)
+    await motionSettled()
     expect(text()).not.includes('Stop following Demo Eagles?')
     expect(text()).includes('Demo Eagles')
     await press('Following Demo Eagles')
@@ -191,6 +192,9 @@ describe('the account’s affiliations', function () {
     await press('Stop Following')
     await settle(0)
     expect(unfollowed).deep.equals([{ kind: 'team', id: 'tem_eagles' }])
+    // The row stays drawn as it closes, out of reach.
+    expect(isLeaving(button('Following Demo Eagles'))).equals(true)
+    await motionSettled()
     expect(button('Following Demo Eagles')).equals(undefined)
     expect(text()).not.includes('Demo Eagles')
     expect(text()).includes('AFFILIATIONS6')
@@ -230,6 +234,7 @@ describe('the account’s affiliations', function () {
     fail = false
     await show(false)
     await show(true)
+    await motionSettled()
     expect(text()).not.includes('offline')
   })
 
@@ -273,6 +278,7 @@ describe('the account’s affiliations', function () {
     expect(slow).not.equals(undefined)
     await press('Following Demo Eagles')
     await press('Stop Following')
+    await motionSettled()
     expect(button('Following Demo Eagles')).equals(undefined)
     // The unfollow read again, behind the late one.
     expect(reads).equals(3)
@@ -297,6 +303,7 @@ describe('the account’s affiliations', function () {
       finish({ groups: [], players: [] })
       await delay()
     })
+    await motionSettled()
     expect(text()).equals('AFFILIATIONS0')
     expect(
       document.querySelector('[data-testid="relationship-action-row"]')
@@ -309,6 +316,7 @@ describe('the account’s affiliations', function () {
         throw new Error('Affiliations are offline')
       }
     })
+    await motionSettled()
     expect(text()).equals('AFFILIATIONSAffiliations are offline')
     await act(async () => {
       root?.unmount()

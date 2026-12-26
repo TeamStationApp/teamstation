@@ -10,6 +10,7 @@ import {
   type GameSummary,
   type TeamStationClient
 } from '../../common/api'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { GameListOpenOptions } from './gameListOptions'
@@ -76,6 +77,7 @@ async function render(
     )
     await new Promise(resolve => setTimeout(resolve, 20))
   })
+  await motionSettled()
   return opened
 }
 /** The game's row: a video card names both teams, a schedule row only the opponent. */

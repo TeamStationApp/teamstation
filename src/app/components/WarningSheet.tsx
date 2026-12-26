@@ -4,7 +4,9 @@ import { Pressable, ScrollView, Text } from 'react-native'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
+import { EasedSwap } from './EasedSwap'
 import { Sheet } from './Sheet'
+import { SteadyButton } from './SteadyButton'
 
 export interface WarningSheetProps {
   message: string
@@ -13,6 +15,12 @@ export interface WarningSheetProps {
   onAction: () => void
   onClose: () => void
   busy?: boolean
+  /**
+   * Every label its button can show, for a caller whose words change while the
+   * sheet is up: the message, the detail and the button then cross-fade, and
+   * the sheet's height eases with them. Without it they change at once.
+   */
+  eased?: readonly string[]
   children?: React.ReactNode
 }
 
@@ -24,10 +32,24 @@ export function WarningSheet({
   onAction,
   onClose,
   busy,
+  eased,
   children
 }: WarningSheetProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const words = (
+    <Text accessibilityRole="alert" style={styles.message}>
+      {message}
+    </Text>
+  )
+  const more = <Text style={styles.detail}>{detail}</Text>
+  const action = {
+    label: actionLabel,
+    onPress: onAction,
+    busy,
+    color: '#1565C0',
+    textColor: '#FFFFFF'
+  }
   return (
     <Sheet
       onClose={onClose}
@@ -47,20 +69,21 @@ export function WarningSheet({
         </ButtonIcon>
       </Pressable>
       <ScrollView style={styles.content}>
-        <Text accessibilityRole="alert" style={styles.message}>
-          {message}
-        </Text>
-        {detail != null && <Text style={styles.detail}>{detail}</Text>}
+        {eased == null ? words : <EasedSwap id={message}>{words}</EasedSwap>}
+        {eased != null ? (
+          <EasedSwap id={detail ?? ''} open={detail != null}>
+            {more}
+          </EasedSwap>
+        ) : (
+          detail != null && more
+        )}
         {children}
       </ScrollView>
-      <Button
-        label={actionLabel}
-        onPress={onAction}
-        busy={busy}
-        color="#1565C0"
-        textColor="#FFFFFF"
-        style={styles.action}
-      />
+      {eased == null ? (
+        <Button {...action} style={styles.action} />
+      ) : (
+        <SteadyButton {...action} labels={eased} place={styles.action} />
+      )}
     </Sheet>
   )
 }
