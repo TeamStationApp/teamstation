@@ -20,7 +20,9 @@ import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
 import { ListRow } from '../components/ListRow'
 import { MovedView } from '../components/MovedView'
+import { useSnaps } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
+import { OpenedInView, useOpensInView } from '../components/useOpensInView'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
@@ -437,8 +439,10 @@ export function GameFormScreen({
   const withdraw = useCallback(async (): Promise<void> => {
     if (confirmation == null || gameId == null || sending.current) return
     sending.current = true
+    // The card stays open, and what it was last refused for stays with it
+    // until this is answered: taken away first, it would close and open again
+    // around a second refusal, the page sliding with it.
     setBusy(true)
-    setError('')
     try {
       await client.withdrawFromGame(gameId, confirmation)
       if (mounted.current) onSaved({ id: gameId, status: 'withdrawn', gameId })
@@ -458,8 +462,8 @@ export function GameFormScreen({
     if (gameId == null || sending.current) return
     if (loaded?.reopen == null || loaded.plays == null) return
     sending.current = true
+    // As in `withdraw`: a refusal stays until this is answered.
     setBusy(true)
-    setError('')
     try {
       await client.reopenGame(
         gameId,
@@ -488,6 +492,10 @@ export function GameFormScreen({
   const eventMode = eventType !== 'game'
   const title = creating ? titles[eventType] : 'Game Settings'
   const handoff = useTitleHandoff(title)
+  const page = useOpensInView()
+  // What stands above whatever the error and the confirmations move.
+  const arrangement = `${error} ${confirmation ?? ''}`
+  const snaps = useSnaps()
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
       <Text style={styles.title} accessibilityRole="header">
@@ -497,7 +505,12 @@ export function GameFormScreen({
   )
   if (loading || draft == null)
     return (
-      <Screen onScroll={handoff.handleScroll}>
+      // The form's own scroller, drawn first with this in it.
+      <Screen
+        onScroll={handoff.handleScroll}
+        scrollRef={page.scroll}
+        onScrollBeginDrag={page.handleScrollBeginDrag}
+      >
         <View style={styles.page}>
           {heading}
           {loading ? (
@@ -529,8 +542,6 @@ export function GameFormScreen({
   // Offered to whoever may score the finished game, with the plays it confirms.
   const reopening = loaded?.plays == null ? undefined : loaded.reopen
   const withdrawable = loaded?.canPropose === true ? loaded.withdrawTeamIds : []
-  // What stands above whatever the error and the confirmations move.
-  const arrangement = `${error} ${confirmation ?? ''}`
   // A game scored outside TeamStation keeps its sides.
   const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
   const swapInert = busy || scoredElsewhere || (!permitted && !swapOnly)
@@ -610,9 +621,11 @@ export function GameFormScreen({
       key={name}
       shown={confirmation === name}
       gapBefore={theme.rem(FORM_GAP_REM)}
+      snaps={snaps}
+      fadesEvenly
     >
       <MovedView arrangement={arrangement}>
-        <Card style={styles.card}>
+        <Card ref={page.view(name)} style={styles.card}>
           <Text style={styles.hint}>{card.question}</Text>
           <Button
             label={card.confirm}
@@ -647,7 +660,11 @@ export function GameFormScreen({
       ? undefined
       : fieldSizeLabel(draft.field.size as FieldSize)
   return (
-    <Screen onScroll={handoff.handleScroll}>
+    <Screen
+      onScroll={handoff.handleScroll}
+      scrollRef={page.scroll}
+      onScrollBeginDrag={page.handleScrollBeginDrag}
+    >
       <MovedView arrangement={arrangement} style={styles.page}>
         {heading}
         {creating && sourceKind === 'team' && (
@@ -876,27 +893,29 @@ export function GameFormScreen({
               </Text>
             )}
             <Reveal
+              snaps={snaps}
               shown={error !== ''}
               gapBefore={theme.rem(FORM_GAP_REM)}
-              style={styles.page}
             >
-              <CrossFade resizes id={error}>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {error}
-                </Text>
-              </CrossFade>
-              {!creating && (
-                <MovedView arrangement={error}>
-                  <Button
-                    label="Reload game settings"
-                    kind="secondary"
-                    disabled={busy}
-                    onPress={() => {
-                      setRetry(value => value + 1)
-                    }}
-                  />
-                </MovedView>
-              )}
+              <View ref={page.failure} collapsable={false} style={styles.page}>
+                <CrossFade resizes id={error}>
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {error}
+                  </Text>
+                </CrossFade>
+                {!creating && (
+                  <MovedView arrangement={error}>
+                    <Button
+                      label="Reload game settings"
+                      kind="secondary"
+                      disabled={busy}
+                      onPress={() => {
+                        setRetry(value => value + 1)
+                      }}
+                    />
+                  </MovedView>
+                )}
+              </View>
             </Reveal>
             <MovedView arrangement={arrangement} style={styles.page}>
               {creating && sourceKind === 'team' && (
@@ -962,6 +981,7 @@ export function GameFormScreen({
                 onConfirm: withdraw
               })
             )}
+            <OpenedInView page={page} open={confirmation} failure={error} />
           </>
         )}
       </MovedView>

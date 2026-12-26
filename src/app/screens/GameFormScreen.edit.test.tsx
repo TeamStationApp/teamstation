@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Platform } from 'react-native'
 
 import { type ReopenConfirmed, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -21,6 +22,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { laidOut } from '../../test/laidOut'
+import { movesOf } from '../../test/reanimatedMoves'
 import { CachingClient, OFFLINE_CREATE_MESSAGE } from '../sync/cachingClient'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
@@ -1147,8 +1149,8 @@ describe('reopening from the game settings in the shared game scene', () => {
       expect(disabled('Reload game settings')).equals(false)
       expect(disabled('Confirm reopen')).equals(false)
     }
+    // It is done, which leaves the form: the last reason goes with it.
     await press('Confirm reopen')
-    expect(document.querySelector('[role="alert"]')).equals(null)
     expect(reopened).deep.equals(['game_demo'])
     expect(asked).length(4)
     expect(new Set(asked.map(({ key }) => key)).size).equals(1)
@@ -1228,11 +1230,52 @@ describe('reopening from the game settings in the shared game scene', () => {
     expect(find('Confirm reopen')).equals(undefined)
   })
 
-  it('grows the failure in above Save, changes its words in place and shrinks it away at the next attempt', async () => {
+  it('scrolls a page read to its end so that a confirmation stands whole above the tab bar', async () => {
+    restores.push(preferMotion(false))
+    // A form 1000 px long in a window of 600, and 200 px of confirmation.
+    const FORM = 1000
+    const CARD = 200
+    const WINDOW = 600
+    const proto = window.HTMLElement.prototype
+    const isPage = (node: HTMLElement): boolean => 'getInnerViewRef' in node
+    const page = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('div')].find(
+        node => isPage(node) && node.contains(button('Reopen game'))
+      )!
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      const words = this.textContent ?? ''
+      const [top, height] = isPage(this)
+        ? [0, WINDOW]
+        : words.startsWith(QUESTION)
+          ? [FORM - page().scrollTop, CARD]
+          : [-page().scrollTop, FORM]
+      return new window.DOMRect(0, top, 300, height)
+    }
+    restores.push(() => {
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+    })
+    await open(finished('undo', { canPropose: true }))
+    page().scrollTop = FORM - WINDOW
+    await press('Reopen game')
+    await settle(500)
+    const cardEnd = FORM + CARD - page().scrollTop
+    expect(cardEnd).lessThan(WINDOW)
+    // No further than the margin a page's last card keeps.
+    expect(cardEnd).greaterThan(WINDOW - 150)
+    // Nor back again as it closes.
+    const at = page().scrollTop
+    await press('Keep final')
+    await settle(500)
+    expect(page().scrollTop).equals(at)
+  })
+
+  it('grows the failure in above Save, keeps it while the next attempt runs and changes its words in place', async () => {
     restores.push(laidOut(), preferMotion(false))
     const answers: Array<() => void> = []
     const { reopened } = await open(finished('undo'), async () => {
-      const failure = ['First refusal.', 'Second refusal.'][answers.length]
+      const failure = ['First refusal.', 'Second refusal.', 'Second refusal.'][
+        answers.length
+      ]
       await new Promise<void>((resolve, reject) => {
         answers.push(() => {
           if (failure == null) resolve()
@@ -1256,11 +1299,11 @@ describe('reopening from the game settings in the shared game scene', () => {
     await settle(350)
     expect(block().style.height).equals('auto')
     await press('Confirm reopen')
-    // Going, it still says what it said.
-    expect(going('Reload game settings')).equals(true)
-    expect(block().textContent).includes('First refusal.')
-    await answer()
+    // It stands until the attempt is answered.
+    await settle(350)
     expect(going('Reload game settings')).equals(false)
+    expect(block().style.height).equals('auto')
+    await answer()
     const words = (): string[] =>
       [...block().querySelectorAll('[role="alert"]')].map(
         node =>
@@ -1269,10 +1312,14 @@ describe('reopening from the game settings in the shared game scene', () => {
     expect(words()).deep.equals(['going First refusal.', 'on Second refusal.'])
     await settle(350)
     expect(words()).deep.equals(['on Second refusal.'])
+    // The same refusal again changes nothing.
     await press('Confirm reopen')
     await answer()
-    await settle(350)
-    expect(find('Reload game settings')).equals(undefined)
+    expect(words()).deep.equals(['on Second refusal.'])
+    expect(reopened).deep.equals([])
+    await press('Confirm reopen')
+    await answer()
+    expect(words()).deep.equals(['on Second refusal.'])
     expect(reopened).deep.equals(['game_demo'])
   })
 
@@ -1332,6 +1379,33 @@ describe('reopening from the game settings in the shared game scene', () => {
       expect(drawnFrom(label), label).equals('its place')
   })
 
+  it('on a phone with Reduce Motion on has the card, a failure and all they move in place at once', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    restores.push(preferMotion(true), () => {
+      Object.defineProperty(Platform, 'OS', os)
+    })
+    Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+    await open(finished('undo'), async () => {
+      throw new Error('Refused.')
+    })
+    const standing = (labels: string[]): void => {
+      for (const label of labels) {
+        expect(movesOf(button(label)), label).deep.equals([])
+        for (
+          let at: HTMLElement | null = button(label);
+          at != null;
+          at = at.parentElement
+        )
+          expect(['', '1'], label).includes(at.style.opacity)
+      }
+    }
+    await press('Reopen game')
+    standing(['Save', 'Cancel', 'Reopen game', 'Confirm reopen'])
+    await press('Confirm reopen')
+    expect(document.querySelector('[role="alert"]')).not.equals(null)
+    standing(['Save', 'Cancel', 'Reopen game', 'Confirm reopen'])
+  })
+
   it('with Reduce Motion on leaves the buttons in their place when a failure is answered with another before they have moved', async () => {
     restores.push(laidOut(), preferMotion(true))
     /** How far the views around a node draw it from its place. */
@@ -1374,22 +1448,23 @@ describe('reopening from the game settings in the shared game scene', () => {
     })
     let refuse = (): void => undefined
     let refusals = 0
-    await open(finished('undo'), async () => {
+    const { client } = await open(finished('undo', { canPropose: true }))
+    client.proposeGame = async () => {
       refusals++
       if (refusals === 1) throw new Error('Refused.')
-      await new Promise<never>((_resolve, reject) => {
+      return await new Promise<never>((_resolve, reject) => {
         refuse = () => {
           reject(new Error('Refused again.'))
         }
       })
-    })
-    await press('Reopen game')
-    await settle(200)
-    await press('Confirm reopen')
+    }
+    await fill('Venue name (optional)', 'Another Field')
+    await settle(300)
+    await press('Save')
     await settle(300)
     expect(drawnBy(button('Cancel')), 'at rest').equals(0)
     // The next attempt takes the failure's room, and is refused at once.
-    await press('Confirm reopen')
+    await press('Save')
     expect(drawnBy(button('Cancel'))).equals(60)
     await act(async () => {
       refuse()
