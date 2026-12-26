@@ -378,8 +378,9 @@ describe('a page’s side of Android’s keyboard', function () {
   /** `run`, for a move to have begun, then on until the page has stopped. */
   async function rest(ms = 0): Promise<void> {
     const from = drawn
+    const stopped = (): boolean => drawn - from >= 9 && drawn - moved >= 5
     await run(Math.max(ms, 150))
-    while (drawn - from < 9 || drawn - moved < 5) await run(8)
+    while (!stopped()) await run(8)
   }
 
   const tell = async (event: string): Promise<void> => {
