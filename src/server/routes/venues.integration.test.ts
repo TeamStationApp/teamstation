@@ -1443,16 +1443,17 @@ describe('a search that Google matches to a venue in the registry', function () 
     expect(ids(found.slice(50))).deep.equals(GOOGLES)
   })
 
-  it('leaves a registered venue out of a search of other leagues’ venues, as before', async () => {
+  it('lists a venue another league claimed in a search of a league’s venues, marked as not its own', async () => {
     const venue = await claim()
     f.advance(WEEK)
-    expect(ids(await list({ query: WORDS, league: f.leagueB }))).deep.equals(
-      GOOGLES
-    )
-    expect(ids(await list({ query: WORDS, league: f.leagueA }))).deep.equals([
-      venue,
-      ...GOOGLES
-    ])
+    for (const [league, own] of [
+      [f.leagueB, false],
+      [f.leagueA, true]
+    ] as const) {
+      const found = await list({ query: WORDS, league })
+      expect(ids(found)).deep.equals([venue, ...GOOGLES])
+      expect(found[0].league).equals(own)
+    }
   })
 })
 
