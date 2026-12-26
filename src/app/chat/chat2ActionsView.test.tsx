@@ -152,7 +152,9 @@ async function sample<T>(
  * A frame clock the test advances: Reanimated reads its start times from
  * `performance.now` and its frames' times from `requestAnimationFrame`, so
  * both stand still until the test steps them, 16 ms a frame. An animation's
- * length is then counted in frames, whatever else the runner is doing.
+ * length is then counted in frames, whatever else the runner is doing. It
+ * starts on a whole millisecond, so that ten frames are 160 ms exactly: from
+ * a fraction they can add up to 159.99999999999818.
  */
 function frameClock(): {
   now: () => number
@@ -163,7 +165,7 @@ function frameClock(): {
   ) => Promise<Array<{ at: number; value: T }>>
   stop: () => void
 } {
-  let time = performance.now()
+  let time = Math.ceil(performance.now())
   let frames = new Map<number, FrameRequestCallback>()
   let next = 1
   const nowWas = Object.getOwnPropertyDescriptor(performance, 'now')
