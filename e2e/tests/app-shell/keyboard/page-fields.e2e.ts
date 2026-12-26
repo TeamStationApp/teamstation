@@ -1377,11 +1377,13 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/usePageKeyboard.tsx',
-    'src/app/components/revealAboveKeyboard.ts',
+    'src/app/components/fieldPlace.ts',
+    'src/app/components/pageFade.ts',
     'src/app/components/Screen.tsx',
     'src/app/components/StickySectionLayout.native.tsx',
     'src/app/components/usePinnedHead.native.ts',
     'src/app/components/pinnedGlass.ts',
+    'src/app/components/pinnedHead.ts',
     'src/app/umpires/UmpireScheduleScreen.tsx'
   ],
   stack: 'isolated',
