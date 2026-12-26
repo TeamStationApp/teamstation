@@ -1529,7 +1529,7 @@ describe('a conversation', function () {
       )
     )
     expect(text()).contains('That attachment could not be opened.')
-    expect(text()).contains('19.6 MB')
+    expect(text()).contains('clip.mp4')
     await press('Open clip.mp4')
     await until('the video', () => document.querySelector('video') != null)
     expect(document.querySelector('video')?.getAttribute('src')).equals(
@@ -2525,7 +2525,7 @@ describe('an attachment on its own', function () {
         attachment={attachment()}
         engine={engine}
         files={fakeFiles(log)}
-        maxWidth={320}
+        side={130}
       />
     )
     const box = labelled('photo.jpg')

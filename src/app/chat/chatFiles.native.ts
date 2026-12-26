@@ -52,7 +52,8 @@ async function readBytes(uri: string, fileName: string): Promise<Uint8Array> {
 
 async function pickedMedia(
   answer: ImagePickerResponse,
-  remaining: number
+  remaining: number,
+  signal: AbortSignal | undefined
 ): Promise<PickedFile[]> {
   if (answer.didCancel === true) return []
   if (answer.errorCode != null)
@@ -70,6 +71,7 @@ async function pickedMedia(
   if (problem != null) throw new Error(problem)
   const picked: PickedFile[] = []
   for (const asset of answer.assets) {
+    if (signal?.aborted === true) return []
     if (asset.uri == null) continue
     if (asset.uri.trim() === '')
       throw new Error(lstrings.chat_attachment_failed)
@@ -88,7 +90,10 @@ async function pickedMedia(
   return picked
 }
 
-async function fromFiles(remaining: number): Promise<PickedFile[]> {
+async function fromFiles(
+  remaining: number,
+  signal: AbortSignal | undefined
+): Promise<PickedFile[]> {
   let documents: DocumentPickerResponse[]
   try {
     documents = await pick({ allowMultiSelection: false })
@@ -107,6 +112,7 @@ async function fromFiles(remaining: number): Promise<PickedFile[]> {
   if (problem != null) throw new Error(problem)
   const picked: PickedFile[] = []
   for (const document of documents) {
+    if (signal?.aborted === true) return []
     const fileName = document.name ?? 'file'
     const [copy] = await keepLocalCopy({
       files: [{ uri: document.uri, fileName: safeFileName(fileName) }],
@@ -129,15 +135,16 @@ async function fromFiles(remaining: number): Promise<PickedFile[]> {
 /** Opens Photos, Camera or File and returns an empty list on cancellation. */
 export async function pickFiles(
   source: PickSource,
-  remaining = MAX_ATTACHMENTS
+  remaining = MAX_ATTACHMENTS,
+  signal?: AbortSignal
 ): Promise<PickedFile[]> {
-  if (source === 'files') return await fromFiles(remaining)
+  if (source === 'files') return await fromFiles(remaining, signal)
   if (source === 'photos') {
     const result = await launchImageLibrary({
       mediaType: 'mixed',
       selectionLimit: 1
     })
-    return await pickedMedia(result, remaining)
+    return await pickedMedia(result, remaining, signal)
   }
   if (Platform.OS === 'android') {
     const permission = await PermissionsAndroid.request(
@@ -151,9 +158,10 @@ export async function pickFiles(
     throw new Error(lstrings.chat_camera_permission)
   if (result.errorCode === 'camera_unavailable')
     throw new Error(lstrings.chat_camera_unavailable)
-  const captured = await pickedMedia(result, remaining)
+  const captured = await pickedMedia(result, remaining, signal)
   if (
     result.didCancel !== true &&
+    signal?.aborted !== true &&
     (captured.length !== 1 || captured[0].bytes.length === 0)
   )
     throw new Error(lstrings.chat_attachment_failed)

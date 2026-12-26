@@ -15,7 +15,8 @@ import {
   tapImportedPhoto,
   until
 } from '../chat2Maestro'
-import type { MediaWorld } from './mediaTilesWorld'
+import { type MediaWorld, photo, textFile } from './mediaTilesWorld'
+import { seedPickerMedia } from './messageLinkFixture'
 import {
   chatAppKind,
   type ChatDevice,
@@ -34,6 +35,12 @@ export function platformOf(ctx: HarnessContext): Platform {
       ? 'android'
       : 'web'
 }
+
+/** What opens the choices of a file, by its test id. */
+const OPENERS = {
+  attach: 'chat-attachment-toggle',
+  tile: 'chat-add-tile'
+} as const
 
 export class MediaTilesChat {
   private staged = 0
@@ -56,6 +63,10 @@ export class MediaTilesChat {
     options: {
       size?: { width: number; height: number }
       reduced?: boolean
+      /** A browser of that size with a finger, not a mouse. */
+      touch?: boolean
+      /** The device's role in the spec. */
+      role?: string
     } = {}
   ): Promise<MediaTilesChat> {
     const platform = platformOf(ctx)
@@ -64,8 +75,14 @@ export class MediaTilesChat {
       world.f,
       await world.engine('A'),
       platform,
-      { h264: true, reducedMotion: options.reduced === true },
-      'phone',
+      {
+        h264: true,
+        reducedMotion: options.reduced === true,
+        ...(options.touch === true && options.size != null
+          ? { touch: options.size }
+          : {})
+      },
+      options.role ?? 'phone',
       // The window opens at this size: a screenshot shows the whole window.
       options.size
     )
@@ -83,7 +100,11 @@ export class MediaTilesChat {
         .sort((a, b) => b.width * b.height - a.width * a.height)[0]
       assert(screen != null, 'The app’s window must have a frame')
       chat.window = screen
-    }
+    } else
+      chat.window = await ui.web.page.evaluate(() => ({
+        width: window.innerWidth,
+        height: window.innerHeight
+      }))
     return chat
   }
 
@@ -107,6 +128,23 @@ export class MediaTilesChat {
   /** Opens a conversation and waits for its history to come to rest. */
   async open(conversationId: string): Promise<void> {
     await this.go('/chat/' + encodeURIComponent(conversationId))
+    await this.shown({ id: 'chat-message-history' }, 60000)
+    await delay(1500)
+  }
+
+  /** Goes to another conversation as a person does, by the chat list. */
+  async switchTo(conversationId: string): Promise<void> {
+    await this.dismissAsk()
+    const row = { id: 'chat-conversation-' + conversationId }
+    // A desktop has the list beside the conversation.
+    if (this.wide < 600) await this.back()
+    await this.shown(row)
+    await delay(800)
+    if (this.web == null) await this.m.tapOn(row)
+    else
+      await this.web.page.$eval(`[data-testid="${row.id}"]`, node => {
+        ;(node as HTMLElement).click()
+      })
     await this.shown({ id: 'chat-message-history' }, 60000)
     await delay(1500)
   }
@@ -233,6 +271,11 @@ export class MediaTilesChat {
   /** `points` in the units `bounds` answers in. */
   points(points: number): number {
     return points * this.unit
+  }
+
+  /** The window's width in points. */
+  get wide(): number {
+    return this.window.width / this.unit
   }
 
   /** How far the history goes for a drag of one, as the last ones showed. */
@@ -451,32 +494,145 @@ export class MediaTilesChat {
     await this.shown({ text: '^Cancel reply$' })
   }
 
-  async closeMenu(): Promise<void> {
+  /** Closes a menu, on an iPhone by a tap beside the lifted message. */
+  async closeMenu(beside = '5%,15%'): Promise<void> {
     if (this.web != null) await this.m.pressKey({ key: 'Escape' })
     else if (this.platform === 'android') await this.m.back()
-    else await this.m.tapOnPoint({ point: '5%,15%' })
+    else await this.m.tapOnPoint({ point: beside })
   }
 
-  /** Picks one photo through Attach and Photos. Each is the library's newest. */
-  async pick(file: OutgoingFile): Promise<void> {
+  /** Has the browser's file picker answer with a file on disk. */
+  async pickPath(path: string, opener: string = OPENERS.attach): Promise<void> {
+    assert(this.web != null)
+    await this.tapId(opener)
+    const [chooser] = await Promise.all([
+      this.web.page.waitForFileChooser(),
+      this.tap('Photos')
+    ])
+    await chooser.accept([path])
+  }
+
+  /** Holds a finger, or a browser's touch, on what is named in a message. */
+  async pressAndHold(within: string, name: string): Promise<void> {
+    if (this.web == null) {
+      await this.m.longPressOn({
+        text: exactText(name),
+        childOf: { id: within }
+      })
+      return
+    }
+    const { page } = this.web
+    const [x, y, fine] = await page.$eval(
+      `[data-testid="${within}"] [aria-label="${name}"]`,
+      node => {
+        const box = node.getBoundingClientRect()
+        return [
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+          matchMedia('(any-pointer: fine)').matches
+        ] as const
+      }
+    )
+    if (fine) {
+      // A mouse opens it from the row's own control.
+      await this.menu(within.replace('chat-message-', ''))
+      return
+    }
+    const touch = await page.touchscreen.touchStart(x, y)
+    await delay(800)
+    await touch.end()
+  }
+
+  /** The words in a view. */
+  async textOf(id: string): Promise<string> {
+    if (this.web != null)
+      return await this.web.page.$eval(`[data-testid="${id}"]`, node =>
+        String(node.textContent)
+      )
+    const nodes = flattenPublicHierarchy(await this.m.hierarchy())
+    const at = nodes.findIndex(node => node.id === id)
+    return at < 0
+      ? ''
+      : nodes
+          .slice(at)
+          .map(node => node.text ?? '')
+          .join('\n')
+  }
+
+  /** The app asks about notifications after some use of a chat. */
+  async dismissAsk(): Promise<void> {
+    await dismissNotificationAskOn(this.m, 1500)
+  }
+
+  async hideKeyboard(): Promise<void> {
+    await this.m.hideKeyboard().catch(() => undefined)
+    await delay(600)
+  }
+
+  /**
+   * Picks one photo through Photos, from Attach or the tray's add tile. Each is
+   * the library's newest.
+   */
+  async pick(
+    file: OutgoingFile,
+    from: keyof typeof OPENERS = 'attach'
+  ): Promise<void> {
     const path = join(this.ctx.runDir, `pick-${++this.staged}-${file.fileName}`)
     writeFileSync(path, file.bytes)
     if (this.web != null) {
-      await this.tapId('chat-attachment-toggle')
-      const [chooser] = await Promise.all([
-        this.web.page.waitForFileChooser(),
-        this.tap('Photos')
-      ])
-      await chooser.accept([path])
+      await this.pickPath(path, OPENERS[from])
       return
     }
     await this.m.addMedia({ files: [path] })
-    await this.tapId('chat-attachment-toggle')
+    await this.tapId(OPENERS[from])
     await this.tap('Photos')
     if (file.contentType.startsWith('video/')) await this.tapImportedVideo()
     else await tapImportedPhoto(this.m, this.platform)
     if (await this.sees({ text: '^(Add|Done)$' }, 800))
       await this.m.tapOn({ text: '^(Add|Done)$' })
+  }
+
+  /** Picks a document through File, of the phone's Downloads there. */
+  async pickDocument(): Promise<void> {
+    const { bytes } = photo('beside.jpg', 192, 192, 90)
+    const beside = join(this.ctx.runDir, 'beside.jpg')
+    const path = join(this.ctx.runDir, 'practice-lineup.txt')
+    writeFileSync(beside, bytes)
+    writeFileSync(path, textFile('practice-lineup.txt').bytes)
+    if (this.web != null) {
+      await this.tapId(OPENERS.attach)
+      const [chooser] = await Promise.all([
+        this.web.page.waitForFileChooser(),
+        this.tap('File')
+      ])
+      await chooser.accept([path])
+      return
+    }
+    assert(this.platform !== 'web')
+    const { m } = this
+    const { documentFolders } = await seedPickerMedia(
+      m,
+      this.platform,
+      { path: beside, width: 192, height: 192 },
+      path
+    )
+    await this.tapId(OPENERS.attach)
+    await this.tap('File')
+    for (const folder of documentFolders) await m.tapOn({ text: folder })
+    if (this.platform === 'ios')
+      await m.tapOn({ id: 'practice-lineup, txt', point: '50%,24%' })
+    else await m.tapOn({ text: '^practice-lineup(?:\\.txt)?$' })
+    if (await this.sees({ text: '^Open$' }, 800))
+      await m.tapOn({ text: '^Open$' })
+  }
+
+  /** How far a message's foot stands over the composer's band, in points. */
+  async overTheBand(messageId: string): Promise<number> {
+    const all = await this.allBounds()
+    const row = all.get('chat-message-' + messageId)
+    const band = all.get('chat-composer-band')
+    assert(row != null && band != null, 'The newest message must be drawn')
+    return (band.y - (row.y + row.height)) / this.unit
   }
 
   /** The system picker's newest video, tapped where it has settled. */
@@ -528,19 +684,75 @@ export class MediaTilesChat {
     )
   }
 
+  /**
+   * Waits for files to be staged where a phone's tray may show only some of
+   * them, the rest scrolled out of its tree.
+   */
+  async stagedAtLeast(count: number): Promise<void> {
+    if (this.web != null) await this.stagedCount(count)
+    else await this.stagedOrMore(Math.min(count, 2))
+  }
+
+  async stagedOrMore(count: number): Promise<void> {
+    await until(
+      async () => {
+        const found =
+          this.web != null
+            ? await this.web.page.$$eval(
+                '[data-testid="chat-attachment-chip"]',
+                nodes => nodes.length
+              )
+            : flattenPublicHierarchy(await this.m.hierarchy()).filter(node =>
+                /^Remove .+/.test(node.text ?? '')
+              ).length
+        return found >= count ? true : undefined
+      },
+      `${count} staged file(s) or more`,
+      30000
+    )
+  }
+
   async removeFirst(): Promise<void> {
     await this.m.tapOn({ text: '^Remove .+', index: 0 })
   }
 
+  async removeLast(): Promise<void> {
+    if (this.web != null) {
+      const last = (
+        await this.web.page.$$(
+          '[data-testid="chat-attachment-chip"] [aria-label^="Remove "]'
+        )
+      ).at(-1)
+      assert(last != null, 'A file must be staged')
+      await last.click()
+      return
+    }
+    const boxes = flattenPublicHierarchy(await this.m.hierarchy()).flatMap(
+      node =>
+        /^Remove .+/.test(node.text ?? '') && node.bounds != null
+          ? [node.bounds]
+          : []
+    )
+    const last = boxes.sort((one, other) => one.x - other.x).at(-1)
+    assert(last != null, 'A staged file must be on the screen')
+    await this.m.tapOnPoint({
+      point: `${Math.round(last.x + last.width / 2)},${Math.round(last.y + last.height / 2)}`
+    })
+  }
+
   /** Drags a file over the pane, and then away or down on to it. */
-  async dragFile(kind: 'over' | 'away' | 'drop', name: string): Promise<void> {
+  async dragFile(
+    kind: 'over' | 'away' | 'drop',
+    name: string,
+    type = 'text/plain'
+  ): Promise<void> {
     assert(this.web != null)
     await this.web.page.evaluate(
-      (what, fileName) => {
+      (what, fileName, contentType) => {
         const pane = document.querySelector('[data-testid="chat-drop-target"]')!
         const transfer = new DataTransfer()
         transfer.items.add(
-          new File(['Practice notes'], fileName, { type: 'text/plain' })
+          new File(['Practice notes'], fileName, { type: contentType })
         )
         const at = { bubbles: true, cancelable: true, dataTransfer: transfer }
         pane.dispatchEvent(
@@ -555,7 +767,8 @@ export class MediaTilesChat {
         )
       },
       kind,
-      name
+      name,
+      type
     )
   }
 

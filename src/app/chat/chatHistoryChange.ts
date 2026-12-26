@@ -1,3 +1,4 @@
+import { isMedia } from './chatModel'
 import type { MessageView } from './engine/apply'
 
 /** More messages than this in one render come with the history's crossfade. */
@@ -14,6 +15,26 @@ export interface DrawnHistory {
 }
 
 type Post = Pick<MessageView, 'id' | 'seq'>
+
+/**
+ * Whether a message on show loses its photos or videos. Android's list places
+ * its rows a frame after a row's height has changed, and scrolls to the new end
+ * a frame before: above a tall box that eases shut they would go up and down
+ * at each step.
+ */
+export function closesTiles(
+  before: readonly MessageView[],
+  next: readonly MessageView[],
+  shows: (id: string) => boolean
+): boolean {
+  const tiles = (message: MessageView): boolean =>
+    message.status === 'ok' && message.attachments.some(isMedia)
+  const now = new Map(next.map(message => [message.id, message]))
+  return before.some(message => {
+    const after = now.get(message.id)
+    return after != null && tiles(message) && !tiles(after) && shows(message.id)
+  })
+}
 
 /**
  * How a new list of messages takes the place of the one on show: `arrive`, the
@@ -39,6 +60,11 @@ export function historyChange(change: {
   follows: boolean
   /** The history does not fill its pane: rows above would show. */
   short: boolean
+  /**
+   * What is on show closes by more than the rows may be seen to follow
+   * (`closesTiles`).
+   */
+  closes?: boolean
 }): HistoryChange {
   const { drawn, next } = change
   if (drawn.ids.size === 0) {
@@ -48,6 +74,7 @@ export function historyChange(change: {
     return { how: 'arrive', ids: next.map(message => message.id) }
   }
   if (!change.settled) return REST
+  if (change.follows && change.closes === true) return CROSSFADE
   const added = next.filter(message => !drawn.ids.has(message.id))
   if (change.short && added.some(message => message.seq <= drawn.newest))
     return CROSSFADE
