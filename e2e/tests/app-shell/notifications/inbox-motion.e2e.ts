@@ -631,18 +631,18 @@ async function singleNotice(ctx: HarnessContext): Promise<void> {
     })
 
     // 2. An answer the server refuses, then one it takes.
+    const answering = 'Somebody is answering this now.'
     await m.mockNetwork({
       url: '*/api/v1/relationship-requests/*/accept',
       method: 'POST',
-      response: json(409, {
-        error: { code: 'conflict', message: 'Somebody is answering this now.' }
-      })
+      response: json(409, { code: 'conflict', message: answering })
     })
     await check(
       'answer-refused',
       async () => {
         await m.tapOn({ text: '^Accept invitation$' })
         await until(part('error'))
+        await says(answering)
       },
       PRESSED
     )
