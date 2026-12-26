@@ -82,7 +82,7 @@ const groupKey = (result: SearchGroupResult): string =>
 
 /** A row's place, which tells two results of the same name apart. */
 function placeOf(result: SearchResult): string | null {
-  if (result.kind === 'person') return null
+  if (!('cityLine' in result)) return null
   if (result.cityLine != null) return result.cityLine
   // A league's associations are its city.
   return result.kind === 'league' && result.associations !== ''
@@ -132,6 +132,7 @@ export function SearchScreen({
   client,
   signedIn,
   onOpenGroup,
+  onOpenSeason,
   onOpenPerson,
   follow = false,
   onFollowed,
@@ -141,6 +142,7 @@ export function SearchScreen({
   /** Searches with the session's token; signed out, with none. */
   signedIn: boolean
   onOpenGroup: (ref: GroupRef) => void
+  onOpenSeason: (seasonId: string) => void
   onOpenPerson: (userId: string, name: string) => void
   /** Opened from Home to find something to follow: says so. */
   follow?: boolean
@@ -328,16 +330,19 @@ export function SearchScreen({
   // so a keystroke that leaves a result as it was draws its row again not at
   // all (`SearchResultRow` is memoized). They reach the latest props and
   // state through refs.
-  const latestHandlers = useRef({ onOpenGroup, onOpenPerson, toggle })
-  latestHandlers.current = { onOpenGroup, onOpenPerson, toggle }
+  const handlers = { onOpenGroup, onOpenSeason, onOpenPerson, toggle }
+  const latestHandlers = useRef(handlers)
+  latestHandlers.current = handlers
   const openResult = useCallback((result: SearchResult): void => {
     if (result.kind === 'person')
       latestHandlers.current.onOpenPerson(result.userId, result.name)
+    else if (result.kind === 'season')
+      latestHandlers.current.onOpenSeason(result.id)
     else
       latestHandlers.current.onOpenGroup({ kind: result.kind, id: result.id })
   }, [])
   const toggleResult = useCallback((result: SearchResult): void => {
-    if (result.kind !== 'person') latestHandlers.current.toggle(result)
+    if ('follow' in result) latestHandlers.current.toggle(result)
   }, [])
 
   const signedOut = status === 'unauthorized'
@@ -458,10 +463,14 @@ export function SearchScreen({
           <KeptRows gap={gap}>
             {results.map(result => {
               const label = openLabel(result, results)
-              if (result.kind === 'person')
+              if (!('follow' in result))
                 return (
                   <SearchResultRow
-                    key={`person:${result.userId}`}
+                    key={
+                      result.kind === 'person'
+                        ? `person:${result.userId}`
+                        : `season:${result.id}`
+                    }
                     result={result}
                     accessibilityLabel={label}
                     kindPill={KIND_PILLS}

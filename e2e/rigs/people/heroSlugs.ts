@@ -110,13 +110,13 @@ const apart = (a: Box, b: Box): boolean =>
   b.bottom <= a.top + 0.5
 
 /**
- * Checks a card's last line: a team's slug ends at the right with its button
+ * Checks a card's last line: a group's slug ends at the right with its button
  * after it, a person's starts at the left with the button before it, whole,
  * in a fixed-width font, over nothing else.
  */
 export function expectPlaced(
   found: SlugCard,
-  of: 'team' | 'person',
+  of: 'group' | 'person',
   slug: string,
   where: string
 ): void {
@@ -124,7 +124,7 @@ export function expectPlaced(
   expect(found.slug, where).equals(slug)
   expect(found.font, `${where}: a fixed-width font`).matches(/mono|menlo/i)
   expect(found.cut, `${where}: the slug is whole`).equals(false)
-  if (of === 'team') {
+  if (of === 'group') {
     expect(copy.right, `${where}: the button is at the right`).closeTo(
       card.right - INSET + OVERHANG,
       2
@@ -168,7 +168,7 @@ export function expectPlaced(
 /** Waits for the page's card to show `slug`, in its place. */
 export async function showsSlug(
   web: Web,
-  of: 'team' | 'person',
+  of: 'group' | 'person',
   slug: string,
   where: string
 ): Promise<SlugCard> {
@@ -316,14 +316,18 @@ export async function keepsItsCorner(
 export async function rule(
   ctx: HarnessContext,
   person: string,
-  kind: 'player' | 'dm-reach' | 'dm-start',
-  action: 'defer' | 'fail'
+  kind:
+    'player' | 'dm-reach' | 'dm-start' | 'group-read' | 'follow' | 'unfollow',
+  action: 'defer' | 'fail',
+  /** The one group whose reads it takes, for `group-read`. */
+  group?: string
 ): Promise<{ held: () => Promise<number>; clear: () => Promise<void> }> {
   const control = ctx.stack.control!
   const { rule: made } = (await control.call('PUT', 'rules', {
     class: kind,
     person,
-    action
+    action,
+    ...(group === undefined ? {} : { conversation: group })
   })) as { rule: { id: string } }
   let on = true
   return {
@@ -427,7 +431,7 @@ export async function phoneBoxes(
 /** Waits for the card on a phone to show `slug` in its place. */
 export async function phoneShows(
   m: any,
-  of: 'team' | 'person',
+  of: 'group' | 'person',
   slug: string,
   where: string
 ): Promise<{ words: Box; copy: Box; pill: Box | null }> {
@@ -437,7 +441,7 @@ export async function phoneShows(
     const [words, copy] = [box('hero-slug'), box('hero-slug-copy')]
     expect(words?.text, where).equals(slug)
     expect(copy, `${where}: the button`).not.equals(null)
-    if (of === 'team')
+    if (of === 'group')
       expect(words!.right, `${where}: before its button`).most(copy!.left + 2)
     else
       expect(words!.left, `${where}: after its button`).least(copy!.right - 2)
