@@ -447,20 +447,52 @@ describe('a team’s Orgs tab', function () {
 })
 
 describe('the team card’s right-hand column', function () {
-  /** The card for one kind of viewer, and what its end column holds. */
-  async function card(viewer: 'admin' | 'non-member' | 'member'): Promise<{
+  /** Whether a view can be pressed: one that is leaving cannot. */
+  const inReach = (node: Element): boolean =>
+    node.closest('[inert], [aria-hidden="true"]') == null
+
+  /**
+   * What the column holds: the words of each pill, and the gear, in the order
+   * they are drawn.
+   */
+  function partsOf(end: HTMLElement): string[] {
+    return [...end.querySelectorAll('*')].flatMap(node => {
+      if (node.getAttribute('data-testid') === 'team-card-gear')
+        return [inReach(node) ? 'gear' : 'closing gear']
+      return node.children.length > 0 ||
+        node.textContent === '' ||
+        node.closest('[data-testid="team-card-gear"]') != null
+        ? []
+        : [node.textContent ?? '']
+    })
+  }
+
+  let reader: TeamStationClient
+  /**
+   * The card for one kind of viewer, and what its end column holds: a new
+   * one, or with `redrawn` the one on show, for somebody whose role changed.
+   */
+  async function card(
+    viewer: 'admin' | 'non-member' | 'member',
+    { placed = true, redrawn = false } = {}
+  ): Promise<{
     end: HTMLElement
     parts: string[]
   }> {
-    const { client } = nonMemberClient()
-    Object.assign(client, {
-      teamStats: async () => [],
-      teamPitchingStats: async () => [],
-      invites: async () => ({ canInvite: true, invites: [] })
-    })
+    if (!redrawn) {
+      const { client } = nonMemberClient()
+      Object.assign(client, {
+        teamStats: async () => [],
+        teamPitchingStats: async () => [],
+        invites: async () => ({ canInvite: true, invites: [] }),
+        ...(placed ? {} : { standings: async () => [] })
+      })
+      reader = client
+    }
+    again = redrawn ? root : undefined
     await render(
       <TeamScreen
-        client={client}
+        client={reader}
         team={{
           id: 'tem_hawks',
           name: 'Demo Hawks',
@@ -482,36 +514,44 @@ describe('the team card’s right-hand column', function () {
       '[data-testid="team-card-end"]'
     )
     expect(end, viewer).not.equals(null)
-    const parts = [...end!.children].map(child =>
-      child.getAttribute('data-testid') === 'team-card-gear'
-        ? child.querySelector('[aria-label="Manage"]') != null
-          ? 'gear'
-          : 'empty gear'
-        : (child.textContent ?? '')
-    )
     const hero = end!.parentElement!
     const placeLabels = [...hero.querySelectorAll('*')].filter(
       node => node.children.length === 0 && node.textContent === '1st Place'
     )
     expect(
       placeLabels,
-      `${viewer} has exactly one place badge across the hero`
-    ).length(1)
-    return { end: end!, parts }
+      `${viewer} has ${placed ? 'exactly one place badge' : 'no place badge'} across the hero`
+    ).length(placed ? 1 : 0)
+    return { end: end!, parts: partsOf(end!) }
   }
+  async function clear(): Promise<void> {
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.replaceChildren()
+  }
+  const stackOf = (end: HTMLElement): HTMLElement =>
+    end.querySelector<HTMLElement>('[data-testid="hero-stack"]')!
 
-  it('keeps the administrator gear in its top-right column, the Team pill to its left', async function () {
+  it('has a manager’s place, Team pill and gear in one row, from its top', async function () {
     const { end, parts } = await card('admin')
-    expect(parts).deep.equals(['Team', 'gear'])
+    expect(parts).deep.equals(['1st Place', 'Team', 'gear'])
+    expect(end.children).length(3)
     const style = getComputedStyle(end)
-    expect(style.alignSelf).equals('stretch')
-    expect(style.justifyContent).equals('space-between')
-    // Laid out in the column, not floated over the card.
+    expect(style.flexDirection).equals('row')
+    expect(style.alignItems).equals('flex-start')
+    expect(style.alignSelf).equals('flex-start')
+    // Laid out in the row, not floated over the card.
     const gear = end.querySelector<HTMLElement>(
       '[data-testid="team-card-gear"]'
     )!
-    expect(getComputedStyle(gear).position).not.equals('absolute')
-    expect(getComputedStyle(gear).alignSelf).equals('flex-start')
+    expect(gear.querySelector('[aria-label="Manage"]')).not.equals(null)
+    for (
+      let at: HTMLElement = gear;
+      at !== end.parentElement;
+      at = at.parentElement!
+    )
+      expect(getComputedStyle(at).position).not.equals('absolute')
     // The team's name keeps the rest of the row.
     const name = [...document.querySelectorAll<HTMLElement>('div')].find(
       node => node.textContent === 'Demo Hawks'
@@ -520,16 +560,38 @@ describe('the team card’s right-hand column', function () {
   })
 
   it('stacks the place over Follow for a non-member, and the place alone for a member', async function () {
-    expect((await card('non-member')).parts).deep.equals([
-      'Team',
-      '1st Place',
-      'Following'
-    ])
+    const visitor = await card('non-member')
+    expect(visitor.parts).deep.equals(['Team', '1st Place', 'Following'])
+    expect(stackOf(visitor.end).children).length(3)
+    await clear()
+    const member = await card('member')
+    expect(member.parts).deep.equals(['Team', '1st Place'])
+    expect(stackOf(member.end).children).length(2)
+  })
+
+  it('keeps the Team pill at the top of a member’s card with no place', async function () {
+    const { end, parts } = await card('member', { placed: false })
+    expect(parts).deep.equals(['Team'])
+    expect(end.firstElementChild).equals(stackOf(end))
+    expect(getComputedStyle(end).alignSelf).equals('flex-start')
+    expect(getComputedStyle(end).alignItems).equals('flex-start')
+  })
+
+  it('takes the gear out of reach as a manager becomes a member, and closes its slot', async function () {
+    const manager = await card('admin')
+    const slot = manager.end.querySelector<HTMLElement>(
+      '[data-testid="slide-slot"]'
+    )!
+    const member = await card('member', { redrawn: true })
+    expect(member.end).equals(manager.end)
+    expect(slot.isConnected).equals(true)
+    expect(member.parts).deep.equals(['Team', '1st Place', 'closing gear'])
     await act(async () => {
-      root?.unmount()
+      await delay(400)
     })
-    document.body.replaceChildren()
-    expect((await card('member')).parts).deep.equals(['Team', '1st Place'])
+    expect(partsOf(member.end)).deep.equals(['Team', '1st Place'])
+    expect(slot.isConnected).equals(true)
+    expect(parseFloat(slot.style.width)).equals(0)
   })
 })
 
