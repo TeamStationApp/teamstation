@@ -5,10 +5,10 @@ export function divisionFields<
   fields: Iterable<F>,
   settings: { fieldIds?: string[]; fieldSize: string }
 ): F[] {
+  // A run of several leagues can hold hundreds of fields.
+  const chosen = new Set(settings.fieldIds)
   return [...fields].filter(
-    field =>
-      (settings.fieldIds ?? []).includes(field.id) &&
-      field.sizes.includes(settings.fieldSize)
+    field => chosen.has(field.id) && field.sizes.includes(settings.fieldSize)
   )
 }
 

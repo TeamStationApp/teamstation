@@ -231,16 +231,12 @@ export function* divisionSlotsSteps(
     timeOfDay: [0, 0, 0],
     weekdays: [0, 0, 0, 0, 0, 0, 0]
   }
-  const scarcities = new Map(
-    fields.map(field => [
-      field.id,
-      input.divisions.filter(
-        other =>
-          other.id !== division.id &&
-          divisionFields([field], other.settings).length > 0
-      ).length
-    ])
-  )
+  /** How many other divisions may play on each field. */
+  const scarcities = new Map(fields.map(field => [field.id, 0]))
+  for (const other of input.divisions)
+    if (other.id !== division.id)
+      for (const { id } of divisionFields(fields, other.settings))
+        scarcities.set(id, scarcities.get(id)! + 1)
   const zones = new Map(
     fields.map(field => [field.id, field.availability.timezone])
   )
