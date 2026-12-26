@@ -705,8 +705,23 @@ async function singleNotice(ctx: HarnessContext): Promise<void> {
 const LONG =
   'Somebody else is answering this invitation at this very moment, so your answer was not taken. Read it again before you answer.'
 
-/** How much of the Decline button showed, in every sampled frame. */
-function declineShown(samples: MotionSamples, top: number): number[] {
+/** The top of the button that says `label`. */
+async function topOf({ web }: WebSession, label: string): Promise<number> {
+  return await web.evaluate(
+    (wanted: string) =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="settings-pill-button"]'
+        )
+      ]
+        .find(node => node.textContent === wanted)!
+        .getBoundingClientRect().top,
+    label
+  )
+}
+
+/** How much showed of the button that was at `top`, in every sampled frame. */
+function buttonShown(samples: MotionSamples, top: number): number[] {
   return [...seriesOf(samples)]
     .filter(
       ([id, boxes]) =>
@@ -717,15 +732,70 @@ function declineShown(samples: MotionSamples, top: number): number[] {
     .flatMap(([, boxes]) => boxes.map(box => (box === undefined ? 0 : box[5])))
 }
 
+/** The button that was at `top` was never cut off. */
+function stayedWhole(samples: MotionSamples, top: number, what: string): void {
+  const shown = buttonShown(samples, top)
+  expect(shown.length, `${what}: frames of it`).above(30)
+  expect(Math.min(...shown), `${what}: the least of it that showed`).above(0.99)
+}
+
+/**
+ * One notice whose reader may no longer read it: opened slowly, taken away
+ * with the next read, and back with Retry. Its buttons fade with the rest.
+ * `other` is a notice to answer elsewhere, which has the page read again.
+ */
+async function readerRefused(
+  inbox: Inbox,
+  name: string,
+  id: string,
+  other: () => Promise<void>
+): Promise<void> {
+  const { answers, check, says, session, until } = inbox
+  const { m, web } = session
+  const read = `/me/notifications/${id}`
+  await answers([{ url: `${read}$`, how: 'hold' }])
+  await web.evaluate((to: string) => {
+    window.history.pushState({}, '', to)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, `/notifications/${id}`)
+  await says('Loading invitation…')
+  await m.waitForAnimationToEnd()
+  await check(`${name}-loads`, async () => {
+    await answers([])
+    await until(part('answers'))
+  })
+  const refused = 'You may no longer read this invitation.'
+  await m.mockNetwork({
+    url: `*/api/v1${read}`,
+    method: 'GET',
+    response: json(403, { code: 'forbidden', message: refused })
+  })
+  await check(`${name}-forbidden`, async () => {
+    await other()
+    await until(part('answers'), true)
+    await says(refused)
+  })
+  await m.clearNetworkMocks()
+  await check(`${name}-back`, async () => {
+    await m.tapOn({ text: '^Retry invitation$' })
+    await until(part('answers'))
+    await until(part('error'), true)
+  })
+}
+
 /**
  * An open error whose words change for longer ones and for shorter ones, on
- * the list and on one notice: what is below moves with their height. As the
- * notice's saved line opens above its buttons, none of them is cut off.
+ * the list and on one notice: what is below moves with their height, and an
+ * answer refused again leaves it open. As the notice's saved line opens above
+ * its buttons, none of them is cut off. Then `readerRefused`, also under
+ * Reduce Motion.
  */
 async function errorWords(ctx: HarnessContext): Promise<void> {
   const person = await reader(ctx, 'paged')
-  const [asked, other] = await person.pending()
-  expect([asked.canAct, other.canAct]).deep.equals([true, true])
+  const [asked, other, third, fourth] = await person.pending()
+  expect([asked, other, third, fourth].map(({ canAct }) => canAct)).deep.equals(
+    [true, true, true, true]
+  )
   await clearSignInLimits(ctx)
   const session = await ctx.browser(PHONE_WINDOW)
   const inbox = inboxOf(ctx, session)
@@ -784,6 +854,28 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     )
     expect(await height(), 'shrunk to the shorter words').closeTo(short, 1)
 
+    // With no failed read behind it, a refusal is all that holds it open.
+    await answers([])
+    await m.tapOn({ text: '^Retry notifications$' })
+    await until('[data-testid="notifications-error"]', true)
+    await m.tapOn({ css: accept })
+    await says('Not now.')
+    await m.waitForAnimationToEnd()
+    const listRetry = await topOf(session, 'Retry notifications')
+    await refuseAccept(LONG)
+    stayedWhole(
+      await check(
+        'list-refused-again',
+        async () => {
+          await m.tapOn({ css: accept })
+          await says(LONG)
+        },
+        PRESSED
+      ),
+      listRetry,
+      'the list’s Retry'
+    )
+
     // 2. One notice: an answer refused, then its Retry with other words.
     await refuseAccept(LONG)
     await m.openLink({
@@ -796,16 +888,27 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await says(LONG)
     await m.waitForAnimationToEnd()
     const long = await height()
-    const top = await web.evaluate(
-      () =>
-        [
-          ...document.querySelectorAll<HTMLElement>(
-            '[data-testid="settings-pill-button"]'
-          )
-        ]
-          .find(node => node.textContent === 'Decline invitation')!
-          .getBoundingClientRect().top
-    )
+    // Refused again, for shorter words and for longer ones.
+    for (const [label, words] of [
+      ['notice-refused-shorter', 'Not now.'],
+      ['notice-refused-longer', LONG]
+    ]) {
+      const retry = await topOf(session, 'Retry invitation')
+      await refuseAccept(words)
+      stayedWhole(
+        await check(
+          label,
+          async () => {
+            await m.tapOn({ text: '^Accept invitation$' })
+            await says(words)
+          },
+          PRESSED
+        ),
+        retry,
+        `${label}: Retry`
+      )
+    }
+    const top = await topOf(session, 'Decline invitation')
     await answers([
       { url: `/me/notifications/${asked.requestId}$`, how: 'refuse' }
     ])
@@ -815,9 +918,7 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       await says('The server answered 503')
     })
     expect(await height(), 'shrunk to the shorter words').below(long - 15)
-    const shown = declineShown(samples, top)
-    expect(shown.length, 'frames of Decline').above(30)
-    expect(Math.min(...shown), 'the least of Decline that showed').above(0.99)
+    stayedWhole(samples, top, 'Decline')
     await answers([])
     await check('notice-error-ends', async () => {
       await m.tapOn({ text: '^Retry invitation$' })
@@ -825,6 +926,20 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       await until(part('saved'), true)
     })
     await m.clearNetworkMocks()
+
+    // 3. The reader refused, with motion and with less of it.
+    await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+    await until(row(asked.requestId))
+    await hideScrollbar(session)
+    await readerRefused(inbox, 'notice', asked.requestId, async () => {
+      await person.decline(third.requestId)
+    })
+    await openReduced(m, web, ctx.stack.origin, '/notifications')
+    await until(row(asked.requestId))
+    await hideScrollbar(session)
+    await readerRefused(inbox, 'reduced-notice', asked.requestId, async () => {
+      await person.decline(fourth.requestId)
+    })
   }
   await recordScreen(m, ctx.runDir, 'error-words-motion', steps)
   await session.close()

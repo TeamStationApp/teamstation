@@ -1877,6 +1877,7 @@ describe('motion on the Notifications list', function () {
       },
       decideRelationship: async (id: string) => {
         await this.gate
+        if (this.refusal != null) throw this.refusal
         return { id, status: 'accepted' }
       }
     } as unknown as TeamStationClient
@@ -2115,6 +2116,33 @@ describe('motion on the Notifications list', function () {
       'Somebody else dismissed it a moment ago'
     )
     expect(button('Retry notifications')).equals(retry)
+  })
+
+  it('keeps a refusal open while the next answer is out, and closes it with one that is taken', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p'), reminder('r')]
+    await mount(screen(inbox))
+    for (const label of ['Accept Title p.', 'Dismiss']) {
+      inbox.refusal = new Error('The request is busy')
+      await press(label)
+      layOut(drawn('error-words')!.firstElementChild!, 300, 20)
+      inbox.hold()
+      await tap(label)
+      expect(moving('notifications-error'), label).equals(false)
+      inbox.refusal = new Error('Not now')
+      await inbox.release()
+      expect(moving('notifications-error'), label).equals(false)
+      await wordsChange('The request is busy', 'Not now')
+      inbox.refusal = undefined
+      inbox.hold()
+      await tap(label)
+      expect(moving('notifications-error'), label).equals(false)
+      await inbox.release()
+      expect(moving('notifications-error'), label).equals(true)
+      await pageStill()
+      expect(drawn('notifications-error'), label).equals(null)
+    }
+    expect(cards()).deep.equals([])
   })
 
   it('collapses a dismissed card with its gap, its pressed pill at its width, and takes no second press', async function () {
@@ -2616,8 +2644,10 @@ describe('motion on a single notice', function () {
     expect(parts()).deep.equals(['notice-until', 'notice-answers'])
     layOut(drawn('notice')!.firstElementChild!, 300, 300)
     await wait(20)
-    expect(parseFloat(drawn('notice')!.style.height)).within(0.01, 299.99)
-    expect(Number(drawn('notice')!.style.opacity)).within(0.01, 0.99)
+    const share = parseFloat(drawn('notice')!.style.height) / 300
+    expect(share).within(0.00001, 0.99999)
+    // What it uncovers is as faint as it is short.
+    expect(Number(drawn('notice')!.style.opacity)).closeTo(share, 0.001)
     await pageStill()
     expect(text()).includes(invitation.title)
     expect(drawn('invitation-loading')).equals(null)
@@ -2644,24 +2674,24 @@ describe('motion on a single notice', function () {
     ])
     notice.refusal = undefined
     notice.hold()
-    await tap('Accept invitation')
+    await press('Accept invitation')
+    // The error stays until the answer.
     expect(parts()).deep.equals([
       'notice-until',
       'notice-answers',
-      'notice-error moving'
+      'notice-error'
     ])
-    // It keeps its words, and its Retry does nothing any more.
-    expect(drawn('notice-error')!.textContent).includes('The request is busy')
-    expect(deaf('notice-error')).equals(true)
-    await pageStill()
-    expect(drawn('notice-error')).equals(null)
     const decline = button('Decline invitation')
     await notice.release()
     expect(parts()).deep.equals([
       'notice-until moving',
-      'notice-answers moving'
+      'notice-answers moving',
+      'notice-error moving'
     ])
     expect(deaf('notice-answers')).equals(true)
+    // It keeps its words, and its Retry does nothing any more.
+    expect(drawn('notice-error')!.textContent).includes('The request is busy')
+    expect(deaf('notice-error')).equals(true)
     // The keyboard can still press what has the focus.
     act(() => {
       decline.click()
@@ -2678,6 +2708,25 @@ describe('motion on a single notice', function () {
     expect(parts()).deep.equals([])
     expect(word('Pending')).equals(undefined)
     expect(notice.changed).equals(1)
+  })
+
+  it('keeps a refusal open while the next answer is out, and only changes its words', async function () {
+    const notice = new Notice(invitation)
+    await notice.mount()
+    notice.refusal = new Error('The request is busy')
+    await press('Accept invitation')
+    layOut(drawn('error-words')!.firstElementChild!, 300, 20)
+    const retry = button('Retry invitation')
+    notice.refusal = new Error('Not now')
+    notice.hold()
+    await tap('Accept invitation')
+    const still = ['notice-until', 'notice-answers', 'notice-error']
+    expect(parts()).deep.equals(still)
+    expect(text()).includes('The request is busy')
+    await notice.release()
+    expect(parts()).deep.equals(still)
+    await wordsChange('The request is busy', 'Not now')
+    expect(button('Retry invitation')).equals(retry)
   })
 
   it('collapses Leave as it says what was left', async function () {
@@ -2766,10 +2815,17 @@ describe('motion on a single notice', function () {
     const notice = new Notice(invitation)
     await notice.mount()
     const accept = button('Accept invitation')
+    layOut(drawn('notice')!.firstElementChild!, 300, 400)
     notice.unread = new HttpError('forbidden', 'You were signed out')
     await refresh()
     expect(moving('notice')).equals(true)
     expect(moving('invitation-loading')).equals(true)
+    await wait(20)
+    // It fades well before it is short: its last button is not cut off whole.
+    const share = parseFloat(drawn('notice')!.style.height) / 400
+    const opacity = Number(drawn('notice')!.style.opacity)
+    expect(opacity).within(0.001, 0.95)
+    expect(share).above(opacity + 0.04)
     // It keeps its words, and takes no press.
     expect(text()).includes(invitation.title)
     expect(deaf('notice')).equals(true)

@@ -34,7 +34,13 @@ import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { StateCrossFade } from '../components/StateCrossFade'
-import { ENTER_MS, STALL_MS } from '../components/stateMotion'
+import {
+  ENTER_MS,
+  MOVE_MS,
+  REDUCED_MS,
+  STALL_MS,
+  useStateMotion
+} from '../components/stateMotion'
 import { useHeldPage } from '../components/useHeldPage'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -187,14 +193,18 @@ export function NotificationsScreen({
   const settled = (item: Notification): void => {
     for (const held of Object.values(lists)) held.remove(item.requestId)
   }
-  /** Settles a reminder for good: it leaves Pending and moves to History. */
+  /**
+   * Settles a reminder for good: it leaves Pending and moves to History. An
+   * error that is open stays until the server answers, here and in `decide`:
+   * closed at the press, it would open again half-way for a second refusal.
+   */
   const dismiss = useStableCallback(
     async (item: Notification): Promise<void> => {
       if (dismissing != null || !listed(item)) return
       setDismissing(item.requestId)
-      setError('')
       try {
         await client.dismissNotification(item.requestId)
+        setError('')
         settled(item)
         onDismissed?.()
       } catch (error) {
@@ -215,16 +225,14 @@ export function NotificationsScreen({
     async (item: Notification, action: Deciding['action']): Promise<void> => {
       if (deciding != null || !listed(item)) return
       setDeciding({ id: item.requestId, action })
-      setError('')
       try {
         const answer =
           item.type === 'game'
             ? await client.decideGameRequest(item.requestId, action)
             : await client.decideRelationship(item.requestId, action)
+        setError(staleAnswer(item, action, answer.status) ?? '')
         settled(item)
         onDecided?.()
-        const stale = staleAnswer(item, action, answer.status)
-        if (stale != null) setError(stale)
       } catch (error) {
         setError(failureOf(error, 'The request could not be decided. Retry.'))
       } finally {
@@ -930,6 +938,7 @@ function NotificationDetail({
   onUpload
 }: DetailProps): React.ReactElement {
   const styles = getStyles(useTheme())
+  const ms = useNoticeMs()
   const { state: approvals } = useDeviceApprovals()
   const [item, setItem] = useState<Notification | undefined>()
   const [error, setError] = useState('')
@@ -974,12 +983,13 @@ function NotificationDetail({
   useEffect(() => {
     client.viewNotification(id).catch(() => undefined)
   }, [client, id])
+  // An error that is open stays until the answer, as on the list; once one is
+  // taken, the read that follows it closes the error or changes its words.
   const decide = async (
     action: 'accept' | 'decline' | 'withdraw' | 'resend'
   ): Promise<void> => {
     if (busy || readUnavailable || item?.requestId !== id) return
     setBusy(true)
-    setError('')
     try {
       if (action === 'resend' && resendKey.current?.id !== id)
         resendKey.current = {
@@ -994,6 +1004,7 @@ function NotificationDetail({
       if (!mounted.current) return
       if (action === 'resend') {
         resendKey.current = undefined
+        setError('')
         onChanged(
           result.id,
           result.status !== 'accepted'
@@ -1028,7 +1039,6 @@ function NotificationDetail({
     const group = item?.leave
     if (busy || group == null) return
     setBusy(true)
-    setError('')
     try {
       await client.leaveGroup(group.kind, group.id)
       if (!mounted.current) return
@@ -1079,12 +1089,19 @@ function NotificationDetail({
         {/* No eased height around the notice: it would follow its parts a
             few frames late, and cut off its last button meanwhile. */}
         <View>
-          <Expanding testID="invitation-loading" open={item == null}>
+          <Expanding
+            testID="invitation-loading"
+            open={item == null}
+            ms={ms}
+            gentle
+          >
             <Text style={styles.hint}>Loading invitation…</Text>
           </Expanding>
           <Expanding
             testID="notice"
             open={item != null}
+            ms={ms}
+            gentle
             style={{ pointerEvents: item != null ? 'auto' : 'none' }}
           >
             {item == null ? null : item.type === CHAT_DEVICE_APPROVAL ? (
@@ -1207,6 +1224,15 @@ function NotificationDetail({
 }
 
 /**
+ * How long anything on a single notice takes to open or to close: one time for
+ * all, eased in and out, so that what opens as something else closes moves
+ * what is below one way, and no button at a part's end is cut off at once.
+ */
+function useNoticeMs(): number {
+  return useStateMotion().reducedMotion ? REDUCED_MS : MOVE_MS
+}
+
+/**
  * A part of a single notice that comes and goes: it grows open and collapses
  * with the card's gap above it, shows what it last showed as it leaves, and
  * takes no press from then on.
@@ -1219,12 +1245,15 @@ function NoticePart(props: {
   children: React.ReactNode
 }): React.ReactElement {
   const { testID, open, resize, children } = props
+  const ms = useNoticeMs()
   const theme = useTheme()
   const styles = getStyles(theme)
   return (
     <Expanding
       testID={testID}
       open={open}
+      ms={ms}
+      gentle
       resize={resize}
       gap={theme.rem(CARD_GAP_REM)}
       style={{ pointerEvents: open ? 'auto' : 'none' }}
@@ -1236,13 +1265,14 @@ function NoticePart(props: {
 
 /**
  * What an error says. Other words fade in over the last ones, and the change
- * in their height eases, so the Retry below them moves with it.
+ * in their height eases, so the Retry below them moves with it: in and out, as
+ * a single notice's saved line above it opens.
  */
 function ErrorWords(props: { children: string }): React.ReactElement {
   const { children: words } = props
   const styles = getStyles(useTheme())
   return (
-    <Expanding testID="error-words" open resize>
+    <Expanding testID="error-words" open resize="gentle">
       <StateCrossFade id={words}>
         <Text accessibilityRole="alert" style={styles.error}>
           {words}
