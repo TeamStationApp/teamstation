@@ -15535,7 +15535,50 @@
       "covers": [
         "src/app/drafts/DraftPool.tsx",
         "src/app/drafts/LeagueDraftScreen.tsx",
-        "src/app/components/Expanding.tsx"
+        "src/app/components/Expanding.tsx",
+        "src/app/components/MotionListCard.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/draft/large-pool-motion",
+      "file": "e2e/tests/league/draft/large-pool-motion.e2e.ts"
+    },
+    {
+      "id": "league/draft/large-pool-motion#pills",
+      "title": "A pick, a pool toggle and a search keystroke on a 300-player live draft on an Android phone, recorded, their repeated frames counted for a comparison with the base on the same phone",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/components/Expanding.tsx",
+        "src/app/components/MotionListCard.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -16620,6 +16663,70 @@
       "file": "e2e/tests/league/draft/native-team-setup.e2e.ts"
     },
     {
+      "id": "league/draft/pick-history-teams#pills",
+      "title": "A draft’s Pick history lists every team’s picks or one team’s, by a strip of pills that keeps its choice as picks come and go",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/rowWindow.ts",
+        "src/app/components/StateCrossFade.tsx",
+        "src/app/components/Expanding.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/draft/pick-history-teams",
+      "file": "e2e/tests/league/draft/pick-history-teams.e2e.ts"
+    },
+    {
       "id": "league/draft/proxy-select#card-and-select",
       "title": "The your-turn card and Select player show together for the manager on the turn or an admin who may pick for that team, and for no one else",
       "kind": "e2e",
@@ -16914,6 +17021,42 @@
       "manual": false,
       "spec": "league/draft/team-setup",
       "file": "e2e/tests/league/draft/team-setup.e2e.ts"
+    },
+    {
+      "id": "league/draft/wide-table#fills-the-window",
+      "title": "A draft’s player table fills a wide window up to its last column, and the rest of the page keeps the reading width",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/components/Screen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "spec": "league/draft/wide-table",
+      "file": "e2e/tests/league/draft/wide-table.e2e.ts"
     },
     {
       "id": "league/season/tools#phone",

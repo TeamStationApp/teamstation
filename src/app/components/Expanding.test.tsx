@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text, type View } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -117,6 +117,73 @@ describe('a view that grows open and collapses shut', function () {
       </Expanding>
     )
     expect(drawn('shut')).eq(null)
+  })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    it(`with \`solid\` on ${platform}, ${platform === 'ios' ? 'opens and shuts at full opacity' : 'fades as ever'}`, async function () {
+      const previous = Platform.OS
+      const views = (open: boolean): React.ReactElement => (
+        <>
+          <Expanding testID="solid" open={open} solid>
+            <Text>Glass</Text>
+          </Expanding>
+          <Expanding testID="fades" open={open}>
+            <Text>Plain</Text>
+          </Expanding>
+        </>
+      )
+      const opacity = (id: string): number => Number(drawn(id)!.style.opacity)
+      try {
+        Platform.OS = platform
+        await draw(views(false))
+        expect(drawn('solid')).eq(null)
+        await draw(views(true))
+        expect(opacity('fades')).lessThan(1)
+        if (platform === 'ios') expect(opacity('solid')).eq(1)
+        else expect(opacity('solid')).lessThan(1)
+        await settle()
+        expect(opacity('solid')).eq(1)
+        expect(opacity('fades')).eq(1)
+      } finally {
+        Platform.OS = previous
+      }
+    })
+
+  it('answers for its outer view through `ref` and `onLayout`, each time it is open', async function () {
+    const ref = React.createRef<React.ComponentRef<typeof View>>()
+    const tops: number[] = []
+    const view = (open: boolean): React.ReactElement => (
+      <Expanding
+        ref={ref}
+        testID="placed"
+        open={open}
+        onLayout={event => {
+          tops.push(event.nativeEvent.layout.y)
+        }}
+      >
+        <Text>Placed</Text>
+      </Expanding>
+    )
+    const laidAt = async (y: number): Promise<void> => {
+      const node = drawn('placed') as unknown as {
+        __reactLayoutHandler: (event: unknown) => void
+      }
+      await act(async () => {
+        node.__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y, width: 300, height: 40 } }
+        })
+      })
+    }
+    await draw(view(true))
+    expect(ref.current).eq(drawn('placed'))
+    await laidAt(120)
+    await draw(view(false))
+    await settle()
+    expect(ref.current).eq(null)
+    await draw(view(true))
+    expect(ref.current).eq(drawn('placed'))
+    await laidAt(80)
+    expect(tops).deep.eq([120, 80])
   })
 })
 

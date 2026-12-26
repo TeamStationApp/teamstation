@@ -247,6 +247,9 @@
 - added: An assessment takes its players from its season: Add players from the season, on its Players page, lists everybody in the season who is not in the assessment yet, each with a switch, and Everybody turns them all on. People added to an assessment by hand or from a file join its season
 - added: A season's drafts share its players: Add players from the season, in draft setup, lists everybody in the season who is on no team of it and picked in none of its drafts, and Everybody turns them all on. Once a player is picked in one draft, every other draft of the season shows them as picked in it and refuses the pick, until it is undone. A picked player cannot be taken out of the season
 - added: Add teams from division, in draft setup, lists the season's divisions, each over its teams, and one press adds every team of a division the draft does not have yet, after those it has. A division whose teams are all in the draft says so. The league API answers the same list, `GET /leagues/{leagueId}/drafts/{draftId}/divisions`
+- added: A draft's Pick history has a strip of pills, All and then each team in draft order: a team's pill lists only its picks, and the choice stays as picks are made and undone
+- changed: On a wide window, a draft's player table goes on past the reading width as far as its columns need, up to the window's margin
+- changed: A draft's Pick history draws only the picks near the screen, so a long draft stays quick
 - changed: Assessments are seen by the fewest people: league administrators see all of them, an assessor only those they are assigned to, and coaches none. A head coach still sees ratings on their draft's board, for that draft's players
 - changed: League administrators read the full names of the players in their assessments and drafts
 - changed: Season Settings: loading, errors and saved notices fade and slide into place, and Delete season says that the players added to the season go with it

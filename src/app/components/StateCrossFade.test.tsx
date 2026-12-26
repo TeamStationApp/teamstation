@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import { FadeTogether, StateCrossFade } from './StateCrossFade'
@@ -269,6 +269,32 @@ describe('a view that cross-fades in place when what it shows changes', function
     for (const [head, rows] of pairs) expect(head).closeTo(rows, 0.05)
     expect(pairs.at(-1)).deep.eq([1, 1])
   })
+
+  for (const platform of ['ios', 'android', 'web'] as const)
+    for (const glass of [true, false])
+      it(`${glass ? 'with' : 'without'} \`glass\` on ${platform}, ${glass && platform === 'ios' ? 'shows the new layer at once, the old one fading out over it' : 'fades the new layer in as ever'}`, async function () {
+        const previous = Platform.OS
+        const page = (id: string): React.ReactElement => (
+          <StateCrossFade id={id} glass={glass} layerTestID={k => 'layer-' + k}>
+            <Text>{id}</Text>
+          </StateCrossFade>
+        )
+        try {
+          Platform.OS = platform
+          await draw(page('a'))
+          await draw(page('b'))
+          const stands = glass && platform === 'ios'
+          expect(Number(layer('b').style.opacity)).eq(stands ? 1 : 0)
+          expect(layer('a').style.zIndex).eq(stands ? '1' : '')
+          expect(getComputedStyle(layer('a')).position).eq('absolute')
+          await settle()
+          await settle()
+          expect(layers()).deep.eq(['layer-b'])
+          expect(Number(layer('b').style.opacity)).eq(1)
+        } finally {
+          Platform.OS = previous
+        }
+      })
 
   it('fills a flex body, the leaving layer covering it whole', async function () {
     await draw(view('a', 'One', true))

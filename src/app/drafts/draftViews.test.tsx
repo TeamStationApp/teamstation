@@ -40,6 +40,7 @@ import { SceneShownProvider } from '../components/sceneShown'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
 import { StateCrossFade } from '../components/StateCrossFade'
 import { EXIT_MS, REDUCED_MS, STALL_MS } from '../components/stateMotion'
+import { edgeMarginRem } from '../layout/margins'
 import { getTheme } from '../theme/ThemeContext'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
@@ -3936,9 +3937,9 @@ describe('the Draft3 setup and started board', () => {
       }
     })
     close = await mountAssessment(screen(client))
-    const tabs = [...document.querySelectorAll('[role="tab"]')].map(t =>
-      t.getAttribute('aria-label')
-    )
+    const tabs = [
+      ...document.querySelectorAll('[aria-label="Players shown"] [role="tab"]')
+    ].map(t => t.getAttribute('aria-label'))
     expect(tabs).deep.eq(['Show available', 'Show picked'])
     // The toggle sits in the Sort row, at the right of Sort.
     let sortRow = button('Sort and columns').parentElement!
@@ -5157,6 +5158,315 @@ describe('the draft eases each change on the UI thread (M5)', () => {
       unsized()
       restore()
     }
+  })
+})
+
+describe('the draft’s table and pick history', () => {
+  const pick = (
+    turn: number,
+    teamId: string,
+    playerId: string
+  ): DraftBoard['picks'][number] => ({
+    id: 'p' + turn,
+    turn,
+    teamId,
+    playerId,
+    actorId: 'randy',
+    at: '',
+    proxy: false,
+    undoneAt: null,
+    undoneBy: null
+  })
+  const PLAYERS = ['Hank Aaron', 'Babe Ruth', 'Willie Mays', 'Ty Cobb']
+  /** A live draft of three teams, Owls between the other two. */
+  const three = (): DraftBoard => {
+    const b = board()
+    b.teams.splice(1, 0, { ...b.teams[0], teamId: 'owls', name: 'Owls' })
+    b.players.push(
+      ...PLAYERS.map(name => ({ ...b.players[1], name, userId: name }))
+    )
+    return b
+  }
+  /** Mounts the draft; the answer reads the board again, as a poll does. */
+  const mountDraft = async (b: DraftBoard): Promise<() => Promise<void>> => {
+    const client = {
+      group: async () => ({ children: [] }),
+      drafts: { board: async () => structuredClone(b), choices: noChoices }
+    } as unknown as TeamStationClient
+    const realInterval = globalThis.setInterval
+    const refreshes: Array<() => void> = []
+    globalThis.setInterval = ((handler: () => void, ms?: number) => {
+      if (ms !== 4000) return realInterval(handler, ms)
+      refreshes.push(handler)
+      return 0
+    }) as typeof setInterval
+    try {
+      close = await mountAssessment(
+        <LeagueDraftScreen
+          client={client}
+          leagueId="league"
+          recordId="draft"
+          userId="admin"
+          onOpen={() => {}}
+          onAssessment={() => {}}
+          onBack={() => {}}
+        />
+      )
+    } finally {
+      globalThis.setInterval = realInterval
+    }
+    return async () => {
+      b.version++
+      await act(async () => {
+        refreshes.at(-1)!()
+      })
+      await faded()
+      await faded()
+    }
+  }
+  const at = (testID: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[data-testid="${testID}"]`)!
+  const pills = (): string[] =>
+    [...at('draft-pick-history').querySelectorAll('[role="tab"]')].map(one =>
+      String(one.getAttribute('aria-label'))
+    )
+  const history = (): string => at('draft-picks-shown').textContent ?? ''
+  const historyRows = (): Mounted =>
+    mounted(MotionListCard).find(
+      one => one.props.testID === 'draft-pick-history-rows'
+    )!
+  const listKey = (): string =>
+    String(expanding('draft-picks-shown').props.resizeOn)
+  const chosen = (label: string): string | null =>
+    tab(label).getAttribute('aria-selected')
+
+  it('carries the table on past the reading column as far as its columns need, and nothing else', async () => {
+    const theme = getTheme()
+    const column = theme.rem(theme.maxContentWidthRem)
+    const player = 175
+    const age = 98
+    const rating = 120
+    for (const { width, ratings } of [
+      { width: 375, ratings: 2 },
+      { width: 375, ratings: 12 },
+      { width: 1000, ratings: 2 },
+      { width: 1000, ratings: 12 },
+      { width: 1400, ratings: 2 },
+      { width: 1400, ratings: 12 },
+      { width: 2000, ratings: 2 },
+      { width: 2000, ratings: 12 }
+    ]) {
+      const label = `${width} px, ${ratings} ratings`
+      const restore = fakeWindowSize({ width, height: 900 })
+      try {
+        const b = board()
+        b.metrics = Array.from({ length: ratings }, (_, n) => ({
+          ...b.metrics[0],
+          id: 'arm' + n,
+          name: 'Throwing ' + n
+        }))
+        await mountDraft(b)
+        const margin = theme.rem(
+          edgeMarginRem(theme, width < 600 ? 'phone' : 'tablet')
+        )
+        const reading = Math.min(width, column) - 2 * margin
+        const reach = (): number => {
+          const { marginRight } = getComputedStyle(at('draft-pool-table'))
+          return 0 - Number.parseFloat(marginRight)
+        }
+        const tableWidth = reading + reach()
+        const needs = player + age + ratings * rating
+        // To its last column or to the pane's own margin; never narrower
+        // than the reading column.
+        expect(tableWidth, label).closeTo(
+          Math.max(reading, Math.min(needs, width - 2 * margin)),
+          0.01
+        )
+        // The page reaches both edges, its padding keeping the rest where
+        // the reading column has it.
+        const page = getComputedStyle(at('draft-page'))
+        const content = getComputedStyle(at('draft-page').firstElementChild!)
+        const left = Number.parseFloat(page.marginLeft)
+        const right = Number.parseFloat(page.marginRight)
+        expect(left, label).closeTo(-margin, 0.01)
+        expect(reading - left - right, label).closeTo(
+          width - margin + margin,
+          0.01
+        )
+        expect(Number.parseFloat(content.paddingLeft), label).closeTo(
+          margin,
+          0.01
+        )
+        expect(Number.parseFloat(content.paddingRight), label).closeTo(
+          -right,
+          0.01
+        )
+        // Hiding League age leaves the table as wide as it was.
+        const before = reach()
+        await click('Sort and columns')
+        await act(async () => {
+          document
+            .querySelector<HTMLElement>(
+              '[data-testid="draft-age-column"] input'
+            )!
+            .click()
+        })
+        await faded()
+        expect(at('draft-age-ted'), label).eq(null)
+        expect(reach(), label).eq(before)
+        await close?.()
+        close = undefined
+      } finally {
+        restore()
+      }
+    }
+  })
+
+  it('follows the window as it is resized', async () => {
+    const b = board()
+    b.metrics = Array.from({ length: 12 }, (_, n) => ({
+      ...b.metrics[0],
+      id: 'arm' + n
+    }))
+    const reach = (): number =>
+      0 -
+      Number.parseFloat(getComputedStyle(at('draft-pool-table')).marginRight)
+    const size = { width: 1000, height: 900 }
+    const restore = fakeWindowSize(size)
+    try {
+      await mountDraft(b)
+      expect(reach()).eq(40)
+      size.width = 1200
+      await act(async () => {
+        window.dispatchEvent(new window.Event('resize'))
+      })
+      expect(reach()).eq(240)
+      size.width = 800
+      await act(async () => {
+        window.dispatchEvent(new window.Event('resize'))
+      })
+      expect(reach()).eq(0)
+    } finally {
+      await close?.()
+      close = undefined
+      restore()
+    }
+  })
+
+  it('lists each team’s picks under its own pill, in draft order, with the same numbers and without its name', async () => {
+    const b = three()
+    b.picks = [
+      pick(1, 'comets', 'ted'),
+      pick(2, 'owls', 'Babe Ruth'),
+      pick(3, 'comets', 'Hank Aaron')
+    ]
+    await mountDraft(b)
+    expect(pills()).deep.eq(['All', 'Comets', 'Owls', 'Foxes'])
+    expect(tab('All').closest('[aria-label="Picks shown"]')).not.eq(null)
+    expect(chosen('All')).eq('true')
+    expect(history()).match(
+      /3\. Hank AaronComets.*2\. Babe RuthOwls.*1\. Ted WilliamsComets/
+    )
+    await choose('Comets')
+    await faded()
+    expect(history()).match(/3\. Hank Aaron.*1\. Ted Williams/)
+    expect(history()).not.contains('Comets')
+    expect(history()).not.contains('Babe Ruth')
+    await choose('Foxes')
+    await faded()
+    expect(history()).eq('No picks yet.')
+    await choose('All')
+    await faded()
+    expect(history()).contains('2. Babe RuthOwls')
+  })
+
+  it('keeps the chosen team through picks and undos, and goes back to All when it leaves the draft', async () => {
+    const b = three()
+    b.picks = [pick(1, 'comets', 'ted')]
+    const poll = await mountDraft(b)
+    await choose('Owls')
+    await faded()
+    // A team's first pick puts a card in the words' place, and its undo
+    // the words back: another list, whose height eases with it.
+    const none = listKey()
+    expect(history()).eq('No picks yet.')
+    b.picks.push(pick(2, 'owls', 'Babe Ruth'))
+    await poll()
+    expect(chosen('Owls')).eq('true')
+    expect(history()).contains('2. Babe Ruth')
+    const some = listKey()
+    expect(some).not.eq(none)
+    // A second moves its own row, and the wrapper stays as it was.
+    b.picks.push(pick(3, 'owls', 'Hank Aaron'))
+    await poll()
+    expect(history()).match(/3\. Hank Aaron.*2\. Babe Ruth/)
+    expect(listKey()).eq(some)
+    b.picks[2].undoneAt = 'now'
+    await poll()
+    expect(history()).not.contains('Hank Aaron')
+    expect(listKey()).eq(some)
+    b.picks[1].undoneAt = 'now'
+    await poll()
+    expect(history()).eq('No picks yet.')
+    expect(listKey()).eq(none)
+    // The last pick of all is undone: the section goes, and comes back with
+    // the same team chosen.
+    b.picks[0].undoneAt = 'now'
+    await poll()
+    expect(at('draft-pick-history')).eq(null)
+    b.picks.push(pick(4, 'owls', 'Willie Mays'))
+    await poll()
+    expect(chosen('Owls')).eq('true')
+    expect(history()).contains('4. Willie Mays')
+    b.teams = b.teams.filter(one => one.teamId !== 'owls')
+    b.picks.push(pick(5, 'comets', 'Ty Cobb'))
+    await poll()
+    expect(pills()).deep.eq(['All', 'Comets', 'Foxes'])
+    expect(chosen('All')).eq('true')
+    expect(history()).contains('5. Ty CobbComets')
+  })
+
+  it('is itself a child of the page’s content, one gap apart, and leaves nothing there without a pick', async () => {
+    const b = three()
+    const poll = await mountDraft(b)
+    const content = at('draft-page').firstElementChild!
+    const table = [...content.children].findIndex(one =>
+      one.contains(at('draft-pool-table'))
+    )
+    const next = (): Element => content.children[table + 1]
+    expect(next().getAttribute('data-testid')).eq('draft-settings')
+    b.picks = [pick(1, 'comets', 'ted')]
+    await poll()
+    expect(next().getAttribute('data-testid')).eq('draft-pick-history')
+    expect(next().nextElementSibling?.getAttribute('data-testid')).eq(
+      'draft-settings'
+    )
+    expect(expanding('draft-pick-history').props.gap).eq(getTheme().rem(0.7))
+    expect(expanding('draft-pick-history').props.solid).eq(true)
+    b.picks[0].undoneAt = 'now'
+    await poll()
+    expect(next().getAttribute('data-testid')).eq('draft-settings')
+  })
+
+  it('draws of 300 picks those near the screen, under every pill', async () => {
+    const b = three()
+    b.players = Array.from({ length: 300 }, (_, n) => ({
+      ...b.players[1],
+      name: 'Babe Ruth ' + n,
+      userId: 'babe' + n
+    }))
+    b.picks = b.players.map((player, n) =>
+      pick(n + 1, ['comets', 'owls', 'foxes'][n % 3], player.userId)
+    )
+    await mountDraft(b)
+    const rows = (): number => history().match(/Babe Ruth/g)?.length ?? 0
+    expect((historyRows().props.children as unknown[]).length).eq(300)
+    expect(rows()).greaterThan(9).lessThan(80)
+    await choose('Owls')
+    await faded()
+    expect((historyRows().props.children as unknown[]).length).eq(100)
+    expect(rows()).greaterThan(9).lessThan(80)
+    expect(history()).contains('299. Babe Ruth 298')
   })
 })
 

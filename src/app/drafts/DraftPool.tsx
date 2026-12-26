@@ -23,6 +23,7 @@ import {
   useRowsNear,
   useWatchedPlace
 } from '../components/rowWindow'
+import { useColumnSide, useRoomBesideColumn } from '../components/Screen'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { FadeTogether, StateCrossFade } from '../components/StateCrossFade'
 import {
@@ -31,6 +32,7 @@ import {
   useHeld,
   useStateMotion
 } from '../components/stateMotion'
+import { usePaneWidth } from '../components/useBreakpoint'
 import { useManyChanged } from '../components/useManyChanged'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -38,6 +40,25 @@ import { ageField, DraftSort, sortedPlayers, sortField } from './DraftSort'
 
 const contributors = (count = 0): string =>
   count + ' ' + (count === 1 ? 'contributor' : 'contributors')
+
+/** The table's columns: the player, their League age, and each rating. */
+const NAME_WIDTH = 175
+const AGE_WIDTH = 98
+const RATING_WIDTH = 120
+
+/**
+ * How far the table goes on past the reading column's right side: as far as
+ * its columns need, and no farther than the pane's edge less that same side
+ * margin. League age counts while it is hidden too, so showing it moves
+ * nothing else. What still does not fit scrolls inside the table.
+ */
+function useTableReach(ratings: number): number {
+  const side = useColumnSide()
+  const room = useRoomBesideColumn()
+  const column = usePaneWidth() - room - side.left - side.right
+  const needs = NAME_WIDTH + AGE_WIDTH + ratings * RATING_WIDTH
+  return Math.min(room, Math.max(0, needs - column))
+}
 
 /** A pool row's height in rem, until one like it has been laid out. */
 const ROW_REM = 4.5
@@ -250,6 +271,7 @@ export function DraftPool({
   const s = useUmpireStyles()
   const theme = useTheme()
   const motion = useStateMotion()
+  const reach = useTableReach(board.metrics.length)
   // Show available and Show picked swap their bodies on one clock.
   const swapMs = motion.reducedMotion ? REDUCED_MS : MOVE_MS
   const [showAvailable, setAvailable] = useState(true)
@@ -414,21 +436,32 @@ export function DraftPool({
           ) : undefined
         }
       />
-      <ScrollView horizontal keyboardShouldPersistTaps="handled">
+      <ScrollView
+        horizontal
+        testID="draft-pool-table"
+        keyboardShouldPersistTaps="handled"
+        style={{ marginRight: -reach }}
+      >
         <View>
           <FadeTogether>
             <StateCrossFade id={columnsKey}>
               <View style={s.tableRow}>
-                <UmpireCell compact gray divided width={175}>
+                <UmpireCell compact gray divided width={NAME_WIDTH}>
                   {head('name', 'Player')}
                 </UmpireCell>
                 {showAge && (
-                  <UmpireCell compact gray divided width={98}>
+                  <UmpireCell compact gray divided width={AGE_WIDTH}>
                     {head(ageField, 'League age')}
                   </UmpireCell>
                 )}
                 {board.metrics.map(m => (
-                  <UmpireCell key={m.id} compact gray divided width={120}>
+                  <UmpireCell
+                    key={m.id}
+                    compact
+                    gray
+                    divided
+                    width={RATING_WIDTH}
+                  >
                     {head(m.id, m.name)}
                   </UmpireCell>
                 ))}
@@ -776,7 +809,7 @@ function PoolCells({
       }}
       style={s.tableRow}
     >
-      <UmpireCell compact divided width={175}>
+      <UmpireCell compact divided width={NAME_WIDTH}>
         {/* As far from the rules as the one-value cells' words. */}
         <View style={{ paddingVertical: theme.rem(0.5) }}>
           <Text style={s.text}>{facts.name}</Text>
@@ -785,14 +818,14 @@ function PoolCells({
         </View>
       </UmpireCell>
       {facts.showAge && (
-        <UmpireCell compact divided width={98}>
+        <UmpireCell compact divided width={AGE_WIDTH}>
           <Text testID={'draft-age-' + facts.userId} style={s.text}>
             {facts.age ?? ''}
           </Text>
         </UmpireCell>
       )}
       {facts.ratings.map(rating => (
-        <UmpireCell compact divided key={rating.id} width={120}>
+        <UmpireCell compact divided key={rating.id} width={RATING_WIDTH}>
           <ChangingText
             scope={scope}
             style={s.text}

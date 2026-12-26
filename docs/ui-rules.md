@@ -45,6 +45,10 @@ Pills (`SegmentedPill`, `PillTabs`) are for two to four mutually exclusive
 choices that sit on a single line and never wrap, such as the event type
 (Game, Practice, Other) or a screen's tabs.
 
+The one exception is a draft's Pick history: its strip has All and then a pill
+for each team, however many there are, because the product owner asked for it
+there. It stays on one line and scrolls sideways.
+
 Every `PillTabs` strip is the glass tab strip: bare labels and one pill that
 slides to the selected tab and takes its width. On iOS the pill is
 interactive Liquid Glass tinted the strip's green, lifting while it travels or
@@ -326,6 +330,17 @@ Stats restrictions use the same message and blue login/membership action inline
 under the public stats (the inning box score or team division performance). Do not
 open a warning modal for stats. Keep team selection, request errors and pending
 confirmation inline too; signing in returns to the same stats tab.
+
+## A table wider than the reading column
+
+A table with more columns than the reading column holds may go on past it, to
+the right, while everything else on the page keeps the column's width. It
+grows only as far as its columns need, and no farther than the pane's edge less
+the column's own side margin (`useRoomBesideColumn` and `useColumnSide` in
+`Screen.tsx`). What still does not fit scrolls sideways inside the table, never
+the page. A column that can be hidden counts while it is hidden, so showing it
+moves nothing else. The draft's player table is the example; at phone width
+there is no room beside the column and the table is as wide as the rest.
 
 ## Text in compact table cells
 

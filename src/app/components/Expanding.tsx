@@ -5,7 +5,13 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Platform, type StyleProp, type ViewStyle } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  Platform,
+  type StyleProp,
+  type View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   Easing,
   measure,
@@ -50,8 +56,11 @@ export function Expanding({
   resizeOn,
   gentleClose = false,
   gentle = false,
+  solid = false,
   style,
   testID,
+  ref,
+  onLayout,
   children
 }: {
   /** Whether it is open; shut, it collapses and then draws nothing. */
@@ -105,13 +114,23 @@ export function Expanding({
    * up as they move and neither cuts off a line in its first frame.
    */
   gentle?: boolean
+  /**
+   * For content with Liquid Glass in it, which iOS never draws once it was
+   * made under a transparent parent: there only its height eases, at full
+   * opacity. Elsewhere it changes nothing.
+   */
+  solid?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
+  /** Its outer view, and that view's layout: null while it is shut. */
+  ref?: React.Ref<React.ComponentRef<typeof View>>
+  onLayout?: (event: LayoutChangeEvent) => void
   children?: React.ReactNode
 }): React.ReactElement | null {
   const motion = useStateMotion()
   const resizes = resize !== false
   const fades = gentleClose || gentle
+  const opaque = solid && Platform.OS === 'ios'
   const enterMs = ms ?? (motion.reducedMotion ? REDUCED_MS : ENTER_MS)
   const exitMs = ms ?? (motion.reducedMotion ? REDUCED_MS : EXIT_MS)
   /** Whether it has collapsed all the way, so it draws nothing. */
@@ -232,7 +251,7 @@ export function Expanding({
           ? Math.max(held.value, LEAST_HEIGHT)
           : 'auto'
         : Math.max(natural.value * progress.value, LEAST_HEIGHT),
-    opacity: fades ? fade.value : progress.value,
+    opacity: opaque ? 1 : fades ? fade.value : progress.value,
     marginTop: -gap * (1 - progress.value)
   }))
   if (!open && shut) return null
@@ -245,7 +264,9 @@ export function Expanding({
   const listens = web || resizes || clipped
   return (
     <Animated.View
+      ref={ref}
       testID={testID}
+      onLayout={onLayout}
       style={[style, (clipped || resizing) && clipping, sized]}
     >
       <Animated.View

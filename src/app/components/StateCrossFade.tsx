@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { type StyleProp, View, type ViewStyle } from 'react-native'
+import { Platform, type StyleProp, View, type ViewStyle } from 'react-native'
 import Animated, {
   useAnimatedStyle,
   useSharedValue
@@ -43,6 +43,11 @@ import {
  * it shows. It is one layer that stays mounted, its content swapped while
  * unseen: what the old and the new share by `key` (a long table's rows, a
  * focused heading) is updated in place, not built again.
+ *
+ * `glass` is for content with Liquid Glass in it, such as a tab strip's pill.
+ * iOS never draws glass made under a transparent parent, not even once that
+ * parent is opaque, so there the new layer stands at full opacity at once and
+ * the old one fades out over it, as `InPlaceFade fill` does.
  */
 export function StateCrossFade({
   id,
@@ -51,6 +56,7 @@ export function StateCrossFade({
   testID,
   layerTestID,
   sequential = false,
+  glass = false,
   children
 }: {
   /** What it shows, as one key: a change of it cross-fades. */
@@ -63,8 +69,11 @@ export function StateCrossFade({
   layerTestID?: (id: string) => string
   /** Out, then in, rather than one over the other. */
   sequential?: boolean
+  /** Holds glass: on iOS a new layer is never drawn transparent. */
+  glass?: boolean
   children?: React.ReactNode
 }): React.ReactElement {
+  const stands = glass && Platform.OS === 'ios'
   const motion = useStateMotion()
   const enterMs = motion.reducedMotion ? REDUCED_MS : ENTER_MS
   const exitMs = motion.reducedMotion ? REDUCED_MS : EXIT_MS
@@ -138,7 +147,8 @@ export function StateCrossFade({
           holds={sequential ? held.current : key}
           leaving={(sequential ? held.current : key) !== id}
           over={!sequential}
-          appear={drawn.current}
+          appear={drawn.current && !stands}
+          onTop={stands}
           fill={fill}
           enterMs={enterMs}
           exitMs={exitMs}
@@ -221,6 +231,7 @@ function Layer({
   holds,
   leaving,
   over: laidOver,
+  onTop,
   appear,
   fill,
   enterMs,
@@ -236,6 +247,8 @@ function Layer({
   onLeft: () => void
   /** Whether it leaves laid over the new layer, or alone in the flow. */
   over: boolean
+  /** Whether it is drawn above the new layer as it leaves, on a phone too. */
+  onTop: boolean
   appear: boolean
   fill: boolean
   enterMs: number
@@ -330,7 +343,8 @@ function Layer({
                     width.current != null && {
                       right: undefined,
                       width: width.current
-                    }
+                    },
+                    onTop && { zIndex: 1 }
                   ]
                 : fill && { flex: 1 },
               { pointerEvents: 'none' as const }

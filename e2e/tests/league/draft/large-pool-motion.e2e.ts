@@ -10,8 +10,10 @@ import {
   openInApp,
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
+import { stripShows, stripTabs } from '../../../rigs/app/tabPillPhone'
 import { seedRoom } from '../../../rigs/league/draftRoom'
-import { type Phone, tapRow } from '../../../rigs/league/draftTurn'
+import { type Phone, shownNodes, tapRow } from '../../../rigs/league/draftTurn'
+import { seedPickedDraft } from '../../../rigs/league/pickedDraft'
 import { inProgramSeason } from '../../../rigs/league/programSeason'
 import {
   insertRows,
@@ -239,6 +241,72 @@ async function pickAndToggle(ctx: HarnessContext): Promise<void> {
   write()
 }
 
+/**
+ * The same draft with 300 picks standing, so Pick history holds them all: a
+ * press of a team's pill, of All again, and of the same team's again, three
+ * samples of each, recorded and counted as above. The row compares each
+ * median share with the base's Show picked toggle on the same phone and
+ * draft size.
+ */
+async function pills(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  const { name, path } = await seedPickedDraft(ctx, world, {
+    picks: POOL,
+    players: POOL + 1
+  })
+  const appId = ctx.app('teamstation-android')
+  const m = await ctx.attach('phone', { platform: 'android', appId })
+  await launchAppFresh(m, { appId })
+  await pointAtStack(m, ctx.stack.origin, appId)
+  await ctx.signIn('ada', m)
+  await openInApp(m, appId, appLink(path))
+  await m.assertVisible({ text: `^${name}$`, timeout: 60000 })
+  await m.scrollUntilVisible({
+    element: { text: '^Pick history$' },
+    direction: 'DOWN',
+    timeout: 60000
+  })
+  // The strip in the upper half, its rows filling the screen under it.
+  await m.swipe({ start: '45%, 70%', end: '45%, 35%', duration: 900 })
+  await stripShows(m, ['All', 'Demo Hawks'])
+  const press = async (pill: string): Promise<void> => {
+    const [, hawks] = stripTabs(await shownNodes(m), ['All', 'Demo Hawks'])
+    const [all] = stripTabs(await shownNodes(m), ['All'])
+    const { box } = pill === 'All' ? all : hawks
+    await m.tapOn({
+      point: `${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`
+    })
+  }
+  const lines = [
+    `$ npm run -s e2e -- run e2e/tests/league/draft/large-pool-motion.e2e.ts --scenario pills --surface android-app`,
+    ctx.device('phone')
+  ]
+  const steps = ['team', 'all', 'team-again'] as const
+  const seen: Record<(typeof steps)[number], Framed[]> = {
+    team: [],
+    all: [],
+    'team-again': []
+  }
+  for (let sample = 1; sample <= 3; sample++) {
+    for (const step of steps) {
+      const counted = await framed(ctx, m, `${step}-${sample}`, async () => {
+        await press(step === 'all' ? 'All' : 'Demo Hawks')
+      })
+      seen[step].push(counted)
+      lines.push(
+        `${step} ${sample}: ${counted.frames} frames while it moved, ${counted.repeated} repeated`
+      )
+    }
+    await press('All')
+    await sleep(1500)
+  }
+  for (const step of steps)
+    lines.push(
+      `${step} median: ${median(seen[step].map(one => one.frames))} frames, ${median(seen[step].map(one => one.repeated))} repeated, share ${median(seen[step].map(one => one.repeated / one.frames)).toFixed(3)}`
+    )
+  writeFileSync(ctx.artifact('large-pool-pills.log'), lines.join('\n') + '\n')
+}
+
 export default defineHarness({
   id: 'league/draft/large-pool-motion',
   title:
@@ -247,7 +315,8 @@ export default defineHarness({
   covers: [
     'src/app/drafts/DraftPool.tsx',
     'src/app/drafts/LeagueDraftScreen.tsx',
-    'src/app/components/Expanding.tsx'
+    'src/app/components/Expanding.tsx',
+    'src/app/components/MotionListCard.tsx'
   ],
   stack: 'isolated',
   fixtures: ['umpire-league'],
@@ -271,5 +340,5 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  scenarios: { 'pick-and-toggle': pickAndToggle }
+  scenarios: { 'pick-and-toggle': pickAndToggle, pills }
 })

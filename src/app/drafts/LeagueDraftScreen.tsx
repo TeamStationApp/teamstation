@@ -58,8 +58,10 @@ import type { IconName } from '../components/Icon'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
-import { usePagePlace } from '../components/rowWindow'
+import { PillTabs } from '../components/PillTabs'
+import { type PagePlace, usePagePlace } from '../components/rowWindow'
 import { useSceneShown } from '../components/sceneShown'
+import { useColumnSide, useRoomBesideColumn } from '../components/Screen'
 import { anchorShare, holdScrollAnchor } from '../components/scrollAnchor'
 import { SearchField } from '../components/SearchField'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
@@ -521,6 +523,14 @@ export function LeagueDraftScreen({
   const swapHoldMs = MOVE_MS * 2
   // Where the page stands over the pool, which draws the rows near the screen.
   const poolPlace = usePagePlace(page.scrollProps.ref, poolAnchor)
+  // And over the pick history, which draws its rows the same way.
+  const historyBlock = useRef<React.ComponentRef<typeof View>>(null)
+  const historyPlace = usePagePlace(page.scrollProps.ref, historyBlock)
+  const picksShown = useRef<PicksShown>({})
+  // The page scrolls from edge to edge of its pane, so the pool's table can go
+  // on past the reading column; its padding keeps the rest in the column.
+  const side = useColumnSide()
+  const beside = side.right + useRoomBesideColumn()
   useSwapAnchor(
     page,
     poolAnchor,
@@ -1010,10 +1020,18 @@ export function LeagueDraftScreen({
         <RosterPageScrollView
           page={page}
           testID="draft-page"
-          onScroll={poolPlace.handleScroll}
+          onScroll={event => {
+            poolPlace.handleScroll(event)
+            historyPlace.handleScroll(event)
+          }}
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ gap: theme.rem(0.7) }}
+          style={{ marginLeft: -side.left, marginRight: -beside }}
+          contentContainerStyle={{
+            gap: theme.rem(0.7),
+            paddingLeft: side.left,
+            paddingRight: beside
+          }}
         >
           <UmpireHeading>{board.name}</UmpireHeading>
           <StateCrossFade id={board.state}>
@@ -1435,11 +1453,19 @@ export function LeagueDraftScreen({
             />
           </View>
           <Expanding
+            ref={historyBlock}
             testID="draft-pick-history"
             open={accepted.length > 0}
             gap={columnGap}
+            solid
+            onLayout={historyPlace.handleLayout}
           >
-            <PickHistory board={board} />
+            <PickHistory
+              key={board.id}
+              board={board}
+              place={historyPlace.place}
+              kept={picksShown}
+            />
           </Expanding>
           <Expanding
             testID="draft-settings"
@@ -1500,7 +1526,12 @@ export function LeagueDraftScreen({
           />
         </View>
       </Expanding>
-      <StateCrossFade id={body} fill layerTestID={id => 'draft-body-' + id}>
+      <StateCrossFade
+        id={body}
+        fill
+        glass
+        layerTestID={id => 'draft-body-' + id}
+      >
         {content}
       </StateCrossFade>
       {removal.sheet}
@@ -2035,39 +2066,99 @@ function PickOrderRow({
   )
 }
 
+/** The pill that lists every team's picks. */
+const ALL_PICKS = 'all'
+
+/** The team whose picks were last chosen in each draft, by the draft's id. */
+type PicksShown = Record<string, string | undefined>
+
 /**
- * The picks that stand, latest first. Drawn again only for a new board, not
- * for each letter of a search or a dialog: it grows to the whole pool.
+ * The picks that stand, latest first: everybody's, or one team's. Drawn again
+ * only for a new board or another pill, not for each letter of a search or a
+ * dialog, and only near the screen: it grows to the whole pool.
  */
 const PickHistory = React.memo(function PickHistory({
-  board
+  board,
+  place,
+  kept
 }: {
   board: DraftBoard
+  /** Where the page stands over the section. */
+  place: PagePlace
+  /** Holds the choice while the section is gone, as with no pick standing. */
+  kept: React.RefObject<PicksShown>
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
+  const [chosen, setChosen] = useState(kept.current[board.id] ?? ALL_PICKS)
+  const choose = useCallback(
+    (id: string): void => {
+      kept.current[board.id] = id
+      setChosen(id)
+    },
+    [kept, board.id]
+  )
   const players = new Map(board.players.map(p => [p.userId, p.name]))
   const teams = new Map(board.teams.map(t => [t.teamId, t.name]))
+  // A team that leaves the draft takes its pill with it.
+  const left = chosen !== ALL_PICKS && !teams.has(chosen)
+  useEffect(() => {
+    if (left) choose(ALL_PICKS)
+  }, [left, choose])
+  const shown = left ? ALL_PICKS : chosen
+  const picks = board.picks
+    .filter(
+      p => p.undoneAt == null && (shown === ALL_PICKS || p.teamId === shown)
+    )
+    .reverse()
+  const listKey = shown + (picks.length === 0 ? ':none' : '')
   return (
     <View style={{ gap: theme.rem(0.7) }}>
       <Text style={[s.text, s.tableHeading]}>Pick history</Text>
-      <MotionListCard testID="draft-pick-history-rows" rests>
-        {board.picks
-          .filter(p => p.undoneAt == null)
-          .reverse()
-          .map(p => (
-            <ListRow
-              key={p.id}
-              title={p.turn + '. ' + (players.get(p.playerId) ?? 'Player')}
-              subtitle={teams.get(p.teamId)}
-              detail={
-                p.proxy
-                  ? 'Confirmed by admin proxy'
-                  : 'Confirmed by Manager/Head Coach'
-              }
-            />
-          ))}
-      </MotionListCard>
+      {/* Outside the lists' cross-fade: its glass is never drawn faint. */}
+      <PillTabs
+        accessibilityLabel="Picks shown"
+        stacked
+        tabs={[
+          { id: ALL_PICKS, label: 'All' },
+          ...board.teams.map(t => ({ id: t.teamId, label: t.name }))
+        ]}
+        selected={shown}
+        onSelect={choose}
+      />
+      {/* Another list eases the height once; a pick or an undo in the one
+          shown moves its own row, and the wrapper with it. */}
+      <Expanding testID="draft-picks-shown" open resize resizeOn={listKey}>
+        <StateCrossFade id={listKey}>
+          {picks.length === 0 ? (
+            <Text style={s.hint}>No picks yet.</Text>
+          ) : (
+            <MotionListCard
+              testID="draft-pick-history-rows"
+              rests
+              near={{
+                place,
+                rowHeight: theme.rem(shown === ALL_PICKS ? 4 : 3)
+              }}
+            >
+              {picks.map(p => (
+                <ListRow
+                  key={p.id}
+                  title={p.turn + '. ' + (players.get(p.playerId) ?? 'Player')}
+                  subtitle={
+                    shown === ALL_PICKS ? teams.get(p.teamId) : undefined
+                  }
+                  detail={
+                    p.proxy
+                      ? 'Confirmed by admin proxy'
+                      : 'Confirmed by Manager/Head Coach'
+                  }
+                />
+              ))}
+            </MotionListCard>
+          )}
+        </StateCrossFade>
+      </Expanding>
     </View>
   )
 })
