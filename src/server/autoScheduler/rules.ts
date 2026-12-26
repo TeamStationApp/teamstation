@@ -56,6 +56,10 @@ export interface RuleContext {
   divisions: Map<
     string,
     {
+      name?: string
+      /** Its dates: it plays on no day before or after them. */
+      startsOn?: string
+      endsOn?: string
       /** Its league, in a run of several: `leagueId` in a run of one. */
       leagueId?: string
       /** Its league's place in the run, where its fields' times are kept. */
@@ -194,10 +198,20 @@ export function managerConflict(
   )
 }
 
+/** A game to hold to the hard rules, in the division it is filed in. */
+export type CheckedGame = Holding & {
+  fieldId: string
+  size: FieldSize
+  divisionId: string
+  /** A crossover's visitors' division, which plays on its own days too. */
+  crossDivisionId?: string
+}
+
 /**
  * Why a game breaks one of the scheduler's hard rules, or null when it keeps
  * them all: its field is chosen and takes its size and is open for all of
- * it; nothing else holding the field against the run is closer than the
+ * it; its division, and for a crossover the visitors' own, plays on that
+ * day; nothing else holding the field against the run is closer than the
  * later game's division's time between games, plus the size switch time when
  * the sizes differ;
  * neither team is busy then; and neither plays more games in a day, or in a
@@ -205,7 +219,7 @@ export function managerConflict(
  * division of the run.
  */
 export function ruleProblem(
-  game: Holding & { fieldId: string; size: FieldSize; divisionId: string },
+  game: CheckedGame,
   context: RuleContext
 ): string | null {
   const field = context.fields.get(game.fieldId)
@@ -261,8 +275,18 @@ export function ruleProblem(
   }
   const partOf = (holding: Holding): ReturnType<typeof gameWeekPart> =>
     gameWeekPart(Math.round(Date.parse(`${day(holding)}T00:00:00Z`) / 86400000))
-  if (division?.blackouts?.has(day(game)) === true)
-    return 'The division is closed on this date.'
+  const date = day(game)
+  const closed = (its: typeof division): boolean =>
+    its != null &&
+    (date < (its.startsOn ?? date) ||
+      date > (its.endsOn ?? date) ||
+      its.blackouts?.has(date) === true)
+  if (closed(division))
+    return `${division?.name ?? 'The division'} is closed on this date.`
+  // The engine keeps a visitor to its own division's days as well.
+  const visiting = context.divisions.get(game.crossDivisionId ?? '')
+  if (closed(visiting))
+    return `${visiting?.name ?? 'A division'}, the visiting team’s division, is closed on this date.`
   const portion = partOf(game)
   const limitsFor = (team: string): TeamLimits =>
     context.limits?.get(team) ?? limitsOf(game.divisionId, division ?? {})

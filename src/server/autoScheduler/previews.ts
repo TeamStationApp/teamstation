@@ -17,6 +17,7 @@ import type {
 } from '../../common/autoScheduler/types'
 import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
+import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
 import {
   type AddedGame,
@@ -960,6 +961,8 @@ export async function currentHoldings(
       'division_id',
       'max_games_on_weekdays',
       'max_games_on_weekend',
+      'starts_on',
+      'ends_on',
       'blackouts',
       'timed_blackouts'
     ])
@@ -979,6 +982,9 @@ export async function currentHoldings(
     const current = settingsNow.get(division.id)
     division.settings = {
       ...division.settings,
+      startsOn:
+        calendarDateText(current?.starts_on) ?? division.settings.startsOn,
+      endsOn: calendarDateText(current?.ends_on) ?? division.settings.endsOn,
       blackouts: datesOf(current?.blackouts),
       timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,

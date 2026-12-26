@@ -253,6 +253,9 @@ describe('publishing a schedule preview', function () {
     expect(built.status).equals(201)
     const game = built.body.options[0].games[0]
     const date = gameCalendarDay(game.startAt, DIVISION_TIMEZONE)
+    const { name } = built.body.divisions.find(
+      division => division.id === game.divisionId
+    )!
     const db = w.fx.f.h.db
     await db
       .updateTable('division_schedule_settings')
@@ -267,12 +270,12 @@ describe('publishing a schedule preview', function () {
     })
     expect(edit.status).equals(400)
     expect(JSON.stringify(edit.body)).includes(
-      'The division is closed on this date.'
+      `${name} is closed on this date.`
     )
     const stale = await publish(built.body.id)
     expect(stale.status).equals(409)
     expect(JSON.stringify(stale.body)).includes(
-      'The division is closed on this date.'
+      `${name} is closed on this date.`
     )
     await db
       .updateTable('division_schedule_settings')
@@ -2568,6 +2571,63 @@ describe('publishing a run of several leagues', function () {
     for (const game of built)
       if (game.divisionId === ids.westsideCurrentMajors && game.groupId == null)
         expect(problems.has(game.key)).equals(false)
+    expect(await publishedGames(db, w.previewId)).deep.equals([])
+  })
+
+  it('refuses a crossover on a day its away team’s own division has since closed or left out of its dates', async () => {
+    const w = await world('closed', { leagues: ['Westside', 'Eastside'] })
+    const { ids, db } = w
+    const { options } = await db
+      .selectFrom('schedule_previews')
+      .select('options')
+      .where('id', '=', w.previewId)
+      .executeTakeFirstOrThrow()
+    const crossover = (options as typeof w.result.options)[0].games.find(
+      game =>
+        game.divisionId === ids.westsideCurrentMajors && game.groupId != null
+    )!
+    const day = gameCalendarDay(crossover.startAt, 'America/Los_Angeles')
+    const { name } = await db
+      .selectFrom('divisions')
+      .select('name')
+      .where('id', '=', ids.eastsideCurrentMajors)
+      .executeTakeFirstOrThrow()
+    const was = await db
+      .selectFrom('division_schedule_settings')
+      .select([
+        sql<string>`starts_on::text`.as('starts_on'),
+        sql<string>`ends_on::text`.as('ends_on')
+      ])
+      .where('division_id', '=', ids.eastsideCurrentMajors)
+      .executeTakeFirstOrThrow()
+    const dayAfter = new Date(Date.parse(day) + 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10)
+    for (const changed of [
+      { blackouts: [day] },
+      { starts_on: dayAfter, blackouts: [] }
+    ]) {
+      await db
+        .updateTable('division_schedule_settings')
+        .set({ ...was, ...changed })
+        .where('division_id', '=', ids.eastsideCurrentMajors)
+        .execute()
+      const refused = (await publishPreview(
+        db,
+        w.actor,
+        w.previewId,
+        0,
+        w.clock
+      ).catch((error: unknown) => error)) as {
+        status: number
+        details: { stale: Array<{ gameKey: string; problem: string }> }
+      }
+      expect(refused.status).equals(409)
+      expect(
+        refused.details.stale.find(each => each.gameKey === crossover.key)
+          ?.problem
+      ).equals(`${name}, the visiting team’s division, is closed on this date.`)
+    }
     expect(await publishedGames(db, w.previewId)).deep.equals([])
   })
 

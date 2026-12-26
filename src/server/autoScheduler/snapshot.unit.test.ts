@@ -388,9 +388,10 @@ describe('the scheduler input of several leagues', () => {
   const divisionOf = (
     id: string,
     teams: string[],
-    fieldIds: string[]
+    fieldIds: string[],
+    blackouts: string[] = []
   ): Record<string, unknown> => ({
-    ...makeDivision({ fieldIds }, { id, name: id }),
+    ...makeDivision({ fieldIds, blackouts }, { id, name: id }),
     teams: teams.map(team => ({ id: team, name: team, exhibition: false }))
   })
   const SETUPS: Record<string, unknown> = {
@@ -830,6 +831,34 @@ describe('the scheduler input of several leagues', () => {
       refused = error
     })
     expect(String(refused)).includes('is not open for all of this game')
+
+    // A crossover of Westside's stays too, unless Eastside closed its day.
+    const crossing = { keep: [kept('sea_west', ['tem_hawks', 'tem_rays'])] }
+    mock.restoreAll()
+    await multi(crossing)
+    const open = SETUPS.lea_east
+    try {
+      SETUPS.lea_east = {
+        divisionIds: [],
+        divisions: [
+          divisionOf(
+            'sea_east',
+            EAST,
+            ['fld_shared', 'fld_east'],
+            ['2027-03-08']
+          )
+        ]
+      }
+      mock.restoreAll()
+      await multi(crossing).catch((error: unknown) => {
+        refused = error
+      })
+    } finally {
+      SETUPS.lea_east = open
+    }
+    expect(String(refused)).includes(
+      'sea_east, the visiting team’s division, is closed on this date.'
+    )
   })
 
   it('refuses a group with more interleague games than one of its divisions plays', async () => {

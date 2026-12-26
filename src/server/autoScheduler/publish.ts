@@ -11,7 +11,7 @@ import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import type { Clock } from '../groups/requests'
 import { cancelAsRescheduled, changedDivisions, type Tallies } from './cancel'
-import { runLeagueIds } from './placementChecks'
+import { checkedOf, runLeagueIds } from './placementChecks'
 import {
   currentHoldings,
   editsOf,
@@ -166,6 +166,7 @@ async function recheck(
     headCoaches,
     role
   )
+  const checked = checkedOf(snap)
   const liveKeys = new Set(holdings.map(holding => holding.key))
   for (const game of games) {
     if (liveKeys.has(game.key)) {
@@ -180,15 +181,7 @@ async function recheck(
       stale.push({ gameKey: game.key, problem: 'This game’s time has passed.' })
       continue
     }
-    const problem = ruleProblem(
-      {
-        ...holdingOf(game),
-        fieldId: game.fieldId,
-        size: game.size,
-        divisionId: game.divisionId
-      },
-      context
-    )
+    const problem = ruleProblem(checked(game), context)
     if (problem != null) stale.push({ gameKey: game.key, problem })
   }
   return stale

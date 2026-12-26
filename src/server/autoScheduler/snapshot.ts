@@ -39,7 +39,7 @@ import {
 import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { venueRoles } from '../venues/ownership'
 import { blackoutBookings } from './blackoutBookings'
-import { holdingOf, ruleContext } from './placementChecks'
+import { checkedOf, holdingOf, ruleContext } from './placementChecks'
 import { ruleProblem } from './rules'
 import { runHold, type RunRole, teamEventBookings } from './teamEventBookings'
 
@@ -857,27 +857,17 @@ export async function snapshot(
       ...request.keep.map(holdingOf)
     ]
     const context = ruleContext(snap, others, headCoaches, role)
+    const checked = checkedOf(snap)
     const stale: Array<{ gameKey: string; problem: string }> = []
     for (const kept of request.keep) {
-      const game = {
-        ...holdingOf(kept),
-        fieldId: kept.fieldId,
-        size: kept.size,
-        divisionId: kept.divisionId
-      }
-      const division = engineDivisions.find(s => s.id === game.divisionId)
+      const game = checked(kept)
       const zone =
         context.fields.get(game.fieldId)?.availability.timezone ?? 'UTC'
       const date = gameCalendarDay(kept.startAt, zone)
-      let problem = ruleProblem(game, context)
-      if (game.start <= now.getTime()) problem = 'This game’s time has passed.'
-      else if (
-        division != null &&
-        (date < division.settings.startsOn ||
-          date > division.settings.endsOn ||
-          division.settings.blackouts.includes(date))
-      )
-        problem = 'The division is closed on this date.'
+      const problem =
+        game.start <= now.getTime()
+          ? 'This game’s time has passed.'
+          : ruleProblem(game, context)
       if (problem != null) {
         const home = snap.engine.teamNames[kept.homeTeamId] ?? kept.homeTeamId
         const away = snap.engine.teamNames[kept.awayTeamId] ?? kept.awayTeamId
