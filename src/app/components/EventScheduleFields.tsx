@@ -16,6 +16,7 @@ import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
+import { EasedChoice } from './EasedChoice'
 import { Expanding } from './Expanding'
 import { browserNavigator, isIosWebKit } from './iosWebKit'
 import { Modal } from './Modal'
@@ -215,13 +216,17 @@ function civilMonthDate(year: number, month: number, day: number): Date {
   return date
 }
 
+/** The number of the day chosen, on its fill. */
+const CHOSEN_TEXT_COLOR = '#ffffff'
+
 export function CalendarPicker({
   value,
   onChoose,
   onCancel,
   minYear = 1900,
   keepDayOnYearChange = false,
-  other
+  other,
+  eased = false
 }: {
   value: string
   minYear?: number
@@ -230,6 +235,8 @@ export function CalendarPicker({
   onCancel: () => void
   /** A choice other than a date, such as "No end date", above Cancel. */
   other?: { label: string; onPress: () => void }
+  /** Eases the fill of the day chosen, and of the one left. */
+  eased?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -360,6 +367,25 @@ export function CalendarPicker({
               ))}
               {Array.from({ length: days }, (_, index) => {
                 const date = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
+                if (eased)
+                  return (
+                    <EasedChoice
+                      key={date}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Choose ${date}`}
+                      accessibilityState={{ selected: date === selected }}
+                      disabled={!validYear}
+                      onPress={() => {
+                        setSelected(date)
+                      }}
+                      on={date === selected}
+                      fill={['transparent', theme.activeColor]}
+                      ink={[theme.primaryTextColor, CHOSEN_TEXT_COLOR]}
+                      label={String(index + 1)}
+                      labelStyle={styles.value}
+                      style={styles.day}
+                    />
+                  )
                 return (
                   <Pressable
                     key={date}
@@ -977,7 +1003,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderRadius: theme.rem(0.5)
   },
   selected: { backgroundColor: theme.activeColor },
-  selectedText: { color: '#ffffff' },
+  selectedText: { color: CHOSEN_TEXT_COLOR },
   months: { flexDirection: 'row', flexWrap: 'wrap' },
   monthCell: {
     width: '33.333333%',

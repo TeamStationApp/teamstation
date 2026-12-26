@@ -363,6 +363,12 @@ export default defineHarness({
         // A division opened from another page shows Loading… first, as one
         // opened by its link may not.
         await m.tapOn({ text: exactly('Divisions') })
+        // Under the league's hero card and its slug, the last division can
+        // start below a short phone's screen.
+        await m.scrollUntilVisible({
+          element: { text: holding(n('Majors')) },
+          timeout: 20000
+        })
         check(
           phone,
           await seen(phone, holding(n('Majors'))),
@@ -539,6 +545,12 @@ export default defineHarness({
       try {
         await ctx.signIn('leagueAdmin', m)
         await open(phone, `/seasons/${ids.spring2027}`, n('12U'))
+        // Under the season's hero card and its slug, the row can start below
+        // a short phone's screen.
+        await m.scrollUntilVisible({
+          element: { text: holding('Auto-Scheduler') },
+          timeout: 20000
+        })
         check(
           phone,
           await seen(phone, holding('Auto-Scheduler')),
