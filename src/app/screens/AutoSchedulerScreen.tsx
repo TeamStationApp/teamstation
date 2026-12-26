@@ -1359,7 +1359,7 @@ export function AutoSchedulerScreen({
                 title="Count interdivision games in both divisions"
                 titleNumberOfLines={0}
                 subtitle="Interdivision and interleague games count in both teams’ records and stats"
-                subtitleNumberOfLines={3}
+                subtitleNumberOfLines={0}
                 toggle
                 checked={run.countInBoth}
                 onPress={() => {
