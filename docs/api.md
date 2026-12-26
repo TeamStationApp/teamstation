@@ -675,8 +675,10 @@ A league administrator can read an eligible player’s registration with
 Request `?include=player` to also receive the caller-visible `playerName` for confirmation.
 Use `PUT` on the same resource with the last read version and a birth date in
 `YYYY-MM-DD` form, or null to clear it. A conflicting edit returns 409.
-The draft board supplies coaches with the calculated `leagueAge`. No API key may
-call either, whatever it holds.
+The draft board supplies coaches with the calculated `leagueAge`. An API key may
+do here what its owner may: a league administrator's key reads with `league:read`
+and saves with `league:write`. A key whose owner does not administer the league
+gets a 403, as its owner would.
 
 During draft setup, an administrator can check an entered name using both
 `registrationFirstName` and `registrationLastName` on `GET /users`, together

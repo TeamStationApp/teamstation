@@ -114,8 +114,10 @@ export function assessmentPaths(
         : []
     )
     const entry = paths[registrationPath][method] as {
+      description?: string
       responses: Record<number, unknown>
     }
+    entry.description = `A league administrator’s API key may call it with \`league:${method === 'get' ? 'read' : 'write'}\`.`
     entry.responses[200] = {
       description: 'Private registration in this league',
       content: {

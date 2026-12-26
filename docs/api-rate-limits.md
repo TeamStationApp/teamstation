@@ -119,7 +119,7 @@ All thresholds remain provisional. The rollout owner reviews observation data be
 
 ## Operation inventory
 
-The following table groups the published API contract by path and method. A cell lists the tier for each method. HTTP HEAD inherits GET. WebSocket upgrades use the handshake rule above. Resource parameters in braces represent every ID. All methods share their caller's general allowance.
+The following table groups the published API contract by path and method. A cell lists the tier for each method. HTTP HEAD inherits GET. WebSocket upgrades use the handshake rule above. Resource parameters in braces represent every ID. All methods share their caller's general allowance. An API key spends its owner's allowance at the same tiers, on a league's player registrations too.
 
 | Path | Ordinary | Aggregate | Expensive |
 | --- | --- | --- | --- |

@@ -56,6 +56,9 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'POST /leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit',
     'GET /leagues/{leagueId}/assessments/{assessmentId}/results',
     'GET /leagues/{leagueId}/assessments/{assessmentId}/people',
+    // A player's birth date in the league, for its administrators alone.
+    'GET /leagues/{leagueId}/player-registrations/{userId}',
+    'PUT /leagues/{leagueId}/player-registrations/{userId}',
     'GET /leagues/{leagueId}/drafts',
     'POST /leagues/{leagueId}/drafts',
     'GET /leagues/{leagueId}/drafts/{draftId}',
@@ -335,9 +338,8 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
  * What no key may call, whatever it holds. `*` is any method, and a path
  * ending `/**` is that path and everything below it. These belong to the
  * signed-in person, or to the node: who they are and how they sign in, their
- * age and SafeSport settings, a player's private birth date in a league, whom
- * a child is linked to, chat, which only their own devices can read, and the
- * node's administration.
+ * age and SafeSport settings, whom a child is linked to, chat, which only
+ * their own devices can read, and the node's administration.
  */
 export const KEPT_REFUSED: readonly string[] = [
   // Signing in and out, TV pairing, OAuth approvals and join codes.
@@ -351,7 +353,6 @@ export const KEPT_REFUSED: readonly string[] = [
   // Age and SafeSport.
   '* /me/account/age',
   'PUT /people/{userId}/age',
-  '* /leagues/{leagueId}/player-registrations/{userId}',
   'PUT /manage/league/{leagueId}/safesport',
   // Linking a guardian, or anybody to anybody.
   'POST /teams/{teamId}/players/{userId}/guardians',

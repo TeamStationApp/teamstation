@@ -224,6 +224,49 @@ describe('the API key ceiling', function () {
     expect(await status('GET', league, coach)).not.equals(200)
   })
 
+  it('reads a player’s birth date in a league with league read, and saves it with write', async function () {
+    const path = `/leagues/${f.leagueA}/player-registrations/${userIdOfGumbo(201)}`
+    const saving = { birthDate: '2015-08-16', version: 0 }
+    const reader = await keyFor(101, ['league:read'])
+    const before = await f.h.request('GET', path, undefined, reader)
+    expect(before.status, await before.clone().text()).equals(200)
+    expect(await before.json()).deep.equals({ birthDate: null, version: 0 })
+    await refusal('PUT', path, reader, saving)
+    const writer = await keyFor(101, ['league:write'])
+    const saved = await f.h.request('PUT', path, saving, writer)
+    expect(saved.status, await saved.clone().text()).equals(200)
+    const kept = { birthDate: '2015-08-16', version: 1 }
+    expect(await saved.json()).deep.equals(kept)
+    expect(
+      await (await f.h.request('GET', path, undefined, reader)).json()
+    ).deep.equals(kept)
+    // Every other area together does not reach it.
+    const others = await keyFor(
+      101,
+      API_KEY_AREAS.filter(area => area !== 'league').map(
+        area => `${area}:write` as const
+      )
+    )
+    await refusal('GET', path, others)
+    await refusal('PUT', path, others, { birthDate: null, version: 1 })
+    // Ichiro coaches in the league and does not run it: his key is told
+    // what he is.
+    const coach = await keyFor(104, ['league:write'])
+    for (const [method, body] of [
+      ['GET', undefined],
+      ['PUT', { birthDate: null, version: 1 }]
+    ] as const) {
+      const signedIn = await f.h.request(method, path, body, 104)
+      const withKey = await f.h.request(method, path, body, coach)
+      expect(signedIn.status, method).equals(403)
+      expect(withKey.status, method).equals(403)
+      expect(await withKey.text(), method).equals(await signedIn.text())
+    }
+    expect(
+      await (await f.h.request('GET', path, undefined, 101)).json()
+    ).deep.equals(kept)
+  })
+
   it('claims a venue and renames its field with venue write', async function () {
     await f.h.db
       .insertInto('venues')
