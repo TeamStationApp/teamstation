@@ -17,6 +17,7 @@ import type { TeamStationClient } from '../../common/api'
 import type { FairnessRow, PlannedGame } from '../../common/autoScheduler/types'
 import { clockLabel } from '../../common/clockText'
 import {
+  eventClock,
   eventLocalRange,
   foreignZoneName,
   viewerTimezone
@@ -125,13 +126,7 @@ function atTheField(
   if (zone === '' || fieldZone == null) return ''
   const sameDay =
     gameCalendarDay(startAt, fieldZone) === gameCalendarDay(startAt, viewer)
-  const there = new Intl.DateTimeFormat('en', {
-    timeZone: fieldZone,
-    ...(sameDay ? {} : { weekday: 'short' as const }),
-    hour: 'numeric',
-    minute: '2-digit'
-  }).format(new Date(startAt))
-  return `${there} ${zone} at the field`
+  return `${eventClock(startAt, fieldZone, !sameDay)} ${zone} at the field`
 }
 
 /**
@@ -160,11 +155,7 @@ export function boxTimeLabel(
   fieldZone: string | undefined,
   viewer: string = viewerTimezone()
 ): string {
-  const start = new Intl.DateTimeFormat('en', {
-    timeZone: viewer,
-    hour: 'numeric',
-    minute: '2-digit'
-  }).format(new Date(game.startAt))
+  const start = eventClock(game.startAt, viewer)
   const there = atTheField(game.startAt, fieldZone, viewer)
   return there === '' ? start : `${start} · ${there}`
 }
