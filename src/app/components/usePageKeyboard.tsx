@@ -444,7 +444,7 @@ interface Now extends Omit<PageKeyboardOptions, 'contentSized'> {
 interface Parts {
   page: Page
   animated: AnimatedRef<Animated.ScrollView>
-  /** Counts what is sent to the page: no two sendings are the same. */
+  /** Counts what is sent to the page, for the room's colour to go with it. */
   nudge: SharedValue<number>
   /** Where a move is taking the page; undefined once it is there. */
   going: SharedValue<number | undefined>
@@ -505,6 +505,8 @@ function pageKeys(parts: Parts): {
   const density = PixelRatio.get()
   /** Counts the moves: a new one, or a room's resize, ends the last. */
   const trip = makeMutable(0)
+  /** Counts the places the page is given: no two in a row are the same. */
+  const given = makeMutable(0)
   /** Counts the touches on the page, one of which can take it from a move. */
   const touches = makeMutable(0)
   let attached = false
@@ -790,12 +792,13 @@ function pageKeys(parts: Parts): {
       if (!taken && next !== places[places.length - 1]) {
         places.push(next)
         nudge.value += 1
+        given.value += 1
         setNativeProps(animated, {
           contentOffset: {
             // Android passes over a place it was last given, wherever the
-            // page has gone since, so no two are the same; and it cuts a part
-            // of a pixel off.
-            x: (nudge.value % 64) / 512,
+            // page has gone since, so no two in a row are the same, by a count
+            // that nothing else moves on; and it cuts a part of a pixel off.
+            x: (given.value % 64) / 512,
             y: (pixel + 0.25) / density
           },
           // As the reaction to the page's scrolls: drawn in this frame.

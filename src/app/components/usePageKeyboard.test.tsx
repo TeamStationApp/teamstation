@@ -1779,6 +1779,41 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(asked).deep.equals([496, 496, 496, 496])
     })
 
+    it('takes it there again after any number of scrolls between', async () => {
+      reduced = true
+      const shared = <T,>(value: T): { value: T } => ({ value })
+      await mount(
+        { low: { y: 900, h: 48 } },
+        {
+          keyboardRoom: {
+            held: shared(0),
+            shrinking: shared(false),
+            pinned: shared(0),
+            lead: shared(undefined)
+          } as unknown as KeyboardRoom
+        }
+      )
+      await focus('low')
+      await show(500, 600)
+      expect(foot('low')).equals(500 - GAP)
+      /** How many sendings there have been: each has a colour of its own. */
+      const sendings = (): number =>
+        Number(/\((\d+)/.exec(room()!.style.borderTopColor)![1])
+      const before = sendings()
+      // With the next move, 64: what the places' own count goes round by.
+      for (let y = 200; sendings() !== (before + 63) % 256; y ^= 1) {
+        await act(async () => {
+          scrollTo(y)
+        })
+        await run(8)
+      }
+      await act(async () => {
+        byId('low').blur()
+      })
+      await focus('low', 600)
+      expect(foot('low')).equals(500 - GAP)
+    })
+
     it('ends Android’s own easing of the page to a cursor before its one move', async () => {
       reduced = true
       await mount({ low: { y: 1200, h: 48 } })
