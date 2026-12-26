@@ -809,10 +809,11 @@ async function readerRefused(
  * An open error whose words change for longer ones and for shorter ones, on
  * the list and on one notice: what is below moves with their height, and an
  * answer refused again leaves it open, as does a read the bell asks for. An
- * answer that is taken closes the list's, whose Retry fades with the rest. As
+ * answer that is taken closes the list's, whose Retry fades with the rest. The
+ * last card gone, the list says so below the reason. As
  * the notice's saved line opens above its buttons, none of them is cut off.
- * Then `readerRefused`. The list's closing and `readerRefused` run under
- * Reduce Motion too.
+ * Then `readerRefused`. The list's closing, its last card and `readerRefused`
+ * run under Reduce Motion too.
  */
 async function errorWords(ctx: HarnessContext): Promise<void> {
   const person = await reader(ctx, 'paged')
@@ -852,6 +853,66 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       PRESSED
     )
     fadedWhole(samples, retry, `${label}: Retry`)
+    await m.clearNetworkMocks()
+  }
+  /**
+   * Pending's one card, answered by somebody else first: it collapses while
+   * the reason opens above it and the empty line below. Retry closes the
+   * reason alone. `open` opens the page.
+   */
+  const lastCardGoes = async (
+    label: string,
+    open: () => Promise<unknown>
+  ): Promise<void> => {
+    const pendingIs = async (items: Notification[]): Promise<void> => {
+      await m.mockNetwork({
+        url: `*${INBOX}`,
+        method: 'GET',
+        response: json(200, {
+          items,
+          hasPending: items.length > 0,
+          nextCursor: null
+        })
+      })
+    }
+    const error = '[data-testid="notifications-error"]'
+    const why = 'Somebody else already declined this.'
+    await m.clearNetworkMocks()
+    await m.mockNetwork({
+      url: '*/api/v1/relationship-requests/*/accept',
+      method: 'POST',
+      response: json(200, { id: asked.requestId, status: 'declined' })
+    })
+    await pendingIs([asked])
+    await open()
+    await until(row(asked.requestId))
+    await until(row(fourth.requestId), true)
+    await hideScrollbar(session)
+    await m.waitForAnimationToEnd()
+    await check(
+      `${label}-goes`,
+      async () => {
+        await m.tapOn({ css: accept })
+        await says(why)
+        await says(NONE)
+        await until(row(asked.requestId), true)
+      },
+      PRESSED,
+      HEADER_DOT
+    )
+    await says(why)
+    await says(NONE)
+    await m.clearNetworkMocks()
+    await pendingIs([])
+    await check(
+      `${label}-retried`,
+      async () => {
+        await m.tapOn({ text: '^Retry notifications$' })
+        await until(error, true)
+      },
+      HEADER_DOT
+    )
+    await says(NONE)
     await m.clearNetworkMocks()
   }
   const height = async (): Promise<number> =>
@@ -925,6 +986,11 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
       'the list’s Retry'
     )
     await listErrorCloses('list-error-ends')
+    await lastCardGoes(
+      'last-card',
+      async () =>
+        await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+    )
 
     // 2. One notice: an answer refused, then its Retry with other words.
     await refuseAccept(LONG)
@@ -994,6 +1060,9 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     await listErrorCloses('reduced-list-error-ends')
     await readerRefused(inbox, 'reduced-notice', asked.requestId, async () => {
       await person.decline(fourth.requestId)
+    })
+    await lastCardGoes('reduced-last-card', async () => {
+      await openReduced(m, web, ctx.stack.origin, '/notifications')
     })
   }
   await recordScreen(m, ctx.runDir, 'error-words-motion', steps)

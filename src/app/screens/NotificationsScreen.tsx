@@ -170,6 +170,8 @@ export function NotificationsScreen({
   const closeError = (open: Said | undefined): void => {
     setSaid(now => (now === open ? undefined : now))
   }
+  /** The last read was refused, and what every list held dropped with it. */
+  const [denied, setDenied] = useState(false)
   const [dismissing, setDismissing] = useState<string | undefined>()
   const [deciding, setDeciding] = useState<Deciding | undefined>()
   const read = async (
@@ -185,11 +187,13 @@ export function NotificationsScreen({
       // The bell has the list read again within a second of any answer: a
       // refusal is still to be read then.
       setSaid(now => (now?.untilRead === true ? undefined : now))
+      setDenied(false)
       // An inbox page has only a next cursor, and nothing else a list's has.
       return { ...EMPTY_PAGE, items: page.items, nextCursor: page.nextCursor }
     } catch (caught) {
       // Whatever each list held is no longer theirs to see.
       if (accessRefused(caught)) {
+        setDenied(true)
         setSaid({
           words: failureOf(caught, 'Notifications could not load. Retry.'),
           untilRead: true
@@ -380,10 +384,11 @@ export function NotificationsScreen({
     error !== '' || list.error == null
       ? error
       : failureOf(list.error, 'Notifications could not load. Retry.')
-  // One of three: a page that fails, or a refresh that does, keeps the list.
+  // One of three: a page that fails, or a refresh that does, keeps the list,
+  // and so does an action that is refused, though it took the last card.
   const view = list.loading
     ? 'loading'
-    : rows.length === 0 && shownError !== ''
+    : rows.length === 0 && (denied || list.error != null)
       ? 'failed'
       : 'list'
   return (
@@ -459,7 +464,6 @@ export function NotificationsScreen({
                   mode={mode}
                   list={list}
                   shown={shown}
-                  saysEmpty={list.empty && shownError === ''}
                   renderRow={renderRow}
                   onEndReached={readOn}
                 />
@@ -490,12 +494,11 @@ const InboxList = memo(function InboxList(props: {
   list: PagedRows<Notification>
   /** The list's rows, in the order they are drawn. */
   shown: Notification[]
-  saysEmpty: boolean
   /** Changes with whatever a card draws besides its notification. */
   renderRow: (item: Notification) => React.ReactElement
   onEndReached: () => void
 }): React.ReactElement {
-  const { mode, list, shown, saysEmpty, renderRow, onEndReached } = props
+  const { mode, list, shown, renderRow, onEndReached } = props
   const styles = getStyles(useTheme())
   const rows = useInboxRows(shown, list.loadingMore)
   const renderItem = useCallback(
@@ -506,7 +509,7 @@ const InboxList = memo(function InboxList(props: {
     // Each card brings the gap below it, so that nothing between two cards has
     // to be drawn when a page lands under the last: the page ends at its card.
     <View style={rows.length > 0 && styles.list}>
-      <Expanding testID="notifications-none" gentle open={saysEmpty}>
+      <Expanding testID="notifications-none" gentle open={list.empty}>
         <Text style={styles.hint}>{EMPTY[mode]}</Text>
       </Expanding>
       <PagedList

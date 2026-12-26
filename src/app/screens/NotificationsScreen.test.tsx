@@ -2374,19 +2374,102 @@ describe('motion on the Notifications list', function () {
     expect(drawn('notifications-error')).equals(null)
   })
 
-  it('says why a card went until Retry, though it was the last', async function () {
+  it('says why the last card went and that none is left, both before Retry', async function () {
     const inbox = new Inbox()
     inbox.rows.pending = [row('p')]
     inbox.client.decideRelationship = async id => ({ id, status: 'declined' })
     await mount(screen(inbox))
-    await press('Accept Title p.')
+    const list = drawn('notifications-shown')
+    const both = (): void => {
+      expect(drawn('error-words')?.textContent).equals(
+        'Somebody else already declined this.'
+      )
+      expect(drawn('notifications-none')?.textContent).equals(
+        'No approvals are waiting for you.'
+      )
+    }
+    await tap('Accept Title p.')
+    // The card collapses as any other does: the list is not swapped.
+    expect(cards()).deep.equals(['p'])
+    expect(expandings(card('p')!)).equals(1)
+    expect(leaving(card('p')!)).equals(false)
+    expect(moving('notifications-none')).equals(true)
+    expect(moving('notifications-error')).equals(true)
+    both()
+    await pageStill()
+    expect(cards()).deep.equals([])
+    both()
     inbox.rows.pending = []
     await refresh()
     await pageStill()
+    both()
+    expect(drawn('notifications-shown')).equals(list)
+    await press('Retry notifications')
+    expect(drawn('notifications-error')).equals(null)
+    expect(drawn('notifications-none')).not.equals(null)
+    expect(drawn('notifications-shown')).equals(list)
+  })
+
+  it('says that none is left when a refresh takes a refused card, the last', async function () {
+    const inbox = new Inbox()
+    await refused(inbox)
+    inbox.rows.pending = []
+    await refresh()
+    expect(leaving(card('p')!)).equals(false)
+    expect(moving('notifications-none')).equals(true)
+    await pageStill()
     expect(cards()).deep.equals([])
-    expect(drawn('error-words')?.textContent).equals(
-      'Somebody else already declined this.'
-    )
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+    expect(drawn('notifications-none')).not.equals(null)
+  })
+
+  it('does not say a list is empty that could not be read, whatever else was refused', async function () {
+    for (const refusal of [
+      new Error('The inbox went away'),
+      new HttpError('forbidden', 'You were signed out')
+    ]) {
+      const inbox = new Inbox()
+      inbox.rows.pending = [row('p')]
+      let answer: () => void = () => undefined
+      inbox.client.decideRelationship = async id => {
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        return { id, status: 'declined' }
+      }
+      await mount(screen(inbox))
+      await tap('Accept Title p.')
+      // The list cannot be read while the answer is out.
+      inbox.refusal = refusal
+      await refresh()
+      await act(async () => {
+        answer()
+        await delay(20)
+      })
+      await pageStill()
+      expect(cards(), refusal.message).deep.equals([])
+      expect(drawn('error-words')?.textContent, refusal.message).equals(
+        'Somebody else already declined this.'
+      )
+      expect(drawn('notifications-none'), refusal.message).equals(null)
+      // Read again, and empty: now it is known to be.
+      inbox.refusal = undefined
+      inbox.rows.pending = []
+      await refresh()
+      await pageStill()
+      expect(drawn('notifications-none'), refusal.message).not.equals(null)
+      await act(async () => root?.unmount())
+      document.body.replaceChildren()
+    }
+  })
+
+  it('shows a first read that failed alone, with no word of an empty list', async function () {
+    const inbox = new Inbox()
+    inbox.refusal = new Error('The inbox went away')
+    await mount(screen(inbox))
+    expect(drawn('error-words')?.textContent).equals('The inbox went away')
+    expect(drawn('notifications-none')).equals(null)
+    inbox.refusal = undefined
     await press('Retry notifications')
     expect(drawn('notifications-error')).equals(null)
     expect(drawn('notifications-none')).not.equals(null)
