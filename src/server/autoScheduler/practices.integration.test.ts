@@ -430,8 +430,7 @@ describe('practices shared by the teams of a division', function () {
     const on = (built: PracticeResult, division: string): number =>
       built.practices.filter(
         p =>
-          p.divisionId === pilot.ids[division] &&
-          p.fieldId === pilot.ids.lent1
+          p.divisionId === pilot.ids[division] && p.fieldId === pilot.ids.lent1
       ).length
     await build('plain')
 
