@@ -112,6 +112,7 @@
 - changed: Rows, sections, sheets and buttons on Home, the league, season, division, team and settings pages grow, slide or fade as they come and go; with Reduce Motion on they fade
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
+- changed: Test infrastructure: the Apple TV launch splash is an e2e spec, `app-shell/splash/tv-launch`, that the runner runs on a physical Apple TV: each frame matches the reference, and the splash leaves for the TV's first screen (the code screen signed out, the browser's greeting signed in); the legacy splash script is gone
 - changed: Test infrastructure: the real-model evals (dictation's interpreter cases and Tess's) are `*.models.ts` files that `npm run test.models` runs, no longer parked legacy suite files; each reports its pass rate and the tokens and dollars it spent
 - added: League administrators can set a shared age cutoff in settings or a draft. Coaches can show league age and sort their draft board by up to three fields.
 - added: League administrators can enter a player’s optional birth date during registration or import it with Tess. Coaches see the player’s calculated league age in the draft.
