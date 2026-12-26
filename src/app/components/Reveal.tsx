@@ -516,8 +516,6 @@ export interface RevealProps {
   fadesOut?: boolean
   /** Once it has gone, after `shown` turned off. */
   onGone?: () => void
-  /** Once a `brisk` one has grown to its whole height, not only faded in. */
-  onShown?: () => void
   /** Given a function that answers how much of its height it has still to lose. */
   toLose?: React.Ref<ToLose>
   /** The children's own look: padding and gaps. */
@@ -629,7 +627,6 @@ function MovingReveal({
   layout,
   under = false,
   onGone,
-  onShown,
   toLose,
   style,
   boxStyle,
@@ -796,11 +793,6 @@ function MovingReveal({
     },
     [height, tell]
   )
-  const grown = useRef(onShown)
-  grown.current = onShown
-  const tellShown = useCallback(() => {
-    if (showing.current) grown.current?.()
-  }, [])
   // The height a `brisk` one was last sent to, where its motions run.
   const aim = useSharedValue(NOWHERE)
   // A `brisk` one's ease. Made in the render that draws it (`drawing`), it
@@ -813,7 +805,6 @@ function MovingReveal({
         'worklet'
         height.value = withTiming(to, further ? FURTHER : BRISK_SIZE, done => {
           if (done === true && autoAtRest) height.value = AUTO
-          if (done === true && shows) scheduleOnRN(tellShown)
         })
       }
       const show = (): void => {
@@ -837,7 +828,7 @@ function MovingReveal({
           return aim.value >= 0
         }, show)
     },
-    [height, opacity, aim, autoAtRest, tellShown]
+    [height, opacity, aim, autoAtRest]
   )
   // Eases to a height: from `from` as a change of its own starts, or else from
   // where it is, to one its children took. Coming, or back again, it fades in
