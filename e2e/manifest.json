@@ -8992,6 +8992,59 @@
       "file": "e2e/tests/app-shell/navigation/tab-pop.e2e.ts"
     },
     {
+      "id": "app-shell/notifications/empty-list-phone#sent-while-scrolled",
+      "title": "Notifications eases to its top on a phone when the list is empty",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/useHeldPage.ts",
+        "src/app/components/EasingRow.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pending-history"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/notifications/empty-list-phone",
+      "file": "e2e/tests/app-shell/notifications/empty-list-phone.e2e.ts"
+    },
+    {
       "id": "app-shell/notifications/inbox-motion#change-while-scrolled",
       "title": "Everything on Notifications that changes on screen eases",
       "kind": "e2e",

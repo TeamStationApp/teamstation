@@ -8,7 +8,6 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import {
   acrossScreen,
-  belowHeader,
   byId,
   centre,
   columnsSide,
@@ -27,7 +26,6 @@ import {
   PINNED_SLACK,
   placeOf,
   readsCertification,
-  replaced,
   rowBelow,
   rowDistance,
   rowsOf,
@@ -58,8 +56,8 @@ import {
   turnColumn,
   visible
 } from '../../../rigs/app-shell/longListsPhone'
+import { notificationsOn } from '../../../rigs/app-shell/notificationsPhone'
 import { personApi } from '../../../rigs/app-shell/personApi'
-import { titleDrawn } from '../../../rigs/app-shell/titleDrawn'
 import { turnWheel, wheelAt, type WheelNode } from '../../../rigs/iosWheel'
 
 /**
@@ -365,11 +363,6 @@ async function seasonPills({ ctx, phone, world }: Run): Promise<void> {
   await ctx.checkpoint('season-kept', { expect: [{ text: 'Stats' }] })
 }
 
-/** What a finger moves, in points, before a page starts to follow it. */
-const TOUCH_SLOP = 10
-/** How far, in points, a pill may stand from just below the header and be clear of it. */
-const PILL_ROOM = 10
-
 /** Pending, Sent and History each read to their ends with no Load more. */
 async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
   const { m } = phone
@@ -422,45 +415,10 @@ async function notificationPages({ ctx, phone, world }: Run): Promise<void> {
   // The title is drawn once: on the page at its top, in the header once the
   // page has scrolled a little, and there still when another list replaces
   // the one shown. How it fades between the two is judged from the recording.
-  const title = async (): Promise<string> => {
-    const nodes = await settled(m)
-    return titleDrawn(await m.screenshot(), nodes, 'Notifications')
-  }
-  /** How far, in points, the pills stand from just below the header. */
-  const pills = async (): Promise<number> => {
-    const nodes = await settled(m)
-    return belowHeader(nodes, 'History') / scaleOf(nodes)
-  }
-  /** Presses `mode`'s pill, and waits for its rows in place of those shown. */
-  const change = async (mode: string): Promise<void> => {
-    const nodes = await settled(m)
-    const before = idsWith(nodes, ROW)
-    await tapAt(m, highest(nodes, mode)!.bounds!)
-    for (let read = 0; !replaced(before, await rowsOnShow()); read++) {
-      expect(read, `reads before ${mode} opened`).lessThan(20)
-      await pause(500)
-    }
-  }
+  const { title, pills, change, scrollTitleAway } = notificationsOn(m)
   await recordScreen(m, ctx.runDir, 'notifications-title', async () => {
     expect(await title(), 'at rest').equals('page')
-    // Far enough for the title to go under the header, and no farther than
-    // leaves the pills clear of it: a press on one under the header opens
-    // nothing.
-    const top = await settled(m)
-    const screen = screenOf(top)
-    const from = screen.y + screen.height * 0.62
-    const by = belowHeader(top, 'History') + TOUCH_SLOP * scaleOf(top)
-    await m.swipe({
-      start: percentOf(screen.width / 2, from, screen),
-      end: percentOf(screen.width / 2, from - by, screen),
-      duration: 900
-    })
-    expect(await title(), 'scrolled').equals('header')
-    const place = await pills()
-    expect(place, 'the pills, from their place below the header').within(
-      -PILL_ROOM,
-      PILL_ROOM
-    )
+    const place = await scrollTitleAway()
     // Each list is longer than the screen, so the page has no cause to move.
     for (const mode of ['History', 'Sent', 'Pending']) {
       await change(mode)
