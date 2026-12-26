@@ -9,6 +9,8 @@ declare const TS_SCHEDULER_WORKER_URL: string | undefined
 export interface WebPracticeOptions {
   createWorker?: () => WorkerLike
   module?: typeof schedulerModule
+  /** How long a worker has to load the module before it counts as broken. */
+  readyMs?: number
 }
 
 /** What the worker says of a practice build (`schedulerWorker.ts`). */
@@ -46,7 +48,8 @@ export async function buildDevicePractices(
   session: BuildSession = {},
   {
     createWorker = pageWorker,
-    module = schedulerModule
+    module = schedulerModule,
+    readyMs = 60_000
   }: WebPracticeOptions = {}
 ): Promise<PracticeResult> {
   const { signal, onProgress } = session
@@ -61,6 +64,7 @@ export async function buildDevicePractices(
     throw new EngineFailureError(bytes.failure, bytes.message)
   const worker = createWorker()
   let stop = (): void => undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await new Promise<PracticeResult>((resolve, reject) => {
       stop = () => {
@@ -77,6 +81,9 @@ export async function buildDevicePractices(
           )
         )
       }
+      timer = setTimeout(() => {
+        broken(undefined)
+      }, readyMs)
       worker.onerror = () => {
         broken(undefined)
       }
@@ -84,6 +91,7 @@ export async function buildDevicePractices(
         const message = data as Reply
         switch (message.type) {
           case 'ready':
+            clearTimeout(timer)
             ready = true
             worker.postMessage({ type: 'build-practices', input })
             break
@@ -128,6 +136,7 @@ export async function buildDevicePractices(
       worker.postMessage({ type: 'init', bytes: bytes.slice(0) })
     })
   } finally {
+    clearTimeout(timer)
     signal?.removeEventListener('abort', stop)
     worker.terminate()
   }

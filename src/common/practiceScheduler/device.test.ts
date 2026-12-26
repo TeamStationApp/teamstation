@@ -266,6 +266,35 @@ describe('practice builds on the device', () => {
     ])
   })
 
+  it('has no solver when the worker never loads the module, and no limit once it has', async () => {
+    const silent = fixture(() => undefined)
+    const error = await failure(
+      buildOnWeb(input, undefined, {
+        createWorker: () => silent.worker,
+        module: loadModule,
+        readyMs: 5
+      })
+    )
+    expect(error.failure).equals('noSolver')
+    expect(silent.closed()).equals(1)
+    // A build may take as long as it needs.
+    const { worker } = fixture((w, message) => {
+      const { type } = message as { type: string }
+      if (type === 'init') w.onmessage?.({ data: { type: 'ready' } })
+      else
+        setTimeout(() => {
+          w.onmessage?.({ data: { type: 'practices', result } })
+        }, 30)
+    })
+    expect(
+      await buildOnWeb(input, undefined, {
+        createWorker: () => worker,
+        module: loadModule,
+        readyMs: 5
+      })
+    ).deep.equals(result)
+  })
+
   it('terminates the worker on abort, a worker error, or an invalid result', async () => {
     const stop = new AbortController()
     const working = fixture(() => {

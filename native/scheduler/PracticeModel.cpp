@@ -265,7 +265,7 @@ class Placer {
       fill(week_.start);
     } else {
       placeInTurn();
-      improved = makeRoom();
+      improved = makeRoom(started);
     }
     PracticeAnswer answer;
     const int stages = practiceStages(week_.levels);
@@ -464,13 +464,15 @@ class Placer {
   // A week placed in turn misses its best by a few practices that another's
   // move makes room for, which a solve takes seconds to find: each practice
   // takes a better slot, and those in its way their next best, where the
-  // stages gain by it. Whether anything moved.
-  bool makeRoom() {
+  // stages gain by it. Whether anything moved. Out of time, the week is left
+  // as it is.
+  bool makeRoom(double started) {
     bool moved = false;
     for (bool again = true; again;) {
       again = false;
-      throwIfCanceled();
       for (size_t d = 0; d < week_.demands.size(); ++d) {
+        throwIfCanceled();
+        if (now_() - started >= week_.limitMs) return moved || again;
         const std::vector<int> held = board_.plan()[d];
         for (const int from : held) {
           // Moving one can have moved the team's next: its new slot has its

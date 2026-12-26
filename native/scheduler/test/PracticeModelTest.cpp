@@ -312,6 +312,40 @@ TEST_CASE("a week stopped at its limit answers its best, and goes on from it") {
   CHECK(placed(late) == 3);
 }
 
+TEST_CASE("making room draws on the week's limit, and stops where it is canceled") {
+  PracticeWeek week = weekOf({slot(0, 17, 18, 0), slot(1, 17, 18, 1), slot(2, 17, 18, 1)}, 2);
+  week.demands = {demand(0, 1, {choice(week, 0), choice(week, 1)}),
+                  demand(1, 1, {choice(week, 0), choice(week, 2)}),
+                  demand(2, 1, {choice(week, 0), choice(week, 2)})};
+  int solves = 0;
+  const Solver none = [&solves](const Model& model, const Limits&) {
+    ++solves;
+    SolveResult out;
+    out.status = SolveStatus::Optimal;
+    out.proven = false;
+    out.colValue = model.start;
+    return out;
+  };
+  // With time, the first team makes way for the third.
+  double clock = 0;
+  CHECK(placed(placePractices(week, none, [&clock] { return clock; })) == 3);
+  const PracticeAnswer late = placePractices(week, none, [&clock] { return clock += 60001; });
+  CHECK(late.limited);
+  CHECK(placed(late) == 2);
+  // Canceled while it looks at the first team, it asks before the second.
+  std::atomic<bool> cancel{false};
+  const CancelScope scope(&cancel);
+  int asked = 0;
+  solves = 0;
+  CHECK_THROWS_AS(placePractices(week, none,
+                                 [&] {
+                                   cancel = ++asked > 1;
+                                   return 0.0;
+                                 }),
+                  Failure);
+  CHECK(solves == 0);
+}
+
 TEST_CASE("a solver's failure, and an answer that breaks a rule, are the build's") {
   const PracticeWeek week = contested();
   const Solver failing = [](const Model&, const Limits&) {
