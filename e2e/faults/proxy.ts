@@ -536,40 +536,36 @@ export async function startFaultProxy(
     }
     // A client gone before the upstream is piped must not throw.
     socket.on('error', () => socket.destroy())
-    const claim = (person: string | null, sent: Buffer[]): void => {
-      const rule = rules?.claim(request!, person)
-      if (rule == null) pipeUpstream(req, socket, sent, person)
-      else rules!.refuseUpgrade(rule, socket)
-    }
-    if (!recorded && !candidates.some(rule => rule.person != null)) {
-      claim(null, [head])
-      return
-    }
-    // What the client sends while it is looked up is kept for the upstream,
-    // and reading it is how a client that closes meanwhile is seen.
+    // What the client sends while it is looked up or held is kept for the
+    // upstream, and reading it is how a client that leaves meanwhile is seen.
     const sent = [head]
-    let gone = false
     const keep = (chunk: Buffer): void => {
       sent.push(chunk)
     }
     const left = (): void => {
-      gone = true
+      socket.destroy()
     }
     socket.on('data', keep)
     socket.once('end', left)
-    socket.once('close', left)
+    const claim = (person: string | null): void => {
+      const pipe = (): void => {
+        socket.off('data', keep)
+        socket.off('end', left)
+        socket.pause()
+        pipeUpstream(req, socket, sent, person)
+      }
+      const rule = rules?.claim(request!, person)
+      if (rule == null) pipe()
+      else rules!.actUpgrade(rule, request!, person, socket, pipe)
+    }
+    if (!recorded && !candidates.some(rule => rule.person != null)) {
+      claim(null)
+      return
+    }
     persons!
       .person(req.headers, request!)
       .then(person => {
-        socket.off('data', keep)
-        socket.off('end', left)
-        socket.off('close', left)
-        socket.pause()
-        if (gone || socket.destroyed) {
-          socket.destroy()
-          return
-        }
-        claim(person, sent)
+        if (!socket.destroyed) claim(person)
       })
       .catch(() => {
         socket.destroy()
