@@ -4,6 +4,9 @@ import { Pressable, View } from 'react-native'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 
+/** The side of its target, in rem. */
+export const GEAR_REM = 3
+
 /** A top-right settings disc with a full 48-point touch target. */
 export function SettingsGear({
   onPress,
@@ -29,8 +32,8 @@ export function SettingsGear({
 }
 const getStyles = cacheStyles((theme: Theme) => ({
   target: {
-    width: theme.rem(3),
-    height: theme.rem(3),
+    width: theme.rem(GEAR_REM),
+    height: theme.rem(GEAR_REM),
     flexShrink: 0,
     alignSelf: 'flex-start' as const,
     alignItems: 'flex-end' as const

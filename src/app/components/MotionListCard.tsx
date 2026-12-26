@@ -17,12 +17,18 @@ export function MotionListCard({
   children,
   testID,
   gentleClose = false,
+  quiet = false,
+  together = false,
   rests = false
 }: {
   children: React.ReactNode
   testID?: string
   /** A row taken away collapses on an ease in and out (`Expanding`). */
   gentleClose?: boolean
+  /** A row taken away is out of reach while it collapses (`Expanding`). */
+  quiet?: boolean
+  /** A new row grows in on the clock of a row that resizes (`Expanding`). */
+  together?: boolean
   /**
    * For a list that grows long, and shrinks, at its top, as a history does:
    * a row is drawn plain while it rests (`EasingRow`), but for the first,
@@ -59,6 +65,8 @@ export function MotionListCard({
           open={row.open}
           appear={row.appear}
           gentleClose={gentleClose}
+          quiet={quiet}
+          together={together}
         >
           {index > 0 && <CardDivider />}
           {row.item}

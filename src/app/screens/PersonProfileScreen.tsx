@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Text, View, type ViewStyle } from 'react-native'
 
 import type {
   PersonProfile,
@@ -12,15 +12,19 @@ import { PersonMessageButton } from '../chat/PersonMessageButton'
 import {
   Button,
   Card,
-  ListCard,
   ListRow,
   PersonEmblem,
   Screen,
   SectionHeader
 } from '../components'
+import { EasedHeader } from '../components/EasedHeader'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding, type Kept, useKept } from '../components/Expanding'
 import { HeroSlug } from '../components/HeroSlug'
+import { MotionListCard } from '../components/MotionListCard'
 import { type RoleRowKind, RoleRows } from '../components/RoleRows'
 import { useSceneReveals } from '../components/sceneShown'
+import { StateCrossFade } from '../components/StateCrossFade'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -210,8 +214,31 @@ export function PersonProfileScreen(
     }
   }
 
+  const pageGap = theme.rem(theme.spaceLgRem)
+  // Another person, or one the reader may no longer see, is drawn afresh:
+  // what was on show goes in that render, never fading.
+  const page = (
+    shows: string,
+    children: React.ReactElement
+  ): React.ReactElement => (
+    <StateCrossFade
+      key={`${kind}:${id}:${userId}:${savedUnavailable}`}
+      id={shows}
+      fill
+    >
+      {children}
+    </StateCrossFade>
+  )
+
   if (profile == null)
-    return (
+    return page(
+      savedUnavailable
+        ? 'unavailable'
+        : readError != null
+          ? 'unread'
+          : refused
+            ? 'refused'
+            : 'loading',
       <Screen>
         <Card>
           <Text style={styles.muted}>
@@ -242,134 +269,193 @@ export function PersonProfileScreen(
       </Screen>
     )
 
-  const { person, context, guardianOf, sections, viewer } = profile
+  const { person, context, guardianOf, viewer } = profile
   const name = person.fullName ?? person.shortName
-  return (
+  // The whole name, and whom they guard, are for those who manage them: they
+  // go with the right to them.
+  const right = String(viewer.manages)
+  return page(
+    'page',
     <Screen>
-      <View style={styles.page}>
-        <Card style={styles.card}>
-          <View style={styles.hero}>
-            <PersonEmblem
-              userId={person.userId}
-              name={name}
-              uri={person.avatarUrl}
-              size={4.5}
-            />
-            <View style={styles.heroText}>
-              <Text style={styles.name} accessibilityRole="header">
-                {name}
-              </Text>
-              <Text style={styles.context}>
-                {sprintf(contextLine(context.kind), context.name)}
-              </Text>
-            </View>
-          </View>
-          {props.onOpenChat == null ? (
-            <HeroSlug of="person" name={name} slug={profile.slug} gap={gap} />
-          ) : (
-            <PersonMessageButton
-              key={person.userId}
-              client={client}
-              userId={person.userId}
-              name={name}
-              onOpenChat={props.onOpenChat}
-              beside={{ slug: profile.slug }}
-              gap={gap}
-            />
-          )}
-        </Card>
-
-        {guardianOf.length > 0 && (
-          <View style={styles.section}>
-            <SectionHeader
-              title={lstrings.profile_guardian_of}
-              note={String(guardianOf.length)}
-            />
-            <ListCard>
-              {guardianOf.map(child => (
-                <ListRow
-                  key={child.userId}
-                  title={child.shortName}
-                  person={{
-                    userId: child.userId,
-                    uri: child.avatarUrl
-                  }}
-                  onPress={
-                    onOpenPlayer == null
-                      ? undefined
-                      : () => {
-                          onOpenPlayer(child.userId, child.shortName, {
-                            onTeam: child.teamId
-                          })
-                        }
-                  }
+      <LoadedPage sections={profile.sections} style={styles.page}>
+        {(sections, later) => (
+          <>
+            <Card style={styles.card}>
+              <View style={styles.hero}>
+                <StateCrossFade id={person.avatarUrl ?? ''}>
+                  <PersonEmblem
+                    userId={person.userId}
+                    name={name}
+                    uri={person.avatarUrl}
+                    size={4.5}
+                  />
+                </StateCrossFade>
+                <View style={styles.heroText}>
+                  <EasedSwap key={right} id={name}>
+                    <Text style={styles.name} accessibilityRole="header">
+                      {name}
+                    </Text>
+                  </EasedSwap>
+                  <Text style={styles.context}>
+                    {sprintf(contextLine(context.kind), context.name)}
+                  </Text>
+                </View>
+              </View>
+              {props.onOpenChat == null ? (
+                <HeroSlug
+                  of="person"
+                  name={name}
+                  slug={profile.slug}
+                  gap={gap}
                 />
-              ))}
-            </ListCard>
-          </View>
-        )}
+              ) : (
+                <PersonMessageButton
+                  key={person.userId}
+                  client={client}
+                  userId={person.userId}
+                  name={name}
+                  onOpenChat={props.onOpenChat}
+                  beside={{ slug: profile.slug }}
+                  gap={gap}
+                />
+              )}
+            </Card>
 
-        {viewer.manages && !person.canHoldRoles && (
-          <Text style={styles.muted}>
-            {sprintf(lstrings.profile_no_sign_in, person.shortName)}
-          </Text>
-        )}
-        {error != null && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
+            <Expanding
+              key={right}
+              quiet
+              open={guardianOf.length > 0}
+              appear={later}
+              gap={pageGap}
+            >
+              <View style={styles.section}>
+                <EasedHeader
+                  title={lstrings.profile_guardian_of}
+                  note={String(guardianOf.length)}
+                />
+                <MotionListCard quiet>
+                  {guardianOf.map(child => (
+                    <ListRow
+                      key={child.userId}
+                      title={child.shortName}
+                      person={{
+                        userId: child.userId,
+                        uri: child.avatarUrl
+                      }}
+                      onPress={
+                        onOpenPlayer == null
+                          ? undefined
+                          : () => {
+                              onOpenPlayer(child.userId, child.shortName, {
+                                onTeam: child.teamId
+                              })
+                            }
+                      }
+                    />
+                  ))}
+                </MotionListCard>
+              </View>
+            </Expanding>
 
-        {sections.map(section => (
-          <View
-            key={section.level}
-            style={styles.section}
-            testID={`roles-${section.level}`}
-          >
-            <SectionHeader
-              title={sectionTitle(section)}
-              note={section.groups.map(group => group.name).join(' · ')}
-            />
-            {!section.editable && section.level !== context.kind && (
+            <Expanding
+              quiet
+              open={viewer.manages && !person.canHoldRoles}
+              gap={pageGap}
+            >
               <Text style={styles.muted}>
-                {sprintf(
-                  lstrings.profile_level_note,
-                  section.groups.map(group => group.name).join(', ')
-                )}
+                {sprintf(lstrings.profile_no_sign_in, person.shortName)}
               </Text>
-            )}
-            <RoleRows
-              section={section}
-              owner={client}
-              ownerLabel={name}
-              ownerIdentity={`${kind}:${id}:${userId}`}
-              canHoldRoles={person.canHoldRoles}
-              viewer={viewer}
-              player={section.player && !viewer.manages}
-              home={section.level === context.kind}
-              busy={busy}
-              userId={userId}
-              onAdd={async (role, current) => {
-                await change(role, true, current)
-              }}
-              onRemove={async (role, current) => {
-                await change(role, false, current)
-              }}
-              onStepDown={async (role: Role) => {
-                await resign(async () => {
-                  await client.stepDown(kind, id, role)
-                })
-              }}
-              onLeave={async () => {
-                await resign(async () => {
-                  await client.leaveGroup(kind, id)
-                })
-              }}
-            />
-          </View>
-        ))}
-      </View>
+            </Expanding>
+            <EasedSwap id={error ?? ''} open={error != null} gap={pageGap}>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            </EasedSwap>
+
+            {sections.map(({ key, item: section, open, appear }) => (
+              <Expanding
+                key={key}
+                quiet
+                open={open}
+                appear={appear}
+                gap={pageGap}
+              >
+                <View style={styles.section} testID={`roles-${section.level}`}>
+                  <SectionHeader
+                    title={sectionTitle(section)}
+                    note={section.groups.map(group => group.name).join(' · ')}
+                  />
+                  <Expanding
+                    quiet
+                    open={!section.editable && section.level !== context.kind}
+                    gap={gap}
+                  >
+                    <Text style={styles.muted}>
+                      {sprintf(
+                        lstrings.profile_level_note,
+                        section.groups.map(group => group.name).join(', ')
+                      )}
+                    </Text>
+                  </Expanding>
+                  <RoleRows
+                    section={section}
+                    owner={client}
+                    ownerLabel={name}
+                    ownerIdentity={`${kind}:${id}:${userId}`}
+                    canHoldRoles={person.canHoldRoles}
+                    viewer={viewer}
+                    player={section.player && !viewer.manages}
+                    home={section.level === context.kind}
+                    busy={busy}
+                    userId={userId}
+                    onAdd={async (role, current) => {
+                      await change(role, true, current)
+                    }}
+                    onRemove={async (role, current) => {
+                      await change(role, false, current)
+                    }}
+                    onStepDown={async (role: Role) => {
+                      await resign(async () => {
+                        await client.stepDown(kind, id, role)
+                      })
+                    }}
+                    onLeave={async () => {
+                      await resign(async () => {
+                        await client.leaveGroup(kind, id)
+                      })
+                    }}
+                  />
+                </View>
+              </Expanding>
+            ))}
+          </>
+        )}
+      </LoadedPage>
     </Screen>
+  )
+}
+
+/**
+ * The page once its person has been read. What it is first drawn with stands
+ * in place as the page fades in; what a later read brings grows in, which is
+ * why this mounts with the page and not with the screen. `later` is whether
+ * it has been drawn before.
+ */
+function LoadedPage(props: {
+  sections: readonly ProfileSection[]
+  style: ViewStyle
+  children: (
+    sections: Array<Kept<ProfileSection>>,
+    later: boolean
+  ) => React.ReactNode
+}): React.ReactElement {
+  const sections = useKept(props.sections, section => section.level)
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  return (
+    <View style={props.style}>{props.children(sections, drawn.current)}</View>
   )
 }
 

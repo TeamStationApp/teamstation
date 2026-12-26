@@ -10,6 +10,7 @@ import {
   type TeamStationClient
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import { EXIT_MS } from '../components/stateMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -141,6 +142,7 @@ async function render(
     )
     await delay(10)
   })
+  await motionSettled()
   return opened
 }
 

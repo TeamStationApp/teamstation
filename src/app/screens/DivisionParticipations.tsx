@@ -4,6 +4,7 @@ import { Text, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
+import { Expanding } from '../components/Expanding'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { participationExplanation } from './participationExplanation'
 import { ParticipationList } from './ParticipationList'
@@ -16,28 +17,33 @@ export function DivisionParticipations({
   teamId,
   divisions,
   disabled = false,
+  gap,
   onLeft
 }: {
   client: TeamStationClient
   teamId: string
   divisions: PublicGroup[]
   disabled?: boolean
+  /** The gap its container puts between children, which it comes and goes with. */
+  gap?: number
   onLeft: () => void
-}): React.ReactElement | null {
+}): React.ReactElement {
   const styles = getStyles(useTheme())
-  if (divisions.length === 0) return null
   return (
-    <View style={styles.section} testID="division-participations">
-      <SectionHeader title="Division Participations" />
-      <Text style={styles.hint}>{participationExplanation}</Text>
-      <ParticipationList
-        client={client}
-        owner={{ kind: 'team', id: teamId, name: '' }}
-        groups={divisions}
-        disabled={disabled}
-        onLeft={onLeft}
-      />
-    </View>
+    // It closes with its last row, still in it.
+    <Expanding quiet open={divisions.length > 0} gap={gap}>
+      <View style={styles.section} testID="division-participations">
+        <SectionHeader title="Division Participations" />
+        <Text style={styles.hint}>{participationExplanation}</Text>
+        <ParticipationList
+          client={client}
+          owner={{ kind: 'team', id: teamId, name: '' }}
+          groups={divisions}
+          disabled={disabled}
+          onLeft={onLeft}
+        />
+      </View>
+    </Expanding>
   )
 }
 const getStyles = cacheStyles((theme: Theme) => ({
