@@ -47,6 +47,10 @@ import {
   privateJson
 } from '../../../fixtures/chat2Fixture'
 import {
+  type FramingDragMeasure,
+  framingDragSize
+} from '../../../rigs/chat/framingDrag'
+import {
   androidScopedBounds,
   exactText,
   flattenPublicHierarchy,
@@ -61,7 +65,6 @@ import {
 } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { tapPoint } from '../../../rigs/tapPoint'
-import { type FramingDragMeasure, framingDragSize } from './framingDrag'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
 export interface ConversationPeer {
