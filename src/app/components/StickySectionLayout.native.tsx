@@ -172,6 +172,7 @@ export function StickySectionLayout({
       ref={keyboard.scrollRef}
       style={{ flex: 1, backgroundColor: theme.backgroundColor }}
       onScroll={forNav == null ? handleScroll : pageScroll}
+      onScrollBeginDrag={keyboard.handleDrag}
       scrollEventThrottle={16}
       scrollsChildToFocus={keyboard.scrollsChildToFocus}
       keyboardShouldPersistTaps="handled"

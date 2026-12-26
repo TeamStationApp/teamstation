@@ -335,16 +335,19 @@ export function Screen(props: ScreenProps): React.ReactElement {
   }
 
   const Scroller = pageScroller(pagedList)
+  const forNavDrag = animatedScroll ? undefined : input.onScrollBeginDrag
+  const { handleDrag } = keyboard
   return (
     <Scroller
       style={[styles.fill, clear && styles.clear]}
       onScroll={handleScroll}
       {...input}
       onScrollBeginDrag={
-        animatedScroll || input.onScrollBeginDrag == null
+        forNavDrag == null && handleDrag == null
           ? handleScrollBeginDrag
           : event => {
-              input.onScrollBeginDrag?.(event)
+              handleDrag?.()
+              forNavDrag?.(event)
               handleScrollBeginDrag?.()
             }
       }

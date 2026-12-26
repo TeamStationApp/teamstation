@@ -1027,22 +1027,35 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(scroller().scrollTop).equals(496)
     })
 
-    it('lets go of a page a finger takes on its way', async () => {
-      await mount({ low: { y: 1200, h: 48 } })
-      await focus('low')
-      keyboardTop = 500
-      await tell('keyboardDidShow')
-      for (let turn = 0; turn < 60 && scroller().scrollTop < 40; turn++)
-        await run(4)
-      await act(async () => {
-        ;(columnProp('onTouchStart') as () => void)()
+    /** What the scroll view was given for a drag's start. */
+    const dragStart = (): (() => void) => {
+      const node = scroller() as unknown as Record<string, any>
+      const key = Object.keys(node).find(k => k.startsWith('__reactFiber$'))!
+      let fiber = node[key]
+      while (fiber.memoizedProps?.onScrollBeginDrag == null)
+        fiber = fiber.return
+      return fiber.memoizedProps.onScrollBeginDrag
+    }
+    for (const [where, start] of [
+      ['on its way', () => columnProp('onTouchStart')],
+      ['beside its column', dragStart]
+    ] as const)
+      it(`lets go of a page a finger takes ${where}`, async () => {
+        await mount({ low: { y: 1200, h: 48 } })
+        await focus('low')
+        keyboardTop = 500
+        await tell('keyboardDidShow')
+        for (let turn = 0; turn < 60 && scroller().scrollTop < 40; turn++)
+          await run(4)
+        await act(async () => {
+          ;(start() as () => void)()
+        })
+        await act(async () => {
+          scrollTo(20)
+        })
+        await run(400)
+        expect(scroller().scrollTop).equals(20)
       })
-      await act(async () => {
-        scrollTo(20)
-      })
-      await run(400)
-      expect(scroller().scrollTop).equals(20)
-    })
 
     it('goes on from where Android puts the page on its way', async () => {
       await mount({ low: { y: 1200, h: 48 } })

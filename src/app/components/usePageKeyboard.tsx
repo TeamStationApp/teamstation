@@ -150,6 +150,11 @@ export interface PageKeyboard<T> {
    * and lets Android do it where only Android can (`follow`).
    */
   scrollsChildToFocus: boolean | undefined
+  /**
+   * For the scroll view, on Android: a drag is a touch wherever on the page it
+   * begins, and the column hears only of those that begin in it.
+   */
+  handleDrag: (() => void) | undefined
   /** For the scroll view: on Android the column tells its size instead. */
   handleContentSize: PageKeyboardOptions['contentSized']
 }
@@ -271,12 +276,14 @@ export function usePageKeyboard<T>(
       frame: asItIs,
       room: null,
       scrollsChildToFocus: undefined,
+      handleDrag: undefined,
       handleContentSize: contentSized
     }
   return {
     scrollRef: hold,
     frame,
     scrollsChildToFocus: false,
+    handleDrag: hears.onTouchStart,
     handleContentSize: undefined,
     room: (
       <PageKeyboardRoom
