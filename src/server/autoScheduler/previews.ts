@@ -35,7 +35,6 @@ import { atomic } from '../db/atomic'
 import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
-import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { chosenDivisionIds, divisionRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { datesOf } from '../venues/venues'
@@ -509,7 +508,6 @@ export async function preparePreview(
     let teamIds = request.teamIds ?? null
     let keep: PlannedGame[] | undefined
     let required: NonNullable<EngineInput['required']> | undefined
-    let crossings: Snapshot['crossings']
     let avoid: EngineBooking[] = []
     let earlier: PreviewRow | undefined
     if (request.fromPreviewId != null) {
@@ -559,29 +557,6 @@ export async function preparePreview(
         awayTeamId: game.awayTeamId,
         exhibition: game.exhibition
       }))
-      const crossoverOf = crossoversOf(earlierSnap)
-      crossings = {
-        ...Object.fromEntries(
-          [...rejected, ...unselected].flatMap(
-            (game): Array<[string, CrossoverFiling]> => {
-              const crossover = crossoverOf(game)
-              return crossover == null
-                ? []
-                : [
-                    [
-                      game.key,
-                      {
-                        crossDivisionId: crossover.divisionId,
-                        countsInBoth: run?.countInBoth === true
-                      }
-                    ]
-                  ]
-            }
-          )
-        ),
-        // The kept games' too: they are proposed with the ones placed again.
-        ...earlierSnap.crossings
-      }
       avoid = rejected.map(game => ({
         key: `rejected:${game.key}`,
         fieldId: game.fieldId,
@@ -632,11 +607,6 @@ export async function preparePreview(
     // Recalculating just some teams places each listed game again, away
     // from where it was, with the games it replaces.
     if (request.fromPreviewId == null && teamIds != null) {
-      crossings = Object.fromEntries(
-        listed.flatMap((game): Array<[string, CrossoverFiling]> =>
-          game.crossover == null ? [] : [[rescheduleKey(game), game.crossover]]
-        )
-      )
       required = listed.map(game => ({
         key: rescheduleKey(game),
         divisionId: game.divisionId,
@@ -672,7 +642,6 @@ export async function preparePreview(
         keep,
         reschedules,
         required,
-        crossings,
         avoid,
         requireReplaced: request.fromPreviewId == null && teamIds != null
       },

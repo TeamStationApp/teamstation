@@ -27,7 +27,6 @@ import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
-import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { scheduleSetup } from '../scheduler/setup'
 import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
@@ -77,11 +76,6 @@ export interface Snapshot {
   knownGameIds: string[]
   /** Listed games this build places again. */
   reschedules: RescheduleRef[]
-  /**
-   * How the crossovers it places again were filed, by game key. They are
-   * filed so again, whatever has become of their group since.
-   */
-  crossings?: Record<string, CrossoverFiling>
   divisions: Array<{ id: string; name: string; timezone: string }>
   fields: Array<{
     id: string
@@ -118,7 +112,6 @@ interface GameRow {
   away_team_id: string
   division_id: string | null
   cross_division_id: string | null
-  counts_in_both: boolean
   start_at: Date
   end_at: Date | null
   status: string
@@ -144,7 +137,6 @@ export async function runGames(
       'away_team_id',
       'division_id',
       'cross_division_id',
-      'counts_in_both',
       'start_at',
       'end_at',
       'status',
@@ -314,26 +306,6 @@ export function runGroups({
     .filter(group => group.divisionIds.length > 1)
 }
 
-/** These filings, but for those whose other division has been deleted. */
-async function standingCrossings(
-  db: Db,
-  crossings: Record<string, CrossoverFiling>
-): Promise<Record<string, CrossoverFiling>> {
-  const filings = Object.entries(crossings)
-  if (filings.length === 0) return {}
-  const rows = await db
-    .selectFrom('divisions')
-    .select('id')
-    .where('id', 'in', [
-      ...new Set(filings.map(([, filing]) => filing.crossDivisionId))
-    ])
-    .execute()
-  const standing = new Set(rows.map(row => row.id))
-  return Object.fromEntries(
-    filings.filter(([, filing]) => standing.has(filing.crossDivisionId))
-  )
-}
-
 /**
  * Reads everything a build runs on: the league's chosen divisions, or its
  * run's of every league in it, with their settings and teams, the chosen
@@ -362,8 +334,6 @@ export async function snapshot(
      * games it replaces.
      */
     required?: NonNullable<EngineInput['required']>
-    /** How the crossovers among those were filed, by game key. */
-    crossings?: Record<string, CrossoverFiling>
     /** Slots to leave alone: where rejected or listed games were. */
     avoid?: EngineBooking[]
     /**
@@ -628,23 +598,6 @@ export async function snapshot(
               exhibition: game.exhibition
             }))
         ]
-  const crossings = await standingCrossings(db, {
-    ...request.crossings,
-    ...(request.requireReplaced === true &&
-      Object.fromEntries(
-        games.flatMap((game): Array<[string, CrossoverFiling]> => {
-          const crossDivisionId = game.cross_division_id
-          return crossDivisionId == null || !replaced.has(game.id)
-            ? []
-            : [
-                [
-                  `replaced:${game.id}`,
-                  { crossDivisionId, countsInBoth: game.counts_in_both }
-                ]
-              ]
-        })
-      ))
-  })
   const teamIds = [
     ...new Set([
       ...runTeams,
@@ -825,7 +778,6 @@ export async function snapshot(
       ...pending.map(game => game.key)
     ],
     reschedules: request.reschedules,
-    ...(Object.keys(crossings).length > 0 && { crossings }),
     divisions: divisions.map(division => ({
       id: division.id,
       name: division.name,

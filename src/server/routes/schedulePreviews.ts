@@ -263,10 +263,7 @@ export function schedulePreviewRoutes(
     withAsync(async (req, res) => {
       const leagueId = param(req.params.leagueId)
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
-      const listed = await gamesToReschedule(db, [leagueId], clock)
-      res.json({
-        items: listed.map(({ crossover: _filing, ...game }) => game)
-      })
+      res.json({ items: await gamesToReschedule(db, [leagueId], clock) })
     })
   )
   router.get(
