@@ -277,6 +277,11 @@ describe('what a page did in a recording', function () {
     expect(
       read(faint, other, out, picture(20, 0.5), picture(30)).astray
     ).deep.equals([3])
+    // What little is left of them as the page is out says nothing of the fade.
+    const rest = picture(0, 0.01)
+    expect(contrastOf(rest, ROWS)).greaterThan(contrastOf(faint, ROWS) / 10)
+    expect(read(faint, rest, picture(30, 0.5), picture(30)).least).lessThan(0.1)
+    expect(read(picture(30), rest, faint).least).lessThan(0.1)
     // Nothing at first: the way in is held against the page when it is out.
     const gone: Picture = {
       at: 0,

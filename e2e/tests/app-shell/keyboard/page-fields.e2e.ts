@@ -1435,6 +1435,8 @@ export default defineHarness({
       devices: [{ role: 'phone', needs: ['android-phone'], simulator: 'never' }]
     }
   },
+  // Blocked on every phone until the mesh has one that lists `appearance`: no
+  // emulator stands in, as the keyboard has to be a real one.
   scenarioNeeds: {
     'remove-animations': ['appearance'],
     'remove-animations-clear': ['appearance'],

@@ -368,7 +368,10 @@ export function fadeRead(pictures: Picture[], rows: Rows, slack = 4): FadeRead {
   const out = pictures[turn]
   const read: FadeRead = {
     faded: 0,
-    least: lowest / Math.max(Math.min(first, last), 1e-6),
+    // Against a place that shows something: a blank one's little is noise.
+    least:
+      lowest /
+      Math.max(Math.min(...[first, last].filter(one => one >= blank)), 1e-6),
     astray: []
   }
   pictures.forEach((picture, n) => {
