@@ -44,8 +44,8 @@ export interface ChatHistoryHandle {
   scrollToLatest?: () => Promise<void>
   /**
    * A row's measured height with the gap it carries, before the list's observer
-   * may report it; 0 for one about to grow in, which the list would else give
-   * its estimate.
+   * may report it; 0 for one about to come, which the list would else give its
+   * estimate.
    */
   reportRowHeight: (key: string, height: number) => void
   /** The scroll viewport's host view (the scroll element on the web). */
@@ -117,6 +117,13 @@ export interface ChatHistoryKeyboardOptions {
 
 export interface ChatHistoryKeyboard {
   holdKeyboardInset?: () => void
+  /**
+   * On a phone: the room a sent draft's composer gives up stays at the list's
+   * end until the rows are in their places (`giveUpRoom`), and then goes
+   * without moving them.
+   */
+  holdRoom?: () => void
+  giveUpRoom?: () => void
   /** Spread into the list as its `keyboard` prop. */
   listProps: unknown
   /** The list itself pads its end for the composer and the keyboard. */

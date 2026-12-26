@@ -326,6 +326,8 @@ interface EndFrame {
   opened: number
   content: number
   viewport: number
+  /** The end is taking a new place that no row is to follow. */
+  quietly: boolean
 }
 
 interface EndValues {
@@ -478,6 +480,7 @@ function endWorklets(
       drag.value === 'none' &&
       jumping.value === 0 &&
       distance.value == null &&
+      !now.quietly &&
       (began || (moved && !now.running && !ended))
     )
       record(before)
@@ -695,9 +698,14 @@ function useLiftedEnd(
   const running = lift?.running
   const peak = lift?.peak
   const opened = lift?.opened
+  const quietly = lift?.quietly
   useAnimatedReaction(
     (): EndFrame | null =>
-      end == null || running == null || peak == null || opened == null
+      end == null ||
+      running == null ||
+      peak == null ||
+      opened == null ||
+      quietly == null
         ? null
         : {
             end: end.value,
@@ -705,7 +713,8 @@ function useLiftedEnd(
             peak: peak.value,
             opened: opened.value,
             content: content.value,
-            viewport: viewport.value
+            viewport: viewport.value,
+            quietly: quietly.value
           },
     now => {
       if (now != null) step(now)
@@ -785,7 +794,11 @@ export function useChatHistoryKeyboard(
   const given = options.lift as HistoryLift | undefined
   const drawer = given?.drawer
   const drawerFreeze = useDerivedValue(
-    () => held.value || freeze.value || drawer?.frozen.value === true
+    () =>
+      held.value ||
+      freeze.value ||
+      drawer?.frozen.value === true ||
+      given?.quietly.value === true
   )
   const lift = drawer == null ? given : undefined
   const {
@@ -799,6 +812,8 @@ export function useChatHistoryKeyboard(
     holdKeyboardInset: () => {
       if (end == null) held.value = true
     },
+    holdRoom: given?.holdRoom,
+    giveUpRoom: given?.giveUpRoom,
     listProps: {
       // Read only by the scroll view's worklets.
       contentInsetEndAdjustment: drawer?.inset ?? inset,
