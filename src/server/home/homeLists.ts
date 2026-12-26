@@ -1,5 +1,6 @@
 import { type Kysely, sql } from 'kysely'
 
+import type { HomeSeason } from '../../common/api'
 import type { GroupKind } from '../../common/groupCreation'
 import { compareNames } from '../../common/nameOrder'
 import type { PublicGroup } from '../../common/publicGroups'
@@ -18,7 +19,7 @@ import { teamRecords } from '../stats/records'
 import { followMerges } from '../teams/followMerges'
 
 /**
- * Home's three lists for one person.
+ * Home's lists for one person: teams, seasons, divisions and leagues.
  *
  * A direct tie is a staff flag, a real membership, a follow, or a team a
  * guarded player plays on now, on that row itself. A row reached only because
@@ -41,6 +42,8 @@ const STAFF = new Set<string>(ROLE_FLAGS)
 
 export interface HomeLists {
   teams: HomeRow[]
+  /** The seasons of the divisions the person is in, newest first. */
+  seasons: HomeSeason[]
   divisions: HomeRow[]
   leagues: HomeRow[]
 }
@@ -91,7 +94,12 @@ interface DivisionRow {
   leagueName: string | null
 }
 
-const empty = (): HomeLists => ({ teams: [], divisions: [], leagues: [] })
+const empty = (): HomeLists => ({
+  teams: [],
+  seasons: [],
+  divisions: [],
+  leagues: []
+})
 
 function when(value: Date | string | null | undefined): Date | null {
   if (value == null) return null
@@ -168,6 +176,7 @@ async function fullTeams(
   return new Map(rows.map(row => [row.id, row]))
 }
 
+/** The divisions, by season: the newest season's first, and those in none last. */
 async function divisionRows(
   db: Kysely<Database>,
   ids: string[]
@@ -195,7 +204,37 @@ async function divisionRows(
       sql<string | null>`to_char(divisions.ends_on, 'YYYY-MM-DD')`.as('endsOn')
     )
     .where('divisions.id', 'in', ids)
+    .orderBy('seasons.starts_on', ob => ob.desc().nullsLast())
+    .orderBy('seasons.name')
+    .orderBy('seasons.id')
     .execute()
+}
+
+/** The seasons that hold `divisions`, each once, in the order they come. */
+function seasonsOf(
+  divisions: DivisionRow[],
+  leagueLogos: Map<string, string | null>
+): HomeSeason[] {
+  const seasons = new Map<string, HomeSeason>()
+  for (const division of divisions) {
+    const { seasonId: id, seasonName: name, league_id: leagueId } = division
+    if (id == null || name == null) continue
+    const held = seasons.get(id)
+    if (held != null) {
+      held.divisions += 1
+      continue
+    }
+    seasons.set(id, {
+      id,
+      name,
+      leagueId,
+      leagueName: division.leagueName,
+      leaguePictureUrl:
+        leagueId == null ? null : (leagueLogos.get(leagueId) ?? null),
+      divisions: 1
+    })
+  }
+  return [...seasons.values()]
 }
 
 async function latestByTeam(
@@ -407,9 +446,10 @@ export async function homeLists(
 
   const listedTeamIds = [...full.keys()]
   const memberTeamIds = listedTeamIds.filter(id => teamSource(id) === 'member')
-  const memberDivisionIds = divisions
-    .filter(division => divisionSource(division.id) === 'member')
-    .map(division => division.id)
+  const memberDivisions = divisions.filter(
+    division => divisionSource(division.id) === 'member'
+  )
+  const memberDivisionIds = memberDivisions.map(division => division.id)
 
   const [teamAt, leagueAt, records, counts, externalIds] = await Promise.all([
     latestByTeam(db, listedTeamIds),
@@ -580,5 +620,10 @@ export async function homeLists(
     })
   )
 
-  return { teams, divisions: divisionEntries, leagues }
+  return {
+    teams,
+    seasons: seasonsOf(memberDivisions, leagueLogos),
+    divisions: divisionEntries,
+    leagues
+  }
 }
