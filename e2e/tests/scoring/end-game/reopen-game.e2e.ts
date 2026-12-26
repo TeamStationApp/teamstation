@@ -50,6 +50,13 @@ const WIDTHS: HeroWindow[] = [
   { name: '1200', size: { width: 1200, height: 900 }, touch: false }
 ]
 
+/** The shortest phone's window: a form's confirmation and its failure do not both fit. */
+const SHORT: HeroWindow = {
+  name: '320x568',
+  size: { width: 320, height: 568 },
+  touch: false
+}
+
 const QUESTION =
   'Reopen this game? Its result leaves the standings until the game is ended again.'
 const TOTALS = 'Hits, errors and other totals start again.'
@@ -131,6 +138,65 @@ async function openSettings(
   await waitForText(session.page, 'Swap home and away')
 }
 
+/** The page's scroller: the nearest view around the form that scrolls. */
+const SCROLLER = `(() => {
+  let node = ${buttons('Cancel')}[0];
+  while (node && !(node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)))
+    node = node.parentElement;
+  return node || document.scrollingElement;
+})()`
+
+/** Reads the form to its end, as a person does with a wheel. */
+async function toTheEnd({ page }: WebSession): Promise<void> {
+  await page.waitForFunction(`${buttons('Reopen game')}.length > 0`, {
+    timeout: 20000
+  })
+  const [x, y] = (await page.evaluate('[innerWidth / 2, innerHeight / 2]')) as [
+    number,
+    number
+  ]
+  await page.mouse.move(x, y)
+  await comesTo(
+    "the form's end",
+    async () => {
+      await page.mouse.wheel({ deltaY: 400 })
+      await new Promise(resolve => setTimeout(resolve, 200))
+      return await page.evaluate(
+        `(() => { const node = ${SCROLLER}; return node.scrollHeight - node.clientHeight - node.scrollTop < 1; })()`
+      )
+    },
+    true
+  )
+}
+
+/**
+ * Which of the buttons, or of the failures by their words, a person cannot
+ * see whole, and why: nothing is scrolled to find out.
+ */
+async function unseen(page: Page, labels: readonly string[]): Promise<string> {
+  const found: string[] = []
+  for (const label of labels)
+    found.push(
+      (await page.evaluate(`(() => {
+        const button = ${buttons(label)}[0] ||
+          Array.from(document.querySelectorAll('[role="alert"]')).find(node => node.textContent === ${scriptLiteral(label)});
+        if (button === undefined) return 'not drawn';
+        const { left, right, top, bottom } = button.getBoundingClientRect();
+        if (top < 0 || left < 0 || bottom > innerHeight || right > innerWidth)
+          return 'from ' + Math.round(top) + ' to ' + Math.round(bottom) + ' of ' + innerHeight;
+        // The middle of each side: its corners are round.
+        const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+        for (const [atX, atY] of [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]])
+          if (!button.contains(document.elementFromPoint(atX, atY))) return 'covered at ' + Math.round(atX) + ',' + Math.round(atY);
+        return '';
+      })()`)) as string
+    )
+  return labels
+    .map((label, index) => `${label}: ${found[index]}`)
+    .filter((_, index) => found[index] !== '')
+    .join('; ')
+}
+
 /** What the open confirmation asks, up to its buttons. */
 async function asked(page: Page, confirm: string): Promise<string | null> {
   return (await page.evaluate(`(() => {
@@ -179,7 +245,13 @@ async function reopensInto(
   session: WebSession,
   gameId: string
 ): Promise<string> {
-  await press(session, 'Confirm reopen')
+  // Opened into view: nothing is scrolled to reach it.
+  await comesTo(
+    'what of the confirmation cannot be seen',
+    async () => await unseen(session.page, ['Confirm reopen', 'Keep final']),
+    ''
+  )
+  await tap(session, 'Confirm reopen')
   await waitForPath(
     session.page,
     path => path === `/games/${gameId}/score`,
@@ -270,8 +342,24 @@ const makesWay = (reducedMotion: boolean): RegExp =>
  */
 const closesOver =
   (reducedMotion: boolean): Accepts =>
-  (_name, { kind }) =>
-    kind === 'pop-out' && !reducedMotion
+  (_name, flag, all) => {
+    const buttonLeft = ({ kind, elements }: typeof flag): boolean =>
+      kind === 'pop-out' && elements.every(label => CARD_BUTTON.test(label))
+    return (
+      !reducedMotion &&
+      (buttonLeft(flag) ||
+        // The same button, by its test id.
+        (flag.kind === 'pop-out' &&
+          flag.elements.every(label => label === 'settings-pill-button') &&
+          all.some(
+            other =>
+              buttonLeft(other) && other.times.at(-1) === flag.times.at(-1)
+          )))
+    )
+  }
+
+/** The buttons of the form's confirmation cards. */
+const CARD_BUTTON = /^(Confirm (reopen|withdrawal)|Keep (final|game))$/
 
 /** Runs `check` at each width, with motion and with Reduce Motion, and fails on all that jumped. */
 async function atEachWidth(
@@ -279,11 +367,12 @@ async function atEachWidth(
     window: HeroWindow,
     reducedMotion: boolean,
     faults: string[]
-  ) => Promise<void>
+  ) => Promise<void>,
+  widths: readonly HeroWindow[] = WIDTHS
 ): Promise<void> {
   const faults: string[] = []
   for (const reducedMotion of [false, true])
-    for (const window of WIDTHS) await check(window, reducedMotion, faults)
+    for (const window of widths) await check(window, reducedMotion, faults)
   expect(faults, `what jumped: ${faults.join('; ')}`).deep.equals([])
 }
 
@@ -390,11 +479,88 @@ async function keepsFinal(
   )
 }
 
+/**
+ * Opens each confirmation from the end of the form, scrolling nothing: the
+ * page itself brings it into view, clear of the tab bar.
+ */
+async function opensInView(
+  world: World,
+  window: HeroWindow,
+  reducedMotion: boolean,
+  faults: string[]
+): Promise<void> {
+  const { ctx, ids, client } = world
+  const [away, home] = await Promise.all(
+    [ids.awayTeam, ids.homeTeam].map(
+      async id => (await client.group({ kind: 'team', id })).group.name
+    )
+  )
+  const label = `${window.name}${reducedMotion ? ' reduced' : ''}`
+  await withPage(
+    ctx,
+    'admin',
+    window,
+    async session => {
+      const { page } = session
+      await openSettings(world, session, ids.recordedFinal)
+      const step = async (
+        button: string,
+        seen: readonly string[]
+      ): Promise<void> => {
+        await watchChange(
+          `in view ${label} ${button}`,
+          [
+            {
+              name: 'admin',
+              page,
+              follows: async () => {
+                await comesTo(
+                  `what cannot be seen after ${button}, ${label}`,
+                  async () => await unseen(page, seen),
+                  ''
+                )
+              }
+            }
+          ],
+          async () => {
+            await tap(session, button)
+          },
+          {
+            dir: ctx.artifact('motion'),
+            reducedMotion,
+            ignore: [makesWay(reducedMotion)]
+          },
+          { faults, accepts: closesOver(reducedMotion) }
+        )
+        // Still so once the page is at rest.
+        expect(await unseen(page, seen), `${button}, ${label}`).equals('')
+      }
+      await toTheEnd(session)
+      const opened = ['Reopen game', 'Confirm reopen', 'Keep final']
+      await step('Reopen game', opened)
+      await ctx.checkpoint(
+        `in-view-${label.replace(' ', '-')}`,
+        { expect: [{ text: 'Keep final' }] },
+        session.m
+      )
+      for (const team of [away, home])
+        await step(`Withdraw ${team}`, [
+          `Withdraw ${team}`,
+          'Confirm withdrawal',
+          'Keep game'
+        ])
+      await step('Keep game', ['Reopen game', `Withdraw ${home}`])
+      await step('Reopen game', opened)
+    },
+    { reducedMotion }
+  )
+}
+
 /** The shared Button's own change from its label to a spinner, and the row that dims with it. */
 const BUSY =
   /^(Save|Confirm reopen|Swap home and away|\[(button|progressbar)\])$/
 
-/** A reopen the server fails twice, then answers. */
+/** A reopen the server fails twice, then answers: the reason stands until each answer. */
 async function refused(
   world: World,
   window: HeroWindow,
@@ -411,7 +577,8 @@ async function refused(
     async session => {
       const { page } = session
       await openSettings(world, session, gameId)
-      await press(session, 'Reopen game')
+      await toTheEnd(session)
+      await tap(session, 'Reopen game')
       const reasons = [
         'The server is restarting. Try again in a minute.',
         'The server is still restarting, and this game is as it was. Try again in a few minutes.'
@@ -420,6 +587,10 @@ async function refused(
       let letGo = (): void => undefined
       const answered = new Promise<void>(resolve => {
         letGo = resolve
+      })
+      let arrived = (): void => undefined
+      const underWay = new Promise<void>(resolve => {
+        arrived = resolve
       })
       const intercept = (request: HTTPRequest): void => {
         const respond = async (): Promise<void> => {
@@ -441,7 +612,8 @@ async function refused(
             })
             return
           }
-          // Held until the form has been watched taking the reason away.
+          // Held until the form has been watched keeping the reason.
+          arrived()
           await answered
           await request.continue()
         }
@@ -451,7 +623,8 @@ async function refused(
       page.on('request', intercept)
       const confirms = async (
         step: string,
-        reason: string | null
+        reason: string,
+        answer?: Promise<void>
       ): Promise<void> => {
         await reach(session, 'Confirm reopen')
         await watchChange(
@@ -461,6 +634,7 @@ async function refused(
               name: 'scorer',
               page,
               follows: async () => {
+                await answer
                 await comesTo(
                   `the form's failure, ${step}`,
                   async () => await failure(page),
@@ -482,6 +656,15 @@ async function refused(
       }
       try {
         await confirms('a failure', reasons[0])
+        // The reason, and the card's buttons where there is room for both.
+        const seen = async (reason: string): Promise<void> => {
+          const labels =
+            window === SHORT
+              ? [reason, 'Reload game settings']
+              : [reason, 'Confirm reopen', 'Keep final']
+          expect(await unseen(page, labels), label).equals('')
+        }
+        await seen(reasons[0])
         expect(await asked(page, 'Confirm reopen')).equals(QUESTION)
         await ctx.checkpoint(
           `refused-${label.replace(' ', '-')}`,
@@ -494,7 +677,9 @@ async function refused(
           session.m
         )
         await confirms('another', reasons[1])
-        await confirms('the next attempt', null)
+        await seen(reasons[1])
+        // It stands while the next attempt runs, whose success leaves the form.
+        await confirms('the next attempt', reasons[1], underWay)
       } finally {
         letGo()
         await waitForPath(
@@ -525,6 +710,7 @@ export default defineHarness({
     'src/app/components/CrossFade.tsx',
     'src/app/components/MovedView.tsx',
     'src/app/components/Reveal.tsx',
+    'src/app/components/useOpensInView.tsx',
     'src/common/scoring/reopenEffect.ts',
     'src/server/games/reopenGame.ts',
     'src/server/routes/events.ts',
@@ -620,6 +806,15 @@ export default defineHarness({
       await atEachWidth(async (window, reducedMotion, faults) => {
         await keepsFinal(world, window, reducedMotion, faults)
       })
+    },
+    'in-view': async ctx => {
+      const world = await worldOf(ctx)
+      await atEachWidth(
+        async (window, reducedMotion, faults) => {
+          await opensInView(world, window, reducedMotion, faults)
+        },
+        [...WIDTHS, PHONE]
+      )
     },
     'score-only': async ctx => {
       const world = await worldOf(ctx)
@@ -744,9 +939,12 @@ export default defineHarness({
         })
     },
     refused: async ctx => {
-      await atEachWidth(async (window, reducedMotion, faults) => {
-        await refused(await worldOf(ctx), window, reducedMotion, faults)
-      })
+      await atEachWidth(
+        async (window, reducedMotion, faults) => {
+          await refused(await worldOf(ctx), window, reducedMotion, faults)
+        },
+        [...WIDTHS, PHONE, SHORT]
+      )
     }
   }
 })
