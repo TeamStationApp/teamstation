@@ -2229,12 +2229,34 @@ export const asHomeLeague = asObject({
 })
 export type HomeLeague = ReturnType<typeof asHomeLeague>
 
-export const asHomeLists = asObject({
+/** A season on Home's Seasons list. */
+export const asHomeSeason = asObject({
+  id: asString,
+  name: asString,
+  leagueId: asNullable(asString),
+  /** Its league's name, which its row's emblem is drawn for. */
+  leagueName: asNullable(asString),
+  leaguePictureUrl: asNullable(asString),
+  /** How many of the user's divisions it holds. */
+  divisions: asNumber
+})
+export type HomeSeason = ReturnType<typeof asHomeSeason>
+
+const cleanHomeLists = asObject({
   teams: asArray(asHomeTeam),
+  /**
+   * The seasons that hold the divisions the user is in, not those only
+   * followed: newest first, as the server sorts them.
+   */
+  seasons: asOptional(asArray(asHomeSeason), []),
   divisions: asArray(asHomeDivision),
   leagues: asArray(asHomeLeague)
 })
-export type HomeLists = ReturnType<typeof asHomeLists>
+/** The cleaner always fills `seasons`; lists built by hand may leave it out. */
+export type HomeLists = Omit<ReturnType<typeof cleanHomeLists>, 'seasons'> & {
+  seasons?: HomeSeason[]
+}
+export const asHomeLists: ObjectCleaner<HomeLists> = cleanHomeLists
 
 /** A league, division or team the person belongs to directly (`GET /me/affiliations`). */
 export const asAccountAffiliationGroup = asObject({
