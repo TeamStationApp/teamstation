@@ -53,7 +53,8 @@ export interface ProposeOptions {
  * `schedule_preview_games` row; a game that already has one was proposed
  * before and is skipped, so a retry makes no duplicates. A crossover is
  * filed in its home team's division with the away team's beside it, counts
- * in both where the run says so, and is an exhibition where its group is.
+ * in both where the run says so, and is an exhibition where its group is;
+ * one placed again is filed as it was before.
  */
 export async function proposePlanned(
   trx: Kysely<Database>,
@@ -91,6 +92,17 @@ export async function proposePlanned(
     snap.engine.fields.map(field => [field.id, field.availability.timezone])
   )
   const crossovers = proposing.map(crossoverOf)
+  const filings = proposing.map((game, i): CrossoverFiling | null => {
+    const earlier = snap.crossings?.[game.key]
+    if (earlier != null) return earlier
+    const crossover = crossovers[i]
+    return crossover == null
+      ? null
+      : {
+          crossDivisionId: crossover.divisionId,
+          countsInBoth: snap.run?.countInBoth === true
+        }
+  })
   const bodies = proposing.map((game, i) =>
     proposalOf(
       previewId,
@@ -104,18 +116,8 @@ export async function proposePlanned(
     schedulePreviewId: previewId,
     hold: true,
     crossovers: new Map(
-      crossovers.flatMap((crossover, i): Array<[string, CrossoverFiling]> =>
-        crossover == null
-          ? []
-          : [
-              [
-                bodies[i].idempotencyKey,
-                {
-                  crossDivisionId: crossover.divisionId,
-                  countsInBoth: snap.run?.countInBoth === true
-                }
-              ]
-            ]
+      filings.flatMap((filing, i): Array<[string, CrossoverFiling]> =>
+        filing == null ? [] : [[bodies[i].idempotencyKey, filing]]
       )
     )
   }
@@ -159,7 +161,7 @@ export async function proposePlanned(
     for (const [teamId, divisionId] of [
       [game.homeTeamId, game.divisionId],
       // A visitor's game is sent with its own division's.
-      [game.awayTeamId, crossovers[i]?.divisionId ?? game.divisionId]
+      [game.awayTeamId, filings[i]?.crossDivisionId ?? game.divisionId]
     ])
       if (requests[i].status === 'accepted')
         tally(tallies, teamId, divisionId).scheduled++

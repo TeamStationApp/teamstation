@@ -697,6 +697,35 @@ describe('the scheduler input of several leagues', () => {
     const games = [crossover('gam_cross', 'sea_west')]
     const filedIn = async (groups: PreviewRun['groups']): Promise<unknown> => {
       const { snap } = await multi({ run: { ...RUN, groups } }, games)
+  it('remembers how the games between divisions it places again were filed, and tells the device nothing of it', async () => {
+    const moved = { ...crossover('gam_cross', 'sea_west'), counts_in_both: true }
+    const filing = { crossDivisionId: 'sea_east', countsInBoth: true }
+    const partial = {
+      existing: 'replace',
+      teamIds: ['tem_hawks', 'tem_rays'],
+      required: [],
+      requireReplaced: true,
+      run: { ...RUN, groups: [] },
+      crossings: {
+        'listed:prv:one': { ...filing, countsInBoth: false },
+        // Its other division has been deleted since.
+        'listed:prv:gone': { ...filing, crossDivisionId: 'sea_gone' }
+      }
+    } as const
+    const { snap } = await multi(partial, [moved])
+    expect(snap.engine.required?.map(({ key }) => key)).deep.equals([
+      'replaced:gam_cross'
+    ])
+    expect(snap.crossings).deep.equals({
+      'listed:prv:one': { ...filing, countsInBoth: false },
+      'replaced:gam_cross': filing
+    })
+    expect(deviceInput(snap.engine).required).deep.equals(snap.engine.required)
+    expect(JSON.stringify(snap.engine.required)).not.includes('sea_east')
+    mock.restoreAll()
+    expect((await multi()).snap).not.property('crossings')
+  })
+
       mock.restoreAll()
       return snap.engine.fixed.map(({ key, divisionId, exhibition }) => [
         key,
