@@ -94,6 +94,10 @@
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
 - added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
 - added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
+- changed: A team a division manages always plays in that division: creating a team in a division, linking one to it, accepting such a link or merging two teams also adds the team to the division, so it is listed there and can be drafted for. A team that plays in another division of the season is refused by name, and nothing changes; moving it from one to the other is one change
+- changed: The review of a change of parents says in which divisions a team starts and stops playing
+- fixed: Adding to a draft a team that cannot be drafted for names the team and says what it needs
+- changed: API: `POST /teams` with a division as its parent, and `PUT /parent-links` and accepted parent requests that attach a team to a division, also add the team to the division, and answer 409 naming the team and both divisions when it plays in another of the season; `POST /parent-previews` says in `explanation` where each team starts and stops playing
 - added: Home has a Seasons section above Divisions, listing the seasons your divisions are in, newest first
 - added: A season's Add existing division opens a search, titled as the button is, that lists the league's own divisions first, says which season each is in now and that it takes the season's dates, and invites a division from outside the league
 - added: The pages of a league, a season, a division and a team show which of them they are

@@ -456,7 +456,9 @@ A team can never be a parent, so links can't form a loop.
 - **Adding** a link immediately gives the parent's admins and staff the same roles on the child.
 - **Breaking** a link immediately takes those inherited roles away. Roles given directly on the child stay. A change that would leave a previously administered group without an active administrator is refused; a complete move to another administered parent is allowed.
 - A team's chats are moderated, and their history approved, by the team's admins and coaches, including those inherited through its parent links. Admins and staff of a division the team only competes in, without a parent link, don't moderate them.
-- A parent link **never touches** rosters, games, results or which divisions a team competes in. The app says: "Only management permissions change. Competition memberships, rosters, games and results are preserved." The parent's admins and staff do appear on the child team's roster, with a pill naming where their role comes from ([section 13](#13-the-team-roster)).
+- A team a division is parent of **always plays in that division**. Adding the link, however it is added, also adds the team's participation ([section 8](#8-competing-in-a-division-is-not-having-a-parent)), and the preview says "Tigers also plays in 12U." It is refused when the team plays in another division of the same season: "Tigers already plays in 10U this season". Moving the team from that division to the other in one batch is allowed: the team stops playing in the one it leaves.
+- Breaking a link leaves the team's participation as it is.
+- A parent link **never touches** rosters, games or results. A change that starts or ends no participation says: "Only management permissions change. Competition memberships, rosters, games and results are preserved." The parent's admins and staff do appear on the child team's roster, with a pill naming where their role comes from ([section 13](#13-the-team-roster)).
 
 A few links follow automatically:
 
@@ -484,7 +486,7 @@ admins ([section 10](#10-invitations-and-approvals)).
 
 ## 8. Competing in a division is not having a parent
 
-A team **competes in** a division when it is on that division's schedule and standings. This is called _participation_, or _competition membership_. It is completely separate from management.
+A team **competes in** a division when it is on that division's schedule and standings. This is called _participation_, or _competition membership_. It gives nobody any management rights.
 
 |                                                         | **Division is the team's parent**           | **Team competes in the division**                                       |
 | ------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------- |
@@ -493,11 +495,12 @@ A team **competes in** a division when it is on that division's schedule and sta
 | Division staff roles reach the team?                    | Yes                                         | No                                                                      |
 | Division admins and staff on the team's roster?         | Yes, with a "Division ‹role›" pill          | No                                                                      |
 | Division members are members of the team?               | Yes, listed as "Division spectator"         | No                                                                      |
-| Team appears in the division's Teams tab and standings? | Yes, once it has games                      | Yes                                                                     |
+| Team competes in the division?                          | **Yes**, always                             | Yes                                                                     |
+| Team appears in the division's Teams tab and standings? | Yes                                         | Yes                                                                     |
 | Who must agree                                          | Admins of both                              | Admins of both                                                          |
 | How to end it                                           | **Break parent relationship** (either side) | **End participation** (either side). Games are kept.                    |
 
-The two are independent. A team can have a parent division and also compete in it, or compete in a division it has no parent link to (the Falcons in [section 1](#1-leagues-divisions-and-teams)).
+The rule goes one way. A team with a parent division always competes in it, but a team can compete in a division it has no parent link to (the Falcons in [section 1](#1-leagues-divisions-and-teams)), and competing alone never makes the division its parent.
 
 **Participation grants bounded scheduling consent.** A division's administrators,
 whether appointed directly or inherited from a management parent, can schedule
@@ -861,7 +864,10 @@ Because their side can still reject the add. The name, hands and family stay the
 Because your team's league, or a division that is its parent, gave them that role. Their pill says where it comes from. To take it away, change it at that level.
 
 **Can a team have two divisions as parents?**
-Yes, for example a regular-season division and its playoffs, but both must be in the same league as the team.
+Yes, for example a regular-season division and its playoffs, but both must be in the same league as the team, and it plays in both, so they can't be two divisions of one season.
+
+**Does a team our division manages play in the division?**
+Yes. Making a team in a division, or linking one to it as a team the division manages, also puts the team in the division, so it can be scheduled and drafted for there. A team that already plays in another division of that season has to leave it first.
 
 **What's the difference between a team with a parent division and a placeholder team kept by a division?**
 A team with a parent has its own admins, and the division's admins manage it _alongside_ them. A placeholder has no admins of its own: the custodian is its only management, and only until a real admin takes it over.
@@ -922,7 +928,7 @@ Where the rules live in code:
 | Adding existing players and open adds           | `src/server/groups/noticePolicy.ts` (`playerAddPolicy`, `playerAddApprovers`, `applyPlayerAdd`, `undoPlayerAdd`, `decidePlayerAdd`, `refuseOtherSide`, `rejoinedSince`, `lockPlayerAdds`), `src/server/teams/addExistingPlayer.ts` (`addByPolicy`), `src/server/openAdds.ts` (`openAdds`, `openAddsOf`, `openArrivalsOf`, `openAddTeams`, `heldByOpenAdd`), `src/server/access.ts` (`settledTeams`), `src/server/groups/playerNamePrivacy.ts` (`lentPlayers`, `lentFormat`), `src/server/games/withdrawn.ts` |
 | Roster sections                                 | `src/server/teams/teamRoster.ts` (`followersOf`), `src/server/access.ts` (`levelsAboveTeam`, `membersOfLevels`), `src/app/screens/TeamScreen.tsx`                                                                                                                                                                                                                                                                                                                                                            |
 | Who administers a group, including custodians   | `src/server/groups/rights.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Parent links                                    | `src/common/groupLinks.ts`, `src/server/groups/relationships.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Parent links                                    | `src/common/groupLinks.ts`, `src/server/groups/relationships.ts`, `src/server/groups/participation.ts`                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Last-admin guard                                | `src/server/groups/adminGuard.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Game approvals                                  | `src/server/schedule/gameApprovals.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | People management                               | `src/server/routes/people.ts` (people lists, person profile, one role, leave and step down), `src/server/routes/manage.ts` (add by address, Settings' lists), `src/server/invites/grants.ts`, `src/server/teams/personProfile.ts`, `src/server/groups/rights.ts` (`canManagePeople`, `requirePeopleManager`), `src/app/screens/PersonProfileScreen.tsx`, `GroupPeopleSettings.tsx`, `LevelPeopleTab.tsx`, `PlayerTeamRoles.tsx`, `src/app/components/PeopleList.tsx`, `RoleRows.tsx`                         |

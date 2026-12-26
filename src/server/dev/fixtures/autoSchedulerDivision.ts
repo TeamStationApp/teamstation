@@ -1,6 +1,8 @@
 import { makeId } from '../../../common/ids'
 import { MAIN_FIELD } from '../../../common/venues'
 import { weeklyWindow } from '../../../common/windowPeriods'
+import { atomic } from '../../db/atomic'
+import { addManagement } from '../../groups/participation'
 import { refreshFieldWarnings } from '../../venues/fieldWarnings'
 import {
   createAccount,
@@ -338,10 +340,9 @@ async function insertTeam(
     })
     .execute()
   if (parent != null)
-    await db
-      .insertInto('division_team_parents')
-      .values({ team_id: id, division_id: parent.division })
-      .execute()
+    await atomic(db, async trx => {
+      await addManagement(trx, [{ teamId: id, divisionId: parent.division }])
+    })
   return id
 }
 
@@ -498,11 +499,12 @@ async function seedStage(
       named.team(name),
       managed ? { league, division } : null
     )
-    // Every team competes in the Regular division.
-    await db
-      .insertInto('division_teams')
-      .values({ division_id: division, team_id: teams[name], active: true })
-      .execute()
+    // Every team competes in the Regular division, those it manages as such.
+    if (!managed)
+      await db
+        .insertInto('division_teams')
+        .values({ division_id: division, team_id: teams[name], active: true })
+        .execute()
   }
   await grantAdmin(db, admin.userId, 'team', teams.Hawks, now)
   await grantAdmin(db, shared.outsideAdmin.userId, 'team', teams.Visitors, now)
@@ -795,30 +797,15 @@ async function seedPracticeCalendar(
     .set({ league_id: neighbour })
     .where('id', '=', visitor)
     .execute()
-  await db
-    .insertInto('division_team_parents')
-    .values({ team_id: visitor, division_id: otherDivision })
-    .execute()
-  await db
-    .insertInto('division_teams')
-    .values(
-      [outside, visitor].map(teamId => ({
-        team_id: teamId,
-        division_id: otherDivision,
-        active: true
-      }))
-    )
-    .execute()
+  await atomic(db, async trx => {
+    await addManagement(trx, [{ teamId: visitor, divisionId: otherDivision }])
+  })
   for (const name of ['Kestrels', 'Terns']) {
     const team = await insertTeam(db, `${name} ${nonce}`, {
       league,
       division: playoffs
     })
     ids['practiceTeam' + name] = team
-    await db
-      .insertInto('division_teams')
-      .values({ team_id: team, division_id: playoffs, active: true })
-      .execute()
   }
   await db
     .insertInto('division_teams')

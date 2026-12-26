@@ -158,10 +158,6 @@ describe('covered administrator migration', function () {
         .set({ league_id: null })
         .where('id', '=', f.teamA)
         .execute()
-      await f.h.db
-        .insertInto('division_teams')
-        .values({ team_id: f.teamA, division_id: f.divisionA })
-        .execute()
       await run()
       expect(
         await f.h.db
@@ -179,11 +175,7 @@ describe('covered administrator migration', function () {
       .execute()
     await f.h.db
       .insertInto('division_teams')
-      .values([
-        { team_id: f.teamA, division_id: f.divisionA },
-        { team_id: f.teamA, division_id: f.playoffs },
-        { team_id: f.teamB, division_id: f.divisionB }
-      ])
+      .values({ team_id: f.teamA, division_id: f.playoffs })
       .execute()
     await f.h.db.deleteFrom('division_team_parents').execute()
     await f.h.db

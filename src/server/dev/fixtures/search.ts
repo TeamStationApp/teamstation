@@ -2,7 +2,9 @@ import { type Kysely, sql } from 'kysely'
 
 import { makeId } from '../../../common/ids'
 import type { Locality } from '../../../common/locality'
+import { atomic } from '../../db/atomic'
 import type { Database } from '../../db/database'
+import { addManagement } from '../../groups/participation'
 import { placeCoordinates } from '../../location/places'
 import { JEV_KEY_SETTING } from '../../nodeSettings'
 import { createTeam } from '../../teams/createTeam'
@@ -172,10 +174,9 @@ export async function runSearch(
       .insertInto('division_teams')
       .values({ division_id: divisionId, team_id: teamId })
       .execute()
-    await db
-      .insertInto('division_team_parents')
-      .values({ division_id: divisionId, team_id: teamId })
-      .execute()
+    await atomic(db, async trx => {
+      await addManagement(trx, [{ teamId, divisionId }])
+    })
   }
   const player = async (
     teamId: string,
