@@ -10,8 +10,8 @@ import type {
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { clearOf } from './easedToggle'
 import {
-  clearOf,
   FOLLOW_HEIGHT_REM,
   FOLLOW_SLOP,
   kindLabel,
@@ -252,7 +252,9 @@ describe('a search result row', function () {
       expect(name.getAttribute('style')).includes('-webkit-line-clamp: 2')
       expect(getComputedStyle(name).textOverflow).equals('ellipsis')
       expect(getComputedStyle(name.parentElement!).flexGrow).equals('1')
-      expect(getComputedStyle(name.parentElement!).minWidth).equals('0px')
+      // Never less than a short word's: the pills go beneath it instead.
+      expect(getComputedStyle(name.parentElement!).minWidth).equals('56px')
+      expect(getComputedStyle(top).flexWrap).equals('wrap')
       expect(getComputedStyle(pills).flexShrink).equals('0')
       // The city and association lines are beneath the name's line, outside
       // the pills' container, one line each: the city cut off, the
@@ -718,10 +720,10 @@ describe('a search result row', function () {
     type Laid = HTMLElement & {
       __reactLayoutHandler: (event: object) => void
     }
-    const lay = async (node: Element, width: number): Promise<void> => {
+    const lay = async (node: Element, width: number, y = 0): Promise<void> => {
       await act(async () => {
         ;(node as Laid).__reactLayoutHandler({
-          nativeEvent: { layout: { x: 0, y: 0, width, height: 20 } }
+          nativeEvent: { layout: { x: 0, y, width, height: 20 } }
         })
       })
     }
@@ -748,12 +750,54 @@ describe('a search result row', function () {
       document.querySelector('[data-testid="search-result-name-rest"]')!
         .textContent
     ).equals('2024 0ecc1009')
+    // With the pills beneath it, it breaks where it likes, above them.
+    const pills = document.querySelector('[data-testid="search-result-pills"]')!
+    await lay(pills, 140, 24)
+    expect(top.textContent).equals(`${division.name}DivisionFollow`)
+    await lay(pills, 140)
+    expect(top.textContent).equals('Hawks SpringDivisionFollow')
+    // Its first word is short: it keeps the least room a name is left.
+    await lay(top, 240)
+    expect(getComputedStyle(name).minWidth).equals('56px')
+    // One too wide for what the pills leave sends them beneath it, whole.
+    await lay(runs[0], 70)
+    expect(getComputedStyle(name).minWidth).equals('71px')
+    // One wider than the row has the row, and breaks there.
+    await lay(runs[0], 400)
+    expect(getComputedStyle(name).minWidth).equals('240px')
+    await lay(runs[0], 50)
     // Wide enough for the whole name: one block again.
     await lay(name, 300)
     expect(top.textContent).equals(`${division.name}DivisionFollow`)
     expect(
       document.querySelector('[data-testid="search-result-name-rest"]')
     ).equals(null)
+  })
+
+  it('leaves room for a name of one long word too', async function () {
+    await mount(
+      <SearchResultRow
+        result={{ ...team, name: 'Northsiders' }}
+        accessibilityLabel="Open it"
+        onPress={() => {}}
+        follow="follow"
+      />
+    )
+    const at = (id: string): Element =>
+      document.querySelector(`[data-testid="${id}"]`)!
+    const lay = async (node: Element, width: number): Promise<void> => {
+      await act(async () => {
+        ;(
+          node as Element & { __reactLayoutHandler: (event: object) => void }
+        ).__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width, height: 20 } }
+        })
+      })
+    }
+    await lay(at('search-result-top'), 240)
+    await lay(at('search-result-name-runs').children[0], 88)
+    expect(getComputedStyle(at('search-result-name')).minWidth).equals('89px')
+    expect(at('search-result-top').textContent).equals('NorthsidersTeamFollow')
   })
 
   it('presses a row that only opens without animating it, and asks nothing of the motion preference', async function () {

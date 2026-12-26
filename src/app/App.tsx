@@ -3894,6 +3894,7 @@ function Shell(props: AppProps): React.ReactElement {
     ) : top.name === 'adminAccount' && session != null ? (
       <AdminAccountScreen
         client={client}
+        onNotice={notify}
         session={session}
         allowed={session.user.isAdmin}
         userId={top.userId}
@@ -4242,6 +4243,7 @@ function Shell(props: AppProps): React.ReactElement {
     ) : top.name === 'account' && session != null ? (
       <AccountScreen
         client={client}
+        onNotice={notify}
         socket={gameSocket}
         onOpenGroup={openGroup}
         onOpenPlayer={(userId, name) => {

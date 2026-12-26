@@ -4,6 +4,7 @@ import { Pressable, Text, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import { Button, ListCard, SectionHeader } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { Expanding } from '../components/Expanding'
 import { Modal } from '../components/Modal'
 import { Reveal } from '../components/Reveal'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
@@ -21,13 +22,16 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 export function SafesportRow({
   client,
   leagueId,
-  onMoves
+  onMoves,
+  gap
 }: {
   client: TeamStationClient
   leagueId: string
   /** Its error line comes or goes, in the same update: what is below moves. */
   onMoves?: () => void
-}): React.ReactElement | null {
+  /** The gap its container puts between children, which it comes and goes with. */
+  gap?: number
+}): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const [on, setOn] = useState<boolean | undefined>(undefined)
@@ -57,8 +61,6 @@ export function SafesportRow({
     }
   }, [client, leagueId])
 
-  if (on == null) return null
-
   const save = (lao: boolean): void => {
     const league = leagueId
     setAsking(false)
@@ -83,77 +85,79 @@ export function SafesportRow({
   }
 
   return (
-    <View style={styles.section}>
-      <SectionHeader title={lstrings.manage_safesport_title} />
-      <ListCard>
-        <SettingToggleRow
-          testID="safesport-row"
-          label={lstrings.manage_safesport_label}
-          subtitle={lstrings.manage_safesport_detail}
-          value={on}
-          disabled={busy}
-          onChange={lao => {
-            if (lao) setAsking(true)
-            else save(false)
-          }}
-        />
-      </ListCard>
-      <Reveal shown={failed} gapBefore={theme.rem(SECTION_GAP_REM)}>
-        <Text accessibilityRole="alert" style={styles.error}>
-          {lstrings.manage_safesport_failed}
-        </Text>
-      </Reveal>
-      {/* Kept drawn, so it leaves the way it came; leaving, it answers no
-          press. */}
-      <Modal
-        visible={asking}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setAsking(false)
-        }}
-      >
-        <View style={styles.scrim}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={lstrings.manage_safesport_confirm_cancel}
-            style={styles.behind}
-            onPress={() => {
-              setAsking(false)
+    <Expanding quiet open={on != null} gap={gap}>
+      <View style={styles.section}>
+        <SectionHeader title={lstrings.manage_safesport_title} />
+        <ListCard>
+          <SettingToggleRow
+            testID="safesport-row"
+            label={lstrings.manage_safesport_label}
+            subtitle={lstrings.manage_safesport_detail}
+            value={on === true}
+            disabled={busy}
+            onChange={lao => {
+              if (lao) setAsking(true)
+              else save(false)
             }}
           />
-          <View
-            testID="safesport-confirm"
-            accessibilityLabel={lstrings.manage_safesport_confirm_title}
-            style={styles.sheet}
-          >
-            <Text style={styles.title}>
-              {lstrings.manage_safesport_confirm_title}
-            </Text>
-            <Text style={styles.body}>
-              {lstrings.manage_safesport_confirm_body}
-            </Text>
-            <Button
-              testID="safesport-confirm-ok"
-              label={lstrings.manage_safesport_confirm_ok}
-              color={theme.dangerColor}
-              textColor="#FFFFFF"
-              onPress={() => {
-                if (asking) save(true)
-              }}
-            />
-            <CancelAction
-              destructivePrimary
-              testID="safesport-confirm-cancel"
-              label={lstrings.manage_safesport_confirm_cancel}
+        </ListCard>
+        <Reveal shown={failed} gapBefore={theme.rem(SECTION_GAP_REM)}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {lstrings.manage_safesport_failed}
+          </Text>
+        </Reveal>
+        {/* Kept drawn, so it leaves the way it came; leaving, it answers no
+          press. */}
+        <Modal
+          visible={asking}
+          transparent
+          animationType="fade"
+          onRequestClose={() => {
+            setAsking(false)
+          }}
+        >
+          <View style={styles.scrim}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={lstrings.manage_safesport_confirm_cancel}
+              style={styles.behind}
               onPress={() => {
                 setAsking(false)
               }}
             />
+            <View
+              testID="safesport-confirm"
+              accessibilityLabel={lstrings.manage_safesport_confirm_title}
+              style={styles.sheet}
+            >
+              <Text style={styles.title}>
+                {lstrings.manage_safesport_confirm_title}
+              </Text>
+              <Text style={styles.body}>
+                {lstrings.manage_safesport_confirm_body}
+              </Text>
+              <Button
+                testID="safesport-confirm-ok"
+                label={lstrings.manage_safesport_confirm_ok}
+                color={theme.dangerColor}
+                textColor="#FFFFFF"
+                onPress={() => {
+                  if (asking) save(true)
+                }}
+              />
+              <CancelAction
+                destructivePrimary
+                testID="safesport-confirm-cancel"
+                label={lstrings.manage_safesport_confirm_cancel}
+                onPress={() => {
+                  setAsking(false)
+                }}
+              />
+            </View>
           </View>
-        </View>
-      </Modal>
-    </View>
+        </Modal>
+      </View>
+    </Expanding>
   )
 }
 

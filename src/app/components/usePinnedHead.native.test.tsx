@@ -285,6 +285,13 @@ describe('native pinned schedule anchoring', () => {
       })
     }
     const room = (): number => (head.spacer.style as { height: number }).height
+    /** How far the pills are drawn below the page. */
+    const pills = (): number => {
+      const style = head.pillBand.style as unknown as {
+        initial: { updater: () => { transform: Array<{ translateY: number }> } }
+      }
+      return style.initial.updater().transform[0].translateY
+    }
     const settle = async (): Promise<void> => {
       await act(async () => {
         head.spacer.handleLayout!(layout(0, room()))
@@ -318,6 +325,14 @@ describe('native pinned schedule anchoring', () => {
       await settle()
       expect(offsets.at(-1)).equals(400)
       expect(room()).equals(0)
+      // Once it has landed, the pills are placed again, as no scroll will.
+      expect(pills()).equals(400)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      })
+      expect(pills()).greaterThan(400)
+      expect(pills()).lessThan(400.1)
+      expect(offsets.at(-1)).equals(400)
       // Once a finger has the page, the page is left where it is taken.
       await act(async () => {
         worklet({ eventName: 'onScrollBeginDrag' })

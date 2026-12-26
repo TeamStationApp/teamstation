@@ -8,7 +8,7 @@ import type {
 } from '../../common/api'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { HeroSlug, type HeroSlugProps } from '../components/HeroSlug'
-import { outOfReach } from '../components/KeptRows'
+import { outOfReach } from '../components/leavingCopy'
 import { PageLine } from '../components/PageLine'
 import { Reveal } from '../components/Reveal'
 import { useSceneShown } from '../components/sceneShown'

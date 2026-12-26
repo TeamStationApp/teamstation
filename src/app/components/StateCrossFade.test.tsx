@@ -185,6 +185,31 @@ describe('a view that cross-fades in place when what it shows changes', function
     expect(layer('b').textContent).eq('Two again')
   })
 
+  it('with `sequential`, says which id its layer holds as each is drawn, the new one only once the old has faded out', async function () {
+    const said: string[] = []
+    const sequence = (id: string): React.ReactElement => (
+      <StateCrossFade
+        id={id}
+        sequential
+        onShown={drawn => {
+          said.push(drawn)
+        }}
+      >
+        <Text>{id}</Text>
+      </StateCrossFade>
+    )
+    await draw(sequence('a'))
+    expect(said).deep.eq(['a'])
+    await draw(sequence('b'))
+    expect(said).deep.eq(['a'])
+    await settle()
+    expect(said).deep.eq(['a', 'b'])
+    // The same id again is nothing new.
+    await draw(sequence('b'))
+    await settle()
+    expect(said).deep.eq(['a', 'b'])
+  })
+
   it('with `sequential`, swaps its content in the layer that stays, so what the two share keeps its view and its focus', async function () {
     const list = (id: string, names: string[]): React.ReactElement => (
       <StateCrossFade id={id} sequential layerTestID={() => 'layer-only'}>

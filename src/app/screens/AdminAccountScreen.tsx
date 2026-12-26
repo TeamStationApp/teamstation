@@ -19,8 +19,10 @@ export function AdminAccountScreen(props: {
   userId: string
   /** The signed-in administrator's own account changed, from here. */
   onAccountChanged?: (user: SessionUser) => void
+  /** Says over the page that a change was saved. */
+  onNotice?: (message: string) => void
 }): React.ReactElement {
-  const { client, session, allowed, userId, onAccountChanged } = props
+  const { client, session, allowed, userId, onAccountChanged, onNotice } = props
   const styles = getStyles(useTheme())
   const target = useMemo(
     () => ({ userId, api: client.accountOf(userId) }),
@@ -42,6 +44,7 @@ export function AdminAccountScreen(props: {
       client={client}
       target={target}
       onAccountChanged={onAccountChanged}
+      onNotice={onNotice}
       onSignOut={() => undefined}
     />
   )
