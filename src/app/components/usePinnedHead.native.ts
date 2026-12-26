@@ -669,6 +669,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
               scrollTo(scrollRef, 0, at - 1, false)
               scrollTo(scrollRef, 0, at, false)
             }
+            // Held on its row, no scroll comes to place the card and the
+            // pills again, and a commit made as the page opened can leave
+            // them where they were laid out, above the screen, for good.
+            // A hundredth of a pixel, which is not seen, places them.
+            if (!touched.value && holdRow.value && y.value >= 1) y.value += 0.01
           })()
         }, 900)
       )

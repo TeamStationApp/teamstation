@@ -93,7 +93,26 @@ async function dragToEnd(phone: Phone, dy: number): Promise<DeviceLayout> {
 async function tapPill(phone: Phone, name: string): Promise<DeviceLayout> {
   const strip = (await read(phone)).pill
   check(phone, strip.y >= 0, `the ${name} pill is on screen to tap`)
-  const target = pillNamed(await nodesOf(phone), name, strip.y)
+  let target = pillNamed(await nodesOf(phone), name, strip, phone.width)
+  // The strip scrolls sideways to show the pill chosen last, and Android
+  // lists only the pills on screen: the others are looked for either way.
+  const y = Math.round(strip.y + strip.height / 2)
+  for (const [from, to] of [
+    [0.3, 0.8],
+    [0.8, 0.3],
+    [0.8, 0.3]
+  ]) {
+    if (target != null) break
+    await phone.m.swipe({
+      startX: Math.round(phone.width * from),
+      startY: y,
+      endX: Math.round(phone.width * to),
+      endY: y,
+      duration: 500
+    })
+    await settled(phone)
+    target = pillNamed(await nodesOf(phone), name, strip, phone.width)
+  }
   if (target == null) expect.fail(`the ${name} pill is not on screen`)
   await tapAt(phone, target)
   await pause(800)

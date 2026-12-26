@@ -314,6 +314,7 @@
 - fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
 - fixed: A list read again after its first row was deleted elsewhere no longer keeps that row at the top
 - fixed: A game page whose live connection gets no answer tries again after about 6 seconds, instead of showing an old score for half a minute or more
+- changed: On a team's, a player's and a person's page, in the settings of teams, leagues and divisions, and in Account and User management, everything that appears, leaves or changes now eases into place instead of jumping, a button that saves keeps its width while it waits, and "Saved" notices show at the bottom of the screen
 
 ## 1.6.2 (2026-12-18)
 

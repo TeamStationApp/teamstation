@@ -10,6 +10,7 @@ import type { UmpireGameBlock } from '../../common/umpireSchedule'
 import { userIdOfGumbo } from '../../common/userId'
 import { MAIN_FIELD } from '../../common/venues'
 import { mapDocumentOf } from '../../test/mapFrameDom'
+import { motionSettled } from '../../test/motionTesting'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EventInfoTab } from './EventInfoTab'
@@ -782,6 +783,7 @@ describe('event Info location and family controls', () => {
     ).equals('true')
     client.saveRsvp = async (_id, userId, response) => ({ userId, response })
     await click('[data-testid="event-rsvp-usr_111111111111111111112k-0"]')
+    await motionSettled()
     expect(document.body.textContent).not.includes(
       'Your guardian access changed'
     )
