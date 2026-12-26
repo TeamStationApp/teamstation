@@ -191,6 +191,28 @@ describe('PagedListEmpty', function () {
     expect(document.body.textContent).not.includes('Nothing here yet.')
   })
 
+  it('says the screen’s own words in place of the spinner while it loads, and only then', async function () {
+    const words = <span>Loading players…</span>
+    await mount(
+      <PagedListEmpty
+        list={list({ loading: true })}
+        loadingWords={words}
+        none={none}
+      />
+    )
+    expect(document.body.textContent).equals('Loading players…')
+    expect(document.querySelector('[aria-label="Loading"]')).equals(null)
+    await unmount()
+    await mount(
+      <PagedListEmpty
+        list={list({ empty: true })}
+        loadingWords={words}
+        none={none}
+      />
+    )
+    expect(document.body.textContent).equals('Nothing here yet.')
+  })
+
   it('says what an empty list says, and nothing while rows may still come', async function () {
     await mount(<PagedListEmpty list={list({ empty: true })} none={none} />)
     expect(document.body.textContent).equals('Nothing here yet.')
