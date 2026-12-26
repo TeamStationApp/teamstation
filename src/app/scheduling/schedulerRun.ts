@@ -88,7 +88,10 @@ interface Entry {
   writing?: Promise<void>
   /** The leagues already said to have been left out, each said once. */
   told: Set<string>
-  /** A read of the run's own setup on its way, for one season. */
+  /**
+   * The latest read of the run's own setup, for one season. It is over once
+   * its answer is taken in, whatever it saves and reads on the way.
+   */
   opening?: { seasonId: string | undefined; read: Promise<unknown> }
 }
 
@@ -198,7 +201,10 @@ async function saveChanges(
   if (entry.state.error !== error) show(entry, { error })
 }
 
-/** Saves what has changed, one save at a time. */
+/**
+ * Saves what has changed, one save at a time. Before the saved run is read,
+ * what is here of it would undo it: the change waits (`adopt`).
+ */
 async function write(
   client: TeamStationClient,
   leagueId: string,
@@ -206,11 +212,24 @@ async function write(
 ): Promise<void> {
   clearTimeout(entry.timer)
   entry.timer = undefined
+  if (!entry.state.loaded) return
   // It starts once `writing` is set, so its end always clears it.
   entry.writing ??= Promise.resolve().then(async () => {
     await saveChanges(client, leagueId, entry)
   })
   await entry.writing
+}
+
+/** Saves the run once it rests. */
+function saveLater(
+  client: TeamStationClient,
+  leagueId: string,
+  entry: Entry
+): void {
+  clearTimeout(entry.timer)
+  entry.timer = setTimeout(() => {
+    write(client, leagueId, entry).catch(() => undefined)
+  }, RUN_SAVE_MS)
 }
 
 /** Shows a change made here, and saves the run once it rests. */
@@ -223,10 +242,7 @@ function change(
   entry.edits++
   entry.dirty = true
   show(entry, changes)
-  clearTimeout(entry.timer)
-  entry.timer = setTimeout(() => {
-    write(client, leagueId, entry).catch(() => undefined)
-  }, RUN_SAVE_MS)
+  saveLater(client, leagueId, entry)
 }
 
 /** Says that a league left the run by itself, on the screen that shows it. */
@@ -279,6 +295,8 @@ function keepRunDivisions(
  * Takes in the run the server answered, unless it is behind the one here. Its
  * groups are of one season's divisions: an answer for another season than the
  * run holds brings that season's, and none of the old one's are carried over.
+ * The first answer brings the run whole: the one thing that can have changed
+ * here before it, where games count, is kept over it and saved.
  */
 function adopt(
   client: TeamStationClient,
@@ -288,12 +306,11 @@ function adopt(
   since: number
 ): void {
   const entry = entryOf(client, leagueId)
-  const { leagues, loaded, seasonId: shown } = entry.state
+  const { leagues, loaded, seasonId: shown, countInBoth } = entry.state
   const found = setup.crossSchedule
   const behind =
     found == null ||
-    entry.dirty ||
-    entry.edits !== since ||
+    (loaded && (entry.dirty || entry.edits !== since)) ||
     leagues.some(league => league.seasonId === undefined)
   show(entry, {
     loaded: true,
@@ -320,9 +337,10 @@ function adopt(
               : { ...held, seasonId: season, setup: undefined }
           }),
           groups: found.groups,
-          countInBoth: found.countInBoth
+          countInBoth: entry.dirty ? countInBoth : found.countInBoth
         })
   })
+  if (!loaded && entry.dirty) saveLater(client, leagueId, entry)
   for (const id of setup.leftLeagueIds ?? []) {
     if (entry.told.has(id)) continue
     entry.told.add(id)
@@ -335,6 +353,44 @@ function adopt(
     )
   }
   keepRunDivisions(client, leagueId, entry)
+}
+
+/** What `readSchedulerRun` does; a later read's answer alone is taken in. */
+async function readRun(
+  client: TeamStationClient,
+  leagueId: string,
+  entry: Entry,
+  opening: NonNullable<Entry['opening']>,
+  seasoned: Promise<boolean>
+): Promise<ScheduleSetup | undefined> {
+  const { seasonId } = opening
+  const isLatest = (): boolean => entry.opening === opening
+  try {
+    let setup: ScheduleSetup | undefined
+    for (;;) {
+      // Counted first: one made while the rest is on its way may miss it.
+      const since = entry.edits
+      if (entry.dirty || entry.writing != null)
+        await write(client, leagueId, entry)
+      await entry.settling
+      if (setup != null && !isLatest()) return setup
+      const answer = client.scheduleSetup(leagueId, { seasonId })
+      // Its failure counts only in a league that has a season.
+      answer.catch(() => undefined)
+      setup = (await seasoned) ? await answer : undefined
+      if (setup == null || !isLatest()) return setup
+      const { loaded, seasonId: shown } = entry.state
+      // A change made here meanwhile is of the season on show, and is saved in
+      // it. This answer was read before it, and a group of the added leagues'
+      // divisions is in both seasons: the run is read again.
+      if (loaded && shown !== seasonId && entry.edits !== since) continue
+      adopt(client, leagueId, seasonId, setup, since)
+      return setup
+    }
+  } finally {
+    // Before those who wait for this read look for another.
+    if (isLatest()) entry.opening = undefined
+  }
 }
 
 /**
@@ -350,27 +406,11 @@ export async function readSchedulerRun(
   seasoned: Promise<boolean> = Promise.resolve(true)
 ): Promise<ScheduleSetup | undefined> {
   const entry = entryOf(client, leagueId)
-  if (entry.dirty || entry.writing != null) await write(client, leagueId, entry)
-  await entry.settling
-  const since = entry.edits
-  const answer = client.scheduleSetup(leagueId, { seasonId })
-  // Its failure counts only in a league that has a season.
-  answer.catch(() => undefined)
-  const read = seasoned.then(async has => (has ? await answer : undefined))
-  const opening = { seasonId, read }
+  const opening = { seasonId, read: Promise.resolve<unknown>(undefined) }
   entry.opening = opening
-  try {
-    const setup = await read
-    if (setup == null || entry.opening !== opening) return setup
-    // A change made here meanwhile is of the season on show, and saved in it.
-    if (entry.edits !== since && entry.state.seasonId !== seasonId)
-      await write(client, leagueId, entry)
-    if (entry.opening === opening)
-      adopt(client, leagueId, seasonId, setup, since)
-    return setup
-  } finally {
-    if (entry.opening === opening) entry.opening = undefined
-  }
+  const read = readRun(client, leagueId, entry, opening, seasoned)
+  opening.read = read
+  return await read
 }
 
 /** Has the run read, for a screen of it opened by its address. */
