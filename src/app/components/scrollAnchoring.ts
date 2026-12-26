@@ -53,22 +53,27 @@ if (typeof document !== 'undefined')
   )
 
 /**
- * For a view just measured `lost` shorter, and about to be drawn at its old
- * height to ease from: measuring laid it out shorter, and a page at its end
- * was pulled back by that. The function returned, called once the view has its
- * old height again, puts the page back; none if it was not pulled.
+ * How far a page at its end was pulled back, `most` at the most, by a render
+ * that has laid it out shorter before its last word on it: a view about to be
+ * drawn at its old height again, or an old copy at its old place. `putBack`,
+ * called once that is done, puts the page back; the browser takes it no
+ * further than its end. None if it was not pulled.
  */
 export function pulledBack(
   view: HTMLElement,
-  lost: number
-): (() => void) | undefined {
+  most = Infinity
+): { by: number; putBack: () => void } | undefined {
   const page = scrollerOf(view)
   const place = page == null ? undefined : places.get(page)
   if (page == null || place == null) return undefined
   const at = page.scrollTop
   if (at >= place || at < page.scrollHeight - page.clientHeight - 1)
     return undefined
-  return () => {
-    page.scrollTop = Math.min(place, at + lost)
+  const by = Math.min(place - at, most)
+  return {
+    by,
+    putBack: () => {
+      page.scrollTop = at + by
+    }
   }
 }

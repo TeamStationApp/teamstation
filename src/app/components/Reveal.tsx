@@ -713,12 +713,13 @@ export function Reveal({
       if (before == null || Math.abs(now - before) < 1) return
       if (Platform.OS !== 'web') return
       sizing.current = true
-      const putBack =
-        now < before
+      // One that `swaps` was held as tall as before.
+      const pulled =
+        now < before && !swaps
           ? pulledBack(inner.current as unknown as HTMLElement, before - now)
           : undefined
       pin(inner.current, before, cut)
-      putBack?.()
+      pulled?.putBack()
       height.value = before
       if (swaps && now < before) fadedAt.current = Date.now() + HIDE.duration
       ease(now)
