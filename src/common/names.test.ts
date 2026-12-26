@@ -7,6 +7,7 @@ import {
   formatNames,
   type FormattedPerson,
   fullName,
+  nameList,
   shortName,
   shortNames,
   shortParts
@@ -335,5 +336,14 @@ describe('a list in public formats', function () {
     ])
     expect(names.get('1')).equals('A L')
     expect(names.get('2')).equals('A L')
+  })
+})
+
+describe('names in a sentence', function () {
+  it('joins one, two and more', function () {
+    expect(nameList([])).equals('')
+    expect(nameList(['Tigers'])).equals('Tigers')
+    expect(nameList(['Tigers', 'Cubs'])).equals('Tigers and Cubs')
+    expect(nameList(['Tigers', 'Cubs', 'Owls'])).equals('Tigers, Cubs and Owls')
   })
 })

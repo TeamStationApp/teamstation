@@ -8,7 +8,6 @@ import {
   type Box,
   checkMotion,
   type MotionFlag,
-  type MotionPage,
   type MotionReport,
   type MotionSamples,
   seriesOf
@@ -16,6 +15,7 @@ import {
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
+import { motionPage } from '../../../rigs/masonMotion'
 import { openScoringField } from '../runners/runnerField'
 
 /**
@@ -36,20 +36,6 @@ const NOTHING = 'Nothing to undo'
 const STRIP = /^(Undo .+|Nothing to undo)$/
 /** The most a box of the strip may move, in pixels. */
 const STILL = 1
-
-/** What `checkMotion` needs of a page, of a Mason browser: each script is sent as source. */
-function motionPage(m: MaestroDevice): MotionPage {
-  return {
-    evaluate: async script => {
-      const answer = (await m.evalBrowserScript({
-        script: `const value = ${script}; return JSON.stringify({ value: value === undefined ? null : value })`
-      })) as { data?: unknown }
-      if (typeof answer.data !== 'string')
-        throw new Error(`The page answered ${JSON.stringify(answer.data)}`)
-      return (JSON.parse(answer.data) as { value: unknown }).value
-    }
-  }
-}
 
 /** One frame of the strip: its opacity, and that of its first line's words within it. */
 interface StripFrame {

@@ -146,8 +146,11 @@ function linkWords(choice: GroupLinkChoice): { title: string; about?: string } {
       about:
         'Division participation lets the division administrators schedule games between its active participants. It does not grant general team-management permissions or change its parents.'
     }
+  const kinds = [choice.subject.kind, choice.targetKind]
   const about =
-    'Parent relationships share roles and permissions. Competition memberships and games stay unchanged.'
+    kinds.includes('team') && kinds.includes('division')
+      ? "The division's administrators manage the team, and the team plays in the division. Games stay unchanged."
+      : 'Parent relationships share roles and permissions. Competition memberships and games stay unchanged.'
   if (choice.targetKind !== 'division' || choice.direction !== 'children')
     return { title: 'Add a management relationship', about }
   return {
@@ -1027,11 +1030,17 @@ export function GroupLinkScreen({
                     />
                   </>
                 )}
-                <Text style={styles.hint}>
-                  {mayBoth
-                    ? 'You can approve every affected group. Save applies these connections immediately.'
-                    : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
-                </Text>
+                {/* Who approves takes the old sentence's place as a review
+                    answers, or a change is taken out. */}
+                <Reveal>
+                  <InPlaceFade id={mayBoth ? 'save' : 'send'}>
+                    <Text style={styles.hint}>
+                      {mayBoth
+                        ? 'You can approve every affected group. Save applies these connections immediately.'
+                        : 'Sending approves for the group you represent. Each other affected group has seven days to answer.'}
+                    </Text>
+                  </InPlaceFade>
+                </Reveal>
                 <Button
                   label={mayBoth ? 'Save' : 'Send invitation'}
                   busy={busy}

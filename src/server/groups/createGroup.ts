@@ -17,6 +17,7 @@ import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { grantStartingCredits } from '../sponsors/credits'
 import { storeGroupPhoto } from './groupPhoto'
 import { inheritedAdminIds } from './inheritedAdmins'
+import { addManagement } from './participation'
 import { currentActor, requireGroupAdmin } from './rights'
 
 export interface CreatedGroup {
@@ -161,10 +162,7 @@ export async function createGroup(
         })
         .execute()
       if (body.parent?.kind === 'division')
-        await trx
-          .insertInto('division_team_parents')
-          .values({ team_id: id, division_id: body.parent.id })
-          .execute()
+        await addManagement(trx, [{ teamId: id, divisionId: body.parent.id }])
     }
     if (
       body.external !== true &&

@@ -103,7 +103,8 @@ describe('name-privacy world', function () {
       `Demo League B ${nonce}`
     )
 
-    // Spring and Fall manage Demo Hawks; Demo Tournament only has it compete.
+    // Spring and Fall manage Demo Hawks, which plays in both; Demo Tournament
+    // only has it compete.
     const parents = await the()
       .selectFrom('division_team_parents')
       .select('division_id')
@@ -117,7 +118,11 @@ describe('name-privacy world', function () {
       .select('division_id')
       .where('team_id', '=', ids.hawks)
       .execute()
-    expect(competes.map(row => row.division_id)).deep.equals([ids.tournament])
+    expect(competes.map(row => row.division_id)).to.have.members([
+      ids.spring,
+      ids.fall,
+      ids.tournament
+    ])
 
     // Nothing is set: every level starts at Default.
     for (const [table, id] of [
