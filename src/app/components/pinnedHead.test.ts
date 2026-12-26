@@ -9,6 +9,7 @@ import {
   glassFloor,
   glassGrowth,
   inStep,
+  leading,
   pillsOffset,
   rowAnchored,
   scrolled,
@@ -48,6 +49,14 @@ describe('the pinned head', function () {
       const pinnedHigh = { y: 900, collapse: 300 }
       expect(scrolled(pinnedHigh, 250)).deep.equals({ y: 250, collapse: 250 })
       expect(scrolled(pinnedHigh, 0)).deep.equals({ y: 0, collapse: 0 })
+    })
+
+    it('leads the page to where it goes next, and not once it is there', function () {
+      const pinned = { y: 900, collapse: 900 }
+      expect(leading(pinned, undefined)).equals(pinned)
+      expect(leading(pinned, 700)).deep.equals(scrolled(pinned, 700))
+      const there = scrolled(pinned, 700)
+      expect(leading(there, 700)).deep.equals(there)
     })
 
     it('treats a bounce above the top as the top', function () {

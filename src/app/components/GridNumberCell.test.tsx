@@ -10,11 +10,10 @@ import {
   NUMBER_COLUMNS,
   type NumberColumn,
   numberRefusal,
-  revealAboveKeyboard,
-  type RevealAim,
   useGridNumberEditor
 } from './GridNumberCell'
 import { KEYBOARD_GAP } from './keyboardGap'
+import { revealAboveKeyboard, type RevealAim } from './revealAboveKeyboard'
 
 type Values = Record<string, Record<NumberColumn, number>>
 
@@ -560,7 +559,7 @@ describe('the grid’s spreadsheet number cells', () => {
     })
     expect(writes).deep.equals([])
   })
-  describe('on a phone, with its keyboard', () => {
+  describe('on an iPhone, with its keyboard', () => {
     type Listener = () => void
     const was = Platform.OS
     // The web's Keyboard, put back after each case; it has no metrics.
@@ -575,7 +574,7 @@ describe('the grid’s spreadsheet number cells', () => {
     // How far down the window the open cell's input sits.
     let top: number
     beforeEach(() => {
-      Platform.OS = 'android'
+      Platform.OS = 'ios'
       listeners = []
       visible = false
       top = 0
@@ -695,6 +694,18 @@ describe('the grid’s spreadsheet number cells', () => {
       expect(asked(99, aim)).deep.equals([])
       expect(asked(98, aim)).deep.equals([KEYBOARD_GAP + 32])
       expect(asked(98, { foot: 80 })).deep.equals([])
+    })
+
+    it('leaves the keyboard to the page on Android', async () => {
+      Platform.OS = 'android'
+      await mount()
+      visible = true
+      at(700)
+      await tap('a', 'gameMinutes')
+      expect(document.querySelector('input')).not.equals(null)
+      expect(listeners).deep.equals([])
+      await keyboardUp()
+      expect(scrolled).deep.equals([])
     })
   })
 
