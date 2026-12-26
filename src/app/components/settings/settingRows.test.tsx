@@ -121,6 +121,19 @@ describe('the setting rows', () => {
     expect(find('Demo League A')).not.equals(undefined)
   })
 
+  it('gives its row the focus back once another choice is made', async () => {
+    await mount(<Rows held={false} />)
+    const row = find('Choice, Demo League A')!
+    row.focus()
+    await press('Choice, Demo League A')
+    expect(document.activeElement).not.equals(row)
+    await press('Demo League B')
+    expect(find('Choice, Demo League B')).equals(row)
+    expect(document.activeElement).equals(row)
+    await animationsEnd()
+    expect(document.activeElement).equals(row)
+  })
+
   it('makes one commit of its host’s draw while its choice stands', async () => {
     let commits = 0
     let draw: () => void = () => undefined

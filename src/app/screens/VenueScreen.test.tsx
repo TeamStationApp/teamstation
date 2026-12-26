@@ -3181,14 +3181,15 @@ describe('what comes and goes on a venue', () => {
         onClaimed={() => undefined}
       />
     )
+    // The words cross, in the row that stays to have the focus back.
+    await press('League, Demo League A')
     expect(
       await crossed(
         async () => {
-          await press('League, Demo League A')
           await tapText('Demo League B')
         },
-        reads('League, Demo League A'),
-        reads('League, Demo League B')
+        reads('Demo League A'),
+        reads('Demo League B')
       ),
       'League'
     ).equals(true)

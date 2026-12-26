@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react'
+import { Text } from 'react-native'
 
+import { useTheme } from '../../theme/ThemeContext'
 import { ChoiceSheet } from '../ChoiceSheet'
 import { CrossFade } from '../CrossFade'
-import { ListRow } from '../ListRow'
+import { getListRowStyles, ListRow } from '../ListRow'
 import { Reveal } from '../Reveal'
 import { GatedView } from './GatedView'
 
@@ -10,7 +12,8 @@ import { GatedView } from './GatedView'
  * A setting whose choices are too long for one line: its name over the
  * choice it holds, with a chevron that opens the choices as rows. A new
  * choice crosses with the old one where it stands, easing the row's height
- * when one of them wraps.
+ * when one of them wraps; the row itself stays, so that the sheet has it to
+ * give the focus back to.
  */
 export function SettingChoiceRow<Id extends string | number>({
   label,
@@ -25,30 +28,35 @@ export function SettingChoiceRow<Id extends string | number>({
   onSelect: (id: Id) => void
   disabled?: boolean
 }): React.ReactElement {
+  const styles = getListRowStyles(useTheme())
   const [open, setOpen] = useState(false)
   const chosen = options.find(option => option.id === selected)?.label
-  // The same element while it reads the same, so the `CrossFade` has nothing
-  // new to draw as its host draws again.
+  // The same element while it reads the same, so there is nothing new to draw
+  // as its host draws again.
   const row = useMemo(
     () => (
       <ListRow
         title={label}
         titleNumberOfLines={0}
-        subtitle={chosen}
-        subtitleNumberOfLines={0}
+        accessibilityLabel={chosen == null ? label : `${label}, ${chosen}`}
+        detailContent={
+          chosen != null && (
+            <CrossFade id={chosen}>
+              <Text style={styles.subtitle}>{chosen}</Text>
+            </CrossFade>
+          )
+        }
         disabled={disabled}
         onPress={() => {
           setOpen(true)
         }}
       />
     ),
-    [label, chosen, disabled]
+    [label, chosen, disabled, styles]
   )
   return (
     <GatedView gated={disabled}>
-      <Reveal resizes>
-        <CrossFade id={chosen ?? ''}>{row}</CrossFade>
-      </Reveal>
+      <Reveal resizes>{row}</Reveal>
       {/* Kept while hidden, so it leaves along the path it came by. */}
       <ChoiceSheet
         visible={open}
