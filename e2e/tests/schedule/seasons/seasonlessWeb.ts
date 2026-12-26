@@ -1,10 +1,15 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+<<<<<<< origin/develop
 import { MOTION_FRAMES_GAP, pageFor } from '../../../core/masonGap'
 import { checkMotion, type MotionReport } from '../../../core/motion'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { expression, waitForExpression } from '../../../core/webReads'
+=======
+import type { HarnessContext, WebSession } from '../../../core/spec'
+import type { Session } from '../../../rigs/motionSession'
+>>>>>>> paul/schedulingImprovements
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { visit } from '../divisions/divisionWeb'
 
@@ -23,6 +28,14 @@ export const WORLD = 'seasonless-league'
 /** A phone, as the proving artifacts are framed, and a desktop window. */
 export const PHONE = { width: 390, height: 844 }
 export const WIDE = { width: 1280, height: 800 }
+
+export {
+  motion,
+  motionClean,
+  overlayScrollbars,
+  type Session,
+  session
+} from '../../../rigs/motionSession'
 
 /** The seeded world, as a scenario reads it. */
 export interface Seasonless {
@@ -49,6 +62,7 @@ export async function seasonlessOf(
   }
 }
 
+<<<<<<< origin/develop
 /** A signed-in browser and the motion checks run in it. */
 export interface Session {
   ctx: HarnessContext
@@ -171,6 +185,8 @@ export function motionClean(s: Session): void {
   ).deep.equals([])
 }
 
+=======
+>>>>>>> paul/schedulingImprovements
 /** What a button or tab is matched on: its label or its text, any case. */
 export interface Named {
   exact?: string[]

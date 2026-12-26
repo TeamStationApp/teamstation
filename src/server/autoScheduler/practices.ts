@@ -2,7 +2,12 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { Kysely, Selectable } from 'kysely'
 
+import {
+  practiceSolverLimitMs,
+  practicesToPlace
+} from '../../common/autoScheduler/solverLimit'
 import { badRequest, conflict, notFound } from '../../common/errors'
+import { gameCalendarDay } from '../../common/gameTime'
 import { makeId } from '../../common/ids'
 import {
   asPracticeResult,
@@ -12,9 +17,11 @@ import {
   type PracticeResult
 } from '../../common/practicePreviews'
 import {
+  type PlannedPractice,
   practiceConflicts,
   type PracticeInput
 } from '../../common/practiceScheduler/buildPractices'
+import { asPracticeSettings } from '../../common/practiceSettings'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -29,7 +36,7 @@ import {
   practiceInput,
   type PracticeSnapshot
 } from './practiceInput'
-import { lockScheduleForWrite } from './previews'
+import { lockLeaguesForWrite, requireSeason, solverLimitFor } from './previews'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
@@ -54,8 +61,28 @@ async function previewRow(
 }
 
 /**
+ * A preview's stored snapshot. One prepared before each date window had its
+ * own length, same day and sharing holds them for the division: they are read
+ * as every window's.
+ */
+function snapshotOf(row: Row): PracticeSnapshot {
+  const snapshot = row.input as PracticeSnapshot
+  return {
+    ...snapshot,
+    input: {
+      ...snapshot.input,
+      divisions: snapshot.input.divisions.map(division => ({
+        ...division,
+        settings: asPracticeSettings(division.settings)
+      }))
+    }
+  }
+}
+
+/**
  * For each placed practice that joins a published practice of its division,
- * at the same field and start, the teams of the practices it joins. Those
+ * at the same field and start, the teams of the practices it joins, at most
+ * as many as its date window shares a slot with. Those
  * published practices are the input's field holds that name their team.
  */
 function joinedTeamIds(
@@ -70,22 +97,32 @@ function joinedTeamIds(
     if (teams === undefined) published.set(key, [teamId])
     else if (!teams.includes(teamId)) teams.push(teamId)
   }
-  const shares = new Map(
-    input.divisions.map(division => [division.id, division.settings.shareTeams])
+  const divisions = new Map(
+    input.divisions.map(division => [division.id, division])
   )
+  const shareOf = ({ divisionId, startAt }: PlannedPractice): number => {
+    const division = divisions.get(divisionId)
+    if (division == null) return 0
+    const day = gameCalendarDay(startAt, division.timezone)
+    const block = division.settings.blocks.find(
+      ({ from, until }) => from <= day && day <= until
+    )
+    return block?.shareTeams ?? 0
+  }
   const joined: Record<string, string[]> = {}
   for (const practice of result.practices) {
-    const teams = published
-      .get(
-        JSON.stringify([
-          practice.divisionId,
-          practice.fieldId,
-          Date.parse(practice.startAt)
-        ])
-      )
-      ?.filter(team => team !== practice.teamId)
-      .slice(0, shares.get(practice.divisionId) ?? 0)
-    if (teams != null && teams.length > 0) joined[practice.key] = teams
+    const holding = published.get(
+      JSON.stringify([
+        practice.divisionId,
+        practice.fieldId,
+        Date.parse(practice.startAt)
+      ])
+    )
+    if (holding === undefined) continue
+    const teams = holding
+      .filter(team => team !== practice.teamId)
+      .slice(0, shareOf(practice))
+    if (teams.length > 0) joined[practice.key] = teams
   }
   return joined
 }
@@ -145,7 +182,7 @@ function bookedOver(
 function view(row: Row): PracticePreview {
   if (row.status === 'building')
     throw conflict('The device has not finished building practices')
-  const snapshot = row.input as PracticeSnapshot
+  const snapshot = snapshotOf(row)
   const result = asPracticeResult(row.result)
   return {
     id: row.id,
@@ -178,10 +215,13 @@ export async function preparePracticePreview(
   actor: Actor,
   leagueId: string,
   divisionIds: string[],
-  clock: Clock = realClock
+  clock: Clock = realClock,
+  /** A test server, whose per-league solver limit is honoured. */
+  options: { testSettings?: boolean } = {}
 ): Promise<PracticePreparation> {
   return await atomic(db, async trx => {
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await requireSeason(trx, leagueId)
     const snapshot = await practiceInput(
       trx,
       actor,
@@ -190,7 +230,15 @@ export async function preparePracticePreview(
       clock,
       'prepare'
     )
-    const input = practiceDeviceInput(snapshot.input)
+    const input = practiceDeviceInput(
+      snapshot.input,
+      await solverLimitFor(
+        trx,
+        leagueId,
+        practiceSolverLimitMs(practicesToPlace(snapshot.input)),
+        options.testSettings === true
+      )
+    )
     await trx
       .deleteFrom('practice_previews')
       .where('status', '=', 'building')
@@ -236,7 +284,7 @@ export async function completePracticePreview(
     }
     if (row.created_at.getTime() < clock.now().getTime() - day)
       throw conflict('Prepare the practices again')
-    const { input } = row.input as PracticeSnapshot
+    const { input } = snapshotOf(row)
     const divisions = new Map(input.divisions.map(s => [s.id, s]))
     if (
       result.practices.some(
@@ -311,7 +359,7 @@ export async function publishPracticePreview(
   return await atomic(db, async trx => {
     await lockKeys(trx, [`schedule-preview:${id}`])
     const row = await previewRow(trx, actor, id, true)
-    await lockScheduleForWrite(trx, actor, row.league_id)
+    await lockLeaguesForWrite(trx, actor, [row.league_id])
     if (row.status === 'published') return view(row)
     if (row.status !== 'open')
       throw conflict('Only an open practice preview can be published')

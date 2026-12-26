@@ -25,6 +25,11 @@ export interface Addon {
   build: (request: string, onProgress?: (event: string) => void) => EngineHandle
 }
 
+/** The built addon, which also places one week of practices on this thread. */
+export interface SolverAddon extends Addon {
+  solvePracticeWeek: (request: string) => string
+}
+
 declare const TS_SCHEDULER_NODE_ADDON: string | undefined
 
 export function addonPath(): string {
@@ -39,9 +44,9 @@ export function addonPath(): string {
 export function loadAddon(
   path: string = addonPath(),
   load: (path: string) => unknown = require
-): Addon {
+): SolverAddon {
   try {
-    return load(path) as Addon
+    return load(path) as SolverAddon
   } catch (caught: unknown) {
     const why = caught instanceof Error ? caught.message : String(caught)
     throw new Error(

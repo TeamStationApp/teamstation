@@ -60,6 +60,7 @@ import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runPeopleAffiliations } from './peopleAffiliations'
 import { runPhoneChat } from './phoneChat'
+import { runPilotPractices } from './pilotPractices'
 import { runPlayerLayouts } from './playerLayouts'
 import { runPlayerNames } from './playerNames'
 import { runPlaysGame } from './playsGame'
@@ -68,6 +69,7 @@ import { runPushTeam } from './pushTeam'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
 import { runReplayLeague } from './replayLeague'
+import { runRunLeagues } from './runLeagues'
 import { runScoreboardGames } from './scoreboardGames'
 import { runScoringField } from './scoringField'
 import { runScoringGame } from './scoringGame'
@@ -163,6 +165,8 @@ export const WORLDS: Record<
   'scoring-sheets': runScoringSheets,
   'roster-edit': runRosterEdit,
   'auto-scheduler-division': runAutoSchedulerDivision,
+  'run-leagues': runRunLeagues,
+  'pilot-practices': runPilotPractices,
   'division-refinements': runDivisionRefinements,
   'settings-league': runSettingsLeague,
   'seasonless-league': runSeasonlessLeague,

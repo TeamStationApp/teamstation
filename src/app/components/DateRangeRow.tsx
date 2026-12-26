@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef } from 'react'
 import {
   Platform,
   type StyleProp,
@@ -6,7 +6,6 @@ import {
   type TextStyle,
   View
 } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import {
   formatDateRange,
@@ -17,8 +16,8 @@ import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
 import { webStyle } from './glass'
 import { InPlaceFade } from './InPlaceFade'
 import { getListRowStyles, ListRow } from './ListRow'
-import { PickerDialog } from './PickerDialog'
-import { FADE_IN, FADE_OUT } from './presenceMotion'
+import { CarriedFade } from './Moved'
+import { PickerDialog, useKeptDialog } from './PickerDialog'
 import { Reveal, useLeaving } from './Reveal'
 
 /** A range as it is stored, which may have only one of its dates, or neither. */
@@ -71,17 +70,28 @@ function RangeValue({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const halves = rangeHalves(value)
-  if (halves.length === 1)
-    return <Text style={[styles.end, style]}>{value}</Text>
   if (Platform.OS === 'web')
     // One run of text, so the page reads the range as written, with each half
-    // a box of its own that the line breaks around.
+    // a box of its own that the line breaks around. As it leaves it keeps its
+    // width in whole points (`CrossFade`), which may be a fraction less than
+    // the line needs: the spare point beside it gives way first.
     return (
-      <Text style={[styles.end, style]}>
-        <Text style={styles.webHalf}>{halves[0]}</Text>{' '}
-        <Text style={styles.webHalf}>{halves[1]}</Text>
-      </Text>
+      <View style={styles.webLine}>
+        <View style={styles.webSpare} />
+        <Text style={[styles.end, style]}>
+          {halves.length === 1 ? (
+            value
+          ) : (
+            <>
+              <Text style={styles.webHalf}>{halves[0]}</Text>{' '}
+              <Text style={styles.webHalf}>{halves[1]}</Text>
+            </>
+          )}
+        </Text>
+      </View>
     )
+  if (halves.length === 1)
+    return <Text style={[styles.end, style]}>{value}</Text>
   return (
     <View style={[styles.end, styles.halves]}>
       <Text style={style}>{halves[0]}</Text>
@@ -157,12 +167,43 @@ export function DateRangeCalendar({
 }
 
 /** A range's calendar in a dialog of its own. */
-export function DateRangeDialog(
-  props: DateRangeChoice & { onClose: () => void }
-): React.ReactElement {
+export function DateRangeDialog({
+  visible = true,
+  ...given
+}: DateRangeChoice & {
+  /**
+   * On show (the default). Kept drawn with this off, it fades out on close
+   * as it last was, whatever its choice changed (a first range brings a way
+   * to clear it), and a choice made in it meanwhile does nothing.
+   */
+  visible?: boolean
+  onClose: () => void
+}): React.ReactElement {
+  const shown = useRef(given)
+  if (visible) shown.current = given
+  const { onChoose, onNoEnd, onClear, ...props } = shown.current
   return (
-    <PickerDialog onClose={props.onClose}>
-      <DateRangeCalendar {...props} />
+    <PickerDialog visible={visible} onClose={props.onClose}>
+      <DateRangeCalendar
+        {...props}
+        onChoose={range => {
+          if (visible) onChoose(range)
+        }}
+        onNoEnd={
+          onNoEnd == null
+            ? undefined
+            : startsOn => {
+                if (visible) onNoEnd(startsOn)
+              }
+        }
+        onClear={
+          onClear == null
+            ? undefined
+            : () => {
+                if (visible) onClear()
+              }
+        }
+      />
     </PickerDialog>
   )
 }
@@ -254,64 +295,56 @@ export function DateRangeRow({
         </InPlaceFade>
       </Reveal>
     )
-  const [open, setOpen] = useState(false)
+  const dialog = useKeptDialog()
   const name = accessibilityLabel ?? `${title}: ${value}`
   // A new range cross-fades with the old; the first one drawn just stands.
-  const drawn = useRef(false)
-  useEffect(() => {
-    drawn.current = true
-  }, [])
+  // The row's own exit is its caller's: a fade of the range's own would play
+  // over whatever took the row's place. One that takes another number of
+  // lines eases the row to its new height, with Reduce Motion on too.
   const end = (
-    <Animated.View
-      key={value}
-      entering={drawn.current ? FADE_IN : undefined}
-      exiting={FADE_OUT}
-      style={styles.fading}
-    >
-      <RangeValue
-        value={value}
-        style={[styles.value, disabled && styles.locked]}
-      />
-    </Animated.View>
+    <Reveal resizes eases boxStyle={styles.fading} style={styles.valueBox}>
+      <CarriedFade id={value} anchor="end">
+        <RangeValue
+          value={value}
+          style={[styles.value, disabled && styles.locked]}
+        />
+      </CarriedFade>
+    </Reveal>
   )
-  if (disabled)
+  const row = disabled ? (
     // A row with nothing to press has no name or role of its own.
-    return (
-      <View
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={name}
-        accessibilityHint={described?.accessibilityHint}
-        aria-describedby={described?.describedBy}
-        accessibilityState={{ disabled: true }}
-        aria-disabled
-      >
-        <ListRow title={title} end={end} keepTitle detailContent={subtitle} />
-      </View>
-    )
+    <View
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={name}
+      accessibilityHint={described?.accessibilityHint}
+      aria-describedby={described?.describedBy}
+      accessibilityState={{ disabled: true }}
+      aria-disabled
+    >
+      <ListRow title={title} end={end} keepTitle detailContent={subtitle} />
+    </View>
+  ) : (
+    <ListRow
+      title={title}
+      keepTitle
+      accessibilityLabel={name}
+      {...described}
+      end={end}
+      detailContent={subtitle}
+      disabled={busy}
+      onPress={onOpen ?? dialog.handleOpen}
+    />
+  )
   return (
     <>
-      <ListRow
-        title={title}
-        keepTitle
-        accessibilityLabel={name}
-        {...described}
-        end={end}
-        detailContent={subtitle}
-        disabled={busy}
-        onPress={
-          onOpen ??
-          (() => {
-            setOpen(true)
-          })
-        }
-      />
-      {open && (
+      {row}
+      {dialog.opening > 0 && (
         <DateRangeDialog
+          key={dialog.opening}
           {...range}
-          onClose={() => {
-            setOpen(false)
-          }}
+          visible={dialog.visible}
+          onClose={dialog.handleClose}
         />
       )}
     </>
@@ -342,9 +375,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   fading: {
     marginLeft: 'auto' as const,
     flexShrink: 1,
-    minWidth: 0,
-    alignItems: 'flex-end' as const
+    minWidth: 0
   },
+  // Its left edge is the row's own, with none of the room a `Reveal` leaves.
+  valueBox: { paddingLeft: 0, alignItems: 'flex-end' as const },
   // In the apps: the halves side by side where they fit, else one above the
   // other, each at the right.
   halves: {
@@ -355,6 +389,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'flex-end' as const,
     columnGap: theme.rem(0.25)
   },
+  webLine: { flexShrink: 1, minWidth: 0, flexDirection: 'row' as const },
+  webSpare: { width: 1, minWidth: 0, flexShrink: 1000000 },
   // On the web: a half breaks onto its own line before it breaks inside.
   webHalf: webStyle({ display: 'inline-block' })
 }))

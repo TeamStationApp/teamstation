@@ -12,10 +12,12 @@ import { scriptLiteral } from '../pageScript'
 import {
   apiScript,
   at,
+  atRest,
   blockTimes,
   boxTexts,
   BUTTON_ROLES,
   byLabel,
+  calendarOpen,
   calendarTo,
   centerScript,
   chooseDate,
@@ -29,6 +31,7 @@ import {
   DIVISION_A_WINDOWS,
   DIVISION_ENDS_ON,
   DIVISION_STARTS_ON,
+  eachFrame,
   element,
   FIELD_ONE_HOURS,
   fill,
@@ -42,11 +45,13 @@ import {
   loadEngine,
   markScript,
   monthsToOctober2026,
+  OPACITY,
   overlapsOn,
   pageApi,
   pageApiOk,
   pageText,
   pickTime,
+  pillChosen,
   prepareAndBuild,
   readAnswer,
   scrollTo,
@@ -479,12 +484,28 @@ describe('scheduler steps: reading the page', function () {
     expect(message).equals('Never true: the y')
   })
 
+  it('waits until a control stops moving, or says it never did', async function () {
+    const reader = page([null, 40, 80, 80])
+    await atRest(reader, 'p', 5000, 1)
+    expect(reader.seen).lengthOf(4)
+    let message = ''
+    await atRest(page([null]), 'p', 0, 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never at rest: p')
+  })
+
   it('reads texts, elements, buttons, boxes and labels from the page', async function () {
     const web = domPage(`
       <div role="button" aria-disabled="true">Recalculate</div>
       <div role="button">Build schedule</div>
       <div data-testid="preview-game">Hawks at Owls</div>
       <div data-testid="preview-game">Bears at Comets</div>
+      <div aria-hidden="true"><div data-testid="preview-game">Otters at Bears</div></div>
+      <div aria-label="Teams">
+        <div role="tab" aria-selected="false">All teams</div>
+        <div role="tab" aria-selected="true">Bears</div>
+      </div>
       <div aria-label="Reject Hawks at Owls">✕</div>
       <p>Claim pending</p>`)
     await shown(web, 'Claim pending')
@@ -500,6 +521,12 @@ describe('scheduler steps: reading the page', function () {
       'Hawks at Owls',
       'Bears at Comets'
     ])
+    await pillChosen(web, 'Teams', 'Bears')
+    let message = ''
+    await pillChosen(web, 'Teams', 'All teams', 0).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never true: All teams chosen in Teams')
     expect(await firstRejectLabel(web)).equals('Reject Hawks at Owls')
     expect(await firstRejectLabel(domPage('<p>none</p>'))).equals('')
   })
@@ -632,6 +659,8 @@ describe('scheduler steps: the API from the page', function () {
     const done = await prepareAndBuild(ok.m, engine, 'lea_1', { mode: 'full' })
     expect(done.status).equals(201)
     expect(done.json).deep.equals({ id: 'sp_1', options: [] })
+    // The preparation says it is the current app's build.
+    expect(String(ok.calls[0][1])).includes('supportsRunInput')
     // The URL as the page script spells it: a literal with '/' escaped.
     expect(String(ok.calls[1][1])).includes(
       scriptLiteral('/api/v1/schedule-previews/sp_1/result')
@@ -952,6 +981,22 @@ describe('scheduler steps: forms and pickers', function () {
     expect(taps(open.calls)).deep.equals(['[aria-label="2027-06-01"]'])
   })
 
+  it('waits for a closing calendar to go before it uses the new one', async function () {
+    const shows = domPage(
+      `<div id="closing" inert><button aria-label="Next month"></button></div>
+       <button aria-label="Next month"></button>`
+    )
+    let open = false
+    const opened = calendarOpen(shows).then(() => {
+      open = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(open).equals(false)
+    await shows.evaluate(`document.getElementById('closing').remove()`)
+    await opened
+    expect(open).equals(true)
+  })
+
   it('reads the first day a calendar shows, and finds a window’s Dates row', async function () {
     const shows = domPage(
       `<button aria-label="Next month"></button>
@@ -975,6 +1020,71 @@ describe('scheduler steps: forms and pickers', function () {
         `document.querySelector(${scriptLiteral(datesRow('Windows from Monday, March 1, 2027'))}).id`
       )
     ).equals('row')
+  })
+})
+
+describe('scheduler steps: each frame', function () {
+  it('keeps what a page function answers on each frame while a step runs, however it ends', async function () {
+    const { window } = new JSDOM(
+      '<div style="opacity: 0.5"><p style="opacity: 0.5">a</p></div>',
+      { runScripts: 'outside-only' }
+    )
+    const frames: Array<() => void> = []
+    Object.assign(window, {
+      requestAnimationFrame: (run: () => void) => frames.push(run)
+    })
+    const page = {
+      evaluate: async (script: string) => window.eval(script)
+    } as unknown as Parameters<typeof eachFrame>[0]
+    const frame = (): void => {
+      frames.shift()!()
+    }
+    const node = window.document.querySelector('p')!
+    const read = `() => {
+      const p = document.querySelector('p')
+      return p === null ? null : ${OPACITY}(p)
+    }`
+    const seen = await eachFrame<number>(page, read, async () => {
+      frame()
+      node.style.opacity = '1'
+      frame()
+      node.remove()
+      frame()
+    })
+    expect(seen).deep.equals([0.25, 0.5])
+    // Stopped, it asks for no more frames.
+    frame()
+    expect(frames).deep.equals([])
+    let failed: unknown
+    try {
+      await eachFrame(page, read, async () => {
+        throw new Error('no')
+      })
+    } catch (error) {
+      failed = error
+    }
+    expect(String(failed)).equals('Error: no')
+    frame()
+    expect(frames).deep.equals([])
+  })
+
+  it('says what failed in the step, though the page went with it', async function () {
+    let gone = false
+    const page = {
+      evaluate: async () => {
+        if (gone) throw new Error('window.__eachFrame is not a function')
+      }
+    } as unknown as Parameters<typeof eachFrame>[0]
+    let failed: unknown
+    try {
+      await eachFrame(page, '() => 1', async () => {
+        gone = true
+        throw new Error('no element Save')
+      })
+    } catch (error) {
+      failed = error
+    }
+    expect(String(failed)).equals('Error: no element Save')
   })
 })
 

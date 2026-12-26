@@ -4,11 +4,25 @@ import React, { act } from 'react'
 
 import { TeamStationClient } from '../../common/api'
 import { asPublicGroup } from '../../common/publicGroups'
-import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import { propsAbove } from '../../test/fiberProps'
+import {
+  animationsEnd,
+  find,
+  mount,
+  press,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { type AppModalProps, Modal } from '../components/Modal'
+import {
+  createModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
 import {
   DivisionParticipations,
   participationExplanation
 } from './DivisionParticipations'
+import { ParticipationList } from './ParticipationList'
 
 const divisions = ['Winter Weekends', 'Spring Playoffs'].map((name, i) =>
   asPublicGroup({
@@ -145,6 +159,51 @@ describe('confirmed division participation departure', () => {
     })
     expect(refreshed).equals(0)
   })
+  for (const { changes, refreshed } of [
+    { changes: 'its list', refreshed: 1 },
+    { changes: 'its team', refreshed: 0 }
+  ])
+    it(`reads the list again ${refreshed === 1 ? '' : 'not at all '}when ${changes} changed while the write was out`, async () => {
+      const api = client()
+      let finish!: () => void
+      api.endParticipation = async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+      }
+      let reads = 0
+      let change: () => void = () => undefined
+      function Host(): React.ReactElement {
+        const [changed, setChanged] = React.useState(false)
+        change = () => {
+          setChanged(true)
+        }
+        return (
+          <DivisionParticipations
+            client={api}
+            teamId={changed && refreshed === 0 ? 'another' : 'canonical'}
+            divisions={
+              changed && refreshed === 1
+                ? divisions.map(one => ({ ...one, name: `${one.name} B` }))
+                : divisions
+            }
+            onLeft={() => {
+              reads++
+            }}
+          />
+        )
+      }
+      await mount(<Host />)
+      await press('Leave division Winter Weekends')
+      await press('Leave Winter Weekends')
+      await act(async () => {
+        change()
+      })
+      await act(async () => {
+        finish()
+      })
+      expect(reads).equals(refreshed)
+    })
   it('shows a retryable fallback for non-Error rejections', async () => {
     const api = client()
     api.endParticipation = async () => {
@@ -164,4 +223,68 @@ describe('confirmed division participation departure', () => {
     expect(text()).includes('Participation could not end. Retry.')
     await press('Cancel')
   })
+
+  for (const side of ['team', 'division'] as const)
+    it(`lets the sheet leave the way it came once the ${side}’s last participation has ended`, async () => {
+      const api = client()
+      api.endParticipation = async () => {}
+      function Host(): React.ReactElement {
+        const [groups, setGroups] = React.useState(divisions.slice(0, 1))
+        const props = {
+          client: api,
+          // Read again, and answered before the sheet has gone.
+          onLeft: () => {
+            setGroups([])
+          }
+        }
+        return side === 'team' ? (
+          <DivisionParticipations
+            {...props}
+            teamId="canonical"
+            divisions={groups}
+          />
+        ) : (
+          <ParticipationList
+            {...props}
+            owner={{ kind: 'division', id: 'canonical', name: 'Demo Division' }}
+            groups={groups}
+          />
+        )
+      }
+      await mount(
+        <ModalPresenceProvider presence={createModalPresence(60000)}>
+          <Host />
+        </ModalPresenceProvider>
+      )
+      const [ask, confirm, list] =
+        side === 'team'
+          ? [
+              'Leave division Winter Weekends',
+              'Leave Winter Weekends',
+              'division-participations'
+            ]
+          : [
+              'End participation for Winter Weekends',
+              'Confirm end participation',
+              'participating-teams-list'
+            ]
+      const drawn = (): Element | null =>
+        document.querySelector(`[data-testid="${list}"]`)
+      await press(ask)
+      const button = find(confirm)!
+      expect(drawn()).not.equals(null)
+      await press(confirm)
+      // The list has gone; the same sheet is still drawn, on its way out.
+      expect(drawn()).equals(null)
+      expect(find(confirm)).not.equals(undefined)
+      expect(document.contains(button.closest('[aria-modal="true"]'))).equals(
+        true
+      )
+      expect(
+        propsAbove<AppModalProps>(find(confirm)!, Modal)[0].visible
+      ).equals(false)
+      await animationsEnd()
+      expect(find(confirm)).equals(undefined)
+      expect(text()).equals('')
+    })
 })

@@ -10,7 +10,11 @@ import {
 } from '../../common/umpires'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { crossed, reads } from '../../test/crossFadeDom'
+import { propsAbove } from '../../test/fiberProps'
+import { animationsEnd, layOutAll, preferMotion } from '../../test/gameFormDom'
 import { App } from '../App'
+import { type AppModalProps, Modal } from '../components/Modal'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
 import type { AskReason } from '../push/notificationAsk'
@@ -104,14 +108,16 @@ describe('notificationsScreen.test.tsx', () => {
     })
     await wait()
   }
-  const cell = (): HTMLElement =>
-    document.querySelector<HTMLElement>(
-      '[data-testid="grid-cell-umpire-notifications-days"]'
-    )!
-  const input = (): HTMLInputElement | null =>
-    document.querySelector<HTMLInputElement>(
-      '[data-testid="grid-cell-input-umpire-notifications-days"]'
+  /** The first element so named that is not fading out. */
+  const standing = <E extends HTMLElement>(id: string): E | undefined =>
+    [...document.querySelectorAll<E>(`[data-testid="${id}"]`)].find(
+      node => node.closest('[aria-hidden="true"]') == null
     )
+  const cell = (): HTMLElement =>
+    standing('grid-cell-umpire-notifications-days')!
+  const input = (): HTMLInputElement | null =>
+    standing<HTMLInputElement>('grid-cell-input-umpire-notifications-days') ??
+    null
   /** The web's Days row, as gated as it is. */
   const daysRow = (): HTMLElement => rowOf('days')
   const gated = (): boolean =>
@@ -212,6 +218,40 @@ describe('notificationsScreen.test.tsx', () => {
     ])
   })
 
+  it('eases the Days row with the rows beside it as missing slots turns off and on, on the web and in the app', async () => {
+    for (const os of ['web', 'ios'] as const) {
+      const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, missingSlots: true })
+      await open(f.client, os)
+      // Held until the settings came, it is still easing free.
+      await wait(300)
+      await act(async () => {
+        toggle(MISSING).click()
+      })
+      // The app's row is held by the view around its days.
+      const row = [
+        ...document.querySelectorAll<HTMLElement>('[aria-disabled="true"]')
+      ].find(
+        node =>
+          node.getAttribute('role') == null &&
+          node.textContent!.includes(
+            'Number of days prior to send notification'
+          )
+      )!
+      const opacity = (): number => Number(getComputedStyle(row).opacity)
+      expect(opacity(), `${os}, held`).greaterThan(0.9)
+      await wait(50)
+      expect(opacity(), `${os}, on its way`).within(0.41, 0.99)
+      await wait(250)
+      expect(opacity(), os).closeTo(0.4, 0.001)
+      await act(async () => {
+        toggle(MISSING).click()
+      })
+      await wait(300)
+      expect(row.getAttribute('aria-disabled')).not.equals('true')
+      expect(opacity(), os).closeTo(1, 0.001)
+    }
+  })
+
   it('refuses 0 and 31 in the web’s cell, and saves 3 on Enter and on leaving it', async () => {
     const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, missingSlots: true })
     await open(f.client)
@@ -255,10 +295,95 @@ describe('notificationsScreen.test.tsx', () => {
     expect(f.saved).length(2)
   })
 
+  it('opens Days in the shut cell’s own box, crossing to the field and back', async () => {
+    const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, missingSlots: true })
+    await open(f.client)
+    const box = (node: HTMLElement): string[] => {
+      const style = getComputedStyle(node)
+      return [
+        style.minWidth,
+        style.minHeight,
+        style.borderTopWidth,
+        style.borderTopLeftRadius,
+        style.paddingTop,
+        style.alignSelf
+      ]
+    }
+    const shut = box(cell())
+    const named =
+      (id: string) =>
+      (node: Element): boolean =>
+        node.getAttribute('data-testid') === id
+    const CELL = named('grid-cell-umpire-notifications-days')
+    const FIELD = named('grid-cell-input-umpire-notifications-days')
+    expect(await crossed(tapDays, CELL, FIELD), 'opened').equals(true)
+    expect(box(input()!.parentElement!)).deep.equals(shut)
+    // Out of the flow, the field's own width counts for nothing.
+    const field = getComputedStyle(input()!)
+    expect([field.position, field.width, field.height]).deep.equals([
+      'absolute',
+      '100%',
+      '100%'
+    ])
+    expect(input()!.getAttribute('aria-label')).equals(
+      'Edit Number of days prior to send notification'
+    )
+    expect(document.activeElement).equals(input())
+    await wait(300)
+    await type('12')
+    // Shut, the field that fades out has given up the focus.
+    expect(
+      await crossed(
+        async () => {
+          await key('Escape')
+        },
+        FIELD,
+        CELL
+      ),
+      'shut'
+    ).equals(true)
+    expect(document.activeElement).equals(document.body)
+    expect(cell().textContent).equals('7')
+    // Opened again before it had gone, it is typed in as any other.
+    await tapDays()
+    expect(input()!.value).equals('7')
+    expect(document.activeElement).equals(input())
+    await type('9')
+    await key('Enter')
+    expect(f.saved).deep.equals([{ daysBefore: 9 }])
+    expect(cell().textContent).equals('9')
+  })
+
+  it('crosses to the number of days the settings bring, on the web and in the app', async () => {
+    for (const os of ['web', 'ios'] as const) {
+      const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, daysBefore: 12 })
+      const read = f.client.umpireNotifications.bind(f.client)
+      let answer = (): void => undefined
+      f.client.umpireNotifications = async league => {
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        return await read(league)
+      }
+      await open(f.client, os)
+      expect(
+        await crossed(
+          async () => {
+            answer()
+            await wait()
+          },
+          reads('7'),
+          reads('12')
+        ),
+        os
+      ).equals(true)
+    }
+  })
+
   it('turns a wheel of 1 to 30 in the app, at the value held, and Done saves the day turned to', async () => {
     const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, missingSlots: true })
     await open(f.client, 'ios')
-    expect(cell()).equals(null)
+    expect(cell()).equals(undefined)
     const days = (): HTMLElement => rowOf('days')
     expect(days().getAttribute('aria-label')).equals('Number of days prior: 7')
     expect(days().textContent).includes('7')
@@ -285,16 +410,37 @@ describe('notificationsScreen.test.tsx', () => {
       [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
         node => node.textContent === 'Done'
       )!
+    const showing = (): boolean =>
+      propsAbove<AppModalProps>(done(), Modal)[0].visible === true
+    expect(showing()).equals(true)
     // Done on the day it opened at saves nothing.
     await act(async () => {
       done().click()
     })
     await wait()
     expect(f.saved).deep.equals([])
+    // It fades out as it was, and turned and pressed as it goes, saves nothing.
+    expect(showing()).equals(false)
+    expect(chosen()).equals('Number of days prior to send notification: 7')
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[data-testid="umpire-notifications-days-wheel-9"]'
+        )!
+        .click()
+    })
+    await act(async () => {
+      done().click()
+    })
+    await wait()
+    expect(f.saved).deep.equals([])
+    // Opened again before it had gone, it starts at the day held.
     await act(async () => {
       days().click()
     })
     await wait()
+    expect(showing()).equals(true)
+    expect(chosen()).equals('Number of days prior to send notification: 7')
     await act(async () => {
       document
         .querySelector<HTMLElement>(
@@ -308,6 +454,9 @@ describe('notificationsScreen.test.tsx', () => {
     await wait()
     expect(f.saved).deep.equals([{ daysBefore: 3 }])
     expect(days().getAttribute('aria-label')).equals('Number of days prior: 3')
+    expect(showing()).equals(false)
+    expect(chosen()).equals('Number of days prior to send notification: 3')
+    await animationsEnd()
     expect(
       document.querySelector('[data-testid^="umpire-notifications-days-wheel"]')
     ).equals(null)
@@ -333,6 +482,84 @@ describe('notificationsScreen.test.tsx', () => {
     expect(text()).includes('You no longer administer this league.')
     expect(toggle(MISSING).checked).equals(false)
     expect(asked).deep.equals([])
+  })
+
+  it('grows a refused save’s line and a refused number’s words in, and shrinks them out', async () => {
+    const restore = preferMotion(false)
+    try {
+      const f = server({ ...DEFAULT_UMPIRE_NOTIFICATIONS, missingSlots: true })
+      await open(f.client)
+      const line = (words: string): HTMLElement | undefined =>
+        [...document.querySelectorAll<HTMLElement>('[role="alert"]')].find(
+          node => node.textContent === words
+        )
+      /** The box that grows it, as tall and as faint as it is drawn now. */
+      const drawn = (words: string): { height: string; opacity: number } => {
+        const { height, opacity } = getComputedStyle(
+          line(words)!.parentElement!.parentElement!
+        )
+        return { height, opacity: Number(opacity) }
+      }
+      const comesAndGoes = async (
+        words: string,
+        come: () => Promise<void>,
+        go: () => Promise<void>
+      ): Promise<void> => {
+        await come()
+        expect(drawn(words), words).deep.equals({ height: '0px', opacity: 0 })
+        await layOutAll()
+        await wait(400)
+        expect(drawn(words).opacity, words).equals(1)
+        await go()
+        // Drawn still, as it was, while it goes.
+        expect(drawn(words).opacity, words).greaterThan(0)
+        await wait(400)
+        expect(line(words), words).equals(undefined)
+      }
+      let refusing = true
+      const save = f.client.setUmpireNotifications.bind(f.client)
+      f.client.setUmpireNotifications = async (...args) => {
+        if (refusing) throw new Error('Not now')
+        return await save(...args)
+      }
+      await comesAndGoes(
+        'Not now',
+        async () => {
+          await act(async () => {
+            toggle(SIGN_UPS).click()
+          })
+        },
+        async () => {
+          refusing = false
+          await act(async () => {
+            toggle(SIGN_UPS).click()
+          })
+        }
+      )
+      await wait(300)
+      await tapDays()
+      await type('31')
+      await comesAndGoes(
+        'Choose 1 to 30 days',
+        async () => {
+          await act(async () => {
+            input()!.dispatchEvent(
+              new window.KeyboardEvent('keydown', {
+                key: 'Enter',
+                bubbles: true,
+                cancelable: true
+              })
+            )
+          })
+        },
+        async () => {
+          await type('3')
+        }
+      )
+      expect(input()!.value).equals('3')
+    } finally {
+      restore()
+    }
   })
 
   it('says a failed read or a save refused without a reason in its own words', async () => {

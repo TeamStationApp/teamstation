@@ -158,9 +158,9 @@ export default defineHarness({
       await until(
         web,
         () =>
-          !document.querySelector<HTMLInputElement>(
-            '[aria-label="Enable umpire management"]'
-          )!.checked
+          document
+            .querySelector('[aria-label="Enable umpire management"]')!
+            .getAttribute('aria-checked') === 'false'
       )
       for (const label of [
         'Manage Umpire Levels',
@@ -169,6 +169,7 @@ export default defineHarness({
         'Umpire schedule'
       ])
         expect(await disabled(web, label)).equals('true')
+<<<<<<< origin/develop
       expect(
         await evaluate(
           web,
@@ -184,24 +185,37 @@ export default defineHarness({
             document.querySelector(css)!.firstElementChild!.firstElementChild!
           ).color,
         '[aria-label="Manage Umpire Levels"]'
+=======
+      expect(await disabled(web, 'Enable Team Credits')).equals('true')
+      const muted = await web.page.$eval(
+        '[aria-label="Manage Umpire Levels"]',
+        n => getComputedStyle(n.firstElementChild!.firstElementChild!).color
+>>>>>>> paul/schedulingImprovements
       )
       expect(muted).not.equals(layout.rowColor)
       await tapCss(web, toggle)
       await until(
         web,
         () =>
-          !document.querySelector<HTMLInputElement>(
-            '[aria-label="Enable Team Credits"]'
-          )!.disabled
+          document
+            .querySelector('[aria-label="Enable Team Credits"]')!
+            .getAttribute('aria-disabled') !== 'true'
       )
       expect(
+<<<<<<< origin/develop
         await evaluate(
           web,
           (css: string) =>
             document.querySelector<HTMLInputElement>(css)!.checked,
           '[aria-label="Enable Team Credits"]'
+=======
+        await attribute(
+          web,
+          '[aria-label="Enable Team Credits"]',
+          'aria-checked'
+>>>>>>> paul/schedulingImprovements
         )
-      ).equals(true)
+      ).equals('true')
       // E2: the level editor, narrow.
       await tap(web, 'Manage Umpire Levels')
       await web.resize(NARROW)

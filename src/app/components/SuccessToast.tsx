@@ -18,9 +18,13 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { GlassView } from './GlassView'
+<<<<<<< origin/develop
 import { noticeKeyboardGap } from './keyboardGap'
 import { type NoticeKeyboard, useNoticeKeyboard } from './noticeKeyboard'
 import { EASE_OUT } from './presenceMotion'
+=======
+import { EASE_OUT, fromFirstFrame } from './presenceMotion'
+>>>>>>> paul/schedulingImprovements
 import { useLeaving } from './Reveal'
 import { floatingBarTop } from './Screen'
 import { steadyTiming } from './stateMotion'
@@ -243,9 +247,13 @@ function ToastPill({
     ended.current()
   }, [])
   useEffect(() => {
+<<<<<<< origin/develop
     // On a steady clock: it often comes as a phone's keyboard does, which
     // holds the app.
     if (shown) progress.value = steadyTiming(1, RISE)
+=======
+    if (shown) progress.value = fromFirstFrame(withTiming(1, RISE))
+>>>>>>> paul/schedulingImprovements
     else
       progress.value = withTiming(0, SINK, done => {
         if (done === true) scheduleOnRN(gone)

@@ -29,9 +29,17 @@ describe('device preview HTTP boundary', () => {
     mock.method(rights, 'requireGroupAdmin', async () => {
       if (!admin) throw forbidden()
     })
+    // Every answered preview carries options and divisions, which the route
+    // fills for installed apps; these have none to fill.
+    const completed = {
+      id: 'preview',
+      status: 'open',
+      options: [],
+      divisions: []
+    }
     const complete = mock.method(previews, 'completePreview', async () => {
       if (failure != null) throw failure
-      return { id: 'preview', status: 'open' }
+      return completed
     })
     await withQueryReplies(
       query => {
@@ -75,7 +83,8 @@ describe('device preview HTTP boundary', () => {
             'POST',
             {
               mode: 'full',
-              existing: 'workAround'
+              existing: 'workAround',
+              supportsRunInput: true
             }
           )
         ).deep.equals(prepared)
@@ -93,7 +102,7 @@ describe('device preview HTTP boundary', () => {
         const blocked = { options: [], blocking: 'No selected fields' }
         expect(
           await request('/schedule-previews/preview/result', 'PUT', blocked)
-        ).deep.equals({ id: 'preview', status: 'open' })
+        ).deep.equals(completed)
         expect(complete.mock.calls[0].arguments[2]).equals('preview')
         await assert.rejects(
           request('/schedule-previews/preview/result', 'PUT', {}),

@@ -18,14 +18,19 @@ import {
   fixedGame,
   hoursOn,
   input,
+  manyLeagues,
   PARTICIPANTS,
   saturdaysInput,
+  twoLeagues,
   ZONE
 } from '../autoScheduler/fixtures.test'
+import { runColumns } from '../autoScheduler/groups'
 import type {
   EngineBooking,
+  EngineDivision,
   EngineInput,
-  PlannedGame
+  PlannedGame,
+  ScheduleOption
 } from '../autoScheduler/types'
 import { wallInstant } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
@@ -40,6 +45,7 @@ import {
   type EngineEvent,
   EngineFailureError,
   type EngineLimit,
+  engineResult,
   failure,
   loadAddon,
   offsetAt,
@@ -86,7 +92,7 @@ const regularOf = (option: Built['options'][number], team: string): number =>
 describe('the C++ engine: the exact settlement', function () {
   this.timeout(120_000)
 
-  it('settles required matchups and exhibition games exactly too', async function () {
+  it('settles required matchups exactly, and a run with no exhibition keys', async function () {
     const required = await build(
       small(
         four,
@@ -105,10 +111,8 @@ describe('the C++ engine: the exact settlement', function () {
       )
     )
     expect(required.options[0].games.map(game => game.key)).deep.equals(['r1'])
-    const exhibition = await build(input())
-    expect(exhibition.targets).deep.equals([
-      { divisionId: DIVISION, regular: 4, exhibition: 1 }
-    ])
+    const plain = await build(input())
+    expect(plain.targets).deep.equals([{ divisionId: DIVISION, regular: 4 }])
     const empty = await build(small(four, {}, { divisions: [] }))
     expect(empty.options).length(1)
     expect(empty.options[0].games).deep.equals([])
@@ -581,7 +585,7 @@ function overlapsFixed(game: PlannedGame): boolean {
 describe('the C++ engine: building options', function () {
   this.timeout(120_000)
 
-  it('builds E7’s options: equal counts, the exhibition split, nothing over the fixed games', async function () {
+  it('builds E7’s options: equal counts, nothing over the fixed games', async function () {
     const run = input({ fixed: [G1, NOON] })
     const result = await build(run)
     expect(result.blocking).equals(null)
@@ -593,15 +597,9 @@ describe('the C++ engine: building options', function () {
       for (const team of PARTICIPANTS) {
         const row = option.fairness.find(entry => entry.teamId === team)
         expect(row?.regularGames, team).equals(4)
-        expect(row?.exhibitionGames, team).equals(1)
       }
-      const split = EXHIBITION_TEAMS.map(
-        team =>
-          option.fairness.find(entry => entry.teamId === team)?.exhibitionGames
-      )
-      expect(split.sort((a, b) => (a ?? 0) - (b ?? 0))).deep.equals([3, 4])
-      expect(option.games).length(19)
-      expect(option.score).length(8)
+      expect(option.games).length(12)
+      expect(option.score).length(10)
       expect(replay(run, option.games).violations).deep.equals([])
     }
   })
@@ -631,7 +629,7 @@ describe('the C++ engine: building options', function () {
   it('spreads each team’s E7 games over the whole season', async function () {
     const { options } = await build(input({ fixed: [G1, NOON] }))
     options.forEach((option, index) => {
-      for (const team of [...PARTICIPANTS, ...EXHIBITION_TEAMS]) {
+      for (const team of PARTICIPANTS) {
         const starts = [
           ...option.games
             .filter(
@@ -647,13 +645,15 @@ describe('the C++ engine: building options', function () {
         const months = new Set(
           starts.map(start => new Date(start).toISOString().slice(0, 7))
         )
+        // Four games each: the best option reaches three months for every
+        // team; the others, at least 25% different from it, two.
         expect(months.size, `Option ${index + 1}, ${team}`).at.least(
-          Math.min(4, starts.length - 1)
+          index === 0 ? Math.min(4, starts.length - 1) : 2
         )
         expect(
           (starts[starts.length - 1] - starts[0]) / DAY,
           `Option ${index + 1}, ${team}`
-        ).at.least(index === 0 ? 76 : 63)
+        ).at.least(63)
         for (const start of starts) {
           const within = starts.filter(
             other => other >= start && other < start + 14 * DAY
@@ -671,7 +671,7 @@ describe('the C++ engine: building options', function () {
     const result = await build(run)
     const [best] = result.options
     expect(best.unmet).deep.equals([])
-    expect(best.games).length(112)
+    expect(best.games).length(105)
     for (const team of PARTICIPANTS) expect(regularOf(best, team)).equals(30)
     expect(replay(run, best.games).violations).deep.equals([])
   })
@@ -679,9 +679,8 @@ describe('the C++ engine: building options', function () {
   it('lowers E10 equally when the Saturdays can’t hold the games', async function () {
     const run = saturdaysInput(40)
     const result = await build(run)
-    // Re-baselined: the search lowered regular games first and kept the
-    // exhibition (34 and 1); the exact objective puts every regular game
-    // above every exhibition, so 36 and none.
+    // Re-baselined: the search lowered regular games to 34; the exact
+    // settlement reaches 36.
     for (const option of result.options) {
       expect(option.unmet).deep.equals([
         {
@@ -689,12 +688,6 @@ describe('the C++ engine: building options', function () {
           message:
             'every team gets 36 of the 40 requested regular-season games',
           cause: 'not enough 50/70 field time to give every team 40 games'
-        },
-        {
-          divisionId: 'sea_demo',
-          message: 'every team gets 0 of the 1 requested exhibition game',
-          cause:
-            'not enough 50/70 field time to give every team 1 exhibition game'
         }
       ])
       for (const team of PARTICIPANTS)
@@ -710,8 +703,7 @@ describe('the C++ engine: building options', function () {
         divisions: [
           division({
             endsOn: '2027-04-30',
-            regularGames: 2,
-            exhibitionGames: 0
+            regularGames: 2
           })
         ],
         fixed: [
@@ -732,20 +724,18 @@ describe('the C++ engine: building options', function () {
       input({
         divisions: [
           division(
-            { endsOn: '2027-04-30', exhibitionGames: 0 },
-            { participants: PARTICIPANTS.slice(0, 4), exhibitionTeams: [] }
+            { endsOn: '2027-04-30' },
+            { participants: PARTICIPANTS.slice(0, 4) }
           ),
           division(
             {
               endsOn: '2027-04-30',
-              exhibitionGames: 0,
               fieldSize: '46/60',
               gameMinutes: 60
             },
             {
               id: 'sea_tball',
-              participants: ['tem_t1', 'tem_t2', 'tem_t3', 'tem_t4'],
-              exhibitionTeams: []
+              participants: ['tem_t1', 'tem_t2', 'tem_t3', 'tem_t4']
             }
           )
         ]
@@ -769,12 +759,7 @@ describe('the C++ engine: building options', function () {
 
   it('returns a blocked run’s reason before any solve', async function () {
     const run = input({
-      divisions: [
-        division(
-          { regularGames: 4, exhibitionGames: 0, windows: [] },
-          { exhibitionTeams: [] }
-        )
-      ]
+      divisions: [division({ regularGames: 4, windows: [] })]
     })
     const result = await build(run, { limitMs: 0 })
     expect(result.options).deep.equals([])
@@ -831,8 +816,7 @@ describe('the C++ engine: required matchups', function () {
         divisions: [
           division({
             endsOn: '2027-04-30',
-            regularGames: 2,
-            exhibitionGames: 0
+            regularGames: 2
           })
         ],
         fixed,
@@ -850,7 +834,7 @@ describe('the C++ engine: required matchups', function () {
     })
     expect(best.unmet).deep.equals([])
     expect(regularOf(best, 'tem_hawks')).equals(3)
-    expect(best.fairness).length(9)
+    expect(best.fairness).length(7)
   })
 
   it('gives the keys, home, away and game type back unchanged, whatever teamIds says', async function () {
@@ -996,7 +980,7 @@ describe('the C++ engine: required matchups', function () {
     expect(only.games).deep.equals([])
     expect(only.unmet).deep.equals([])
     expect(only.reasons).deep.equals([])
-    expect(only.fairness).length(9)
+    expect(only.fairness).length(7)
     expect(only.fairness.every(row => row.regularGames === 0)).equals(true)
   })
 
@@ -1027,7 +1011,6 @@ describe('the C++ engine: required matchups', function () {
         division({
           endsOn: '2027-03-06',
           regularGames: 1,
-          exhibitionGames: 0,
           windows: [{ from: '2027-03-01', hours }]
         })
       ],
@@ -1076,19 +1059,9 @@ describe('the C++ engine: weekly game portions', function () {
   it('names binding weekly maximums for shortages and blocked recalculations, while retaining field shortages', async function () {
     const run = world({
       endsOn: '2027-03-07',
-      regularGames: 4,
-      exhibitionGames: 0
+      regularGames: 4
     })
     expect((await build(run)).options[0].unmet[0].cause).includes(
-      'weekday/weekend game maximums'
-    )
-    const exhibitionLimited = structuredClone(run)
-    exhibitionLimited.divisions[0].settings.regularGames = 0
-    exhibitionLimited.divisions[0].settings.exhibitionGames = 1
-    exhibitionLimited.divisions[0].exhibitionTeams = [
-      exhibitionLimited.divisions[0].exhibitionTeams[0]
-    ]
-    expect((await build(exhibitionLimited)).options[0].unmet[0].cause).includes(
       'weekday/weekend game maximums'
     )
     const limitedField = structuredClone(run)
@@ -1119,7 +1092,7 @@ describe('the C++ engine: weekly game portions', function () {
 
   it('builds in the preferred portion and falls back when only the other portion is open', async function () {
     for (const preferGameOn of ['weekend', 'weekdays'] as const) {
-      const run = world({ regularGames: 1, exhibitionGames: 0, preferGameOn })
+      const run = world({ regularGames: 1, preferGameOn })
       const context = buildContext(run)
       const options = await build(run)
       expect(options.options[0].games.length).greaterThan(0)
@@ -1164,7 +1137,8 @@ describe('the C++ engine: choosing options', function () {
     expect(options[0].reasons).deep.equals([])
     expect(options[1].reasons.length).greaterThan(0)
     for (const option of options) {
-      expect(option.games).length(21)
+      // Seven participants, four games each.
+      expect(option.games).length(14)
       expect(option.unmet).deep.equals([])
     }
   })
@@ -1174,8 +1148,8 @@ describe('the C++ engine: choosing options', function () {
       input({
         divisions: [
           division(
-            { endsOn: '2027-03-06', regularGames: 2, exhibitionGames: 0 },
-            { participants: ['tem_hawks', 'tem_owls'], exhibitionTeams: [] }
+            { endsOn: '2027-03-06', regularGames: 2 },
+            { participants: ['tem_hawks', 'tem_owls'] }
           )
         ],
         fields: [
@@ -1192,7 +1166,7 @@ describe('the C++ engine: choosing options', function () {
     expect(options.length).lessThan(3)
   })
 
-  it('sums each team’s games in the fairness rows, fixed ones included', async function () {
+  it('sums each team’s games in the fairness rows, fixed ones included and a fixed exhibition counted toward no total', async function () {
     const run = input({
       fixed: [
         fixedGame(
@@ -1207,17 +1181,25 @@ describe('the C++ engine: choosing options', function () {
       ]
     })
     const [best] = (await build(run)).options
-    expect(best.fairness).length(9)
+    expect(best.fairness).length(7)
     const hawks = best.fairness.find(row => row.teamId === 'tem_hawks')
-    // Four regular games, last October's among them, and the fixed exhibition.
-    expect(hawks).include({
-      exhibitionTeam: false,
-      regularGames: 4,
-      exhibitionGames: 1
-    })
-    expect(
-      best.fairness.find(row => row.teamId === 'tem_otters')?.exhibitionTeam
-    ).equals(true)
+    // Four regular games, last October's among them; the fixed exhibition
+    // holds the Hawks' time and counts toward no total.
+    expect(hawks).include({ regularGames: 4 })
+    for (const row of best.fairness) {
+      expect(row).not.have.property('exhibitionTeam')
+      expect(row).not.have.property('exhibitionGames')
+    }
+    // The Otters play only the fixed exhibition, so they have no row.
+    expect(best.fairness.map(row => row.teamId)).not.include('tem_otters')
+    const held = Date.parse('2027-03-20T14:00:00.000Z')
+    for (const game of best.games.filter(
+      each => each.homeTeamId === 'tem_hawks' || each.awayTeamId === 'tem_hawks'
+    ))
+      expect(
+        Date.parse(game.endAt) + 10 * MINUTE <= held ||
+          Date.parse(game.startAt) >= held + 100 * MINUTE
+      ).equals(true)
     for (let i = 1; i < best.games.length; i++)
       expect(Date.parse(best.games[i].startAt)).at.least(
         Date.parse(best.games[i - 1].startAt)
@@ -1273,7 +1255,7 @@ describe('the C++ engine: causes', function () {
 
   it('names the manager whose outside game blocks the only open date', async function () {
     const run = saturdays(
-      { regularGames: 1, exhibitionGames: 0 },
+      { regularGames: 1 },
       { startsOn: '2027-03-06', endsOn: '2027-03-06' }
     )
     const [home, away] = run.divisions[0].participants
@@ -1306,7 +1288,7 @@ describe('the C++ engine: causes', function () {
 
   it('names the manager held by a game placed in the selected option on another field', async function () {
     const run = saturdays(
-      { regularGames: 1, exhibitionGames: 0 },
+      { regularGames: 1 },
       {
         startsOn: '2027-03-06',
         endsOn: '2027-03-06',
@@ -1361,7 +1343,7 @@ describe('the C++ engine: causes', function () {
   it('explains a reduced count when the manager still has one available date', async function () {
     const days = ['2027-03-06', '2027-03-13', '2027-03-20']
     const run = saturdays(
-      { regularGames: 3, exhibitionGames: 0, doubleheaders: 'never' },
+      { regularGames: 3, doubleheaders: 'never' },
       {},
       {
         bookings: days.map(day => ({
@@ -1381,7 +1363,7 @@ describe('the C++ engine: causes', function () {
 
   it('leaves the old field at full capacity for a manager-only interval', async function () {
     const run = saturdays(
-      { regularGames: 1, exhibitionGames: 0 },
+      { regularGames: 1 },
       {
         startsOn: '2027-03-06',
         endsOn: '2027-03-06',
@@ -1411,26 +1393,19 @@ describe('the C++ engine: causes', function () {
   it('phrases a lowered target’s cause against the requested count', async function () {
     const { options, blocking } = await build(saturdays({ regularGames: 8 }))
     expect(blocking).equals(null)
-    // Re-baselined: 4 and the exhibition by the search; 6 and no exhibition
-    // exactly, a regular game weighing above every exhibition.
+    // Re-baselined: 4 by the search; 6 exactly.
     expect(options[0].unmet).deep.equals([
       {
         divisionId: 'sea_demo',
         message: 'every team gets 6 of the 8 requested regular-season games',
         cause: 'not enough 50/70 field time to give every team 8 games'
-      },
-      {
-        divisionId: 'sea_demo',
-        message: 'every team gets 0 of the 1 requested exhibition game',
-        cause:
-          'not enough 50/70 field time to give every team 1 exhibition game'
       }
     ])
   })
 
   it('names a team whose own games leave it too few open dates', async function () {
     const run = saturdays(
-      { doubleheaders: 'never', regularGames: 4, exhibitionGames: 0 },
+      { doubleheaders: 'never', regularGames: 4 },
       {},
       { bookings: ['2027-03-06', '2027-03-13'].map(hawksBooked) }
     )
@@ -1505,10 +1480,7 @@ describe('the C++ engine: causes', function () {
     expect(result.options).length(1)
     expect(result.options[0].games).length(1)
     expect(replay(run, result.options[0].games).violations).deep.equals([])
-    expect(result.options[0].unmet).length(2)
-    expect(result.options[0].unmet[1].message).equals(
-      'every team gets 0 of the 1 requested exhibition game'
-    )
+    expect(result.options[0].unmet).length(1)
     expect(result.options[0].unmet[0].message).match(
       /^Demo \w+ gets 0 of 30 regular-season games; .*the others get 1 of 30$/
     )
@@ -1524,21 +1496,15 @@ describe('the C++ engine: causes', function () {
     )
   })
 
-  it('does not block a run that needs nothing, and names exhibition counts', async function () {
+  it('does not block a run that needs nothing', async function () {
     const nothing = noSlot({})
     nothing.divisions[0].settings.regularGames = 0
-    nothing.divisions[0].settings.exhibitionGames = 0
     expect((await build(nothing)).blocking).equals(null)
-    const exhibitionOnly = noSlot({})
-    exhibitionOnly.divisions[0].settings.regularGames = 0
-    expect((await build(exhibitionOnly)).blocking).equals(
-      'not enough 50/70 field time to give every team 1 exhibition game'
-    )
   })
 
   it('counts a field’s time in its own zone, wherever the field is', async function () {
     const tokyo = saturdays(
-      { endsOn: '2027-03-06', regularGames: 2, exhibitionGames: 0 },
+      { endsOn: '2027-03-06', regularGames: 2 },
       { timezone: 'Asia/Tokyo' }
     )
     tokyo.divisions[0].participants = PARTICIPANTS.slice(0, 4)
@@ -1550,88 +1516,339 @@ describe('the C++ engine: causes', function () {
   })
 })
 
-// --------------------------------------------- exhibitions and the wrapper
+// ------------------------------------------ no exhibitions, and the wrapper
 
-describe('the C++ engine: exhibition games', function () {
+/** A run as an older server sent it: exhibition keys the engine ignores. */
+interface OlderDivision {
+  exhibitionTeams?: string[]
+  settings: { exhibitionGames?: number }
+}
+
+describe('the C++ engine: regular games only', function () {
   this.timeout(120_000)
 
-  it('gives each participant its exhibition games, regular games first', async function () {
+  it('gives every team its 8 regular games, with no exhibition fields on the wire', async function () {
     const run = input({
-      divisions: [
-        division({ regularGames: 4, exhibitionGames: 2, endsOn: '2027-04-30' })
-      ]
+      divisions: [division({ regularGames: 8, endsOn: '2027-04-30' })]
     })
+    expect(run.divisions[0]).not.have.property('exhibitionTeams')
+    expect(run.divisions[0].settings).not.have.property('exhibitionGames')
     const result = await build(run)
-    expect(result.targets).deep.equals([
-      { divisionId: DIVISION, regular: 4, exhibition: 2 }
-    ])
+    expect(result.blocking).equals(null)
+    expect(result.targets).deep.equals([{ divisionId: DIVISION, regular: 8 }])
     const [best] = result.options
-    for (const team of PARTICIPANTS)
-      expect(best.fairness.find(row => row.teamId === team)).include({
-        regularGames: 4,
-        exhibitionGames: 2
-      })
-    for (const game of best.games.filter(each => each.exhibition))
-      expect(EXHIBITION_TEAMS).include(
-        EXHIBITION_TEAMS.includes(game.homeTeamId)
-          ? game.homeTeamId
-          : game.awayTeamId
-      )
+    expect(best.unmet).deep.equals([])
+    expect(best.games).length(28)
+    expect(best.games.filter(game => game.exhibition)).deep.equals([])
+    expect(best.fairness.map(row => row.teamId)).deep.equals(PARTICIPANTS)
+    for (const row of best.fairness) {
+      expect(row.regularGames, row.teamId).equals(8)
+      expect(row).not.have.property('exhibitionTeam')
+      expect(row).not.have.property('exhibitionGames')
+    }
     expect(replay(run, best.games).violations).deep.equals([])
   })
 
-  it('keeps regular games when the field holds no room for exhibitions', async function () {
-    // Three games a Saturday: room for the regular games and two more.
-    const saturday = hoursOn([6], '08:00', '18:00')
+  it('ignores the exhibition keys an older server sends', async function () {
     const run = input({
-      divisions: [
-        division(
-          {
-            regularGames: 2,
-            exhibitionGames: 1,
-            endsOn: '2027-03-13',
-            windows: [{ from: '2027-03-01', hours: saturday }]
-          },
-          {
-            participants: PARTICIPANTS.slice(0, 4),
-            exhibitionTeams: ['tem_otters']
-          }
-        )
-      ],
-      fields: [
-        field({
-          availability: {
-            ...field().availability,
-            hours: hoursOn([6], '08:00', '13:10')
-          }
-        })
-      ]
+      divisions: [division({ regularGames: 2, endsOn: '2027-04-30' })]
     })
-    const result = await build(run)
-    expect(target(result, DIVISION)).equals(2)
-    const [best] = result.options
-    for (const team of PARTICIPANTS.slice(0, 4))
-      expect(regularOf(best, team)).equals(2)
-    expect(result.targets[0].exhibition).equals(0)
-    expect(best.unmet.map(line => line.message)).deep.equals([
-      'every team gets 0 of the 1 requested exhibition game'
-    ])
-    expect(result.causes[0][0]).include({ kind: 'exhibition' })
-    expect(replay(run, best.games).violations).deep.equals([])
-  })
-
-  it('counts a participant with no exhibition team left as having its games', async function () {
-    const run = input({
-      teamIds: ['tem_hawks', 'tem_owls'],
-      divisions: [
-        division({ endsOn: '2027-04-30', regularGames: 1, exhibitionGames: 1 })
-      ]
-    })
-    const result = await build(run)
+    const older = structuredClone(run)
+    const [first] = older.divisions as unknown as OlderDivision[]
+    first.exhibitionTeams = EXHIBITION_TEAMS
+    first.settings.exhibitionGames = 2
+    const plain = await build(run)
+    const result = await build(older)
+    expect(result.targets).deep.equals(plain.targets)
+    expect(result.options[0].games).deep.equals(plain.options[0].games)
     expect(result.options[0].games.filter(game => game.exhibition)).deep.equals(
       []
     )
-    expect(result.options[0].games.filter(game => !game.exhibition)).length(1)
+  })
+})
+
+/** Each team's games and crossovers in an option, every crossover checked. */
+function crossoversOf(
+  run: EngineInput,
+  option: ScheduleOption
+): Map<string, { games: number; home: number; away: number }> {
+  const ownDivision = (team: string): EngineDivision | undefined =>
+    run.divisions.find(each => each.participants.includes(team))
+  const teams = new Map<string, { games: number; home: number; away: number }>()
+  const held = new Map<string, Array<[number, number]>>()
+  for (const game of option.games) {
+    const home = ownDivision(game.homeTeamId)
+    const away = ownDivision(game.awayTeamId)
+    if (home == null || away == null) throw new Error(`No division ${game.key}`)
+    const crossover = home !== away
+    expect(game.divisionId, game.key).equals(home.id)
+    expect(game.groupId, game.key).equals(
+      crossover ? run.groups?.[0].id : undefined
+    )
+    expect(home.settings.fieldIds, game.key).include(game.fieldId)
+    // At the home league's times, on both divisions' dates.
+    const times = run.fields.find(each => each.id === game.fieldId)
+      ?.availabilityByLeague?.[home.league ?? 0]
+    const date = gameCalendarDay(game.startAt, ZONE)
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
+    expect(
+      times?.hours.some(
+        open =>
+          open.weekday === weekday &&
+          wallInstant(date, open.start, ZONE) <= Date.parse(game.startAt) &&
+          Date.parse(game.endAt) <= wallInstant(date, open.end, ZONE)
+      ),
+      `${game.key} at ${game.startAt}`
+    ).equals(true)
+    for (const { settings } of [home, away]) {
+      expect(date >= settings.startsOn && date <= settings.endsOn).equals(true)
+      expect(settings.blackouts).not.include(date)
+    }
+    for (const [team, hosts] of [
+      [game.homeTeamId, true],
+      [game.awayTeamId, false]
+    ] as const) {
+      const count = teams.get(team) ?? { games: 0, home: 0, away: 0 }
+      count.games++
+      if (crossover) count[hosts ? 'home' : 'away']++
+      teams.set(team, count)
+    }
+    for (const key of [game.homeTeamId, game.awayTeamId, game.fieldId]) {
+      const list = held.get(key) ?? []
+      const span: [number, number] = [
+        Date.parse(game.startAt),
+        Date.parse(game.endAt)
+      ]
+      for (const [start, end] of list)
+        expect(span[0] >= end || start >= span[1], `${key} twice`).equals(true)
+      held.set(key, [...list, span])
+    }
+  }
+  return teams
+}
+
+describe('the C++ engine: several leagues and division groups', function () {
+  this.timeout(120_000)
+
+  it('gives two leagues’ Majors 9 division games and 3 crossovers each, the Minors in the same run', async function () {
+    const run = twoLeagues()
+    run.divisions[0].settings.blackouts = ['2027-04-03']
+    run.divisions[2].settings.endsOn = '2027-06-06'
+    const result = await build(run)
+    expect(result.targets.map(each => each.regular)).deep.equals([9, 4, 9, 4])
+    expect(result.groups).deep.equals([
+      { groupId: 'grp_majors', wanted: 12, placed: 12 }
+    ])
+    expect(engineResult(result).groups).deep.equals(result.groups)
+    for (const option of result.options) {
+      expect(option.unmet).deep.equals([])
+      const teams = crossoversOf(run, option)
+      for (const row of option.fairness) {
+        const counts = teams.get(row.teamId)
+        const majors = row.divisionId.endsWith('Majors')
+        expect(counts?.games, row.teamId).equals(majors ? 12 : 4)
+        expect(row.regularGames, row.teamId).equals(majors ? 12 : 4)
+        expect(
+          [row.interleague, row.crossHome, row.crossAway],
+          row.teamId
+        ).deep.equals(
+          majors ? [3, counts?.home, counts?.away] : Array(3).fill(undefined)
+        )
+        if (majors)
+          expect(
+            Math.abs((counts?.home ?? 0) - (counts?.away ?? 0)),
+            row.teamId
+          ).equals(1)
+      }
+    }
+  })
+
+  it('spreads three leagues’ crossovers over both other divisions', async function () {
+    const run = manyLeagues([4, 4, 4], 6, 4)
+    const { options } = await build(run)
+    const [best] = options
+    expect(best.unmet).deep.equals([])
+    const teams = crossoversOf(run, best)
+    for (const { participants } of run.divisions)
+      for (const team of participants) {
+        expect(teams.get(team), team).deep.equals({
+          games: 6,
+          home: 2,
+          away: 2
+        })
+        const opponents = best.games
+          .filter(
+            game =>
+              game.groupId != null &&
+              [game.homeTeamId, game.awayTeamId].includes(team)
+          )
+          .map(game =>
+            game.homeTeamId === team ? game.awayTeamId : game.homeTeamId
+          )
+        expect(new Set(opponents).size, team).equals(4)
+        for (const other of run.divisions)
+          if (!other.participants.includes(team))
+            expect(
+              opponents.filter(each => other.participants.includes(each)),
+              team
+            ).length(2)
+      }
+  })
+
+  it('names a league’s team short of crossovers under its own division, with the group', async function () {
+    const run = twoLeagues(5, 3)
+    // Westside hosts nothing and Eastside opens for two Saturday mornings.
+    run.divisions[0].settings.endsOn = '2027-03-13'
+    run.divisions[2].settings.startsOn = '2027-03-13'
+    const result = await build(run)
+    const [option] = result.options
+    crossoversOf(run, option)
+    const lines = option.unmet.filter(line => line.groupId != null)
+    expect(lines).length.greaterThan(0)
+    const [causes] = result.causes
+    option.unmet.forEach((line, i) => {
+      const cause = causes[i]
+      if (!('groupId' in cause)) return
+      const team = cause.teamId
+      expect(line.groupId).equals('grp_majors')
+      expect(line.divisionId).equals(
+        run.divisions.find(each => each.participants.includes(team))?.id
+      )
+      expect(line.message.startsWith(`Majors: ${run.teamNames[team]} `)).equals(
+        true
+      )
+    })
+    expect(result.groups?.[0].placed).lessThan(6)
+  })
+
+  it('refuses more interleague games than a division’s games, naming the league’s division', async function () {
+    const run = twoLeagues()
+    run.divisions[2].settings.regularGames = 2
+    expect(await buildSchedule({ input: run })).deep.equals(
+      failure(
+        'blocked',
+        'Eastside_Majors: 3 interleague games are more than the 2 games each team plays'
+      )
+    )
+  })
+
+  it('counts the largest run of three leagues as runColumns does, and refuses a fourth league’s', async function () {
+    for (const [sizes, columns] of [
+      [[10, 10, 10], 245_700],
+      [[10, 10, 10, 10], 447_600]
+    ] as const) {
+      const run = manyLeagues([...sizes], 12, 4, 8)
+      expect(runColumns(run)).equals(columns)
+      const result = await buildSchedule({
+        input: run,
+        maxColumns: Math.min(400_000, columns - 1)
+      })
+      expect(result).include({ kind: 'failure', failure: 'broken', columns })
+    }
+  })
+
+  it('sends the leagues, the groups and every league’s zones', function () {
+    const run = twoLeagues()
+    const [first, ...others] = run.fields
+    const eastern = { ...first.availability, timezone: 'America/New_York' }
+    const sent = JSON.parse(
+      JSON.stringify(
+        wireRequest({
+          input: {
+            ...run,
+            fields: [
+              { ...first, availabilityByLeague: [first.availability, eastern] },
+              ...others
+            ]
+          }
+        })
+      )
+    )
+    expect(sent.input.leagues).deep.equals(['lea_west', 'lea_east'])
+    expect(sent.input.groups).deep.equals(run.groups)
+    expect(
+      sent.input.divisions.map((each: { league: number }) => each.league)
+    ).deep.equals([0, 0, 1, 1])
+    expect(sent.input.fields[1].availabilityByLeague).deep.equals([
+      others[0].availability,
+      null
+    ])
+    expect(Object.keys(sent.offsets).sort()).deep.equals([
+      'America/Chicago',
+      'America/New_York'
+    ])
+    // A run of one league sends none of it, and its result has no groups.
+    const plain = wireRequest({ input: input() })
+    expect(plain.input).not.have.any.keys('leagues', 'groups')
+  })
+
+  it('words a group’s unmet lines, each under its team’s own league’s division', function () {
+    const run = twoLeagues()
+    const line = {
+      groupId: 'grp_majors',
+      divisionId: 'sea_Westside_Majors',
+      teamId: 'tem_Westside_Majors_1'
+    }
+    const unmet = [
+      ...[
+        'noSharedTimes',
+        'tooFewOpponents',
+        'oddTotal',
+        'crossoverTime',
+        'timeLimit',
+        'totalReached'
+      ].map(rule => ({
+        ...line,
+        kind: 'interleague',
+        wanted: 3,
+        placed: 2,
+        rule
+      })),
+      { ...line, kind: 'homeAway', home: 3, away: 0, rule: 'hosting' }
+    ]
+    const text = JSON.stringify({
+      kind: 'options',
+      options: [{ games: [], fairness: [], reasons: [], unmet, score: [] }],
+      blocking: null
+    })
+    const read = (changes: Partial<EngineInput> = {}): Built => {
+      const result = readResult(text, { ...run, ...changes })
+      if (result.kind !== 'options') throw new Error(result.message)
+      return result
+    }
+    const result = read()
+    const lines = result.options[0].unmet
+    expect(lines[0]).deep.equals({
+      divisionId: 'sea_Westside_Majors',
+      groupId: 'grp_majors',
+      message: 'Majors: Westside Majors 1 got 2 of 3 interleague games',
+      cause: 'its open dates and the other divisions’ field times never overlap'
+    })
+    expect(lines[4].cause).equals(TIME_LIMIT_CAUSE)
+    expect(lines[5].cause).equals(
+      'the games already scheduled leave no room for more in its total'
+    )
+    expect(lines[6]).include({
+      message:
+        'Majors: Westside Majors 1 has 3 home and 0 away interleague games',
+      cause: 'the open field times allow no even split of home and away games'
+    })
+    expect(new Set(lines.map(each => each.cause)).size).equals(7)
+    expect(result.causes[0][2]).deep.equals({
+      ...line,
+      kind: 'interleague',
+      rule: 'oddTotal'
+    })
+    expect(result).not.have.property('groups')
+    expect(engineResult(result)).not.have.property('groups')
+    // A group with no name goes by its divisions'; an unknown team by its id.
+    const [group] = run.groups ?? []
+    const { name: _, ...unnamed } = group
+    expect(
+      read({ groups: [unnamed], teamNames: {} }).options[0].unmet[0].message
+    ).equals(
+      'Westside_Majors / Eastside_Majors: tem_Westside_Majors_1 got 2 of 3 interleague games'
+    )
   })
 })
 
@@ -2162,6 +2379,7 @@ describe('the C++ engine’s wrapper', function () {
     const names = input().teamNames
     const lines = [
       reasonLine({ term: 'unplaced', more: 2 }, names),
+      reasonLine({ term: 'fieldRank' }, names),
       reasonLine({ term: 'doubleheaders', more: 1 }, names),
       reasonLine({ term: 'preference' }, names),
       reasonLine(
@@ -2183,10 +2401,12 @@ describe('the C++ engine’s wrapper', function () {
       reasonLine({ term: 'gap', teamId: 'tem_new', days: null }, names),
       reasonLine({ term: 'scarcity', more: 1 }, names),
       reasonLine({ term: 'scarcity', more: 0 }, names),
+      reasonLine({ term: 'crossSpread', more: 2 }, names),
       reasonLine({ term: 'balanced' }, names)
     ]
     expect(lines).deep.equals([
       '2 more games left unplaced',
+      'uses lower-priority fields',
       '1 more doubleheader',
       'More games fall outside the preferred part of the week',
       'Demo Hawks plays 3 of its 3 games in the evening',
@@ -2196,6 +2416,7 @@ describe('the C++ engine’s wrapper', function () {
       'tem_new goes -Infinity days without a game',
       '1 more game on fields other divisions also need',
       'more use of fields other divisions also need',
+      '2 more interleague games in a week that already has one',
       'Just as balanced as Option 1, at other dates and times'
     ])
     const read = readResult(
@@ -2493,3 +2714,144 @@ const CANCELED_RESULT = {
   failure: 'canceled',
   message: 'The build was canceled'
 }
+
+describe('the C++ engine: field priorities', function () {
+  const saturday = hoursOn([6], '08:00', '09:40')
+  const oak = (id: string, name: string): EngineInput['fields'][number] =>
+    field({
+      id,
+      name,
+      availability: { ...field().availability, hours: saturday }
+    })
+  // 10U Majors and 12U Majors, a game each, with one slot on each field.
+  const majors = (
+    id: string,
+    participants: string[],
+    fieldRanks?: Record<string, number>
+  ): EngineInput['divisions'][number] =>
+    division(
+      {
+        fieldIds: ['fld_north', 'fld_south'],
+        regularGames: 1,
+        startsOn: '2027-03-06',
+        endsOn: '2027-03-06',
+        windows: [{ from: '2027-03-06', hours: saturday }],
+        ...(fieldRanks != null && { fieldRanks })
+      },
+      { id, name: id, participants }
+    )
+  const run = (
+    tens?: Record<string, number>,
+    twelves?: Record<string, number>
+  ): EngineInput =>
+    input({
+      divisions: [
+        majors('sea_10u', ['tem_hawks', 'tem_owls'], tens),
+        majors('sea_12u', ['tem_foxes', 'tem_bears'], twelves)
+      ],
+      fields: [oak('fld_north', 'Oak North'), oak('fld_south', 'Oak South')]
+    })
+
+  it('10U and 12U Majors: the higher number has Oak North, with as many games', async function () {
+    const equal = await build(run())
+    const tens = await build(
+      run({ fld_north: 50, fld_south: 40 }, { fld_north: 20, fld_south: 10 })
+    )
+    const twelves = await build(
+      run({ fld_north: 20, fld_south: 10 }, { fld_north: 50, fld_south: 40 })
+    )
+    const placed = ({ options: [best] }: Built): Record<string, string> =>
+      Object.fromEntries(
+        best.games.map(game => [game.divisionId, String(game.fieldId)])
+      )
+    expect(equal.options[0].games).length(2)
+    expect(placed(tens)).deep.equals({
+      sea_10u: 'fld_north',
+      sea_12u: 'fld_south'
+    })
+    expect(placed(twelves)).deep.equals({
+      sea_10u: 'fld_south',
+      sea_12u: 'fld_north'
+    })
+  })
+
+  it('paused in the priorities: every game placed, going on to the same fields, used once and said', async function () {
+    // Three Saturdays of six slots a field for the 24 games of two divisions.
+    const long = hoursOn([6], '08:00', '18:00')
+    const teams = (id: string): string[] =>
+      Array.from({ length: 8 }, (_, i) => `tem_${id}_${i}`)
+    const league = (
+      id: string,
+      fieldRanks: Record<string, number>
+    ): EngineInput['divisions'][number] =>
+      division(
+        {
+          fieldIds: ['fld_north', 'fld_south'],
+          regularGames: 3,
+          startsOn: '2027-03-06',
+          endsOn: '2027-03-20',
+          windows: [{ from: '2027-03-06', hours: long }],
+          fieldRanks
+        },
+        { id, name: id, participants: teams(id) }
+      )
+    const wide = (id: string): EngineInput['fields'][number] =>
+      field({
+        id,
+        name: id,
+        availability: { ...field().availability, hours: long }
+      })
+    const request = input({
+      divisions: [
+        league('sea_10u', { fld_north: 50, fld_south: 10 }),
+        league('sea_12u', { fld_north: 40, fld_south: 30 })
+      ],
+      fields: [wide('fld_north'), wide('fld_south')]
+    })
+    const northern = ({ options: [best] }: Built): number =>
+      best.games.filter(
+        game => game.divisionId === 'sea_10u' && game.fieldId === 'fld_north'
+      ).length
+    const free = await build(request)
+    expect(free.options[0].games).length(24)
+    expect(northern(free)).equals(12)
+    // No time at all: every check of the solver's is a limit.
+    const answered = async (
+      used: boolean
+    ): Promise<{ built: Built; events: EngineEvent[] }> => {
+      const events: EngineEvent[] = []
+      const result = await buildSchedule(
+        { input: request, limitMs: 0 },
+        {
+          onProgress: event => events.push(event),
+          onLimit: ({ stage }) =>
+            used && stage === 'fieldPriority' ? 'use' : 'continue'
+        }
+      )
+      if (result.kind !== 'options') throw new Error(result.message)
+      return { built: result, events }
+    }
+    const asked = (events: EngineEvent[]): EngineLimit[] =>
+      events.flatMap(event =>
+        event.kind === 'limit' && event.stage === 'fieldPriority' ? [event] : []
+      )
+    const unfinished = (events: EngineEvent[]): string[] =>
+      events.flatMap(event =>
+        event.kind === 'phase' && event.detail?.unfinished === true
+          ? [event.phase]
+          : []
+      )
+    const going = await answered(false)
+    expect(going.built.options[0].games).length(24)
+    expect(northern(going.built)).equals(12)
+    expect(asked(going.events).length).greaterThan(0)
+    for (const limit of asked(going.events))
+      expect(limit).include({ bestGames: 24, boundGames: 24 })
+    expect(unfinished(going.events)).deep.equals([])
+    const used = await answered(true)
+    expect(used.built.options[0].games).length(24)
+    expect(used.built.provenOptimal).equals(true)
+    expect(asked(used.events)).length(1)
+    expect(unfinished(used.events)).deep.equals(['fieldPriority'])
+  })
+})

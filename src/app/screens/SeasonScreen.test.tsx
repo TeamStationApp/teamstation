@@ -262,9 +262,13 @@ interface Moves {
   settings: string[]
   creates: Array<[GroupRef, string]>
   links: GroupLinkChoice[]
+<<<<<<< origin/develop
   schedulers: GroupRef[]
   players: string[]
   programs: Array<[string, GroupRef, string]>
+=======
+  schedulers: Array<[GroupRef, string]>
+>>>>>>> paul/schedulingImprovements
 }
 function screen(
   f: Fake,
@@ -289,7 +293,9 @@ function screen(
           }
           onDrafts={(ref, id) => moves.programs.push(['drafts', ref, id])}
           onAutoScheduler={
-            scheduler ? ref => moves.schedulers.push(ref) : undefined
+            scheduler
+              ? (ref, id) => moves.schedulers.push([ref, id])
+              : undefined
           }
         />
       </SceneShownProvider>
@@ -397,7 +403,10 @@ describe('the Season screen', () => {
     await press(PLAYERS)
     expect(moves.players).deep.equals(['szn_spring'])
     await press(AUTO_SCHEDULER)
-    expect(moves.schedulers).deep.equals([{ kind: 'league', id: league.id }])
+    // On the season it was opened from.
+    expect(moves.schedulers).deep.equals([
+      [{ kind: 'league', id: league.id }, 'szn_spring']
+    ])
   })
 
   it('offers a visitor no gear, no menu, no Sort, no Players and no Auto-Scheduler', async () => {
@@ -1065,6 +1074,7 @@ describe('the Season screen', () => {
 
   it('wakes for nothing outside a drag', async () => {
     const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+<<<<<<< origin/develop
     const { setInterval: set, clearInterval: clear } = globalThis
     /** Those running: jsdom keeps its animation frames by one too. */
     const running = new Set<unknown>()
@@ -1074,6 +1084,14 @@ describe('the Season screen', () => {
       running.add(timer)
       started++
       return timer
+=======
+    const set = globalThis.setInterval
+    // Where each was started, so that a failure names what wakes.
+    const timers: Array<string | undefined> = []
+    globalThis.setInterval = ((...args: Parameters<typeof set>) => {
+      timers.push(new Error('a timer').stack)
+      return set(...args)
+>>>>>>> paul/schedulingImprovements
     }) as typeof set
     globalThis.clearInterval = ((timer: ReturnType<typeof set>) => {
       running.delete(timer)
@@ -1081,6 +1099,7 @@ describe('the Season screen', () => {
     }) as typeof clear
     try {
       await mount(f)
+<<<<<<< origin/develop
       // The page has faded in; what faded out is then taken away, which asks
       // for one frame more. After that nothing runs, and nothing starts again.
       await settle(300)
@@ -1089,6 +1108,9 @@ describe('the Season screen', () => {
       started = 0
       await settle(300)
       expect(started).equals(0)
+=======
+      expect(timers.join('\n')).equals('')
+>>>>>>> paul/schedulingImprovements
     } finally {
       globalThis.setInterval = set
       globalThis.clearInterval = clear

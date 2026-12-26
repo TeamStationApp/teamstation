@@ -161,6 +161,7 @@ import { migration139ScheduleSends } from './139scheduleSends'
 import { migration140ScheduleSummaryTeams } from './140scheduleSummaryTeams'
 import { migration141VenueMainFields } from './141venueMainFields'
 import { migration142OpenByDefault } from './142openByDefault'
+<<<<<<< origin/develop
 import { migration145AccountMerges } from './145accountMerges'
 import { migration146TessClearing } from './146tessClearing'
 import { migration147TessChat } from './147tessChat'
@@ -176,6 +177,15 @@ import { migration156SeasonsToDivisions } from './156seasonsToDivisions'
 import { migration157ThinSeasons } from './157thinSeasons'
 import { migration158SeasonPlayers } from './158seasonPlayers'
 import { migration159SeasonDraftsAssessments } from './159seasonDraftsAssessments'
+=======
+import { migration143SeasonsToDivisions } from './143seasonsToDivisions'
+import { migration144ThinSeasons } from './144thinSeasons'
+import { migration145PracticeWindows } from './145practiceWindows'
+import { migration146FieldRanks } from './146fieldRanks'
+import { migration147CrossSchedule } from './147crossSchedule'
+import { migration148CrossDivisionGames } from './148crossDivisionGames'
+import { migration149ScheduleIndexes } from './149scheduleIndexes'
+>>>>>>> paul/schedulingImprovements
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -341,6 +351,7 @@ export const migrations: Migration[] = [
   migration140ScheduleSummaryTeams,
   migration141VenueMainFields,
   migration142OpenByDefault,
+<<<<<<< origin/develop
   migration145AccountMerges,
   migration146TessClearing,
   migration147TessChat,
@@ -356,4 +367,13 @@ export const migrations: Migration[] = [
   migration157ThinSeasons,
   migration158SeasonPlayers,
   migration159SeasonDraftsAssessments
+=======
+  migration143SeasonsToDivisions,
+  migration144ThinSeasons,
+  migration145PracticeWindows,
+  migration146FieldRanks,
+  migration147CrossSchedule,
+  migration148CrossDivisionGames,
+  migration149ScheduleIndexes
+>>>>>>> paul/schedulingImprovements
 ]

@@ -5,7 +5,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Keyboard, Platform, View } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
+import { EasedHolds } from './EasedHolds'
 import {
+<<<<<<< origin/develop
+=======
+  GridNumberCell,
+  KEYBOARD_GAP,
+>>>>>>> paul/schedulingImprovements
   nextGridCell,
   NUMBER_COLUMNS,
   type NumberColumn,
@@ -19,8 +25,7 @@ type Values = Record<string, Record<NumberColumn, number>>
 const TITLES: Record<NumberColumn, string> = {
   gameMinutes: 'Game MINS',
   bufferMinutes: 'Between MINS',
-  regularGames: '# Regular',
-  exhibitionGames: '# Exhibition',
+  regularGames: '# Total',
   maxGamesOnWeekdays: 'Max weekday games',
   maxGamesOnWeekend: 'Max weekend games'
 }
@@ -30,7 +35,6 @@ const START: Values = {
     gameMinutes: 90,
     bufferMinutes: 10,
     regularGames: 4,
-    exhibitionGames: 1,
     maxGamesOnWeekdays: 1,
     maxGamesOnWeekend: 2
   },
@@ -38,7 +42,6 @@ const START: Values = {
     gameMinutes: 60,
     bufferMinutes: 5,
     regularGames: 8,
-    exhibitionGames: 0,
     maxGamesOnWeekdays: 0,
     maxGamesOnWeekend: 1
   }
@@ -200,7 +203,74 @@ describe('the grid’s spreadsheet number cells', () => {
     return found!
   }
 
+  it('draws a cell not asked to be steady as it always has, in one step, inside eased buttons or out of them', async () => {
+    const draw = async (open: boolean): Promise<HTMLElement[]> => {
+      const cell = (
+        <GridNumberCell
+          label="Games"
+          testID="grid-cell-plain"
+          value={4}
+          style={{ width: 80 }}
+          textStyle={{ fontSize: 15 }}
+          editing={
+            open
+              ? { ref: React.createRef(), value: '4', onChangeText: () => {} }
+              : undefined
+          }
+          onOpen={() => undefined}
+        />
+      )
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <p>{cell}</p>
+            <EasedHolds>
+              <p>{cell}</p>
+            </EasedHolds>
+          </ThemeProvider>
+        )
+      })
+      return [...document.querySelectorAll('p')]
+    }
+    await mount()
+    for (const host of await draw(false)) {
+      // The button itself, in no box of its own.
+      expect(host.children).length(1)
+      const button = host.children[0] as HTMLElement
+      expect(button.dataset.testid).equals('grid-cell-plain')
+      expect(getComputedStyle(button).width).equals('80px')
+      expect(button.style.opacity).equals('')
+      expect(host.textContent).equals('4')
+    }
+    for (const host of await draw(true)) {
+      expect(host.children).length(1)
+      const box = getComputedStyle(host.children[0])
+      expect([box.width, box.alignSelf, box.paddingTop]).deep.equals([
+        '80px',
+        'stretch',
+        '4px'
+      ])
+      expect(host.children[0].children).length(1)
+      const field = host.querySelector('input')!
+      const style = getComputedStyle(field)
+      expect([
+        style.position,
+        style.width,
+        style.borderTopWidth,
+        style.paddingLeft
+      ]).deep.equals(['static', '100%', '1px', '4px'])
+    }
+  })
+
   it('moves row by row through the number cells, and stops at the ends', () => {
+    // # Total is followed by the weekly maxima: no exhibition column.
+    expect(NUMBER_COLUMNS).deep.equals([
+      'gameMinutes',
+      'bufferMinutes',
+      'regularGames',
+      'maxGamesOnWeekdays',
+      'maxGamesOnWeekend'
+    ])
     const ids = ['a', 'b']
     expect(
       nextGridCell(
@@ -244,6 +314,34 @@ describe('the grid’s spreadsheet number cells', () => {
     ).equals(undefined)
   })
 
+  it('passes over a cell that cannot be opened', () => {
+    const next = (
+      direction: 'next' | 'previous',
+      canOpen: (cell: { divisionId: string }) => boolean
+    ): unknown =>
+      nextGridCell(
+        {
+          divisionId: direction === 'next' ? 'sea_a' : 'sea_c',
+          column: 'gameMinutes'
+        },
+        ['sea_a', 'sea_b', 'sea_c'],
+        ['gameMinutes'],
+        direction,
+        canOpen
+      )
+    const notB = ({ divisionId }: { divisionId: string }): boolean =>
+      divisionId !== 'sea_b'
+    expect(next('next', notB)).deep.equals({
+      divisionId: 'sea_c',
+      column: 'gameMinutes'
+    })
+    expect(next('previous', notB)).deep.equals({
+      divisionId: 'sea_a',
+      column: 'gameMinutes'
+    })
+    expect(next('next', () => false)).equals(undefined)
+  })
+
   it('refuses numbers outside each column’s range and step', () => {
     expect(numberRefusal('gameMinutes', 'Game MINS', '47')).equals(
       'Game MINS: choose 30 to 600, in 5-minute steps.'
@@ -254,13 +352,13 @@ describe('the grid’s spreadsheet number cells', () => {
     expect(numberRefusal('bufferMinutes', 'Between MINS', '0')).equals(
       undefined
     )
-    expect(numberRefusal('regularGames', '# Regular', '0')).equals(undefined)
-    expect(numberRefusal('regularGames', '# Regular', '')).equals(
-      '# Regular: choose 0 to 200.'
+    expect(numberRefusal('regularGames', '# Total', '0')).equals(undefined)
+    expect(numberRefusal('regularGames', '# Total', '')).equals(
+      '# Total: choose 0 to 200.'
     )
-    expect(numberRefusal('exhibitionGames', '# Exhibition', '201')).equals(
-      '# Exhibition: choose 0 to 200.'
-    )
+    expect(
+      numberRefusal('maxGamesOnWeekdays', 'Max weekday games', '201')
+    ).equals('Max weekday games: choose 0 to 200.')
   })
 
   it('opens a tapped cell with its whole number selected, and typing replaces it', async () => {
@@ -416,15 +514,15 @@ describe('the grid’s spreadsheet number cells', () => {
     await tap('a', 'regularGames')
     await fill('')
     await key('Enter')
-    expect(alert()).equals('# Regular: choose 0 to 200.')
+    expect(alert()).equals('# Total: choose 0 to 200.')
     await fill('0')
     expect(alert()).equals('')
     await key('Enter')
-    await tap('a', 'exhibitionGames')
+    await tap('a', 'maxGamesOnWeekdays')
     await fill('201')
     await blur()
-    expect(alert()).equals('# Exhibition: choose 0 to 200.')
-    selected('a', 'exhibitionGames')
+    expect(alert()).equals('Max weekday games: choose 0 to 200.')
+    selected('a', 'maxGamesOnWeekdays')
     expect(writes).deep.equals([['a', 'regularGames', 0]])
   })
 

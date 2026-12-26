@@ -417,6 +417,13 @@ export interface GamesTable {
   field_size: Generated<string | null>
   /** The Auto-Scheduler preview the game was published from. */
   schedule_preview_id: Generated<string | null>
+  /**
+   * The away team's division, on a game the Auto-Scheduler placed between
+   * two divisions; its own is its home team's. Null on every other game.
+   */
+  cross_division_id: Generated<string | null>
+  /** Whether such a game counts in both divisions, or only in its own. */
+  counts_in_both: Generated<boolean>
 }
 
 /**
@@ -1366,13 +1373,14 @@ export interface DivisionTeamFlagsTable {
 export interface DivisionPracticeSettingsTable {
   division_id: string
   field_ids: Generated<string[]>
-  practice_minutes: Generated<number>
-  same_slot: Generated<boolean>
-  /** How many other teams of the division may share one practice slot, 0 to 4. */
-  share_teams: Generated<number>
+  /** The date windows, each with its practice length, same day and sharing. */
   blocks: ColumnType<unknown, string | undefined, string>
   blackouts: CalendarDates
   timed_blackouts: ColumnType<unknown, string | undefined, string>
+  /** Teams' preferred practice times, by team id. */
+  team_preferences: ColumnType<unknown, string | undefined, string>
+  /** The division's priority on each field for practices, by field id. */
+  field_ranks: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 
@@ -1395,6 +1403,8 @@ export interface DivisionScheduleSettingsTable {
   timed_blackouts: ColumnType<unknown, string | undefined, string>
   /** A list of window periods (`src/common/divisionScheduling.ts`). */
   windows: ColumnType<unknown, string | undefined, string>
+  /** The division's priority on each field for games, by field id. */
+  field_ranks: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 
@@ -1416,10 +1426,15 @@ export interface LeagueScheduleSetupsTable {
   field_ids: Generated<string[]>
   /** Fields added from other venues, listed whether chosen or not. */
   added_field_ids: Generated<string[]>
+  /**
+   * What the league's next schedule takes in beside its own season
+   * (`147crossSchedule`): `CrossSchedule`, or `{}` until one is saved.
+   */
+  cross_schedule: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
   /**
    * A test server's limit on the device solver's time for this league's
-   * builds (`125solverLimit`); null keeps the two minutes.
+   * builds (`125solverLimit`); null keeps the limit sized to the build.
    */
   solver_limit_ms: Generated<number | null>
 }

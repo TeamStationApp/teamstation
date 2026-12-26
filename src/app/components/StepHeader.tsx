@@ -14,7 +14,8 @@ export interface StepHeaderProps extends Pick<
  * The header of a section on a screen that is worked through in steps:
  * `Step 2: Blackout dates`, or the title alone for a section that is not one
  * of them. Both are drawn as written, so a screen's numbered and unnumbered
- * headers read as one kind.
+ * headers read as one kind. A title or a count that changes, as a step takes
+ * its number, crosses to the new one where it stands.
  */
 export function StepHeader({
   step,
@@ -26,6 +27,7 @@ export function StepHeader({
       {...section}
       title={step == null ? title : `Step ${step}: ${title}`}
       uppercase={false}
+      crosses
     />
   )
 }

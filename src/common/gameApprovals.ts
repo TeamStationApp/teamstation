@@ -98,8 +98,19 @@ export function asGameScheduling(raw: unknown): ReturnType<
   typeof asGameSchedulingBase
 > & {
   field?: GameFieldSummary | null
+  /**
+   * For a game between two divisions of a run, the division it is not filed
+   * in, whose administrators approve too. Older servers send none.
+   */
+  crossDivisionId?: string
 } {
-  const scheduling = asGameSchedulingBase(raw)
+  const scheduling = {
+    ...asGameSchedulingBase(raw),
+    ...(isRecord(raw) &&
+      typeof raw.crossDivisionId === 'string' && {
+        crossDivisionId: raw.crossDivisionId
+      })
+  }
   if (!isRecord(raw) || raw.field === undefined) return scheduling
   return {
     ...scheduling,
@@ -164,6 +175,13 @@ export interface GameRequestTerms {
    * server when it publishes a preview; a client can't send it.
    */
   schedulePreviewId?: string
+  /**
+   * The away team's division, for a crossover the Auto-Scheduler placed
+   * between two divisions, and whether it counts in both. Set only by the
+   * server; a client can't send them.
+   */
+  crossDivisionId?: string
+  countsInBoth?: boolean
   /**
    * A scorekeeper's swap of home and away, accepted as it was sent, with no
    * scheduling authority asked for. Set only by the server; a client can't

@@ -6,9 +6,19 @@ import type { ApiKeyArea, ApiKeyPermission } from '../../common/apiKeys'
  * area's routes; `<area>:write` may send `POST`, `PUT`, `PATCH` and `DELETE`.
  * Each entry is `METHOD path` in the OpenAPI spelling, below `/api/v1`.
  *
+<<<<<<< origin/develop
  * `apiKeyFamilies.test.ts` holds every entry to a route the server mounts,
  * and every mounted route to exactly one place: a family here, `ANY_READ`,
  * `KEYLESS` or `KEPT_REFUSED`. A new route in none of them fails it.
+=======
+ * Left out on purpose, so a key is refused them: the password, deleting the
+ * account, catalog pictures, onboarding, follows, notifications, invites,
+ * join codes, people-role management, venues, a league's use of a Google
+ * place (which adds a venue), locations, parent links, relationship requests,
+ * live streams, video and media, the Director and its uploads, device event
+ * control, node administration, walk-up songs, narrations, chat, push
+ * registrations, Tess, OAuth approvals, and the account's own API keys.
+>>>>>>> paul/schedulingImprovements
  */
 export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
   account: [

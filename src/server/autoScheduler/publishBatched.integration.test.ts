@@ -24,6 +24,7 @@ import {
   DIVISION_TIMEZONE,
   G1
 } from '../../test/autoSchedulerFixture'
+import { leagueRunWorld } from '../../test/leagueRunWorld'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
@@ -369,6 +370,34 @@ describe('a batched publication against one game at a time', function () {
     expectAlike(both)
   })
 
+  it('writes and announces the same for a run of two leagues, its crossovers in both divisions', async () => {
+    const original = name('run')
+    const w = await leagueRunWorld(admin, original, {
+      leagues: ['Westside', 'Eastside']
+    })
+    const db = open(original)
+    try {
+      await completePreview(db, w.actor, w.previewId, w.result, w.clock)
+    } finally {
+      await db.destroy()
+    }
+    const copy = name('run_copy')
+    await copyDatabase(admin, original, copy)
+    const both = await publishBoth(
+      { perGame: original, batched: copy },
+      async (db, oneByOne) =>
+        await publishPreview(db, w.actor, w.previewId, 0, w.clock, {
+          oneByOne
+        })
+    )
+    expectAlike(both)
+    expect(
+      both.batched.rows.games.filter(row =>
+        row.includes('"counts_in_both":true')
+      )
+    ).length(10)
+  })
+
   describe('in the scheduler world', () => {
     let w: SchedulerWorld | undefined
     afterEach(async () => {
@@ -385,7 +414,7 @@ describe('a batched publication against one game at a time', function () {
         101,
         'POST',
         `/leagues/${w!.fx.f.leagueA}/schedule-previews/preparations`,
-        body
+        { supportsRunInput: true, ...(body as object) }
       )
       expect(built.status).equals(201)
       return built.body

@@ -164,6 +164,77 @@ const venue = (): string =>
 
 describe('game settings in the shared game scene', () => {
   afterEach(unmount)
+  describe('on a crossover, which takes an administrator of both its divisions', () => {
+    /**
+     * The Hawks' game with the Eagles, who play in the Hawks' division too
+     * unless `north` leaves them out.
+     */
+    const crossover = (
+      administers: string[],
+      cross: { crossDivisionId?: string } = {
+        crossDivisionId: 'division_south'
+      },
+      north = [home, away, replacement]
+    ): ReturnType<typeof fixture> => {
+      const f = fixture([])
+      f.client.gameScheduling = async () =>
+        asGameScheduling({
+          game: { ...game, divisionId: 'division_north' },
+          version: 'a'.repeat(64),
+          canPropose: true,
+          withdrawTeamIds: [home.id],
+          administeredTeamIds: [home.id],
+          ...cross
+        })
+      const teams = f.client.group.bind(f.client)
+      f.client.group = async ref =>
+        ref.kind !== 'division'
+          ? await teams(ref)
+          : asGroupDetail({
+              nonMemberView: false,
+              group: { ...home, id: ref.id, kind: 'division' },
+              parents: [],
+              children: [],
+              competingTeams: ref.id === 'division_north' ? north : [away],
+              participatingDivisions: [],
+              staff: [],
+              games: [],
+              canManage: administers.includes(ref.id)
+            })
+      return f
+    }
+    const MUST = 'must approve changes.'
+
+    it('says the other side must approve to an admin of the home division alone', async () => {
+      await mount(crossover(['division_north']))
+      expect(text()).includes(MUST)
+    })
+
+    it('says so to an admin of the away division alone', async () => {
+      await mount(crossover(['division_south']))
+      expect(text()).includes(MUST)
+    })
+
+    it('asks nobody of an admin of both, whichever side each team is on', async () => {
+      await mount(
+        crossover(['division_north', 'division_south'], undefined, [home])
+      )
+      expect(text()).not.includes(MUST)
+      await press('Swap home and away')
+      expect(text()).not.includes(MUST)
+    })
+
+    it('goes by its own division once it no longer keeps its teams, as an ordinary game does', async () => {
+      await mount(crossover(['division_north'], {}))
+      expect(text()).not.includes(MUST)
+      await unmount()
+      await mount(crossover(['division_north']))
+      await change('Demo Eagles')
+      await press('Choose Demo Comets')
+      await settle()
+      expect(text()).not.includes(MUST)
+    })
+  })
   for (const status of ['declined', 'expired', 'withdrawn', 'superseded'])
     it(`keeps the draft and refuses success feedback when a lost-response retry finds its proposal ${status}`, async () => {
       const f = fixture([home.id])

@@ -19,7 +19,9 @@ import {
   canSeeGame,
   canSeeTeam,
   explicitRoleTeams,
+  GAME_SCOPE_COLUMNS,
   type GameScope,
+  gameScope,
   nonMemberTeam,
   roleScopesForUsers,
   type VisibleScopes,
@@ -585,15 +587,11 @@ export function attachGameSocket(
     connection.actor = authenticated
     const game = await db
       .selectFrom('games')
-      .select(['home_team_id', 'away_team_id', 'division_id'])
+      .select(GAME_SCOPE_COLUMNS)
       .where('id', '=', gameId)
       .executeTakeFirst()
     if (game == null) return undefined
-    const scope: GameScope = {
-      homeTeamId: game.home_team_id,
-      awayTeamId: game.away_team_id,
-      divisionId: game.division_id
-    }
+    const scope = gameScope(game)
     // Read fresh: a subscribe is the one time the answer is shown.
     connection.scopes = undefined
     connection.reading = undefined
@@ -1085,7 +1083,7 @@ export function attachGameSocket(
         ? undefined
         : await db
             .selectFrom('games')
-            .select(['home_team_id', 'away_team_id', 'division_id'])
+            .select(GAME_SCOPE_COLUMNS)
             .$if(forGroups, query =>
               query.select([
                 statDivision(sql.ref('games.home_team_id')).as(
@@ -1096,14 +1094,7 @@ export function attachGameSocket(
             )
             .where('id', '=', gameId)
             .executeTakeFirst()
-    const game: GameScope | undefined =
-      row == null
-        ? undefined
-        : {
-            homeTeamId: row.home_team_id,
-            awayTeamId: row.away_team_id,
-            divisionId: row.division_id
-          }
+    const game = row == null ? undefined : gameScope(row)
     // A socket that closed or changed its screen during that read is not
     // told, and does not stop the others being told.
     const holding = asked.filter(

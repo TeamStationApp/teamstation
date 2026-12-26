@@ -7,6 +7,7 @@ import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import { asSeasonDetail, type SeasonDetail } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { endLeavingDialogs } from '../../test/gameFormDom'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { SeasonSettingsScreen } from './SeasonSettingsScreen'
@@ -209,8 +210,12 @@ describe('Season settings', () => {
     expect(text()).includes('This cannot be undone.')
     expect(f.calls).deep.equals([])
     await press('Cancel')
+<<<<<<< origin/develop
     // The sheet slides back down before it goes.
     await settle(500)
+=======
+    await endLeavingDialogs()
+>>>>>>> paul/schedulingImprovements
     expect(text()).not.includes('Delete Spring 2027?')
     expect(f.calls).deep.equals([])
     // A refusal is said in the confirmation, which stays to try again.

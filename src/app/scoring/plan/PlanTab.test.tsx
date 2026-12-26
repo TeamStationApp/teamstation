@@ -15,6 +15,7 @@ import {
   DEFAULT_PLAYING_TIME_RULES,
   type PlayingTimeRules
 } from '../../../common/playingTimeRules'
+<<<<<<< origin/develop
 import { expectEases } from '../../../test/easedIn'
 import {
   endModalAnimations,
@@ -27,6 +28,9 @@ import {
   createModalPresence,
   ModalPresenceProvider
 } from '../../components/modalPresence'
+=======
+import { endLeavingDialogs } from '../../../test/gameFormDom'
+>>>>>>> paul/schedulingImprovements
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { PLAN_REFUSAL_MS } from './PlanCell'
 import {
@@ -1449,7 +1453,11 @@ describe('the game plan tab', function () {
         node => node.textContent === 'Cancel'
       )!
     )
+<<<<<<< origin/develop
     await sheetsGone()
+=======
+    await endLeavingDialogs()
+>>>>>>> paul/schedulingImprovements
     expect(
       document.querySelector('[aria-label="Clear the whole plan?"]')
     ).equals(null)
@@ -1555,7 +1563,11 @@ describe('the game plan tab', function () {
       'Cancel'
     ])
     await press(actions().find(node => node.textContent === 'Cancel')!)
+<<<<<<< origin/develop
     await sheetsGone()
+=======
+    await endLeavingDialogs()
+>>>>>>> paul/schedulingImprovements
     expect(document.querySelector('[aria-label="Delete inning 7?"]')).equals(
       null
     )

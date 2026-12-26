@@ -40,8 +40,9 @@ import {
  *   by name, B then C, until Sort, a drag and Done put C first.
  * - Demo Hawks join C, and Summer 2027 copies Spring 2027's divisions.
  *   Spring 2027's Season screen, the umpire priority screen, the League
- *   page's Divisions tab (with the league's Auto-Scheduler row) and Teams
- *   tab, Home and C's hero card all show one order and each division's season, and the season routes read the same.
+ *   page's Divisions tab (with no Auto-Scheduler row) and Teams tab, Home
+ *   and C's hero card all show one order and each division's season, and the
+ *   season routes read the same.
  * - A season date edit reaches C's dates, "From the season", until C
  *   overrides them; then a second edit reaches B and leaves C its own.
  * - A season with divisions cannot be deleted; an empty one can. The
@@ -750,6 +751,8 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
     () => document.querySelectorAll('[data-roster-grip]').length === 2,
     { timeout: 15000 }
   )
+  // The grips slide in as Sort starts: one still narrow is not under its press.
+  await web.m.waitForAnimationToEnd()
   await dragAbove(web, 'C', 'B')
   await press(web, { exact: ['Done'] })
   await web.page.waitForFunction(
@@ -933,8 +936,8 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
       divisionsTab.some(b => named(b, name)),
       `${name} on the Divisions tab`
     ).equals(true)
-  // The league's Auto-Scheduler, for its admins, under the tab's list.
-  expect(divisionsTab.some(b => b.label === AUTO_SCHEDULER)).equals(true)
+  // The Auto-Scheduler is on each season's page, not here.
+  expect(divisionsTab.some(b => b.label === AUTO_SCHEDULER)).equals(false)
   expect((await tabsOnTop(web)).selected).deep.equals(['Divisions'])
   // Down to the third season, with both pills above it still in the frame.
   await web.m.scrollUntilVisible({
@@ -961,28 +964,6 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
     }
   })
   await web.m.takeScreenshot(ctx.artifact('league-divisions-after.png'))
-
-  // Below the list, the league's Auto-Scheduler row, after its divisions.
-  await web.m.scrollUntilVisible({
-    element: { text: AUTO_SCHEDULER },
-    timeout: 15000
-  })
-  await web.m.waitForAnimationToEnd()
-  await ctx.checkpoint('league-auto-scheduler', {
-    expect: [{ text: AUTO_SCHEDULER }],
-    readBack: async () => {
-      const after = await web.page.evaluate((label: string) => {
-        const row = document.querySelector(`[aria-label="${label}"]`)!
-        const last = Array.from(
-          document.querySelectorAll('[aria-label="Open B"]')
-        ).pop()!
-        return Boolean(
-          last.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING
-        )
-      }, AUTO_SCHEDULER)
-      expect(after).equals(true)
-    }
-  })
 
   // Its Teams tab: Demo Hawks' chip names C with its season; Demo Regular's
   // season is named as it, so its chips name it alone.

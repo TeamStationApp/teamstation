@@ -48,11 +48,16 @@ describe('practice preparation calendar', () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: ['f', 'deleted', 'missing', 'main'],
-      practiceMinutes: 90,
-      sameSlot: false,
       blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
       blackouts: ['2027-03-08'],
-      timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
+      timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }],
+      // Two fields share the top number; a stored one that is gone counts
+      // for nothing.
+      fieldRanks: { f: 12.5, deleted: 40 },
+      teamPreferences: {
+        mine: [{ weekday: 2, on: true, start: '17:00', end: '19:00' }],
+        gone: [{ weekday: 3, on: true, start: '17:00', end: '19:00' }]
+      }
     }))
     const shared = {
       timezone: 'America/New_York',
@@ -240,6 +245,8 @@ describe('practice preparation calendar', () => {
           blackouts: ['2027-03-08'],
           timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
         })
+        // Each field's number in tenths, one with none as the lowest.
+        expect(input.divisions[0].fieldRanks).deep.equals({ f: 125, main: 10 })
         // Each practice's place is named with its venue, or by the venue alone.
         expect(input.fields.map(field => [field.id, field.name])).deep.equals([
           ['f', 'Example Park/North'],
@@ -268,10 +275,25 @@ describe('practice preparation calendar', () => {
           end,
           game: true
         })
-        const safe = practiceDeviceInput({
-          ...input,
-          gameDays: { ...input.gameDays, outside: ['2027-03-03'] },
-          gameDaysByTimezone: { UTC: { outside: ['2027-03-04'] } }
+        const safe = practiceDeviceInput(
+          {
+            ...input,
+            gameDays: { ...input.gameDays, outside: ['2027-03-03'] },
+            gameDaysByTimezone: { UTC: { outside: ['2027-03-04'] } }
+          },
+          130_000
+        )
+        expect(safe.solverLimitMs).equals(130_000)
+        // The device's alone: the snapshot keeps none.
+        expect(input).not.property('solverLimitMs')
+        // Each window's own settings, and the preferred times of its teams.
+        expect(safe.divisions[0].fieldRanks).deep.equals({ f: 125, main: 10 })
+        expect(safe.divisions[0].settings).not.property('fieldRanks')
+        expect(safe.divisions[0].settings.blocks).deep.equals(
+          input.divisions[0].settings.blocks
+        )
+        expect(safe.divisions[0].settings.teamPreferences).deep.equals({
+          mine: [{ weekday: 2, on: true, start: '17:00', end: '19:00' }]
         })
         expect(safe.headCoaches.mine).equals(safe.headCoaches['team:1'])
         expect(safe.headCoaches.mine).not.equals('u')
@@ -294,8 +316,6 @@ describe('practice preparation calendar', () => {
     ])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 60,
-      sameSlot: true,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -375,9 +395,6 @@ describe('practice preparation calendar', () => {
     }))
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
-      shareTeams: 1,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -476,7 +493,7 @@ describe('practice preparation calendar', () => {
         // The joined practice's team is named, though the build does not
         // schedule it.
         expect(teamNames).deep.equals({ mine: 'Hawks', joined: 'Owls' })
-        const device = practiceDeviceInput(input)
+        const device = practiceDeviceInput(input, 60_000)
         // The device reads the joined practice's team by a token; the
         // server's input keeps its id, which the preview names it by.
         expect(device.fieldBusy[0]).deep.equals({
@@ -498,8 +515,6 @@ describe('practice preparation calendar', () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 30,
-      sameSlot: false,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -526,8 +541,6 @@ describe('practice preparation calendar', () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: [],
-      practiceMinutes: 60,
-      sameSlot: false,
       blocks: [
         {
           from: '2027-03-01',
@@ -599,9 +612,6 @@ describe('practice preparation calendar', () => {
       mock.method(setup, 'divisionRows', async () => [ownDivision])
       mock.method(settings, 'practiceSettingsOf', async () => ({
         fieldIds: ['f'],
-        practiceMinutes: 90,
-        sameSlot: true,
-        shareTeams: 0,
         blocks: [],
         blackouts: [],
         timedBlackouts: []
@@ -731,7 +741,7 @@ describe('practice preparation calendar', () => {
         }
       ])
       // The device gets the tokens, and no other league's name or booking.
-      const sent = JSON.stringify(practiceDeviceInput(snap.input))
+      const sent = JSON.stringify(practiceDeviceInput(snap.input, 60_000))
       expect(sent).includes('soft:5')
       expect(sent).not.includes('Demo League')
       for (const key of ['owners', 'visitors', '"co"', 'hand-made'])

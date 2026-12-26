@@ -47,6 +47,7 @@ const summary: VenueSummary = {
   pendingClaim: false,
   claimed: false,
   group: 'unclaimed',
+  league: false,
   distanceKm: null
 }
 
@@ -158,6 +159,21 @@ describe('api client venues', () => {
     ])
   })
 
+  it('uses a Google place for a league by its id, with nothing to send', async () => {
+    const { api, calls } = client({
+      venueId: 'ven_1',
+      fieldId: 'fld_1',
+      fieldIds: ['fld_1']
+    })
+    expect(await api.usePlace('lea/a', 'google:pla/1')).deep.equals({
+      venueId: 'ven_1',
+      fieldId: 'fld_1'
+    })
+    expect(calls.map(call => [call.method, call.url, call.body])).deep.equals([
+      ['PUT', '/api/v1/leagues/lea%2Fa/places/google%3Apla%2F1/use', undefined]
+    ])
+  })
+
   it('reads every league’s times for a field, and the league a screen asks about', async () => {
     const times = {
       fieldName: 'Field 1',
@@ -239,3 +255,15 @@ async function assertRejects(promise: Promise<unknown>): Promise<void> {
   })
   expect(failed, 'a malformed answer is refused').equals(true)
 }
+
+describe('a league’s venues in the list', () => {
+  it('are asked for by the league, and told from the rest; an older server tells none', async () => {
+    const { league: _league, ...older } = summary
+    const { api, calls } = client({
+      items: [{ ...summary, league: true }, older]
+    })
+    const items = await api.venues({ query: ' Park ', leagueIds: ['lea a'] })
+    expect(items.map(item => item.league)).deep.equals([true, false])
+    expect(calls[0].url).equals('/api/v1/venues?query=Park&league=lea+a')
+  })
+})

@@ -1,3 +1,5 @@
+import { act } from 'react'
+
 /**
  * A clock a test turns by hand, for animations measured frame by frame.
  *
@@ -15,6 +17,8 @@ export interface FrameClock {
   /** Runs one frame, `ms` after the last: a late one, past 16. */
   frame: (ms: number) => void
   now: () => number
+  /** How many callbacks wait for the next frame. */
+  waiting: () => number
   /** The timestamps of every frame run so far. */
   frames: number[]
   restore: () => void
@@ -61,7 +65,11 @@ export function installFrameClock(start = 1000): FrameClock {
   return {
     frames,
     now: () => time,
+<<<<<<< origin/develop
     frame,
+=======
+    waiting: () => queue.size,
+>>>>>>> paul/schedulingImprovements
     advance(ms: number): void {
       const steps = Math.round(ms / FRAME_MS)
       for (let step = 0; step < steps; step++) frame(FRAME_MS)
@@ -78,6 +86,20 @@ export function installFrameClock(start = 1000): FrameClock {
       delete (performance as { now?: () => number }).now
     }
   }
+}
+
+/**
+ * Runs `ms` of a clock's frames under React's `act`, drawing after each what
+ * Reanimated changed in it.
+ */
+export async function runFrames(clock: FrameClock, ms: number): Promise<void> {
+  await act(async () => {
+    for (let passed = 0; passed < ms; passed += FRAME_MS) {
+      clock.advance(FRAME_MS)
+      // Reanimated draws a frame's values in a microtask of their own.
+      await Promise.resolve()
+    }
+  })
 }
 
 /** The x and y offsets of an element's inline `transform`, in px. */

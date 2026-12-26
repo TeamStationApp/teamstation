@@ -7,22 +7,50 @@ import {
   asObject,
   asOptional,
   asString,
-  asUnknown
+  asUnknown,
+  type Cleaner
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
 import type {
   EngineInput,
   EngineResult,
+  FairnessRow,
   PlannedGame,
-  ScheduleOption
+  ScheduleOption,
+  UnmetConstraint
 } from './autoScheduler/types'
+import {
+  asCrossSchedule,
+  type CrossGroup,
+  MAX_RUN_LEAGUES,
+  MAX_SETUP_DIVISIONS
+} from './divisionScheduling'
 import { isRecord } from './groupCreation'
 import type { EngineDecision, EngineEvent, EngineLimit } from './scheduler/wire'
+import { isSeasonId } from './seasons'
 import { asFieldSize, type FieldSize } from './venues'
 
 /** What happens to a division's upcoming games when a schedule is built. */
 export type ExistingGames = 'replace' | 'workAround'
+
+/** One league of a run: the season it is scheduled in, and its divisions. */
+export interface PreviewRunLeague {
+  leagueId: string
+  seasonId: string
+  divisionIds: string[]
+}
+
+/**
+ * The leagues a build schedules together, the one it is built for first, and
+ * the division groups whose teams play each other.
+ */
+export interface PreviewRun {
+  leagues: PreviewRunLeague[]
+  groups: CrossGroup[]
+  /** Whether a game between divisions counts in both. */
+  countInBoth: boolean
+}
 
 /** What a build asks for. */
 export interface PreviewRequest {
@@ -33,12 +61,17 @@ export interface PreviewRequest {
   /** Recalculating an open preview's option after rejecting or adding games. */
   fromPreviewId?: string
   option?: number
+  /**
+   * What it schedules; left out, the divisions its league has chosen, in any
+   * season, or a recalculated preview's own run.
+   */
+  run?: PreviewRun
 }
 
-function asIds(raw: unknown, what: string): string[] {
+function asIds(raw: unknown, what: string, max = 200): string[] {
   if (
     !Array.isArray(raw) ||
-    raw.length > 200 ||
+    raw.length > max ||
     raw.some(id => typeof id !== 'string' || id === '')
   )
     throw new TypeError(`Choose the ${what}`)
@@ -49,6 +82,38 @@ function asOptionIndex(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 2)
     throw new TypeError('Choose an option')
   return raw
+}
+
+function asRunLeague(raw: unknown): PreviewRunLeague {
+  if (!isRecord(raw) || typeof raw.leagueId !== 'string' || raw.leagueId === '')
+    throw new TypeError('Choose the leagues to schedule')
+  // Every league of a run is scheduled in one of its seasons.
+  if (!isSeasonId(raw.seasonId))
+    throw new TypeError('Every league in a schedule needs a season')
+  return {
+    leagueId: raw.leagueId,
+    seasonId: raw.seasonId,
+    divisionIds: asIds(raw.divisionIds, 'divisions', MAX_SETUP_DIVISIONS)
+  }
+}
+
+/** A run as a build sends it, checked for its shape alone. */
+export function asPreviewRun(raw: unknown): PreviewRun {
+  if (
+    !isRecord(raw) ||
+    !Array.isArray(raw.leagues) ||
+    raw.leagues.length === 0 ||
+    raw.leagues.length > MAX_RUN_LEAGUES
+  )
+    throw new TypeError(`Schedule 1 to ${MAX_RUN_LEAGUES} leagues together`)
+  const leagues = raw.leagues.map(asRunLeague)
+  if (new Set(leagues.map(league => league.leagueId)).size !== leagues.length)
+    throw new TypeError('Choose each league once')
+  const { groups, countInBoth } = asCrossSchedule({
+    groups: raw.groups,
+    countInBoth: raw.countInBoth
+  })
+  return { leagues, groups, countInBoth }
 }
 
 export function asPreviewRequest(raw: unknown): PreviewRequest {
@@ -74,6 +139,7 @@ export function asPreviewRequest(raw: unknown): PreviewRequest {
     request.fromPreviewId = raw.fromPreviewId
     request.option = asOptionIndex(raw.option)
   }
+  if (raw.run !== undefined) request.run = asPreviewRun(raw.run)
   if (
     request.mode === 'partial' &&
     request.teamIds == null &&
@@ -160,9 +226,33 @@ export function asPreviewEditsBody(raw: unknown): {
   }
 }
 
-const asWirePlannedGame = asObject({
+/** What was cleaned, without its optional keys that were not sent. */
+function sent<T extends object>(cleaned: T): Sent<T> {
+  // An answer has thousands of these, so none makes a list of its entries,
+  // and one that lacks nothing is not copied.
+  let whole = true
+  for (const key in cleaned) if (cleaned[key] === undefined) whole = false
+  if (whole) return cleaned
+  const present: Record<string, unknown> = {}
+  for (const key in cleaned)
+    if (cleaned[key] !== undefined) present[key] = cleaned[key]
+  return present as unknown as Sent<T>
+}
+/** Each key a cleaner may answer undefined for, left out instead. */
+type Sent<T> = {
+  [K in keyof T as undefined extends T[K] ? never : K]: T[K]
+} & {
+  [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<
+    T[K],
+    undefined
+  >
+}
+
+const asWireGame = asObject({
   key: asString,
   divisionId: asString,
+  /** A crossover's division group. */
+  groupId: asOptional(asString),
   homeTeamId: asString,
   awayTeamId: asString,
   exhibition: asBoolean,
@@ -171,31 +261,44 @@ const asWirePlannedGame = asObject({
   startAt: asString,
   endAt: asString
 })
+const asWirePlannedGame = (raw: unknown): PlannedGame => sent(asWireGame(raw))
 
 const asNullableNumber = asEither(asNull, asNumber)
 
-const asWireOption = asObject({
+const asWireFairness = asObject({
+  teamId: asString,
+  divisionId: asString,
+  regularGames: asNumber,
+  mornings: asNumber,
+  afternoons: asNumber,
+  evenings: asNumber,
+  weekdays: asArray(asNumber),
+  shortestGapDays: asNullableNumber,
+  longestGapDays: asNullableNumber,
+  doubleheaders: asNumber,
+  /** Its crossovers, at home and away; absent for a team in no group. */
+  interleague: asOptional(asNumber),
+  crossHome: asOptional(asNumber),
+  crossAway: asOptional(asNumber)
+})
+const asWireUnmet = asObject({
+  divisionId: asString,
+  /** The division group of a line about a team's crossovers. */
+  groupId: asOptional(asString),
+  message: asString,
+  cause: asString
+})
+
+/**
+ * An option as a device sends it and the server answers it. A preview stored
+ * before exhibition games left the Auto-Scheduler, or an answer that still
+ * carries their keys for installed apps, reads too: the keys are dropped.
+ */
+const asWireOption: Cleaner<ScheduleOption> = asObject({
   games: asArray(asWirePlannedGame),
-  fairness: asArray(
-    asObject({
-      teamId: asString,
-      divisionId: asString,
-      exhibitionTeam: asBoolean,
-      regularGames: asNumber,
-      exhibitionGames: asNumber,
-      mornings: asNumber,
-      afternoons: asNumber,
-      evenings: asNumber,
-      weekdays: asArray(asNumber),
-      shortestGapDays: asNullableNumber,
-      longestGapDays: asNullableNumber,
-      doubleheaders: asNumber
-    })
-  ),
+  fairness: asArray((raw): FairnessRow => sent(asWireFairness(raw))),
   reasons: asArray(asString),
-  unmet: asArray(
-    asObject({ divisionId: asString, message: asString, cause: asString })
-  ),
+  unmet: asArray((raw): UnmetConstraint => sent(asWireUnmet(raw))),
   score: asArray(asNumber)
 })
 
@@ -203,7 +306,51 @@ const asWireOption = asObject({
 export type PublishedState =
   'scheduled' | 'awaiting' | 'needsRescheduling' | 'rejected' | 'resolved'
 
-export const asSchedulePreview = asObject({
+const asWirePreviewDivision = asObject({
+  id: asString,
+  name: asString,
+  timezone: asString,
+  /** Its league, in a preview of several; left out otherwise. */
+  leagueId: asOptional(asString),
+  gameMinutes: asNumber,
+  /**
+   * The division's first day, `YYYY-MM-DD`. Optional, so an answer from a
+   * server that does not send it yet still reads; the weeks then count
+   * from the first game.
+   */
+  startsOn: asOptional(asString),
+  /**
+   * Every active team of the division. An answer also carries
+   * `exhibitionTeams` for installed apps, read as participants below.
+   */
+  participants: asArray(asString),
+  /**
+   * The fields the division selected. Optional, so an answer from a server
+   * that does not send it yet still reads; every field is offered then.
+   */
+  fieldIds: asOptional(asArray(asString))
+})
+
+/**
+ * A preview's division. A preview stored before exhibition games left the
+ * Auto-Scheduler kept its flagged teams in `exhibitionTeams`, apart from its
+ * participants: they are read as participants, so they stay in its rows.
+ */
+function asPreviewDivision(
+  raw: unknown
+): ReturnType<typeof asWirePreviewDivision> {
+  const division = asWirePreviewDivision(raw)
+  const flagged =
+    isRecord(raw) && raw.exhibitionTeams !== undefined
+      ? asArray(asString)(raw.exhibitionTeams)
+      : []
+  return {
+    ...division,
+    participants: [...new Set([...division.participants, ...flagged])]
+  }
+}
+
+const asWireSchedulePreview = asObject({
   id: asString,
   leagueId: asString,
   mode: asLiteral('full', 'partial'),
@@ -241,27 +388,22 @@ export const asSchedulePreview = asObject({
     []
   ),
   teams: asArray(asObject({ id: asString, name: asString })),
-  divisions: asArray(
-    asObject({
-      id: asString,
-      name: asString,
-      timezone: asString,
-      gameMinutes: asNumber,
-      /**
-       * The division's first day, `YYYY-MM-DD`. Optional, so an answer from a
-       * server that does not send it yet still reads; the weeks then count
-       * from the first game.
-       */
-      startsOn: asOptional(asString),
-      participants: asArray(asString),
-      exhibitionTeams: asArray(asString),
-      /**
-       * The fields the division selected. Optional, so an answer from a server
-       * that does not send it yet still reads; every field is offered then.
-       */
-      fieldIds: asOptional(asArray(asString))
-    })
+  /**
+   * The leagues it schedules together, the one it was built for first, and
+   * the divisions whose teams play each other. Left out of a preview with
+   * none, and by a server that does not send them yet.
+   */
+  leagues: asOptional(asArray(asObject({ id: asString, name: asString }))),
+  groups: asOptional(
+    asArray(
+      asObject({
+        id: asString,
+        name: asString,
+        divisionIds: asArray(asString)
+      })
+    )
   ),
+  divisions: asArray(asPreviewDivision),
   fields: asArray(
     asObject({
       id: asString,
@@ -278,13 +420,25 @@ export const asSchedulePreview = asObject({
     })
   )
 })
-type WireSchedulePreview = ReturnType<typeof asSchedulePreview>
+type WireSchedulePreview = ReturnType<typeof asWireSchedulePreview>
 type WirePreviewDivision = WireSchedulePreview['divisions'][number]
-export type SchedulePreview = Omit<WireSchedulePreview, 'divisions'> & {
+export type SchedulePreview = Omit<
+  WireSchedulePreview,
+  'divisions' | 'leagues' | 'groups'
+> & {
+  leagues?: Array<{ id: string; name: string }>
+  groups?: Array<{ id: string; name: string; divisionIds: string[] }>
   divisions: Array<
-    Omit<WirePreviewDivision, 'fieldIds'> & { fieldIds?: string[] }
+    Omit<WirePreviewDivision, 'fieldIds' | 'leagueId'> & {
+      fieldIds?: string[]
+      leagueId?: string
+    }
   >
 }
+
+/** A preview as the server answers it, without the optional keys it left out. */
+export const asSchedulePreview = (raw: unknown): SchedulePreview =>
+  sent(asWireSchedulePreview(raw))
 
 /**
  * An option's games as they stand after its edits: its own games less the
@@ -394,31 +548,56 @@ export const asPreparedPreview = asObject({
   id: asString,
   input: (raw: unknown): EngineInput => asUnknown(raw) as EngineInput,
   /**
-   * How long the device's solver may run before it asks whether to go on:
-   * two minutes, or a test server's limit for the league.
+   * How long the device's solver may run before it asks whether to go on,
+   * sized to the games it has to place, or a test server's limit for the
+   * league. A server that sends none means two minutes.
    */
   solverLimitMs: asOptional(asNumber, 120_000)
 })
 export type PreparedPreview = ReturnType<typeof asPreparedPreview>
 
 /**
- * A step of a build the client times around the engine: the server's
- * preparation before it, and the upload of the result after.
+ * A step of a build the client times: the server's preparation before the
+ * engine, a practice build's placing, and the upload of the result after.
  */
 export interface ClientPhase {
   kind: 'phase'
-  phase: 'preparing' | 'upload'
+  phase: 'preparing' | 'practices' | 'upload'
   ms: number
 }
 
-/** One of the client's steps has started; its `phase` event follows. */
-export interface ClientPhaseStart {
-  kind: 'phase-start'
-  phase: 'preparing' | 'upload'
+/**
+ * One of the client's steps has started; its `phase` event follows.
+ * `practices` starts again with each week it comes to, the `week`th of
+ * `weeks`.
+ */
+export type ClientPhaseStart =
+  | { kind: 'phase-start'; phase: 'preparing' | 'upload' }
+  | {
+      kind: 'phase-start'
+      phase: 'practices'
+      detail?: { week: number; weeks: number }
+    }
+
+/**
+ * A practice build reached its time limit in the `week`th of its `weeks`,
+ * with `placed` practices so far, and waits for the session's answer.
+ */
+export interface PracticeLimit {
+  kind: 'limit'
+  stage: 'practices'
+  placed: number
+  week: number
+  weeks: number
+  solvedMs: number
 }
 
+/** A build paused at its time limit: a game build's or a practice build's. */
+export type BuildLimit = EngineLimit | PracticeLimit
+
 /** What a build reports while it runs: the client's steps and the engine's events. */
-export type BuildEvent = ClientPhaseStart | ClientPhase | EngineEvent
+export type BuildEvent =
+  ClientPhaseStart | ClientPhase | EngineEvent | PracticeLimit
 
 /**
  * How the device's build of a preview is followed and steered: each event
@@ -427,7 +606,7 @@ export type BuildEvent = ClientPhaseStart | ClientPhase | EngineEvent
  */
 export interface BuildSession {
   onProgress?: (event: BuildEvent) => void
-  onLimit?: (limit: EngineLimit) => Promise<EngineDecision>
+  onLimit?: (limit: BuildLimit) => Promise<EngineDecision>
   signal?: AbortSignal
 }
 

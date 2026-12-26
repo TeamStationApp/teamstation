@@ -3,7 +3,8 @@ import { act } from 'react'
 
 import type { VenueDetail, VenueField } from '../common/venues'
 import { pressSchedule, typeSchedule } from './eventScheduleDom'
-import { settle } from './gameFormDom'
+import { leaves } from './fadingCopy'
+import { endLeavingDialogs, settle } from './gameFormDom'
 import { mapDocumentOf } from './mapFrameDom'
 
 /** A venue detail for the venue and field screens' tests. */
@@ -82,11 +83,11 @@ export function venueField(overrides: Partial<VenueField> = {}): VenueField {
   }
 }
 
-/** Every element with an accessible label, and its label. */
+/** Every element with an accessible label a press can reach, and its label. */
 function labelled(): Array<[HTMLElement, string]> {
-  return [...document.querySelectorAll<HTMLElement>('[aria-label]')].map(
-    node => [node, node.getAttribute('aria-label') ?? '']
-  )
+  return [...document.querySelectorAll<HTMLElement>('[aria-label]')]
+    .filter(node => !leaves(node))
+    .map(node => [node, node.getAttribute('aria-label') ?? ''])
 }
 
 /** Clicks the element labelled exactly so, whatever its role. */
@@ -102,6 +103,7 @@ export async function tapLabel(label: string): Promise<void> {
     found![0].click()
   })
   await settle(0)
+  await endLeavingDialogs()
 }
 
 /** Whether an element labelled exactly so is on the page. */
@@ -114,11 +116,27 @@ export function hasLabel(label: string): boolean {
  * in a sheet that slid up, over the row that opened it.
  */
 export async function tapText(text: string): Promise<void> {
+  await tapLast(text, node => !leaves(node))
+  await endLeavingDialogs()
+}
+
+/**
+ * The same, in a dialog that may be on its way out, and leaving what goes
+ * where it is.
+ */
+export async function tapGoing(text: string): Promise<void> {
+  await tapLast(text, () => true)
+}
+
+async function tapLast(
+  text: string,
+  takes: (node: HTMLElement) => boolean
+): Promise<void> {
   const found = [
     ...document.querySelectorAll<HTMLElement>('[role="button"], [role="tab"]')
   ]
     .reverse()
-    .find(node => node.textContent === text)
+    .find(node => node.textContent === text && takes(node))
   expect(found, text).not.equals(undefined)
   await act(async () => {
     found!.click()

@@ -13,8 +13,16 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { gridDraws } from '../../test/gridDraws'
+import { changeTextSize, rowHeights } from '../../test/textSize'
 import { hasLabel, tapLabel } from '../../test/venueDom'
-import { DivisionScheduleGrid, type GridColumn } from './DivisionScheduleGrid'
+import { fakeWindowSize } from '../../test/windowSize'
+import { ControlsBusy } from '../components/RemoveText'
+import {
+  DivisionScheduleGrid,
+  type DivisionScheduleGridHandle,
+  type GridColumn
+} from './DivisionScheduleGrid'
 
 const DIVISION: SetupDivision = {
   id: 'sea_a',
@@ -22,7 +30,6 @@ const DIVISION: SetupDivision = {
   year: 2027,
   timezone: 'UTC',
   participants: 6,
-  exhibitionTeams: 0,
   teams: [],
   saved: false,
   settings: {
@@ -58,8 +65,9 @@ describe('the division schedule grid', () => {
             ...DIVISION,
             id: 'sea_b',
             name: 'Demo Fall',
-            participants: 7,
-            exhibitionTeams: 2,
+            // Two of its nine active teams are flagged exhibition teams:
+            // every active team is counted.
+            participants: 9,
             settings: {
               ...DIVISION.settings,
               fieldSize: '46/60',
@@ -95,6 +103,7 @@ describe('the division schedule grid', () => {
           'Constraints',
           'Game MINS',
           'Between MINS',
+          '# Total',
           '# Regular',
           '# Exhibition',
           'Doubleheaders',
@@ -107,8 +116,7 @@ describe('the division schedule grid', () => {
       'Constraints',
       'Game MINS',
       'Between MINS',
-      '# Regular',
-      '# Exhibition',
+      '# Total',
       'Doubleheaders',
       'Max weekday games',
       'Max weekend games',
@@ -119,8 +127,12 @@ describe('the division schedule grid', () => {
     expect(hasLabel('Demo Regular Time between games in minutes: 15')).equals(
       true
     )
-    expect(hasLabel('Demo Regular Regular-season games: 5')).equals(true)
-    expect(hasLabel('Demo Regular Exhibition games: 2')).equals(true)
+    expect(hasLabel('Demo Regular Total games: 5')).equals(true)
+    // Exhibition games are not scheduled: no column shows or edits them.
+    expect(hasLabel('Demo Regular Exhibition games: 2')).equals(false)
+    expect(
+      document.querySelector('[data-testid="grid-cell-sea_a-exhibitionGames"]')
+    ).equals(null)
     const shown = (divisionId: string, column: string): string =>
       document.querySelector(
         `[data-testid="grid-cell-${divisionId}-${column}"]`
@@ -129,15 +141,11 @@ describe('the division schedule grid', () => {
     expect(shown('sea_a', 'bufferMinutes')).equals('15')
     expect(hasLabel('Demo Regular Teams: 6 teams')).equals(true)
     expect(text()).not.includes('exh.')
-    expect(text()).includes('7 + 2')
-    expect(hasLabel('Demo Fall Teams: 7 teams and 2 exhibition teams')).equals(
-      true
-    )
+    expect(text()).not.includes('+ 2')
+    expect(hasLabel('Demo Fall Teams: 9 teams')).equals(true)
     // T-ball and 46/60 are two sizes.
     expect(hasLabel('Demo Regular Size: T-ball')).equals(true)
     expect(hasLabel('Demo Fall Size: 46/60')).equals(true)
-    // No exhibition teams: the exhibition games aren't counted.
-    expect(hasLabel('Demo Regular Total games: 15')).equals(false)
     expect(hasLabel('Demo Regular Doubleheaders: Allowed')).equals(true)
     // A division saved before the weekly maxima has 1 of each.
     expect(
@@ -151,7 +159,7 @@ describe('the division schedule grid', () => {
     expect(hasLabel('Demo Regular Preferred days: Weekend')).equals(true)
     await tapLabel('Demo Fall Size: 46/60')
     // The team count is plain text: the division's own page changes it.
-    await tapLabel('Demo Fall Teams: 7 teams and 2 exhibition teams')
+    await tapLabel('Demo Fall Teams: 9 teams')
     expect(
       document.querySelector('[data-testid="grid-cell-sea_b-teams"]')
     ).equals(null)
@@ -168,9 +176,8 @@ describe('the division schedule grid', () => {
     // The number columns open in place, never through onEdit.
     for (const label of [
       'Demo Fall Time between games in minutes: 15',
-      'Demo Regular Exhibition games: 2',
       'Demo Regular Game length in minutes: 120',
-      'Demo Regular Regular-season games: 5'
+      'Demo Regular Total games: 5'
     ]) {
       await tapLabel(label)
       expect(hasLabel(`Edit ${label.replace(/: \d+$/, '')}`)).equals(true)
@@ -281,6 +288,89 @@ describe('the division schedule grid', () => {
     ).equals('Choose a division of this league')
   })
 
+  it('draws none of its rows for a digit typed, and saves what is typed as the screen asks', async () => {
+    const saved: unknown[] = []
+    const grid = React.createRef<DivisionScheduleGridHandle>()
+    await mount(
+      <DivisionScheduleGrid
+        ref={grid}
+        divisions={[DIVISION, { ...DIVISION, id: 'sea_b', name: 'Demo Fall' }]}
+        onEdit={() => undefined}
+        onSaveNumber={async (...args) => {
+          saved.push(args)
+          return null
+        }}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+    const label = 'Edit Demo Regular Game length in minutes'
+    await tapLabel('Demo Regular Game length in minutes: 120')
+    await settle(20)
+    const { drawn, stop } = gridDraws()
+    try {
+      for (const typed of ['1', '13', '135']) await fill(label, typed)
+      expect(document.querySelector('input')!.value).equals('135')
+      expect(drawn).deep.equals([])
+    } finally {
+      stop()
+    }
+    // A build or a move to another screen, with the cell still open.
+    let done: boolean | undefined
+    await act(async () => {
+      done = await grid.current!.flush()
+    })
+    expect(done).equals(true)
+    expect(saved).deep.equals([['sea_a', 'gameMinutes', 135]])
+    expect(document.querySelector('input')).equals(null)
+  })
+
+  it('locks its boxes and its toggles while the screen saves, without a draw of its rows', async () => {
+    let setBusy: (busy: boolean) => void = () => undefined
+    const grid = (
+      <DivisionScheduleGrid
+        divisions={[DIVISION]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => null}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+    function Host(): React.ReactElement {
+      const [busy, set] = React.useState(false)
+      setBusy = set
+      return <ControlsBusy.Provider value={busy}>{grid}</ControlsBusy.Provider>
+    }
+    await mount(<Host />)
+    const locked = (): boolean[] =>
+      [
+        'Auto-schedule Demo Regular',
+        'Demo Regular Preferred days: Weekend'
+      ].map(
+        label =>
+          document
+            .querySelector(`[aria-label="${label}"]`)!
+            .getAttribute('aria-disabled') === 'true'
+      )
+    expect(locked()).deep.equals([false, false])
+    const { drawn, stop } = gridDraws()
+    try {
+      await act(async () => {
+        setBusy(true)
+      })
+      expect(locked()).deep.equals([true, true])
+      await act(async () => {
+        setBusy(false)
+      })
+      expect(locked()).deep.equals([false, false])
+      expect(drawn).deep.equals([])
+    } finally {
+      stop()
+    }
+  })
+
   it('lets a tap on another cell through while one has the keyboard', async () => {
     await mount(
       <DivisionScheduleGrid
@@ -358,6 +448,143 @@ describe('the division schedule grid’s preferred days', () => {
       '[aria-label="Demo Regular Preferred days: Weekend"]'
     )
     expect(toggle?.getAttribute('aria-disabled')).equals('true')
+  })
+})
+
+describe('one league’s division schedule grid in a run', () => {
+  afterEach(unmount)
+
+  const edits: unknown[][] = []
+  const mountGrid = async (
+    grouped: Record<string, number>,
+    ids = ['sea_a', 'sea_b']
+  ): Promise<void> => {
+    edits.length = 0
+    await mount(
+      <DivisionScheduleGrid
+        leagueEmblem={{
+          kind: 'league',
+          id: 'lea_east',
+          name: 'Eastside',
+          uri: null
+        }}
+        groupOf={id =>
+          grouped[id] == null ? undefined : { interleague: grouped[id] }
+        }
+        divisions={ids.map(id => ({ ...DIVISION, id, name: id }))}
+        selectedIds={[]}
+        onToggle={id => {
+          edits.push(['toggle', id])
+        }}
+        onEdit={(...args) => {
+          edits.push(args)
+        }}
+        onSaveNumber={async () => null}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+  }
+  const labelled = (label: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+
+  it('keeps its names level with their cells at a larger text size, its columns as wide as their words', async () => {
+    await mountGrid({}, ['sea_a'])
+    const grid = document.querySelector(
+      '[data-testid="division-schedule-grid"]'
+    )!
+    const [names, cells] = grid.firstElementChild!.children
+    const heights = (): string[][] =>
+      [names, cells].map(part =>
+        rowHeights(part, '*').filter(height => /^(52|64|78|96)px$/.test(height))
+      )
+    const constraints = (): string =>
+      getComputedStyle(
+        document.querySelector('[data-testid^="grid-constraints-"]')!
+      ).width
+    expect(heights()).deep.equals([
+      ['52px', '64px'],
+      ['52px', '64px']
+    ])
+    expect(constraints()).equals('92px')
+    const back = await changeTextSize(1.5)
+    expect(heights()).deep.equals([
+      ['78px', '96px'],
+      ['78px', '96px']
+    ])
+    expect(constraints()).equals('138px')
+    await back()
+    expect(constraints()).equals('92px')
+  })
+
+  it('has room beside the check box for a long word of a name at any text size, and for the cells beside the names', async () => {
+    const names = (): CSSStyleDeclaration =>
+      getComputedStyle(
+        document.querySelector('[data-testid="division-schedule-names"]')!
+      )
+    for (const [width, normal, larger] of [
+      [375, '164px', '246px'],
+      [1280, '192px', '288px']
+    ] as const) {
+      const undo = fakeWindowSize({ width })
+      try {
+        await mountGrid({}, ['sea_a'])
+        expect(names().width).equals(normal)
+        const back = await changeTextSize(1.5)
+        expect(names().width).equals(larger)
+        expect(names().maxWidth).equals('60%')
+        await back()
+      } finally {
+        await unmount()
+        undo()
+      }
+    }
+  })
+
+  it('names the league at the head of its names, beside its emblem', async () => {
+    await mountGrid({})
+    const head = labelled('Eastside divisions')
+    expect(head.textContent).includes('Eastside')
+    // Its tile's letters.
+    expect(head.textContent).matches(/^E/)
+    expect(text()).includes('# Interleague')
+  })
+
+  it('checks and greys a division in a group, whose size, minutes and interleague games are its group’s', async () => {
+    await mountGrid({ sea_a: 3 })
+    const own = [
+      'Size: T-ball',
+      'Game length in minutes: 120',
+      'Time between games in minutes: 15'
+    ]
+    for (const cell of own) {
+      expect(
+        labelled(`sea_a ${cell}`).getAttribute('aria-disabled'),
+        cell
+      ).equals('true')
+      await tapLabel(`sea_a ${cell}`).catch(() => undefined)
+    }
+    expect(edits).deep.equals([])
+    expect(document.querySelector('input')).equals(null)
+    const box = labelled('Auto-schedule sea_a')
+    expect(box.getAttribute('aria-disabled')).equals('true')
+    expect(box.textContent).equals('✓')
+    expect(labelled('sea_a # Interleague: 3')).not.equals(null)
+    // The rest of its row is still its own.
+    await tapLabel('sea_a Doubleheaders: Allowed')
+    await tapLabel('sea_a Total games: 5')
+    expect(document.querySelector('input')).not.equals(null)
+    // One in no group: its own box and cells, and no interleague game.
+    await tapLabel('Auto-schedule sea_b')
+    await tapLabel('sea_b Size: T-ball')
+    expect(edits).deep.equals([
+      ['sea_a', 'doubleheaders'],
+      ['toggle', 'sea_b'],
+      ['sea_b', 'fieldSize']
+    ])
+    expect(labelled('sea_b # Interleague: 0')).not.equals(null)
+    expect(labelled('Auto-schedule sea_b').textContent).equals('')
   })
 })
 

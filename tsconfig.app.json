@@ -27,7 +27,11 @@
     // server's, in tsconfig.server.test.json.
     "src/test/chatWakeCases.ts",
     "src/test/fakeScoreboardSocket.ts",
+<<<<<<< origin/develop
     "src/test/heldSheets.tsx",
+=======
+    "src/test/gridDraws.ts",
+>>>>>>> paul/schedulingImprovements
     "src/test/PagedListStandIn.tsx",
     "src/test/responderDrag.ts",
     "src/test/scoringHelpers.ts"

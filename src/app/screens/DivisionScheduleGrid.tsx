@@ -1,5 +1,11 @@
-import React, { useImperativeHandle } from 'react'
+import React, { useContext, useEffect, useImperativeHandle } from 'react'
 import { Pressable, Text, type TextInput, View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import {
   doubleheadersLabel,
@@ -11,11 +17,20 @@ import { fieldSizeLabel } from '../../common/venues'
 import { useBreakpoint, WideTable } from '../components'
 import { BluePillButton } from '../components/BluePillButton'
 import { CheckBox } from '../components/CheckRow'
+import { CrossFade } from '../components/CrossFade'
 import {
   isNumberColumn,
   type NumberColumn,
   useGridNumberEditor
 } from '../components/GridNumberCell'
+import { GroupEmblem } from '../components/GroupEmblem'
+import { EASE_OUT } from '../components/presenceMotion'
+import { ControlsBusy } from '../components/RemoveText'
+import { Reveal, useLeaving } from '../components/Reveal'
+import { PHONE_NAMES_REM, WIDE_NAMES_REM } from '../components/SpreadsheetTable'
+import type { GroupTileSource } from '../components/teamTile'
+import { useTextRem } from '../components/useTextRem'
+import { ValueText } from '../components/ValueText'
 import {
   VerticalToggle,
   type VerticalToggleOption
@@ -32,7 +47,7 @@ export type GridColumn =
   | 'gameMinutes'
   | 'bufferMinutes'
   | 'regularGames'
-  | 'exhibitionGames'
+  | 'interleagueGames'
   | 'doubleheaders'
   | 'maxGamesOnWeekdays'
   | 'maxGamesOnWeekend'
@@ -42,15 +57,25 @@ interface Column {
   id: GridColumn
   title: string
   widthRem: number
-  value: (division: SetupDivision) => string
+  value: (division: SetupDivision, group?: GridGroup) => string
 }
 
-/** What a screen reader hears for a division's teams. */
+/** The division group a division is in, as its row reads it. */
+export interface GridGroup {
+  /** How many of each team's games are against the group's other divisions. */
+  interleague: number
+}
+
+/** What a division's group sets for it, which its own row does not change. */
+const GROUP_COLUMNS: readonly GridColumn[] = [
+  'fieldSize',
+  'gameMinutes',
+  'bufferMinutes'
+]
+
+/** What a screen reader hears for a division's teams: every active team. */
 export function teamsLabel(division: SetupDivision): string {
-  const teams = `${division.participants} ${division.participants === 1 ? 'team' : 'teams'}`
-  return division.exhibitionTeams === 0
-    ? teams
-    : `${teams} and ${division.exhibitionTeams} exhibition ${division.exhibitionTeams === 1 ? 'team' : 'teams'}`
+  return `${division.participants} ${division.participants === 1 ? 'team' : 'teams'}`
 }
 
 /**
@@ -65,10 +90,7 @@ export const GRID_COLUMNS: Column[] = [
     id: 'teams',
     title: 'Teams',
     widthRem: 4.5,
-    value: division =>
-      division.exhibitionTeams === 0
-        ? String(division.participants)
-        : `${division.participants} + ${division.exhibitionTeams}`
+    value: division => String(division.participants)
   },
   {
     id: 'fieldSize',
@@ -93,15 +115,15 @@ export const GRID_COLUMNS: Column[] = [
   },
   {
     id: 'regularGames',
-    title: '# Regular',
+    title: '# Total',
     widthRem: 5.5,
     value: division => String(division.settings.regularGames)
   },
   {
-    id: 'exhibitionGames',
-    title: '# Exhibition',
-    widthRem: 6.5,
-    value: division => String(division.settings.exhibitionGames)
+    id: 'interleagueGames',
+    title: '# Interleague',
+    widthRem: 7,
+    value: (_division, group) => String(group?.interleague ?? 0)
   },
   {
     id: 'doubleheaders',
@@ -177,13 +199,16 @@ export interface DivisionScheduleGridHandle {
  * so it scrolls sideways beside the division names, which stay put. Each row's
  * Set opens the division's constraints. The number columns are edited in
  * place, like a spreadsheet's cells; tapping any other cell opens that
- * value's editor, and tapping a name opens the division's page.
+ * value's editor, and tapping a name opens the division's page. A division in
+ * a group is always scheduled, and plays at what its group plays at. While
+ * `ControlsBusy`, no division is chosen or left out and no days are.
  */
 export function DivisionScheduleGrid({
+  leagueEmblem,
+  groupOf = () => undefined,
   divisions,
   selectedIds,
   onToggle,
-  disabled = false,
   onEdit,
   onSaveNumber,
   onOpenDivision,
@@ -192,10 +217,13 @@ export function DivisionScheduleGrid({
   scrollToKeyboard,
   ref
 }: {
+  /** Whose divisions they are, named at the head of the names. */
+  leagueEmblem?: GroupTileSource
+  groupOf?: (divisionId: string) => GridGroup | undefined
+  /** Kept between renders: a new list is news to `useLeaving`. */
   divisions: SetupDivision[]
   selectedIds?: string[]
   onToggle?: (divisionId: string) => void
-  disabled?: boolean
   onEdit: (divisionId: string, column: GridColumn) => void
   /** Resolves null once saved, or the message saying why it wasn't. */
   onSaveNumber: (
@@ -207,8 +235,8 @@ export function DivisionScheduleGrid({
   onOpenDivision: (divisionId: string) => void
   /** Opens the division's own page. */
   onOpenDivisionPage: (divisionId: string) => void
-  /** Saves the days a division prefers. */
-  onChooseDays: (divisionId: string, preferGameOn: GameWeekPart) => void
+  /** Saves the days a division prefers, and settles once it has. */
+  onChooseDays: (divisionId: string, preferGameOn: GameWeekPart) => unknown
   /** Scrolls the screen so an open cell sits `gap` above the keyboard. */
   scrollToKeyboard?: (input: TextInputInstance, gap: number) => void
   ref?: React.Ref<DivisionScheduleGridHandle>
@@ -218,6 +246,8 @@ export function DivisionScheduleGrid({
   const phone = useBreakpoint() === 'phone'
   const numbers = useGridNumberEditor({
     divisionIds: divisions.map(division => division.id),
+    canOpen: ({ divisionId, column }) =>
+      groupOf(divisionId) == null || !GROUP_COLUMNS.includes(column),
     valueOf: (divisionId, column) => {
       const settings = divisions.find(
         division => division.id === divisionId
@@ -235,29 +265,72 @@ export function DivisionScheduleGrid({
   })
   useImperativeHandle(ref, () => ({ flush: numbers.flush }))
   // Every row is one height in both halves, which keeps a division's name
-  // level with its cells.
-  const head = [styles.row, styles.head]
-  const row = [styles.row, styles.body]
-  const constraintsWidth = { width: theme.rem(CONSTRAINTS_WIDTH_REM) }
+  // level with its cells: room for a two-line title, and for two lines of a
+  // value or the preferred days' toggle. A column's width follows the text
+  // too, so its title's words stay whole.
+  const textRem = useTextRem()
+  const head = [styles.row, { height: textRem(3.25) }]
+  const row = [styles.row, { height: textRem(4) }]
+  const constraintsWidth = { width: textRem(CONSTRAINTS_WIDTH_REM) }
+  const rows = useLeaving(divisions, idOf)
+  /** One half of each row, which comes and goes with its other half. */
+  const half = (
+    draw: (division: SetupDivision) => React.ReactNode,
+    onGone?: (key: string) => void
+  ): React.ReactElement[] =>
+    rows.entries.map(({ key, item, shown, fresh }) => (
+      <Reveal
+        key={key}
+        shown={shown}
+        appear={fresh}
+        onGone={() => {
+          onGone?.(key)
+        }}
+      >
+        {shown && draw(item)}
+      </Reveal>
+    ))
   return (
     <View style={styles.card} testID="division-schedule-grid">
       <View style={styles.table}>
         {/* The names stay put while the cells scroll beside them. */}
         <View
           testID="division-schedule-names"
-          style={[styles.names, { width: theme.rem(phone ? 10 : 12) }]}
+          style={[
+            styles.names,
+            { width: textRem(phone ? PHONE_NAMES_REM : WIDE_NAMES_REM) }
+          ]}
         >
           <View style={head}>
-            <Text style={[styles.name, styles.headText]}>Division</Text>
+            {leagueEmblem == null ? (
+              <Text style={[styles.name, styles.headText]}>Division</Text>
+            ) : (
+              <View
+                style={styles.league}
+                accessible
+                accessibilityLabel={`${leagueEmblem.name} divisions`}
+              >
+                <GroupEmblem {...leagueEmblem} size={1.5} />
+                <Text numberOfLines={2} style={[styles.headText, styles.grows]}>
+                  {leagueEmblem.name}
+                </Text>
+              </View>
+            )}
           </View>
-          {divisions.map(division => (
-            <View key={division.id} style={[row, styles.nameRow]}>
-              <CheckBox
-                label={`Auto-schedule ${division.name}`}
-                checked={selectedIds?.includes(division.id) ?? true}
-                disabled={disabled}
-                onToggle={() => onToggle?.(division.id)}
-              />
+          {half(division => (
+            <View style={[row, styles.nameRow]}>
+              <Dimmed on={groupOf(division.id) != null}>
+                <ScheduleBox
+                  label={`Auto-schedule ${division.name}`}
+                  // Its group schedules it, whatever was chosen here.
+                  checked={
+                    groupOf(division.id) != null ||
+                    (selectedIds?.includes(division.id) ?? true)
+                  }
+                  locked={groupOf(division.id) != null}
+                  onToggle={() => onToggle?.(division.id)}
+                />
+              </Dimmed>
               <Pressable
                 accessibilityRole="link"
                 accessibilityLabel={`Open ${division.name}`}
@@ -297,92 +370,123 @@ export function DivisionScheduleGrid({
                   style={[
                     styles.cell,
                     styles.headText,
-                    { width: theme.rem(column.widthRem) }
+                    { width: textRem(column.widthRem) }
                   ]}
                 >
                   {column.title}
                 </Text>
               ))}
             </View>
-            {divisions.map(division => (
-              <View key={division.id} style={row}>
-                <View
-                  testID={`grid-constraints-${division.id}`}
-                  style={[styles.cell, constraintsWidth]}
-                >
-                  <BluePillButton
-                    compact
-                    label="Set"
-                    accessibilityLabel={`${division.name}: Set constraints`}
-                    onPress={() => {
-                      onOpenDivision(division.id)
-                    }}
-                  />
-                </View>
-                {GRID_COLUMNS.map(column => {
-                  const value = column.value(division)
-                  const width = { width: theme.rem(column.widthRem) }
-                  const id = column.id
-                  // The count is the division's teams, which its own page changes.
-                  if (id === 'teams')
-                    return (
-                      <View
-                        key={id}
-                        accessible
-                        accessibilityLabel={`${division.name} ${column.title}: ${teamsLabel(division)}`}
-                        style={[styles.cell, width]}
-                      >
-                        <Text style={styles.value}>{value}</Text>
-                      </View>
-                    )
-                  if (id === 'preferGameOn') {
-                    const weekdays = division.settings.maxGamesOnWeekdays ?? 1
-                    const weekend = division.settings.maxGamesOnWeekend ?? 1
-                    return (
-                      <View key={id} style={[styles.cell, width]}>
-                        <VerticalToggle
-                          label={`${division.name} ${column.title}`}
-                          options={PREFERRED}
-                          value={preferredDays(division.settings)}
-                          locked={lockedDays(division.settings)}
-                          disabled={
-                            disabled || (weekdays === 0 && weekend === 0)
-                          }
-                          onChange={next => {
-                            onChooseDays(division.id, next)
-                          }}
-                        />
-                      </View>
-                    )
-                  }
-                  if (isNumberColumn(id))
-                    return numbers.cell({
-                      divisionId: division.id,
-                      divisionName: division.name,
-                      column: id,
-                      style: [styles.cell, width],
-                      textStyle: [styles.value, styles.link]
-                    })
-                  return (
-                    <Pressable
-                      key={column.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${division.name} ${column.title}: ${value}`}
-                      style={({ pressed }) => [
-                        styles.cell,
-                        width,
-                        pressed && styles.pressed
-                      ]}
+            {half(
+              division => (
+                <View style={row}>
+                  <View
+                    testID={`grid-constraints-${division.id}`}
+                    style={[styles.cell, constraintsWidth]}
+                  >
+                    <BluePillButton
+                      compact
+                      label="Set"
+                      accessibilityLabel={`${division.name}: Set constraints`}
                       onPress={() => {
-                        onEdit(division.id, id)
+                        onOpenDivision(division.id)
                       }}
-                    >
-                      <Text style={[styles.value, styles.link]}>{value}</Text>
-                    </Pressable>
-                  )
-                })}
-              </View>
-            ))}
+                    />
+                  </View>
+                  {GRID_COLUMNS.map(column => {
+                    const group = groupOf(division.id)
+                    const value = column.value(division, group)
+                    const width = { width: textRem(column.widthRem) }
+                    const id = column.id
+                    // The count is the division's teams, which its own page changes.
+                    if (id === 'teams')
+                      return (
+                        <View
+                          key={id}
+                          accessible
+                          accessibilityLabel={`${division.name} ${column.title}: ${teamsLabel(division)}`}
+                          style={[styles.cell, width]}
+                        >
+                          <Text style={[styles.value, styles.fixed]}>
+                            {value}
+                          </Text>
+                        </View>
+                      )
+                    // Its group's, which the group's own table changes.
+                    if (id === 'interleagueGames')
+                      return (
+                        <View
+                          key={id}
+                          accessible
+                          accessibilityLabel={`${division.name} ${column.title}: ${value}`}
+                          testID={`grid-interleague-${division.id}`}
+                          style={[styles.cell, width]}
+                        >
+                          <CrossFade id={value}>
+                            <Text style={[styles.value, styles.fixed]}>
+                              {value}
+                            </Text>
+                          </CrossFade>
+                        </View>
+                      )
+                    if (id === 'preferGameOn') {
+                      const weekdays = division.settings.maxGamesOnWeekdays ?? 1
+                      const weekend = division.settings.maxGamesOnWeekend ?? 1
+                      return (
+                        <View key={id} style={[styles.cell, width]}>
+                          <DaysToggle
+                            label={`${division.name} ${column.title}`}
+                            value={preferredDays(division.settings)}
+                            locked={lockedDays(division.settings)}
+                            disabled={weekdays === 0 && weekend === 0}
+                            onChange={async next =>
+                              await onChooseDays(division.id, next)
+                            }
+                          />
+                        </View>
+                      )
+                    }
+                    if (isNumberColumn(id))
+                      return numbers.cell({
+                        divisionId: division.id,
+                        divisionName: division.name,
+                        column: id,
+                        style: [styles.cell, width],
+                        textStyle: [styles.value, styles.link]
+                      })
+                    return (
+                      <Pressable
+                        key={column.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${division.name} ${column.title}: ${value}`}
+                        disabled={group != null && GROUP_COLUMNS.includes(id)}
+                        accessibilityState={{
+                          disabled: group != null && GROUP_COLUMNS.includes(id)
+                        }}
+                        style={({ pressed }) => [
+                          styles.cell,
+                          width,
+                          pressed && styles.pressed
+                        ]}
+                        onPress={() => {
+                          onEdit(division.id, id)
+                        }}
+                      >
+                        <ValueText
+                          editable={
+                            group == null || !GROUP_COLUMNS.includes(id)
+                          }
+                          style={styles.value}
+                        >
+                          {value}
+                        </ValueText>
+                      </Pressable>
+                    )
+                  })}
+                </View>
+              ),
+              rows.gone
+            )}
           </WideTable>
         </View>
       </View>
@@ -395,6 +499,70 @@ export function DivisionScheduleGrid({
   )
 }
 
+const idOf = ({ id }: { id: string }): string => id
+
+/**
+ * A division's check box. It reads `ControlsBusy` itself, so that a write that
+ * goes out or answers draws the boxes and not the grid.
+ */
+function ScheduleBox({
+  locked,
+  ...box
+}: {
+  label: string
+  checked: boolean
+  /** Its group schedules it. */
+  locked: boolean
+  onToggle: () => void
+}): React.ReactElement {
+  const busy = useContext(ControlsBusy)
+  return <CheckBox {...box} disabled={busy || locked} />
+}
+
+/** The days a division prefers, which reads `ControlsBusy` as its box does. */
+function DaysToggle({
+  disabled,
+  ...toggle
+}: {
+  label: string
+  value: GameWeekPart
+  locked: GameWeekPart | undefined
+  disabled: boolean
+  onChange: (value: GameWeekPart) => unknown
+}): React.ReactElement {
+  const busy = useContext(ControlsBusy)
+  return (
+    <VerticalToggle
+      {...toggle}
+      options={PREFERRED}
+      disabled={busy || disabled}
+    />
+  )
+}
+
+/** Opacity only, so Reduce Motion keeps it. */
+const DIM = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+/** Something greyed out while it is `on`, fading there and back. */
+function Dimmed({
+  on,
+  children
+}: {
+  on: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const opacity = useSharedValue(on ? 0.4 : 1)
+  useEffect(() => {
+    opacity.value = withTiming(on ? 0.4 : 1, DIM)
+  }, [on, opacity])
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return <Animated.View style={style}>{children}</Animated.View>
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
   card: {
     backgroundColor: theme.cardBackgroundColor,
@@ -403,9 +571,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     overflow: 'hidden' as const
   },
   table: { flexDirection: 'row' as const },
-  // A rule down the names' side, where the cells slide under.
+  // A rule down the names' side, where the cells slide under. However large
+  // the text, the cells keep room to be read in beside the names.
   names: {
     flexShrink: 0,
+    maxWidth: '60%' as const,
     borderRightWidth: 1,
     borderRightColor: theme.defaultBorderColor
   },
@@ -417,10 +587,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderBottomWidth: 1,
     borderBottomColor: theme.defaultBorderColor
   },
-  // Room for a two-line title.
-  head: { height: theme.rem(3.25) },
-  // Room for two lines of a value, or the preferred days' toggle.
-  body: { height: theme.rem(4) },
   headText: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.75),
@@ -455,9 +621,18 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   value: {
     fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.9375),
-    color: theme.primaryTextColor
+    fontSize: theme.rem(0.9375)
   },
+  fixed: { color: theme.primaryTextColor },
+  league: {
+    flex: 1,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: theme.rem(0.5),
+    paddingLeft: theme.rem(1),
+    paddingRight: theme.rem(0.375)
+  },
+  grows: { flex: 1 },
   link: { color: theme.linkTextColor },
   error: {
     fontFamily: theme.regularTextFont,

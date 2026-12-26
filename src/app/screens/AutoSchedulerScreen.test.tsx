@@ -1,10 +1,13 @@
 import { expect } from 'chai'
-import { after, afterEach, before, describe, it } from 'mocha'
+import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Keyboard, Platform } from 'react-native'
+import { Keyboard, Modal as Native, Platform } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import type { TeamStationClient } from '../../common/api'
 import type {
+  CrossGroup,
+  CrossSchedule,
   ScheduleSettings,
   ScheduleSetup,
   ScheduleSetupChoice,
@@ -22,17 +25,26 @@ import type {
   PreviewRequest
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
+import type { SchedulingCheck } from '../../common/schedulingChecks'
+import type { SeasonSummary } from '../../common/seasons'
+import { TEAM_TINTS } from '../../common/teamTints'
 import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { copyOf, firstStanding, standingText } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
 import {
   fill,
   find,
-  mount,
+  mount as mountAlone,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { gridDraws } from '../../test/gridDraws'
+import { movedViews, movingEverything, standStill } from '../../test/movedViews'
+import { layOutEach, onPhone } from '../../test/revealDom'
 import {
   hasLabel,
   tapLabel,
@@ -40,14 +52,35 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import { CrossFade } from '../components/CrossFade'
+import type { AppModalProps } from '../components/Modal'
+import {
+  createModalPresence,
+  type ModalPresence,
+  ModalPresenceProvider
+} from '../components/modalPresence'
+import { MoveScope } from '../components/Moved'
+import { Reveal, type RevealProps } from '../components/Reveal'
+import { StepHeader } from '../components/StepHeader'
+import { markLeagueChanged, schedulerRun } from '../scheduling/schedulerRun'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import {
   AutoSchedulerScreen,
   chosenDivisions,
-  latestLabel
+  EarlyWarnings,
+  latestLabel,
+  overTotal,
+  ranksLabel
 } from './AutoSchedulerScreen'
 import { DivisionPracticesScreen } from './DivisionPracticesScreen'
+import { DivisionScheduleGrid } from './DivisionScheduleGrid'
+import { GroupScheduleTable } from './GroupScheduleTable'
+
+/** In the root the app has, which a phone's gestures need. */
+const mount = async (screen: React.ReactElement): Promise<void> => {
+  await mountAlone(<GestureHandlerRootView>{screen}</GestureHandlerRootView>)
+}
 
 const SETTINGS: ScheduleSettings = {
   fieldSize: '50/70',
@@ -75,7 +108,6 @@ function division(overrides: Partial<SetupDivision> = {}): SetupDivision {
     year: 2027,
     timezone: 'America/New_York',
     participants: 7,
-    exhibitionTeams: 2,
     teams: [],
     saved: true,
     settings: SETTINGS,
@@ -120,7 +152,19 @@ const HARBOR: VenueSummary = {
   pendingClaim: false,
   claimed: false,
   group: 'unclaimed',
+  league: false,
   distanceKm: null
+}
+
+/** The league's one season, which its Auto-Scheduler opens on. */
+const SPRING: SeasonSummary = {
+  id: 'szn_a',
+  name: 'Spring',
+  startsOn: '2027-03-01',
+  endsOn: '2027-07-31',
+  timezone: 'UTC',
+  leagueId: 'lea_a',
+  divisions: []
 }
 
 function setupOf(overrides: Partial<ScheduleSetup> = {}): ScheduleSetup {
@@ -135,7 +179,6 @@ function setupOf(overrides: Partial<ScheduleSetup> = {}): ScheduleSetup {
         id: 'sea_c',
         name: 'Demo Fall',
         participants: 4,
-        exhibitionTeams: 0,
         saved: false,
         settings: { ...SETTINGS, fieldSize: '55/80', exhibitionGames: 0 }
       })
@@ -144,6 +187,13 @@ function setupOf(overrides: Partial<ScheduleSetup> = {}): ScheduleSetup {
     ...overrides
   }
 }
+
+/** What a build of Demo League A alone schedules. */
+const runOf = (...divisionIds: string[]): PreviewRequest['run'] => ({
+  leagues: [{ leagueId: 'lea_a', seasonId: 'szn_a', divisionIds }],
+  groups: [],
+  countInBoth: true
+})
 
 function fakeClient(
   first: ScheduleSetup | Error,
@@ -227,6 +277,10 @@ function fakeClient(
         )
       return { id: 'spv_one' }
     },
+    seasons: async () => ({ seasons: [SPRING], more: false }),
+    leagueBrief: async () => ({
+      group: { name: 'Demo League A', imageUrl: null, locality: null }
+    }),
     scheduleSetup: async () => {
       reads++
       if (first instanceof Error && reads === 1) throw first
@@ -291,21 +345,32 @@ async function show(
     divisions: string[]
     builds: number
     pages?: string[]
-  }
+    /** Each priority table opened: its league and its kind. */
+    ranks?: string[][]
+  },
+  presence?: ModalPresence
 ): Promise<void> {
-  await mount(
+  const screen = (
     <AutoSchedulerScreen
       client={client}
       leagueId="lea_a"
       leagueName="Demo League A"
+      onBack={() => undefined}
+      onOpenLeagueSearch={() => undefined}
+      onOpenLeague={() => undefined}
+      onOpenSeasons={() => undefined}
+      onOpenGroups={() => undefined}
       onFieldManager={() => {
         calls.fieldManager++
       }}
-      onOpenDivision={divisionId => {
+      onOpenDivision={(_leagueId, divisionId) => {
         calls.divisions.push(divisionId)
       }}
       onOpenDivisionPage={divisionId => {
         calls.pages?.push(divisionId)
+      }}
+      onOpenRanks={(rankLeagueId, kind) => {
+        calls.ranks?.push([rankLeagueId, kind])
       }}
       onOpenPracticePreview={() => undefined}
       onOpenPreview={() => {
@@ -313,8 +378,21 @@ async function show(
       }}
     />
   )
+  await mount(
+    presence == null ? (
+      screen
+    ) : (
+      <ModalPresenceProvider presence={presence}>
+        {screen}
+      </ModalPresenceProvider>
+    )
+  )
   await settle(50)
 }
+
+/** The buttons at the foot of the page, as one block of words. */
+const BUTTONS =
+  'Build scheduleBuild practicesClear games and practices…Send notifications…'
 
 const buildButton = (): HTMLElement =>
   [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
@@ -329,9 +407,15 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
         client={client}
         leagueId="lea_a"
         leagueName="Demo League A"
+        onBack={() => undefined}
+        onOpenLeagueSearch={() => undefined}
+        onOpenLeague={() => undefined}
+        onOpenSeasons={() => undefined}
+        onOpenGroups={() => undefined}
         onFieldManager={() => undefined}
         onOpenDivision={() => undefined}
         onOpenDivisionPage={() => undefined}
+        onOpenRanks={() => undefined}
         onOpenPracticePreview={() => undefined}
         onOpenPreview={() => undefined}
       />
@@ -340,9 +424,12 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
   await settle(50)
 }
 
+/** Presses a key in the field being typed in, not one still fading out. */
 async function key(name: string): Promise<void> {
   await act(async () => {
-    document.querySelector('input')!.dispatchEvent(
+    const focused = document.activeElement
+    const field = focused?.tagName === 'INPUT' ? focused : null
+    ;(field ?? document.querySelector('input')!).dispatchEvent(
       new window.KeyboardEvent('keydown', {
         key: name,
         bubbles: true,
@@ -368,14 +455,20 @@ const above = (first: Node, second: Node): boolean =>
     window.Node.DOCUMENT_POSITION_FOLLOWING) !==
   0
 
-const FIELD_MANAGER =
-  'Field Manager, Find, claim and set up the venues and fields your league plays on'
+/** Step 3's row for the league, which opens its Field Manager. */
+const FIELD_MANAGER = 'Demo League A, 1 field'
 
 /** The screen's section headers, top to bottom. */
 const HEADERS = [
-  'Step 1: Select fields to use in your schedule',
-  'Step 2: Select division schedule constraints',
-  'Other constraints',
+  'Step 1: Pick other leagues to cross-schedule with (optional)',
+  'Step 2: Select season',
+  'Step 3: Select fields for your schedule',
+  'Step 4: Group divisions for cross-scheduling',
+  'Step 5: Select division group scheduling constraints',
+  'Step 6: Select division schedule constraints',
+  'Step 7: Rank fields for games (optional)',
+  'Step 8: Rank fields for practices (optional)',
+  'Step 9: Other constraints',
   'Early warnings',
   'Needs rescheduling'
 ]
@@ -546,6 +639,7 @@ describe('the Auto-Scheduler setup', () => {
       games: { cleared: 3, kept: 2 },
       practices: { deleted: 7 },
       pendingRequests: 2,
+      interleagueLeft: { games: 0, leagueNames: [] },
       reviewToken: 'review'
     }
     let refreshes = 0
@@ -582,8 +676,8 @@ describe('the Auto-Scheduler setup', () => {
     await tapText('Edit selection')
     await tapLabel('Games')
     await tapText('Review clearing')
-    expect(text()).not.includes('Games to clear')
-    expect(text()).not.includes('Pending game requests')
+    expect(standingText()).not.includes('Games to clear')
+    expect(standingText()).not.includes('Pending game requests')
     expect(text()).includes('Practices to delete7')
     await tapLabel('Confirm clearing')
     await settle(20)
@@ -608,6 +702,7 @@ describe('the Auto-Scheduler setup', () => {
         games: { cleared: 2, kept: 0 },
         practices: { deleted: 0 },
         pendingRequests: 0,
+        interleagueLeft: { games: 0, leagueNames: [] },
         reviewToken: 'review'
       }
     }
@@ -630,11 +725,12 @@ describe('the Auto-Scheduler setup', () => {
     expect(text()).includes('Review unavailable')
     await tapText('Review clearing')
     expect(text()).not.includes('Practices to delete')
+    await settle(200)
     await tapLabel('Confirm clearing')
     expect(text()).includes('Review the clearing again.')
-    expect(hasLabel('Confirm clearing')).equals(false)
+    expect(firstStanding('[aria-label="Confirm clearing"]')).equals(null)
     await tapText('Review clearing')
-    expect(hasLabel('Confirm clearing')).equals(true)
+    expect(firstStanding('[aria-label="Confirm clearing"]')).not.equals(null)
     await tapText('Cancel')
     expect(attempts).equals(4)
     expect(hasLabel('Confirm clearing')).equals(false)
@@ -670,8 +766,8 @@ describe('the Auto-Scheduler setup', () => {
       />
     )
     await settle(30)
-    await tapLabel('Prefer same day each week')
-    await tapLabel('Prefer same day each week')
+    await tapLabel('Example Park/Field 1')
+    await tapLabel('Example Park/Field 1')
     expect(finish).length(1)
     await unmount()
     await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
@@ -717,12 +813,18 @@ describe('the Auto-Scheduler setup', () => {
       <AutoSchedulerScreen
         client={fake.client}
         leagueId="lea_a"
+        onBack={() => undefined}
+        onOpenLeagueSearch={() => undefined}
+        onOpenLeague={() => undefined}
+        onOpenSeasons={() => undefined}
+        onOpenGroups={() => undefined}
         onFieldManager={() => undefined}
         onOpenDivision={() => undefined}
         onOpenDivisionPage={() => undefined}
         onOpenPreview={() => {
           throw new Error('Opened a game preview')
         }}
+        onOpenRanks={() => undefined}
         onOpenPracticePreview={id => {
           opened.push(id)
         }}
@@ -754,33 +856,30 @@ describe('the Auto-Scheduler setup', () => {
     await press('Retry')
     await settle(50)
     expect(text()).includes('Demo League A')
-    expect(
-      hasLabel('Demo Regular Teams: 7 teams and 2 exhibition teams')
-    ).equals(true)
+    expect(hasLabel('Demo Regular Teams: 7 teams')).equals(true)
     expect(hasLabel('Demo Regular Size: 50/70')).equals(true)
     expect(hasLabel('Demo Regular Doubleheaders: Only if necessary')).equals(
       true
     )
     expect(text()).includes('an odd number')
-    expect(text()).includes('4 for one, 3 for the other')
+    // Exhibition is no longer scheduled, so no uneven-exhibition warning.
+    expect(text()).not.includes('exhibition')
     expect(disabled(buildButton())).equals(false)
     await tapText('Build schedule')
     await settle(20)
     expect(calls.builds).equals(1)
-    await press(
-      'Field Manager, Find, claim and set up the venues and fields your league plays on'
-    )
+    await press(FIELD_MANAGER)
     expect(calls.fieldManager).equals(1)
     await tapLabel('Demo Regular: Set constraints')
     // The team count opens nothing; the division's name opens its own page.
-    await tapLabel('Demo Regular Teams: 7 teams and 2 exhibition teams')
+    await tapLabel('Demo Regular Teams: 7 teams')
     await tapLabel('Open Demo Regular')
     await settle(20)
     expect(calls.divisions).deep.equals(['sea_a'])
     expect(calls.pages).deep.equals(['sea_a'])
   })
 
-  it('numbers its steps above the fields and the division grid, and heads the rest unnumbered as written', async () => {
+  it('numbers its steps, and heads the warnings and what needs rescheduling unnumbered as written', async () => {
     const fake = fakeClient(setupOf(), { listed: TO_RESCHEDULE })
     await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
     expect(
@@ -788,12 +887,49 @@ describe('the Auto-Scheduler setup', () => {
         .map(node => node.textContent ?? '')
         .filter(words => HEADERS.includes(words))
     ).deep.equals(HEADERS)
-    const [fields, divisions, others, warnings, reschedule] = HEADERS.map(drawn)
-    // Step 1 sits under the league's name and heads the Field Manager row.
-    expect(above(drawn('Demo League A'), fields)).equals(true)
+    // A long one wraps at a large text size, as its neighbours do.
+    expect(
+      propsOf<{ title: string; titleLines?: number }>(StepHeader)
+        .filter(({ titleLines }) => titleLines === 2)
+        .map(({ title }) => title)
+    ).deep.equals([
+      'Pick other leagues to cross-schedule with (optional)',
+      'Select fields for your schedule',
+      'Group divisions for cross-scheduling',
+      'Select division group scheduling constraints',
+      'Select division schedule constraints',
+      'Rank fields for games (optional)',
+      'Rank fields for practices (optional)'
+    ])
+    const [
+      leagues,
+      seasons,
+      fields,
+      groups,
+      groupTable,
+      divisions,
+      gameRanks,
+      practiceRanks,
+      others,
+      warnings,
+      reschedule
+    ] = HEADERS.map(drawn)
+    // Step 1 sits under the league's name and heads the league search.
+    expect(above(drawn('Demo League A'), leagues)).equals(true)
+    expect(above(leagues, drawn('Search leagues'))).equals(true)
+    // Step 2 heads each league's season, and step 3 its Field Manager.
+    expect(above(drawn('Search leagues'), seasons)).equals(true)
+    expect(above(seasons, drawn('Spring · 2 divisions'))).equals(true)
+    expect(above(drawn('Spring · 2 divisions'), fields)).equals(true)
     expect(above(fields, find(FIELD_MANAGER)!)).equals(true)
-    // Step 2 heads the division grid.
-    expect(above(find(FIELD_MANAGER)!, divisions)).equals(true)
+    // Step 4 heads the grouping, and step 5, with no group, says where it is.
+    expect(above(find(FIELD_MANAGER)!, groups)).equals(true)
+    expect(above(groups, drawn('Group divisions'))).equals(true)
+    expect(above(drawn('Group divisions'), groupTable)).equals(true)
+    const ungrouped = drawn('Group divisions in step 4.')
+    expect(above(groupTable, ungrouped)).equals(true)
+    // Step 6 heads the division grid.
+    expect(above(ungrouped, divisions)).equals(true)
     const grid = document.querySelector(
       '[data-testid="division-schedule-grid"]'
     )!
@@ -802,7 +938,14 @@ describe('the Auto-Scheduler setup', () => {
     const coach = document.querySelector(
       '[aria-label="Avoid manager/head coach double bookings"]'
     )!
-    expect(above(grid, others)).equals(true)
+    const [games, practices] = ['games', 'practices'].map(kind =>
+      document.querySelector(`[data-testid="rank-${kind}-lea_a"]`)!
+    )
+    expect(above(grid, gameRanks)).equals(true)
+    expect(above(gameRanks, games)).equals(true)
+    expect(above(games, practiceRanks)).equals(true)
+    expect(above(practiceRanks, practices)).equals(true)
+    expect(above(practices, others)).equals(true)
     expect(above(others, coach)).equals(true)
     expect(above(coach, warnings)).equals(true)
     expect(above(reschedule, drawn('Demo Owls at Demo Hawks'))).equals(true)
@@ -813,19 +956,1126 @@ describe('the Auto-Scheduler setup', () => {
           '[data-testid="settings-pill-count"]'
         )
       ].map(node => node.textContent)
-    ).deep.equals(['2', '2'])
-    // Drawn as written, and nothing past Step 2 is numbered.
+    ).deep.equals(['1', '2'])
+    // Drawn as written, and nothing past Step 9 is numbered.
     for (const capitals of [
       'SELECT DIVISIONS TO AUTO SCHEDULE.',
       'OTHER CONSTRAINTS',
       'EARLY WARNINGS',
       'NEEDS RESCHEDULING',
-      'Step 3'
+      'Step 10'
     ])
       expect(text()).not.includes(capitals)
   })
 
-  it('keeps Step 2 over a league with no divisions', async () => {
+  it('has one row for the league in each optional rank step, which opens its table once the open cell is saved', async () => {
+    const fake = fakeClient(
+      setupOf({
+        divisions: [
+          division({ practices: { fieldIds: ['fld_one'], fieldRanks: {} } }),
+          division({ id: 'sea_c', name: 'Demo Fall' })
+        ]
+      })
+    )
+    const refs: unknown[] = []
+    fake.client.leagueBrief = (async (id: unknown) => {
+      refs.push(id)
+      return { group: { name: 'Demo League A', imageUrl: null } }
+    }) as unknown as TeamStationClient['leagueBrief']
+    const calls = {
+      fieldManager: 0,
+      divisions: [],
+      builds: 0,
+      ranks: [] as string[][]
+    }
+    await show(fake.client, calls)
+    expect(refs).deep.equals(['lea_a'])
+    for (const kind of ['games', 'practices']) {
+      const rows = document.querySelectorAll<HTMLElement>(
+        `[data-testid="rank-${kind}-lea_a"] [role="button"]`
+      )
+      expect(rows).length(1)
+      expect(rows[0].textContent).includes('Demo League A')
+      expect(rows[0].textContent).includes('2 divisions · 1 field')
+      await act(async () => {
+        rows[0].click()
+      })
+      await settle(20)
+    }
+    expect(calls.ranks).deep.equals([
+      ['lea_a', 'games'],
+      ['lea_a', 'practices']
+    ])
+    expect(ranksLabel(setupOf({ divisions: [], fields: [] }), 'games')).equals(
+      '0 divisions · 0 fields'
+    )
+  })
+
+  describe('with other leagues in its run', () => {
+    const EAST = 'lea_east'
+    const seasonOf = (
+      leagueId: string,
+      id: string,
+      name: string,
+      year: number
+    ): SeasonSummary => ({
+      id,
+      name,
+      startsOn: `${year}-01-01`,
+      endsOn: `${year}-12-31`,
+      timezone: 'UTC',
+      leagueId,
+      divisions: []
+    })
+    const year = new Date().getFullYear()
+    /** Demo League A's run with Eastside, whose fields a test can add to. */
+    function run(
+      leagues = [{ leagueId: EAST, seasonId: 'szn_e' }],
+      groups: CrossGroup[] = [],
+      countInBoth = true
+    ): {
+      fake: ReturnType<typeof fakeClient>
+      /** Each setup read: its league and season. */
+      asked: string[]
+      /** Each run as it was saved. */
+      saved: CrossSchedule[]
+      control: {
+        fields: SetupField[]
+        fail: boolean
+        failSave: boolean
+        /** What else Eastside's setup answers. */
+        setup: Partial<ScheduleSetup>
+      }
+    } {
+      const fake = fakeClient(setupOf())
+      const asked: string[] = []
+      const saved: CrossSchedule[] = []
+      const setup: Partial<ScheduleSetup> = {}
+      const control = {
+        fields: [field()],
+        fail: false,
+        failSave: false,
+        setup
+      }
+      Object.assign(fake.client, {
+        seasons: async (leagueId: string) => ({
+          seasons:
+            leagueId === EAST
+              ? [seasonOf(EAST, 'szn_e', 'East Spring', year)]
+              : [
+                  seasonOf(leagueId, 'szn_next', 'Next', year + 1),
+                  seasonOf(leagueId, 'szn_now', 'Now', year)
+                ],
+          more: false
+        }),
+        leagueBrief: async (id: string) => ({
+          group: {
+            name: id === EAST ? 'Eastside' : 'Demo League A',
+            imageUrl: null,
+            locality: null
+          }
+        }),
+        scheduleSetup: async (
+          leagueId: string,
+          { seasonId }: { seasonId?: string | null } = {}
+        ) => {
+          asked.push(`${leagueId} ${String(seasonId)}`)
+          if (leagueId !== EAST)
+            return setupOf({
+              crossSchedule: { leagues, groups, countInBoth }
+            })
+          if (control.fail) throw new Error('down')
+          return setupOf({
+            leagueId,
+            fields: control.fields,
+            divisionIds: ['sea_e'],
+            divisions: [
+              division({ id: 'sea_e', name: 'East Regular', participants: 4 }),
+              division({ id: 'sea_f', name: 'East Fall', participants: 4 })
+            ],
+            ...control.setup
+          })
+        },
+        saveCrossSchedule: async (_id: string, value: CrossSchedule) => {
+          if (control.failSave) throw new Error('down')
+          leagues = value.leagues
+          saved.push(value)
+          return value
+        }
+      })
+      return { fake, asked, saved, control }
+    }
+    /** Every place it opened, as each opener was called. */
+    let opened: unknown[][] = []
+    const open = async (
+      client: TeamStationClient,
+      seasonId?: string
+    ): Promise<void> => {
+      const to =
+        (name: string) =>
+        (...where: unknown[]): void => {
+          opened.push([name, ...where])
+        }
+      await mount(
+        <CoverableScene>
+          <AutoSchedulerScreen
+            client={client}
+            leagueId="lea_a"
+            seasonId={seasonId}
+            onBack={to('back')}
+            onOpenLeagueSearch={to('search')}
+            onOpenLeague={to('league')}
+            onOpenSeasons={to('seasons')}
+            onOpenGroups={to('groups')}
+            onFieldManager={to('fields')}
+            onOpenDivision={to('division')}
+            onOpenDivisionPage={to('page')}
+            onOpenRanks={to('ranks')}
+            onOpenPracticePreview={to('practices')}
+            onOpenPreview={to('preview')}
+            onNotice={to('notice')}
+          />
+        </CoverableScene>
+      )
+      await settle(50)
+    }
+    const row = (step: string, leagueId: string): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-testid="${step}-${leagueId}"]`
+      )!
+    beforeEach(() => {
+      opened = []
+    })
+
+    it('reads each league in its season, and opens each step’s screens for that league and this run’s season', async () => {
+      const { fake, asked } = run()
+      await open(fake.client, 'szn_next')
+      expect(asked).deep.equals(['lea_a szn_next', `${EAST} szn_e`])
+      expect(text()).includes('1 league added')
+      expect(row('run-season', 'lea_a').textContent).includes(
+        'Next · 2 divisions'
+      )
+      expect(row('run-season', EAST).textContent).includes(
+        'East Spring · 2 divisions'
+      )
+      // Only an added league's season is the run's to choose.
+      expect(row('run-season', 'lea_a').querySelector('[role]')).equals(null)
+      await act(async () => {
+        row('run-season', EAST)
+          .querySelector<HTMLElement>('[role="button"]')!
+          .click()
+      })
+      for (const id of ['lea_a', EAST])
+        await act(async () => {
+          row('run-fields', id)
+            .querySelector<HTMLElement>('[role="button"]')!
+            .click()
+        })
+      await tapLabel('Search leagues, 1 league added')
+      await press('Open Eastside')
+      await tapLabel('Demo Regular: Set constraints')
+      await settle(20)
+      expect(opened).deep.equals([
+        ['seasons', EAST, 'szn_next'],
+        ['fields', 'lea_a', 'szn_next'],
+        ['fields', EAST, 'szn_next'],
+        ['search', 'szn_next'],
+        ['league', EAST],
+        ['division', 'lea_a', 'sea_a', 'szn_next']
+      ])
+    })
+
+    it('opens on the league’s current season when it is given none', async () => {
+      const { fake, asked } = run([])
+      await open(fake.client)
+      expect(asked).deep.equals(['lea_a szn_now'])
+      expect(row('run-season', 'lea_a').textContent).includes(
+        'Now · 2 divisions'
+      )
+      expect(text()).includes('Only your league is in this schedule')
+      await tapLabel('Auto-schedule Demo Fall')
+      await settle(20)
+      expect(fake.choices.at(-1)?.seasonId).equals('szn_now')
+    })
+
+    it('opens on nothing for a league with no season, says so, and opens once it has one', async () => {
+      for (const seasonId of [undefined, 'szn_now']) {
+        const { fake, asked } = run([])
+        const seasons = fake.client.seasons.bind(fake.client)
+        fake.client.seasons = async () => ({ seasons: [], more: false })
+        await open(fake.client, seasonId)
+        expect(text()).includes('This league needs a season first.')
+        expect(text()).not.includes('Step 1')
+        // One it was opened on was asked for beside the seasons, for nothing.
+        expect(asked).deep.equals(seasonId == null ? [] : ['lea_a szn_now'])
+        expect(schedulerRun(fake.client, 'lea_a').loaded).equals(false)
+        asked.length = 0
+        await press('Back')
+        expect(opened.at(-1)?.[0]).equals('back')
+        // Made meanwhile, on the league's page.
+        await coverAndReveal(() => {
+          fake.client.seasons = seasons
+        })
+        await settle(50)
+        expect(asked).deep.equals(['lea_a szn_now'])
+        expect(text()).includes('Step 1')
+        await unmount()
+      }
+    })
+
+    it('fades the spinner and the note that a season is needed into each other, under one title', async () => {
+      const { fake } = run([])
+      const held = <T,>(): {
+        promise: Promise<T>
+        give: (value: T) => void
+      } => {
+        let give: (value: T) => void = () => undefined
+        const promise = new Promise<T>(resolve => {
+          give = resolve
+        })
+        return { promise, give }
+      }
+      const { client } = fake
+      const seasons = client.seasons.bind(client)
+      const none = held<Awaited<ReturnType<typeof seasons>>>()
+      client.seasons = async () => await none.promise
+      await open(client)
+      const spinner = (): HTMLElement | null =>
+        firstStanding('[aria-label="Loading the Auto-Scheduler"]')
+      const title = document.querySelector('[role="heading"]')
+      const waiting = spinner()!
+      expect(copyOf(waiting).opacity).equals(1)
+      none.give({ seasons: [], more: false })
+      await settle(20)
+      const note = document.querySelector<HTMLElement>('[role="alert"]')!
+      expect(note.textContent).includes('This league needs a season first.')
+      expect(copyOf(note).opacity).lessThan(1)
+      expect(copyOf(waiting).leaving).equals(true)
+      await settle(400)
+      expect(copyOf(note).opacity).equals(1)
+      expect(waiting.isConnected).equals(false)
+
+      // Made meanwhile, its setup still to be read.
+      const read = held<ScheduleSetup>()
+      await coverAndReveal(() => {
+        client.seasons = seasons
+        client.scheduleSetup = async () => await read.promise
+      })
+      await settle(20)
+      expect(copyOf(note).leaving).equals(true)
+      expect(copyOf(spinner()!).opacity).lessThan(1)
+      expect(document.querySelector('[role="heading"]')).equals(title)
+      await settle(400)
+      const reading = spinner()!
+      read.give(setupOf())
+      await settle(20)
+      // The page fades in too, under the title that stands.
+      const step = document.querySelector('[data-testid="search-leagues"]')!
+      expect(copyOf(step).opacity).lessThan(1)
+      expect(copyOf(reading).leaving).equals(true)
+      expect(document.querySelector('[role="heading"]')).equals(title)
+      await settle(400)
+      expect(copyOf(step).opacity).equals(1)
+      expect(reading.isConnected).equals(false)
+      expect(text()).includes('Step 1')
+    })
+
+    it('opens on the season it was given though the seasons cannot be read', async () => {
+      const { fake, asked } = run([])
+      fake.client.seasons = async () => {
+        throw new Error('down')
+      }
+      await open(fake.client, 'szn_now')
+      expect(asked).deep.equals(['lea_a szn_now'])
+      expect(row('run-season', 'lea_a').textContent).includes('2 divisions')
+      await unmount()
+      await open(fake.client)
+      expect(text()).includes('The Auto-Scheduler could not load.')
+    })
+
+    it('reads the season it was given beside the league’s seasons, and shows it once they have answered', async () => {
+      const { fake, asked } = run([])
+      const seasons = fake.client.seasons.bind(fake.client)
+      let answer: () => void = () => undefined
+      const answered = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      fake.client.seasons = async (...args) => {
+        await answered
+        return await seasons(...args)
+      }
+      await open(fake.client, 'szn_now')
+      expect(asked).deep.equals(['lea_a szn_now'])
+      expect(text()).not.includes('Step 1')
+      // Not taken in yet: the league may have no season.
+      expect(schedulerRun(fake.client, 'lea_a').loaded).equals(false)
+      answer()
+      await settle(50)
+      expect(text()).includes('Step 1')
+      expect(row('run-season', 'lea_a').textContent).includes(
+        'Now · 2 divisions'
+      )
+      expect(asked).deep.equals(['lea_a szn_now'])
+      expect(schedulerRun(fake.client, 'lea_a').loaded).equals(true)
+    })
+
+    it('says that a league needs a season though the setup of the one it was given cannot be read', async () => {
+      const { fake } = run([])
+      fake.client.seasons = async () => ({ seasons: [], more: false })
+      fake.client.scheduleSetup = async () => {
+        throw new Error('No such season')
+      }
+      await open(fake.client, 'szn_old')
+      expect(text()).includes('This league needs a season first.')
+      expect(text()).not.includes('could not load')
+    })
+
+    it('waits for no league’s name, and names each as it is read', async () => {
+      const { fake } = run()
+      const brief = fake.client.leagueBrief.bind(fake.client)
+      const land: Array<() => void> = []
+      fake.client.leagueBrief = async id => {
+        await new Promise<void>(resolve => {
+          land.push(resolve)
+        })
+        return await brief(id)
+      }
+      await open(fake.client, 'szn_now')
+      expect(row('run-season', 'lea_a').textContent).includes(
+        'Your leagueNow · 2 divisions'
+      )
+      expect(row('run-fields', EAST).textContent).includes('1 field')
+      expect(row('run-fields', EAST).textContent).not.includes('Eastside')
+      expect(land).length(2)
+      for (const one of land) one()
+      await settle(50)
+      expect(row('run-season', 'lea_a').textContent).includes('Demo League A')
+      expect(row('run-fields', EAST).textContent).includes('Eastside')
+    })
+
+    it('reads an added league again only once another screen has saved its settings', async () => {
+      const { fake, asked, control } = run()
+      await open(fake.client, 'szn_now')
+      const east = (): number =>
+        asked.filter(read => read.startsWith(EAST)).length
+      expect(row('run-fields', EAST).textContent).includes('1 field')
+      expect(east()).equals(1)
+      await coverAndReveal()
+      await settle(30)
+      expect(east()).equals(1)
+      await coverAndReveal(() => {
+        control.fields = [field(), HARBOR_DIAMOND]
+        markLeagueChanged(fake.client, EAST)
+      })
+      await settle(30)
+      expect(east()).equals(2)
+      expect(row('run-fields', EAST).textContent).includes('2 fields')
+      await coverAndReveal()
+      await settle(30)
+      expect(east()).equals(2)
+    })
+
+    it('keeps the line under a league’s name while it has nothing to say, unread', async () => {
+      const { fake } = run()
+      const read = fake.client.scheduleSetup.bind(fake.client)
+      let land: () => void = () => undefined
+      const landing = new Promise<void>(resolve => {
+        land = resolve
+      })
+      fake.client.scheduleSetup = async (...args) => {
+        if (args[0] === EAST) await landing
+        return await read(...args)
+      }
+      await open(fake.client, 'szn_now')
+      const line = (): HTMLElement =>
+        [
+          ...row('run-fields', EAST).querySelectorAll<HTMLElement>(
+            '[dir="auto"]'
+          )
+        ].find(node => /^\u00a0$|field/.test(node.textContent ?? ''))!
+      const labelled = (): string | null =>
+        row('run-fields', EAST)
+          .querySelector('[role="button"]')!
+          .getAttribute('aria-label')
+      const empty = line()
+      // One space that is as high as words are, in the words' own style.
+      expect(empty.textContent).equals('\u00a0')
+      expect(empty.getAttribute('aria-hidden')).equals('true')
+      expect(labelled()).equals('Eastside')
+      const { className } = empty
+      const style = empty.getAttribute('style')
+      await act(async () => {
+        land()
+        await settle(400)
+      })
+      const said = line()
+      expect(said.textContent).equals('1 field')
+      expect(said.getAttribute('aria-hidden')).equals(null)
+      expect(said.className).equals(className)
+      expect(said.getAttribute('style')).equals(style)
+      expect(labelled()).equals('Eastside, 1 field')
+    })
+
+    it('keeps it for a league that cannot be read', async () => {
+      const { fake, control } = run()
+      control.fail = true
+      await open(fake.client, 'szn_now')
+      const hidden = row('run-fields', EAST).querySelectorAll(
+        '[dir="auto"][aria-hidden="true"]'
+      )
+      expect([...hidden].map(node => node.textContent)).deep.equals(['\u00a0'])
+    })
+
+    /** Both leagues' first divisions, playing `interleagueGames` across. */
+    const majors = (interleagueGames = 1): CrossGroup => ({
+      id: 'grp_majors',
+      name: 'Majors',
+      tint: TEAM_TINTS[0],
+      divisionIds: ['sea_a', 'sea_e'],
+      interleagueGames,
+      exhibition: false
+    })
+    const switchOf = (label: string): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[role="switch"][aria-label^="${label}"]`
+      )!
+    const COUNT = 'Count interdivision games in both divisions'
+    const COACHES = 'Avoid manager/head coach double bookings'
+
+    it('opens the grouping of its divisions once what is being saved has landed', async () => {
+      const { fake } = run(undefined, [majors()])
+      let land: () => void = () => undefined
+      const save = fake.client.saveScheduleSettings.bind(fake.client)
+      fake.client.saveScheduleSettings = async (...args) => {
+        await new Promise<void>(resolve => {
+          land = resolve
+        })
+        return await save(...args)
+      }
+      await open(fake.client, 'szn_now')
+      await tapLabel('Demo Regular Preferred days: Weekend')
+      await tapLabel('Group divisions, Majors')
+      await settle(20)
+      expect(opened).deep.equals([])
+      await act(async () => {
+        land()
+        await settle(20)
+      })
+      expect(opened).deep.equals([['groups', 'szn_now']])
+      await unmount()
+      await open(run().fake.client)
+      expect(hasLabel('Group divisions, No groups')).equals(true)
+      expect(text()).includes('Group divisions in step 4.')
+    })
+
+    it('has a grid for each league, whose edits are saved in that league', async () => {
+      const { fake } = run()
+      await open(fake.client, 'szn_now')
+      const grids = [
+        ...document.querySelectorAll('[data-testid="division-schedule-grid"]')
+      ]
+      expect(grids).length(2)
+      expect(grids[0].textContent).includes('Demo Regular')
+      expect(grids[1].textContent).includes('East Fall')
+      expect(hasLabel('Eastside divisions')).equals(true)
+      const chosen: unknown[] = []
+      fake.client.saveScheduleSetup = async (id, choice) => {
+        chosen.push([id, choice])
+        return setupOf({ leagueId: id, divisionIds: choice.divisionIds ?? [] })
+      }
+      await tapLabel('Auto-schedule East Fall')
+      await settle(20)
+      expect(chosen).deep.equals([
+        [
+          EAST,
+          {
+            fieldIds: ['fld_one'],
+            addedFieldIds: [],
+            removedFieldIds: [],
+            divisionIds: ['sea_e', 'sea_f'],
+            seasonId: 'szn_e'
+          }
+        ]
+      ])
+      await tapLabel('East Regular Size: 50/70')
+      await tapLabel('46/60')
+      await settle(20)
+      expect(
+        fake.saves.map(([id, { fieldSize }]) => [id, fieldSize])
+      ).deep.equals([['sea_e', '46/60']])
+      expect(hasLabel('East Regular Size: 46/60')).equals(true)
+      await tapLabel('East Regular: Set constraints')
+      await settle(20)
+      expect(opened).deep.equals([['division', EAST, 'sea_e', 'szn_now']])
+      // A choice that is refused says why, and changes nothing.
+      fake.client.saveScheduleSetup = async () => {
+        throw new Error('Choose divisions of this league')
+      }
+      await tapLabel('Auto-schedule East Regular')
+      await settle(20)
+      expect(text()).includes('Choose divisions of this league')
+    })
+
+    it('draws the one grid that a tap, a save or a read changes, and none for a write that changes no grid', async () => {
+      const { fake } = run()
+      await open(fake.client, 'szn_now')
+      const grids = (): unknown[] => propsOf(DivisionScheduleGrid)
+      const before = grids()
+      const { scrollToKeyboard } = propsOf<{ scrollToKeyboard: unknown }>(
+        GroupScheduleTable
+      )[0]
+      const { drawn, stop } = gridDraws()
+      try {
+        let land: () => void = () => undefined
+        fake.client.saveScheduleSetup = async (id, choice) => {
+          await new Promise<void>(resolve => {
+            land = resolve
+          })
+          return setupOf({
+            leagueId: id,
+            divisionIds: choice.divisionIds ?? []
+          })
+        }
+        await tapLabel('Auto-schedule East Fall')
+        // Each league's boxes and toggles wait for it, and no grid is drawn.
+        const waits = (label: string): string | null =>
+          document
+            .querySelector(`[aria-label="${label}"]`)!
+            .getAttribute('aria-disabled')
+        expect(waits('Auto-schedule Demo Regular')).equals('true')
+        expect(waits('Demo Regular Preferred days: Weekend')).equals('true')
+        expect(drawn).deep.equals([])
+        await act(async () => {
+          land()
+          await settle(20)
+        })
+        expect(waits('Auto-schedule Demo Regular')).not.equals('true')
+        expect(drawn).deep.equals(['sea_e', 'sea_f'])
+        drawn.length = 0
+        // A number saved in the run's own league.
+        await tapLabel('Demo Regular Total games: 3')
+        await fill('Edit Demo Regular Total games', '6')
+        await act(async () => {
+          document.querySelector('input')!.blur()
+        })
+        await settle(20)
+        expect(hasLabel('Demo Regular Total games: 6')).equals(true)
+        expect(drawn).not.includes('sea_e')
+        drawn.length = 0
+        // An alert, and a mark that another screen left while over this one.
+        fake.client.saveScheduleSetup = async () => {
+          throw new Error('Choose divisions of this league')
+        }
+        await tapLabel('Auto-schedule East Regular')
+        await settle(20)
+        expect(text()).includes('Choose divisions of this league')
+        await coverAndReveal(async () => {
+          await act(async () => {
+            markLeagueChanged(fake.client, EAST)
+          })
+          expect(drawn).deep.equals([])
+        })
+        expect(before).length(2)
+        // Nor does the group table's open cell begin to listen anew.
+        expect(
+          propsOf<{ scrollToKeyboard: unknown }>(GroupScheduleTable)[0]
+            .scrollToKeyboard
+        ).equals(scrollToKeyboard)
+      } finally {
+        stop()
+      }
+    })
+
+    it('sends the notifications of every league its run scheduled, or changed since', async () => {
+      const { fake } = run(undefined, [majors()])
+      // Changed since it was sent, though the run leaves it out now.
+      const east = fake.client.scheduleSetup.bind(fake.client)
+      fake.client.scheduleSetup = async (...args) => {
+        const setup = await east(...args)
+        return {
+          ...setup,
+          divisions: setup.divisions.map(division =>
+            division.id === 'sea_f'
+              ? { ...division, changedAt: '2027-02-01T12:00:00.000Z' }
+              : division
+          )
+        }
+      }
+      const sent: unknown[] = []
+      fake.client.sendSchedules = async (...args) => {
+        sent.push(args)
+        return { teams: 2, released: 0 }
+      }
+      await open(fake.client, 'szn_now')
+      await tapText('Send notifications…')
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="schedule-send-sheet"] [role="checkbox"]'
+        )
+      ]
+      expect(rows[2].textContent).includes('Changes not sent')
+      expect(rows[1].textContent).not.includes('Changes not sent')
+      expect(
+        rows.map(row => [
+          row.getAttribute('aria-label'),
+          row.getAttribute('aria-checked')
+        ])
+      ).deep.equals([
+        ['Demo Regular · Demo League A', 'true'],
+        ['East Regular · Eastside', 'true'],
+        ['East Fall · Eastside', 'true']
+      ])
+      await tapLabel('Send divisional notifications')
+      await settle(20)
+      expect(sent).deep.equals([
+        ['lea_a', ['sea_a', 'sea_e', 'sea_f'], { runLeagueIds: [EAST] }]
+      ])
+    })
+
+    it('writes what a group plays at into each of its divisions, and the rest into the run', async () => {
+      const { fake, saved } = run(undefined, [majors()])
+      await open(fake.client, 'szn_now')
+      const both = (key: keyof ScheduleSettings): unknown =>
+        fake.saves.map(([id, settings]) => [id, settings[key]])
+      await tapLabel('Majors Field size: 50/70')
+      await tapLabel('46/60')
+      await settle(30)
+      expect(both('fieldSize')).deep.equals([
+        ['sea_a', '46/60'],
+        ['sea_e', '46/60']
+      ])
+      fake.saves.length = 0
+      await tapLabel('Majors Game minutes: 90')
+      await settle(20)
+      await fill('Edit Majors Game minutes', '100')
+      await key('Enter')
+      await settle(30)
+      expect(both('gameMinutes')).deep.equals([
+        ['sea_a', 100],
+        ['sea_e', 100]
+      ])
+      await tapLabel('Majors: Make interleague exhibition')
+      await tapLabel('Majors Number interleague games: 1')
+      await settle(20)
+      await fill('Edit Majors Number interleague games', '2')
+      await key('Enter')
+      await settle(700)
+      expect(saved.at(-1)?.groups).deep.equals([
+        { ...majors(2), exhibition: true }
+      ])
+      // Its divisions are scheduled whatever was chosen, at its count.
+      expect(hasLabel('Demo Regular # Interleague: 2')).equals(true)
+      expect(
+        document
+          .querySelector('[aria-label="East Regular Size: 46/60"]')
+          ?.getAttribute('aria-disabled')
+      ).equals('true')
+    })
+
+    it('says when a group’s divisions could not be saved', async () => {
+      const { fake } = run(undefined, [majors()])
+      fake.client.saveScheduleSettings = async () => {
+        throw new Error('Too many games')
+      }
+      await open(fake.client, 'szn_now')
+      await tapLabel('Majors Field size: 50/70')
+      await tapLabel('46/60')
+      await settle(30)
+      expect(text()).includes('Too many games')
+    })
+
+    it('sends a group’s setting typed again to every division, after only some took it', async () => {
+      const { fake } = run(undefined, [majors()])
+      const save = fake.client.saveScheduleSettings.bind(fake.client)
+      fake.client.saveScheduleSettings = async (id, settings) => {
+        if (id === 'sea_e') throw new Error('Not Eastside')
+        return await save(id, settings)
+      }
+      await open(fake.client, 'szn_now')
+      const type = async (shown: string): Promise<void> => {
+        await tapLabel(`Majors Game minutes: ${shown}`)
+        await settle(20)
+        await fill('Edit Majors Game minutes', '100')
+        await key('Enter')
+        await settle(200)
+      }
+      await type('90')
+      expect(text()).includes('Not Eastside')
+      expect(hasLabel('Demo Regular Game length in minutes: 100')).equals(true)
+      expect(hasLabel('East Regular Game length in minutes: 90')).equals(true)
+      fake.client.saveScheduleSettings = save
+      await type('100')
+      expect(text()).not.includes('Not Eastside')
+      expect(hasLabel('East Regular Game length in minutes: 100')).equals(true)
+      // Alike again, it is left as it is.
+      const { length } = fake.saves
+      await type('100')
+      expect(fake.saves).length(length)
+    })
+
+    it('builds every league in its season with its groups, saying how many in the log', async () => {
+      const { fake } = run(undefined, [majors()], false)
+      let log = ''
+      const build = fake.client.buildSchedulePreview.bind(fake.client)
+      fake.client.buildSchedulePreview = async (...args) => {
+        await settle(5)
+        log =
+          document.querySelector('[data-testid="schedule-build-log"]')
+            ?.textContent ?? ''
+        return await build(...args)
+      }
+      await open(fake.client, 'szn_now')
+      await tapText('Build schedule')
+      await settle(40)
+      expect(fake.builds).deep.equals([
+        {
+          mode: 'full',
+          run: {
+            leagues: [
+              {
+                leagueId: 'lea_a',
+                seasonId: 'szn_now',
+                divisionIds: ['sea_a']
+              },
+              { leagueId: EAST, seasonId: 'szn_e', divisionIds: ['sea_e'] }
+            ],
+            groups: [majors()],
+            countInBoth: false
+          }
+        }
+      ])
+      expect(log).includes('2 leagues, 1 division group')
+      expect(opened.at(-1)?.[0]).equals('preview')
+    })
+
+    it('refuses to build a division with more interleague games than games in all, naming it and its league', async () => {
+      const { fake } = run(undefined, [majors(4)])
+      await open(fake.client, 'szn_now')
+      await tapText('Build schedule')
+      await settle(40)
+      expect(fake.builds).deep.equals([])
+      expect(opened).deep.equals([
+        [
+          'notice',
+          'Demo Regular · Demo League A: # Interleague is 4, more than its # Total of 3. Raise its # Total, or lower the games of Majors.',
+          'error'
+        ]
+      ])
+      expect(overTotal([majors(3)], [division()])).equals(undefined)
+    })
+
+    it('builds nothing until every league is read', async () => {
+      const { fake, control } = run()
+      control.fail = true
+      await open(fake.client, 'szn_now')
+      expect(disabled(buildButton())).equals(true)
+      control.fail = false
+      await press('Retry')
+      await settle(60)
+      expect(disabled(buildButton())).equals(false)
+    })
+
+    describe('and one of them still to be read', () => {
+      const card = (testID: string): string | undefined =>
+        document.querySelector(`[data-testid="${testID}"]`)?.textContent ??
+        undefined
+      /** Whether each of the group's cells, its check box last, is held. */
+      const held = (): boolean[] =>
+        [
+          ...[
+            'fieldSize',
+            'gameMinutes',
+            'bufferMinutes',
+            'interleagueGames'
+          ].map(column => `[data-testid="group-cell-grp_majors-${column}"]`),
+          '[aria-label="Majors: Make interleague exhibition"]'
+        ].map(
+          css =>
+            document.querySelector(css)!.getAttribute('aria-disabled') ===
+            'true'
+        )
+      const teams = (league: string, count: number): SetupDivision['teams'] =>
+        Array.from({ length: count }, (_, n) => ({
+          id: `tem_${league}_${n + 1}`,
+          name: `${league} ${n + 1}`
+        }))
+      /** A run whose Majors have 7 teams here and `east` in Eastside. */
+      function grouped(
+        east: number,
+        own: Partial<ScheduleSetup> = {}
+      ): ReturnType<typeof run> & { land: () => Promise<void> } {
+        const made = run(undefined, [majors()])
+        made.control.setup = {
+          divisions: [
+            division({
+              id: 'sea_e',
+              name: 'East Regular',
+              participants: east,
+              teams: teams('east', east)
+            })
+          ]
+        }
+        const { client } = made.fake
+        const read = client.scheduleSetup.bind(client)
+        let go: () => void = () => undefined
+        const landing = new Promise<void>(resolve => {
+          go = resolve
+        })
+        client.scheduleSetup = async (...args) => {
+          if (args[0] === EAST) {
+            await landing
+            return await read(...args)
+          }
+          return {
+            ...(await read(...args)),
+            divisions: [division({ teams: teams('west', 7) })],
+            ...own
+          }
+        }
+        return {
+          ...made,
+          land: async () => {
+            await act(async () => {
+              go()
+              await settle(400)
+            })
+          }
+        }
+      }
+
+      it('says nothing of a group that can pair up, then or once it is read', async () => {
+        const { fake, land } = grouped(7)
+        await open(fake.client, 'szn_now')
+        expect(text()).includes('Majors')
+        expect(card('group-warnings')).equals(undefined)
+        await land()
+        expect(row('run-fields', EAST).textContent).includes('1 field')
+        expect(card('group-warnings')).equals(undefined)
+      })
+
+      it('says why a group cannot pair up once it is read, with every team counted', async () => {
+        const { fake, land } = grouped(6)
+        await open(fake.client, 'szn_now')
+        expect(card('group-warnings')).equals(undefined)
+        await land()
+        expect(card('group-warnings')).equals(
+          'Majors can’t pair up: Demo Regular · Demo League A needs 7 interleague games, and the other divisions can play 6.'
+        )
+      })
+
+      it('says nothing of pairing for a league that could not be read, only its own error, until Retry reads it', async () => {
+        const { fake, control, land } = grouped(6)
+        control.fail = true
+        await open(fake.client, 'szn_now')
+        await land()
+        expect(row('run-season', EAST).textContent).includes('could not load')
+        expect(card('group-warnings')).equals(undefined)
+        expect(held()).deep.equals([true, true, true, true, true])
+        control.fail = false
+        await press('Retry')
+        await settle(400)
+        expect(card('group-warnings')).includes('can play 6')
+        expect(held()).deep.equals([false, false, false, false, false])
+      })
+
+      it('counts no early warnings, nor says there are none, until then', async () => {
+        const early = (): string =>
+          propsOf<{ title: string; note?: string }>(StepHeader).find(
+            ({ title }) => title === 'Early warnings'
+          )!.note ?? ''
+        for (const odd of [true, false]) {
+          // Seven teams of 3 games in the division is odd; of 2 it is not.
+          const { fake, land } = grouped(7, {
+            divisions: [
+              division({
+                participants: 7,
+                teams: teams('west', 7),
+                settings: { ...SETTINGS, regularGames: odd ? 4 : 3 }
+              })
+            ]
+          })
+          await open(fake.client, 'szn_now')
+          expect(text()).includes('Early warnings')
+          expect(early()).equals('')
+          expect(text()).not.includes('No early warnings.')
+          expect(card('early-warnings')).equals(undefined)
+          await land()
+          expect(early()).equals(odd ? '1' : '0')
+          expect(text().includes('No early warnings.')).equals(!odd)
+          expect(card('early-warnings') != null).equals(odd)
+          await unmount()
+        }
+      })
+
+      it('misses no division or field that it may bring', async () => {
+        const { fake, control, land } = grouped(7, {
+          fields: [],
+          fieldIds: []
+        })
+        control.fields = []
+        await open(fake.client, 'szn_now')
+        const missed = 'has no chosen field'
+        expect(text()).not.includes(missed)
+        await land()
+        expect(card('early-warnings')).includes(missed)
+      })
+    })
+
+    it('says that an added league’s season has no divisions', async () => {
+      const { fake, control } = run()
+      control.setup = { divisions: [], divisionIds: [] }
+      await open(fake.client, 'szn_now')
+      expect(text()).includes('Eastside has no divisions in this season yet.')
+    })
+
+    it('has one switch for head coaches over every league, off while one has it off, and puts back the league it could not write', async () => {
+      const { fake, control } = run()
+      control.setup = { avoidHeadCoachConflicts: false }
+      await open(fake.client, 'szn_now')
+      const on = (): boolean =>
+        switchOf(COACHES).getAttribute('aria-checked') === 'true'
+      expect(on()).equals(false)
+      const written: unknown[] = []
+      const refused = new Set<string>()
+      fake.client.saveScheduleSetup = async (id, choice) => {
+        written.push([id, choice])
+        if (refused.has(id)) throw new Error('Not Eastside')
+        return setupOf({
+          leagueId: id,
+          avoidHeadCoachConflicts: choice.avoidHeadCoachConflicts
+        })
+      }
+      await act(async () => {
+        switchOf(COACHES).click()
+        await settle(20)
+      })
+      expect(written).deep.equals([
+        ['lea_a', { avoidHeadCoachConflicts: true, seasonId: 'szn_now' }],
+        [EAST, { avoidHeadCoachConflicts: true, seasonId: 'szn_e' }]
+      ])
+      expect(on()).equals(true)
+      // Eastside keeps its divisions: only the switch was answered.
+      expect(hasLabel('Open East Regular')).equals(true)
+      refused.add(EAST)
+      await act(async () => {
+        switchOf(COACHES).click()
+        await settle(20)
+      })
+      expect(text()).includes('Not Eastside')
+      expect(on()).equals(false)
+    })
+
+    it('flips whether an interdivision game counts in both, on a row with no chevron', async () => {
+      const { fake, saved } = run()
+      await open(fake.client, 'szn_now')
+      expect(switchOf(COUNT).getAttribute('aria-checked')).equals('true')
+      expect(switchOf(COUNT).textContent).not.includes('chevron')
+      expect(text()).includes(
+        'Interdivision and interleague games count in both teams’ records and stats. When off, the visitors’ division doesn’t show them.'
+      )
+      await act(async () => {
+        switchOf(COUNT).click()
+      })
+      expect(switchOf(COUNT).getAttribute('aria-checked')).equals('false')
+      await settle(700)
+      expect(saved.at(-1)?.countInBoth).equals(false)
+    })
+
+    it('takes a league out with Remove, its rows leaving every step', async () => {
+      const { fake } = run()
+      await open(fake.client, 'szn_now')
+      await press('Remove Eastside')
+      await settle(300)
+      expect(row('run-season', EAST)).equals(null)
+      expect(row('run-fields', EAST)).equals(null)
+      expect(text()).includes('Only your league is in this schedule')
+    })
+
+    it('moves each heading, grid and block of buttons by itself as a league leaves with Reduce Motion on, never with a part that resizes', async () => {
+      const { fake } = run()
+      await open(fake.client, 'szn_now')
+      const back = movingEverything()
+      try {
+        await press('Remove Eastside')
+        const moved = movedViews()
+        expect(moved).includes('Step 6: Select division schedule constraints')
+        expect(moved.filter(words => words.includes('Demo Regular'))).length(1)
+        expect(moved).includes(BUTTONS)
+      } finally {
+        back()
+      }
+    })
+
+    it('says in a notice, once, that a league left by itself', async () => {
+      const { fake } = run()
+      const seasons = fake.client.seasons.bind(fake.client)
+      fake.client.seasons = async (leagueId, page) =>
+        leagueId === EAST
+          ? { seasons: [], more: false }
+          : await seasons(leagueId, page)
+      await open(fake.client, 'szn_now')
+      expect(row('run-season', EAST)).equals(null)
+      const said = [
+        ['notice', 'Eastside left this schedule: it has no season.']
+      ]
+      expect(opened).deep.equals(said)
+      await coverAndReveal()
+      await settle(30)
+      expect(opened).deep.equals(said)
+    })
+
+    it('says in its row that a league could not be read, and reads it on Retry', async () => {
+      const { fake, control } = run()
+      control.fail = true
+      await open(fake.client, 'szn_now')
+      expect(row('run-season', EAST).textContent).includes(
+        'This league could not load.'
+      )
+      control.fail = false
+      await press('Retry')
+      await settle(50)
+      expect(row('run-season', EAST).textContent).includes('East Spring')
+    })
+
+    it('says when the run cannot be saved, and saves it on Retry', async () => {
+      const { fake, control } = run()
+      control.failSave = true
+      await open(fake.client, 'szn_now')
+      await press('Remove Eastside')
+      await settle(700)
+      expect(text()).includes(
+        'The leagues in this schedule could not be saved.'
+      )
+      control.failSave = false
+      await press('Retry')
+      await settle(50)
+      const alert = propsOf<RevealProps>(Reveal).find(
+        ({ children }) =>
+          (children as { props?: { accessibilityRole?: string } } | null)?.props
+            ?.accessibilityRole === 'alert'
+      )
+      expect(alert?.shown).equals(false)
+    })
+  })
+
+  it('leaves the field priorities out of the settings it saves, so a table’s own save stands', async () => {
+    const fake = fakeClient(
+      setupOf({
+        divisions: [
+          division({ settings: { ...SETTINGS, fieldRanks: { fld_one: 5 } } })
+        ]
+      })
+    )
+    await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '4')
+    await key('Enter')
+    expect(fake.saves).length(1)
+    expect(fake.saves[0][1].regularGames).equals(4)
+    expect(fake.saves[0][1]).not.have.property('fieldRanks')
+  })
+
+  it('keeps Step 4 over a league with no divisions', async () => {
     await show(
       fakeClient(
         setupOf({ divisions: [], fields: [], divisionIds: [], fieldIds: [] })
@@ -834,8 +2084,8 @@ describe('the Auto-Scheduler setup', () => {
     )
     expect(
       above(
-        drawn('Step 2: Select division schedule constraints'),
-        drawn('This league has no divisions yet.')
+        drawn('Step 6: Select division schedule constraints'),
+        drawn('This season has no divisions yet.')
       )
     ).equals(true)
     expect(
@@ -843,7 +2093,7 @@ describe('the Auto-Scheduler setup', () => {
     ).equals(null)
   })
 
-  it('draws its Field Manager, constraint and rescheduling rows in the card’s own colours on a dark theme', async () => {
+  it('draws its search, league, constraint and rescheduling rows in the card’s own colours on a dark theme', async () => {
     const fake = fakeClient(setupOf(), { listed: TO_RESCHEDULE })
     await mount(
       <ScopedThemeProvider theme={tsDark}>
@@ -851,9 +2101,15 @@ describe('the Auto-Scheduler setup', () => {
           client={fake.client}
           leagueId="lea_a"
           leagueName="Demo League A"
+          onBack={() => undefined}
+          onOpenLeagueSearch={() => undefined}
+          onOpenLeague={() => undefined}
+          onOpenSeasons={() => undefined}
+          onOpenGroups={() => undefined}
           onFieldManager={() => undefined}
           onOpenDivision={() => undefined}
           onOpenDivisionPage={() => undefined}
+          onOpenRanks={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
@@ -869,7 +2125,7 @@ describe('the Auto-Scheduler setup', () => {
     ).backgroundColor
     expect(card).equals('rgb(232, 228, 216)')
     for (const title of [
-      'Field Manager',
+      'Search leagues',
       'Avoid manager/head coach double bookings',
       'Demo Owls at Demo Hawks',
       'Demo Hawks at Demo Foxes'
@@ -880,8 +2136,7 @@ describe('the Auto-Scheduler setup', () => {
     const details = [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
       .filter(
         node =>
-          node.textContent ===
-            'Find, claim and set up the venues and fields your league plays on' ||
+          node.textContent === 'Only your league is in this schedule' ||
           node.textContent?.startsWith('Declined\n') === true
       )
       .map(node => getComputedStyle(node).color)
@@ -896,16 +2151,18 @@ describe('the Auto-Scheduler setup', () => {
   it('defaults the manager constraint on and writes only its change', async () => {
     const fake = fakeClient(setupOf())
     await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
-    const button = document.querySelector<HTMLInputElement>(
+    const row = document.querySelector<HTMLElement>(
       '[aria-label="Avoid manager/head coach double bookings"]'
     )!
-    expect(button.checked).equals(true)
+    expect(row.getAttribute('role')).equals('switch')
+    expect(row.getAttribute('aria-checked')).equals('true')
     await act(async () => {
-      button.click()
+      row.click()
       await settle(10)
     })
     expect(fake.choices.at(-1)).deep.equals({
-      avoidHeadCoachConflicts: false
+      avoidHeadCoachConflicts: false,
+      seasonId: 'szn_a'
     })
   })
 
@@ -958,19 +2215,35 @@ describe('the Auto-Scheduler setup', () => {
         })
       })
       await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
-      const button = document.querySelector<HTMLInputElement>(
+      const row = document.querySelector<HTMLElement>(
         '[aria-label="Avoid manager/head coach double bookings"]'
       )!
+      const press = async (): Promise<void> => {
+        await act(async () => {
+          row.click()
+          await settle(5)
+        })
+      }
+      await press()
+      expect(row.getAttribute('aria-checked')).equals('false')
+      // While that save is out the row takes no other press.
+      expect(disabled(row)).equals(true)
+      await press()
       await act(async () => {
-        button.click()
+        row.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: ' ', bubbles: true })
+        )
         await settle(5)
       })
-      expect(button.checked).equals(false)
+      expect(fake.choices).deep.equals([
+        { avoidHeadCoachConflicts: false, seasonId: 'szn_a' }
+      ])
       await act(async () => {
         release()
         await settle(10)
       })
-      expect(button.checked).equals(failChoice)
+      expect(row.getAttribute('aria-checked')).equals(String(failChoice))
+      expect(disabled(row)).equals(false)
     })
   }
 
@@ -985,7 +2258,8 @@ describe('the Auto-Scheduler setup', () => {
       fieldIds: ['fld_one'],
       // Choosing divisions adds and removes no field.
       addedFieldIds: [],
-      removedFieldIds: []
+      removedFieldIds: [],
+      seasonId: 'szn_a'
     })
     expect(text()).includes(
       'Must fix: Demo Fall has no chosen field that sets up as 55/80.'
@@ -1006,9 +2280,15 @@ describe('the Auto-Scheduler setup', () => {
           client={fake.client}
           leagueId="lea_a"
           leagueName="Demo League A"
+          onBack={() => undefined}
+          onOpenLeagueSearch={() => undefined}
+          onOpenLeague={() => undefined}
+          onOpenSeasons={() => undefined}
+          onOpenGroups={() => undefined}
           onFieldManager={() => undefined}
           onOpenDivision={() => undefined}
           onOpenDivisionPage={() => undefined}
+          onOpenRanks={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
@@ -1107,8 +2387,8 @@ describe('the Auto-Scheduler setup', () => {
     expect(fake.saves.at(-1)?.[1].gameMinutes).equals(75)
     expect(hasLabel('Demo Regular Game length in minutes: 75')).equals(true)
     // Each cell's save sends the division's other settings unchanged.
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '4')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '4')
     await key('Tab')
     expect(fake.saves.at(-1)).deep.equals([
       'sea_a',
@@ -1121,10 +2401,18 @@ describe('the Auto-Scheduler setup', () => {
       }
     ])
     expect(text()).not.includes('an odd number')
-    // Tab opened # Exhibition; Escape leaves it as it was.
-    expect(hasLabel('Edit Demo Regular Exhibition games')).equals(true)
+    // Tab opened Max weekday games, past # Total: no exhibition column;
+    // Escape leaves it as it was.
+    expect(
+      hasLabel(
+        'Edit Demo Regular Most games a team plays on weekdays in a week'
+      )
+    ).equals(true)
     await key('Escape')
-    expect(hasLabel('Demo Regular Exhibition games: 1')).equals(true)
+    expect(
+      hasLabel('Demo Regular Most games a team plays on weekdays in a week: 1')
+    ).equals(true)
+    expect(hasLabel('Demo Regular Exhibition games: 1')).equals(false)
     // No dialog opens for a number.
     expect(text()).not.includes('Game length, in minutes')
     expect(fake.saves.length).equals(4)
@@ -1145,8 +2433,8 @@ describe('the Auto-Scheduler setup', () => {
     await tapLabel('Demo Regular Game length in minutes: 90')
     await fill('Edit Demo Regular Game length in minutes', '75')
     await key('Enter')
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '4')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '4')
     await key('Enter')
     await tapLabel('Demo Fall Game length in minutes: 90')
     await fill('Edit Demo Fall Game length in minutes', '80')
@@ -1162,7 +2450,9 @@ describe('the Auto-Scheduler setup', () => {
       expect(saved).not.have.property('timezone')
     await tapText('Build schedule')
     await settle(20)
-    expect(fake.builds).deep.equals([{ mode: 'full' }])
+    expect(fake.builds).deep.equals([
+      { mode: 'full', run: runOf('sea_a', 'sea_c') }
+    ])
   })
 
   it('saves a sheet’s choice after a cell’s save still in flight, onto what that save stored', async () => {
@@ -1216,7 +2506,7 @@ describe('the Auto-Scheduler setup', () => {
     expect(fake.builds).deep.equals([])
     release()
     await settle(50)
-    expect(fake.builds).deep.equals([{ mode: 'full' }])
+    expect(fake.builds).deep.equals([{ mode: 'full', run: runOf('sea_a') }])
     expect(calls.builds).equals(1)
   })
 
@@ -1246,7 +2536,7 @@ describe('the Auto-Scheduler setup', () => {
     release()
     await settle(50)
     expect(fake.saves).length(1)
-    expect(fake.builds).deep.equals([{ mode: 'full' }])
+    expect(fake.builds).deep.equals([{ mode: 'full', run: runOf('sea_a') }])
     // And again while the build runs in the modal.
     expect(disabled(buildButton())).equals(true)
     await tapText('Build schedule')
@@ -1274,8 +2564,8 @@ describe('the Auto-Scheduler setup', () => {
     )
     const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '0')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '0')
     await key('Enter')
     await tapText('Build schedule')
     await settle(20)
@@ -1306,8 +2596,8 @@ describe('the Auto-Scheduler setup', () => {
     )
     const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
     await show(fake.client, calls)
-    await tapLabel('Demo Regular Regular-season games: 3')
-    await fill('Edit Demo Regular Regular-season games', '8')
+    await tapLabel('Demo Regular Total games: 3')
+    await fill('Edit Demo Regular Total games', '8')
     await key('Enter')
     // A field is checked while the cell's save is on its way; the choice
     // reads the old count, and answers after the save.
@@ -1316,10 +2606,10 @@ describe('the Auto-Scheduler setup', () => {
     expect(fake.choices.at(-1)?.divisionIds).deep.equals(['sea_a', 'sea_c'])
     releaseSave()
     await settle(50)
-    expect(hasLabel('Demo Regular Regular-season games: 8')).equals(true)
+    expect(hasLabel('Demo Regular Total games: 8')).equals(true)
     releaseChoice()
     await settle(50)
-    expect(hasLabel('Demo Regular Regular-season games: 8')).equals(true)
+    expect(hasLabel('Demo Regular Total games: 8')).equals(true)
   })
 
   it('saves a cell still open before a native build or a division’s screen, and goes nowhere when it refuses', async () => {
@@ -1388,7 +2678,7 @@ describe('the Auto-Scheduler setup', () => {
     }
   })
 
-  it('saves a cell still open before either native Field Manager action, and goes nowhere when it refuses', async () => {
+  it('saves a cell still open before the native Field Manager row, and goes nowhere when it refuses', async () => {
     // A native tap on a button leaves the cell focused, and the Field
     // Manager's screen replaces this one with no blur to save it.
     const was = Platform.OS
@@ -1400,26 +2690,31 @@ describe('the Auto-Scheduler setup', () => {
           client={fake.client}
           leagueId="lea_a"
           leagueName="Demo League A"
+          onBack={() => undefined}
+          onOpenLeagueSearch={() => undefined}
+          onOpenLeague={() => undefined}
+          onOpenSeasons={() => undefined}
+          onOpenGroups={() => undefined}
           onFieldManager={() => {
             fake.sent.push('fieldManager')
           }}
           onOpenDivision={() => undefined}
           onOpenDivisionPage={() => undefined}
+          onOpenRanks={() => undefined}
           onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
       )
       await settle(50)
-      const row =
-        'Field Manager, Find, claim and set up the venues and fields your league plays on'
-      // The header's action saves the cell, then opens the Field Manager.
+      const row = FIELD_MANAGER
+      // The row saves the cell, then opens the Field Manager.
       await tapLabel('Demo Regular Game length in minutes: 90')
       await fill('Edit Demo Regular Game length in minutes', '75')
       await press(row)
       await settle(50)
       expect(fake.sent).deep.equals(['save', 'fieldManager'])
       expect(fake.saves[0][1].gameMinutes).equals(75)
-      // A refused number keeps the cell open, and neither action leaves.
+      // A refused number keeps the cell open, and the row does not leave.
       await tapLabel('Demo Regular Game length in minutes: 75')
       await fill('Edit Demo Regular Game length in minutes', '77')
       await settle(20)
@@ -1576,7 +2871,7 @@ describe('the Auto-Scheduler setup', () => {
       ).client,
       calls
     )
-    expect(text()).includes('This league has no divisions yet.')
+    expect(text()).includes('This season has no divisions yet.')
     expect(text()).not.includes('Fields for this run')
     expect(text()).not.includes('Your league has no fields yet.')
     expect(text()).includes('Must fix: Choose a division to schedule.')
@@ -1592,8 +2887,8 @@ describe('the Auto-Scheduler setup', () => {
     await press('Work around them')
     await settle(20)
     expect(fake.builds).deep.equals([
-      { mode: 'full' },
-      { mode: 'full', existing: 'workAround' }
+      { mode: 'full', run: runOf('sea_a') },
+      { mode: 'full', existing: 'workAround', run: runOf('sea_a') }
     ])
     expect(calls.builds).equals(1)
     await tapText('Build schedule')
@@ -1601,6 +2896,7 @@ describe('the Auto-Scheduler setup', () => {
     await press('Replace them')
     await settle(20)
     expect(fake.builds.at(-1)).deep.equals({
+      run: runOf('sea_a'),
       mode: 'full',
       existing: 'replace'
     })
@@ -1613,6 +2909,66 @@ describe('the Auto-Scheduler setup', () => {
     await settle(20)
     expect(text()).includes('The schedule couldn’t be built')
     expect(text()).includes('The engine stopped')
+  })
+
+  it('on iOS asks about existing games once the build’s window has gone, and builds once the question has', async () => {
+    const was = Platform.OS
+    try {
+      Platform.OS = 'ios'
+      let answer = (): void => undefined
+      const fake = fakeClient(setupOf(), {
+        existing: 2,
+        engine: async () => {
+          await new Promise<void>(resolve => {
+            answer = resolve
+          })
+        }
+      })
+      const calls = { fieldManager: 0, divisions: [] as string[], builds: 0 }
+      const question = 'These divisions already have 2 upcoming games'
+      /** The server's answer to the build under way. */
+      const answered = async (): Promise<void> => {
+        expect(text()).includes('Building schedule')
+        await act(async () => {
+          answer()
+        })
+        await settle(20)
+      }
+      /** What iOS says of each modal on its way out, once it has gone. */
+      const gone = async (): Promise<void> => {
+        await act(async () => {
+          for (const { visible, onDismiss } of propsOf<AppModalProps>(Native))
+            if (visible === false) onDismiss?.()
+        })
+        await settle(20)
+      }
+      // Nothing here waits for a time: only what iOS says lets a modal come.
+      await show(fake.client, calls, createModalPresence(60_000))
+      // The question comes each time.
+      for (const round of [1, 2]) {
+        await tapText('Build schedule')
+        await answered()
+        expect(fake.builds).length(round * 2 - 1)
+        expect(text(), 'the window is still going').not.includes(question)
+        await gone()
+        expect(text()).includes(question)
+        await press('Replace them')
+        await settle(20)
+        expect(fake.builds, 'the question is still going').length(round * 2 - 1)
+        await gone()
+        expect(fake.builds).length(round * 2)
+        expect(fake.builds.at(-1)).deep.equals({
+          run: runOf('sea_a'),
+          mode: 'full',
+          existing: 'replace'
+        })
+        await answered()
+        await gone()
+        expect(calls.builds, 'the preview opened').equals(round)
+      }
+    } finally {
+      Platform.OS = was
+    }
   })
 
   it('lists games that need rescheduling, and recalculates their teams or everything', async () => {
@@ -1664,13 +3020,17 @@ describe('the Auto-Scheduler setup', () => {
     await tapText('Recalculate just these teams')
     await settle(20)
     expect(fake.builds.at(-1)).deep.equals({
+      run: runOf('sea_a'),
       mode: 'partial',
       existing: 'replace',
       teamIds: ['tem_hawks', 'tem_owls', 'tem_foxes']
     })
     await tapText('Recalculate everything')
     await settle(20)
-    expect(fake.builds.at(-1)).deep.equals({ mode: 'full' })
+    expect(fake.builds.at(-1)).deep.equals({
+      mode: 'full',
+      run: runOf('sea_a')
+    })
     expect(calls.builds).equals(2)
   })
 
@@ -1772,9 +3132,15 @@ describe('the Auto-Scheduler setup', () => {
         client={fakeClient(setupOf(), { latest }).client}
         leagueId="lea_a"
         leagueName="Demo League A"
+        onBack={() => undefined}
+        onOpenLeagueSearch={() => undefined}
+        onOpenLeague={() => undefined}
+        onOpenSeasons={() => undefined}
+        onOpenGroups={() => undefined}
         onFieldManager={() => undefined}
         onOpenDivision={() => undefined}
         onOpenDivisionPage={() => undefined}
+        onOpenRanks={() => undefined}
         onOpenPracticePreview={() => undefined}
         onOpenPreview={id => {
           opened.push(id)
@@ -1803,6 +3169,217 @@ describe('the Auto-Scheduler setup', () => {
       expect(text()).includes('Build schedule')
       expect(text()).not.includes('Show previous schedule preview')
       await unmount()
+    }
+  })
+
+  for (const reduced of [false, true])
+    it(`swaps its early-warnings card for “No early warnings.” and back, a line that has gone leaving the card, with Reduce Motion ${reduced ? 'on' : 'off'}`, async () => {
+      const odd: SchedulingCheck = {
+        kind: 'oddTotal',
+        divisionId: 'sea_a',
+        message: 'Demo Regular is one game short.',
+        blocking: false
+      }
+      const none: SchedulingCheck = {
+        kind: 'noGames',
+        divisionId: 'sea_a',
+        message: 'Demo Regular has no games to schedule.',
+        blocking: true
+      }
+      let draw: (checks?: SchedulingCheck[]) => void = () => undefined
+      function Host(): React.ReactElement {
+        const [checks, setChecks] = React.useState<
+          SchedulingCheck[] | undefined
+        >([none, odd])
+        draw = setChecks
+        return <EarlyWarnings checks={checks} gap={16} />
+      }
+      const change = async (checks?: SchedulingCheck[]): Promise<void> => {
+        await act(async () => {
+          draw(checks)
+        })
+        await settle(600)
+      }
+      const card = (): string | undefined =>
+        document.querySelector('[data-testid="early-warnings"]')?.textContent ??
+        undefined
+      const undo = preferMotion(reduced)
+      try {
+        await mount(<Host />)
+        expect(card()).equals(`Must fix: ${none.message}${odd.message}`)
+        await change([odd])
+        expect(card()).equals(odd.message)
+        await change([])
+        expect(card()).equals(undefined)
+        expect(text()).includes('No early warnings.')
+        await act(async () => {
+          draw([none])
+        })
+        if (reduced)
+          // Each in a place of its own, so that the note fades where it stood.
+          expect(propsOf(CrossFade)).length(0)
+        else {
+          // In one box, which grows once: the note goes over the card, taking no
+          // room of its own.
+          let over: HTMLElement | null = drawn('No early warnings.')
+          while (over != null && over.style.position !== 'absolute')
+            over = over.parentElement
+          expect(over?.parentElement?.textContent).equals(
+            `Must fix: ${none.message}No early warnings.`
+          )
+        }
+        await settle(600)
+        expect(card()).equals(`Must fix: ${none.message}`)
+        expect(text()).not.includes('No early warnings.')
+        // Neither while a league is still to be read, whichever stood there.
+        await change()
+        expect(text()).equals('')
+        await change([])
+        expect(text()).equals('No early warnings.')
+        await change()
+        expect(text()).equals('')
+      } finally {
+        undo()
+      }
+    })
+
+  it('gives the early warnings and the note that there are none a box each on a phone, whose lines then move the page themselves', async () => {
+    const check = (message: string): SchedulingCheck => ({
+      kind: 'oddTotal',
+      divisionId: 'sea_a',
+      message,
+      blocking: false
+    })
+    let draw: (checks: SchedulingCheck[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [checks, setChecks] = React.useState([check('One.')])
+      draw = setChecks
+      return <EarlyWarnings checks={checks} gap={16} />
+    }
+    // Laid out, for the card to have a height to shrink from.
+    const undo = [preferMotion(false), onPhone(), layOutEach(() => 40)]
+    try {
+      await mount(<Host />)
+      const boxes = (): RevealProps[] => propsOf<RevealProps>(Reveal)
+      // None of them learns its height from the line in it.
+      expect(boxes().some(({ resizes }) => resizes === true)).equals(false)
+      expect(propsOf(CrossFade)).length(0)
+      expect(text()).equals('One.')
+      await act(async () => {
+        draw([])
+      })
+      // The words that go stand while they fade, as the others come.
+      expect(text()).includes('One.')
+      expect(text()).includes('No early warnings.')
+      expect(boxes().some(({ resizes }) => resizes === true)).equals(false)
+    } finally {
+      for (const one of undo.reverse()) one()
+    }
+  })
+
+  it('moves its buttons with Reduce Motion on as an early warning or the previous preview comes or goes above them', async () => {
+    const fake = fakeClient(setupOf())
+    await showCoverable(fake.client)
+    const back = movingEverything()
+    const shownAgain = async (
+      answers: Partial<TeamStationClient>
+    ): Promise<string[]> => {
+      standStill()
+      await coverAndReveal(() => {
+        Object.assign(fake.client, answers)
+      })
+      return movedViews()
+    }
+    const setup = (regularGames: number): Partial<TeamStationClient> => ({
+      scheduleSetup: async () =>
+        setupOf({
+          divisions: [
+            division({
+              settings: { ...SETTINGS, regularGames, exhibitionGames: 0 }
+            })
+          ]
+        })
+    })
+    try {
+      await shownAgain(setup(4))
+      expect(await shownAgain(setup(0))).includes(BUTTONS)
+      expect(text()).includes(
+        'Must fix: Demo Regular has no games to schedule.'
+      )
+      expect(await shownAgain(setup(4))).includes(BUTTONS)
+      expect(text()).includes('No early warnings.')
+      const latest: LatestPreview = {
+        id: 'spv_last',
+        status: 'open',
+        createdAt: '2027-03-02T20:15:00.000Z',
+        divisionIds: ['sea_a'],
+        publishedAt: null
+      }
+      expect(
+        await shownAgain({ latestSchedulePreview: async () => latest })
+      ).includes(BUTTONS)
+      expect(text()).includes('Show previous schedule preview')
+      expect(
+        await shownAgain({ latestSchedulePreview: async () => null })
+      ).includes(BUTTONS)
+    } finally {
+      back()
+    }
+  })
+
+  it('moves the early warnings under one that goes with Reduce Motion on, and never with their card', async () => {
+    const check = (message: string): SchedulingCheck => ({
+      kind: 'oddTotal',
+      divisionId: 'sea_a',
+      message,
+      blocking: false
+    })
+    let draw: (state: {
+      checks: SchedulingCheck[]
+      above: string
+    }) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [state, setState] = React.useState({
+        checks: [check('One.'), check('Two.')],
+        above: ''
+      })
+      draw = setState
+      return (
+        <MoveScope
+          arrangement={[
+            state.above,
+            ...state.checks.map(({ message }) => message)
+          ].join(' ')}
+        >
+          <EarlyWarnings checks={state.checks} gap={16} />
+        </MoveScope>
+      )
+    }
+    const change = async (
+      messages: string[],
+      above = ''
+    ): Promise<string[]> => {
+      standStill()
+      await act(async () => {
+        draw({ checks: messages.map(check), above })
+      })
+      await settle(50)
+      return movedViews()
+    }
+    await mount(<Host />)
+    const back = movingEverything()
+    try {
+      expect(await change(['Two.'])).deep.equals(['Two.'])
+      // The card is as tall as it was: it moves whole.
+      expect(await change(['Two.'], 'An alert')).deep.equals(['Two.'])
+      expect(
+        document.querySelector<HTMLElement>('[data-testid="early-warnings"]')!
+          .style.animationName
+      ).equals('')
+      expect(await change(['Two.', 'Three.'], 'An alert')).deep.equals(['Two.'])
+      expect(await change([], 'An alert')).deep.equals([])
+    } finally {
+      back()
     }
   })
 

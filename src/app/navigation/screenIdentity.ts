@@ -51,6 +51,7 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   seasonPlayers: frame => [frame.seasonId],
   createSeason: frame => [frame.leagueId],
   notifications: () => [],
+<<<<<<< origin/develop
   leagueAssessments: frame => [
     frame.leagueId,
     frame.seasonId,
@@ -59,7 +60,14 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   ],
   leagueDrafts: frame => [frame.leagueId, frame.seasonId, frame.recordId],
   autoScheduler: frame => [frame.leagueId],
+=======
+  autoScheduler: frame => [frame.leagueId, frame.seasonId ?? ''],
+>>>>>>> paul/schedulingImprovements
   fieldManager: frame => [frame.leagueId],
+  schedulerLeagues: frame => [frame.leagueId],
+  schedulerSeasons: frame => [frame.leagueId, frame.seasonLeagueId],
+  schedulerGroups: frame => [frame.leagueId],
+  schedulerRanks: frame => [frame.leagueId, frame.rankLeagueId, frame.kind],
   divisionPractices: frame => [frame.leagueId, frame.divisionId],
   scheduleDivision: frame => [frame.leagueId, frame.divisionId],
   practicePreview: frame => [frame.leagueId, frame.previewId],
@@ -96,10 +104,46 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
 
 /** Which screen a pushed frame is, for its scene key (`frameKey`). */
 export function screenIdentity(frame: Pushed): string {
+  // A venue registered from the place's own screen is still that screen.
+  if (frame.name === 'venue' && frame.openedAs != null)
+    return ownIdentity({ name: 'venuePlace', placeId: frame.openedAs })
+  return ownIdentity(frame)
+}
+
+/** Which screen a frame's address names, whatever it was opened as. */
+function ownIdentity(frame: Pushed): string {
   const ids = SCREEN_IDS[frame.name] as (
     frame: Pushed
   ) => ReturnType<Ids<Pushed['name']>>
   return identityOf(frame.name, ids(frame))
+}
+
+/**
+ * A stack rebuilt from an address, whose venue frames keep the place the held
+ * stack's frame of the same venue was opened as: the address does not say it,
+ * and without it browser Back would draw that venue as another screen. The
+ * same venue may be held twice, opened from its field again: the frame meant
+ * is the last one no higher than the screen the address names.
+ */
+export function keepOpenedAs(
+  held: readonly Pushed[],
+  rebuilt: Pushed[]
+): Pushed[] {
+  const top = rebuilt.at(-1)
+  const at =
+    top == null
+      ? -1
+      : held.findLastIndex(item => ownIdentity(item) === ownIdentity(top))
+  const under = at < 0 ? held : held.slice(0, at + 1)
+  return rebuilt.map(frame => {
+    if (frame.name !== 'venue') return frame
+    const same = under.findLast(
+      item => item.name === 'venue' && item.venueId === frame.venueId
+    )
+    return same?.name === 'venue' && same.openedAs != null
+      ? { ...frame, openedAs: same.openedAs }
+      : frame
+  })
 }
 
 /**

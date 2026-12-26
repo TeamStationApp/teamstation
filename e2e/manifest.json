@@ -53241,6 +53241,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53249,7 +53251,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53287,6 +53290,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53295,7 +53300,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53333,6 +53339,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53341,7 +53349,57 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-modal",
+      "file": "e2e/tests/schedule/auto-scheduler/build-modal.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-modal#named-passes",
+      "title": "A schedule build shows in a modal with its log, Cancel and the time limit, the Auto-Scheduler offers the previous preview, and a large preview publishes in seconds",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
+        "src/common/scheduler/**",
+        "src/server/autoScheduler/**",
+        "src/server/groups/rights.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "packed-league",
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53379,6 +53437,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53387,7 +53447,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53425,6 +53486,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53433,7 +53496,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53471,6 +53535,8 @@
         "src/app/scheduling/buildLog.ts",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/common/autoScheduler/solverLimit.ts",
+        "src/common/practiceScheduler/**",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/groups/rights.ts",
@@ -53479,7 +53545,8 @@
       "stack": "isolated",
       "fixtures": [
         "packed-league",
-        "packed-league-limit"
+        "packed-league-limit",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -53672,6 +53739,209 @@
       "manual": false,
       "spec": "schedule/auto-scheduler/constraint-saves",
       "file": "e2e/tests/schedule/auto-scheduler/constraint-saves.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-build#reject-and-recalculate",
+      "title": "One build schedules several leagues, each on its own fields, with their division groups’ games between them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts",
+        "src/common/schedulePreviews.ts",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/snapshot.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-build",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-build#three-and-same-league",
+      "title": "One build schedules several leagues, each on its own fields, with their division groups’ games between them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts",
+        "src/common/schedulePreviews.ts",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/snapshot.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-build",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-build#two-leagues",
+      "title": "One build schedules several leagues, each on its own fields, with their division groups’ games between them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/components/WarningLines.tsx",
+        "src/common/autoScheduler/groups.ts",
+        "src/common/schedulePreviews.ts",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/snapshot.ts",
+        "src/server/routes/schedulePreviews.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 18,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-build",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-build.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-publish#clear-keeps-other-league",
+      "title": "A schedule of several leagues is published, counted, sent and cleared in each of them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSendSheet.tsx",
+        "src/server/autoScheduler/clear.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/send.ts",
+        "src/server/seasons/crossDivision.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/rows.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-publish",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-publish.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/cross-league-publish#publish-and-standings",
+      "title": "A schedule of several leagues is published, counted, sent and cleared in each of them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSendSheet.tsx",
+        "src/server/autoScheduler/clear.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/send.ts",
+        "src/server/seasons/crossDivision.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/rows.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/cross-league-publish",
+      "file": "e2e/tests/schedule/auto-scheduler/cross-league-publish.e2e.ts"
     },
     {
       "id": "schedule/auto-scheduler/date-windows#add-and-remove",
@@ -53962,6 +54232,86 @@
       "manual": false,
       "spec": "schedule/auto-scheduler/division-grid",
       "file": "e2e/tests/schedule/auto-scheduler/division-grid.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-groups#group-and-ungroup",
+      "title": "Divisions of several leagues are grouped on one grid, their group’s numbers set in its table, and shown greyed in each league’s own grid",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/GroupScheduleTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/coveredPage.ts",
+        "src/app/components/VerticalToggle.tsx",
+        "src/app/components/WarningLines.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-groups",
+      "file": "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-groups#tables",
+      "title": "Divisions of several leagues are grouped on one grid, their group’s numbers set in its table, and shown greyed in each league’s own grid",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/GroupScheduleTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/coveredPage.ts",
+        "src/app/components/VerticalToggle.tsx",
+        "src/app/components/WarningLines.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-groups",
+      "file": "e2e/tests/schedule/auto-scheduler/division-groups.e2e.ts"
     },
     {
       "id": "schedule/auto-scheduler/division-setup#grid-and-windows",
@@ -54323,6 +54673,202 @@
       "manual": false,
       "spec": "schedule/auto-scheduler/field-pin",
       "file": "e2e/tests/schedule/auto-scheduler/field-pin.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/field-priority#focus",
+      "title": "A league’s field priorities are typed in a table that breaks ties, sorts by a field or a division, and rolls back a failed save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PriorityRankTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/fieldRankWrites.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/autoScheduler/fieldRanks.ts",
+        "src/common/fieldLabels.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pilot-practices"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/field-priority#save-fails",
+      "title": "A league’s field priorities are typed in a table that breaks ties, sorts by a field or a division, and rolls back a failed save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PriorityRankTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/fieldRankWrites.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/autoScheduler/fieldRanks.ts",
+        "src/common/fieldLabels.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pilot-practices"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/field-priority#typing",
+      "title": "A league’s field priorities are typed in a table that breaks ties, sorts by a field or a division, and rolls back a failed save",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PriorityRankTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/fieldRankWrites.ts",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/autoScheduler/fieldRanks.ts",
+        "src/common/fieldLabels.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pilot-practices"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/field-priority-build#games-prefer-higher",
+      "title": "A game build gives each field to the divisions with the higher numbers for it, with as many games",
+      "kind": "e2e",
+      "covers": [
+        "native/scheduler/Context.cpp",
+        "native/scheduler/Engine.cpp",
+        "native/scheduler/Input.cpp",
+        "native/scheduler/Model.cpp",
+        "native/scheduler/Placement.cpp",
+        "src/common/scheduler/wire.ts",
+        "src/server/autoScheduler/snapshot.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pilot-practices"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "exclusive": false,
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority-build",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority-build.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/field-priority-build#limit-in-a-level",
+      "title": "A game build gives each field to the divisions with the higher numbers for it, with as many games",
+      "kind": "e2e",
+      "covers": [
+        "native/scheduler/Context.cpp",
+        "native/scheduler/Engine.cpp",
+        "native/scheduler/Input.cpp",
+        "native/scheduler/Model.cpp",
+        "native/scheduler/Placement.cpp",
+        "src/common/scheduler/wire.ts",
+        "src/server/autoScheduler/snapshot.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pilot-practices"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "exclusive": false,
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/field-priority-build",
+      "file": "e2e/tests/schedule/auto-scheduler/field-priority-build.e2e.ts"
     },
     {
       "id": "schedule/auto-scheduler/field-search#nearby-places",
@@ -54797,6 +55343,9 @@
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/LeagueTimeWindowsList.tsx",
         "src/app/screens/LeagueFieldTimesScreen.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/app/components/Moved.tsx",
         "src/server/venues/leagueFieldWindows.ts",
         "src/common/leagueFieldWindows.ts",
         "src/server/autoScheduler/snapshot.ts"
@@ -54813,10 +55362,77 @@
             "role": "browser",
             "needs": []
           }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
         }
       },
       "services": [],
-      "apps": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/league-field-hours",
+      "file": "e2e/tests/schedule/auto-scheduler/league-field-hours.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/league-field-hours#phone-windows-move",
+      "title": "A league narrows its use of a shared field without changing other leagues’ hours",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/LeagueTimeWindowsList.tsx",
+        "src/app/screens/LeagueFieldTimesScreen.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/app/components/Moved.tsx",
+        "src/server/venues/leagueFieldWindows.ts",
+        "src/common/leagueFieldWindows.ts",
+        "src/server/autoScheduler/snapshot.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone",
+                "appearance"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
       "secrets": [],
       "costUsd": 0,
       "minutes": 7,
@@ -54963,6 +55579,336 @@
       "file": "e2e/tests/schedule/auto-scheduler/owner-field-setup.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/phone-sanity#auto-scheduler-steps",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#build-window",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#field-ranks",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#group-divisions",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#league-search",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#practice-steps",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/practice-only-field#add-without-size",
       "title": "A practice-only field can be saved without a size and stays out of game choices",
       "kind": "e2e",
@@ -55035,11 +55981,142 @@
       "file": "e2e/tests/schedule/auto-scheduler/run-fields.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/run-leagues#search-and-remove",
+      "title": "A season’s Auto-Scheduler takes in other leagues the person administers, each in its season and on its own fields, and keeps them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AddedLeagues.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/NeedsSeason.tsx",
+        "src/app/screens/SeasonPickScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/server/scheduler/setup.ts",
+        "src/server/search/gather.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/run-leagues",
+      "file": "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/run-leagues#season-entry",
+      "title": "A season’s Auto-Scheduler takes in other leagues the person administers, each in its season and on its own fields, and keeps them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AddedLeagues.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/NeedsSeason.tsx",
+        "src/app/screens/SeasonPickScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/server/scheduler/setup.ts",
+        "src/server/search/gather.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/run-leagues",
+      "file": "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/run-leagues#seasons-and-fields",
+      "title": "A season’s Auto-Scheduler takes in other leagues the person administers, each in its season and on its own fields, and keeps them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scheduling/schedulerRun.ts",
+        "src/app/screens/AddedLeagues.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/NeedsSeason.tsx",
+        "src/app/screens/SeasonPickScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/components/GroupSearchCard.tsx",
+        "src/server/scheduler/setup.ts",
+        "src/server/search/gather.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/run-leagues",
+      "file": "e2e/tests/schedule/auto-scheduler/run-leagues.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/scheduler-steps#auto-scheduler-steps",
       "title": "The Auto-Scheduler, division constraints, practices, venues and fields number their steps, and photos change in place",
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -55088,6 +56165,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -55136,6 +56215,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -55184,6 +56265,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -55232,6 +56315,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -55280,6 +56365,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/components/StepHeader.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/PlacePhoto.tsx",
         "src/app/components/EditBadge.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -55477,6 +56564,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/VenueScreen.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/navigation/screenIdentity.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/EventInfoTab.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
@@ -55508,7 +56599,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 20,
+      "minutes": 30,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55521,6 +56612,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/VenueScreen.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/navigation/screenIdentity.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/EventInfoTab.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
@@ -55552,7 +56647,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 20,
+      "minutes": 30,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55565,6 +56660,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/VenueScreen.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/navigation/screenIdentity.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/EventInfoTab.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
@@ -55596,7 +56695,103 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 20,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/venue-use",
+      "file": "e2e/tests/schedule/auto-scheduler/venue-use.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/venue-use#unclaimed-place",
+      "title": "A league uses a venue it has not claimed through its fields, for games and practices, and stops using one field at a time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/navigation/screenIdentity.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/LeagueTimeWindowsList.tsx",
+        "src/app/screens/LeagueFieldTimesScreen.tsx",
+        "src/server/venues/fieldWarnings.ts",
+        "src/server/venues/leagueFieldWindows.ts",
+        "src/server/venues/leagueTimes.ts",
+        "src/server/routes/schedulingSetup.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/venue-use",
+      "file": "e2e/tests/schedule/auto-scheduler/venue-use.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/venue-use#unclaimed-place-motion",
+      "title": "A league uses a venue it has not claimed through its fields, for games and practices, and stops using one field at a time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/navigation/screenIdentity.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/LeagueTimeWindowsList.tsx",
+        "src/app/screens/LeagueFieldTimesScreen.tsx",
+        "src/server/venues/fieldWarnings.ts",
+        "src/server/venues/leagueFieldWindows.ts",
+        "src/server/venues/leagueTimes.ts",
+        "src/server/routes/schedulingSetup.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -55609,6 +56804,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/VenueScreen.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/navigation/screenIdentity.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/EventInfoTab.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
@@ -55640,7 +56839,55 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 20,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/venue-use",
+      "file": "e2e/tests/schedule/auto-scheduler/venue-use.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/venue-use#venue-motion",
+      "title": "A league uses a venue it has not claimed through its fields, for games and practices, and stops using one field at a time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/CheckRow.tsx",
+        "src/app/navigation/screenIdentity.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/LeagueTimeWindowsList.tsx",
+        "src/app/screens/LeagueFieldTimesScreen.tsx",
+        "src/server/venues/fieldWarnings.ts",
+        "src/server/venues/leagueFieldWindows.ts",
+        "src/server/venues/leagueTimes.ts",
+        "src/server/routes/schedulingSetup.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -56127,6 +57374,53 @@
       "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/GameFormScreen.tsx",
+        "src/server/schedule/divisionGameConsent.ts",
+        "src/server/seasons/crossDivision.ts",
+        "src/server/stats/rows.ts",
+        "src/server/routes/stats.ts",
+        "src/server/routes/divisions.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/teams.ts",
+        "src/app/screens/BoxScore.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/divisions/cross-division",
+      "file": "e2e/tests/schedule/divisions/cross-division.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/cross-division#crossover-settings",
+      "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameFormScreen.tsx",
+        "src/server/schedule/divisionGameConsent.ts",
         "src/server/seasons/crossDivision.ts",
         "src/server/stats/rows.ts",
         "src/server/routes/stats.ts",
@@ -56170,6 +57464,8 @@
       "title": "A game between teams of two divisions of one season is on both divisions' schedules and counts in each team's own division's stats, not its standings, on the web",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/GameFormScreen.tsx",
+        "src/server/schedule/divisionGameConsent.ts",
         "src/server/seasons/crossDivision.ts",
         "src/server/stats/rows.ts",
         "src/server/routes/stats.ts",
@@ -57638,7 +58934,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -57656,7 +58953,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -57667,7 +58964,10 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -57680,7 +58980,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -57698,7 +58999,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -57709,7 +59010,56 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
+        "src/common/practiceScheduler/practiceCandidates.ts",
+        "src/server/autoScheduler/practiceInput.ts"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#limit-pause",
+      "title": "Build and publish division practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "pilot-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -57722,7 +59072,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -57740,7 +59091,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -57751,7 +59102,10 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -57764,7 +59118,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -57782,7 +59137,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -57793,7 +59148,10 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -57806,7 +59164,8 @@
       "kind": "e2e",
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-division"
+        "auto-scheduler-division",
+        "pilot-practices"
       ],
       "exclusive": false,
       "surfaces": {
@@ -57824,7 +59183,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 15,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -57835,7 +59194,10 @@
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
         "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
         "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
         "src/common/practiceScheduler/practiceCandidates.ts",
         "src/server/autoScheduler/practiceInput.ts"
       ],
@@ -57843,11 +59205,138 @@
       "file": "e2e/tests/schedule/practices/build.e2e.ts"
     },
     {
+      "id": "schedule/practices/build#week-progress",
+      "title": "Build and publish division practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "pilot-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
+        "src/common/practiceScheduler/practiceCandidates.ts",
+        "src/server/autoScheduler/practiceInput.ts"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/preferred-times#build-honours",
+      "title": "Teams’ preferred practice times are ticked, typed, copied and pasted in one table, and kept",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PreferredTimesTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/Checkbox.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/common/clockText.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceSettings.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "pilot-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/preferred-times",
+      "file": "e2e/tests/schedule/practices/preferred-times.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/preferred-times#cells",
+      "title": "Teams’ preferred practice times are ticked, typed, copied and pasted in one table, and kept",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PreferredTimesTable.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/app/components/Checkbox.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/common/clockText.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceSettings.ts",
+        "src/server/scheduler/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "pilot-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/preferred-times",
+      "file": "e2e/tests/schedule/practices/preferred-times.e2e.ts"
+    },
+    {
       "id": "schedule/practices/settings#blackouts-apart",
       "title": "Practice date windows and blackouts persist and overlapping dates are refused",
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
@@ -57893,6 +59382,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
@@ -57938,6 +59428,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
@@ -57983,6 +59474,53 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/common/practiceSettings.ts",
+        "src/common/practiceScheduler/practiceCandidates.ts",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/common/practicePreviews.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/server/autoScheduler/practiceInput.ts",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/autoScheduler/send.ts",
+        "src/server/venues/occupancy.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/settings",
+      "file": "e2e/tests/schedule/practices/settings.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/settings#window-settings",
+      "title": "Practice date windows and blackouts persist and overlapping dates are refused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/FieldRowsCard.tsx",
         "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
@@ -58370,6 +59908,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -58518,6 +60057,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -58666,6 +60206,83 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/server/groups/publicSummary.ts",
+        "src/server/groups/createGroup.ts",
+        "src/server/home/*",
+        "src/migrate/migrations/144thinSeasons.ts",
+        "src/server/dev/fixtures/seasonlessLeague.ts",
+        "e2e/faults/requestRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/seasons/seasonless-divisions",
+      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
+    },
+    {
+      "id": "schedule/seasons/seasonless-divisions#joined-row-takes-tap",
+      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/leagueDivisionRows.ts",
+        "src/app/screens/leagueTeamRows.ts",
+        "src/app/components/SearchField.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/OrgsTab.tsx",
+        "src/app/screens/teamOrgs.ts",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/TeamPage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/homeSeasons.ts",
+        "src/app/screens/homeListExpanded.ts",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/existingDivisions.ts",
+        "src/app/screens/GroupScreen.tsx",
+        "src/app/screens/LevelPeopleTab.tsx",
+        "src/app/components/KindPill.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/ChoiceSheet.tsx",
+        "src/app/components/PickerScene.tsx",
+        "src/app/screens/SeasonPicker.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/HeroCard.tsx",
+        "src/app/components/PictureSheet.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -58814,6 +60431,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -58962,6 +60580,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -59110,6 +60729,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -59258,6 +60878,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -59406,6 +61027,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -59480,6 +61102,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",
@@ -59628,6 +61251,7 @@
         "src/app/components/HeroCard.tsx",
         "src/app/components/PictureSheet.tsx",
         "src/app/components/Reveal.tsx",
+        "src/app/components/presenceMotion.ts",
         "src/app/components/SectionHeader.tsx",
         "src/server/routes/groups.ts",
         "src/server/routes/seasons.ts",

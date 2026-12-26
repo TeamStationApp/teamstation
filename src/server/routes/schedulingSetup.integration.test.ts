@@ -1,18 +1,29 @@
 import { expect } from 'chai'
 import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
+import { Client } from 'pg'
 
 import type {
+  CrossSchedule,
   DivisionScheduleSettings,
   ScheduleSettings,
   ScheduleSetup
 } from '../../common/divisionScheduling'
-import type { PracticeSettings } from '../../common/practiceSettings'
+import { makeId } from '../../common/ids'
+import {
+  type PracticeSettings,
+  WINDOW_PRACTICE
+} from '../../common/practiceSettings'
+import { TEAM_TINTS } from '../../common/teamTints'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration111ScheduleWeekParts } from '../../migrate/migrations/111scheduleWeekParts'
 import { withSeasonNames } from '../../migrate/testDatabase'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
-import { chosenDivisionIds, scheduleSetup } from '../scheduler/setup'
+import {
+  chosenDivisionIds,
+  saveCrossSchedule,
+  scheduleSetup
+} from '../scheduler/setup'
 import { CLAIM_WAIT_MS } from '../venues/ownership'
 
 const SETTINGS: ScheduleSettings = {
@@ -96,7 +107,7 @@ describe('scheduling setup routes', function () {
         id: `fld_${id}`,
         venue_id: id,
         name: 'Field 1',
-        sizes: ['50/70', '60/90'],
+        sizes: ['46/60', '50/70', '60/90'],
         starts_on: '2027-03-15',
         ends_on: '2027-10-31'
       })
@@ -129,12 +140,12 @@ describe('scheduling setup routes', function () {
     const path = `/divisions/${f.divisionA}/practice-settings`
     const defaults = {
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
-      shareTeams: 0,
       blocks: [],
       blackouts: [],
-      timedBlackouts: []
+      timedBlackouts: [],
+      teamPreferences: {},
+      fieldRanks: {},
+      ...WINDOW_PRACTICE
     }
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
@@ -147,37 +158,46 @@ describe('scheduling setup routes', function () {
       .execute()
     const saved: PracticeSettings = {
       fieldIds: [fieldId],
-      practiceMinutes: 60,
-      sameSlot: false,
-      shareTeams: 2,
       blocks: [
         {
           from: '2026-12-01',
           until: '2026-12-31',
           weekdayPractices: 2,
           weekendPractices: 1,
-          hours: [{ weekday: 2, start: '16:00', end: '19:00' }]
+          hours: [{ weekday: 2, start: '16:00', end: '19:00' }],
+          practiceMinutes: 60,
+          sameSlot: false,
+          shareTeams: 2
         }
       ],
       blackouts: ['2026-12-25'],
-      timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }]
+      timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }],
+      teamPreferences: {},
+      fieldRanks: { [fieldId]: 4.9 }
+    }
+    // Beside each window's own, the first one's values for an older app.
+    const answered = {
+      ...saved,
+      practiceMinutes: 60,
+      sameSlot: false,
+      shareTeams: 2
     }
     expect(await json(await f.h.request('PUT', path, saved, 101))).deep.equals(
-      saved
+      answered
     )
     const { selectedFields, ...read } = await json<
       PracticeSettings & {
         selectedFields: Array<{ id: string; sizes: string[] }>
       }
     >(await f.h.request('GET', path, undefined, 101))
-    expect(read).deep.equals(saved)
+    expect(read).deep.equals(answered)
     expect(
       await f.h.db
         .selectFrom('division_practice_settings')
-        .select('share_teams')
+        .select('blocks')
         .where('division_id', '=', f.divisionA)
         .executeTakeFirstOrThrow()
-    ).deep.equals({ share_teams: 2 })
+    ).deep.equals({ blocks: saved.blocks })
     expect(selectedFields).length(1)
     expect(selectedFields[0]).deep.includes({ id: fieldId, sizes: [] })
     expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
@@ -196,7 +216,7 @@ describe('scheduling setup routes', function () {
     const tooMany = await f.h.request(
       'PUT',
       path,
-      { ...saved, shareTeams: 5 },
+      { ...saved, blocks: [{ ...saved.blocks[0], shareTeams: 5 }] },
       101
     )
     expect(tooMany.status).equals(400)
@@ -205,12 +225,13 @@ describe('scheduling setup routes', function () {
     )
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
-    ).deep.equals({ ...saved, selectedFields })
+    ).deep.equals({ ...answered, selectedFields })
     // Each save replaces both blackout lists: an empty one clears what was
     // stored, and so does one left out.
     const { blackouts, timedBlackouts, ...unlisted } = saved
-    const cleared = { ...saved, blackouts: [], timedBlackouts: [] }
-    for (const body of [cleared, unlisted]) {
+    const none = { blackouts: [], timedBlackouts: [] }
+    const cleared = { ...answered, ...none }
+    for (const body of [{ ...saved, ...none }, unlisted]) {
       expect(
         await json(await f.h.request('PUT', path, saved, 101))
       ).deep.includes({ blackouts, timedBlackouts })
@@ -221,6 +242,135 @@ describe('scheduling setup routes', function () {
         await json(await f.h.request('GET', path, undefined, 101))
       ).deep.equals({ ...cleared, selectedFields })
     }
+  })
+
+  it('keeps each window’s own practice values, and the preferred times, through a save from an app that sends one set for the division', async () => {
+    const path = `/divisions/${f.divisionA}/practice-settings`
+    const hours = [{ weekday: 2, start: '16:00', end: '19:00' }]
+    const sent = {
+      from: '2026-12-01',
+      until: '2026-12-31',
+      weekdayPractices: 2,
+      weekendPractices: 1,
+      hours
+    }
+    const later = { ...sent, from: '2027-01-01', until: '2027-01-31' }
+    const own = { practiceMinutes: 120, sameSlot: false, shareTeams: 3 }
+    const tuesday = [{ weekday: 2, on: true, start: '16:30', end: '19:00' }]
+    await activeTeam('tem_prefers', f.divisionA)
+    const saved = await json<PracticeSettings>(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          fieldIds: [],
+          blocks: [{ ...sent, ...own }],
+          teamPreferences: { tem_prefers: tuesday, tem_elsewhere: tuesday }
+        },
+        101
+      )
+    )
+    // Only the division's own teams have preferred times.
+    expect(saved.teamPreferences).deep.equals({ tem_prefers: tuesday })
+    const older = await json<PracticeSettings>(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          fieldIds: [],
+          // As it was answered for the division: its first window's.
+          ...own,
+          blocks: [sent, later]
+        },
+        101
+      )
+    )
+    expect(older.blocks).deep.equals([
+      { ...sent, ...own },
+      { ...later, ...own }
+    ])
+    expect(older).include(own)
+    // Changing one would be lost, and says so.
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          path,
+          { fieldIds: [], ...own, practiceMinutes: 60, blocks: [sent, later] },
+          101
+        )
+      ).status
+    ).equals(410)
+    expect(older.teamPreferences).deep.equals(saved.teamPreferences)
+    const { selectedFields, ...read } = await json<
+      PracticeSettings & { selectedFields: unknown[] }
+    >(await f.h.request('GET', path, undefined, 101))
+    expect(selectedFields).deep.equals([])
+    expect(read).deep.equals(older)
+  })
+
+  it('keeps each division’s field priorities for games and for practices, through a save that sends none', async () => {
+    const north = await venue('north', f.leagueA)
+    const games = { [north]: 5 }
+    const practices = { [north]: 2.5 }
+    const gamePath = `/divisions/${f.divisionA}/schedule-settings`
+    const practicePath = `/divisions/${f.divisionA}/practice-settings`
+    const older = { ...SETTINGS, fieldIds: [north] }
+    const olderPractices = { fieldIds: [north], blocks: [] }
+    for (const fieldRanks of [games, undefined])
+      expect(
+        (
+          await json<DivisionScheduleSettings>(
+            await f.h.request('PUT', gamePath, { ...older, fieldRanks }, 101)
+          )
+        ).settings.fieldRanks
+      ).deep.equals(games)
+    for (const fieldRanks of [practices, undefined])
+      expect(
+        (
+          await json<PracticeSettings>(
+            await f.h.request(
+              'PUT',
+              practicePath,
+              { ...olderPractices, fieldRanks },
+              101
+            )
+          )
+        ).fieldRanks
+      ).deep.equals(practices)
+    const setup = await json<ScheduleSetup>(
+      await f.h.request(
+        'GET',
+        `/leagues/${f.leagueA}/schedule-setup`,
+        undefined,
+        101
+      )
+    )
+    const ranked = setup.divisions.find(({ id }) => id === f.divisionA)!
+    expect(ranked.settings.fieldRanks).deep.equals(games)
+    expect(ranked.practices).deep.equals({
+      fieldIds: [north],
+      fieldRanks: practices
+    })
+    expect(
+      setup.divisions.find(({ id }) => id !== f.divisionA)!.practices
+    ).deep.equals({ fieldIds: [], fieldRanks: {} })
+    for (const [path, body] of [
+      [gamePath, older],
+      [practicePath, olderPractices]
+    ] as const)
+      for (const rank of [0, 100, 2.55, '5'])
+        expect(
+          (
+            await f.h.request(
+              'PUT',
+              path,
+              { ...body, fieldRanks: { [north]: rank } },
+              101
+            )
+          ).status,
+          `${path} ${rank}`
+        ).equals(400)
   })
 
   it('answers whether the venue alone names each chosen field: its only live field, still named Main field', async () => {
@@ -238,8 +388,6 @@ describe('scheduling setup routes', function () {
         path,
         {
           fieldIds: [main, other],
-          practiceMinutes: 90,
-          sameSlot: true,
           blocks: [],
           blackouts: [],
           timedBlackouts: []
@@ -416,7 +564,7 @@ describe('scheduling setup routes', function () {
       saved: false,
       settings: {
         fieldIds: [],
-        fieldSize: '60/90',
+        fieldSize: '46/60',
         gameMinutes: 120,
         bufferMinutes: 15,
         regularGames: 0,
@@ -429,7 +577,8 @@ describe('scheduling setup routes', function () {
         endsOn: '2027-05-31',
         blackouts: [],
         timedBlackouts: [],
-        windows: []
+        windows: [],
+        fieldRanks: {}
       }
     })
     expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
@@ -473,7 +622,8 @@ describe('scheduling setup routes', function () {
         windows: [
           { ...SETTINGS.windows[1], until: '2027-03-31' },
           { ...SETTINGS.windows[0], until: '2027-05-31' }
-        ]
+        ],
+        fieldRanks: {}
       }
     })
     // A period's end date is kept, and read back, and dates the division.
@@ -500,7 +650,10 @@ describe('scheduling setup routes', function () {
     ).deep.nested.include({ 'settings.windows': [] })
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
-    ).deep.equals({ ...saved, settings: { ...SETTINGS, windows: [] } })
+    ).deep.equals({
+      ...saved,
+      settings: { ...SETTINGS, windows: [], fieldRanks: {} }
+    })
     // A division outside any league can't be scheduled.
     expect(
       (
@@ -783,7 +936,7 @@ describe('scheduling setup routes', function () {
   const secondField = async (
     venueId: string,
     name = 'Harbor Annex',
-    sizes = ['50/70', '60/90']
+    sizes = ['46/60', '50/70', '60/90']
   ): Promise<string> => {
     const id = `fld_${venueId}_2`
     await f.h.db
@@ -829,8 +982,6 @@ describe('scheduling setup routes', function () {
   /** A division's practice settings with these fields and nothing else. */
   const practiceOn = (fieldIds: string[]): Record<string, unknown> => ({
     fieldIds,
-    practiceMinutes: 90,
-    sameSlot: true,
     blocks: [],
     blackouts: [],
     timedBlackouts: []
@@ -1324,7 +1475,7 @@ describe('scheduling setup routes', function () {
     // Another admin turns the diamond off on the venue.
     await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }, 105))
     expect(await practised()).deep.equals([])
-    // The screen changes the practice length, resending the diamond, and
+    // The screen adds a blackout, resending the diamond, and
     // its Add field chooses the lake.
     const saved = await json<PracticeSettings>(
       await f.h.request(
@@ -1332,14 +1483,14 @@ describe('scheduling setup routes', function () {
         practicePath,
         {
           ...practiceOn([diamond, lake]),
-          practiceMinutes: 60,
+          blackouts: ['2026-12-25'],
           addedFieldIds: [lake]
         },
         101
       )
     )
     expect(saved.fieldIds).deep.equals([lake])
-    expect(saved.practiceMinutes).equals(60)
+    expect(saved.blackouts).deep.equals(['2026-12-25'])
     expect(await practised()).deep.equals([lake])
     expect((await setupOf()).addedFieldIds).deep.equals([lake])
     expect(await usesOf('ven_harbor', 101)).deep.equals([
@@ -1353,6 +1504,463 @@ describe('scheduling setup routes', function () {
     expect(await usesOf('ven_harbor', 101)).deep.equals([
       { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [diamond] }
     ])
+  })
+
+  /** A league of 101's own, with a season of `divisions` and one before it. */
+  const seasonedLeague = async (
+    name: string,
+    divisions = 8
+  ): Promise<{ league: string; now: string; past: string; ids: string[] }> => {
+    const league = makeId('league')
+    await f.h.db.insertInto('leagues').values({ id: league, name }).execute()
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(101),
+        scope_type: 'league',
+        scope_id: league,
+        role: 'admin',
+        granted_by: userIdOfGumbo(101)
+      })
+      .execute()
+    const now = await season(league, 'Now', 2027)
+    const past = await season(league, 'Past', 2026)
+    const ids = await fill(league, now, 2027, divisions)
+    return { league, now, past, ids }
+  }
+  const season = async (
+    league: string,
+    name: string,
+    year: number
+  ): Promise<string> => {
+    const id = makeId('season')
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id,
+        league_id: league,
+        name,
+        starts_on: `${year}-03-01`,
+        ends_on: `${year}-05-31`,
+        timezone: 'UTC'
+      })
+      .execute()
+    return id
+  }
+  /** Divisions of a season, or of none, each with a team. */
+  const fill = async (
+    league: string,
+    seasonId: string | null,
+    year: number,
+    count: number
+  ): Promise<string[]> => {
+    const ids = Array.from({ length: count }, () => makeId('division'))
+    await f.h.db
+      .insertInto('divisions')
+      .values(
+        ids.map((id, index) => ({
+          id,
+          league_id: league,
+          season_id: seasonId,
+          name: `Division ${index}`,
+          year,
+          timezone: 'UTC',
+          starts_on: `${year}-03-01`,
+          ends_on: `${year}-05-31`
+        }))
+      )
+      .execute()
+    for (const id of ids) await activeTeam(makeId('team'), id)
+    return ids
+  }
+  const setupPath = (league: string, query = ''): string =>
+    `/leagues/${league}/schedule-setup${query}`
+  const group = (
+    ...divisionIds: string[]
+  ): CrossSchedule['groups'][number] => ({
+    id: 'grp_a',
+    name: 'Majors',
+    tint: TEAM_TINTS[0],
+    divisionIds,
+    interleagueGames: 2,
+    exhibition: false
+  })
+
+  it('reads one season’s divisions, or those in none, and refuses a season that is not one', async () => {
+    const west = await seasonedLeague('West', 2)
+    const past = await fill(west.league, west.past, 2026, 1)
+    const none = await fill(west.league, null, 2025, 1)
+    const read = async (query: string): Promise<ScheduleSetup> =>
+      await json(await f.h.request('GET', setupPath(west.league, query)))
+    const idsOf = ({ divisions }: ScheduleSetup): string[] =>
+      divisions.map(division => division.id).sort()
+    const now = await read(`?seasonId=${west.now}`)
+    expect(idsOf(now)).deep.equals([...west.ids].sort())
+    expect(now.divisions[0].seasonId).equals(west.now)
+    expect(idsOf(await read(`?seasonId=${west.past}`))).deep.equals(past)
+    expect(idsOf(await read('?seasonId=none'))).deep.equals(none)
+    expect(idsOf(await read(''))).deep.equals(
+      [...west.ids, ...past, ...none].sort()
+    )
+    for (const bad of ['sea_a', '', 'null'])
+      expect(
+        (await f.h.request('GET', setupPath(west.league, `?seasonId=${bad}`)))
+          .status,
+        bad
+      ).equals(400)
+  })
+
+  it('answers a save with its season’s setup, and leaves the other seasons’ choices', async () => {
+    const west = await seasonedLeague('West', 2)
+    const [past] = await fill(west.league, west.past, 2026, 1)
+    const save = async (body: unknown): Promise<ScheduleSetup> =>
+      await json(await f.h.request('PUT', setupPath(west.league), body))
+    await save({ divisionIds: [past], fieldIds: [], seasonId: west.past })
+    const chosen = await save({
+      divisionIds: [west.ids[0]],
+      fieldIds: [],
+      seasonId: west.now
+    })
+    expect(chosen.divisionIds).deep.equals([west.ids[0]])
+    expect(chosen.divisions).length(2)
+    expect(chosen).not.have.property('crossSchedule')
+    const coaches = await save({
+      avoidHeadCoachConflicts: false,
+      seasonId: west.now
+    })
+    expect(coaches.avoidHeadCoachConflicts).equals(false)
+    expect(coaches.divisions).length(2)
+    const whole = await json<ScheduleSetup>(
+      await f.h.request('GET', setupPath(west.league))
+    )
+    expect([...whole.divisionIds].sort()).deep.equals(
+      [past, west.ids[0]].sort()
+    )
+    // Choosing none of this season's keeps the other's too.
+    await save({ divisionIds: [], fieldIds: [], seasonId: west.now })
+    expect((await scheduleSetup(f.h.db, west.league)).divisionIds).deep.equals([
+      past
+    ])
+  })
+
+  it('keeps what a run takes in, and shows a reader only the leagues they administer and the divisions still in its seasons', async () => {
+    const [west, east, north] = [
+      await seasonedLeague('West', 2),
+      await seasonedLeague('East', 2),
+      await seasonedLeague('North', 1)
+    ]
+    const [last] = await fill(west.league, west.past, 2026, 1)
+    const run: CrossSchedule = {
+      leagues: [
+        { leagueId: east.league, seasonId: east.now },
+        { leagueId: north.league, seasonId: north.now }
+      ],
+      groups: [
+        group(west.ids[0], east.ids[0], north.ids[0]),
+        { ...group(last, east.ids[1]), id: 'grp_last' }
+      ],
+      countInBoth: false
+    }
+    const path = setupPath(west.league)
+    expect(
+      await json(await f.h.request('PUT', path, { crossSchedule: run }))
+    ).deep.equals({ crossSchedule: run })
+    const read = async (seasonId: string): Promise<CrossSchedule> =>
+      (
+        await json<ScheduleSetup>(
+          await f.h.request('GET', `${path}?seasonId=${seasonId}`)
+        )
+      ).crossSchedule!
+    // Last season's division is no member of this season's run, and is of
+    // last season's.
+    expect(await read(west.now)).deep.equals({
+      ...run,
+      groups: [run.groups[0]]
+    })
+    expect(await read(west.past)).deep.equals({
+      ...run,
+      groups: [group(east.ids[0], north.ids[0]), run.groups[1]]
+    })
+    // North is another's now, and East's division is gone.
+    await f.h.db
+      .deleteFrom('scope_roles')
+      .where('scope_id', '=', north.league)
+      .execute()
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: east.past })
+      .where('id', '=', east.ids[0])
+      .execute()
+    expect(await read(west.now)).deep.equals({
+      leagues: [run.leagues[0]],
+      groups: [],
+      countInBoth: false
+    })
+    expect(
+      (
+        await json<ScheduleSetup>(
+          await f.h.request('GET', `${path}?seasonId=${west.now}`)
+        )
+      ).leftLeagueIds
+    ).deep.equals([north.league])
+    // What was saved stays: only the answer leaves them out.
+    expect(
+      (await scheduleSetup(f.h.db, west.league)).crossSchedule
+    ).deep.equals(run)
+    // Another change by somebody who is not shown them keeps them saved.
+    await json(
+      await f.h.request('PUT', path, {
+        crossSchedule: { ...(await read(west.now)), countInBoth: true },
+        seasonId: west.now
+      })
+    )
+    const { crossSchedule } = await scheduleSetup(f.h.db, west.league)
+    expect(crossSchedule).deep.include({
+      leagues: run.leagues,
+      countInBoth: true
+    })
+    expect(crossSchedule.groups).have.deep.members(run.groups)
+    for (const bad of [
+      { crossSchedule: { ...run, leagues: ['x'] } },
+      { crossSchedule: run, avoidHeadCoachConflicts: true }
+    ])
+      expect((await f.h.request('PUT', path, bad)).status).equals(400)
+    expect(
+      (await f.h.request('PUT', path, { crossSchedule: run }, 104)).status
+    ).equals(403)
+  })
+
+  /**
+   * The statements the server sends while `run` runs, but for a transaction's
+   * own and the audit row every write's request leaves.
+   */
+  const statements = async (run: () => Promise<unknown>): Promise<string[]> => {
+    const sent: string[] = []
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- put back, and called with its client
+    const query = Client.prototype.query
+    Client.prototype.query = function (this: Client, ...args: unknown[]) {
+      const [first] = args
+      const text =
+        typeof first === 'string' ? first : (first as { text: string }).text
+      if (
+        !/^(begin|commit|rollback|start transaction|insert into "audit_log")/i.test(
+          text
+        )
+      )
+        sent.push(text)
+      return (query as (...args: unknown[]) => unknown).apply(this, args)
+    } as typeof query
+    try {
+      await run()
+    } finally {
+      Client.prototype.query = query
+    }
+    return sent
+  }
+
+  it('reads a season’s setup in 15 statements, whatever the league’s history, by the function and over HTTP', async () => {
+    const leagues = [
+      await seasonedLeague('West'),
+      await seasonedLeague('East'),
+      await seasonedLeague('North')
+    ]
+    const [west, east, north] = leagues
+    // The most a setup reads: a field, whose venue's owners are read too, that
+    // the league chose for divisions whose settings were never saved.
+    for (const { league } of leagues) {
+      const field = await venue(`park_${league}`, league)
+      await f.h.db
+        .insertInto('league_schedule_setups')
+        .values({ league_id: league, field_ids: [field] })
+        .execute()
+    }
+    const older = async (): Promise<void> => {
+      for (const { league, past } of leagues) {
+        await fill(league, past, 2026, 20)
+        await fill(league, null, 2025, 20)
+      }
+    }
+    const actor = { userId: userIdOfGumbo(101), scopes: [], isAdmin: false }
+    await saveCrossSchedule(f.h.db, actor, west.league, {
+      leagues: [east, north].map(({ league, now }) => ({
+        leagueId: league,
+        seasonId: now
+      })),
+      groups: [group(west.ids[0], east.ids[0], north.ids[0])],
+      countInBoth: true
+    })
+    const counts = async (): Promise<Record<string, number>> => {
+      const measured: Record<string, number> = {}
+      const count = async (
+        name: string,
+        run: () => Promise<unknown>
+      ): Promise<void> => {
+        measured[name] = (await statements(run)).length
+      }
+      const ask = async (
+        league: string,
+        query: string,
+        status = 200
+      ): Promise<void> => {
+        await json(await f.h.request('GET', setupPath(league, query)), status)
+      }
+      // A refused season is read by nobody: the route's own checks alone.
+      await count('checks', async () => {
+        await ask(west.league, '?seasonId=bad', 400)
+      })
+      await count('PUT checks', async () => {
+        await json(
+          await f.h.request('PUT', setupPath(east.league), { seasonId: 'bad' }),
+          400
+        )
+      })
+      for (const [name, { league, now }] of [
+        ['west', west],
+        ['east', east],
+        ['north', north]
+      ] as const) {
+        await count(`${name} setup`, async () => {
+          expect(
+            (await scheduleSetup(f.h.db, league, { seasonId: now })).divisions
+          ).length(8)
+        })
+        await count(`${name} GET`, async () => {
+          await ask(league, `?seasonId=${now}`)
+        })
+      }
+      await count('none GET', async () => {
+        await ask(east.league, '?seasonId=none')
+      })
+      await count('every GET', async () => {
+        await ask(east.league, '')
+      })
+      await count('coach PUT', async () => {
+        await json(
+          await f.h.request('PUT', setupPath(east.league), {
+            avoidHeadCoachConflicts: true,
+            seasonId: east.now
+          })
+        )
+      })
+      await count('run PUT', async () => {
+        await json(
+          await f.h.request('PUT', setupPath(east.league), {
+            crossSchedule: { leagues: [], groups: [], countInBoth: true }
+          })
+        )
+      })
+      return measured
+    }
+    await older()
+    const first = await counts()
+    console.log(`setup query counts: ${JSON.stringify(first)}`)
+    await older()
+    const second = await counts()
+    console.log(`with the older divisions doubled: ${JSON.stringify(second)}`)
+    expect(second).deep.equals(first)
+    const { checks } = first
+    for (const name of ['west', 'east', 'north'])
+      expect(first[`${name} setup`], name).equals(15)
+    for (const name of ['east GET', 'north GET', 'none GET', 'every GET'])
+      expect(first[name] - checks, name).equals(15)
+    // The run's own league reads who the reader is and where the divisions are.
+    expect(first['west GET'] - checks).equals(15 + 7)
+    // Its lock, what it read before, and its write.
+    expect(first['coach PUT'] - first['PUT checks']).equals(15 + 3)
+    expect(first['run PUT'] - first['PUT checks']).equals(3)
+  })
+
+  it('prepares a run of three leagues in 30 statements more than a run of one, whatever the leagues’ history', async () => {
+    const leagues = [
+      await seasonedLeague('West'),
+      await seasonedLeague('East'),
+      await seasonedLeague('North')
+    ]
+    const [west, east, north] = leagues
+    for (const { league, ids } of leagues) {
+      const field = await venue(`prepared_${league}`, league)
+      await f.h.db
+        .insertInto('league_schedule_setups')
+        .values({ league_id: league, field_ids: [field] })
+        .execute()
+      await f.h.db
+        .insertInto('division_schedule_settings')
+        .values(
+          // One still has none saved, which a setup reads the most for.
+          ids.slice(1).map(id => ({
+            division_id: id,
+            field_ids: [field],
+            field_size: '50/70',
+            game_minutes: 90,
+            buffer_minutes: 15,
+            regular_games: 4,
+            exhibition_games: 0,
+            doubleheaders: 'ifNecessary',
+            starts_on: '2027-03-01',
+            ends_on: '2027-05-31',
+            blackouts: [],
+            windows: JSON.stringify([
+              {
+                from: '2027-03-01',
+                until: '2027-05-31',
+                hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
+              }
+            ])
+          }))
+        )
+        .execute()
+    }
+    const prepare = async (runs: typeof leagues): Promise<number> =>
+      (
+        await statements(async () => {
+          await json(
+            await f.h.request(
+              'POST',
+              `/leagues/${west.league}/schedule-previews/preparations`,
+              {
+                supportsRunInput: true,
+                mode: 'full',
+                existing: 'workAround',
+                run: {
+                  leagues: runs.map(({ league, now, ids }) => ({
+                    leagueId: league,
+                    seasonId: now,
+                    divisionIds: ids
+                  })),
+                  groups:
+                    runs.length > 1
+                      ? [group(...runs.map(({ ids }) => ids[1]))]
+                      : [],
+                  countInBoth: true
+                }
+              }
+            ),
+            201
+          )
+        })
+      ).length
+    const setup = async ({ league, now }: typeof west): Promise<number> =>
+      (
+        await statements(async () => {
+          await scheduleSetup(f.h.db, league, { seasonId: now })
+        })
+      ).length
+    const counts = async (): Promise<Record<string, number>> => ({
+      setups: (await setup(west)) + (await setup(east)) + (await setup(north)),
+      one: await prepare([west]),
+      three: await prepare(leagues)
+    })
+    // The first preparation may write what the later ones only read.
+    await prepare(leagues)
+    const first = await counts()
+    console.log(
+      `preparation query counts: ${JSON.stringify(first)}, so ${first.setups} + ${first.three - first.setups} for three leagues`
+    )
+    for (const { league, past } of leagues) await fill(league, past, 2026, 20)
+    expect(await counts()).deep.equals(first)
+    expect(first.setups).equals(45)
+    expect(first.three - first.one).equals(30)
   })
 
   it('saves only the constraint after another administrator changes the run', async () => {
@@ -1407,7 +2015,7 @@ describe('scheduling setup routes', function () {
     expect(first.fields[0]).deep.include({
       name: 'Field 1',
       venueName: 'Demo Park ven_own',
-      sizes: ['50/70', '60/90'],
+      sizes: ['46/60', '50/70', '60/90'],
       startsOn: '2027-03-15',
       endsOn: '2027-10-31',
       deleted: false,
@@ -1420,7 +2028,8 @@ describe('scheduling setup routes', function () {
     expect(
       first.divisions.find(division => division.id === f.divisionA)
     ).deep.include({
-      participants: 1,
+      // The flagged Hawks are a participant too.
+      participants: 2,
       exhibitionTeams: 1,
       teams: [
         { id: f.teamA, name: 'Demo Hawks', exhibition: true },

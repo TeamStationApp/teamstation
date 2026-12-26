@@ -1,15 +1,28 @@
 import { expect } from 'chai'
 
+import {
+  dragStep,
+  minutesOf
+} from '../../../../src/app/components/weekScheduleGeometry'
+import { clockLabel, compactClockLabel } from '../../../../src/common/clockText'
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { VenueDetail, WeekdayHours } from '../../../../src/common/venues'
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { readTextField } from '../../../core/typeInto'
+import {
+  filmed,
+  motion,
+  motionClean,
+  type Session
+} from '../../../rigs/motionSession'
 import {
   api,
   centerOnPhone,
@@ -27,6 +40,7 @@ import {
   stagePaths,
   tapText
 } from '../../../rigs/schedule/divisionStages'
+import { steer } from '../../../rigs/schedule/gridOnPhone'
 import {
   buildPracticeRun,
   openPracticeWorld,
@@ -867,6 +881,64 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/**
+ * A day's pill, solid while the day is on and at half its strength while it
+ * is off, fading between them with motion on and with Reduce Motion; the
+ * week is left as it was.
+ */
+async function dayPills(
+  ctx: HarnessContext,
+  web: WebSession,
+  settings: PracticeSettings
+): Promise<void> {
+  const pill = '[data-testid="practice-block-1"] [data-testid="week-pill-tue"]'
+  const opacity = async (page: WebSession['page']): Promise<number> =>
+    await page.evaluate(
+      (css: string) =>
+        Number(getComputedStyle(document.querySelector(css)!).opacity),
+      pill
+    )
+  for (const reduced of [false, true]) {
+    let other = web
+    if (reduced) {
+      // A world of its own, with the same week.
+      const world = await openStageWeb(ctx, 'practice', {
+        size: DESKTOP,
+        emulation: { reducedMotion: true }
+      })
+      const division = world.ids.playoffs
+      other = world.web
+      await api(other, 'PUT', `/divisions/${division}/practice-settings`, {
+        ...settings,
+        fieldIds: []
+      })
+      await world.visit(`${stagePaths(world.ids).division(division)}/practices`)
+    }
+    const s: Session = { ctx, web: other, reduced, reports: [] }
+    await other.page.waitForSelector(pill, { timeout: 15000 })
+    await scrollTo(other.m, { css: pill })
+    const changes = async (): Promise<void> => {
+      expect(await opacity(other.page)).equals(0.5)
+      for (const [to, drawn] of [
+        ['on', 1],
+        ['off', 0.5]
+      ] as const) {
+        await motion(s, `day pill ${to}`, async () => {
+          await tapUncovered(
+            other.m,
+            pill.replace('week-pill-tue', 'week-day-tue')
+          )
+        })
+        expect(await opacity(other.page)).equals(drawn)
+      }
+      await weekSaved(other.page)
+    }
+    if (!reduced) await filmed(s, 'day-pills.mp4', changes)
+    await changes()
+    motionClean(s)
+  }
+}
+
 /** E3, from the `practice` stage. */
 async function practiceHours(ctx: HarnessContext): Promise<void> {
   if (ctx.surface !== 'web-chromium')
@@ -878,15 +950,15 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
   const path = `/divisions/${division}/practice-settings`
   await api(web, 'PUT', path, {
     fieldIds: [manifest.ids.practiceNorth, manifest.ids.practiceSouth],
-    practiceMinutes: 90,
-    sameSlot: true,
     blocks: [
       {
         from: on('2027-03-01'),
         until: on('2027-03-14'),
         hours: [{ weekday: 1, start: '00:00', end: '24:00' }],
         weekdayPractices: 1,
-        weekendPractices: 0
+        weekendPractices: 0,
+        practiceMinutes: 90,
+        sameSlot: true
       }
     ],
     blackouts: [],
@@ -930,6 +1002,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
     centerElement: true
   })
   await web.m.takeScreenshot(ctx.artifact('practice-hours-after.png'))
+  await dayPills(ctx, web, await api<PracticeSettings>(web, 'GET', path))
   const preview: PracticePreview = await buildPracticeRun(world)
   await ctx.checkpoint('practices-within-hours', {
     readBack: async () => {
@@ -970,6 +1043,34 @@ function percent(point: Point, screen: Box): string {
   const x = Math.round((point.x / screen.width) * 100)
   const y = Math.round((point.y / screen.height) * 100)
   return `${x}%,${y}%`
+}
+
+/**
+ * What Monday's end field shows on the phone: the raw tree's, by the field's
+ * id, else by its label. The commands' own tree gives a field no text.
+ */
+async function mondayEndField(m: any): Promise<string | undefined> {
+  return (
+    (await readTextField(m, 'week-end-mon')) ??
+    (await readTextField(m, `${FIELD_WEEK}: Monday ends`))
+  )
+}
+
+/** Monday's end in Field 1's saved hours, `HH:MM`. */
+async function savedMondayEnd(
+  ctx: HarnessContext,
+  ids: StageIds
+): Promise<string> {
+  const [row] = await sqlRows(
+    ctx,
+    'select windows from venue_fields where id = $1',
+    [must(ids.field, 'Field 1')]
+  )
+  const [window] = row.windows as Array<{ hours: WeekdayHours[] }>
+  return must(
+    window.hours.find(({ weekday }) => weekday === 1)?.end,
+    'saved hours on Monday'
+  )
 }
 
 /** E22, in the phone app on the `setup` stage. */
@@ -1032,6 +1133,26 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
     holdDuration: 300
   })
   await m.waitForAnimationToEnd()
+  // What the person sees is what is kept: the block, the field and the saved
+  // hours hold one time, wherever the drag landed.
+  await ctx.checkpoint(
+    'hold-drags-agree',
+    {
+      readBack: async () => {
+        await eventually(async () => {
+          const end = await savedMondayEnd(ctx, ids)
+          expect(await endText(), 'the block, to the saved end').equals(
+            clockLabel(end)
+          )
+          expect(await mondayEndField(m), 'the field, to the saved end').equals(
+            compactClockLabel(end)
+          )
+          expect(minutesOf(end) % dragStep(5), `${end} is on a snap`).equals(0)
+        })
+      }
+    },
+    m
+  )
   await ctx.checkpoint(
     'hold-drags-end',
     {
@@ -1117,6 +1238,57 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
     m
   )
   await m.takeScreenshot(ctx.artifact('week-phone-app.png'))
+  // Back at Monday, its end field low on the screen, where the keyboard
+  // comes up over it: opened, it rises above the keyboard.
+  const axisBox = (await nodeById(m, 'week-axis')).bounds
+  for (let swipes = 0; swipes < 6; swipes++) {
+    const monday = (await nodeById(m, 'week-day-mon')).bounds
+    if (monday.x >= axisBox.x + axisBox.width - 1) break
+    const y = (await nodeById(m, 'week-day-sun')).bounds
+    const at = { x: screen.width * 0.45, y: y.y + y.height / 2 }
+    await m.swipe({
+      start: percent(at, screen),
+      end: percent({ x: at.x + 160, y: at.y }, screen),
+      duration: 300
+    })
+    await m.waitForAnimationToEnd()
+  }
+  const LOW = 0.76
+  await steer(
+    m,
+    'y',
+    0.03,
+    async () => {
+      const y = (await nodeById(m, 'week-end-mon')).bounds.y / screen.height
+      return Math.abs(y - LOW) < 0.05 ? 0 : y - LOW
+    },
+    6
+  )
+  const low = (await nodeById(m, 'week-end-mon')).bounds
+  await m.tapOn({ id: 'week-end-mon', retryTapIfNoChange: false })
+  await new Promise(resolve => setTimeout(resolve, 2500))
+  await ctx.checkpoint(
+    'time-field-above-keyboard',
+    {
+      readBack: async () => {
+        const all = await nodesOf(m)
+        const keyboard = all.find(node => node.type === 'Keyboard')?.bounds
+        const field = all.find(node => node.id === 'week-end-mon')?.bounds
+        expect(keyboard, 'the keyboard').not.equals(undefined)
+        expect(field, 'Monday’s end field').not.equals(undefined)
+        expect(
+          low.y + low.height,
+          'the field’s bottom, under where the keyboard comes up'
+        ).greaterThan(keyboard!.y)
+        expect(
+          field!.y + field!.height,
+          'the field’s bottom, above the keyboard’s top'
+        ).at.most(keyboard!.y + 1)
+      }
+    },
+    m
+  )
+  await m.takeScreenshot(ctx.artifact('week-phone-keyboard.png'))
 }
 
 export default defineHarness({

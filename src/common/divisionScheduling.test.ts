@@ -2,8 +2,11 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  asCrossSchedule,
   asDivisionScheduleSettings,
   asScheduleSettings,
+  asScheduleSetupChoice,
+  asSetupDivision,
   asSetupField,
   asWindowPeriods,
   boundedDivisionWindows,
@@ -12,6 +15,7 @@ import {
   windowRange
 } from './divisionScheduling'
 import type { WindowPeriod } from './fieldAvailability'
+import { TEAM_TINTS } from './teamTints'
 
 const EVENINGS = [{ weekday: 2, start: '17:30', end: '21:00' }]
 const LATER = [{ weekday: 2, start: '18:00', end: '21:00' }]
@@ -236,5 +240,162 @@ describe('a run field', () => {
     expect(asSetupField({ ...FIELD, byVenue: true }).byVenue).equals(true)
     expect(asSetupField({ ...FIELD, byVenue: false }).byVenue).equals(false)
     expect(asSetupField(FIELD).byVenue).equals(false)
+  })
+})
+
+it('sets up a division nobody has set up on 46/60 fields', () => {
+  expect(
+    defaultScheduleSettings({
+      startsOn: '2027-03-01',
+      endsOn: '2027-07-31',
+      year: 2027
+    }).fieldSize
+  ).equals('46/60')
+  expect(
+    defaultScheduleSettings({ startsOn: null, endsOn: null, year: 2027 })
+  ).deep.include({
+    fieldSize: '46/60',
+    startsOn: '2027-01-01',
+    endsOn: '2027-12-31'
+  })
+})
+
+describe('a division’s field priorities', () => {
+  const settings = defaultScheduleSettings({
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    year: 2027
+  })
+  it('are checked in a save, and left out when it has none', () => {
+    const fieldRanks = { north: 5, south: 4.9 }
+    expect(
+      asScheduleSettings({ ...settings, fieldRanks }).fieldRanks
+    ).deep.equals(fieldRanks)
+    expect(asScheduleSettings(settings)).not.have.property('fieldRanks')
+    for (const bad of [null, [], { north: 0.9 }, { north: 5.25 }, { '': 5 }])
+      expect(() => asScheduleSettings({ ...settings, fieldRanks: bad })).throws(
+        TypeError
+      )
+  })
+  it('are read with the settings and the practice fields, none from a server that does not send them', () => {
+    const division = {
+      id: 'majors',
+      name: 'Majors',
+      year: 2027,
+      timezone: 'UTC',
+      participants: 0,
+      teams: [],
+      saved: true,
+      settings
+    }
+    const old = asSetupDivision(division)
+    expect(old.settings.fieldRanks).deep.equals({})
+    expect(old.practices).deep.equals({ fieldIds: [], fieldRanks: {} })
+    const practices = { fieldIds: ['north'], fieldRanks: { north: 2.5 } }
+    const read = asSetupDivision({
+      ...division,
+      settings: { ...settings, fieldRanks: { north: 5 } },
+      practices
+    })
+    expect(read.settings.fieldRanks).deep.equals({ north: 5 })
+    expect(read.practices).deep.equals(practices)
+  })
+})
+
+describe('what a run takes in beside its own season', () => {
+  const group = (changes: Record<string, unknown> = {}): unknown => ({
+    id: 'grp_a',
+    name: ' Majors ',
+    tint: TEAM_TINTS[2],
+    divisionIds: ['div_a', 'div_b'],
+    interleagueGames: 3,
+    exhibition: false,
+    ...changes
+  })
+  const league = (id: string, seasonId: unknown = 'szn_a'): unknown => ({
+    leagueId: id,
+    seasonId
+  })
+
+  it('is nothing until it is saved, and counts a game in both divisions', () => {
+    expect(asCrossSchedule({})).deep.equals({
+      leagues: [],
+      groups: [],
+      countInBoth: true
+    })
+  })
+
+  it('is saved alone, its leagues with their seasons', () => {
+    const crossSchedule = {
+      leagues: [league('lea_b'), league('lea_c', 'szn_c')],
+      groups: [group()],
+      countInBoth: false
+    }
+    expect(asScheduleSetupChoice({ crossSchedule })).deep.equals({
+      crossSchedule: {
+        ...crossSchedule,
+        groups: [group({ name: 'Majors' })]
+      }
+    })
+    expect(() =>
+      asScheduleSetupChoice({ crossSchedule, avoidHeadCoachConflicts: true })
+    ).throws('on their own')
+    // Beside it, only the season it was read for.
+    expect(
+      asScheduleSetupChoice({ crossSchedule, seasonId: 'szn_a' })
+    ).deep.include({ seasonId: 'szn_a' })
+  })
+
+  it('refuses more than a run holds, a league or a division twice, and a group it cannot draw or pair', () => {
+    const leagues = Array.from({ length: 8 }, (_, i) => league(`lea_${i}`))
+    expect(asCrossSchedule({ leagues: leagues.slice(1) }).leagues).length(7)
+    for (const [raw, message] of [
+      [null, 'Choose leagues and division groups'],
+      [{ leagues }, 'at most 7 other leagues'],
+      [{ leagues: [league('lea_b'), league('lea_b')] }, 'each once'],
+      [{ leagues: ['lea_b'] }, 'Choose a league'],
+      [{ leagues: [league('')] }, 'Choose a league'],
+      [{ leagues: [{ leagueId: 'lea_b' }] }, 'Choose a season'],
+      [{ leagues: [league('lea_b', 'sea_a')] }, 'Choose a season'],
+      // A league with no season has no place in a run.
+      [{ leagues: [league('lea_b', null)] }, 'Choose a season'],
+      [{ groups: [7] }, 'Choose division groups'],
+      [
+        {
+          groups: Array.from({ length: 33 }, (_, i) =>
+            group({ id: `grp_${i}`, divisionIds: [`a${i}`, `b${i}`] })
+          )
+        },
+        'at most 32 division groups'
+      ],
+      [{ groups: [group({ name: ' ' })] }, '1 to 60 characters'],
+      [{ groups: [group({ name: 'x'.repeat(61) })] }, '1 to 60 characters'],
+      [{ groups: [group({ tint: '#123456' })] }, 'color'],
+      [{ groups: [group({ divisionIds: ['div_a'] })] }, 'needs two divisions'],
+      [
+        { groups: [group({ divisionIds: ['div_a', 'div_a'] })] },
+        'each division of a group once'
+      ],
+      [{ groups: [group(), group({ id: 'grp_b' })] }, 'in one group'],
+      [{ groups: [group({ interleagueGames: 41 })] }, '0 to 40'],
+      [{ groups: [group({ interleagueGames: 1.5 })] }, '0 to 40']
+    ] as const)
+      expect(() => asCrossSchedule(raw), message).throws(message)
+  })
+
+  it('has either other choice name the season it is for', () => {
+    expect(
+      asScheduleSetupChoice({ avoidHeadCoachConflicts: false, seasonId: null })
+    ).deep.equals({ avoidHeadCoachConflicts: false, seasonId: null })
+    expect(
+      asScheduleSetupChoice({
+        divisionIds: ['div_a'],
+        fieldIds: [],
+        seasonId: 'szn_a'
+      })
+    ).deep.equals({ divisionIds: ['div_a'], fieldIds: [], seasonId: 'szn_a' })
+    expect(() =>
+      asScheduleSetupChoice({ avoidHeadCoachConflicts: false, seasonId: 'x' })
+    ).throws('Choose a season of this league.')
   })
 })

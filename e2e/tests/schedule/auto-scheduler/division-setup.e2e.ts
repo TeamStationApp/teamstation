@@ -5,6 +5,7 @@ import { defineHarness } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   at,
+  atRest,
   byLabel,
   chooseRange,
   datesRow,
@@ -13,6 +14,7 @@ import {
   DIVISION_ENDS_ON,
   element,
   gone,
+  pageApiOk,
   scrollTo,
   setDay,
   setNumber,
@@ -29,11 +31,12 @@ import {
 
 /**
  * The league admin sets a division up for the Auto-Scheduler: two divisions
- * chosen and their numbers set in the grid, two exhibition teams flagged
- * and a second window period from June 1 on the division's own screen, and
+ * chosen and their numbers set in the grid (# Total, no exhibition games),
+ * a second window period from June 1 on the division's own screen, and
  * Field 1 chosen; the early warnings change live as the numbers do, and
  * Build schedule waits until the division with no field of its size is
- * removed. The flagged teams list under the division's Exhibition Teams.
+ * removed. Two of its teams, flagged exhibition teams through the division,
+ * still count among its teams and list under its Exhibition Teams.
  */
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
@@ -47,6 +50,7 @@ async function dayOff(
 ): Promise<void> {
   const button = byLabel(`${window}: ${day}`)
   await element(page, button)
+  await atRest(page, button)
   if (
     (await page.evaluate(
       `document.querySelector(${scriptLiteral(`${button}[aria-checked="true"]`)}) !== null`
@@ -98,15 +102,15 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'gamesAdmin')
       const { m, page } = admin
       await visit(ctx, admin, scheduler)
-      await shown(page, 'Step 2: Select division schedule constraints')
+      await shown(page, 'Step 6: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${regular}`)
-      await shown(page, 'Step 2: Select division schedule constraints')
+      await shown(page, 'Step 6: Select division schedule constraints')
       await tapLabel(m, `Auto-schedule ${playoffs}`)
-      await tapLabel(m, `${playoffs} Size: 60/90`)
+      await tapLabel(m, `${playoffs} Size: 46/60`)
       await tapLabel(m, '55/80')
       await tapLabel(m, `${playoffs} Size: 55/80`)
       await tapText(m, 'Cancel')
-      await tapLabel(m, `${regular} Size: 60/90`)
+      await tapLabel(m, `${regular} Size: 46/60`)
       await tapLabel(m, '50/70')
       await setNumber(m, page, `${regular} Game length in minutes: 120`, '90')
       await setNumber(
@@ -115,19 +119,24 @@ export default defineHarness({
         `${regular} Time between games in minutes: 15`,
         '10'
       )
-      await setNumber(m, page, `${regular} Regular-season games: 0`, '3')
-      await setNumber(m, page, `${regular} Exhibition games: 0`, '1')
+      await setNumber(m, page, `${regular} Total games: 0`, '3')
       await tapLabel(m, `${regular} Doubleheaders: Only if necessary`)
       await tapLabel(m, 'Only if necessary')
-      // The division's detail: exhibition teams and windows.
+      // The division's detail: its fields and windows, and no exhibition
+      // teams, whose flag is the division admins' own.
       await tapLabel(m, `${regular}: Set constraints`)
       await at(page, /\/scheduler\/divisions\//)
-      await shown(page, 'Check the teams that play only exhibition games')
+      await shown(page, 'Step 3: Select fields to use')
+      await gone(page, 'exhibition')
       await tapLabel(m, `${named.park}/Field 1`)
-      for (const name of ['Otters', 'Herons']) {
-        await tapLabel(m, named.team(name))
-        await shown(page, `${named.team(name)} saved.`)
-      }
+      await shown(page, 'Fields saved.')
+      for (const name of ['Otters', 'Herons'])
+        await pageApiOk(
+          m,
+          'PUT',
+          `/divisions/${ids.gamesDivision}/memberships/${ids[`gamesTeam${name}`]}`,
+          { exhibition: true }
+        )
       await tapText(m, 'Add date window')
       await chooseRange(m, page, '2027-03-01', '2027-07-31')
       const march = 'Windows from Monday, March 1, 2027'
@@ -182,7 +191,8 @@ export default defineHarness({
               game_minutes: 90,
               buffer_minutes: 10,
               regular_games: 3,
-              exhibition_games: 1,
+              // The grid no longer sets exhibition games: the default stays.
+              exhibition_games: 0,
               doubleheaders: 'ifNecessary'
             })
           }
@@ -196,11 +206,13 @@ export default defineHarness({
         {
           readBack: async () => {
             await shown(page, 'Early warnings')
+            // Every active team counts, the two flagged teams included, and
+            // no exhibition warning is given.
             await shown(
               page,
-              '7 teams × 3 games is 21 team games, an odd number'
+              '9 teams × 3 games is 27 team games, an odd number'
             )
-            await shown(page, '4 for one, 3 for the other')
+            await gone(page, 'exhibition games')
             await shown(
               page,
               `Must fix: ${playoffs} has no chosen field that sets up as 55/80.`
@@ -210,13 +222,12 @@ export default defineHarness({
         },
         m
       )
-      await setNumber(m, page, `${regular} Regular-season games: 3`, '4')
+      await setNumber(m, page, `${regular} Total games: 3`, '4')
       await ctx.checkpoint(
         'odd-total-clears',
         {
           readBack: async () => {
             await gone(page, 'an odd number')
-            await shown(page, '4 for one, 3 for the other')
             expect(await disabled(page, 'Build schedule')).equals(true)
           }
         },
@@ -232,7 +243,7 @@ export default defineHarness({
       })
       await scrollTo(
         m,
-        { text: 'Step 2: Select division schedule constraints' },
+        { text: 'Step 6: Select division schedule constraints' },
         'start'
       )
       await m.takeScreenshot(ctx.artifact('scheduler-grid.png'))

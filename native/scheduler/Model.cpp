@@ -1,19 +1,29 @@
-// The exact settlement (exact.ts), with required matchups and exhibition
-// games in the model, solved by HiGHS's C++ API on this thread.
+// The exact settlement (exact.ts), with required matchups in the model,
+// solved by HiGHS's C++ API on this thread.
 //
 // The model's columns are games: a pair of a division's teams in one of the
-// division's candidate slots. Its rows are the hard rules of `Occupancy`: a
-// field holds one game at a time with the later game's buffer kept, a team
-// plays one game at a time, at most once a day when its division never plays
-// doubleheaders, within its weekday and weekend maximums, a pair meets at
-// most as often as `regularPairs` allows, and teams sharing a manager never
-// overlap.
+// division's candidate slots, or a crossover of a division group, a home team
+// and a visitor of another of its divisions in one of the home division's
+// on-grid slots. Its rows are the hard rules of `Occupancy`: a field holds one
+// game at a time with the later game's buffer kept, a team plays one game at
+// a time, at most once a day when its division never plays doubleheaders,
+// within its weekday and weekend maximums, whatever divisions its games are
+// of, a pair meets at most as often as `regularPairs` allows, and teams
+// sharing a manager never overlap.
 //
-// - A build has one integer target per division, `g`, for regular games, with
-//   today's parity rule, and `e` for exhibition games: each participant plays
-//   its exhibition need over the pairs `exhibitionOpponents` assigns it, or
-//   all of them when they are fewer. `Σ g·W + Σ e·V` is maximised, `W` above
-//   every exhibition count, so a regular game always comes first.
+// - A group has no target its teams share, as its divisions may differ in
+//   size, dates and field time: as many of its crossovers are placed as fit,
+//   weighing together what a division's target does, with each team's missing
+//   ones, its home and away games and the divisions it meets as even as that
+//   allows (`crossoverRows`).
+// - A run with groups may have several times a league's columns, and HiGHS
+//   spends minutes on the first bound alone. So the crossovers are paired
+//   first, slots aside, and those pairs placed in a sample of the slots
+//   (`runSampled`): a schedule there that gives every team everything is the
+//   full model's best, which is then not solved; any other is its start.
+// - A build has one integer target per division, `g`, for its games, with
+//   today's parity rule, and `Σ g` is maximised. A fixed exhibition game
+//   holds its field, teams and head coaches and counts toward no target.
 // - A recalculation gives each required matchup columns with `Σ ≤ 1`, no
 //   target, parity or pair cap, and maximises the number placed. Matchups
 //   alike (the same home, away and type) share their columns, at most as
@@ -21,13 +31,18 @@
 //   search; each chosen game then goes to the next of them in order.
 // - A slot over another league's soft booking has its columns like any other,
 //   at the same value. Only a placement with games there is solved once
-//   more, its counts held, for the fewest of them (`offSoftTime`), for at most
-//   kSoftTimeMaximumMs and never past the deadline.
+//   more, its counts held, for the fewest of them (`offSoftTime`), in its
+//   share of the build's one time limit and never past the deadline.
+// - A field priority is a division's number on a field. A build places as many
+//   games as it would with equal numbers, then gives each field to the
+//   division with the highest number on it: a solve for each number, highest
+//   first, its counts held (`byPriority`). Numbers are compared, never summed.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
 #include <set>
+#include <tuple>
 
 #include "Engine.h"
 #include "Highs.h"
@@ -40,7 +55,17 @@ constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
 enum class Relaxed { None, Managers, WeekParts, Doubleheaders, Fields };
 enum class Mode { Targets, MostAtFloor, Required };
-enum class ColumnKind { Regular, Exhibition, Required };
+enum class ColumnKind { Regular, Required, Crossover };
+
+// What evens a group's crossovers out, in shares of the value of one game, so
+// no game is given up for it: a team's second missing crossover and each after
+// it (or, of an odd total, one missing from a team other than `oddTeam`), a
+// home or away game beyond one more than the other, and a game beyond a
+// division's share of a team's opponents.
+constexpr double kOddShare = 0.001;
+constexpr double kUnevenShare = 0.01;
+constexpr double kHostingShare = 0.01;
+constexpr double kOpponentShare = 0.0025;
 
 struct Spec {
   const DivisionContext* division = nullptr;
@@ -48,19 +73,10 @@ struct Spec {
   // recalculation, the teams of its required matchups.
   std::vector<int> active;
   std::unordered_map<int, int> fixedRegular;
-  std::unordered_map<int, int> fixedExhibition;
   std::map<std::pair<int, int>, int> met;
   bool oddAsked = false;
   int floor = 0;
   int starting = 0;
-  int floorE = 0;
-  int startingE = 0;
-  int requestedE = 0;
-  // Each participant's exhibition opponents, one entry a game.
-  std::vector<std::pair<int, int>> assignments;
-  std::unordered_map<int, int> assigned;
-  // The exhibition teams the assignments name, in division order.
-  std::vector<int> exhibitionTeams;
   // Indexes into the context's required matchups.
   std::vector<int> required;
   // The same, matchups alike together, in the order each first appears.
@@ -71,22 +87,42 @@ struct Spec {
     const auto found = fixedRegular.find(team);
     return found == fixedRegular.end() ? 0 : found->second;
   }
-  int fixedExhibitionOf(int team) const {
-    const auto found = fixedExhibition.find(team);
-    return found == fixedExhibition.end() ? 0 : found->second;
-  }
+};
+
+// A division group's crossovers, beside the division specs.
+struct GroupSpec {
+  struct Team {
+    int team = 0;
+    int division = 0;
+    int need = 0;  // new crossovers
+    int lean = 0;  // its fixed ones at home, less those away
+  };
+  int group = 0;
+  int asked = 0;  // each team's crossovers
+  // The team that plays one fewer when the needs add up to an odd total: the
+  // last of the division with the most teams, as groups.ts `groupBalance`
+  // names it. -1 for an even total.
+  int oddTeam = -1;
+  // The group's teams playing in this run, in the run's order.
+  std::vector<Team> active;
+  // Its fixed crossovers by pair, and by team and opponents' division.
+  std::map<std::pair<int, int>, int> met;
+  std::map<std::pair<int, int>, int> metDivision;
+  // Each home division, with its on-grid slots a field is free for.
+  std::vector<std::pair<int, std::vector<int>>> candidates;
+  // A sample's: the only home teams and visitors that meet.
+  std::optional<std::set<std::pair<int, int>>> pairs;
 };
 
 struct Bound {
   int lower = 0;
   int upper = 0;
   int capAt = 0;
-  int eLower = 0;
-  int eUpper = 0;
 };
 
 struct Column {
-  int spec;
+  int spec;      // a crossover's is its group spec
+  int division;  // the division its slot is of
   int slot;
   int home;
   int away;
@@ -99,9 +135,7 @@ struct Column {
 struct GameBound {
   // The objective counts each game once (a recalculation, the floors).
   bool perColumn = false;
-  // Otherwise it is Σ g·regularWeight + exhibitions − at most `slack`.
-  double regularWeight = 1;
-  double slack = 0;
+  // Otherwise it is Σ g.
   struct Division {
     int needing = 0;     // teams that take new games
     int fixedTotal = 0;  // their fixed games
@@ -109,19 +143,32 @@ struct GameBound {
     int upper = 0;
   };
   std::vector<Division> divisions;
-  int exhibitionMost = 0;
+  // A group's crossovers: a target unit of n needing teams is n/2 games.
+  struct Group {
+    int needing = 0;
+    int most = 0;  // games
+  };
+  std::vector<Group> groups;
+  // The most the objective gives up to even the crossovers out.
+  double evening = 0;
   // A recalculation's matchups: the most it can place.
   int requiredMost = -1;
+  // The games of a schedule whose counts are held: all there are, whatever
+  // the objective.
+  int held = -1;
 
-  int operator()(double bound) const {
+  int operator()(double objective) const {
+    if (held >= 0) return held;
     // No bound yet (HiGHS has not solved the root): only the model's own.
-    const bool unbounded = !(bound < kInfinity);
+    const bool unbounded = !(objective < kInfinity);
+    const double bound = objective + evening;
     if (perColumn && !unbounded) return std::max(0, static_cast<int>(std::floor(bound + 1e-6)));
     if (requiredMost >= 0) return requiredMost;
+    if (!groups.empty()) return withGroups(unbounded ? kInfinity : bound);
     // At most this many target units in all, given out where they place
     // the most games: a division of n needing teams places n/2 games a unit.
     int units = unbounded ? std::numeric_limits<int>::max() / 2
-                          : static_cast<int>(std::floor((bound + slack) / regularWeight + 1e-6));
+                          : static_cast<int>(std::floor(bound + 1e-6));
     std::vector<int> at;
     for (const Division& division : divisions) {
       at.push_back(division.lower);
@@ -137,19 +184,48 @@ struct GameBound {
       at[i] += more;
       units -= more;
     }
-    int games = exhibitionMost;
+    int games = 0;
     for (size_t i = 0; i < divisions.size(); ++i)
       games += std::max(0, (divisions[i].needing * at[i] - divisions[i].fixedTotal) / 2);
     return games;
+  }
+
+ private:
+  // The same with groups, whose units come in parts.
+  int withGroups(double units) const {
+    double games = 0;
+    // The units each division and group may still take, by its games a unit.
+    std::vector<std::pair<double, double>> open;
+    for (const Division& division : divisions) {
+      units -= division.lower;
+      games += (division.needing * division.lower - division.fixedTotal) / 2.0;
+      open.emplace_back(division.needing / 2.0, division.upper - division.lower);
+    }
+    for (const Group& group : groups)
+      if (group.needing > 0)
+        open.emplace_back(group.needing / 2.0, 2.0 * group.most / group.needing);
+    std::stable_sort(open.begin(), open.end(),
+                     [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [each, most] : open) {
+      const double more = std::max(0.0, std::min(units, most));
+      games += each * more;
+      units -= more;
+    }
+    return std::max(0, static_cast<int>(std::floor(games + 1e-6)));
   }
 };
 
 struct Built {
   std::vector<Column> games;
-  std::vector<int> targetCol;      // per spec; -1 in a recalculation
-  std::vector<int> exhibitionCol;  // per spec; -1 when none
+  std::vector<int> targetCol;  // per spec; -1 in a recalculation
+  // Per group spec: its crossovers in all; -1 when no team needs one.
+  std::vector<int> crossoverCol;
+  // What evens the crossovers out: less of each is better.
+  std::vector<int> eveningCols;
   Model model;
   GameBound bound;
+  // Beside its solve's limit event (`Session::pause`).
+  bool prioritiesWait = false;
 };
 
 std::pair<int, int> pairKey(int a, int b) {
@@ -376,7 +452,139 @@ struct BuildArgs {
   Relaxed relaxed = Relaxed::None;
   // A recalculation's cause solve: at least this many placed per spec.
   const std::vector<int>* atLeast = nullptr;
+  // The run's division groups, but in a recalculation, whose crossovers are
+  // required matchups.
+  const std::vector<GroupSpec>* groups = nullptr;
+  // A cause solve: at least this many crossovers per group, and no more
+  // sought.
+  const std::vector<int>* crossovers = nullptr;
 };
+
+// Appends a column after the games, of a cost: its index.
+using AddColumn = std::function<int(double lower, double upper, bool integer, double cost)>;
+
+// A group's rows. The columns they add depend on its teams alone, not on
+// their slots, so a sample's solution is one of the full model. The objective
+// is `value` for each crossover, less a share of it for each excess below.
+//
+// - Each team plays what it needs, less its missing ones, a column apiece: the
+//   first missing one is free, and each after it costs more, so shortfalls
+//   spread. The total played is even, two teams a game, a row the needs imply
+//   but HiGHS proves an odd total by.
+// - Its home and away games are at most one apart, fixed ones counted; what is
+//   more has a column.
+// - A pair meets at most as often as each would to meet every opponent alike.
+// - A team meets each of the other divisions at most in proportion to its
+//   teams, or pays for the excess: with divisions of unlike sizes the shares
+//   may not add up to every crossover.
+void crossoverRows(const GroupSpec& spec, const std::vector<int>& cols, double value,
+                   int atLeast, const AddColumn& column, Built& built, RowBuilder& rows) {
+  const size_t teams = spec.active.size();
+  std::unordered_map<int, size_t> at;
+  std::map<int, int> needing;  // per division
+  int total = 0;
+  int needingTeams = 0;
+  for (size_t t = 0; t < teams; ++t) {
+    const GroupSpec::Team& team = spec.active[t];
+    at[team.team] = t;
+    if (team.need == 0) continue;
+    needing[team.division]++;
+    ++needingTeams;
+    total += team.need;
+  }
+  built.bound.groups.push_back({needingTeams, total / 2});
+  // Each team's columns, at home and away, and those of each pair and of each
+  // team and opponents' division.
+  std::vector<std::vector<int>> hosted(teams);
+  std::vector<std::vector<int>> visited(teams);
+  Lists<std::pair<int, int>> pairs;
+  std::map<std::pair<int, int>, std::vector<int>> against;
+  for (const int col : cols) {
+    const Column& game = built.games[col];
+    const size_t home = at.at(game.home);
+    const size_t away = at.at(game.away);
+    hosted[home].push_back(col);
+    visited[away].push_back(col);
+    pairs.at(std::minmax(static_cast<int>(home), static_cast<int>(away))).push_back(col);
+    against[{static_cast<int>(home), spec.active[away].division}].push_back(col);
+    against[{static_cast<int>(away), spec.active[home].division}].push_back(col);
+  }
+  auto evening = [&](double most, double share) {
+    const int col = column(0, most, false, -share * value);
+    built.bound.evening += most * share * value;
+    built.eveningCols.push_back(col);
+    return col;
+  };
+  std::vector<std::pair<int, double>> played;
+  for (size_t t = 0; t < teams; ++t) {
+    const GroupSpec::Team& team = spec.active[t];
+    std::vector<std::pair<int, double>> own;
+    for (const int col : hosted[t]) own.emplace_back(col, 1.0);
+    for (const int col : visited[t]) own.emplace_back(col, 1.0);
+    if (team.need == 0) {
+      rows.add(std::move(own), 0, 0);
+      continue;
+    }
+    {
+      std::vector<std::pair<int, double>> split;
+      for (const int col : hosted[t]) split.emplace_back(col, 1.0);
+      for (const int col : visited[t]) split.emplace_back(col, -1.0);
+      const double most = team.need + std::abs(team.lean);
+      split.emplace_back(evening(most, kHostingShare), -1.0);
+      split.emplace_back(evening(most, kHostingShare), 1.0);
+      rows.add(std::move(split), -1 - team.lean, 1 - team.lean);
+    }
+    for (int k = 0; k < team.need; ++k) {
+      const bool other = spec.oddTeam >= 0 && team.team != spec.oddTeam;
+      const int missing = evening(1, k * kUnevenShare + (k == 0 && other ? kOddShare : 0));
+      own.emplace_back(missing, 1.0);
+      played.emplace_back(missing, 1.0);
+    }
+    rows.add(std::move(own), team.need, team.need);
+  }
+  if (total == 0) {
+    built.crossoverCol.push_back(-1);
+    return;
+  }
+  const int games = column(atLeast, total / 2, true, value);
+  built.crossoverCol.push_back(games);
+  played.emplace_back(games, 2.0);
+  rows.add(std::move(played), total, total);
+
+  auto opponents = [&](size_t t) {
+    int count = 0;
+    for (const auto& [division, teamsThere] : needing)
+      if (division != spec.active[t].division) count += teamsThere;
+    return std::max(1, count);
+  };
+  auto shareOf = [&](int part, int whole) {
+    return (spec.asked * part + whole - 1) / whole;
+  };
+  auto held = [](const std::map<std::pair<int, int>, int>& met, std::pair<int, int> key) {
+    const auto found = met.find(key);
+    return found == met.end() ? 0 : found->second;
+  };
+  for (const auto& [pair, between] : pairs.entries()) {
+    const size_t a = static_cast<size_t>(pair.first);
+    const size_t b = static_cast<size_t>(pair.second);
+    const int cap = std::min(shareOf(1, opponents(a)), shareOf(1, opponents(b))) -
+                    held(spec.met, pairKey(spec.active[a].team, spec.active[b].team));
+    rows.ones(between, -kInfinity, std::max(0, cap));
+  }
+  if (needing.size() < 3) return;  // one other division: all of them are its
+  for (size_t t = 0; t < teams; ++t) {
+    if (spec.active[t].need == 0) continue;
+    for (const auto& [division, teamsThere] : needing) {
+      if (division == spec.active[t].division) continue;
+      const int cap = shareOf(teamsThere, opponents(t)) -
+                      held(spec.metDivision, {spec.active[t].team, division});
+      std::vector<std::pair<int, double>> entries;
+      for (const int col : against[{static_cast<int>(t), division}]) entries.emplace_back(col, 1.0);
+      entries.emplace_back(evening(spec.active[t].need, kOpponentShare), -1.0);
+      rows.add(std::move(entries), -kInfinity, std::max(0, cap));
+    }
+  }
+}
 
 // The model, or nullopt when it has more columns than `maxColumns` (the
 // count is then in `columns`).
@@ -384,13 +592,15 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
                                 const BuildArgs& args, int64_t maxColumns, int64_t& columns) {
   const Input& input = *context.input;
   Built built;
-  // Columns by spec and team, then slot: every column, and the regular and
-  // exhibition ones apart for the need rows.
-  std::vector<Lists<int>> teamSlots(specs.size() * input.teams.size());
+  static const std::vector<GroupSpec> kNoGroups;
+  const std::vector<GroupSpec>& groups = args.groups == nullptr ? kNoGroups : *args.groups;
+  // Columns by the slot's division and team, then slot: every column; and by
+  // spec and team, the regular ones, for the need rows.
+  std::vector<Lists<int>> teamSlots(context.divisions.size() * input.teams.size());
   std::vector<std::vector<int>> regularOf(specs.size() * input.teams.size());
-  std::vector<std::vector<int>> exhibitionOf(specs.size() * input.teams.size());
   auto slotKey = [&](size_t s, int team) { return s * input.teams.size() + team; };
-  std::vector<Lists<int>> slotCols(specs.size());
+  std::vector<Lists<int>> slotCols(context.divisions.size());
+  std::vector<std::vector<int>> crossoverCols(groups.size());
   std::vector<Lists<std::pair<int, int>>> pairCols(specs.size());
   std::vector<std::vector<std::vector<int>>> classCols(specs.size());
   auto eligible = [&](const std::vector<uint8_t>* free, int i) {
@@ -398,11 +608,12 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
     const uint8_t value = (*free)[i];
     return value == kFree || (args.relaxed == Relaxed::Managers && value == kManagerBusy);
   };
-  auto addColumn = [&](size_t s, int i, int home, int away, ColumnKind kind, int item) {
+  auto addColumn = [&](const Column& game) {
     const int col = static_cast<int>(built.games.size());
-    built.games.push_back({static_cast<int>(s), i, home, away, kind, item});
-    for (const int team : {home, away}) teamSlots[slotKey(s, team)].at(i).push_back(col);
-    slotCols[s].at(i).push_back(col);
+    built.games.push_back(game);
+    for (const int team : {game.home, game.away})
+      teamSlots[slotKey(static_cast<size_t>(game.division), team)].at(game.slot).push_back(col);
+    slotCols[game.division].at(game.slot).push_back(col);
     return col;
   };
   // Every game column, in column order, handed to `each`: once to count
@@ -418,7 +629,8 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
             if (!eligible(division.freeOf(matchup.home), i) ||
                 !eligible(division.freeOf(matchup.away), i))
               continue;
-            each(s, i, matchup.home, matchup.away, ColumnKind::Required, static_cast<int>(c));
+            each(Column{static_cast<int>(s), division.index, i, matchup.home, matchup.away,
+                        ColumnKind::Required, static_cast<int>(c)});
           }
         continue;
       }
@@ -427,39 +639,52 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
           for (size_t b = a + 1; b < spec.active.size(); ++b) {
             const int home = spec.active[a];
             const int away = spec.active[b];
-            if (!eligible(division.freeOf(home), i) || !eligible(division.freeOf(away), i)) continue;
-            each(s, i, home, away, ColumnKind::Regular, -1);
+            if (!eligible(division.freeOf(home), i) || !eligible(division.freeOf(away), i))
+              continue;
+            each(Column{static_cast<int>(s), division.index, i, home, away, ColumnKind::Regular,
+                        -1});
           }
-      for (size_t k = 0; k < spec.assignments.size(); ++k) {
-        const auto [participant, opponent] = spec.assignments[k];
-        for (const int i : spec.candidates) {
-          if (!eligible(division.freeOf(participant), i) || !eligible(division.freeOf(opponent), i))
-            continue;
-          each(s, i, participant, opponent, ColumnKind::Exhibition, static_cast<int>(k));
-        }
+    }
+    for (size_t s = 0; s < groups.size(); ++s) {
+      const GroupSpec& spec = groups[s];
+      for (const auto& [host, slots] : spec.candidates) {
+        const DivisionContext& division = context.divisions[host];
+        std::vector<int> visitors;
+        for (const GroupSpec::Team& team : spec.active)
+          if (canVisit(context, {team.team, team.division}, host)) visitors.push_back(team.team);
+        for (const int i : slots)
+          for (const GroupSpec::Team& home : spec.active) {
+            if (home.division != host || !eligible(division.freeOf(home.team), i)) continue;
+            for (const int away : visitors)
+              if (eligible(division.freeOf(away), i) &&
+                  (!spec.pairs || spec.pairs->count({home.team, away}) > 0))
+                each(Column{static_cast<int>(s), host, i, home.team, away, ColumnKind::Crossover,
+                            -1});
+          }
       }
     }
   };
   columns = 0;
-  forEachColumn([&](size_t, int, int, int, ColumnKind, int) { ++columns; });
+  forEachColumn([&](const Column&) { ++columns; });
   if (columns > maxColumns) return std::nullopt;
   built.games.reserve(static_cast<size_t>(columns));
   if (args.mode == Mode::Required)
     for (size_t s = 0; s < specs.size(); ++s) classCols[s].resize(specs[s].classes.size());
-  forEachColumn([&](size_t s, int i, int home, int away, ColumnKind kind, int item) {
-    const int col = addColumn(s, i, home, away, kind, item);
-    if (kind == ColumnKind::Required) {
-      classCols[s][static_cast<size_t>(item)].push_back(col);
-    } else if (kind == ColumnKind::Regular) {
-      regularOf[slotKey(s, home)].push_back(col);
-      regularOf[slotKey(s, away)].push_back(col);
-      pairCols[s].at(pairKey(home, away)).push_back(col);
+  forEachColumn([&](const Column& game) {
+    const int col = addColumn(game);
+    const size_t s = static_cast<size_t>(game.spec);
+    if (game.kind == ColumnKind::Required) {
+      classCols[s][static_cast<size_t>(game.item)].push_back(col);
+    } else if (game.kind == ColumnKind::Crossover) {
+      crossoverCols[s].push_back(col);
     } else {
-      exhibitionOf[slotKey(s, home)].push_back(col);
+      regularOf[slotKey(s, game.home)].push_back(col);
+      regularOf[slotKey(s, game.away)].push_back(col);
+      pairCols[s].at(pairKey(game.home, game.away)).push_back(col);
     }
   });
 
-  // Targets, parity, short-team and exhibition columns follow the games.
+  // Targets, parity and short-team columns follow the games.
   struct Extra {
     double lower;
     double upper;
@@ -473,35 +698,12 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
   std::vector<std::pair<int, double>> cost;
   RowBuilder rows;
   built.targetCol.assign(specs.size(), -1);
-  built.exhibitionCol.assign(specs.size(), -1);
-  // The weights: a regular game above every exhibition, an exhibition above
-  // every game short of what was assigned.
-  std::vector<int> deficits;  // the `d` columns
-  double exhibitionTotal = 0;
-  double deficitTotal = 0;
-  if (args.mode == Mode::Targets)
-    for (size_t s = 0; s < specs.size(); ++s) {
-      const Spec& spec = specs[s];
-      if (spec.requestedE == 0) continue;
-      exhibitionTotal += (*args.bounds)[s].eUpper;
-      for (const int team : spec.active) {
-        const int fixed = spec.fixedExhibitionOf(team);
-        if (fixed >= (*args.bounds)[s].eUpper) continue;
-        const auto found = spec.assigned.find(team);
-        const int assigned = found == spec.assigned.end() ? 0 : found->second;
-        deficitTotal += std::max(0, (*args.bounds)[s].eUpper - fixed - assigned);
-      }
-    }
-  const double exhibitionWeight = 1 + deficitTotal;
-  const double regularWeight = exhibitionWeight * exhibitionTotal + 1;
   built.bound.perColumn = args.mode != Mode::Targets;
   if (args.mode == Mode::Required) {
     built.bound.requiredMost = 0;
     for (const Spec& spec : specs)
       built.bound.requiredMost += static_cast<int>(spec.required.size());
   }
-  built.bound.regularWeight = regularWeight;
-  built.bound.slack = deficitTotal;
 
   for (size_t s = 0; s < specs.size(); ++s) {
     const Spec& spec = specs[s];
@@ -509,7 +711,7 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
     const Bound& bound = (*args.bounds)[s];
     const int g = column(bound.lower, bound.upper, true);
     built.targetCol[s] = g;
-    if (args.mode == Mode::Targets) cost.emplace_back(g, regularWeight);
+    if (args.mode == Mode::Targets) cost.emplace_back(g, 1.0);
     if (spec.active.empty()) {
       built.bound.divisions.push_back({0, 0, bound.lower, bound.upper});
       continue;
@@ -568,54 +770,27 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
       const auto met = spec.met.find(pair);
       rows.ones(cols, -kInfinity, std::max(0, cap - (met == spec.met.end() ? 0 : met->second)));
     }
-    if (spec.requestedE == 0) continue;
-    built.bound.exhibitionMost += static_cast<int>(spec.assignments.size());
-    // Exhibitions: each assigned game once, and each participant its need
-    // over its assignments, or all of them when they are fewer.
-    std::vector<std::vector<int>> byAssignment(spec.assignments.size());
-    for (size_t col = 0; col < built.games.size(); ++col)
-      if (built.games[col].spec == static_cast<int>(s) &&
-          built.games[col].kind == ColumnKind::Exhibition)
-        byAssignment[built.games[col].item].push_back(static_cast<int>(col));
-    for (const auto& cols : byAssignment)
-      if (cols.size() > 1) rows.ones(cols, -kInfinity, 1);
-    int e = -1;
-    if (args.mode == Mode::Targets) {
-      e = column(bound.eLower, bound.eUpper, true);
-      built.exhibitionCol[s] = e;
-      cost.emplace_back(e, exhibitionWeight);
-    }
-    for (const int team : spec.active) {
-      const int fixed = spec.fixedExhibitionOf(team);
-      const std::vector<int>& own = exhibitionOf[slotKey(s, team)];
-      if (fixed >= bound.eUpper) {
-        rows.ones(own, 0, 0);
-        continue;
-      }
-      if (args.mode != Mode::Targets) {
-        rows.ones(own, -kInfinity, bound.eUpper - fixed);
-        continue;
-      }
-      const auto found = spec.assigned.find(team);
-      const int assigned = found == spec.assigned.end() ? 0 : found->second;
-      const int deficit = std::max(0, bound.eUpper - fixed - assigned);
-      std::vector<std::pair<int, double>> entries;
-      for (const int col : own) entries.emplace_back(col, 1.0);
-      entries.emplace_back(e, -1.0);
-      if (deficit > 0) {
-        // d ≥ e − eUpper + deficit: short only by what it was not assigned.
-        const int d = column(0, deficit, true);
-        deficits.push_back(d);
-        cost.emplace_back(d, -1.0);
-        entries.emplace_back(d, 1.0);
-        rows.add({{d, 1.0}, {e, -1.0}}, deficit - bound.eUpper, kInfinity);
-      }
-      rows.add(std::move(entries), -fixed, -fixed);
-    }
+  }
+  for (size_t s = 0; s < groups.size(); ++s) {
+    const bool sought = args.crossovers == nullptr;
+    // A crossover for every team weighs what a division's target unit does.
+    const double value = args.mode != Mode::Targets
+                             ? 1.0
+                             : 2.0 / static_cast<double>(
+                                         std::max<size_t>(1, groups[s].active.size()));
+    crossoverRows(
+        groups[s], crossoverCols[s], value, sought ? 0 : (*args.crossovers)[s],
+        [&](double lower, double upper, bool integer, double weight) {
+          const int col = column(lower, upper, integer);
+          if (sought && weight != 0) cost.emplace_back(col, weight);
+          return col;
+        },
+        built, rows);
   }
   if (args.mode != Mode::Targets)
     for (size_t col = 0; col < built.games.size(); ++col)
-      cost.emplace_back(static_cast<int>(col), 1.0);
+      if (built.games[col].kind != ColumnKind::Crossover)
+        cost.emplace_back(static_cast<int>(col), 1.0);
   if (args.mode == Mode::Required)
     for (size_t s = 0; s < specs.size(); ++s)
       for (size_t c = 0; c < classCols[s].size(); ++c) {
@@ -635,9 +810,8 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
   };
   Lists<int> fieldOrder;
   std::vector<std::vector<FieldItem>> byField(input.fieldNames.size());
-  for (size_t s = 0; s < specs.size(); ++s) {
-    const DivisionContext& division = *specs[s].division;
-    for (const auto& [i, cols] : slotCols[s].entries()) {
+  for (const DivisionContext& division : context.divisions) {
+    for (const auto& [i, cols] : slotCols[division.index].entries()) {
       const Slot& slot = division.slots[i];
       fieldOrder.at(slot.field);
       byField[slot.field].push_back(
@@ -684,65 +858,77 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
       }
     }
 
-  // Teams: one game at a time across every division they play in this run;
-  // in each division once a day when doubleheaders are never allowed, and
-  // within its weekday and weekend maximums.
+  // Teams: one game at a time across every division they play in this run,
+  // crossovers included; over all of them, once a day where doubleheaders are
+  // never allowed, and within the weekday and weekend maximums.
   Lists<int> managerOrder;
   std::vector<std::vector<Item>> managerItems(input.managers.size());
   Lists<int> teamOrder;
   std::vector<std::vector<Item>> teamItems(input.teams.size());
   std::vector<int> managed(input.managers.size(), 0);
-  for (size_t s = 0; s < specs.size(); ++s) {
-    const Spec& spec = specs[s];
-    const DivisionContext& division = *spec.division;
-    const Settings& settings = division.settings();
-    std::vector<int> teams = spec.active;
-    for (const int team : spec.exhibitionTeams)
-      if (!contains(teams, team)) teams.push_back(team);
-    for (const int team : teams) {
+  // Each team's slots with columns, with the division they are of.
+  std::vector<std::vector<std::pair<const DivisionContext*, const Lists<int>*>>> playing(
+      input.teams.size());
+  auto plays = [&](const DivisionContext& division, int team) {
+    const Lists<int>& slots = teamSlots[slotKey(static_cast<size_t>(division.index), team)];
+    if (slots.entries().empty()) return;
+    teamOrder.at(team);
+    playing[team].emplace_back(&division, &slots);
+    for (const auto& [i, cols] : slots.entries())
+      teamItems[team].push_back({division.slots[i].start, division.slots[i].end, &cols});
+    const int manager = input.managerOf(team);
+    if (manager < 0 || args.relaxed == Relaxed::Managers) return;
+    managerOrder.at(manager);
+    for (const auto& [i, cols] : slots.entries())
+      managerItems[manager].push_back({division.slots[i].start, division.slots[i].end, &cols});
+  };
+  for (const Spec& spec : specs)
+    for (const int team : spec.active) {
       const int manager = input.managerOf(team);
       if (manager >= 0) managed[manager]++;
-      const Lists<int>& slots = teamSlots[slotKey(s, team)];
-      if (slots.entries().empty()) continue;
-      teamOrder.at(team);
-      for (const auto& [i, cols] : slots.entries())
-        teamItems[team].push_back({division.slots[i].start, division.slots[i].end, &cols});
-      if (manager >= 0 && args.relaxed != Relaxed::Managers) {
-        managerOrder.at(manager);
-        for (const auto& [i, cols] : slots.entries())
-          managerItems[manager].push_back({division.slots[i].start, division.slots[i].end, &cols});
-      }
-      if (settings.doubleheaders == Doubleheaders::Never &&
-          args.relaxed != Relaxed::Doubleheaders) {
-        Lists<int> byDay;
-        for (const auto& [i, cols] : slots.entries()) {
-          std::vector<int>& list = byDay.at(division.slots[i].point.day);
+      plays(*spec.division, team);
+    }
+  for (const GroupSpec& spec : groups)
+    for (const auto& [host, slots] : spec.candidates) {
+      (void)slots;
+      for (const GroupSpec::Team& team : spec.active)
+        if (canVisit(context, {team.team, team.division}, host))
+          plays(context.divisions[host], team.team);
+    }
+  for (const auto& [team, unused] : teamOrder.entries()) {
+    (void)unused;
+    const TeamLimits limits = context.limitsFor(*playing[team].front().first, team);
+    if (limits.oneADay && args.relaxed != Relaxed::Doubleheaders) {
+      Lists<int> byDay;
+      for (const auto& [division, slots] : playing[team])
+        for (const auto& [i, cols] : slots->entries()) {
+          std::vector<int>& list = byDay.at(division->slots[i].point.day);
           list.insert(list.end(), cols.begin(), cols.end());
         }
-        for (const auto& [day, cols] : byDay.entries())
-          if (cols.size() > 1) rows.ones(cols, -kInfinity, 1);
-      }
-      if (args.relaxed != Relaxed::WeekParts) {
-        Lists<int64_t> byPart;
-        std::unordered_map<int64_t, int64_t> left;
-        for (const auto& [i, cols] : slots.entries()) {
-          const WeekPart portion = gameWeekPart(division.slots[i].point.day);
+      for (const auto& [day, cols] : byDay.entries())
+        if (cols.size() > 1) rows.ones(cols, -kInfinity, 1);
+    }
+    if (args.relaxed != Relaxed::WeekParts) {
+      Lists<int64_t> byPart;
+      std::unordered_map<int64_t, int64_t> left;
+      for (const auto& [division, slots] : playing[team])
+        for (const auto& [i, cols] : slots->entries()) {
+          const WeekPart portion = gameWeekPart(division->slots[i].point.day);
           if (left.count(portion.key) == 0) {
             int64_t held = 0;
-            for (const WeeklyPoint& game : division.weeklyGames)
+            for (const WeeklyPoint& game : context.weeklyGames)
               if (contains(game.teams, team) && game.point.day >= portion.first &&
                   game.point.day <= portion.last)
                 ++held;
-            left[portion.key] = weekPartMaximum(settings, portion.weekend) - held;
+            left[portion.key] = limits.most(portion.weekend) - held;
           }
           std::vector<int>& list = byPart.at(portion.key);
           list.insert(list.end(), cols.begin(), cols.end());
         }
-        for (const auto& [key, cols] : byPart.entries()) {
-          const int64_t room = left[key];
-          if (static_cast<int64_t>(cols.size()) > room)
-            rows.ones(cols, -kInfinity, static_cast<double>(std::max<int64_t>(0, room)));
-        }
+      for (const auto& [key, cols] : byPart.entries()) {
+        const int64_t room = left[key];
+        if (static_cast<int64_t>(cols.size()) > room)
+          rows.ones(cols, -kInfinity, static_cast<double>(std::max<int64_t>(0, room)));
       }
     }
   }
@@ -801,56 +987,70 @@ std::vector<Spec> targetSpecs(const RunContext& context) {
     for (const int team : spec.active) {
       const auto found = counts.find(team);
       spec.fixedRegular[team] = found == counts.end() ? 0 : found->second.regular;
-      spec.fixedExhibition[team] = found == counts.end() ? 0 : found->second.exhibition;
     }
-    std::unordered_map<int, std::vector<int>> played;
+    // A fixed exhibition game holds its time and counts toward no total.
     for (const FixedPoint& fixed : division.fixed) {
       const FixedGame& game = context.input->fixed[fixed.game];
-      if (!game.exhibition) {
-        spec.met[pairKey(game.home, game.away)]++;
-        continue;
-      }
-      played[game.home].push_back(game.away);
-      played[game.away].push_back(game.home);
+      if (!game.exhibition) spec.met[pairKey(game.home, game.away)]++;
     }
     const Targets requested = requestedTargets(division);
     spec.oddAsked = oddTotal(context, division, requested);
     const Targets floor = floorTargets(context, division);
-    // The regular count the field time allows by itself: the solve, not the
-    // search's lowering, weighs regular games against exhibition games, so
-    // exhibitions are bounded by their request alone.
-    const Targets regularOnly{requested.regular, 0};
-    const Targets starting = startingTargets(context, division, seed, &regularOnly);
+    const Targets starting = startingTargets(context, division, seed, &requested);
     spec.floor = floor.regular;
     spec.starting = starting.regular;
-    spec.floorE = floor.exhibition;
-    spec.startingE = requested.exhibition;
-    spec.requestedE = requested.exhibition;
-    if (spec.requestedE > 0) {
-      // Each participant's opponents at the division's request.
-      const auto needs = divisionNeeds(*division.division, requested, counts, context);
-      for (size_t i = 0; i < division.division->participants.size(); ++i) {
-        const int team = division.division->participants[i];
-        const auto byTeam = played.find(team);
-        for (const int opponent : exhibitionOpponents(
-                 static_cast<int>(i), requested.exhibition, division.division->exhibitionTeams,
-                 byTeam == played.end() ? std::vector<int>{} : byTeam->second,
-                 needs[i].second.exhibition)) {
-          if (!context.isActive(opponent)) continue;
-          spec.assignments.emplace_back(team, opponent);
-          spec.assigned[team]++;
-        }
-      }
-      for (const int team : division.division->exhibitionTeams)
-        for (const auto& entry : spec.assignments)
-          if (entry.second == team) {
-            spec.exhibitionTeams.push_back(team);
-            break;
-          }
-    }
     specs.push_back(std::move(spec));
   }
   addCandidates(context, specs, Mode::Targets);
+  return specs;
+}
+
+std::vector<GroupSpec> groupSpecs(const RunContext& context) {
+  std::vector<GroupSpec> specs;
+  for (size_t g = 0; g < context.input->groups.size(); ++g) {
+    const Group& group = context.input->groups[g];
+    if (group.interleague == 0) continue;
+    GroupSpec spec;
+    spec.group = static_cast<int>(g);
+    spec.asked = group.interleague;
+    const auto fixed = fixedHosting(context, spec.group);
+    const std::vector<int> needs = crossoverNeeds(context, spec.group);
+    for (const GroupTeam& each : groupTeams(context, spec.group)) {
+      const auto found = fixed.find(each.team);
+      const Hosting held = found == fixed.end() ? Hosting{} : found->second;
+      spec.active.push_back(
+          {each.team, each.division, needs[spec.active.size()], held.home - held.away});
+    }
+    int total = 0;
+    std::unordered_map<int, int> sizes;
+    int most = 0;
+    for (const GroupSpec::Team& team : spec.active) {
+      total += team.need;
+      most = std::max(most, ++sizes[team.division]);
+    }
+    if (total % 2 != 0) {
+      const auto largest =
+          std::find_if(spec.active.begin(), spec.active.end(),
+                       [&](const GroupSpec::Team& team) { return sizes[team.division] == most; });
+      for (const GroupSpec::Team& team : spec.active)
+        if (team.division == largest->division) spec.oddTeam = team.team;
+    }
+    for (const auto& [point, crossing] : context.crossovers) {
+      if (crossing.group != spec.group) continue;
+      const FixedGame& game = context.input->fixed[point.game];
+      spec.met[pairKey(game.home, game.away)]++;
+      spec.metDivision[{game.home, crossing.away}]++;
+      spec.metDivision[{game.away, crossing.home}]++;
+    }
+    for (const int host : group.divisions) {
+      const DivisionContext& division = context.divisions[host];
+      std::vector<int> slots;
+      for (const Slot& slot : division.slots)
+        if (slot.onGrid && division.fieldFree[slot.index] == 1) slots.push_back(slot.index);
+      spec.candidates.emplace_back(host, std::move(slots));
+    }
+    specs.push_back(std::move(spec));
+  }
   return specs;
 }
 
@@ -906,9 +1106,11 @@ class Clock {
   std::function<double()> now_;
 };
 
-// One solve. With a session, a target or placement solve has no time limit
-// of its own: it pauses at the session's deadline instead. A cause solve,
-// and every solve without a session, stops at `until`.
+// One solve. With a session, every solve but a cause's is given no time
+// limit: it pauses at the session's deadline instead. A cause solve, and every
+// solve without a session, stops at `until`. Never inlined: the web's pause
+// goes through it by name (wasm/asyncify-add.json).
+[[gnu::noinline]]
 SolveResult run(const Solver& solve, const Built& built, double until, const Clock& clock,
                 Stage stage = Stage::Cause, Session* session = nullptr) {
   throwIfCanceled();
@@ -917,6 +1119,7 @@ SolveResult run(const Solver& solve, const Built& built, double until, const Clo
   limits.gameColumns = static_cast<int>(built.games.size());
   const GameBound* bound = &built.bound;
   limits.boundGames = [bound](double objective) { return (*bound)(objective); };
+  limits.prioritiesWait = built.prioritiesWait;
   if (session != nullptr && stage != Stage::Cause) {
     limits.seconds = kInfinity;
   } else {
@@ -965,12 +1168,149 @@ Built mustBuild(const RunContext& context, const std::vector<Spec>& specs,
   return std::move(*built);
 }
 
+// The most games a run with groups may have as columns before a sample of its
+// slots is tried first, the slots the sample keeps for each game a division
+// or a group's host plays, and the share of the time limit it may take.
+constexpr size_t kSampleFrom = 10'000;
+constexpr double kSampleSlots = 3;
+constexpr double kSampleTime = 1.0 / 3;
+
+// `count` of the slots, evenly through them. A group's are taken from between
+// a division's.
+std::vector<int> evenly(const std::vector<int>& slots, int count, double offset) {
+  if (count >= static_cast<int>(slots.size())) return slots;
+  std::vector<int> out;
+  for (int i = 0; i < count; ++i)
+    out.push_back(
+        slots[static_cast<size_t>((i + offset) * static_cast<double>(slots.size()) / count)]);
+  return out;
+}
+
+// The solution of a model of fewer slots as one of `full`: its games are among
+// the full model's, in the same order, and the columns after them the same.
+std::vector<double> widened(const Built& full, const Built& sample,
+                            const std::vector<double>& values) {
+  std::vector<double> out(full.model.colCost.size(), 0.0);
+  auto key = [](const Column& game) {
+    return std::make_tuple(game.kind, game.spec, game.slot, game.home, game.away);
+  };
+  size_t at = 0;
+  for (size_t col = 0; col < sample.games.size(); ++col, ++at) {
+    while (key(full.games[at]) != key(sample.games[col])) ++at;
+    out[at] = values[col];
+  }
+  std::copy(values.begin() + static_cast<std::ptrdiff_t>(sample.games.size()), values.end(),
+            out.begin() + static_cast<std::ptrdiff_t>(full.games.size()));
+  return out;
+}
+
+// Who plays whom in a group's crossovers, at home and away: the group's rows
+// alone, over the pairs with a slot open to both. Nothing when that is not
+// solved in the time.
+std::optional<std::set<std::pair<int, int>>> pairings(const RunContext& context,
+                                                      const GroupSpec& spec, const Solver& solve,
+                                                      double until, const Clock& clock) {
+  Built built;
+  RowBuilder rows;
+  std::vector<int> cols;
+  for (const auto& [host, slots] : spec.candidates) {
+    const DivisionContext& division = context.divisions[host];
+    for (const GroupSpec::Team& home : spec.active) {
+      if (home.division != host) continue;
+      const std::vector<uint8_t>* homeFree = division.freeOf(home.team);
+      for (const GroupSpec::Team& away : spec.active) {
+        if (!canVisit(context, {away.team, away.division}, host)) continue;
+        const std::vector<uint8_t>* awayFree = division.freeOf(away.team);
+        if (homeFree == nullptr || awayFree == nullptr ||
+            std::none_of(slots.begin(), slots.end(), [&](int i) {
+              return (*homeFree)[i] == kFree && (*awayFree)[i] == kFree;
+            }))
+          continue;
+        cols.push_back(static_cast<int>(built.games.size()));
+        built.games.push_back({0, host, -1, home.team, away.team, ColumnKind::Crossover, -1});
+      }
+    }
+  }
+  Model& model = built.model;
+  auto column = [&model](double lower, double upper, bool integer, double cost) {
+    model.colLower.push_back(lower);
+    model.colUpper.push_back(upper);
+    model.integer.push_back(integer ? 1 : 0);
+    model.colCost.push_back(cost);
+    return static_cast<int>(model.colCost.size()) - 1;
+  };
+  for (size_t col = 0; col < cols.size(); ++col) column(0, spec.asked, true, 0);
+  crossoverRows(spec, cols, 1, 0, column, built, rows);
+  model.rowLower = std::move(rows.lowers);
+  model.rowUpper = std::move(rows.uppers);
+  model.rowStart = std::move(rows.start);
+  model.rowIndex = std::move(rows.index);
+  model.rowValue = std::move(rows.value_);
+  const SolveResult result = run(solve, built, until, clock);
+  if (result.status != SolveStatus::Optimal) return std::nullopt;
+  std::set<std::pair<int, int>> out;
+  for (size_t col = 0; col < built.games.size(); ++col)
+    if (chosen(result, col)) out.insert({built.games[col].home, built.games[col].away});
+  return out;
+}
+
+// Solves a targets or placement model, `full`, trying a sample of its slots
+// and pairs first when groups make it large.
+SolveResult runSampled(const RunContext& context, const std::vector<Spec>& specs,
+                       const BuildArgs& args, Built& full, const Solver& solve, double until,
+                       const Clock& clock, Stage stage, const ExactOptions& options) {
+  Session* session = options.session;
+  if (args.groups->empty() || full.games.size() <= kSampleFrom)
+    return run(solve, full, until, clock, stage, session);
+  std::vector<Spec> fewerSpecs = specs;
+  for (size_t s = 0; s < specs.size(); ++s) {
+    const double games =
+        static_cast<double>(specs[s].active.size()) * (*args.bounds)[s].upper / 2;
+    fewerSpecs[s].candidates =
+        evenly(specs[s].candidates, static_cast<int>(std::ceil(games * kSampleSlots)), 0.5);
+  }
+  // The sample's time is part of the limit, which starts with it.
+  if (session != nullptr) session->startSolve();
+  const double left = session != nullptr ? session->remainingMs() : until - clock.now();
+  const double enough = clock.now() + left * kSampleTime;
+  std::vector<GroupSpec> fewerGroups = *args.groups;
+  for (GroupSpec& group : fewerGroups) {
+    group.pairs = pairings(context, group, solve, enough, clock);
+    std::unordered_map<int, int> needs;
+    for (const GroupSpec::Team& team : group.active) needs[team.division] += team.need;
+    for (auto& [host, slots] : group.candidates)
+      slots = evenly(slots, static_cast<int>(std::ceil(needs[host] / 2.0 * kSampleSlots)), 0);
+  }
+  BuildArgs fewer = args;
+  fewer.groups = &fewerGroups;
+  const Built sample = mustBuild(context, fewerSpecs, fewer, options.maxColumns);
+  const SolveResult found = run(solve, sample, enough, clock, Stage::Cause, session);
+  if (found.status == SolveStatus::Optimal) {
+    // No schedule scores more than each column at its best bound.
+    double most = 0;
+    for (size_t col = 0; col < full.model.colCost.size(); ++col) {
+      const double cost = full.model.colCost[col];
+      if (cost != 0) most += cost * (cost > 0 ? full.model.colUpper : full.model.colLower)[col];
+    }
+    std::vector<double> values = widened(full, sample, found.colValue);
+    if (found.objective >= most - 1e-6) {
+      if (session != nullptr) {
+        const int games = full.bound(most);
+        session->progress(games, games);
+      }
+      return {SolveStatus::Optimal, found.objective, std::move(values)};
+    }
+    full.model.start = std::move(values);
+  }
+  return run(solve, full, until, clock, stage, session);
+}
+
 // The next count above `target` the division's parity allows, at most its request.
 std::optional<int> nextUp(const RunContext& context, const Spec& spec, int target) {
   const int requested = requestedTargets(*spec.division).regular;
   int up = target + 1;
   if (!spec.oddAsked)
-    while (up <= requested && oddTotal(context, *spec.division, {up, 0})) ++up;
+    while (up <= requested && oddTotal(context, *spec.division, {up})) ++up;
   return up <= requested ? std::optional<int>(up) : std::nullopt;
 }
 
@@ -988,11 +1328,11 @@ int busiestManagedTeam(const RunContext& context, const std::vector<Spec>& specs
   for (size_t col = 0; col < built.games.size(); ++col)
     if (chosen(result, col)) {
       const Column& game = built.games[col];
-      picked.push_back({&game, &specs[game.spec].division->slots[game.slot]});
+      picked.push_back({&game, &context.divisions[game.division].slots[game.slot]});
     }
   std::unordered_map<int, int> counts;
   for (const Chosen& a : picked) {
-    if (a.game->spec != static_cast<int>(s)) continue;
+    if (a.game->spec != static_cast<int>(s) || a.game->kind == ColumnKind::Crossover) continue;
     for (const int team : {a.game->home, a.game->away}) {
       const int manager = input.managerOf(team);
       if (manager < 0) continue;
@@ -1082,30 +1422,58 @@ std::optional<Cause> causeOf(const RunContext& context, const std::vector<Spec>&
   return std::nullopt;
 }
 
-// The matchups and slots a solve chose, oriented and keyed.
+// The matchups and slots a solve chose, oriented and keyed: the divisions'
+// games, hosted to even out each team's crossovers too, then the crossovers.
 void settlementOf(const RunContext& context, const std::vector<Spec>& specs,
                   const Built& built, const SolveResult& result, Settlement& settlement) {
+  // Per home division: its chosen crossovers.
+  std::vector<std::vector<const Column*>> hosted(context.divisions.size());
+  std::unordered_map<int, int> leans;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    if (game.kind != ColumnKind::Crossover || !chosen(result, col)) continue;
+    hosted[game.division].push_back(&game);
+    leans[game.home]++;
+    leans[game.away]--;
+  }
+  for (const FixedCrossover& each : context.crossovers) {
+    const FixedGame& game = context.input->fixed[each.fixed.game];
+    leans[game.home]++;
+    leans[game.away]--;
+  }
   for (size_t s = 0; s < specs.size(); ++s) {
     const Spec& spec = specs[s];
     std::vector<std::pair<int, int>> pairs;
     std::vector<const Slot*> slots;
-    size_t regular = 0;
-    for (const ColumnKind kind : {ColumnKind::Regular, ColumnKind::Exhibition})
-      for (size_t col = 0; col < built.games.size(); ++col) {
-        const Column& game = built.games[col];
-        if (game.spec != static_cast<int>(s) || game.kind != kind || !chosen(result, col))
-          continue;
-        pairs.emplace_back(game.home, game.away);
-        slots.push_back(&spec.division->slots[game.slot]);
-        if (kind == ColumnKind::Regular) ++regular;
-      }
+    for (size_t col = 0; col < built.games.size(); ++col) {
+      const Column& game = built.games[col];
+      if (game.spec != static_cast<int>(s) || game.kind != ColumnKind::Regular ||
+          !chosen(result, col))
+        continue;
+      pairs.emplace_back(game.home, game.away);
+      slots.push_back(&spec.division->slots[game.slot]);
+    }
     std::vector<const FixedGame*> fixed;
     for (const FixedPoint& point : spec.division->fixed)
       fixed.push_back(&context.input->fixed[point.game]);
-    const std::vector<Matchup> keyed = keyMatchups(*context.input, spec.division->division->id,
-                                                   orient(pairs, fixed), regular);
+    std::vector<std::pair<int, int>> leaning;
+    for (const int team : spec.active)
+      if (const auto found = leans.find(team); found != leans.end()) leaning.push_back(*found);
+    const std::vector<Matchup> keyed =
+        keyMatchups(*context.input, spec.division->division->id, orient(pairs, fixed, leaning));
     settlement.matchups.insert(settlement.matchups.end(), keyed.begin(), keyed.end());
     settlement.slots.insert(settlement.slots.end(), slots.begin(), slots.end());
+  }
+  for (const DivisionContext& division : context.divisions) {
+    std::vector<std::pair<int, int>> games;
+    for (const Column* game : hosted[division.index]) {
+      games.emplace_back(game->home, game->away);
+      settlement.slots.push_back(&division.slots[game->slot]);
+    }
+    for (Matchup& matchup : keyMatchups(*context.input, division.division->id, games)) {
+      matchup.crossing = context.crossingOf(matchup.divisionId, matchup.home, matchup.away);
+      settlement.matchups.push_back(std::move(matchup));
+    }
   }
 }
 
@@ -1121,100 +1489,17 @@ double causeUntil(const Clock& clock, const Session* session, double budgetEnd, 
   return clock.now() + (budgetEnd - clock.now()) / share;
 }
 
-// When the solve for fewer games on soft time must stop: one share of what is
-// left beside the `causes` still to solve, never more than kSoftTimeMaximumMs,
-// and, unlike a cause, with no least, so it never runs past the deadline.
-double softTimeUntil(const Clock& clock, const Session* session, double budgetEnd,
-                     size_t causes) {
-  const double left =
-      session != nullptr ? session->remainingMs() : budgetEnd - clock.now();
-  return clock.now() + std::min(kSoftTimeMaximumMs, left / static_cast<double>(causes + 1));
+// When a solve without a session that only betters a placement must stop: one
+// share of what is left of `budgetEnd` beside the `after` solves still to
+// come. With a session it has all that is left of its limit, and pauses there.
+double passUntil(const Clock& clock, double budgetEnd, size_t after) {
+  return clock.now() + (budgetEnd - clock.now()) / static_cast<double>(after + 1);
 }
 
-// A proven placement again, with as few of its games on soft time as can be:
-// the same model with every division's regular and exhibition games held at
-// the counts `placed` has, started from it. Nullopt when `placed` stands: it
-// has no game on soft time, no time is left, or none of its games can come
-// off it. It takes one share of the time beside the `causes` still to solve,
-// at most kSoftTimeMaximumMs, and never pauses; stopped there, it answers the
-// best it found.
-std::optional<SolveResult> offSoftTime(const RunContext& context, const std::vector<Spec>& specs,
-                                       const Built& built, const SolveResult& placed,
-                                       const Solver& solve, double budgetEnd, size_t causes,
-                                       const Clock& clock, Session* session) {
-  std::vector<size_t> soft;
-  for (size_t col = 0; col < built.games.size(); ++col) {
-    const Column& game = built.games[col];
-    if (specs[game.spec].division->fieldSoft[game.slot] == 1) soft.push_back(col);
-  }
-  auto bookedOver = [&soft](const SolveResult& result) {
-    return std::count_if(soft.begin(), soft.end(),
-                         [&result](size_t col) { return chosen(result, col); });
-  };
-  const auto over = bookedOver(placed);
-  if (over == 0 || (session != nullptr && session->remainingMs() <= 0)) return std::nullopt;
-  Built fewest = built;
-  Model& model = fewest.model;
-  std::fill(model.colCost.begin(), model.colCost.end(), 0);
-  for (const size_t col : soft) model.colCost[col] = -1;
-  for (const auto* counts : {&built.targetCol, &built.exhibitionCol})
-    for (const int col : *counts)
-      if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
-  // Each division's regular games, and its exhibitions, required ones alike.
-  std::map<std::pair<int, bool>, std::vector<int>> held;
-  for (size_t col = 0; col < built.games.size(); ++col) {
-    const Column& game = built.games[col];
-    const bool exhibition =
-        game.kind == ColumnKind::Required
-            ? context.required[specs[game.spec].classes[game.item].front()].exhibition
-            : game.kind == ColumnKind::Exhibition;
-    held[{game.spec, exhibition}].push_back(static_cast<int>(col));
-  }
-  for (const auto& [key, cols] : held) {
-    const auto games = std::count_if(cols.begin(), cols.end(), [&placed](int col) {
-      return chosen(placed, static_cast<size_t>(col));
-    });
-    model.rowIndex.insert(model.rowIndex.end(), cols.begin(), cols.end());
-    model.rowValue.insert(model.rowValue.end(), cols.size(), 1);
-    model.rowStart.push_back(static_cast<int>(model.rowIndex.size()));
-    model.rowLower.push_back(static_cast<double>(games));
-    model.rowUpper.push_back(static_cast<double>(games));
-  }
-  model.start = placed.colValue;
-  for (size_t col = 0; col < model.start.size(); ++col)
-    if (model.integer[col] == 1) model.start[col] = std::round(model.start[col]);
-  SolveResult result = run(solve, fewest, softTimeUntil(clock, session, budgetEnd, causes), clock,
-                           Stage::Cause, session);
-  if (result.status != SolveStatus::Optimal || bookedOver(result) >= over) return std::nullopt;
-  return result;
-}
-
-// At the floors, as many games as fit: what the search did when even the
-// floors could not all be reached. `used`: an earlier solve was taken at the
-// time limit, so nothing is solved after this one.
-Settlement mostAtFloors(const RunContext& context, const std::vector<Spec>& specs,
-                        const Solver& solve, double until, const Clock& clock,
-                        const ExactOptions& options, bool used) {
-  Session* session = options.session;
-  std::vector<Bound> bounds;
-  for (const Spec& spec : specs)
-    bounds.push_back({spec.floor, spec.floor, spec.floor, spec.floorE, spec.floorE});
-  BuildArgs args;
-  args.bounds = &bounds;
-  args.mode = Mode::MostAtFloor;
-  const Built built = mustBuild(context, specs, args, options.maxColumns);
-  const SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
-  if (result.status != SolveStatus::Optimal) broken(result, "floor");
-  Settlement settlement;
-  for (const Spec& spec : specs) settlement.targets.push_back({spec.floor, spec.floorE});
-  std::optional<SolveResult> fewest;
-  if (result.proven && !used)
-    fewest = offSoftTime(context, specs, built, result, solve,
-                         clock.now() + options.causeBudgetMs, 0, clock, session);
-  settlementOf(context, specs, built, fewest ? *fewest : result, settlement);
-  settlement.lowered = true;
-  settlement.provenOptimal = result.proven;
-  return settlement;
+PhaseDetail unfinished() {
+  PhaseDetail detail;
+  detail.unfinished = true;
+  return detail;
 }
 
 // The phases a settlement goes through, one at a time, each reported to the
@@ -1252,6 +1537,292 @@ class Phases {
   std::optional<PhaseTimer> timer_;
 };
 
+// Adds a row that holds the games of these columns at a count.
+void hold(Model& model, const std::vector<int>& cols, double games) {
+  model.rowIndex.insert(model.rowIndex.end(), cols.begin(), cols.end());
+  model.rowValue.insert(model.rowValue.end(), cols.size(), 1);
+  model.rowStart.push_back(static_cast<int>(model.rowIndex.size()));
+  model.rowLower.push_back(games);
+  model.rowUpper.push_back(games);
+}
+
+double countOf(const SolveResult& result, const std::vector<int>& cols) {
+  return static_cast<double>(std::count_if(cols.begin(), cols.end(), [&result](int col) {
+    return chosen(result, static_cast<size_t>(col));
+  }));
+}
+
+// Starts a model from a schedule, its whole numbers exact.
+void startFrom(Model& model, const SolveResult& placed) {
+  model.start = placed.colValue;
+  for (size_t col = 0; col < model.start.size(); ++col)
+    if (model.integer[col] == 1) model.start[col] = std::round(model.start[col]);
+}
+
+// A proven placement's model with every division's and group's games held at
+// the counts `placed` has, the crossovers as even, and nothing yet to look
+// for.
+Built heldAt(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+             const SolveResult& placed) {
+  Built held = built;
+  Model& model = held.model;
+  std::fill(model.colCost.begin(), model.colCost.end(), 0);
+  for (const int col : built.targetCol)
+    if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
+  for (const int col : built.eveningCols)
+    model.colUpper[col] =
+        std::min(model.colUpper[col], placed.colValue[static_cast<size_t>(col)] + 1e-6);
+  // Each division's games, and a recalculation's exhibitions apart from them;
+  // each group's crossovers have their column.
+  for (const int col : built.crossoverCol)
+    if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
+  std::map<std::pair<int, bool>, std::vector<int>> games;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    if (game.kind == ColumnKind::Crossover) continue;
+    const bool exhibition =
+        game.kind == ColumnKind::Required &&
+        context.required[specs[game.spec].classes[game.item].front()].exhibition;
+    games[{game.spec, exhibition}].push_back(static_cast<int>(col));
+  }
+  for (const auto& [key, cols] : games) hold(model, cols, countOf(placed, cols));
+  held.bound.held = 0;
+  for (size_t col = 0; col < built.games.size(); ++col)
+    if (chosen(placed, col)) ++held.bound.held;
+  return held;
+}
+
+// The model's games on soft time.
+std::vector<int> softGames(const RunContext& context, const Built& built) {
+  std::vector<int> soft;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    if (context.divisions[game.division].fieldSoft[game.slot] == 1)
+      soft.push_back(static_cast<int>(col));
+  }
+  return soft;
+}
+
+// A proven placement again, with as few of its games on soft time as can be:
+// the same model with its counts held (`heldAt`), started from it. Not solved
+// when `placed` has no game on soft time. With a session it has all the time
+// left, and pauses at the deadline: continue goes on with it, use keeps the
+// best it has. Without one it takes one share of the time beside the `after`
+// solves still to come, and stops there with the best it has. A phase of its
+// own, `bookedOver`, it ends the one it is reached from. False when the admin
+// used the schedule at the limit.
+bool offSoftTime(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+                 SolveResult& placed, const Solver& solve, double budgetEnd, size_t after,
+                 const Clock& clock, Session* session, Phases& phases) {
+  const std::vector<int> soft = softGames(context, built);
+  const double over = countOf(placed, soft);
+  if (over == 0) return true;
+  phases.endRunning();
+  phases.begin("bookedOver");
+  Built fewest = heldAt(context, specs, built, placed);
+  fewest.prioritiesWait = !context.levels.empty();
+  for (const int col : soft) fewest.model.colCost[col] = -1;
+  startFrom(fewest.model, placed);
+  SolveResult result = run(solve, fewest, passUntil(clock, budgetEnd, after), clock,
+                           Stage::BookedOver, session);
+  const bool answered = result.status == SolveStatus::Optimal;
+  const bool finished = answered && result.proven;
+  phases.end("bookedOver", finished ? PhaseDetail{} : unfinished());
+  if (answered && countOf(result, soft) < over) placed = std::move(result);
+  return session == nullptr || !answered || finished;
+}
+
+// The most games a level's fields may have: all of each division's that has a
+// column there, and of a group's crossovers what its teams there may host,
+// their home and away games as even as they are now.
+double mostAt(const RunContext& context, const Built& built, const SolveResult& placed,
+              const std::vector<int>& cols) {
+  std::set<int> divisions;
+  std::map<int, std::set<int>> hosts;
+  for (const int col : cols) {
+    const Column& game = built.games[static_cast<size_t>(col)];
+    if (game.kind == ColumnKind::Crossover)
+      hosts[context.divisions[game.division].division->group].insert(game.home);
+    else
+      divisions.insert(game.spec);
+  }
+  double most = 0;
+  std::map<int, int> crossovers;
+  std::map<int, std::unordered_map<int, Hosting>> hosting;
+  for (const auto& [group, teams] : hosts) hosting[group] = fixedHosting(context, group);
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    if (!chosen(placed, col)) continue;
+    const Column& game = built.games[col];
+    if (game.kind != ColumnKind::Crossover) {
+      if (divisions.count(game.spec) > 0) ++most;
+      continue;
+    }
+    const int group = context.divisions[game.division].division->group;
+    if (hosts.count(group) == 0) continue;
+    crossovers[group]++;
+    hosting[group][game.home].home++;
+    hosting[group][game.away].away++;
+  }
+  for (const auto& [group, teams] : hosts) {
+    const auto fixed = fixedHosting(context, group);
+    int home = 0;
+    for (const int team : teams) {
+      const Hosting now = hosting[group][team];
+      const int asked =
+          std::max(now.games(), context.input->groups[static_cast<size_t>(group)].interleague);
+      const auto before = fixed.find(team);
+      home += std::max(0, (asked + 1 + now.uneven()) / 2 -
+                              (before == fixed.end() ? 0 : before->second.home));
+    }
+    most += std::min(home, crossovers[group]);
+  }
+  return most;
+}
+
+// A large model with every game's column closed but the ones the schedule has
+// and, for the same pairs, those in a sample of the level's slots: HiGHS takes
+// moments over it, and minutes over the first bound of the whole.
+Built sampledAt(const Built& held, const SolveResult& placed, const std::vector<int>& cols) {
+  using Pair = std::tuple<ColumnKind, int, int, int, int>;
+  auto pairOf = [](const Column& game) {
+    return Pair{game.kind, game.spec, game.item, game.home, game.away};
+  };
+  std::set<Pair> pairs;
+  std::unordered_map<int, int> games;
+  for (size_t col = 0; col < held.games.size(); ++col)
+    if (chosen(placed, col)) {
+      pairs.insert(pairOf(held.games[col]));
+      games[held.games[col].division]++;
+    }
+  std::map<int, std::set<int>> slots;
+  for (const int col : cols) {
+    const Column& game = held.games[static_cast<size_t>(col)];
+    slots[game.division].insert(game.slot);
+  }
+  for (auto& [division, open] : slots) {
+    const int count = static_cast<int>(std::ceil(games[division] * kSampleSlots));
+    const std::vector<int> kept =
+        evenly(std::vector<int>(open.begin(), open.end()), std::max(1, count), 0.5);
+    open = std::set<int>(kept.begin(), kept.end());
+  }
+  Built sample = held;
+  std::set<int> level(cols.begin(), cols.end());
+  for (size_t col = 0; col < held.games.size(); ++col) {
+    const Column& game = held.games[col];
+    if (chosen(placed, col)) continue;
+    if (level.count(static_cast<int>(col)) == 0 || slots[game.division].count(game.slot) == 0 ||
+        pairs.count(pairOf(game)) == 0)
+      sample.model.colUpper[col] = 0;
+  }
+  return sample;
+}
+
+// Gives each field to the divisions with the higher numbers on it: a solve
+// for each priority level, highest first, for the most games on fields where
+// their division has that number or a higher one. The games of each division
+// and group and those on soft time are held, then each level's as it is
+// found, so no level costs a game or a higher one. A level that already has
+// all it could is not solved, and a large model's sample may settle one
+// (`sampledAt`). With a session a level has all the time left, and pauses at
+// the deadline wherever it is: continue goes on with it, use keeps what the
+// levels so far have and solves no more. Without one each takes one share of
+// the time beside the levels after it and the `causes`, and stops there with
+// the best it has. Each level is a `fieldPriority` phase.
+void byPriority(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+                SolveResult& placed, const Solver& solve, double budgetEnd, size_t causes,
+                const Clock& clock, Session* session, Phases& phases) {
+  if (context.levels.empty()) return;
+  phases.endRunning();
+  Built held = heldAt(context, specs, built, placed);
+  Model& model = held.model;
+  const std::vector<int> soft = softGames(context, built);
+  if (!soft.empty()) hold(model, soft, countOf(placed, soft));
+  for (size_t level = 0; level < context.levels.size(); ++level) {
+    std::vector<int> cols;
+    for (size_t col = 0; col < built.games.size(); ++col) {
+      const Column& game = built.games[col];
+      if (context.divisions[game.division].slots[game.slot].rank >= context.levels[level])
+        cols.push_back(static_cast<int>(col));
+    }
+    std::fill(model.colCost.begin(), model.colCost.end(), 0);
+    for (const int col : cols) model.colCost[col] = 1;
+    phases.begin("fieldPriority");
+    const double most = mostAt(context, built, placed, cols);
+    const double until =
+        passUntil(clock, budgetEnd, context.levels.size() - 1 - level + causes);
+    bool used = false;
+    // Whether the solve's answer, kept when it is better, is the most.
+    auto settledBy = [&](const Built& from) {
+      SolveResult result = run(solve, from, until, clock, Stage::FieldPriority, session);
+      if (result.status != SolveStatus::Optimal) return false;
+      const bool proven = result.proven;
+      used = session != nullptr && !proven;
+      if (countOf(result, cols) > countOf(placed, cols)) placed = std::move(result);
+      return proven;
+    };
+    bool settled = countOf(placed, cols) >= most;
+    if (!settled && built.games.size() > kSampleFrom) {
+      startFrom(model, placed);
+      settledBy(sampledAt(held, placed, cols));
+      settled = countOf(placed, cols) >= most;
+    }
+    if (!settled && !used) {
+      startFrom(model, placed);
+      settled = settledBy(held);
+    }
+    phases.end("fieldPriority", settled && !used ? PhaseDetail{} : unfinished());
+    if (used) return;
+    hold(model, cols, countOf(placed, cols));
+  }
+}
+
+// What follows a proven placement, its counts held: as few games on soft time
+// as can be, then each field to its highest priorities. Used at the limit, it
+// is asked about no more, and the levels not solved are one unfinished phase.
+// What these take of the session's time, the causes still have.
+void refine(const RunContext& context, const std::vector<Spec>& specs, const Built& built,
+            SolveResult& placed, const Solver& solve, double budgetEnd, size_t causes,
+            const Clock& clock, Session* session, Phases& phases) {
+  const double left = session != nullptr ? session->remainingMs() : 0;
+  if (offSoftTime(context, specs, built, placed, solve, budgetEnd,
+                  context.levels.size() + causes, clock, session, phases)) {
+    byPriority(context, specs, built, placed, solve, budgetEnd, causes, clock, session, phases);
+  } else if (!context.levels.empty()) {
+    phases.begin("fieldPriority");
+    phases.end("fieldPriority", unfinished());
+  }
+  if (session != nullptr) session->leave(left);
+}
+
+// At the floors, as many games as fit: what the search did when even the
+// floors could not all be reached. `used`: an earlier solve was taken at the
+// time limit, so nothing is solved after this one.
+Settlement mostAtFloors(const RunContext& context, const std::vector<Spec>& specs,
+                        const std::vector<GroupSpec>& groups, const Solver& solve, double until,
+                        const Clock& clock, const ExactOptions& options, bool used,
+                        Phases& phases) {
+  Session* session = options.session;
+  std::vector<Bound> bounds;
+  for (const Spec& spec : specs)
+    bounds.push_back({spec.floor, spec.floor, spec.floor});
+  BuildArgs args;
+  args.bounds = &bounds;
+  args.mode = Mode::MostAtFloor;
+  args.groups = &groups;
+  const Built built = mustBuild(context, specs, args, options.maxColumns);
+  SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
+  if (result.status != SolveStatus::Optimal) broken(result, "floor");
+  Settlement settlement;
+  for (const Spec& spec : specs) settlement.targets.push_back({spec.floor});
+  settlement.lowered = true;
+  settlement.provenOptimal = result.proven;
+  if (result.proven && !used)
+    refine(context, specs, built, result, solve, clock.now() + options.causeBudgetMs, 0, clock,
+           session, phases);
+  settlementOf(context, specs, built, result, settlement);
+  return settlement;
+}
+
 PhaseDetail sizeOf(const Built& built) {
   PhaseDetail detail;
   detail.columns = static_cast<int64_t>(built.model.colCost.size());
@@ -1285,7 +1856,7 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   args.mode = Mode::Required;
   const Built built = mustBuild(context, specs, args, options.maxColumns);
   phases.next("model", sizeOf(built), "placement");
-  const SolveResult result = run(solve, built, deadline, clock, Stage::Placement, session);
+  SolveResult result = run(solve, built, deadline, clock, Stage::Placement, session);
   if (result.status != SolveStatus::Optimal) broken(result, "placement");
   settlement.provenOptimal = result.proven;
   std::vector<int> placed;
@@ -1310,10 +1881,11 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   for (size_t s = 0; s < specs.size(); ++s)
     if (placed[s] < static_cast<int>(specs[s].required.size())) shortSpecs.push_back(s);
   const double budgetEnd = clock.now() + options.causeBudgetMs;
-  if (result.proven)
-    if (const auto fewest = offSoftTime(context, specs, built, result, solve, budgetEnd,
-                                        shortSpecs.size(), clock, session))
-      take(*fewest);
+  if (settlement.provenOptimal) {
+    refine(context, specs, built, result, solve, budgetEnd, shortSpecs.size(), clock, session,
+           phases);
+    take(result);
+  }
   phases.end("placement");
   // The causes: one more placed, with one rule left out at a time; for a
   // placement not proven the best, the time limit.
@@ -1376,12 +1948,30 @@ namespace {
 // The deadline is read wherever HiGHS calls back: branch and bound's
 // interrupt check, and the simplex and interior-point ones, which an LP
 // solve reaches. A MIP's presolve and the LPs it solves inside branch and
-// bound (the root LP among them) run in HiGHS's own instance, which calls
-// back only through the MIP check, so a pause that falls due there comes
-// at the next MIP check after them.
+// bound (the root LP among them, minutes on a large run) never call back, but
+// stop at HiGHS's own time limit. So HiGHS has one too, just after the
+// session's deadline: an LP stopped there comes straight to the next MIP
+// check, which pauses, and a presolve ends the run, and the pause comes after
+// it. A step stopped there is lost. When it was most of the run, going on
+// starts the solve again from its best schedule, with the lost time given
+// back beside the new limit, so each time it gets further. HiGHS always has
+// `cutLeastMs` from the start and from an answer, which the steps of all but
+// the largest runs end within: under a limit however short the pause comes
+// between them and nothing is lost.
+constexpr double kCutAfter = 0.05;  // of the limit
 struct Watch {
   Session* session = nullptr;
   const Limits* limits = nullptr;
+  Highs* highs = nullptr;
+  double cutLeastMs = 0;
+  // When the run began and HiGHS's limit, in the session's time.
+  double started = 0;
+  double cutAt = 0;
+  // The run's start and its last check, in solving time: pauses left out.
+  double solvingFrom = 0;
+  double checked = 0;
+  // Going on means starting again.
+  bool restart = false;
   std::optional<int> best;
   // Use was answered before any schedule was found: stop at the first, or
   // at `fallback`, one more limit after the answer.
@@ -1406,43 +1996,73 @@ struct Watch {
       if (out.mip_solution[col] > 0.5) ++games;
     if (games == 0) return;
     best = games;
-    session->progress(games, bound(out.mip_dual_bound));
+    // A solve that only betters a placement finds the same games again.
+    if (limits->stage == Stage::Targets || limits->stage == Stage::Placement)
+      session->progress(games, bound(out.mip_dual_bound));
   }
 
-  // `dualBound` is the MIP's bound, or infinite where there is none yet (an
-  // LP's callbacks).
-  void check(double dualBound, HighsCallbackInput& in) {
+  double solving() const { return session->now() - session->pausedMs(); }
+
+  void begin() {
+    started = session->now();
+    solvingFrom = checked = solving();
+    restart = false;
+    allow();
+  }
+
+  // Gives HiGHS until just after the deadline, or the fallback after a use.
+  void allow() {
+    const double now = session->now();
+    const double deadline = useWanted ? fallback : now + session->remainingMs();
+    cutAt = std::max(now + cutLeastMs, deadline + session->limitMs() * kCutAfter);
+    highs->setOptionValue("time_limit", std::max(0.001, (cutAt - started) / 1000));
+  }
+
+  // The time a run lost by starting again, given back.
+  void giveBack() {
+    const double lost = solving() - solvingFrom;
+    if (useWanted)
+      fallback += lost;
+    else
+      session->giveBack(lost);
+  }
+
+  // Whether the solve goes on as it is, asking at the deadline. `dualBound`
+  // is the MIP's bound, or infinite where there is none yet (an LP's
+  // callbacks).
+  bool goesOn(double dualBound) {
+    // HiGHS may check more than once on its way out.
+    if (restart || used || timedOut || session->canceled()) return false;
+    const double at = solving();
+    const bool lost =
+        session->now() >= cutAt && at - checked >= (at - solvingFrom) / 2;
+    const bool on = answered(dualBound);
+    checked = solving();
+    restart = on && lost;
+    if (on && !restart) allow();
+    return on && !restart;
+  }
+
+  bool answered(double dualBound) {
     if (useWanted) {
-      if (best) {
-        stop(in, true);
-      } else if (session->now() >= fallback) {
-        timedOut = true;
-        stop(in, false);
-      }
-      return;
+      used = best.has_value();
+      timedOut = !used && session->now() >= fallback;
+      return !used && !timedOut;
     }
-    if (!session->due()) return;
+    if (!session->due()) return true;
     // With no schedule yet, Use waits for the first: the pause offers
     // going on or canceling, and Use is the wait for one.
-    switch (session->pause(limits->stage, best, bound(dualBound))) {
+    switch (session->pause(limits->stage, best, bound(dualBound), limits->prioritiesWait)) {
       case Decision::Continue:
-        return;
+        return true;
       case Decision::Use:
-        if (best) {
-          stop(in, true);
-        } else {
-          useWanted = true;
-          fallback = session->now() + session->limitMs();
-        }
-        return;
+        used = best.has_value();
+        useWanted = !used;
+        fallback = session->now() + session->limitMs();
+        return !used;
       default:
-        stop(in, false);
+        return false;
     }
-  }
-
-  void stop(HighsCallbackInput& in, bool withIncumbent) {
-    in.user_interrupt = true;
-    used = withIncumbent;
   }
 };
 
@@ -1460,17 +2080,16 @@ void onCallback(int type, const std::string&, const HighsCallbackOutput* out,
     return;
   }
   if (watch == nullptr) return;
-  if (type == kCallbackMipInterrupt) {
-    if (out != nullptr) watch->check(out->mip_dual_bound, *in);
-  } else {
-    watch->check(kHighsInf, *in);
-  }
+  const bool mip = type == kCallbackMipInterrupt;
+  if (mip && out == nullptr) return;
+  // Set both ways: HiGHS keeps the last answer, and a restart asks it again.
+  in->user_interrupt = !watch->goesOn(mip ? out->mip_dual_bound : kHighsInf);
 }
 
 }  // namespace
 
-Solver highsSolver(double seed, Session* session) {
-  return [seed, session](const Model& model, const Limits& limits) -> SolveResult {
+Solver highsSolver(double seed, Session* session, double cutLeastMs) {
+  return [seed, session, cutLeastMs](const Model& model, const Limits& limits) -> SolveResult {
     try {
       const HighsInt cols = static_cast<HighsInt>(model.colCost.size());
       const HighsInt rows = static_cast<HighsInt>(model.rowLower.size());
@@ -1497,8 +2116,8 @@ Solver highsSolver(double seed, Session* session) {
       // asking for a game no column can give) is plainly infeasible.
       for (const int col : model.rowIndex)
         if (col < 0) return {SolveStatus::Infeasible, 0, {}};
-      // A target or placement solve under a session pauses at its deadline,
-      // so HiGHS has no limit of its own; a cause solve has one.
+      // A solve under a session pauses at its deadline; a cause's stops at its
+      // limit.
       const bool pausable = session != nullptr && limits.stage != Stage::Cause;
       Watch watch;
       watch.session = session;
@@ -1509,14 +2128,23 @@ Solver highsSolver(double seed, Session* session) {
       highs.setOptionValue("random_seed",
                            static_cast<HighsInt>(std::max(0.0, std::min(seed, 2147483647.0))));
       highs.setOptionValue("mip_rel_gap", 0.0);
-      highs.setOptionValue("time_limit", pausable ? kHighsInf : std::max(0.001, limits.seconds));
+      highs.setOptionValue("time_limit", std::max(0.001, limits.seconds));
       if (highs.passModel(lp) == HighsStatus::kError) return {SolveStatus::Error, 0, {}};
-      if (!model.start.empty()) {
-        HighsSolution start;
-        start.col_value = model.start;
-        if (highs.setSolution(start) == HighsStatus::kError) return {SolveStatus::Error, 0, {}};
+      HighsSolution start;
+      start.col_value = model.start;
+      if (!model.start.empty() && highs.setSolution(start) == HighsStatus::kError)
+        return {SolveStatus::Error, 0, {}};
+      if (pausable) {
+        session->startSolve();
+        watch.highs = &highs;
+        watch.cutLeastMs = cutLeastMs;
+        watch.begin();
+        const auto games = std::min(model.start.size(), static_cast<size_t>(limits.gameColumns));
+        const auto placed = std::count_if(model.start.begin(),
+                                          model.start.begin() + static_cast<std::ptrdiff_t>(games),
+                                          [](double chosen) { return chosen > 0.5; });
+        if (placed > 0) watch.best = static_cast<int>(placed);
       }
-      if (pausable) session->startSolve();
       // Cancel reaches the solve wherever it is: branch and bound, or an LP
       // by either method. Read on this thread, which runs the solve.
       highs.setCallback(onCallback, pausable ? &watch : nullptr);
@@ -1524,20 +2152,40 @@ Solver highsSolver(double seed, Session* session) {
            {kCallbackMipInterrupt, kCallbackSimplexInterrupt, kCallbackIpmInterrupt})
         highs.startCallback(type);
       if (pausable) highs.startCallback(kCallbackMipImprovingSolution);
+      int runs = 1;
       highs.run();
+      // Stopped at HiGHS's limit with no check to pause at, in its presolve, it
+      // is asked now.
+      while (pausable && !canceled() &&
+             (watch.restart || (highs.getModelStatus() == HighsModelStatus::kTimeLimit &&
+                                !watch.timedOut && (watch.goesOn(kHighsInf) || watch.restart)))) {
+        if (watch.best && highs.getSolution().value_valid) start = highs.getSolution();
+        watch.giveBack();
+        if (!start.col_value.empty() && highs.setSolution(start) == HighsStatus::kError)
+          return {SolveStatus::Error, 0, {}};
+        watch.begin();
+        ++runs;
+        highs.run();
+      }
+      auto placed = [&runs](double objective, std::vector<double> columns, bool proven) {
+        return SolveResult{SolveStatus::Optimal, objective, std::move(columns), proven, runs};
+      };
       const HighsModelStatus status = highs.getModelStatus();
       if (status == HighsModelStatus::kOptimal)
-        return {SolveStatus::Optimal, highs.getInfo().objective_function_value,
-                highs.getSolution().col_value};
+        return placed(highs.getInfo().objective_function_value, highs.getSolution().col_value,
+                      true);
       // Stopped at the time limit with its incumbent: a schedule, not
       // proven the best. A solve with a start has one from its first moment.
       const bool started = !model.start.empty() && status == HighsModelStatus::kTimeLimit;
-      if ((watch.used || started) && highs.getSolution().value_valid) {
-        SolveResult result{SolveStatus::Optimal, highs.getInfo().objective_function_value,
-                           highs.getSolution().col_value};
-        result.proven = false;
-        return result;
+      // One stopped in its presolve answers with the start itself.
+      if (watch.used && !highs.getSolution().value_valid && !start.col_value.empty()) {
+        double objective = 0;
+        for (HighsInt j = 0; j < cols; ++j) objective += model.colCost[j] * start.col_value[j];
+        return placed(objective, start.col_value, false);
       }
+      if ((watch.used || started) && highs.getSolution().value_valid)
+        return placed(highs.getInfo().objective_function_value, highs.getSolution().col_value,
+                      false);
       // The targets bound the objective, so these models are never
       // unbounded: presolve's "unbounded or infeasible" is infeasible.
       if (status == HighsModelStatus::kInfeasible ||
@@ -1555,12 +2203,13 @@ Solver highsSolver(double seed, Session* session) {
 std::optional<TargetModel> targetModel(const RunContext& context, int64_t maxColumns) {
   if (context.hasRequired || context.divisions.empty()) return std::nullopt;
   const std::vector<Spec> specs = targetSpecs(context);
+  const std::vector<GroupSpec> groups = groupSpecs(context);
   std::vector<Bound> bounds;
   for (const Spec& spec : specs)
-    bounds.push_back({std::min(spec.floor, spec.starting), spec.starting, spec.starting,
-                      std::min(spec.floorE, spec.startingE), spec.startingE});
+    bounds.push_back({std::min(spec.floor, spec.starting), spec.starting, spec.starting});
   BuildArgs args;
   args.bounds = &bounds;
+  args.groups = &groups;
   int64_t columns = 0;
   std::optional<Built> built = buildModel(context, specs, args, maxColumns, columns);
   if (!built) return std::nullopt;
@@ -1576,6 +2225,7 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   Session* session = options.session;
   Phases phases(session, "model");
   const std::vector<Spec> specs = targetSpecs(context);
+  const std::vector<GroupSpec> groups = groupSpecs(context);
   const double deadline = clock.now() + options.deadlineMs;
   // Whether every target and placement solve was proven, not stopped at the
   // time limit with its incumbent.
@@ -1584,7 +2234,8 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   // them in one solve, which ends the step it is reached from: the targets,
   // or the placement when no lowering lets it through.
   auto floors = [&] {
-    Settlement settled = mostAtFloors(context, specs, solve, deadline, clock, options, !proven);
+    Settlement settled =
+        mostAtFloors(context, specs, groups, solve, deadline, clock, options, !proven, phases);
     phases.endRunning();
     return settled;
   };
@@ -1592,55 +2243,26 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   // The targets: as many games for every team as fit together.
   std::vector<Bound> bounds;
   for (const Spec& spec : specs)
-    bounds.push_back({std::min(spec.floor, spec.starting), spec.starting, spec.starting,
-                      std::min(spec.floorE, spec.startingE), spec.startingE});
+    bounds.push_back({std::min(spec.floor, spec.starting), spec.starting, spec.starting});
   BuildArgs args;
   args.bounds = &bounds;
-  // With exhibition games, regular games first: every regular game weighs
-  // above every exhibition, so the regular counts are settled alone, by the
-  // model a run without exhibitions has, and the exhibitions then by a solve
-  // with them fixed. Settled together, the packed league's first solve took
-  // four times as long.
-  bool exhibitions = false;
-  for (const Spec& spec : specs)
-    if (spec.requestedE > 0) exhibitions = true;
-  if (exhibitions) {
-    std::vector<Spec> regularOnly = specs;
-    for (Spec& spec : regularOnly) {
-      spec.requestedE = 0;
-      spec.assignments.clear();
-      spec.assigned.clear();
-      spec.exhibitionTeams.clear();
-    }
-    const Built alone = mustBuild(context, regularOnly, args, options.maxColumns);
-    phases.next("model", sizeOf(alone), "targets");
-    const SolveResult regular = run(solve, alone, deadline, clock, Stage::Targets, session);
-    if (regular.status == SolveStatus::Infeasible) return floors();
-    if (regular.status != SolveStatus::Optimal) broken(regular, "targets");
-    proven = proven && regular.proven;
-    for (size_t s = 0; s < specs.size(); ++s)
-      bounds[s].lower = bounds[s].upper = value(regular, alone.targetCol[s]);
-  }
-  const Built first = mustBuild(context, specs, args, options.maxColumns);
-  if (!exhibitions) phases.next("model", sizeOf(first), "targets");
-  const SolveResult settled = run(solve, first, deadline, clock, Stage::Targets, session);
+  args.groups = &groups;
+  Built first = mustBuild(context, specs, args, options.maxColumns);
+  phases.next("model", sizeOf(first), "targets");
+  const SolveResult settled = runSampled(context, specs, args, first, solve, deadline, clock,
+                                         Stage::Targets, options);
   if (settled.status == SolveStatus::Infeasible) return floors();
   if (settled.status != SolveStatus::Optimal) broken(settled, "targets");
   proven = proven && settled.proven;
   std::vector<int> targets;
-  std::vector<int> exhibition;
-  for (size_t s = 0; s < specs.size(); ++s) {
-    targets.push_back(value(settled, first.targetCol[s]));
-    exhibition.push_back(first.exhibitionCol[s] < 0 ? std::min(specs[s].floorE, specs[s].startingE)
-                                                    : value(settled, first.exhibitionCol[s]));
-  }
+  for (size_t s = 0; s < specs.size(); ++s) targets.push_back(value(settled, first.targetCol[s]));
   phases.next("targets", {}, "placement");
 
   // The placement at those targets, with the pair caps they allow.
   auto boundsAt = [&](const std::vector<int>& at) {
     std::vector<Bound> out;
     for (size_t s = 0; s < specs.size(); ++s)
-      out.push_back({at[s], at[s], at[s], exhibition[s], exhibition[s]});
+      out.push_back({at[s], at[s], at[s]});
     return out;
   };
   std::optional<Built> placedModel;
@@ -1649,8 +2271,10 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
     const std::vector<Bound> fixed = boundsAt(at);
     BuildArgs placing;
     placing.bounds = &fixed;
+    placing.groups = &groups;
     Built built = mustBuild(context, specs, placing, options.maxColumns);
-    SolveResult result = run(solve, built, deadline, clock, Stage::Placement, session);
+    SolveResult result = runSampled(context, specs, placing, built, solve, deadline, clock,
+                                    Stage::Placement, options);
     return std::make_pair(std::move(built), std::move(result));
   };
   // With no division's pair cap tightened, the first answer is already the
@@ -1686,7 +2310,7 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
         tightened.push_back(s);
     if (tightened.empty()) return floors();
     auto lower = [&](const std::vector<int>& at, size_t s) {
-      Targets lowered{at[s], 0};
+      Targets lowered{at[s]};
       lowerTargets(context, *specs[s].division, lowered);
       std::vector<int> out = at;
       out[s] = lowered.regular;
@@ -1712,10 +2336,9 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   proven = proven && placed.proven;
   settlement.provenOptimal = proven;
 
-  for (size_t s = 0; s < specs.size(); ++s) settlement.targets.push_back({targets[s], exhibition[s]});
+  for (size_t s = 0; s < specs.size(); ++s) settlement.targets.push_back({targets[s]});
   for (size_t s = 0; s < specs.size(); ++s)
-    if (targets[s] < specs[s].starting || exhibition[s] < specs[s].startingE)
-      settlement.lowered = true;
+    if (targets[s] < specs[s].starting) settlement.lowered = true;
 
   struct Short {
     size_t s;
@@ -1729,24 +2352,23 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
     if (targets[s] < requested.regular)
       if (const auto up = nextUp(context, specs[s], targets[s]))
         shortCounts.push_back({s, GameKind::Regular, *up});
-    if (exhibition[s] < requested.exhibition)
-      shortCounts.push_back({s, GameKind::Exhibition, exhibition[s] + 1});
   }
   const double budgetEnd = clock.now() + options.causeBudgetMs;
-  std::optional<SolveResult> fewest;
   if (proven)
-    fewest = offSoftTime(context, specs, *placedModel, placed, solve, budgetEnd,
-                         shortCounts.size(), clock, session);
-  settlementOf(context, specs, *placedModel, fewest ? *fewest : placed, settlement);
+    refine(context, specs, *placedModel, placed, solve, budgetEnd, shortCounts.size(), clock,
+           session, phases);
+  settlementOf(context, specs, *placedModel, placed, settlement);
   phases.end("placement");
+  std::vector<int> crossovers;
+  for (const int col : placedModel->crossoverCol) crossovers.push_back(value(placed, col));
 
   // The causes: one count higher, with one rule left out at a time. Each
-  // short count gets an even share of the time still left; a count not
+  // short count gets an even share of the time they have; a count not
   // proven the best is short by the time limit, and is not solved.
   for (size_t k = 0; k < shortCounts.size(); ++k) {
     const Short& entry = shortCounts[k];
     const Targets requested = requestedTargets(*specs[entry.s].division);
-    const int asked = entry.kind == GameKind::Regular ? requested.regular : requested.exhibition;
+    const int asked = requested.regular;
     const int division = specs[entry.s].division->index;
     if (!proven) {
       settlement.causes[{division, entry.kind}] =
@@ -1757,14 +2379,13 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
     const double until = causeUntil(clock, session, budgetEnd, k, shortCounts.size());
     std::vector<Bound> up;
     for (size_t o = 0; o < specs.size(); ++o) {
-      const int regular =
-          o == entry.s && entry.kind == GameKind::Regular ? entry.up : targets[o];
-      const int exhibitions =
-          o == entry.s && entry.kind == GameKind::Exhibition ? entry.up : exhibition[o];
-      up.push_back({regular, regular, regular, exhibitions, exhibitions});
+      const int regular = o == entry.s ? entry.up : targets[o];
+      up.push_back({regular, regular, regular});
     }
     BuildArgs more;
     more.bounds = &up;
+    more.groups = &groups;
+    more.crossovers = &crossovers;
     if (const auto found = causeOf(context, specs, entry.s, entry.kind, asked, more, solve, until,
                                    clock, options.maxColumns))
       settlement.causes[{division, entry.kind}] = *found;

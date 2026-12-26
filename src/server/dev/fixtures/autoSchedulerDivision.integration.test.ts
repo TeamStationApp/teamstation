@@ -9,7 +9,7 @@ import { gameCalendarDay } from '../../../common/gameTime'
 import { makeId } from '../../../common/ids'
 import { passwordBytes } from '../../../common/passwordProtocol'
 import type { PracticePreparation } from '../../../common/practicePreviews'
-import { buildPractices } from '../../../common/practiceScheduler/buildPractices'
+import { asPracticeSettings } from '../../../common/practiceSettings'
 import type { ClearReview } from '../../../common/scheduleClearing'
 import { wallInstant } from '../../../common/weeklyHours'
 import { migrations } from '../../../migrate/migrations'
@@ -18,6 +18,7 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { buildPractices } from '../../../test/practiceSolver'
 import {
   nativeArgon,
   passwordMatches,
@@ -152,7 +153,7 @@ describe('auto-scheduler-division world', function () {
     const ids = world.ids
     const divisions = await the()
       .selectFrom('division_practice_settings')
-      .select(['division_id', 'field_ids', 'practice_minutes'])
+      .select(['division_id', 'field_ids', 'blocks'])
       .where('division_id', 'in', [ids.practiceDivision, ids.practicePlayoffs])
       .execute()
     expect(divisions).length(2)
@@ -161,7 +162,13 @@ describe('auto-scheduler-division world', function () {
         ids.practiceNorth,
         ids.practiceSouth
       ])
-      expect(division.practice_minutes).equals(90)
+      const [block] = asPracticeSettings({ blocks: division.blocks }).blocks
+      expect(division.blocks).deep.equals([block])
+      expect(block).deep.includes({
+        practiceMinutes: 90,
+        sameSlot: true,
+        shareTeams: 0
+      })
     }
     const coaches = await the()
       .selectFrom('scope_roles')
@@ -221,12 +228,20 @@ describe('auto-scheduler-division world', function () {
       )
       const division = await the()
         .selectFrom('divisions')
-        .select(['name', 'timezone', 'starts_on', 'ends_on', 'league_id'])
+        .select([
+          'name',
+          'timezone',
+          'starts_on',
+          'ends_on',
+          'league_id',
+          'season_id'
+        ])
         .where('id', '=', world.ids[`${stage}Division`])
         .executeTakeFirstOrThrow()
       expect(division.name).equals(named.regular)
       expect(division.timezone).equals('America/New_York')
       expect(division.league_id).equals(league)
+      expect(division.season_id).equals(world.ids[`${stage}Season`])
       const participants = await the()
         .selectFrom('division_teams')
         .innerJoin('teams', 'teams.id', 'division_teams.team_id')
@@ -234,9 +249,13 @@ describe('auto-scheduler-division world', function () {
         .where('division_teams.division_id', '=', world.ids[`${stage}Division`])
         .execute()
       expect(participants.map(team => team.name).sort()).deep.equals(
-        TEAM_NAMES.map(named.team).sort()
+        // The practice stage's Hawks compete in its Playoffs instead.
+        TEAM_NAMES.filter(name => stage !== 'practice' || name !== 'Hawks')
+          .map(named.team)
+          .sort()
       )
       for (const name of TEAM_NAMES) {
+        if (stage === 'practice' && name === 'Hawks') continue
         const team = participants.find(
           row => row.id === world.ids[`${stage}Team${name}`]
         )
@@ -586,7 +605,7 @@ describe('auto-scheduler-division world', function () {
         clock
       )
     const first = await prepare()
-    expect(first.input.divisions[0].teamIds).includes(ids.practiceTeamHawks)
+    expect(first.input.divisions[0].teamIds).includes(ids.practiceTeamOwls)
     expect(first.input.divisions[0].teamIds).not.includes(teamId)
 
     const grant = makeId('scopeRole')
@@ -736,7 +755,7 @@ describe('auto-scheduler-division world', function () {
     const clock = { now: () => new Date(on('2027-02-25T12:00:00Z')) }
     const selected = world.ids.practiceDivision
     const other = world.ids.practicePlayoffs
-    const team = world.ids.practiceTeamHawks
+    const team = world.ids.practiceTeamOwls
     const outside = world.ids.baseTeamOwls
     const choice = {
       divisionIds: [selected],

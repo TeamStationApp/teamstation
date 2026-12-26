@@ -1,7 +1,7 @@
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
-import { type RawBuilder, sql } from 'kysely'
+import { type CompiledQuery, type RawBuilder, sql } from 'kysely'
 import { describe, it } from 'mocha'
 
 import { forbidden } from '../../common/errors'
@@ -15,17 +15,125 @@ import {
 } from '../../common/search/match'
 import type { SearchAsk } from '../../common/search/types'
 import { withQueryReplies } from '../../test/queryReplies'
+<<<<<<< origin/develop
 import * as access from '../access'
 import * as rights from '../groups/rights'
+=======
+import type { Actor } from '../auth/sessions'
+>>>>>>> paul/schedulingImprovements
 import { shownMatchWords } from '../users/rosterCandidates'
 import {
   gather,
   keepsPerson,
   nameWords,
+  PER_KIND,
   personScore,
   storedHits,
   storedNamesFound
 } from './gather'
+import type { ReaderReads } from './readerCache'
+
+describe('a search for the leagues the reader administers', function () {
+  const actor = { userId: 'reader', scopes: [], isAdmin: false }
+  const reach = {
+    teamIds: new Set<string>(),
+    divisionIds: new Set<string>(),
+    leagueIds: new Set<string>()
+  }
+  const search = async (
+    leagueIds: ReadonlySet<string> | null,
+    text = 'side',
+    reader: Actor | null = actor
+  ): Promise<{ names: string[]; queries: CompiledQuery[] }> => {
+    const queries: CompiledQuery[] = []
+    let names: string[] = []
+    await withQueryReplies(
+      query => {
+        queries.push(query)
+        return Array.from({ length: 30 }, (_, index) => ({
+          id: `lea_${index}`,
+          name: `Side ${index}`,
+          city: null,
+          region: null,
+          country: null,
+          inside: true,
+          miles: null
+        }))
+      },
+      async db => {
+        const found = await gather(
+          db,
+          reader,
+          { text, location: null, mode: 'adminLeagues' },
+          {
+            reader: {
+              reach: async () => reach,
+              adminLeagueIds: async () => leagueIds
+            } as unknown as ReaderReads
+          }
+        )
+        expect(
+          found.candidates.every(e => e.candidate.kind === 'league')
+        ).equals(true)
+        names = found.candidates.map(entry => entry.candidate.name)
+      }
+    )
+    return { names, queries }
+  }
+
+  it('reads leagues alone, only those they administer, and answers at most a kind’s most', async function () {
+    const { names, queries } = await search(new Set(['lea_a', 'lea_b']))
+    expect(names).length(PER_KIND)
+    expect(queries).length(1)
+    expect(queries[0].sql).includes('from leagues l where l.id = any(')
+    // Whether each has a season comes in the same read.
+    expect(queries[0].sql).includes('z.league_id = f.id) as has_season')
+    expect(queries[0].parameters).deep.include(['lea_a', 'lea_b'])
+  })
+
+  it('reads every league for a site administrator', async function () {
+    const { queries } = await search(null)
+    expect(queries).length(1)
+    expect(queries[0].sql).not.includes('l.id = any(')
+  })
+
+  it('reads nothing for somebody who administers none, with nothing typed, or signed out', async function () {
+    expect((await search(new Set())).queries).length(0)
+    expect((await search(new Set(['lea_a']), ' ')).queries).length(0)
+    expect((await search(new Set(['lea_a']), 'side', null)).queries).length(0)
+  })
+})
+
+describe('a search of everything, signed out', function () {
+  it('reads every kind of organization once each, and tells its caller', async function () {
+    const queries: CompiledQuery[] = []
+    const told: number[] = []
+    await withQueryReplies(
+      query => {
+        queries.push(query)
+        return []
+      },
+      async db => {
+        const found = await gather(
+          db,
+          null,
+          { text: 'side', location: null, mode: 'all' },
+          {
+            onGroups: groups => told.push(groups.length),
+            reader: { reach: async () => ({}) } as unknown as ReaderReads
+          }
+        )
+        expect(found.candidates).deep.equals([])
+      }
+    )
+    expect(
+      queries.some(({ sql }) => sql.includes('from seasons z where'))
+    ).equals(false)
+    for (const table of ['from leagues l', 'from divisions s', 'from teams t'])
+      expect(queries.filter(({ sql }) => sql.includes(table))).length(1)
+    expect(told).deep.equals([0])
+  })
+})
 
 describe('keepsPerson', function () {
   it('keeps for Add Existing Player only somebody every typed word found', function () {

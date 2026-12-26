@@ -1,13 +1,22 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { practiceDeviceFixture } from '../test/practiceDeviceFixture'
 import { TeamStationClient } from './api'
 import { division, input } from './autoScheduler/fixtures.test'
-import type { ScheduleSettings, ScheduleSetup } from './divisionScheduling'
+import type {
+  CrossSchedule,
+  ScheduleSettings,
+  ScheduleSetup
+} from './divisionScheduling'
 import { HttpError } from './errors'
+import type { PracticeInput, PracticeResult } from './practiceScheduler/types'
 import type {
   BuildEvent,
+  BuildLimit,
+  BuildSession,
   GameToReschedule,
+  PracticeLimit,
   SchedulePreview
 } from './schedulePreviews'
 import {
@@ -19,6 +28,7 @@ import {
   engineResult,
   type EngineSession
 } from './scheduler/engine'
+import { userIdOfValue } from './userId'
 
 const SETTINGS: ScheduleSettings = {
   fieldIds: [],
@@ -40,7 +50,8 @@ const SETTINGS: ScheduleSettings = {
       from: '2027-03-01',
       hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
     }
-  ]
+  ],
+  fieldRanks: { fld_one: 4.5 }
 }
 const SETUP: ScheduleSetup = {
   leagueId: 'lea/a',
@@ -54,10 +65,10 @@ const SETUP: ScheduleSetup = {
       year: 2027,
       timezone: 'UTC',
       participants: 7,
-      exhibitionTeams: 2,
-      teams: [{ id: 'tem_a', name: 'Demo Hawks', exhibition: false }],
+      teams: [{ id: 'tem_a', name: 'Demo Hawks' }],
       saved: true,
-      settings: SETTINGS
+      settings: SETTINGS,
+      practices: { fieldIds: ['fld_one'], fieldRanks: { fld_one: 2 } }
     }
   ],
   fields: [
@@ -124,6 +135,42 @@ describe('api client scheduling setup', () => {
     expect((await api.scheduleSetup('lea/a')).divisions).deep.equals(divisions)
   })
 
+  it('reads one season’s setup, and saves the run alone', async () => {
+    const crossSchedule: CrossSchedule = {
+      leagues: [{ leagueId: 'lea_b', seasonId: 'szn_b' }],
+      groups: [],
+      countInBoth: false
+    }
+    const { api, calls } = client([
+      { ...SETUP, crossSchedule },
+      { crossSchedule },
+      { crossSchedule }
+    ])
+    expect(
+      (await api.scheduleSetup('lea/a', { seasonId: 'szn_a' })).crossSchedule
+    ).deep.equals(crossSchedule)
+    expect(await api.saveCrossSchedule('lea/a', crossSchedule)).deep.equals(
+      crossSchedule
+    )
+    // With the season it was read for, so that the others' part is kept.
+    await api.saveCrossSchedule('lea/a', crossSchedule, 'szn_a')
+    const path = '/api/v1/leagues/lea%2Fa/schedule-setup'
+    expect(calls).deep.equals([
+      ['GET', `${path}?seasonId=szn_a`, undefined],
+      ['PUT', path, { crossSchedule }],
+      ['PUT', path, { crossSchedule, seasonId: 'szn_a' }]
+    ])
+  })
+
+  it('reads a division’s settings as they are stored', async () => {
+    const stored = { divisionId: 'sea/a', saved: true, settings: SETTINGS }
+    const { api, calls } = client([stored])
+    expect(await api.scheduleSettings('sea/a')).deep.equals(stored)
+    expect(calls).deep.equals([
+      ['GET', '/api/v1/divisions/sea%2Fa/schedule-settings', undefined]
+    ])
+  })
+
   it('sends the selected divisions and reads the team and released approval counts', async () => {
     const counts = { teams: 4, released: 2 }
     const { api, calls } = client([counts])
@@ -138,11 +185,48 @@ describe('api client scheduling setup', () => {
     ])
   })
 
+  it('names the run’s other leagues with a send of several leagues’ divisions', async () => {
+    const { api, calls } = client([{ teams: 4, released: 2 }])
+    await api.sendSchedules('league/a', ['spring'], { runLeagueIds: ['b'] })
+    expect(calls).deep.equals([
+      [
+        'POST',
+        '/api/v1/leagues/league%2Fa/schedule-sends',
+        { divisionIds: ['spring'], runLeagueIds: ['b'] }
+      ]
+    ])
+  })
+
+  it('narrows a division’s and a player’s statistics to games in season', async () => {
+    const division = { divisionId: 'division/a', batting: [], pitching: [] }
+    const { api, calls } = client([
+      division,
+      division,
+      {
+        userId: userIdOfValue(7n),
+        filter: { divisionId: null, teamId: null, year: null },
+        games: 0,
+        batting: null,
+        pitching: null,
+        options: { divisions: [], teams: [], years: [] }
+      }
+    ])
+    await api.divisionStats('division/a', { includeExhibitions: false })
+    await api.divisionStats('division/a')
+    await api.playerStats(userIdOfValue(7n), { includeExhibitions: false })
+    expect(calls.map(([, path]) => path)).deep.equals([
+      '/api/v1/divisions/division%2Fa/stats?includeExhibitions=false',
+      '/api/v1/divisions/division%2Fa/stats',
+      `/api/v1/players/${userIdOfValue(7n)}/stats?includeExhibitions=false`
+    ])
+  })
+
   it('previews a clearing and applies the same chosen divisions, dates and event kinds', async () => {
     const counts = {
       games: { cleared: 2, kept: 1 },
       practices: { deleted: 4 },
       pendingRequests: 1,
+      interleagueLeft: { games: 2, leagueNames: ['Westside'] },
       reviewToken: 'review'
     }
     const selection = {
@@ -164,15 +248,45 @@ describe('api client scheduling setup', () => {
     ])
   })
 
+  it('reads a clearing from a server that counts no interleague games left', async () => {
+    const { api } = client([
+      {
+        games: { cleared: 2, kept: 1 },
+        practices: { deleted: 0 },
+        pendingRequests: 0,
+        reviewToken: 'review'
+      }
+    ])
+    const counts = await api.clearSchedule('league/a', {
+      divisionIds: ['regular'],
+      from: '2027-03-01',
+      until: '2027-04-30',
+      games: true,
+      practices: false
+    })
+    expect(counts.interleagueLeft).deep.equals({ games: 0, leagueNames: [] })
+  })
+
   it('loads the selected practice fields and saves division-specific settings', async () => {
     const saved = {
       fieldIds: [],
-      practiceMinutes: 90,
-      sameSlot: true,
-      shareTeams: 0,
-      blocks: [],
+      blocks: [
+        {
+          from: '2027-03-01',
+          until: '2027-05-31',
+          hours: [{ weekday: 1, start: '16:00', end: '20:00' }],
+          weekdayPractices: 1,
+          weekendPractices: 0,
+          practiceMinutes: 120,
+          sameSlot: false,
+          shareTeams: 2
+        }
+      ],
       blackouts: [],
-      timedBlackouts: []
+      timedBlackouts: [],
+      teamPreferences: {
+        hawks: [{ weekday: 2, on: true, start: '16:30', end: '19:00' }]
+      }
     }
     const reply = { ...saved, selectedFields: [] }
     const { api, calls } = client([reply, saved, saved])
@@ -465,7 +579,9 @@ describe('api client scheduling setup', () => {
       [
         'POST',
         '/api/v1/leagues/lea%2Fa/schedule-previews/preparations',
-        { mode: 'full', existing: 'workAround' }
+        // The flag says this app builds from the input without exhibition
+        // games; the server refuses an installed app that does not send it.
+        { mode: 'full', existing: 'workAround', supportsRunInput: true }
       ],
       [
         'PUT',
@@ -490,19 +606,15 @@ describe('api client scheduling setup', () => {
   it('builds with this platform’s engine', async () => {
     const engine = input({
       divisions: [
-        division(
-          {
-            regularGames: 2,
-            exhibitionGames: 0,
-            windows: [
-              {
-                from: '2027-03-01',
-                hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
-              }
-            ]
-          },
-          { exhibitionTeams: [] }
-        )
+        division({
+          regularGames: 2,
+          windows: [
+            {
+              from: '2027-03-01',
+              hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
+            }
+          ]
+        })
       ]
     })
     const preview: SchedulePreview = {
@@ -711,14 +823,34 @@ describe('api client scheduling setup', () => {
       fields: []
     }
     const { startsOn: _dropped, ...undated } = division
-    const { api } = client([preview, { ...preview, divisions: [undated] }])
-    expect((await api.schedulePreview('spv/1')).divisions[0].startsOn).equals(
-      '2027-03-01'
-    )
+    const stored = {
+      ...preview,
+      divisions: [
+        {
+          ...division,
+          participants: ['tem_a'],
+          exhibitionTeams: ['tem_x', 'tem_a']
+        }
+      ]
+    }
+    const { api } = client([
+      preview,
+      { ...preview, divisions: [undated] },
+      stored
+    ])
+    const [read] = (await api.schedulePreview('spv/1')).divisions
+    expect(read.startsOn).equals('2027-03-01')
+    // The key the server keeps for installed apps is not kept.
+    expect(read).not.have.property('exhibitionTeams')
     // An answer from a server that does not send it yet still reads.
     expect((await api.schedulePreview('spv/1')).divisions[0].startsOn).equals(
       undefined
     )
+    // A preview stored before M1 kept its flagged teams apart: they read
+    // as participants, once each.
+    expect(
+      (await api.schedulePreview('spv/1')).divisions[0].participants
+    ).deep.equals(['tem_a', 'tem_x'])
   })
 })
 
@@ -783,7 +915,7 @@ describe('api client schedule builds', () => {
 
   it('times the preparation and the upload, forwards the engine’s events, passes the limit and answers it', async () => {
     const heard: BuildEvent[] = []
-    const asked: EngineLimit[] = []
+    const asked: BuildLimit[] = []
     let sentRequest: EngineRequest | undefined
     let decision: string | undefined
     await withEngine(
@@ -1218,6 +1350,134 @@ describe('api client schedule builds', () => {
           'PUT',
           'DELETE'
         ])
+      }
+    )
+  })
+})
+
+describe('api client practice builds', () => {
+  const input = practiceDeviceFixture()
+  const preview = {
+    id: 'ppv/1',
+    leagueId: 'lea',
+    status: 'open',
+    teamNames: { hawks: 'Hawks' },
+    divisionNames: { spring: 'Spring' },
+    fieldNames: { north: 'North field' },
+    timezones: { spring: 'UTC' },
+    practices: [],
+    shortfalls: []
+  }
+  /** Runs `work` with the device's practice build replaced by `fake`. */
+  async function withDevice(
+    fake: (
+      input: PracticeInput,
+      session: BuildSession
+    ) => Promise<PracticeResult>,
+    work: () => Promise<void>
+  ): Promise<void> {
+    const path = require.resolve('./practiceScheduler/device')
+    const real = require.cache[path]
+    require.cache[path] = {
+      ...real,
+      exports: { buildDevicePractices: fake }
+    } as unknown as NodeJS.Module
+    try {
+      await work()
+    } finally {
+      if (real == null) Reflect.deleteProperty(require.cache, path)
+      else require.cache[path] = real
+    }
+  }
+
+  it('hands the device the session, and reports its practices between the preparation and the upload', async () => {
+    const heard: string[] = []
+    const limit: PracticeLimit = {
+      kind: 'limit',
+      stage: 'practices',
+      placed: 40,
+      week: 2,
+      weeks: 9,
+      solvedMs: 60_000
+    }
+    const asked: BuildLimit[] = []
+    const session: BuildSession = {
+      onProgress: event => {
+        heard.push(
+          event.kind === 'phase' || event.kind === 'phase-start'
+            ? `${event.kind} ${event.phase}`
+            : event.kind
+        )
+      },
+      onLimit: async state => {
+        asked.push(state)
+        return 'use'
+      },
+      signal: new AbortController().signal
+    }
+    let given: BuildSession | undefined
+    let answer: string | undefined
+    let limitMs: number | undefined
+    await withDevice(
+      async (sent, own) => {
+        given = own
+        limitMs = sent.solverLimitMs
+        own.onProgress?.({
+          kind: 'phase-start',
+          phase: 'practices',
+          detail: { week: 1, weeks: 9 }
+        })
+        answer = await own.onLimit?.(limit)
+        return { practices: [], shortfalls: [] }
+      },
+      async () => {
+        const { api } = client([
+          { id: 'ppv/1', input: { ...input, solverLimitMs: 130_000 } },
+          preview
+        ])
+        await api.buildPracticePreview('lea', ['spring'], session)
+      }
+    )
+    expect(given).equals(session)
+    expect(limitMs).equals(130_000)
+    expect(answer).equals('use')
+    expect(asked).deep.equals([limit])
+    expect(heard).deep.equals([
+      'phase-start preparing',
+      'phase preparing',
+      'phase-start practices',
+      'phase-start practices',
+      'phase practices',
+      'phase-start upload',
+      'phase upload'
+    ])
+  })
+
+  it('cancels on abort while the device places: nothing is sent, and the preparation is discarded', async () => {
+    const abort = new AbortController()
+    const heard: string[] = []
+    await withDevice(
+      async (_input, { signal }) => {
+        abort.abort()
+        expect(signal?.aborted).equals(true)
+        throw new Error('Practice build canceled')
+      },
+      async () => {
+        const { api, calls } = client([{ id: 'ppv/1', input }, {}])
+        const failure = await api
+          .buildPracticePreview('lea', ['spring'], {
+            signal: abort.signal,
+            onProgress: event => heard.push(event.kind)
+          })
+          .catch((error: unknown) => error)
+        expect(failure).instanceOf(EngineFailureError)
+        expect(failure).include({ failure: 'canceled' })
+        expect(calls.map(([method, url]) => `${method} ${url}`)).deep.equals([
+          'POST /api/v1/leagues/lea/practice-previews/preparations',
+          'DELETE /api/v1/practice-previews/ppv%2F1/preparation'
+        ])
+        // The practices never ended, and no upload began.
+        expect(heard).deep.equals(['phase-start', 'phase', 'phase-start'])
       }
     )
   })

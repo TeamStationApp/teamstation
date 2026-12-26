@@ -1,3 +1,15 @@
+import { FIELD_RANK } from '../../common/autoScheduler/fieldRanks'
+import {
+  INTERLEAGUE_GAMES,
+  MAX_CROSS_GROUPS,
+  MAX_RUN_LEAGUES
+} from '../../common/divisionScheduling'
+import {
+  MAX_SHARE_TEAMS,
+  PRACTICE_MINUTES,
+  WINDOW_PRACTICE
+} from '../../common/practiceSettings'
+import { TEAM_TINTS } from '../../common/teamTints'
 import { FIELD_SIZES, MAX_VENUE_USE_FIELDS } from '../../common/venues'
 import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
 
@@ -16,26 +28,57 @@ export const weeklyHours = {
   }
 }
 
+/** A division's priority on each field, for games or for practices. */
+const fieldRanks = (what: string): Record<string, unknown> => ({
+  type: 'object',
+  description: `The division’s priority on each field for ${what}, by field id; the higher number has the first claim. A field left out has 1. Omitted on update preserves the saved numbers.`,
+  additionalProperties: {
+    type: 'number',
+    minimum: FIELD_RANK.min,
+    maximum: FIELD_RANK.max,
+    description: 'With at most one decimal.'
+  }
+})
+
+/** What each practice date window sets for the practices in its dates. */
+const windowPractice = {
+  practiceMinutes: {
+    type: 'integer',
+    description: 'How long the window’s practices are.',
+    minimum: PRACTICE_MINUTES.min,
+    maximum: PRACTICE_MINUTES.max,
+    multipleOf: 30,
+    default: WINDOW_PRACTICE.practiceMinutes
+  },
+  sameSlot: {
+    type: 'boolean',
+    description: 'Prefer the same day, time and field each week.',
+    default: WINDOW_PRACTICE.sameSlot
+  },
+  shareTeams: {
+    type: 'integer',
+    description:
+      'How many other teams of the division may share one practice slot.',
+    minimum: 0,
+    maximum: MAX_SHARE_TEAMS,
+    default: WINDOW_PRACTICE.shareTeams
+  }
+}
+
+/** The same values for the whole division, as older apps read and send them. */
+function divisionWide(description: string): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(windowPractice).map(([name, schema]) => [
+      name,
+      { ...schema, deprecated: true, description }
+    ])
+  )
+}
+
 const practiceSettings = {
   type: 'object',
   properties: {
     fieldIds: { type: 'array', items: { type: 'string' }, default: [] },
-    practiceMinutes: {
-      type: 'integer',
-      minimum: 30,
-      maximum: 240,
-      multipleOf: 30,
-      default: 90
-    },
-    sameSlot: { type: 'boolean', default: true },
-    shareTeams: {
-      type: 'integer',
-      description:
-        'How many other teams of the division may share one practice slot.',
-      minimum: 0,
-      maximum: 4,
-      default: 0
-    },
     blocks: {
       type: 'array',
       maxItems: 20,
@@ -56,7 +99,8 @@ const practiceSettings = {
             description: 'Practice hours use 30-minute steps in local time.'
           },
           weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
-          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 }
+          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 },
+          ...windowPractice
         }
       }
     },
@@ -66,7 +110,54 @@ const practiceSettings = {
       maxItems: 366,
       default: []
     },
-    timedBlackouts: { ...timedBlackoutsSchema, default: [] }
+    timedBlackouts: { ...timedBlackoutsSchema, default: [] },
+    fieldRanks: fieldRanks('practices'),
+    teamPreferences: {
+      type: 'object',
+      description:
+        'Teams’ preferred practice times by team id, at most one a weekday. A team outside the division is dropped.',
+      additionalProperties: {
+        type: 'array',
+        maxItems: 7,
+        items: {
+          type: 'object',
+          required: ['weekday', 'on', 'start', 'end'],
+          properties: {
+            weekday: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 6,
+              description: '0 is Sunday.'
+            },
+            on: {
+              type: 'boolean',
+              description: 'Off keeps the time and prefers nothing.'
+            },
+            start: { type: 'string', pattern: '^\\d{2}:(00|30)$' },
+            end: {
+              type: 'string',
+              pattern: '^\\d{2}:(00|30)$',
+              description: 'After start; 24:00 is the day’s end.'
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * What a save takes: what it leaves out of a window keeps that of the stored
+ * window with the same first day, else takes the older division-wide value,
+ * and preferences and field priorities it leaves out stay as stored.
+ */
+const sentPractices = {
+  ...practiceSettings,
+  properties: {
+    ...practiceSettings.properties,
+    ...divisionWide(
+      'From apps before each window had its own: for the windows that leave it out and are new.'
+    )
   }
 }
 
@@ -74,13 +165,72 @@ export const savedPractices = {
   ...practiceSettings,
   required: [
     'fieldIds',
-    'practiceMinutes',
-    'sameSlot',
-    'shareTeams',
     'blocks',
     'blackouts',
-    'timedBlackouts'
+    'timedBlackouts',
+    'teamPreferences'
   ]
+}
+
+/** What a league's run takes in beside its own season: `CrossSchedule`. */
+export const crossSchedule = {
+  type: 'object',
+  description:
+    'The leagues added to the league’s next schedule, its division groups, and whether a game between divisions counts in both. Left out of it, leagues and groups are none and countInBoth is true.',
+  properties: {
+    leagues: {
+      type: 'array',
+      maxItems: MAX_RUN_LEAGUES - 1,
+      items: {
+        type: 'object',
+        required: ['leagueId', 'seasonId'],
+        properties: {
+          leagueId: { type: 'string' },
+          seasonId: {
+            type: 'string',
+            description:
+              'The season it is scheduled in: a league with none has no place in a run.'
+          }
+        }
+      }
+    },
+    groups: {
+      type: 'array',
+      maxItems: MAX_CROSS_GROUPS,
+      items: {
+        type: 'object',
+        required: [
+          'id',
+          'name',
+          'tint',
+          'divisionIds',
+          'interleagueGames',
+          'exhibition'
+        ],
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string', minLength: 1, maxLength: 60 },
+          tint: { type: 'string', enum: [...TEAM_TINTS] },
+          divisionIds: {
+            type: 'array',
+            minItems: 2,
+            uniqueItems: true,
+            items: { type: 'string' },
+            description: 'A division is in one group at most.'
+          },
+          interleagueGames: {
+            type: 'integer',
+            minimum: INTERLEAGUE_GAMES.min,
+            maximum: INTERLEAGUE_GAMES.max,
+            description:
+              'Each team’s games against the group’s other divisions.'
+          },
+          exhibition: { type: 'boolean' }
+        }
+      }
+    },
+    countInBoth: { type: 'boolean', default: true }
+  }
 }
 
 /** The Auto-Scheduler setup's paths, merged into `openApiDocument`. */
@@ -193,7 +343,8 @@ export function schedulingSetupPaths(
             hours: weeklyHours
           }
         }
-      }
+      },
+      fieldRanks: fieldRanks('games')
     }
   }
   const fieldIdString = { type: 'string' }
@@ -229,18 +380,28 @@ export function schedulingSetupPaths(
       byVenue: { type: 'boolean' }
     }
   }
-  const practiceResponse = (schema: unknown): unknown => ({
+  const practiceResponse = (schema: unknown): Record<number, unknown> => ({
     200: {
       description: 'The division’s saved practice settings.',
       content: { 'application/json': { schema } }
     },
     ...errors
   })
-  const practiceReadResponse = practiceResponse({
+  const answered = {
     ...savedPractices,
-    required: [...savedPractices.required, 'selectedFields'],
+    required: [...savedPractices.required, ...Object.keys(windowPractice)],
     properties: {
       ...practiceSettings.properties,
+      ...divisionWide(
+        'For apps from before each window had its own: the first window’s.'
+      )
+    }
+  }
+  const practiceReadResponse = practiceResponse({
+    ...answered,
+    required: [...answered.required, 'selectedFields'],
+    properties: {
+      ...answered.properties,
       selectedFields: {
         type: 'array',
         items: savedField,
@@ -277,7 +438,7 @@ export function schedulingSetupPaths(
   const setup = {
     200: {
       description:
-        '{ leagueId, divisionIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), divisions, fields }: the chosen divisions and fields, the fields added from other venues, none deleted, every division of the league with its settings, team counts, and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, ownerNames, the leagues whose claims on the venue count, by name, and byVenue, true while the field is its venue’s only live field and still named Main field, so the venue’s name alone names it'
+        '{ leagueId, divisionIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), divisions, fields, and from a GET crossSchedule }: the chosen divisions and fields, the fields added from other venues, none deleted, every division of the league, or of the season asked for, with its seasonId, its settings, team counts, practices (the fields it practises on, fieldIds, and its fieldRanks on them), and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, ownerNames, the leagues whose claims on the venue count, by name, and byVenue, true while the field is its venue’s only live field and still named Main field, so the venue’s name alone names it'
     },
     ...errors
   }
@@ -336,6 +497,35 @@ export function schedulingSetupPaths(
         }
       }
     },
+    '/leagues/{leagueId}/places/{placeId}/use': {
+      put: {
+        summary: 'Use a Google place for the league’s scheduling',
+        security: [{ bearer: [] }],
+        description:
+          'For a league admin, who need not claim the place. A place not yet in the venue registry joins it with its Main field and no claim, and that field joins the league’s added fields, both or neither. A place already registered is not added again: its Main field, or its first field by name, joins them. Repeating it changes nothing and answers the same ids. 404 for a place Google does not know, 409 for a venue that is already the league’s, 429 over the limit on Google lookups, and 503 when place lookup is not configured. Turn it off with PUT /leagues/{leagueId}/venues/{venueId}/use, which leaves the venue registered.',
+        parameters: [pathId('leagueId'), pathId('placeId')],
+        responses: {
+          200: {
+            description: 'The venue, and the field the league now uses.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['venueId', 'fieldId'],
+                  properties: {
+                    venueId: { type: 'string' },
+                    fieldId: { type: 'string' }
+                  }
+                }
+              }
+            }
+          },
+          ...errors,
+          429: errorResponse,
+          503: errorResponse
+        }
+      }
+    },
     '/divisions/{divisionId}/practice-settings': {
       get: {
         summary: 'Read a division’s practice settings',
@@ -347,12 +537,12 @@ export function schedulingSetupPaths(
         summary: 'Replace a division’s practice settings',
         security: [{ bearer: [] }],
         description:
-          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it.',
+          'For an admin of the division’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the division does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it. A window that leaves out its practice length, same day or sharing keeps those of the stored window with the same first day, else takes the division-wide value sent, else the default; teamPreferences and fieldRanks left out stay as stored. A division-wide value that differs from the one answered and would change no window is refused with 410, “Update the app or open TeamStation on the web…”.',
         parameters: [pathId('divisionId')],
         requestBody: jsonBody({
-          ...practiceSettings,
+          ...sentPractices,
           properties: {
-            ...practiceSettings.properties,
+            ...sentPractices.properties,
             addedFieldIds: {
               type: 'array',
               items: { type: 'string' },
@@ -361,7 +551,7 @@ export function schedulingSetupPaths(
             }
           }
         }),
-        responses: practiceResponse(savedPractices)
+        responses: { ...practiceResponse(answered), 410: errorResponse }
       }
     },
     '/divisions/{divisionId}/schedule-settings': {
@@ -447,8 +637,18 @@ export function schedulingSetupPaths(
       get: {
         summary: 'Read the league’s Auto-Scheduler setup',
         security: [{ bearer: [] }],
-        description: 'For a league admin.',
-        parameters: [pathId('leagueId')],
+        description:
+          'For a league admin. Its crossSchedule is what the league’s run takes in beside its own season, less any league the caller does not administer, any division that is gone or no longer in its league’s season of the run, and any group those leave with fewer than two divisions; leftLeagueIds, only when there are any, names the leagues of the run left out because the caller does not administer them.',
+        parameters: [
+          pathId('leagueId'),
+          {
+            name: 'seasonId',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'Only the divisions of this season of the league, by its id, or `none` for those in no season; omitted, every division.'
+          }
+        ],
         responses: setup
       },
       put: {
@@ -456,11 +656,24 @@ export function schedulingSetupPaths(
           'Choose the divisions and fields of the league’s next schedule',
         security: [{ bearer: [] }],
         description:
-          'For a league admin. Divisions must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every division of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
+          'For a league admin. With crossSchedule, alone in the body but for seasonId, saves what the run takes in beside the league’s own season and answers { crossSchedule } as sent. What a GET for that seasonId does not show the caller is kept: the leagues they do not administer, and the groups’ divisions outside the season. A league or group it does show and the body leaves out is removed. Otherwise: divisions must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every division of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
           oneOf: [
+            {
+              required: ['crossSchedule'],
+              maxProperties: 2,
+              not: {
+                anyOf: [
+                  { required: ['divisionIds'] },
+                  { required: ['fieldIds'] },
+                  { required: ['addedFieldIds'] },
+                  { required: ['removedFieldIds'] },
+                  { required: ['avoidHeadCoachConflicts'] }
+                ]
+              }
+            },
             { required: ['divisionIds', 'fieldIds'] },
             {
               required: ['avoidHeadCoachConflicts'],
@@ -475,6 +688,12 @@ export function schedulingSetupPaths(
             }
           ],
           properties: {
+            crossSchedule,
+            seasonId: {
+              type: ['string', 'null'],
+              description:
+                'The season whose divisions divisionIds chooses and the answered setup lists; null for the divisions in no season. The divisions chosen in the league’s other seasons stay chosen. With crossSchedule, the season it was read for. Omitted, every division.'
+            },
             divisionIds: {
               type: 'array',
               maxItems: 20,

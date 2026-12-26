@@ -6,7 +6,7 @@ import { afterEach, describe, it } from 'mocha'
 
 import type { HttpError } from '../../common/errors'
 import { weeklyWindow } from '../../common/windowPeriods'
-import { withQueryReplies } from '../../test/queryReplies'
+import { type QueryStep, withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as rights from '../groups/rights'
 import * as lookups from '../location/googleLookupLimits'
@@ -18,8 +18,10 @@ import {
   createField,
   deleteField,
   placeDetail,
+  searchVenues,
   updateField,
   updateVenue,
+  usePlace,
   venueDetail,
   type VenueServices
 } from './venues'
@@ -623,36 +625,616 @@ describe('the leagues that use a venue they do not own', () => {
     expect(owner.setupReads).deep.equals([])
   })
 
-  it('answers no use for a place not yet in the registry, which has no field to use', async () => {
+  it('answers each league the viewer runs, by name and with no field, for a place not yet in the registry', async () => {
     mock.method(rights, 'currentActor', async () => actor)
     mock.method(lookups, 'limitGoogleLookup', async () => undefined)
-    const heard = mock.method(ownership, 'venueRights', async () => ({
-      canEdit: false
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(['lea_c', 'lea_a']),
+      divisionIds: new Set(),
+      teamIds: new Set(),
+      isAdmin: false
     }))
-    const places = {
-      venueDetails: async (placeId: string) => ({
+    await withQueryReplies(
+      query => {
+        if (query.sql.startsWith('select "id" from "venues"')) return []
+        if (query.sql.includes('from "leagues"'))
+          return Object.entries(names)
+            .filter(([id]) => query.parameters.includes(id))
+            .map(([id, name]) => ({ id, name }))
+        // Neither league has a setup; nothing asks for the claims of no venue.
+        if (query.sql.includes('from "league_schedule_setups"')) return []
+        throw new Error(query.sql)
+      },
+      async db => {
+        const detail = await placeDetail(db, actor, 'google:demo', {
+          ...services,
+          places: demoPlaces(),
+          clock
+        })
+        expect(detail).deep.include({
+          id: null,
+          placeId: 'demo',
+          fields: [],
+          uses: [
+            { leagueId: 'lea_a', leagueName: 'Demo League A', fieldIds: [] },
+            { leagueId: 'lea_c', leagueName: 'Demo League C', fieldIds: [] }
+          ]
+        })
+      }
+    )
+  })
+})
+
+/** Google's answer for any place: Demo Park, each lookup told to `asked`. */
+function demoPlaces(
+  asked: (placeId: string) => void = () => undefined
+): GooglePlaces {
+  return {
+    venueDetails: async (placeId: string) => {
+      asked(placeId)
+      return {
         placeId,
         name: venue.name,
         address: venue.address,
         latitude: venue.latitude,
         longitude: venue.longitude,
         timezone: venue.timezone
-      })
-    } as unknown as GooglePlaces
+      }
+    }
+  } as unknown as GooglePlaces
+}
+
+describe('a league’s use of a Google place', () => {
+  const clock = { now: () => new Date('2027-03-01T12:00:00Z') }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  /**
+   * `usePlace` over a registry that holds the place as `known`, or not, with
+   * these live fields, the league listing `added` already: what happened in
+   * order, how many statements ran, what the league's setup was given, and
+   * the answer or the failure.
+   */
+  const run = async (
+    placeId: string,
+    world: {
+      known?: string
+      /** Someone else registered it after the first look. */
+      raced?: string
+      fields?: Array<{ id: string; name: string }>
+      added?: string[]
+      places?: GooglePlaces | null
+    }
+  ): Promise<{
+    steps: string[]
+    statements: number
+    listed?: unknown
+    answer?: { venueId: string; fieldId: string }
+    failure?: unknown
+    created: string
+  }> => {
+    mock.restoreAll()
+    const steps: string[] = []
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(lookups, 'limitGoogleLookup', async () => {
+      steps.push('limit')
+    })
+    let created = ''
+    let statements = 0
+    let listed: unknown
+    let answer: { venueId: string; fieldId: string } | undefined
+    let failure: unknown
+    let live = [...(world.fields ?? [])]
     await withQueryReplies(
       query => {
-        if (query.sql.startsWith('select "id" from "venues"')) return []
-        throw new Error(query.sql)
+        const { sql, parameters } = query
+        statements++
+        if (sql.includes('pg_advisory_xact_lock')) {
+          steps.push(`lock ${(parameters[0] as string[]).join()}`)
+          return []
+        }
+        if (sql.startsWith('select "id" from "venues"')) {
+          expect(parameters).deep.equals(['demo'])
+          const found =
+            world.known ??
+            (steps.includes('lock venue-place:demo') ? world.raced : undefined)
+          return found == null ? [] : [{ id: found }]
+        }
+        if (sql.startsWith('insert into "venues"')) {
+          created = parameters[0] as string
+          expect(parameters).includes('demo')
+          steps.push('venue')
+          return []
+        }
+        if (sql.startsWith('insert into venue_fields')) {
+          steps.push('main field')
+          if (live.length === 0)
+            live = [{ id: parameters[0] as string, name: 'Main field' }]
+          return []
+        }
+        if (sql.startsWith('select "id" from "venue_fields"')) {
+          // One row, by the database: Main field first, then by name.
+          expect(sql).matches(
+            /"deleted_at" is null order by "name" = \$\d+ desc, "name", "id" limit \$\d+$/
+          )
+          expect(parameters).includes('Main field')
+          return [...live]
+            .sort(
+              (a, b) =>
+                Number(a.name !== 'Main field') -
+                Number(b.name !== 'Main field') +
+                a.name.localeCompare(b.name) / 2
+            )
+            .slice(0, 1)
+            .map(({ id }) => ({ id }))
+        }
+        if (sql.startsWith('select * from "venue_claims"')) return []
+        if (sql.includes('from "venues" left join "venue_fields"'))
+          return live.map(each => ({ field_id: each.id }))
+        if (sql.startsWith('select "added_field_ids", "field_ids"'))
+          return [{ added_field_ids: world.added ?? [], field_ids: [] }]
+        if (sql.startsWith('insert into "league_schedule_setups"')) {
+          steps.push('setup')
+          listed = parameters.find(each => Array.isArray(each))
+          return []
+        }
+        if (sql.includes('from "leagues"'))
+          return [{ id: 'lea_one', name: 'Demo League' }]
+        // A claim, above all, is never written.
+        throw new Error(sql)
       },
       async db => {
-        const detail = await placeDetail(db, actor, 'google:demo', {
-          ...services,
-          places,
+        await usePlace(db, actor, placeId, 'lea_one', {
+          places:
+            world.places === null
+              ? undefined
+              : (world.places ??
+                demoPlaces(asked => {
+                  steps.push(`lookup ${asked}`)
+                })),
           clock
-        })
-        expect(detail).deep.include({ id: null, fields: [], uses: [] })
-        expect(heard.mock.calls[0].arguments[2]).equals(null)
+        }).then(
+          result => {
+            answer = result
+          },
+          (error: unknown) => {
+            failure = error
+          }
+        )
       }
     )
+    return { steps, statements, listed, answer, failure, created }
+  }
+
+  it('registers a new place after its lookup, with one Main field and no claim, and lists that field for the league', async () => {
+    const { steps, listed, answer, created } = await run('google:demo', {
+      added: ['fld_elsewhere']
+    })
+    expect(steps).deep.equals([
+      'limit',
+      'lookup demo',
+      'lock venue-place:demo',
+      'venue',
+      `lock venue:${created}`,
+      'main field',
+      'lock schedule-setup:lea_one',
+      'setup'
+    ])
+    expect(created).matches(/^ven_/)
+    expect(answer?.venueId).equals(created)
+    expect(answer?.fieldId).matches(/^fld_/)
+    expect(listed).deep.equals(['fld_elsewhere', answer!.fieldId])
+  })
+
+  it('takes the venue another person registered while it asked Google', async () => {
+    const { steps, answer } = await run('demo', {
+      raced: 'ven_first',
+      fields: [{ id: 'fld_main', name: 'Main field' }]
+    })
+    expect(steps).not.includes('venue')
+    expect(answer).deep.equals({ venueId: 'ven_first', fieldId: 'fld_main' })
+  })
+
+  it('uses a registered place with no lookup and none of the lookup limit, giving one with no field its Main field', async () => {
+    const { steps, answer, listed } = await run('demo', { known: 'ven_known' })
+    expect(steps).deep.equals([
+      'lock venue:ven_known',
+      'main field',
+      'lock schedule-setup:lea_one',
+      'setup'
+    ])
+    expect(answer?.venueId).equals('ven_known')
+    expect(listed).deep.equals([answer!.fieldId])
+  })
+
+  it('lists a venue’s Main field when it has several, otherwise its first by name, once', async () => {
+    const north = { id: 'fld_north', name: 'North Diamond' }
+    const south = { id: 'fld_south', name: 'South Diamond' }
+    const main = { id: 'fld_main', name: 'Main field' }
+    for (const [fields, chosen] of [
+      [[north, main, south], 'fld_main'],
+      [[south, north], 'fld_north']
+    ] as const) {
+      const { answer, listed } = await run('demo', {
+        known: 'ven_known',
+        fields: [...fields],
+        added: [chosen]
+      })
+      expect(answer).deep.equals({ venueId: 'ven_known', fieldId: chosen })
+      expect(listed).deep.equals([chosen])
+    }
+  })
+
+  it('makes as many statements for a venue of twenty fields as for one', async () => {
+    const fields = Array.from({ length: 20 }, (unused, i) => ({
+      id: `fld_${i}`,
+      name: `Field ${String(i).padStart(2, '0')}`
+    }))
+    const one = await run('demo', {
+      known: 'ven_known',
+      fields: fields.slice(0, 1)
+    })
+    const twenty = await run('demo', { known: 'ven_known', fields })
+    expect(twenty.statements).equals(one.statements)
+  })
+
+  it('answers 503 with no place provider, writing nothing', async () => {
+    const { failure, steps, statements } = await run('demo', { places: null })
+    expect(failure).deep.include({
+      code: 'unavailable',
+      message: 'Place lookup is not configured'
+    })
+    expect(steps).deep.equals([])
+    // The one read that found no such venue.
+    expect(statements).equals(1)
+  })
+})
+
+describe('a search of the registry and of Google', () => {
+  const clock = { now: () => new Date('2027-03-01T12:00:00Z') }
+  const park = (
+    id: string,
+    name: string,
+    latitude = 40
+  ): Record<string, unknown> => ({
+    ...venue,
+    id: `ven_${id}`,
+    google_place_id: id,
+    name,
+    latitude
+  })
+  const claim = (
+    id: string,
+    leagueId: string,
+    status = 'approved'
+  ): Record<string, unknown> => ({
+    id: `vcl_${id}_${leagueId}`,
+    venue_id: `ven_${id}`,
+    league_id: leagueId,
+    kind: 'claim',
+    requested_by: 'usr_one',
+    status,
+    requested_at: new Date('2027-02-28T12:00:00Z'),
+    approves_at: new Date('2027-03-07T12:00:00Z'),
+    decided_by: null,
+    decided_at: null
+  })
+  const leagues = [
+    { id: 'lea_mine', name: 'Demo League Mine' },
+    { id: 'lea_other', name: 'Demo League Other' }
+  ]
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  /** What someone who runs `lea_mine` is listed, and what Google was asked. */
+  const run = async (
+    search: Parameters<typeof searchVenues>[2],
+    steps: QueryStep[],
+    /** Google's answer: the ids it finds, or its failure. */
+    google: string[] | Error = [],
+    limited?: Error
+  ): Promise<{
+    items: Awaited<ReturnType<typeof searchVenues>>
+    asked: unknown[][]
+  }> => {
+    mock.restoreAll()
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(['lea_mine']),
+      divisionIds: new Set(),
+      teamIds: new Set(),
+      isAdmin: false
+    }))
+    mock.method(lookups, 'limitGoogleLookup', async () => {
+      if (limited != null) throw limited
+    })
+    const asked: unknown[][] = []
+    const places: GooglePlaces = {
+      ...demoPlaces(),
+      eventPlaces: async (...request) => {
+        asked.push(request)
+        if (google instanceof Error) throw google
+        return google.map(id => ({
+          id: `google:${id}`,
+          name: id === 'nameless' ? null : `Google ${id}`,
+          address: `${id} Example Way`
+        }))
+      }
+    }
+    let items: Awaited<ReturnType<typeof searchVenues>> = []
+    await withQueryReplies(steps, async db => {
+      items = await searchVenues(db, actor, search, {
+        ...services,
+        places,
+        clock
+      })
+    })
+    return { items, asked }
+  }
+  const ids = (items: Awaited<ReturnType<typeof searchVenues>>): string[] =>
+    items.map(item => item.id ?? item.placeId)
+
+  it('lists a registered place that Google alone matched as the registry’s venue, once, in three reads', async () => {
+    const { items, asked } = await run(
+      { query: ' 50%_park ' },
+      [
+        [
+          'ilike',
+          [],
+          query => {
+            // The words stand for themselves, not for a pattern.
+            expect(query.parameters).includes('%50\\%\\_park%')
+          }
+        ],
+        [
+          '"google_place_id" in',
+          [park('demo', 'Demo Park')],
+          query => {
+            expect(query.parameters).deep.equals(['demo', 'nameless'])
+          }
+        ],
+        ['from "venue_claims"', []]
+      ],
+      ['demo', 'nameless']
+    )
+    expect(asked).deep.equals([
+      ['50%_park', 'venue', { limit: 20, near: undefined }]
+    ])
+    expect(items).deep.equals([
+      {
+        id: 'ven_demo',
+        placeId: 'demo',
+        name: 'Demo Park',
+        address: venue.address,
+        owners: [],
+        pendingClaim: false,
+        claimed: false,
+        group: 'unclaimed',
+        league: false,
+        distanceKm: null
+      },
+      {
+        id: null,
+        placeId: 'nameless',
+        name: 'nameless Example Way',
+        address: 'nameless Example Way',
+        owners: [],
+        pendingClaim: false,
+        claimed: false,
+        group: 'unclaimed',
+        league: false,
+        distanceKm: null
+      }
+    ])
+  })
+
+  it('sorts it among the venues the words match: the person’s own, then claimed, then unclaimed, nearest first', async () => {
+    const { items } = await run(
+      { query: 'park', near: { latitude: 40, longitude: -75 } },
+      [
+        [
+          'ilike',
+          [
+            park('far', 'Park Far', 42),
+            park('near', 'Park Near', 41),
+            park('other', 'Park Other')
+          ]
+        ],
+        [
+          '"google_place_id" in',
+          [park('mine', 'Demo Mine', 44)],
+          query => {
+            // One the words matched already is not read again.
+            expect(query.parameters).deep.equals(['mine', 'new'])
+          }
+        ],
+        [
+          'from "venue_claims"',
+          [
+            claim('other', 'lea_other'),
+            claim('mine', 'lea_mine'),
+            claim('far', 'lea_other', 'pending')
+          ]
+        ],
+        ['from "leagues"', leagues]
+      ],
+      ['mine', 'near', 'new']
+    )
+    expect(ids(items)).deep.equals([
+      'ven_mine',
+      'ven_other',
+      'ven_near',
+      'ven_far',
+      'new'
+    ])
+    expect(items.map(item => item.group)).deep.equals([
+      'yours',
+      'claimed',
+      'unclaimed',
+      'unclaimed',
+      'unclaimed'
+    ])
+    expect(items[0].owners.map(owner => owner.name)).deep.equals([
+      'Demo League Mine'
+    ])
+    // A first claim still waiting leaves its venue unclaimed.
+    expect(items[3]).include({ claimed: false, pendingClaim: true })
+    expect(items[1].distanceKm).equals(0)
+    expect(items[2].distanceKm).within(111, 112)
+  })
+
+  it('lists a registered place that Google alone matched in a search of some leagues’ venues, first when it is theirs', async () => {
+    const { items } = await run(
+      { query: 'park', leagueIds: ['lea_mine'] },
+      [
+        ['ilike', [{ ...park('mine', 'Demo Mine'), of_leagues: true }]],
+        [
+          '"google_place_id" in',
+          [
+            { ...park('other', 'Park Other'), of_leagues: false },
+            { ...park('used', 'Park Used'), of_leagues: true }
+          ],
+          query => {
+            expect(query.sql).includes('as "of_leagues"')
+          }
+        ],
+        ['from "venue_claims"', [claim('mine', 'lea_mine')]],
+        ['from "leagues"', leagues]
+      ],
+      ['other', 'used', 'new']
+    )
+    expect(items.map(item => [item.id, item.league])).deep.equals([
+      ['ven_mine', true],
+      ['ven_used', true],
+      ['ven_other', false],
+      [null, false]
+    ])
+  })
+
+  it('answers the words’ own matches when Google fails or its limit is reached', async () => {
+    for (const [google, limited] of [
+      [new Error('no answer'), undefined],
+      [['demo'], new Error('Too many lookups')]
+    ] as const) {
+      const { items, asked } = await run(
+        { query: 'park' },
+        [
+          ['ilike', [park('text', 'Park Text')]],
+          ['from "venue_claims"', []]
+        ],
+        google instanceof Error ? google : [...google],
+        limited
+      )
+      expect(ids(items)).deep.equals(['ven_text'])
+      expect(asked.length).equals(limited == null ? 1 : 0)
+    }
+  })
+
+  it('with no words lists the claimed venues alone and does not ask Google', async () => {
+    const { items, asked } = await run({}, [
+      [
+        'from "venues"',
+        [
+          park('waiting', 'Park Waiting'),
+          park('b', 'Park B'),
+          park('a', 'Park A')
+        ]
+      ],
+      [
+        'from "venue_claims"',
+        [
+          claim('waiting', 'lea_other', 'pending'),
+          claim('b', 'lea_other'),
+          claim('a', 'lea_other')
+        ]
+      ],
+      ['from "leagues"', leagues]
+    ])
+    expect(ids(items)).deep.equals(['ven_a', 'ven_b'])
+    expect(asked).deep.equals([])
+  })
+})
+
+describe('the list of venues for one league', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  const listed = async (
+    query: string | undefined,
+    scopes: { leagueIds: string[]; isAdmin?: boolean }
+  ): Promise<{
+    sql: string
+    parameters: readonly unknown[]
+    items: Array<[string | null, boolean, string]>
+  }> => {
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(scopes.leagueIds),
+      isAdmin: scopes.isAdmin === true
+    }))
+    mock.method(ownership, 'liveClaims', async () => [])
+    mock.method(ownership, 'describeClaims', async () => ({
+      owners: [],
+      claims: []
+    }))
+    const read = { sql: '', parameters: [] as readonly unknown[] }
+    let items: Array<[string | null, boolean, string]> = []
+    await withQueryReplies(
+      q => {
+        read.sql = q.sql
+        read.parameters = q.parameters
+        return [
+          { ...venue, id: 'ven_a', name: 'A Park' },
+          { ...venue, id: 'ven_used', name: 'Used Park', of_leagues: true }
+        ]
+      },
+      async db => {
+        items = (
+          await searchVenues(
+            db,
+            actor,
+            { query, leagueIds: ['lea_e'] },
+            services
+          )
+        ).map(item => [item.id, item.league, item.group])
+      }
+    )
+    // Mocked again by the next call, a mock would outlive `restoreAll`.
+    mock.restoreAll()
+    return { ...read, items }
+  }
+
+  it('is what it claims or uses, alone, with no search', async () => {
+    const { sql, parameters, items } = await listed('', {
+      leagueIds: ['lea_e']
+    })
+    expect(sql).includes('from venue_claims')
+    expect(sql).includes('added_field_ids || field_ids')
+    expect(sql).not.includes('ilike')
+    expect(parameters).deep.equals([['lea_e'], ['lea_e']])
+    expect(items.map(([, league]) => league)).deep.equals([true, true])
+  })
+
+  it('leads the matches of a search, whoever claimed the others', async () => {
+    const { sql, items } = await listed('park', { leagueIds: ['lea_e'] })
+    expect(sql).includes('ilike')
+    expect(sql).includes('order by "of_leagues" desc')
+    expect(sql).includes('limit')
+    expect(items).deep.equals([
+      ['ven_used', true, 'unclaimed'],
+      ['ven_a', false, 'unclaimed']
+    ])
+  })
+
+  it('shows what a league uses only to its administrators', async () => {
+    expect(
+      (await listed('', { leagueIds: ['lea_other'] })).parameters
+    ).deep.equals([['lea_e'], []])
+    expect(
+      (await listed('', { leagueIds: [], isAdmin: true })).parameters
+    ).deep.equals([['lea_e'], ['lea_e']])
   })
 })

@@ -28,7 +28,10 @@ const block = {
   until: '2027-03-07',
   hours,
   weekdayPractices: 1,
-  weekendPractices: 0
+  weekendPractices: 0,
+  practiceMinutes: 90,
+  sameSlot: true,
+  shareTeams: 0
 }
 const p = {
   key: 'one',
@@ -50,12 +53,10 @@ const snapshot: calendars.PracticeSnapshot = {
         timezone: 'UTC',
         settings: {
           fieldIds: ['f'],
-          sameSlot: true,
-          shareTeams: 0,
-          practiceMinutes: 90,
           blocks: [block],
           blackouts: [],
-          timedBlackouts: []
+          timedBlackouts: [],
+          teamPreferences: {}
         }
       }
     ],
@@ -121,6 +122,7 @@ describe('practice previews and publication', () => {
     await withQueryReplies(
       q => {
         if (q.sql.includes('pg_advisory_xact_lock')) return []
+        if (q.sql.includes('from "seasons"')) return [{ id: 'szn' }]
         if (q.sql.startsWith('delete from "practice_previews"')) {
           expect(q.parameters).includes('building')
           used.push('sweep')
@@ -162,6 +164,87 @@ describe('practice previews and publication', () => {
       }
     )
     expect(used).deep.equals(['sweep', 'prepare'])
+  })
+  it('refuses a league with no season before it reads its calendars', async () => {
+    const read = mock.method(calendars, 'practiceInput', async () => snapshot)
+    await withQueryReplies(
+      q => {
+        expect(q.sql).includes('from "seasons"')
+        expect(q.parameters[0]).equals('l')
+        return []
+      },
+      async db => {
+        await assert.rejects(
+          preparePracticePreview(db, actor, 'l', ['s'], clock),
+          {
+            status: 400,
+            message: 'Every league in a schedule needs a season of its own'
+          }
+        )
+      }
+    )
+    expect(read.mock.callCount()).equals(0)
+  })
+  it('gives the device a time limit sized to its practices, or a test server the league’s own', async () => {
+    // Forty teams wanting two weekday practices a week over five weeks: 400.
+    const [division] = snapshot.input.divisions
+    const busy: calendars.PracticeSnapshot = {
+      ...snapshot,
+      input: {
+        ...snapshot.input,
+        divisions: [
+          {
+            ...division,
+            teamIds: Array.from({ length: 40 }, (_, n) => `t${n}`),
+            practiceDates: {},
+            settings: {
+              ...division.settings,
+              blocks: [
+                {
+                  ...division.settings.blocks[0],
+                  from: '2027-03-01',
+                  until: '2027-04-04',
+                  weekdayPractices: 2,
+                  weekendPractices: 0
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+    mock.method(calendars, 'practiceInput', async () => busy)
+    let own: number | null = 3000
+    const limit = async (testSettings?: boolean): Promise<unknown> => {
+      let prepared: number | undefined
+      await withQueryReplies(
+        q => {
+          if (q.sql.includes('from "seasons"')) return [{ id: 'szn' }]
+          if (!q.sql.includes('"league_schedule_setups"')) return []
+          // Only a test server reads it.
+          expect(testSettings).equals(true)
+          expect(q.parameters).deep.equals(['l'])
+          return [{ solver_limit_ms: own }]
+        },
+        async db => {
+          const { input } = await preparePracticePreview(
+            db,
+            actor,
+            'l',
+            ['s'],
+            clock,
+            testSettings == null ? undefined : { testSettings }
+          )
+          prepared = input.solverLimitMs
+        }
+      )
+      return prepared
+    }
+    expect(await limit()).equals(130_000)
+    expect(await limit(false)).equals(130_000)
+    expect(await limit(true)).equals(3000)
+    own = null
+    expect(await limit(true)).equals(130_000)
   })
   it('validates completed placements, discards the previous open result, and recognizes a retry', async () => {
     let stage: typeof open | typeof building = building
@@ -248,8 +331,17 @@ describe('practice previews and publication', () => {
       startAt: '2027-03-01T17:30:00.000Z',
       endAt: '2027-03-01T19:00:00.000Z'
     }
+    // The next week's window shares a slot with more teams, and has no say
+    // over this week's.
+    const windows = {
+      blocks: [
+        { ...block, shareTeams: 2 },
+        { ...block, from: '2027-03-08', until: '2027-03-14', shareTeams: 4 }
+      ]
+    }
     const shared = (
-      fieldBusy: calendars.PracticeSnapshot['input']['fieldBusy']
+      fieldBusy: calendars.PracticeSnapshot['input']['fieldBusy'],
+      settings: object = windows
     ): typeof open => ({
       ...open,
       result: { practices: [p, second], shortfalls: [] },
@@ -263,7 +355,7 @@ describe('practice previews and publication', () => {
               teamIds: ['t', 'u'],
               settings: {
                 ...snapshot.input.divisions[0].settings,
-                shareTeams: 2
+                ...settings
               }
             }
           ],
@@ -280,7 +372,7 @@ describe('practice previews and publication', () => {
       async db => {
         // The first practice joins two published practices of its division in
         // its slot, once each, and not the one of another division there.
-        row = shared([
+        const holds = [
           {
             fieldId: 'f',
             start,
@@ -316,9 +408,20 @@ describe('practice previews and publication', () => {
             divisionId: 's',
             teamId: 'z'
           }
-        ])
+        ]
+        row = shared(holds)
         const joined = await practicePreviewFor(db, actor, 'p')
         expect(joined.joinedTeamIds).deep.equals({ one: ['v', 'w'] })
+        // A preview prepared before windows had their own share holds one for
+        // the division.
+        const { from, until, weekdayPractices, weekendPractices } = block
+        row = shared(holds, {
+          shareTeams: 1,
+          blocks: [{ from, until, hours, weekdayPractices, weekendPractices }]
+        })
+        expect(
+          (await practicePreviewFor(db, actor, 'p')).joinedTeamIds
+        ).deep.equals({ one: ['v'] })
         expect(joined).not.have.property('fieldBusy')
         expect(JSON.stringify(joined)).not.includes('"y"')
         // Games and other divisions' practices hold the field whole: nothing

@@ -6,9 +6,51 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle
+} from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
+import { useTick } from './useTick'
+
+/**
+ * The box both draw. Its first draw stands; a check fades its fill, border
+ * and mark in, an uncheck out. Drawn again only as it is checked or not, so
+ * a list of them draws the one that changed.
+ */
+const CheckMark = React.memo(function CheckMark({
+  checked
+}: {
+  checked: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { progress, marked } = useTick(checked)
+  const off = theme.secondaryTextColor
+  const on = theme.primaryButtonColor
+  const boxStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      progress.value,
+      [0, 1],
+      ['transparent', on]
+    ),
+    borderColor: interpolateColor(progress.value, [0, 1], [off, on])
+  }))
+  const markStyle = useAnimatedStyle(() => ({ opacity: progress.value }))
+  return (
+    <Animated.View testID="check-box" style={[styles.box, boxStyle]}>
+      {marked && (
+        <Animated.View style={markStyle}>
+          <ButtonIcon name="check">
+            <Text style={styles.mark}>✓</Text>
+          </ButtonIcon>
+        </Animated.View>
+      )}
+    </Animated.View>
+  )
+})
 
 /**
  * A row that is checked or not: one of several that may each be chosen, or,
@@ -60,13 +102,7 @@ export function CheckRow({
         : {})}
       style={styles.row}
     >
-      <View style={[styles.box, checked && styles.boxOn]}>
-        {checked && (
-          <ButtonIcon name="check">
-            <Text style={styles.mark}>✓</Text>
-          </ButtonIcon>
-        )}
-      </View>
+      <CheckMark checked={checked} />
       <View style={styles.text}>
         <Text style={styles.label}>{label}</Text>
         {detail != null && <Text style={styles.detail}>{detail}</Text>}
@@ -101,13 +137,7 @@ export function CheckBox({
       hitSlop={8}
       style={styles.boxTarget}
     >
-      <View style={[styles.box, checked && styles.boxOn]}>
-        {checked && (
-          <ButtonIcon name="check">
-            <Text style={styles.mark}>✓</Text>
-          </ButtonIcon>
-        )}
-      </View>
+      <CheckMark checked={checked} />
     </Pressable>
   )
 }
@@ -122,20 +152,18 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     gap: theme.rem(0.75),
     minHeight: theme.rem(3),
-    paddingHorizontal: theme.rem(1)
+    paddingHorizontal: theme.rem(1),
+    // Clear of the row's edges once its words wrap; one line leaves it at its
+    // least height.
+    paddingVertical: theme.rem(0.25)
   },
   box: {
     width: theme.rem(1.375),
     height: theme.rem(1.375),
     borderRadius: theme.rem(0.375),
     borderWidth: 2,
-    borderColor: theme.secondaryTextColor,
     alignItems: 'center' as const,
     justifyContent: 'center' as const
-  },
-  boxOn: {
-    borderColor: theme.primaryButtonColor,
-    backgroundColor: theme.primaryButtonColor
   },
   mark: {
     fontFamily: theme.boldTextFont,

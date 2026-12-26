@@ -4,7 +4,6 @@ import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import { addDays } from '../../common/calendarDates'
-import { buildPractices } from '../../common/practiceScheduler/buildPractices'
 import type { PracticeResult } from '../../common/practiceScheduler/types'
 import { wallInstant } from '../../common/weeklyHours'
 import { migrations } from '../../migrate/migrations'
@@ -14,13 +13,16 @@ import {
   testDatabaseUrl
 } from '../../migrate/testDatabase'
 import { DIVISION_TIMEZONE } from '../../test/autoSchedulerFixture'
+import { buildPractices } from '../../test/practiceSolver'
 import { type Database, makeDatabase } from '../db/database'
 import { type FixtureManifest, makeNonce } from '../dev/fixtures/accounts'
 import { runAutoSchedulerDivision } from '../dev/fixtures/autoSchedulerDivision'
+import { DIVISIONS, runPilotPractices } from '../dev/fixtures/pilotPractices'
 import {
   practiceCalendar,
   practiceStartsOn
 } from '../dev/fixtures/practiceCalendar'
+import { TIMEZONE } from '../dev/fixtures/runLeagues'
 import {
   completePracticePreview,
   preparePracticePreview,
@@ -99,11 +101,13 @@ describe('practices shared by the teams of a division', function () {
             until: on('2027-03-21'),
             hours: [{ weekday: 1, start: '16:00', end: '17:30' }],
             weekdayPractices: 1,
-            weekendPractices: 0
+            weekendPractices: 0,
+            practiceMinutes: 90,
+            sameSlot: true,
+            shareTeams: 2
           }
         ]),
-        blackouts: [],
-        share_teams: 2
+        blackouts: []
       })
       .where('division_id', '=', division)
       .execute()
@@ -374,5 +378,101 @@ describe('practices shared by the teams of a division', function () {
         .where('league_id', '=', ids.neighbourLeague)
         .execute()
     }
+  })
+
+  it('places every wanted practice of a league of forty teams on four fields: the count a weekly solver must match', async () => {
+    const pilot = await runPilotPractices({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    const actor = {
+      userId: pilot.accounts.admin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const divisions = DIVISIONS.map(name => pilot.ids[name])
+    const teamsOf = async (division: string): Promise<string[]> =>
+      (
+        await the()
+          .selectFrom('division_teams')
+          .select('team_id')
+          .where('division_id', '=', pilot.ids[division])
+          .orderBy('team_id')
+          .execute()
+      ).map(row => row.team_id)
+    /** Builds the league, checks the count and each week's solves. */
+    const build = async (label: string): Promise<PracticeResult> => {
+      const { input } = await preparePracticePreview(
+        the(),
+        actor,
+        pilot.ids.league,
+        divisions
+      )
+      const solves: number[] = []
+      const built = buildPractices(input, solves)
+      // Five divisions of eight teams, two practices a week for twelve weeks.
+      expect(built.practices).length(960)
+      expect(built.shortfalls).deep.equals([])
+      expect(solves).length(12)
+      expect(Math.max(...solves)).at.most(10)
+      const onLent1 = DIVISIONS.map(name => {
+        const placed = built.practices.filter(
+          p => p.divisionId === pilot.ids[name] && p.fieldId === pilot.ids.lent1
+        )
+        return `${name} ${placed.length}`
+      })
+      console.log(
+        `practice-pilot-solve ${label}: ${built.practices.length} practices, ${built.shortfalls.length} shortfalls; solves by week ${solves.join(', ')}; on Lent1 ${onLent1.join(', ')}`
+      )
+      return built
+    }
+    const on = (built: PracticeResult, division: string): number =>
+      built.practices.filter(
+        p =>
+          p.divisionId === pilot.ids[division] && p.fieldId === pilot.ids.lent1
+      ).length
+    await build('plain')
+
+    // Juniors have the highest number on Lent1, then AA.
+    for (const [division, rank] of [
+      ['Juniors', 5],
+      ['AA', 4]
+    ] as const)
+      await the()
+        .updateTable('division_practice_settings')
+        .set({ field_ranks: JSON.stringify({ [pilot.ids.lent1]: rank }) })
+        .where('division_id', '=', pilot.ids[division])
+        .execute()
+    const [juniors] = await teamsOf('Juniors')
+    await the()
+      .updateTable('division_practice_settings')
+      .set({
+        team_preferences: JSON.stringify({
+          [juniors]: [2, 4].map(weekday => ({
+            weekday,
+            on: true,
+            start: '17:00',
+            end: '19:00'
+          }))
+        })
+      })
+      .where('division_id', '=', pilot.ids.Juniors)
+      .execute()
+    const ranked = await build('ranked')
+    // Lent1's twenty hours, two teams in each, hold every Juniors and every AA
+    // practice; no other division has a number there, so none is on it.
+    expect(on(ranked, 'Juniors')).equals(16 * 12)
+    expect(on(ranked, 'AA')).equals(16 * 12)
+    // Tuesdays and Thursdays from 5 to 7 PM, free on Lent1 every week.
+    const local = new Intl.DateTimeFormat('en-US', {
+      timeZone: TIMEZONE,
+      weekday: 'short',
+      hour: 'numeric'
+    })
+    const theirs = ranked.practices.filter(p => p.teamId === juniors)
+    expect(theirs).length(24)
+    for (const { startAt } of theirs)
+      expect(local.format(new Date(startAt))).matches(/^(Tue|Thu),? [56] PM$/)
   })
 })

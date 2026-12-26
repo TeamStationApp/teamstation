@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
+import { HttpError } from '../../common/errors'
 import { eventLocalFields } from '../../common/eventTime'
 import { makeId } from '../../common/ids'
 import {
@@ -18,11 +19,17 @@ import {
   forceDivisionZone,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
+import { actor } from '../../test/groupFixtures'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
+import { preparePracticePreview } from '../autoScheduler/practices'
+
+const NEEDS_SEASON = 'Every league in a schedule needs a season of its own'
 
 describe('schedule preview routes', function () {
   this.timeout(240000)
   let w: SchedulerWorld
+  // The current app says its engine takes the run input without exhibition
+  // games; a body that is not an object is sent as it is.
   const build = async (
     body: unknown,
     user = 101
@@ -31,7 +38,9 @@ describe('schedule preview routes', function () {
       user,
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      body
+      typeof body === 'object' && body !== null
+        ? { supportsRunInput: true, ...body }
+        : body
     )
   const edit = async (
     previewId: string,
@@ -66,6 +75,7 @@ describe('schedule preview routes', function () {
       const reply = await w.call<{
         details: { stale: Array<{ gameKey: string }> }
       }>(101, 'POST', path, {
+        supportsRunInput: true,
         mode: 'partial',
         fromPreviewId: built.body.id,
         option: 0
@@ -189,6 +199,31 @@ describe('schedule preview routes', function () {
     }
   })
 
+  it('builds nothing for a league with no season, games or practices', async () => {
+    const { f } = w.fx
+    await f.h.db
+      .deleteFrom('seasons')
+      .where('league_id', '=', f.leagueA)
+      .execute()
+    // Its division, in no season, is chosen still.
+    const refused = await build({ mode: 'full', existing: 'workAround' })
+    expect(refused.status).equals(400)
+    expect(JSON.stringify(refused.body)).includes(NEEDS_SEASON)
+    let practices: unknown
+    try {
+      await preparePracticePreview(f.h.db, actor(101), f.leagueA, [f.divisionA])
+    } catch (error) {
+      practices = error
+    }
+    expect(practices).instanceOf(HttpError).includes({ status: 400 })
+    expect(String(practices)).includes(NEEDS_SEASON)
+    const made = await f.h.db
+      .selectFrom('schedule_previews')
+      .select('id')
+      .execute()
+    expect(made).deep.equals([])
+  })
+
   it('is for the league’s admins only, and checks what it is sent', async () => {
     expect((await build({ mode: 'full' }, 102)).status).equals(403)
     expect(
@@ -200,7 +235,15 @@ describe('schedule preview routes', function () {
         )
       ).status
     ).equals(403)
+    // An installed app from before exhibition games left the Auto-Scheduler
+    // sends no supportsRunInput, and is told to update.
+    const refused = await build({ mode: 'full', supportsRunInput: false })
+    expect(refused.status).equals(410)
+    expect(JSON.stringify(refused.body)).includes(
+      'Update the app or open TeamStation on the web to build schedules.'
+    )
     for (const bad of [
+      // Not an object: refused before the app's version is read.
       'full',
       { mode: 'some' },
       { mode: 'full', existing: 'keep' },
@@ -565,7 +608,7 @@ describe('schedule preview routes', function () {
       const response = await w.fx.f.h.request(
         'POST',
         `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-        { mode: 'full', existing: 'workAround' },
+        { supportsRunInput: true, mode: 'full', existing: 'workAround' },
         101
       )
       expect(response.status).equals(201)
@@ -586,9 +629,10 @@ describe('schedule preview routes', function () {
         .select('id')
         .where('id', '=', id)
         .executeTakeFirst()) != null
-    // Two minutes, unless this test server is given the league's own.
+    // The least, a minute, for a build of few games, unless this test server
+    // is given the league's own.
     const first = await prepare()
-    expect(first.solverLimitMs).equals(120000)
+    expect(first.solverLimitMs).equals(60000)
     await w.fx.f.h.db
       .updateTable('league_schedule_setups')
       .set({ solver_limit_ms: 3000 })
@@ -613,7 +657,7 @@ describe('schedule preview routes', function () {
     const response = await w.fx.f.h.request(
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'workAround' },
+      { supportsRunInput: true, mode: 'full', existing: 'workAround' },
       101
     )
     const prepared = asPreparedPreview(await response.json())
@@ -637,7 +681,7 @@ describe('schedule preview routes', function () {
     const bad = await w.fx.f.h.request(
       'POST',
       `/leagues/${w.fx.f.leagueA}/schedule-previews/preparations`,
-      { mode: 'full', existing: 'workAround' },
+      { supportsRunInput: true, mode: 'full', existing: 'workAround' },
       101
     )
     const next = asPreparedPreview(await bad.json())

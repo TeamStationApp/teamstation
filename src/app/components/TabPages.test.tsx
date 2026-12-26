@@ -165,6 +165,25 @@ describe('tab pages', function () {
       expect(translationOf(frame('stats')!).x).equals(0)
     })
 
+    it('cuts a sticky page without scrolling it, and not at all under reduced motion', async function () {
+      const sticky = (
+        <TabPages page="schedule" index={0} sticky>
+          <Page name="schedule" />
+        </TabPages>
+      )
+      const cut = (): string =>
+        getComputedStyle(frame('schedule')!.parentElement!).overflowY
+      await render(sticky)
+      expect(cut()).equals('clip')
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      host.remove()
+      await render(sticky, true)
+      expect(cut()).equals('visible')
+    })
+
     it('keeps the pages’ nodes in place when a pill is reversed mid-slide', async function () {
       await render(pages('videos', 0))
       await render(pages('team', 2))
@@ -330,6 +349,20 @@ describe('tab pages', function () {
       expect(frame('past')!.dataset.pageRole).equals('top')
       expect(spinning('past')).equals(false)
       expect(mounts.get('past')).equals(1)
+    })
+
+    it('hides what has faded in on a page it keeps too, until it is back', async function () {
+      await render(kept('upcoming', 0))
+      const inside = frame('upcoming')!.querySelector<HTMLElement>('*')!
+      // As Reanimated leaves a view that has faded in.
+      inside.style.visibility = 'initial'
+      expect(getComputedStyle(inside).visibility).equals('visible')
+      await render(kept('past', 1))
+      await advance(PAGE_MS + 32)
+      expect(frame('upcoming')!.dataset.pageRole).equals('kept')
+      expect(getComputedStyle(inside).visibility).equals('hidden')
+      await render(kept('upcoming', 0))
+      expect(getComputedStyle(inside).visibility).equals('visible')
     })
 
     it('keeps a page it has shown, hidden and inactive beside the one on show, and slides it back in', async function () {

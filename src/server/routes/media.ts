@@ -8,7 +8,12 @@ import {
   unauthorized,
   unavailable
 } from '../../common/errors'
-import { adminScopes, canSeeGame, visibleScopes } from '../access'
+import {
+  adminScopes,
+  canSeeGame,
+  crossDivisionScope,
+  visibleScopes
+} from '../access'
 import type { Database } from '../db/database'
 import { deleteVideo } from '../media/deleteVideo'
 import {
@@ -154,7 +159,39 @@ export function mediaRoutes(
     '/videos/:videoId/playback',
     requireActor,
     withAsync(async (req, res) => {
+<<<<<<< origin/develop
       const video = await watchableVideo(db, req)
+=======
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const videoId = pathParam(req.params.videoId)
+      const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+
+      const video = await db
+        .selectFrom('videos')
+        .innerJoin('games', 'games.id', 'videos.game_id')
+        .select([
+          'videos.id as id',
+          'videos.storage as storage',
+          'videos.kind as kind',
+          'videos.status as status',
+          'videos.duration_sec as durationSec',
+          'videos.hidden as hidden',
+          'videos.space_secret as spaceSecret',
+          'games.home_team_id as homeTeamId',
+          'games.away_team_id as awayTeamId',
+          'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId')
+        ])
+        .where('videos.id', '=', videoId)
+        .executeTakeFirst()
+      // A video that is not there, or hidden, is 404. Anybody else signed in
+      // reads its game, as a member or in the non-member view, and so is
+      // told the video is for members when they are not one.
+      if (video == null || video.hidden) throw notFound()
+      if (!canSeeGame(scopes, video)) throw membersOnly()
+
+>>>>>>> paul/schedulingImprovements
       res.json(
         await playbackAnswer(
           {
@@ -286,7 +323,8 @@ export function mediaRoutes(
           'videos.hidden as hidden',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.division_id as divisionId'
+          'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId')
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()
@@ -317,7 +355,8 @@ export function mediaRoutes(
           'videos.space_secret as spaceSecret',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.division_id as divisionId'
+          'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId')
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()

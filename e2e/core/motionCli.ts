@@ -2,9 +2,15 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+<<<<<<< origin/develop
 import { localChrome } from './browserCdp'
 import { checkMotion, type MotionReport } from './motion'
 import type { Page } from './web'
+=======
+import type { Page } from 'puppeteer'
+
+import { type Accepted, checkMotion, type MotionReport } from './motion'
+>>>>>>> paul/schedulingImprovements
 
 /**
  * Runs a motion job in a local Chrome: `npm run -s motion-check -- <job.ts>
@@ -23,8 +29,8 @@ export interface MotionStep {
   prepare?: (page: JobPage) => Promise<unknown>
   /** Makes the change (a click, a key, a released answer); sampled. */
   act: (page: JobPage) => Promise<unknown>
-  /** Elements whose flags are accepted elsewhere (say, a known defect outside the change): labels or patterns. */
-  ignore?: Array<string | RegExp>
+  /** Elements whose flags are accepted elsewhere (say, a known defect outside the change). */
+  ignore?: Accepted[]
   /** Only one mode: some changes exist only with motion on, or only reduced. */
   modes?: Array<'motion' | 'reduced'>
 }
@@ -40,6 +46,8 @@ export interface MotionJob {
   quietMs?: number
   /** The longest wait to settle, before an action and after it (ms, default 6000). */
   maxMs?: number
+  /** Draws a frame strip for a clean step too, as proof of its motion. */
+  stripAlways?: boolean
 }
 
 /** The puppeteer page a job drives, with all of puppeteer's methods. */
@@ -143,7 +151,8 @@ export async function runJob(
               ignore: step.ignore,
               entered,
               quietMs: job.quietMs,
-              maxMs: job.maxMs
+              maxMs: job.maxMs,
+              stripAlways: job.stripAlways
             }
           )
           if (!report.changed) {

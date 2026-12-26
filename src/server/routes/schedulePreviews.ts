@@ -1,14 +1,18 @@
 import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import { MAX_SETUP_DIVISIONS } from '../../common/divisionScheduling'
+import {
+  MAX_RUN_LEAGUES,
+  MAX_SETUP_DIVISIONS
+} from '../../common/divisionScheduling'
 import { badRequest, gone, notFound, unauthorized } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import { asClearSelection } from '../../common/scheduleClearing'
 import {
   asPreviewEditsBody,
   asPreviewRequest,
-  asPreviewResult
+  asPreviewResult,
+  type SchedulePreview
 } from '../../common/schedulePreviews'
 import type { Actor } from '../auth/sessions'
 import { clearSchedule } from '../autoScheduler/clear'
@@ -21,7 +25,10 @@ import {
   previewFor,
   previewView
 } from '../autoScheduler/previews'
-import { requireScheduleSendSupport } from '../autoScheduler/propose'
+import {
+  requireRunInputSupport,
+  requireScheduleSendSupport
+} from '../autoScheduler/propose'
 import { publishPreview } from '../autoScheduler/publish'
 import { gamesToReschedule } from '../autoScheduler/reschedule'
 import { sendSchedules } from '../autoScheduler/send'
@@ -47,6 +54,65 @@ function clean<T>(fn: (value: unknown) => T, value: unknown): T {
 const param = (value: unknown): string => {
   if (typeof value !== 'string' || value === '') throw notFound()
   return value
+}
+
+/** Whether these are ids, `least` to `most` of them. */
+function areIds(raw: unknown, least: number, most: number): raw is string[] {
+  return (
+    Array.isArray(raw) &&
+    raw.length >= least &&
+    raw.length <= most &&
+    raw.every(id => typeof id === 'string' && id.length > 0)
+  )
+}
+
+/** A preview with the keys an installed app from before M1 reads. */
+export type InstalledAppPreview = Omit<
+  SchedulePreview,
+  'options' | 'divisions'
+> & {
+  options: Array<
+    Omit<SchedulePreview['options'][number], 'fairness'> & {
+      fairness: Array<
+        SchedulePreview['options'][number]['fairness'][number] & {
+          exhibitionTeam: boolean
+          exhibitionGames: number
+        }
+      >
+    }
+  >
+  divisions: Array<
+    SchedulePreview['divisions'][number] & { exhibitionTeams: string[] }
+  >
+}
+
+/**
+ * A preview as an installed app built before exhibition games left the
+ * Auto-Scheduler still reads it: its cleaner requires each division's
+ * `exhibitionTeams` and each fairness line's `exhibitionTeam` and
+ * `exhibitionGames`, so every answer carries them, empty. The current app's
+ * cleaner ignores them. A preview stored with real exhibition figures is
+ * answered with these too: the Auto-Scheduler places no exhibition games.
+ */
+export function forInstalledApps(
+  preview: SchedulePreview
+): InstalledAppPreview {
+  return {
+    ...preview,
+    options: preview.options.map(option => ({
+      ...option,
+      fairness: option.fairness.map(row => ({
+        ...row,
+        exhibitionTeam: false,
+        exhibitionGames: 0
+      }))
+    })),
+    // The participants already hold every team, flagged or not.
+    divisions: preview.divisions.map(division => ({
+      ...division,
+      exhibitionTeams: []
+    }))
+  }
 }
 
 /**
@@ -98,23 +164,27 @@ export function schedulePreviewRoutes(
     '/leagues/:leagueId/schedule-sends',
     requireActor,
     withAsync(async (req, res) => {
+      const leagueId = param(req.params.leagueId)
+      const { divisionIds, runLeagueIds = [] } = isRecord(req.body)
+        ? req.body
+        : {}
       if (
-        !isRecord(req.body) ||
-        !Array.isArray(req.body.divisionIds) ||
-        req.body.divisionIds.length === 0 ||
-        req.body.divisionIds.length > MAX_SETUP_DIVISIONS ||
-        !req.body.divisionIds.every(
-          (id: unknown) => typeof id === 'string' && id.length > 0
-        )
+        !areIds(runLeagueIds, 0, MAX_RUN_LEAGUES - 1) ||
+        new Set([leagueId, ...runLeagueIds]).size !== runLeagueIds.length + 1
       )
+        throw badRequest('Choose the leagues of this run.')
+      // Each league of the run sends as many as it can schedule.
+      const most = MAX_SETUP_DIVISIONS * (1 + runLeagueIds.length)
+      if (!areIds(divisionIds, 1, most))
         throw badRequest('Choose the divisions to send')
       res.json(
         await sendSchedules(
           db,
           actor(req),
-          param(req.params.leagueId),
-          req.body.divisionIds,
-          clock
+          leagueId,
+          divisionIds,
+          clock,
+          runLeagueIds
         )
       )
     })
@@ -133,6 +203,11 @@ export function schedulePreviewRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const leagueId = param(req.params.leagueId)
+      // An installed app from before M1 runs an engine that requires the
+      // exhibition input the preparation no longer has: it updates first.
+      requireRunInputSupport(
+        isRecord(req.body) && req.body.supportsRunInput === true
+      )
       const request = clean(asPreviewRequest, req.body)
       res.status(201).json(
         await preparePreview(db, actor(req), leagueId, request, clock, {
@@ -170,12 +245,14 @@ export function schedulePreviewRoutes(
     withAsync(async (req, res) => {
       const result = clean(asPreviewResult, req.body)
       res.json(
-        await completePreview(
-          db,
-          actor(req),
-          param(req.params.previewId),
-          result,
-          clock
+        forInstalledApps(
+          await completePreview(
+            db,
+            actor(req),
+            param(req.params.previewId),
+            result,
+            clock
+          )
         )
       )
     })
@@ -186,7 +263,10 @@ export function schedulePreviewRoutes(
     withAsync(async (req, res) => {
       const leagueId = param(req.params.leagueId)
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
-      res.json({ items: await gamesToReschedule(db, leagueId, clock) })
+      const listed = await gamesToReschedule(db, [leagueId], clock)
+      res.json({
+        items: listed.map(({ crossover: _filing, ...game }) => game)
+      })
     })
   )
   router.get(
@@ -201,7 +281,7 @@ export function schedulePreviewRoutes(
     requireActor,
     withAsync(async (req, res) => {
       const row = await previewFor(db, actor(req), param(req.params.previewId))
-      res.json(await previewView(db, row, clock))
+      res.json(forInstalledApps(await previewView(db, row, clock)))
     })
   )
   router.put(
@@ -210,13 +290,15 @@ export function schedulePreviewRoutes(
     withAsync(async (req, res) => {
       const body = clean(asPreviewEditsBody, req.body)
       res.json(
-        await editPreview(
-          db,
-          actor(req),
-          param(req.params.previewId),
-          body,
-          clock,
-          isRecord(req.body) && req.body.supportsScheduleSend === true
+        forInstalledApps(
+          await editPreview(
+            db,
+            actor(req),
+            param(req.params.previewId),
+            body,
+            clock,
+            isRecord(req.body) && req.body.supportsScheduleSend === true
+          )
         )
       )
     })
@@ -236,15 +318,17 @@ export function schedulePreviewRoutes(
       requireScheduleSendSupport(
         isRecord(body) && body.supportsScheduleSend === true
       )
-      res.json(
-        await publishPreview(
-          db,
-          actor(req),
-          param(req.params.previewId),
-          option,
-          clock
-        )
+      const publication = await publishPreview(
+        db,
+        actor(req),
+        param(req.params.previewId),
+        option,
+        clock
       )
+      res.json({
+        ...publication,
+        preview: forInstalledApps(publication.preview)
+      })
     })
   )
   return router

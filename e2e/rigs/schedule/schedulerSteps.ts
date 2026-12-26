@@ -318,6 +318,30 @@ export async function element(
   )
 }
 
+/**
+ * Waits for the element `css` finds to stop moving: a list opens room for
+ * what was just added to it, and a tap lands where its target was.
+ */
+export async function atRest(
+  page: Reader,
+  css: string,
+  timeoutMs = STEP_MS,
+  pollMs = 100
+): Promise<void> {
+  const end = Date.now() + timeoutMs
+  let last: unknown = null
+  for (;;) {
+    const top = await page.evaluate(`(() => {
+      const node = document.querySelector(${scriptLiteral(css)})
+      return node == null ? null : node.getBoundingClientRect().top
+    })()`)
+    if (top != null && top === last) return
+    if (Date.now() > end) throw new Error(`Never at rest: ${css}`)
+    last = top
+    await new Promise(resolve => setTimeout(resolve, pollMs))
+  }
+}
+
 /** Waits for the address bar's path to match, and answers it. */
 export async function at(
   page: Reader,
@@ -355,11 +379,35 @@ export async function disabled(page: Reader, text: string): Promise<boolean> {
   )
 }
 
-/** The text of each game box the preview's calendar draws. */
+/**
+ * The text of each game box the preview's calendar draws. The games shown
+ * before them fade out over them, hidden from a screen reader, and are left
+ * out.
+ */
 export async function boxTexts(page: Reader): Promise<string[]> {
   return (await page.evaluate(
-    `[...document.querySelectorAll('[data-testid="preview-game"]')].map(box => box.innerText)`
+    `[...document.querySelectorAll('[data-testid="preview-game"]')]
+      .filter(box => box.closest('[aria-hidden="true"]') === null)
+      .map(box => box.innerText)`
   )) as string[]
+}
+
+/**
+ * Waits until the pill of this text is the one chosen in the row `label`
+ * names, whose choice draws the games it leaves in the same commit.
+ */
+export async function pillChosen(
+  page: Reader,
+  label: string,
+  text: string,
+  timeoutMs = STEP_MS
+): Promise<void> {
+  await until(
+    page,
+    `[...document.querySelectorAll(${scriptLiteral(`[aria-label="${label}"] [role="tab"][aria-selected="true"]`)})].some(tab => tab.innerText === ${scriptLiteral(text)})`,
+    timeoutMs,
+    `${text} chosen in ${label}`
+  )
 }
 
 /** The first `Reject …` label on the preview: a box's ✕. */
@@ -853,6 +901,22 @@ const FIRST_DAY = `(() => {
 })()`
 
 /**
+ * Waits for an open calendar with none still closing: a closed dialog stays in
+ * the page, `inert`, until it has faded, and its buttons would be found first.
+ */
+export async function calendarOpen(page: Reader): Promise<void> {
+  await until(
+    page,
+    `(() => {
+      const next = [...document.querySelectorAll('[aria-label="Next month"]')]
+      return next.length > 0 && next.every(node => node.closest('[inert]') === null)
+    })()`,
+    STEP_MS,
+    'an open calendar, with none closing'
+  )
+}
+
+/**
  * Chooses the open range calendar's first and last day, whichever month it
  * opened on, and `Use this range`. With no last day it leaves the first
  * tapped, for a choice such as `No end date`.
@@ -861,15 +925,15 @@ export async function chooseRange(
   m: Driver,
   page: Reader,
   from: string,
-  until?: string
+  last?: string
 ): Promise<void> {
-  await element(page, byLabel('Next month'))
-  for (const day of until == null ? [from] : [from, until]) {
+  await calendarOpen(page)
+  for (const day of last == null ? [from] : [from, last]) {
     const first = await page.evaluate(FIRST_DAY)
     await calendarTo(m, page, day, typeof first === 'string' && day < first)
     await tapLabel(m, day)
   }
-  if (until != null) await tapText(m, 'Use this range')
+  if (last != null) await tapText(m, 'Use this range')
 }
 
 /** The CSS of a date window's Dates row, whose label ends with its dates. */
@@ -881,6 +945,53 @@ export function datesRow(window: string): string {
 export function monthsToOctober2026(now: Date): number {
   return 2026 * 12 + 9 - (now.getFullYear() * 12 + now.getMonth())
 }
+
+/**
+ * What `read`, a function's source, answers in the page on every animation
+ * frame while `act` runs, but for its nulls. It is all that runs in the frame,
+ * so a slow page is sampled more often than by `checkMotion`, which measures
+ * every element.
+ */
+export async function eachFrame<T>(
+  page: Reader,
+  read: string,
+  act: () => Promise<void>
+): Promise<T[]> {
+  await page.evaluate(`(() => {
+    const read = ${read}
+    const seen = []
+    let on = true
+    const loop = () => {
+      if (!on) return
+      const now = read()
+      if (now !== null) seen.push(now)
+      requestAnimationFrame(loop)
+    }
+    window.__eachFrame = () => { on = false; return seen }
+    requestAnimationFrame(loop)
+  })()`)
+  const stop = async (): Promise<T[]> =>
+    (await page.evaluate('window.__eachFrame()')) as T[]
+  try {
+    await act()
+  } catch (error) {
+    // The page may have gone with it: what failed first is what is said.
+    await stop().catch(() => undefined)
+    throw error
+  }
+  return await stop()
+}
+
+/**
+ * The source of a function that answers how opaque an element is drawn, with
+ * all that holds it.
+ */
+export const OPACITY = `(node => {
+  let faint = 1
+  for (let at = node; at !== null; at = at.parentElement)
+    faint *= Number(getComputedStyle(at).opacity)
+  return faint
+})`
 
 /**
  * A plain PNG of one colour, `width` × `height`: a photo to upload. Built
@@ -979,9 +1090,8 @@ export interface StoredOption {
   }>
   fairness: Array<{
     teamId: string
-    exhibitionTeam: boolean
+    /** Its games in the option, fixed ones included. */
     regularGames: number
-    exhibitionGames: number
   }>
   reasons: string[]
   unmet: Array<{ message: string; cause: string }>
@@ -1070,7 +1180,8 @@ export async function prepareAndBuild(
     m,
     'POST',
     `/leagues/${leagueId}/schedule-previews/preparations`,
-    body
+    // The current app's flag: a build from an older one is refused.
+    { ...(body as object), supportsRunInput: true }
   )
   if (prepared.status < 200 || prepared.status > 299) return prepared
   const { id, input, solverLimitMs } = prepared.json as {

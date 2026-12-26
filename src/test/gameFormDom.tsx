@@ -42,8 +42,40 @@ export async function settle(milliseconds = 280): Promise<void> {
   })
 }
 
+<<<<<<< origin/develop
 /** jsdom lays nothing out: tells every view that asks that it is `height` tall and `width` wide. */
 export async function layOutAll(height = 40, width = 300): Promise<void> {
+=======
+/**
+ * jsdom plays no animation, so none ends: a dialog that is closing (it takes
+ * no presses while it fades or slides out), and Reanimated's copy of a view
+ * that fades out, are told theirs has, and go.
+ */
+export async function endLeavingDialogs(): Promise<void> {
+  await act(async () => {
+    // Each dialog is drawn in a place of its own at the end of the body.
+    for (const node of document.querySelectorAll('body > div > div')) {
+      const style = getComputedStyle(node)
+      if (style.animationDuration === '250ms' && style.pointerEvents === 'none')
+        // React listens by the prefixed name where, as in jsdom, the window
+        // has no `AnimationEvent`.
+        for (const name of ['animationend', 'webkitAnimationEnd'])
+          node.dispatchEvent(new window.Event(name, { bubbles: true }))
+    }
+    for (const node of document.querySelectorAll<
+      HTMLElement & { isDummy?: boolean }
+    >('div'))
+      // jsdom has no such handler of its own to call.
+      if (node.isDummy === true)
+        node.onanimationend?.(
+          new window.Event('animationend') as AnimationEvent
+        )
+  })
+}
+
+/** jsdom lays nothing out: tells every view that asks that it is `height` tall. */
+export async function layOutAll(height = 40): Promise<void> {
+>>>>>>> paul/schedulingImprovements
   await act(async () => {
     for (const node of document.body.querySelectorAll('div')) {
       const handler = (
@@ -69,6 +101,16 @@ export function preferMotion(reduced: boolean): () => void {
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
   }
+}
+
+/** jsdom runs no CSS animation: a closing sheet's or dialog's end is announced by hand. */
+export async function animationsEnd(): Promise<void> {
+  await act(async () => {
+    for (const node of document.body.querySelectorAll('div'))
+      for (const name of ['animationend', 'webkitAnimationEnd'])
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+  })
+  await settle(0)
 }
 
 export function buttons(): HTMLElement[] {

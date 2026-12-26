@@ -4,6 +4,7 @@ import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { exists, expression, waitForExpression } from '../../../core/webReads'
 import { plainPicture, tileBeside } from '../../../rigs/platform/displayNames'
+import { holdUnseen, letGo, tapUnderHeld } from '../../../rigs/unseenMoves'
 import {
   apiAs,
   fill,
@@ -28,6 +29,7 @@ import {
   motionClean,
   offered,
   open,
+  overlayScrollbars,
   PHONE,
   pillBeforeGear,
   press,
@@ -53,8 +55,9 @@ import {
  *
  * - `league-lists-seasonless`: Riverside LL's League pill, its tabs, its
  *   Divisions tab interleaving its seasonless divisions and Spring
- *   2027 newest first with their team counts and the Auto-Scheduler row for
- *   its admin only; its People tab lists Admins and Staff alone.
+ *   2027 newest first with their team counts, and no Auto-Scheduler row,
+ *   which its admin has on Spring 2027's page; its People tab lists Admins
+ *   and Staff alone.
  * - `league-teams`: Lakeside LL's Teams tab lists its nineteen teams, the
  *   most recent first, a placeholder in no division among them: five, then
  *   fifteen, then all as More is pressed, which keeps its focus and the
@@ -82,10 +85,22 @@ import {
  *   division row scrolls the Season screen and Umpire requirements, for an
  *   administrator and for a visitor, and in Sort it does not.
  * - `sort-drops-land`: in Sort on the Season screen and Umpire requirements,
+<<<<<<< origin/develop
  *   with a mouse, a division dropped on a row's upper half lands before it,
  *   on its lower half after it, and below the last row at the end, wherever
  *   the row is drawn once the lifted one has closed.
  * - `sort-drops-land-touch`: the same drops with a finger.
+=======
+ *   with a mouse and with a finger, a division dropped on a row's upper half
+ *   lands before it, on its lower half after it, and below the last row at
+ *   the end, wherever the row is drawn once the lifted one has closed.
+ * - `season-add-existing`: the Season screen's Add Division pill, Add
+ *   existing division's "In Riverside LL" section and its search, Sort, and
+ *   Lakeside LL's See more.
+ * - `joined-row-takes-tap`: with Reduce Motion on, a tap on a division that
+ *   joined the Season screen above another opens it, while the other still
+ *   lies over it unseen on its way down.
+>>>>>>> paul/schedulingImprovements
  *
  * Each but the last three has a sibling ending `-motion`, which takes the same
  * steps with every state change in `checkMotion`, each report and its strip in
@@ -210,13 +225,14 @@ async function leagueListsSeasonless(
   expect(counts[`Open ${n('10U')}`], '10U').includes('1 team')
   expect(counts[`Open ${n('Majors')}`], 'Majors').includes('0 teams')
   expect(counts[`Open ${n('Minors')}`], 'Minors').includes('1 team')
-  await labelled(admin.web, AUTO_SCHEDULER)
+  // The Auto-Scheduler is on each season's page, not here.
+  await labelled(admin.web, AUTO_SCHEDULER, true)
   await ctx.checkpoint('league-divisions', {
     expect: [
       { text: holding(n('10U')) },
       { text: holding(n('Majors')) },
       { text: holding(n('Minors')) },
-      { text: 'Auto-Scheduler' }
+      { text: AUTO_SCHEDULER, absent: true }
     ],
     readBack: async () => {
       const tabs = await tabsOnTop(admin.web)
@@ -224,6 +240,7 @@ async function leagueListsSeasonless(
     }
   })
   await shot(admin, 'league-divisions-after.png')
+  await open(admin, `/seasons/${ids.spring2027}`, n('12U'))
   await pressNamed(admin.web, AUTO_SCHEDULER)
   await pathMatches(admin.web, /^\/groups\/league\/[^/]+\/scheduler/)
   motionClean(admin)
@@ -266,6 +283,52 @@ const LAKESIDE_TEAM_NAMES = [
   'Lakeside Bison',
   ...Array.from({ length: 15 }, (_, index) => `Lakeside Reserves ${15 - index}`)
 ]
+
+/** The Season screen's rows as a division joins above them, tapped through. */
+async function joinedRowTakesTap(ctx: HarnessContext): Promise<void> {
+  const w = await seasonlessOf(ctx)
+  const { ids, n } = w
+  const s = await session(ctx, 'leagueAdmin', PHONE, true)
+  const { web } = s
+  await open(s, `/seasons/${ids.spring2027}`, n('12U'))
+  await pressNamed(web, `Open ${n('12U')}`)
+  await pathMatches(web, /^\/(?:divisions|groups\/division)\//)
+  await settle(web)
+  // While its page is covered, Majors joins the season above 12U.
+  for (const [path, body] of [
+    [`/groups/division/${ids.majors}`, { seasonId: ids.spring2027 }],
+    [
+      `/seasons/${ids.spring2027}/division-order`,
+      { divisionIds: [ids.majors, ids.twelveU] }
+    ]
+  ] as const) {
+    const reply = await apiAs(ctx, w.world, 'leagueAdmin', 'PUT', path, body)
+    expect(reply.status, JSON.stringify(reply.body)).equals(200)
+  }
+  await holdUnseen(web, n('12U'))
+  await pressNamed(web, 'Back')
+  // 12U, on its way down, can't be seen where Majors now stands.
+  const majors = `Open ${n('Majors')}`
+  expect(
+    await tapUnderHeld(web, `[aria-label="${majors}"]`),
+    'what took the tap on the row that joined'
+  ).equals(majors)
+  await letGo(web)
+  await pathMatches(web, new RegExp(ids.majors))
+  await ctx.checkpoint('joined-row-tapped', {
+    expect: [{ text: holding(n('Majors')) }]
+  })
+  // 12U takes its own again once it is seen, where it stands now.
+  await pressNamed(web, 'Back')
+  await shows(web, 'Add Division')
+  await settle(web)
+  expect(await seasonOrder(s, [n('12U'), n('Majors')])).deep.equals([
+    majors,
+    `Open ${n('12U')}`
+  ])
+  await pressNamed(web, `Open ${n('12U')}`)
+  await pathMatches(web, new RegExp(ids.twelveU))
+}
 
 /** The League page's Teams tab: the order, and five, fifteen, then all. */
 async function leagueTeams(
@@ -316,29 +379,37 @@ async function leagueTeams(
       ]
     })
     await shot(s, `${frame}-after.png`)
-    /** Presses More: the rows grow in below, and it keeps focus and place. */
+    /**
+     * Presses More: the rows grow in below, and it keeps focus and place. The
+     * place is read before and after under the overlay scroll bars `motion`
+     * films with: the rig's classic one narrows the rows, and a long name
+     * above that fits one line under these takes two beside it.
+     */
     const more = async (count: number): Promise<void> => {
-      await bringIntoView(web, 'More teams')
-      await settle(web)
-      const last = (await labelsOnTop(web, label => all.includes(label))).at(
-        -1
-      )!
-      const above = (await boundsOf(web, [last]))[last]
-      await motion(
-        s,
-        `${frame}: More grows in to ${count}`,
-        async () => {
-          await pressNamed(web, 'More teams')
-          await listed(count)
-        },
-        // With Reduce Motion the card is its full height at once, its new
-        // rows fading in on it.
-        reduced ? ['league-teams-card'] : []
-      )
-      // The rows above More stay where the reader had them.
-      expect((await boundsOf(web, [last]))[last], 'the page holds').deep.equals(
-        above
-      )
+      await overlayScrollbars(web, async () => {
+        await bringIntoView(web, 'More teams')
+        await settle(web)
+        const last = (await labelsOnTop(web, label => all.includes(label))).at(
+          -1
+        )!
+        const above = (await boundsOf(web, [last]))[last]
+        await motion(
+          s,
+          `${frame}: More grows in to ${count}`,
+          async () => {
+            await pressNamed(web, 'More teams')
+            await listed(count)
+          },
+          // With Reduce Motion the card is its full height at once, its new
+          // rows fading in on it.
+          reduced ? ['league-teams-card'] : []
+        )
+        // The rows above More stay where the reader had them.
+        expect(
+          (await boundsOf(web, [last]))[last],
+          'the page holds'
+        ).deep.equals(above)
+      })
     }
     await more(15)
     expect(
@@ -1736,6 +1807,7 @@ export default defineHarness({
     'src/app/components/HeroCard.tsx',
     'src/app/components/PictureSheet.tsx',
     'src/app/components/Reveal.tsx',
+    'src/app/components/presenceMotion.ts',
     'src/app/components/SectionHeader.tsx',
     'src/server/routes/groups.ts',
     'src/server/routes/seasons.ts',
@@ -1762,6 +1834,7 @@ export default defineHarness({
   faults: ['api-500', 'wrong-data', 'hidden-element', 'blank-screen'],
   manual: false,
   scenarios: {
+<<<<<<< origin/develop
     'league-lists-seasonless': unchecked(leagueListsSeasonless),
     'league-lists-seasonless-motion': withMotion(leagueListsSeasonless),
     'league-teams': unchecked(leagueTeams),
@@ -1778,6 +1851,17 @@ export default defineHarness({
     'season-add-existing-motion': withMotion(seasonAddExisting),
     'long-season-list': unchecked(longSeasonList),
     'long-season-list-motion': withMotion(longSeasonList),
+=======
+    'league-lists-seasonless': leagueListsSeasonless,
+    'league-teams': leagueTeams,
+    'add-and-remove-season': addAndRemoveSeason,
+    'orgs-tabs': orgsTabs,
+    'home-seasons': homeSeasons,
+    'create-in-league': createInLeague,
+    'season-add-existing': seasonAddExisting,
+    'joined-row-takes-tap': joinedRowTakesTap,
+    'long-season-list': longSeasonList,
+>>>>>>> paul/schedulingImprovements
     'rows-scroll-by-touch': rowsScrollByTouch,
     'sort-drops-land': async ctx => {
       await sortDropsLand(ctx, 'mouse')

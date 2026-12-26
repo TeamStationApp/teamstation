@@ -5,18 +5,13 @@
 //
 //   node -r sucrase/register scripts/packedLeagueCounts.ts
 //   node -r sucrase/register scripts/packedLeagueCounts.ts --recalculate
-//   node -r sucrase/register scripts/packedLeagueCounts.ts --exhibitions
-//   node -r sucrase/register scripts/packedLeagueCounts.ts --exhibitions --light
 //   node -r sucrase/register scripts/packedLeagueCounts.ts --soft-bookings
 //   node -r sucrase/register scripts/packedLeagueCounts.ts --short-count
 //   node -r sucrase/register scripts/packedLeagueCounts.ts --soft-bookings --limit-ms 120000
 //
 // The C++ engine (src/common/scheduler/engine.ts) builds it. With no flag it
 // builds the league; `--recalculate` builds it, then recalculates every game
-// of its option as required matchups; `--exhibitions` gives each division two
-// exhibition teams and each participant two exhibition games, and `--light`
-// with it asks half the regular games, which leaves field time for them.
-// With any of them, `--soft-bookings` adds another league's bookings on two
+// of its option as required matchups. With either, `--soft-bookings` adds another league's bookings on two
 // of the fields, which the build books over only where it must, and counts
 // the games it put there; `--short-count` asks one more game of a division than
 // its field time holds, so the build has one more cause to find.
@@ -81,17 +76,11 @@ function report(input: EngineInput, result: EngineResult): void {
       `booked over: ${gamesBookedOver(input, best.games).length} games on another league's time`
     )
   for (const division of input.divisions) {
-    const rows = best.fairness.filter(
-      row => row.divisionId === division.id && !row.exhibitionTeam
-    )
+    const rows = best.fairness.filter(row => row.divisionId === division.id)
     const range = (counts: number[]): string =>
       `${Math.min(...counts)}–${Math.max(...counts)}`
-    const exhibition =
-      division.settings.exhibitionGames > 0
-        ? `, exhibition ${range(rows.map(row => row.exhibitionGames))} of ${division.settings.exhibitionGames}`
-        : ''
     console.log(
-      `${division.name}: ${range(rows.map(row => row.regularGames))} of ${division.settings.regularGames}${exhibition}`
+      `${division.name}: ${range(rows.map(row => row.regularGames))} of ${division.settings.regularGames}`
     )
   }
   for (const line of best.unmet)
@@ -154,37 +143,6 @@ async function recalculate(added: Added): Promise<number> {
   return replay(again, placed?.games ?? []) + missing + changed
 }
 
-/** The league with two exhibition teams a division and two exhibition games a participant. */
-async function exhibitions(light: boolean, added: Added): Promise<number> {
-  const input = packedLeagueRun({
-    ...added,
-    divisions: division => ({
-      ...division,
-      exhibitionTeams: ['A', 'B'].map(
-        letter => `tem_${division.id.slice(4)}guest${letter}`
-      ),
-      settings: {
-        ...division.settings,
-        exhibitionGames: 2,
-        ...(light
-          ? { regularGames: Math.floor(division.settings.regularGames / 2) }
-          : {})
-      }
-    })
-  })
-  for (const division of input.divisions)
-    for (const [i, team] of division.exhibitionTeams.entries())
-      input.teamNames[team] = `${division.name} Guests ${i + 1}`
-  const result = await engineBuild('exhibitions', input)
-  if (result.kind !== 'options') return 1
-  report(input, result)
-  for (const target of result.targets)
-    console.log(
-      `${target.divisionId}: settled at ${target.regular} regular and ${target.exhibition} exhibition games`
-    )
-  return replay(input, result.options[0]?.games ?? [])
-}
-
 /** The league, built once. */
 async function league(added: Added): Promise<number> {
   const input = packedLeagueRun(added)
@@ -207,9 +165,7 @@ async function main(): Promise<void> {
   }
   const problems = args.includes('--recalculate')
     ? await recalculate(added)
-    : args.includes('--exhibitions')
-      ? await exhibitions(args.includes('--light'), added)
-      : await league(added)
+    : await league(added)
   if (problems > 0) process.exitCode = 1
 }
 

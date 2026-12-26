@@ -26,8 +26,6 @@ import {
  * admin comes back.
  */
 
-const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
-
 type Web = Parameters<typeof api>[0]
 
 /** Waits until the run-field row with this label is unchecked. */
@@ -51,7 +49,7 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   const fieldOne = `${names.park}/Field 1`
   const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
   await visit(paths.division(ids.division))
-  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, 'Step 3: Select fields to use')
   await pageHolds(web, fieldOne)
   expect(await labelText(web, harbor)).equals(null)
   // Add field opens the picker in field mode. Harbor Field offers one game
@@ -146,15 +144,13 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   // Unchecked, the added field stays listed after the admin leaves the
   // screen and comes back, with its Remove action.
   await visit(paths.division(ids.division))
-  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, 'Step 3: Select fields to use')
   await tapLabel(web, harbor)
   await unchecked(web, harbor)
-  // The Auto-Scheduler row is on the league's League page, under its
-  // Divisions tab.
-  await visit(`${paths.league}?tab=divisions`)
-  await labelled(web, AUTO_SCHEDULER)
+  await visit(paths.scheduler)
+  await labelled(web, `${names.regular}: Set constraints`)
   await visit(paths.division(ids.division))
-  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, 'Step 3: Select fields to use')
   await pageHolds(web, '50/70 · unclaimed')
   await labelled(web, `Remove ${harbor} from the list`)
   await ctx.checkpoint('unchecked-field-kept', {

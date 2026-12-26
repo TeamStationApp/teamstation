@@ -4,12 +4,17 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { TeamStationClient } from '../../common/api'
+<<<<<<< origin/develop
 import {
   API_KEY_AREA_LABELS,
   API_KEY_AREAS,
   type ApiKey
 } from '../../common/apiKeys'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+=======
+import type { ApiKey } from '../../common/apiKeys'
+import { endLeavingDialogs } from '../../test/gameFormDom'
+>>>>>>> paul/schedulingImprovements
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ApiKeysSection } from './ApiKeysSection'
@@ -265,6 +270,7 @@ describe('Account’s API keys', () => {
     expect(text()).includes('Delete Agent?')
     expect(text()).includes('Anything using this key stops working.')
     await press('Cancel')
+    await endLeavingDialogs()
     expect(text()).not.includes('Delete Agent?')
     expect(keys).has.length(1)
     expect(calls.filter(call => call.method === 'DELETE')).deep.equals([])
@@ -276,6 +282,7 @@ describe('Account’s API keys', () => {
       sheetDelete[sheetDelete.length - 1].click()
       await delay()
     })
+    await endLeavingDialogs()
     expect(keys).deep.equals([])
     expect(text()).not.includes('Agent')
     expect(text()).not.includes('Copied')

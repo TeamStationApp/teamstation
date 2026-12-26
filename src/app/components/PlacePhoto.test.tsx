@@ -5,13 +5,15 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { storedPictures } from '../../test/storedPictures'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { PictureDirectoriesContext } from './CachedPicture'
+import { CachedPicture, PictureDirectoriesContext } from './CachedPicture'
 import { PlacePhoto } from './PlacePhoto'
 
 let root: Root | undefined
 let host: HTMLElement | undefined
 /** Every picture react-native-web asked the browser for. */
 let requested: string[] = []
+/** The browser's answer to each of those. */
+let pictures: Array<{ src: string; onload: unknown; onerror: unknown }> = []
 const originalImage = window.Image
 
 async function render(element: React.ReactElement): Promise<HTMLElement> {
@@ -50,6 +52,7 @@ describe('PlacePhoto', function () {
       set src(value: string) {
         this.source = value
         requested.push(value)
+        pictures.push(this)
       }
     } as unknown as typeof Image
   })
@@ -64,6 +67,7 @@ describe('PlacePhoto', function () {
     host?.remove()
     host = undefined
     requested = []
+    pictures = []
   })
 
   it('draws a stored venue or field photo offline', async function () {
@@ -106,6 +110,122 @@ describe('PlacePhoto', function () {
     expect(tagged('place-photo')?.getAttribute('aria-label')).equals(
       'Example Park photo'
     )
+  })
+
+  it('tells a picture’s host once it can be drawn, or its fallback is', async function () {
+    const told: Array<[string, boolean]> = []
+    const { directories } = await storedPictures([])
+    const picture = (uri: string | null, name: string): React.ReactElement => (
+      <CachedPicture
+        uri={uri}
+        onSettled={drawn => {
+          told.push([name, drawn])
+        }}
+      />
+    )
+    await render(
+      <>
+        {picture(VENUE, 'loads')}
+        {picture(FIELD, 'fails')}
+        {picture(null, 'none')}
+        <PictureDirectoriesContext.Provider value={directories}>
+          {picture(VENUE, 'offline')}
+        </PictureDirectoriesContext.Provider>
+      </>
+    )
+    // Offline with no file, or with no photo, its fallback stands at once.
+    expect(told).deep.equals([
+      ['none', false],
+      ['offline', false]
+    ])
+    await act(async () => {
+      const [loads, fails] = pictures
+      ;(loads.onload as (event: unknown) => void)({})
+      ;(fails.onerror as () => void)()
+      await new Promise(resolve => setTimeout(resolve, 10))
+    })
+    expect(Object.fromEntries(told)).deep.equals({
+      none: false,
+      offline: false,
+      loads: true,
+      fails: false
+    })
+  })
+
+  it('tells a picture’s host again once the phone has the file of one that would not load, asking for its address no more', async function () {
+    let reachable = false
+    const downloads: string[] = []
+    const { directories, fileOf } = await storedPictures(
+      [],
+      false,
+      async url => {
+        downloads.push(url)
+        if (!reachable) throw new Error('offline')
+      }
+    )
+    const told: boolean[] = []
+    await render(
+      <PictureDirectoriesContext.Provider value={directories}>
+        <CachedPicture
+          uri={VENUE}
+          onSettled={drawn => {
+            told.push(drawn)
+          }}
+        />
+      </PictureDirectoriesContext.Provider>
+    )
+    const settle = async (): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    await act(async () => {
+      // The browser's picture asks again as the download's end draws it.
+      ;(pictures.at(-1)!.onerror as () => void)()
+      await settle()
+    })
+    expect(told).deep.equals([false])
+    requested = []
+    await act(async () => {
+      directories.offline = true
+      await settle()
+    })
+    reachable = true
+    await act(async () => {
+      directories.offline = false
+      await settle()
+    })
+    expect(downloads).deep.equals([VENUE, VENUE])
+    expect([...new Set(requested)]).deep.equals([fileOf(VENUE)])
+    await act(async () => {
+      ;(pictures.at(-1)!.onload as (event: unknown) => void)({})
+      await settle()
+    })
+    expect(told).deep.equals([false, true])
+  })
+
+  it('draws the mark at once for a photo known not to load, asking for nothing', async function () {
+    await render(
+      <>
+        <PlacePhoto uri={VENUE} name="Example Park" broken />
+        <PlacePhoto
+          uri={FIELD}
+          name="Field 1"
+          broken
+          onChangePhoto={() => undefined}
+        />
+      </>
+    )
+    expect(requested).deep.equals([])
+    expect(tagged('place-photo')).equals(null)
+    expect(host!.querySelectorAll('[data-testid="place-photo-empty"]')).length(
+      2
+    )
+    // Still one to change, never one to add.
+    expect(
+      button('Change Field 1 photo').querySelector(
+        '[data-testid="place-photo-empty"]'
+      )
+    ).not.equals(null)
+    expect(host!.textContent).not.includes('Add Photo')
   })
 
   it('is only drawn, with no way to change it, for everyone else', async function () {

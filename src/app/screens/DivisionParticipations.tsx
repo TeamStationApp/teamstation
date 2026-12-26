@@ -23,21 +23,23 @@ export function DivisionParticipations({
   divisions: PublicGroup[]
   disabled?: boolean
   onLeft: () => void
-}): React.ReactElement | null {
+}): React.ReactElement {
   const styles = getStyles(useTheme())
-  if (divisions.length === 0) return null
   return (
-    <View style={styles.section} testID="division-participations">
-      <SectionHeader title="Division Participations" />
-      <Text style={styles.hint}>{participationExplanation}</Text>
-      <ParticipationList
-        client={client}
-        owner={{ kind: 'team', id: teamId, name: '' }}
-        groups={divisions}
-        disabled={disabled}
-        onLeft={onLeft}
-      />
-    </View>
+    <ParticipationList
+      client={client}
+      owner={{ kind: 'team', id: teamId, name: '' }}
+      groups={divisions}
+      disabled={disabled}
+      onLeft={onLeft}
+      around={list => (
+        <View style={styles.section} testID="division-participations">
+          <SectionHeader title="Division Participations" />
+          <Text style={styles.hint}>{participationExplanation}</Text>
+          {list}
+        </View>
+      )}
+    />
   )
 }
 const getStyles = cacheStyles((theme: Theme) => ({

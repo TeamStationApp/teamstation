@@ -64,6 +64,13 @@
 - added: League administrators can let up to four other teams of a season share a practice slot and its field, set in Step 2 of Schedule Practices: a team joins a taken slot only when no free one is left that week, and the practice preview, the season's practices step and each team's schedule summary name the teams it shares with.
 - added: League administrators can use a venue or field for scheduling without claiming it: a venue with one field has a Use this venue for scheduling switch, a venue with two or more has one on each field, and a field's screen has its own.
 - added: A venue's owners' games and practices take priority on its fields: another league's builds keep off them while free time is left and book over them only when none is, each such game's Info says which league booked over which, a game outside the owners' times for a field says so, and a league's times for a field it does not own start as a copy of the owners' times.
+- added: League administrators can use a Google place nobody has claimed for scheduling, without claiming it: turn on Use this venue for scheduling on the place, which the search that found it goes on listing
+- added: One Auto-Scheduler run can schedule several leagues together, each on its own fields: find the other leagues you administer, choose the season each is scheduled in, then build, publish and send them all as one schedule.
+- added: Divisions of the leagues in a run can be put in a group whose teams play each other. A group says how many interleague games each team plays and whether they are exhibitions; each is on the home team's league's field, and a team's home and away games come out even. As with any other game, changing or cancelling one takes both sides' approval.
+- added: A game between two divisions of a group is on both divisions' schedules and counts in both divisions' standings and stats, each division listing only its own teams. With the run's switch for this off, the game is on the home team's division's schedule only and counts there alone.
+- added: A league can rank its divisions' claims on each field, once for games and once for practices, in a table typed like a spreadsheet: a build gives a field to the division with the highest number first.
+- added: Each team can have preferred practice times, a day or hours for each weekday, typed or pasted into a table in Schedule Practices.
+- added: A division's Stats tab counts its season's games or its exhibitions too, with the same choice as its standings.
 - added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
 - added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
 - added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
@@ -139,6 +146,13 @@
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
 - changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
 - changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
+- changed: A claim, a claim decision or a use of a venue that cannot be saved says so in a notice over the page, which stays where it is, and a refused field or size switch time says so in its dialog
+- changed: On a venue's screen, fields, owners and requests ease in and out, and its dialogs, and every confirmation sheet, leave the way they came
+- changed: On the umpire notifications screen, why a save or a number of days was refused eases in and out, and the Days wheel fades out as it closes
+- changed: On the umpire notifications screen on the web, the number of days is typed in the same small box it is shown in, so nothing around it moves
+- changed: A venue's photo tile keeps Add Photo, or the photo before, until the new photo can be shown
+- changed: In a window too short for it, a venue's dialog that is refused scrolls to the reason and its button
+- changed: A schedule or field check box fades its check in and out
 - changed: Venues, fields, seasons and practices ask for dates the same way: date windows first, each a card with its dates, Remove and its week, then blackout dates as cards; every single date range is one Dates row, and every calendar starts its weeks on Monday.
 - changed: A season's time frame is changed from its row in the season's settings, which reads the season, such as Fall 2026, or its dates; tapping it opens a calendar with the four seasons above it.
 - changed: The Auto-Scheduler, a season's scheduling constraints, practices, venues and fields number their steps; each season's constraints open from a Set button in the season grid, and its practices from the last step of its constraints; venue and field photos are added and changed in place.
@@ -148,11 +162,17 @@
 - changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - changed: On a phone, a tile held on a game's angle grid follows the finger and the tiles it passes slide aside, the tile let go settles into its place, and the angle sheet pulls, closes and returns without bouncing
+<<<<<<< origin/develop
 - changed: On Apple TV, a live game's scoreboard, line score and sponsors update as each play is scored, so a hit's exit velocity shows in full; statistics and highlights follow within ten seconds
 - changed: On an Android phone, a game's angle grid plays sooner after a scrub: each camera starts once it has 2 seconds of video instead of 5, and a camera whose connection ran dry while playing still loads about 5 seconds, timed by how fast it is loading, before the grid plays again
 - changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film
 - changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
 - changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
+=======
+- changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
+- changed: A date window or blackout date added or removed opens or closes in place, moving what is below it, and one whose dates change stays the same card and slides to its new place; with Reduce Motion on they only fade. The dialogs that choose the dates fade out as they close.
+- changed: The count beside a section's title fades to its new number in place.
+>>>>>>> paul/schedulingImprovements
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Merging two people into one, by an operator's script as well, moves the leagues and seasons the closed one follows, where only its teams moved
@@ -187,6 +207,7 @@
 - fixed: Test infrastructure: the phone-web scorer presses the field where the scoring screen draws it, so play-feedback's swing-single row in Safari on iPhone reaches its trajectory check again
 - fixed: Test infrastructure: the conversation fixture posts a peer reply quoting the viewer's own note, so the message-actions rows on Android reach the note through it again, and a read of the Android keyboard no longer crashes
 - fixed: Searching for people by name no longer waits about two seconds on each search
+<<<<<<< origin/develop
 - fixed: Test infrastructure: phone playback's rate check times each screenshot by when it was asked for and when it came back, so a screenshot that takes seconds no longer reads as slow play, while slow play and a picture standing still between slow screenshots still fail
 - fixed: Test infrastructure: a tool's output too long to hold in memory (a long recording's frame list, loudness or picture comparison) is read line by line from its file on disk, so a long soak no longer fails reading it and no line is lost
 - fixed: Test infrastructure: the runner waits a bounded time for the stream publisher machine's public address and gets it, instead of failing the row now and then
@@ -225,8 +246,19 @@
 - fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
+=======
+- fixed: Add game in a schedule preview: choosing another division clears the field and size when that division does not play on the field
+>>>>>>> paul/schedulingImprovements
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
+- changed: The on/off rows of the Auto-Scheduler's Other constraints, Node administration's Account emails, and Umpire Management flip with a tap anywhere on the row, or with Space on the web, and a screen reader reads each as one switch.
+- changed: Exhibition is set for one game or for a group of divisions, no longer for each division in the Auto-Scheduler: a division has one number of games, # Total, and every active team is scheduled. A division with no field size starts at 46/60.
+- changed: The Auto-Scheduler opens from a season's page, for that season, in nine steps, and its Field Manager lists the fields of one league.
+- changed: Each practice date window has its own practice length, Prefer same day each week and sharing, and a division's Set screen has three steps: date windows, blackout dates and fields.
+- changed: A practice build weighs a whole week's teams at once, so more of them get the practices, days and fields asked for.
+- changed: Game and practice builds have one time limit, sized to what is scheduled, from one to ten minutes; the build window names each step as it runs, and at the limit asks whether to go on or use the best schedule so far, or, with every game placed, says what it has not finished.
+- changed: The schedule preview names each division's league in a run of several, says how many interleague games a team plays and where, and fades from one option, filter or edit to the next.
+- changed: Clearing games leaves those with a league you do not administer, and the review says how many and which leagues.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - added: A player can be in a season without being on a team. League admins, and nobody else, see everybody in a season from the Players row on its page, search them, add people to it from the league and take them back, and through the API (`GET`, `POST` and `DELETE /seasons/{seasonId}/players`, `GET /users?forSeason=`).
 - added: Every assessment and every draft belongs to a season of its league: a draft can take teams of any division of that season, and the draft and its publication name the season. Those made before join the season they were for
