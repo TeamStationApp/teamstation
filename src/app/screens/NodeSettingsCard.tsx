@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -22,9 +23,15 @@ import {
 } from '../../common/nodeSettings'
 import { sampleSizeProblem } from '../../common/sponsors/limits'
 import { Button, Card, ListCard, SectionHeader, TextField } from '../components'
+import type { ButtonProps } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
 import { CalendarPicker } from '../components/EventScheduleFields'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { PickerDialog } from '../components/PickerDialog'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { columnSpace } from '../components/Screen'
+import { useFocusHandedOn } from '../components/useFocusHandedOn'
 import { Wheel } from '../components/Wheel'
 import { SponsorSampleUpload } from '../sponsors/SponsorSampleUpload'
 import type { PickedSample } from '../sponsors/sponsorSampleUploadProps'
@@ -214,7 +221,8 @@ type Picker =
  */
 export function NodeSettingsCard({
   client,
-  onSettled
+  onSettled,
+  onMoves
 }: {
   client: TeamStationClient
   /**
@@ -223,6 +231,11 @@ export function NodeSettingsCard({
    * than have the card's rows push it down when they arrive.
    */
   onSettled?: () => void
+  /**
+   * The Jev key's lines or the answer to Save change, in the same update: what
+   * is below moves.
+   */
+  onMoves?: () => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -235,6 +248,25 @@ export function NodeSettingsCard({
   const [jevInput, setJevInput] = useState('')
   const [jevBusy, setJevBusy] = useState(false)
   const [jevProblem, setJevProblem] = useState<string>()
+  const jevSaid = useRef<string>(undefined)
+  const sayJev = (next: string | undefined): void => {
+    if (jevSaid.current === next) return
+    jevSaid.current = next
+    setJevProblem(next)
+    onMoves?.()
+  }
+  /** Save's answer, one at a time: why it was refused, or that it saved. */
+  const answered = useRef<{ refusal?: string; saved: boolean }>({
+    saved: false
+  })
+  const answer = (next: { refusal?: string; saved: boolean }): void => {
+    const last = answered.current
+    if (last.refusal === next.refusal && last.saved === next.saved) return
+    answered.current = next
+    setProblem(next.refusal)
+    setSaved(next.saved)
+    onMoves?.()
+  }
   const [sampleBusy, setSampleBusy] = useState(false)
   const [sampleProblem, setSampleProblem] = useState<string>()
   // Reset to defaults was pressed: the next Save puts the default clip back.
@@ -260,6 +292,15 @@ export function NodeSettingsCard({
   useEffect(() => {
     if (settled) onSettled?.()
   }, [settled, onSettled])
+
+  const jevConfigured = settings?.jev.configured === true
+  const jevStep = jevConfigured ? 'set' : 'none'
+  const jevButtons = useFocusHandedOn(jevStep)
+  // With Reduce Motion, what the key's hint and error move cross-fades to
+  // its new place.
+  const hintMoved = useMovedTransition(jevStep)
+  const jevMoved = useMovedTransition(JSON.stringify([jevStep, jevProblem]))
+  const answerMoved = useMovedTransition(JSON.stringify([problem, saved]))
 
   if (settings == null) {
     return !loadFailed ? (
@@ -288,13 +329,12 @@ export function NodeSettingsCard({
 
   const change = (next: NodeSettings): void => {
     setSettings(next)
-    setSaved(false)
-    setProblem(undefined)
+    answer({ saved: false })
   }
   const save = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
-    setProblem(undefined)
+    answer({ saved: answered.current.saved })
     try {
       // The sample is the upload's: a save sends none, so a card read before
       // somebody else's upload keeps it, but for Reset's default clip.
@@ -307,13 +347,15 @@ export function NodeSettingsCard({
       })
       setSettings(shownSettings(stored))
       setSampleReset(false)
-      setSaved(true)
+      answer({ saved: true })
     } catch (error) {
-      setProblem(
-        error instanceof Error
-          ? error.message
-          : 'The node settings could not be saved. Retry.'
-      )
+      answer({
+        refusal:
+          error instanceof Error
+            ? error.message
+            : 'The node settings could not be saved. Retry.',
+        saved: false
+      })
     } finally {
       setBusy(false)
     }
@@ -326,18 +368,19 @@ export function NodeSettingsCard({
   const changeJevKey = async (apiKey: string | null): Promise<void> => {
     if (jevBusy) return
     setJevBusy(true)
-    setJevProblem(undefined)
+    sayJev(undefined)
     try {
       if (apiKey == null) await client.clearJevKey()
       else await client.setJevKey(apiKey)
       setJevInput('')
+      if (settings.jev.configured !== (apiKey != null)) onMoves?.()
       setSettings(current =>
         current == null
           ? current
           : { ...current, jev: { configured: apiKey != null } }
       )
     } catch (error) {
-      setJevProblem(
+      sayJev(
         error instanceof Error
           ? error.message
           : 'The Jev key could not be changed. Retry.'
@@ -346,7 +389,6 @@ export function NodeSettingsCard({
       setJevBusy(false)
     }
   }
-  const jevConfigured = settings.jev.configured
   const jevTyped = jevInput.trim()
 
   /**
@@ -803,73 +845,95 @@ export function NodeSettingsCard({
       </View>
       <View style={styles.section}>
         <SectionHeader title="Jev ranking" />
-        <Text style={styles.hint}>
-          {jevConfigured
-            ? 'A key is set. Search re-ranks its results with Jev a moment after typing stops.'
-            : 'No key is set. Search ranks its results by how well the names match.'}
-        </Text>
-        <TextField
-          label="Jev API key"
-          secure
-          value={jevInput}
-          placeholder={jevConfigured ? 'A new key' : 'Paste the key'}
-          disabled={jevBusy}
-          onChangeText={next => {
-            setJevInput(next)
-            setJevProblem(undefined)
-          }}
-        />
-        {jevProblem != null && (
+        <Reveal resizes>
+          <InPlaceFade id={jevStep}>
+            <Text style={styles.hint}>
+              {jevConfigured
+                ? 'A key is set. Search re-ranks its results with Jev a moment after typing stops.'
+                : 'No key is set. Search ranks its results by how well the names match.'}
+            </Text>
+          </InPlaceFade>
+        </Reveal>
+        <Animated.View layout={hintMoved}>
+          <TextField
+            label="Jev API key"
+            secure
+            value={jevInput}
+            placeholder={jevConfigured ? 'A new key' : 'Paste the key'}
+            disabled={jevBusy}
+            onChangeText={next => {
+              setJevInput(next)
+              sayJev(undefined)
+            }}
+          />
+        </Animated.View>
+        <Reveal
+          shown={jevProblem != null}
+          gapBefore={theme.rem(theme.spaceSmRem)}
+        >
           <Text accessibilityRole="alert" style={styles.error}>
             {jevProblem}
           </Text>
-        )}
-        <View style={styles.buttons}>
+        </Reveal>
+        <Animated.View layout={jevMoved} ref={jevButtons}>
+          <InPlaceFade id={jevStep}>
+            <View style={styles.buttons}>
+              <SteadyButton
+                label={jevConfigured ? 'Replace' : 'Set'}
+                kind="secondary"
+                busy={jevBusy}
+                disabled={jevTyped === ''}
+                onPress={() => {
+                  changeJevKey(jevTyped).catch(() => undefined)
+                }}
+              />
+              {jevConfigured && (
+                <Button
+                  label="Remove"
+                  kind="secondary"
+                  disabled={jevBusy}
+                  onPress={() => {
+                    changeJevKey(null).catch(() => undefined)
+                  }}
+                />
+              )}
+            </View>
+          </InPlaceFade>
+        </Animated.View>
+      </View>
+      <Animated.View layout={jevMoved} style={styles.end}>
+        <Reveal shown={problem != null} gapAfter={columnSpace(theme)}>
+          <Text accessibilityRole="alert" style={styles.error}>
+            {problem}
+          </Text>
+        </Reveal>
+        <Reveal shown={saved} gapAfter={columnSpace(theme)}>
+          <Text style={styles.hint}>Saved.</Text>
+        </Reveal>
+        <Animated.View layout={answerMoved} style={styles.end}>
           <Button
-            label={jevConfigured ? 'Replace' : 'Set'}
-            busy={jevBusy}
-            disabled={jevTyped === ''}
+            label="Save"
+            busy={busy}
             onPress={() => {
-              changeJevKey(jevTyped).catch(() => undefined)
+              save().catch(() => undefined)
             }}
           />
-          {jevConfigured && (
-            <Button
-              label="Remove"
-              kind="secondary"
-              disabled={jevBusy}
-              onPress={() => {
-                changeJevKey(null).catch(() => undefined)
-              }}
-            />
-          )}
-        </View>
-      </View>
-      {problem != null && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {problem}
-        </Text>
-      )}
-      {saved && <Text style={styles.hint}>Saved.</Text>}
-      <Button
-        label="Save"
-        busy={busy}
-        onPress={() => {
-          save().catch(() => undefined)
-        }}
-      />
-      <Button
-        label="Reset to defaults"
-        kind="text"
-        textColor={theme.linkTextColor}
-        disabled={busy}
-        onPress={() => {
-          // The Jev key is not a setting Reset puts back. The sample video
-          // goes back to the default clip once saved.
-          change(shownSettings({ ...defaultNodeSettings, jev: settings.jev }))
-          setSampleReset(true)
-        }}
-      />
+          <Button
+            label="Reset to defaults"
+            kind="text"
+            textColor={theme.linkTextColor}
+            disabled={busy}
+            onPress={() => {
+              // The Jev key is not a setting Reset puts back. The sample video
+              // goes back to the default clip once saved.
+              change(
+                shownSettings({ ...defaultNodeSettings, jev: settings.jev })
+              )
+              setSampleReset(true)
+            }}
+          />
+        </Animated.View>
+      </Animated.View>
       {picker != null && (
         <PickerDialog
           maxWidthRem={24}
@@ -917,6 +981,26 @@ export function NodeSettingsCard({
         </PickerDialog>
       )}
     </>
+  )
+}
+
+/**
+ * A button that keeps its width as its spinner takes its label's place, so
+ * that the one beside it stands still.
+ */
+function SteadyButton(props: ButtonProps): React.ReactElement {
+  const [width, setWidth] = useState<number>()
+  return (
+    <View
+      onLayout={event => {
+        if (props.busy !== true) setWidth(event.nativeEvent.layout.width)
+      }}
+    >
+      <Button
+        {...props}
+        style={props.busy === true ? { minWidth: width } : undefined}
+      />
+    </View>
   )
 }
 
@@ -1071,6 +1155,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.cardBackgroundColor
   },
   error: { color: theme.dangerColor, fontSize: theme.rem(0.875) },
+  end: { gap: columnSpace(theme) },
   buttons: { flexDirection: 'row' as const, gap: theme.rem(0.5) },
   picker: { gap: theme.rem(0.75), alignItems: 'stretch' as const }
 }))

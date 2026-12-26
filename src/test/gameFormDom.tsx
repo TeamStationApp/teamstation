@@ -58,6 +58,19 @@ export async function layOutAll(height = 40, width = 300): Promise<void> {
 }
 
 /**
+ * jsdom plays no animation: tells every modal on the page that the one it
+ * is in has ended, so one that was closing is taken away.
+ */
+export async function finishModals(): Promise<void> {
+  await act(async () => {
+    // React listens for whichever name jsdom's styles suggest.
+    for (const name of ['animationend', 'webkitAnimationEnd'])
+      for (const node of document.querySelectorAll('body > div > div'))
+        node.dispatchEvent(new window.Event(name, { bubbles: true }))
+  })
+}
+
+/**
  * Answers Reduce Motion with `reduced` (the test page's own answer is on)
  * until the function returned puts that answer back.
  */

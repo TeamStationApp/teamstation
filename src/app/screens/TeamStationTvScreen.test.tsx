@@ -5,6 +5,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Linking } from 'react-native'
 
 import { TeamStationClient } from '../../common/api'
+import { propsAbove } from '../../test/fiberProps'
+import { filledButtons } from '../../test/filledButtons'
+import { layOutAll, preferMotion, settle } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import type { QrScannerProps } from '../scoring/qrScannerProps'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -143,6 +148,8 @@ describe('TeamStation TV approval screen', () => {
     expect(f.inspected).length(0)
     expect(text()).contains('different TeamStation server')
     expect(text()).contains('Open in browser')
+    // Beside Scan QR code, the screen's one filled pill.
+    expect(filledButtons()).deep.equals(['⌜⌟  Scan QR code'])
   })
 
   it('accepts a verified API alias and does not preview an unverifiable issuer', async () => {
@@ -173,6 +180,58 @@ describe('TeamStation TV approval screen', () => {
     })
   }
 
+  it(
+    'grows its lines and button in, collapses them, and swaps the form for the signed-in words',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const f = fixture()
+        f.client.issuer = async () => 'https://app.example.test/oauth'
+        await render(
+          f.client,
+          'a'.repeat(43),
+          undefined,
+          'https://web.teamstation.app'
+        )
+        const around = (words: string): RevealProps =>
+          propsAbove<RevealProps>(
+            [...document.querySelectorAll('*')].find(
+              at => at.children.length === 0 && at.textContent === words
+            )!,
+            Reveal
+          )[0]
+        const line =
+          'This TV uses a different TeamStation server. Open it in your browser to continue.'
+        expect(around(line).shown).equals(true)
+        expect(around('Open in browser').shown).equals(true)
+        await layOutAll()
+        await settle(300)
+        let release = (): void => undefined
+        f.client.approveTvLogin = async () => {
+          await new Promise<void>(resolve => {
+            release = resolve
+          })
+        }
+        await edit('ABCDEFGH')
+        expect(around(line).shown).equals(false)
+        expect(around('Open in browser').shown).equals(false)
+        expect(around('Connecting…').shown).equals(true)
+        await act(async () => {
+          release()
+          await pause()
+        })
+        expect(around('Your TV is signed in').shown).equals(true)
+        expect(
+          propsAbove<RevealProps>(
+            document.querySelector('[data-testid="tv-code"]')!,
+            Reveal
+          )[0].shown
+        ).equals(false)
+      } finally {
+        putBack()
+      }
+    })
+  )
   it('focuses one input, normalizes paste and submits only on the eighth letter', async () => {
     const f = fixture()
     await render(f.client)

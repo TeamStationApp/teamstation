@@ -7,9 +7,15 @@ import { Linking, NativeModules, Platform } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { propsAbove } from '../../test/fiberProps'
+import { filledButtons } from '../../test/filledButtons'
+import { layOutAll, preferMotion, settle } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { App } from '../App'
 import { AppHeader } from '../components/AppHeader'
 import { BuildInfoModal } from '../components/BuildInfoModal'
+import { Reveal, type RevealProps } from '../components/Reveal'
+import { lstrings, sprintf } from '../locales/strings'
 import * as nativeExternal from '../platform/externalBrowser.native'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { OAuthScreen } from './OAuthScreen'
@@ -430,6 +436,8 @@ describe('OAuth consent and loaded build information', () => {
           />
         )
         await press('Approve in the TeamStation app')
+        // Quiet beside the request's own answer.
+        expect(filledButtons()).deep.equals(['Sign in to continue'])
         await press('Open TeamStation')
         expect(document.body.textContent).includes('Waiting for your decision')
         await act(async () => {
@@ -453,6 +461,59 @@ describe('OAuth consent and loaded build information', () => {
       Date.now = originalNow
     }
   })
+  it(
+    'swaps Open TeamStation for the waiting line, and the request for its failure',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      let fail = false
+      globalThis.fetch = async url => {
+        const request = urlText(url)
+        return new Response(
+          JSON.stringify(
+            request.endsWith('/details')
+              ? { clientName: 'Example', scopes: [], csrfToken: 'proof' }
+              : {
+                  appUrl: `teamstation:///oauth/native-approval/${'a'.repeat(43)}`
+                }
+          ),
+          { status: fail ? 400 : 200 }
+        )
+      }
+      window.open = () => null
+      try {
+        await show(
+          <OAuthScreen
+            client={client}
+            uid="request"
+            accountName="Alex"
+            onLogin={() => undefined}
+          />
+        )
+        const shown = (words: string): boolean | undefined => {
+          const node = [...document.querySelectorAll('*')].find(
+            at => at.children.length === 0 && at.textContent === words
+          )
+          return node == null
+            ? undefined
+            : propsAbove<RevealProps>(node, Reveal)[0].shown
+        }
+        expect(shown('Open TeamStation')).equals(undefined)
+        await press('Approve in the TeamStation app')
+        expect(shown('Open TeamStation')).equals(true)
+        await layOutAll()
+        await settle(300)
+        await press('Open TeamStation')
+        expect(shown('Open TeamStation')).equals(false)
+        expect(shown(lstrings.oauth_waiting)).equals(true)
+        fail = true
+        await press('Deny')
+        expect(shown(sprintf(lstrings.oauth_request, 'Example'))).equals(false)
+        expect(shown(lstrings.oauth_failed)).equals(true)
+      } finally {
+        putBack()
+      }
+    })
+  )
   it('reports an unavailable app handoff and an external browser failure', async () => {
     globalThis.fetch = async url =>
       new Response(
@@ -514,6 +575,60 @@ describe('OAuth consent and loaded build information', () => {
       'https://app.example.test/oauth/approve/request'
     ])
   })
+  it(
+    'takes one decision, whatever is pressed while its buttons collapse',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const decisions: boolean[] = []
+        const nativeClient = {
+          baseUrl: 'https://app.example.test/api/v1',
+          oauthApproval: async () => ({ clientName: 'Example', scopes: [] }),
+          decideOAuth: async (_handle: string, approve: boolean) => {
+            decisions.push(approve)
+            if (decisions.length > 1)
+              throw new Error('Approval already decided')
+          }
+        } as unknown as TeamStationClient
+        await show(
+          <OAuthScreen
+            client={nativeClient}
+            handle="handle"
+            accountName="Alex Liddi"
+            onLogin={() => undefined}
+          />
+        )
+        await layOutAll()
+        await settle(300)
+        await press('Allow')
+        // Both stand as they last were, busy, until they have collapsed.
+        const standing = [
+          ...document.querySelectorAll<HTMLElement>('[aria-busy="true"]')
+        ]
+        expect(standing).has.length(2)
+        await act(async () => {
+          for (const button of standing) {
+            button.click()
+            button.dispatchEvent(
+              new window.KeyboardEvent('keydown', {
+                key: 'Enter',
+                bubbles: true
+              })
+            )
+            button.dispatchEvent(
+              new window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true })
+            )
+          }
+          await delay()
+        })
+        expect(decisions).deep.equals([true])
+        expect(document.body.textContent).includes('Your decision was saved')
+        expect(document.body.textContent).not.includes('expired')
+      } finally {
+        putBack()
+      }
+    })
+  )
   it('supports denial, rejects unsafe resumes and displays failed requests', async () => {
     const decisions: boolean[] = []
     const nativeClient = {

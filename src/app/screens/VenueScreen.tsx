@@ -74,6 +74,7 @@ import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import {
+  CROSS_FADE_MS,
   FADE_EASE,
   FADE_IN,
   FADE_OUT,
@@ -679,12 +680,12 @@ function AskingSheet({
     if (!refused) return
     // With Reduce Motion on, the words are at their height already, but the
     // button is drawn at its old place until its fade has taken it on.
-    wait(GROWN_MS)
+    wait(reduced ? Math.max(GROWN_MS, CROSS_FADE_MS) : GROWN_MS)
     return () => {
       clearTimeout(timer.current)
       timer.current = undefined
     }
-  }, [refused, wait])
+  }, [refused, reduced, wait])
   return (
     <Animated.View style={dipped}>
       <View

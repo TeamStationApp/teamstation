@@ -21,3 +21,43 @@ export function copyOf(node: Element): FadingCopyState {
   }
   throw new Error(`"${node.textContent ?? ''}" is in no fading copy`)
 }
+
+/**
+ * What `look` gives at each change of the page while `change` runs, and once
+ * it has. A fade is seen from its first frame, however late a busy machine
+ * comes back to the test: read once afterwards, it may be over by then.
+ */
+export async function seenDuring<T>(
+  change: () => Promise<void>,
+  look: () => T
+): Promise<T[]> {
+  const seen: T[] = []
+  const observer = new MutationObserver(() => {
+    seen.push(look())
+  })
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style']
+  })
+  try {
+    await change()
+  } finally {
+    observer.disconnect()
+  }
+  seen.push(look())
+  return seen
+}
+
+/** The faintest the copy that draws `node` is while `change` runs, 1 if it never fades. */
+export async function faintestDuring(
+  change: () => Promise<void>,
+  node: () => Element | null | undefined
+): Promise<number> {
+  const seen = await seenDuring(change, () => {
+    const at = node()
+    return at == null ? 1 : copyOf(at).opacity
+  })
+  return Math.min(...seen)
+}

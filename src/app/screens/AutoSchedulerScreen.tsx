@@ -6,6 +6,7 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -44,6 +45,8 @@ import {
   type NumberColumn,
   scrollPageToKeyboard
 } from '../components/GridNumberCell'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -129,6 +132,8 @@ export function AutoSchedulerScreen({
   const [revision, setRevision] = useState(0)
   /** The last read failed, so what the grid shows may be out of date. */
   const [stale, setStale] = useState(false)
+  // What stands below the error line and Retry.
+  const moved = useMovedTransition(JSON.stringify([error, stale]))
   const [busy, setBusy] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [sending, setSending] = useState(false)
@@ -527,24 +532,29 @@ export function AutoSchedulerScreen({
               />
             </ListCard>
           </CardThemeScope>
-          {error !== '' && (
+          <Reveal shown={error !== ''} gapBefore={theme.rem(SECTION_GAP_REM)}>
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
             </Text>
-          )}
-          {stale && (
+          </Reveal>
+          <Reveal
+            shown={stale}
+            gapBefore={theme.rem(SECTION_GAP_REM)}
+            layout={moved}
+          >
             <Button
               label="Retry"
               onPress={() => {
                 setRevision(value => value + 1)
               }}
             />
-          )}
+          </Reveal>
         </View>
         {/* The division table alone grows past the column, to the margins a
             phone has, so its columns fit on a wide screen; narrower than
             that, it and its heading sit in the middle. */}
-        <View
+        <Animated.View
+          layout={moved}
           style={
             setup.divisions.length === 0
               ? narrow
@@ -599,25 +609,27 @@ export function AutoSchedulerScreen({
               scrollToKeyboard={scrollPageToKeyboard(page)}
             />
           )}
-        </View>
-        <View style={narrow}>
+        </Animated.View>
+        <Animated.View layout={moved} style={narrow}>
           <StepHeader title="Other constraints" />
           <CardThemeScope>
             <ListCard>
               <ListRow
                 title="Avoid manager/head coach double bookings"
                 titleNumberOfLines={0}
+                toggle
+                checked={setup.avoidHeadCoachConflicts ?? true}
+                disabled={busy}
+                onPress={() => {
+                  const value = setup.avoidHeadCoachConflicts ?? true
+                  choose({ avoidHeadCoachConflicts: !value }, value).catch(
+                    () => undefined
+                  )
+                }}
                 end={
                   <Switch
-                    accessibilityLabel="Avoid manager/head coach double bookings"
                     value={setup.avoidHeadCoachConflicts ?? true}
                     disabled={busy}
-                    onValueChange={value => {
-                      choose(
-                        { avoidHeadCoachConflicts: value },
-                        setup.avoidHeadCoachConflicts ?? true
-                      ).catch(() => undefined)
-                    }}
                   />
                 }
               />
@@ -736,7 +748,7 @@ export function AutoSchedulerScreen({
               />
             </>
           )}
-        </View>
+        </Animated.View>
       </View>
       {scheduleBuild.modal}
       {clearing && (
@@ -839,9 +851,12 @@ export function AutoSchedulerScreen({
   )
 }
 
+/** Between a section's parts. */
+const SECTION_GAP_REM = 1
+
 export const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(1), paddingBottom: theme.rem(6) },
-  section: { gap: theme.rem(1) },
+  section: { gap: theme.rem(SECTION_GAP_REM) },
   previous: { gap: theme.rem(0.25) },
   narrow: { width: '100%' as const, alignSelf: 'center' as const },
   tableSection: { alignSelf: 'center' as const, maxWidth: '100%' as const },

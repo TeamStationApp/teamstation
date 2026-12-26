@@ -11,6 +11,7 @@ import {
 } from '../../common/api'
 import type { GroupKind, GroupPicture } from '../../common/groupCreation'
 import { asPublicGroup } from '../../common/publicGroups'
+import { preferMotion } from '../../test/gameFormDom'
 import { AppHeader } from '../components/AppHeader'
 import { DateRangePicker } from '../components/DateRangePicker'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
@@ -30,7 +31,11 @@ async function mount(node: React.ReactElement): Promise<void> {
     root!.render(<ThemeProvider>{node}</ThemeProvider>)
   })
 }
+/** Puts the motion preference a test asked for back. */
+let putBack = (): void => {}
 afterEach(async () => {
+  putBack()
+  putBack = () => {}
   await act(async () => root?.unmount())
   root = undefined
   document.body.replaceChildren()
@@ -62,6 +67,8 @@ async function fill(label: string, value: string): Promise<void> {
 }
 
 it('offers a name first for every group and updates chosen initials after returning to edit', async () => {
+  // Moving, a step turns at once; with Reduce Motion on, once faded out.
+  putBack = preferMotion(false)
   const api = new TeamStationClient({ baseUrl: '/api/v1' })
   api.citySuggestions = async () => ({
     suggestions: [

@@ -20,7 +20,7 @@ import {
 } from '../chat/DeviceApprovalPrompt'
 import { Button, Card, Screen } from '../components'
 import { listGap } from '../components/listGap'
-import { PagedList } from '../components/PagedList'
+import { MovingCardList } from '../components/MovingCardList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -123,8 +123,14 @@ export function NotificationsScreen({
   const { state: approvals } = useDeviceApprovals()
   const [mode, setMode] = useState<Mode>('pending')
   const [error, setError] = useState('')
+  // A refused read empties the lists at once: one that takes rows off the
+  // screen starts them afresh. With none on it, the error it already says
+  // stands, and its Retry keeps the focus.
+  const [refusals, setRefusals] = useState(0)
   const [dismissing, setDismissing] = useState<string | undefined>()
   const [deciding, setDeciding] = useState<Deciding | undefined>()
+  /** Whether the list on show holds rows. */
+  const holds = useRef(false)
   const read = async (
     which: Mode,
     cursor: string | null
@@ -142,6 +148,7 @@ export function NotificationsScreen({
       // Whatever each list held is no longer theirs to see.
       if (accessRefused(caught)) {
         setError(failureOf(caught, 'Notifications could not load. Retry.'))
+        if (holds.current) setRefusals(count => count + 1)
         for (const list of Object.values(lists))
           list.apply(EMPTY_PAGE).catch(() => undefined)
       }
@@ -156,6 +163,7 @@ export function NotificationsScreen({
   }
   const list = lists[mode]
   const { rows, refreshHeld: load, loadMore } = list
+  holds.current = rows.length > 0
   useNoticedRead(load)
   // The person's bell says when what Notifications lists changed.
   useUserTopic('badge', load, undefined, { readNow: false })
@@ -333,38 +341,41 @@ export function NotificationsScreen({
           team, division or league.
         </Text>
         {list.loading && <Text style={styles.hint}>Loading…</Text>}
-        {shownError !== '' && (
-          <>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {shownError}
-            </Text>
-            <Button
-              label="Retry notifications"
-              kind="secondary"
-              onPress={() => {
-                load().catch(() => undefined)
-              }}
-            />
-          </>
-        )}
-        <PagedList
-          key={mode}
-          data={shown}
+        <MovingCardList
+          key={`${mode}:${refusals}`}
+          rows={shown}
           keyOf={requestIdOf}
           renderItem={renderRow}
           extraData={extraData}
           estimatedItemSize={ROW_HEIGHT}
-          separator={ROW_GAP}
-          empty={
-            list.empty && shownError === '' ? (
-              <Text style={styles.hint}>
-                {mode === 'pending'
-                  ? 'No approvals are waiting for you.'
-                  : mode === 'sent'
-                    ? 'No sent invitations are waiting for approval.'
-                    : 'No resolved notifications yet.'}
+          gap={ROW_GAP}
+          loadingMore={list.loadingMore}
+          more={!list.ends.end}
+          error={shownError}
+          errorGap={theme.rem(PAGE_GAP_REM)}
+          drawError={said => (
+            <View style={styles.page}>
+              <Text accessibilityRole="alert" style={styles.error}>
+                {said}
               </Text>
-            ) : null
+              <Button
+                label="Retry notifications"
+                kind="secondary"
+                onPress={() => {
+                  load().catch(() => undefined)
+                }}
+              />
+            </View>
+          )}
+          empty={list.empty}
+          emptyLine={
+            <Text style={styles.hint}>
+              {mode === 'pending'
+                ? 'No approvals are waiting for you.'
+                : mode === 'sent'
+                  ? 'No sent invitations are waiting for approval.'
+                  : 'No resolved notifications yet.'}
+            </Text>
           }
           footer={<PagedListEnd list={list} />}
           onEndReached={() => {
@@ -389,8 +400,11 @@ function useInbox(
   })
 }
 
-/** A notification as its mode shows it, and what can be done with it there. */
-function NotificationRow(props: {
+/**
+ * A notification as its mode shows it, and what can be done with it there.
+ * Drawn again only as it changes, not as cards around it come and go.
+ */
+const NotificationRow = React.memo(function NotificationRow(props: {
   item: Notification
   mode: Mode
   dismissing: string | undefined
@@ -593,8 +607,10 @@ function NotificationRow(props: {
             label="Reject"
             accessibilityLabel={`Reject ${item.title}`}
             testID="notification-reject"
-            color={theme.dangerColor}
-            textColor={theme.buttonTextColor}
+            kind="secondary"
+            // Red words read on the light theme's pale fill, not on the
+            // dark theme's olive one.
+            textColor={theme.isDark ? undefined : theme.dangerColor}
             busy={
               deciding?.id === item.requestId && deciding.action === 'decline'
             }
@@ -625,7 +641,7 @@ function NotificationRow(props: {
       </Card>
     </Pressable>
   )
-}
+})
 
 /**
  * What a notification's state is, in a word or two. Somebody being added to
@@ -919,8 +935,11 @@ function NotificationDetail({
   )
 }
 
+/** Between the page's parts. */
+const PAGE_GAP_REM = 1
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1) },
+  page: { gap: theme.rem(PAGE_GAP_REM) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,

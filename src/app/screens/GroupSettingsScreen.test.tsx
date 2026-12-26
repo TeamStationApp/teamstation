@@ -2,27 +2,37 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { asManagePage, TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { formatDateRange } from '../../common/seasonTimeFrames'
+import { propsAbove, propsOf } from '../../test/fiberProps'
+import { buttons, filledButtons } from '../../test/filledButtons'
 import {
   fill,
   find,
+  finishModals,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { CardDivider } from '../components/Card'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
 import { PickerScene } from '../components/PickerScene'
 import { PictureSheet } from '../components/PictureSheet'
-import { Reveal } from '../components/Reveal'
+import { Reveal, type RevealProps } from '../components/Reveal'
+import { SponsorFeaturesCard } from '../sponsors/SponsorFeaturesCard'
+import { tsBallpark } from '../theme/tsBallpark'
+import { UmpireSettingsCard } from '../umpires/UmpireSettingsCard'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -139,7 +149,7 @@ describe('a division’s time frame', () => {
   async function chooseDivision(label: string): Promise<void> {
     await act(async () => {
       document
-        .querySelector<HTMLElement>(`[role="tab"][aria-label="${label}"]`)!
+        .querySelector<HTMLElement>(`[role="radio"][aria-label="${label}"]`)!
         .click()
     })
   }
@@ -160,6 +170,7 @@ describe('a division’s time frame', () => {
     expect(f.calls).deep.equals([])
     await press('Use this range')
     await settle()
+    await finishModals()
     expect(f.calls).deep.equals([
       [division, { startsOn: '2027-09-01', endsOn: '2027-11-30' }]
     ])
@@ -171,6 +182,7 @@ describe('a division’s time frame', () => {
     await press('2027-09-20')
     await press('Use this range')
     await settle()
+    await finishModals()
     expect(f.calls[1]).deep.equals([
       division,
       { startsOn: '2027-09-07', endsOn: '2027-09-20' }
@@ -208,9 +220,11 @@ describe('a division’s time frame', () => {
     await open(f, () => {
       changed++
     })
+    const dividers = drawnProps(CardDivider).length
     await press('Time frame: Spring 2027')
     await chooseDivision('Fall 2027')
     await press('Use this range')
+    await finishModals()
     expect(timeFrameRow()!.getAttribute('aria-disabled')).equals('true')
     await press('Time frame: Spring 2027')
     expect(find('Use this range')).equals(undefined)
@@ -234,6 +248,9 @@ describe('a division’s time frame', () => {
     expect(getComputedStyle(alerts[0].parentElement!).paddingLeft).equals(
       '16px'
     )
+    // In the row's own place in the card: no divider, and no second gap.
+    expect(getComputedStyle(alerts[0].parentElement!).paddingTop).equals('0px')
+    expect(drawnProps(CardDivider).length).equals(dividers)
     expect(find('Retry settings')).equals(undefined)
     expect(timeFrame()).equals('Time frame: Spring 2027')
     expect(timeFrameRow()!.getAttribute('aria-disabled')).not.equals('true')
@@ -361,6 +378,51 @@ describe('the league age cutoff in settings', () => {
       await unmount()
     }
   })
+})
+
+describe('a refused save, with motion', () => {
+  let putBack: (() => void) | undefined
+  afterEach(async () => {
+    await unmount()
+    putBack?.()
+    putBack = undefined
+  })
+
+  it(
+    'grows the page’s error and its Retry in as one, and collapses them out together',
+    steadily(async () => {
+      putBack = preferMotion(false)
+      const f = fixture()
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind: 'team', id: 'canonical' }}
+        />
+      )
+      await settle()
+      f.controls.fail = true
+      await fill('Name', 'Demo Owls')
+      await press('Save name')
+      await settle()
+      const alert = document.querySelector('[role="alert"]')!
+      const words = alert.textContent
+      const holding = (): RevealProps[] =>
+        [alert, find('Retry settings')!].map(
+          node => propsAbove<RevealProps>(node, Reveal)[0]
+        )
+      expect(holding().map(props => props.shown)).deep.equals([true, true])
+      expect(holding()[0]).equals(holding()[1])
+      await layOutAll()
+      await settle(300)
+      f.controls.fail = false
+      await press('Save name')
+      expect(holding()[0].shown).equals(false)
+      expect(alert.textContent, 'it goes with its words').equals(words)
+      await settle(500)
+      expect(document.querySelector('[role="alert"]')).equals(null)
+      expect(find('Retry settings')).equals(undefined)
+    })
+  )
 })
 
 describe("team management's player rows", () => {
@@ -493,9 +555,12 @@ describe('group settings identity and individual saves', () => {
     expect(getComputedStyle(umpire.parentElement!.parentElement!).gap).equals(
       getComputedStyle(details.parentElement!.parentElement!).gap
     )
-    expect(
-      umpire.parentElement!.parentElement!.previousElementSibling!.textContent
-    ).includes('LEAGUE MANAGEMENT')
+    // The view that moves it for the card above is its place in the page.
+    const place = umpire.parentElement!.parentElement!.parentElement!
+    expect(place.children.length).equals(1)
+    expect(place.previousElementSibling!.textContent).includes(
+      'LEAGUE MANAGEMENT'
+    )
     await press('Manage Umpires')
     expect(opened).deep.equals(['leagueUmpires'])
     expect(text().indexOf('Umpire schedule')).lessThan(
@@ -761,6 +826,7 @@ describe('group settings identity and individual saves', () => {
         await press('Time frame: Spring 2027')
         expect(text()).includes('Use this range')
         await press('Cancel')
+        await finishModals()
         expect(text()).not.includes('Use this range')
         expect(f.calls.length).equals(1)
       } else {
@@ -916,6 +982,49 @@ describe("a division's Time frame row", () => {
   })
 })
 
+describe('the row that takes the season’s dates back', () => {
+  afterEach(unmount)
+  it('keeps its chevron while a save is out, and does not press', async () => {
+    const f = fixture('division')
+    const read = f.client.group.bind(f.client)
+    f.client.group = async ref => {
+      const detail = await read(ref)
+      return {
+        ...detail,
+        group: {
+          ...detail.group,
+          season: { id: 'szn_1', name: 'Spring 2027' },
+          datesOverridden: true
+        }
+      }
+    }
+    let asked = 0
+    f.client.updateGroup = async () => {
+      asked++
+      return await new Promise(() => {})
+    }
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'division', id: 'canonical' }}
+      />
+    )
+    await settle()
+    const row = (): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        '[role="button"][aria-label^="Use the season’s dates"]'
+      )!
+    expect(row().textContent).includes('chevron_right')
+    for (let press = 0; press < 2; press++)
+      await act(async () => {
+        row().click()
+      })
+    expect(asked).equals(1)
+    expect(row().getAttribute('aria-disabled')).equals('true')
+    expect(row().textContent).includes('chevron_right')
+  })
+})
+
 describe('the Playing Time Rules row on settings', () => {
   afterEach(unmount)
   const set = DEFAULT_PLAYING_TIME_RULES
@@ -1068,7 +1177,19 @@ describe('a league’s SafeSport switch', () => {
     await flip()
     expect(text()).includes('Turn On SafeSport?')
     expect(text()).includes("won't reopen if you turn it off")
+    // Turn On is its one filled pill; Cancel is blue words beneath it.
+    expect(filledButtons()).includes('Turn On').and.not.includes('Cancel')
+    const cancel = buttons().find(({ label }) => label === 'Cancel')!
+    expect(cancel.kind).equals('text')
+    expect(cancel.textColor).equals(tsBallpark.linkTextColor)
+    expect(
+      document.querySelector('[data-testid="safesport-confirm-cancel"]')
+    ).not.equals(null)
     await press('Cancel')
+    // Closing, it is still drawn, and Turn On no longer answers.
+    expect(text()).includes('Turn On SafeSport?')
+    await press('Turn On')
+    await finishModals()
     expect(text()).not.includes('Turn On SafeSport?')
     expect(toggle()?.checked).equals(false)
     expect(saved).deep.equals([])
@@ -1082,6 +1203,7 @@ describe('a league’s SafeSport switch', () => {
     await settle(0)
     expect(saved).deep.equals([true])
     expect(toggle()?.checked).equals(true)
+    await finishModals()
     await flip()
     await settle(0)
     expect(text()).not.includes('Turn On SafeSport?')
@@ -1099,6 +1221,74 @@ describe('a league’s SafeSport switch', () => {
     expect(saved).deep.equals([false])
     expect(toggle()?.checked).equals(true)
     expect(text()).includes('That didn’t save.')
+  })
+
+  it(
+    'grows the refused save’s line in, and collapses it as the next one starts',
+    steadily(async () => {
+      const putBack = preferMotion(false)
+      try {
+        const { f, failNext } = league(true)
+        await show(f)
+        failNext.value = true
+        await flip()
+        const line = document.querySelector('[role="alert"]')!
+        const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+        expect(held().shown).equals(true)
+        await layOutAll()
+        await settle(300)
+        failNext.value = false
+        await flip()
+        expect(held().shown).equals(false)
+        expect(line.textContent).includes('That didn’t save.')
+        await settle(500)
+        expect(document.querySelector('[role="alert"]')).equals(null)
+      } finally {
+        putBack()
+      }
+    })
+  )
+
+  it('with Reduce Motion, cross-fades the cards below as its line or the umpires’ comes and goes', async () => {
+    const { f, failNext } = league(true)
+    f.client.umpireSettings = async () => ({ management: true, credits: true })
+    f.client.umpireLevels = async () => []
+    f.client.umpireTypes = async () => []
+    f.client.setUmpireSettings = async () => {
+      throw new Error('Umpires offline')
+    }
+    // Each render's `layout` of the view around a card.
+    const given = { umpires: 0, sponsors: 0 }
+    const moves = (): typeof given => {
+      const around = (type: unknown): number =>
+        propsOf<{ layout?: unknown; children?: React.ReactElement }>(
+          Animated.View
+        ).filter(props => props.children?.type === type && props.layout != null)
+          .length
+      return {
+        umpires: around(UmpireSettingsCard),
+        sponsors: around(SponsorFeaturesCard)
+      }
+    }
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'league', id: 'canonical' }}
+        onUmpires={() => undefined}
+        onSponsors={() => undefined}
+      />
+    )
+    await settle(500)
+    expect(moves()).deep.equals(given)
+    failNext.value = true
+    await flip()
+    expect(text()).includes('That didn’t save.')
+    expect(moves()).deep.equals({ umpires: 1, sponsors: 1 })
+    await settle(500)
+    await press('Enable Team Credits')
+    await settle(0)
+    expect(text()).includes('Umpires offline')
+    expect(moves().sponsors).equals(1)
   })
 
   it('starts afresh on another league while a save is still out', async () => {
@@ -1452,8 +1642,9 @@ describe('a division moved into and out of a season', () => {
     expect(
       underSeasonRow('Owls already plays in 12U this season', 'Add to season')
     ).equals(true)
-    expect(drawnProps(CardDivider).length).equals(dividers + 1)
-    // The next change clears it; once its Reveal has gone it leaves the card.
+    // In the season row's own place in the card, with no divider between.
+    expect(drawnProps(CardDivider).length).equals(dividers)
+    // The next change clears it.
     f.refuse.message = undefined
     await press('Add to season')
     expect(alerts()).deep.equals([])
@@ -1484,7 +1675,7 @@ describe('a division moved into and out of a season', () => {
     ])
   })
 
-  it('lets a time frame refusal go from the card once its Reveal has gone', async () => {
+  it('says a time frame refusal in the row’s own place in the card, until the next good save', async () => {
     const f = seasonFixture()
     await open(f)
     const dividers = drawnProps(CardDivider).length
@@ -1492,23 +1683,26 @@ describe('a division moved into and out of a season', () => {
     await press('Time frame: Spring 2027')
     await act(async () => {
       document
-        .querySelector<HTMLElement>('[role="tab"][aria-label="Fall 2027"]')!
+        .querySelector<HTMLElement>('[role="radio"][aria-label="Fall 2027"]')!
         .click()
     })
     await press('Use this range')
     await settle()
+    await finishModals()
     expect(alerts()).deep.equals(['The division could not be saved'])
-    expect(drawnProps(CardDivider).length).equals(dividers + 1)
+    // No divider between the row and why it was refused.
+    expect(drawnProps(CardDivider).length).equals(dividers)
     // The next good save clears it.
     f.refuse.message = undefined
     await press('Time frame: Spring 2027')
     await act(async () => {
       document
-        .querySelector<HTMLElement>('[role="tab"][aria-label="Fall 2027"]')!
+        .querySelector<HTMLElement>('[role="radio"][aria-label="Fall 2027"]')!
         .click()
     })
     await press('Use this range')
     await settle(500)
+    await finishModals()
     expect(alerts()).deep.equals([])
     expect(drawnProps(CardDivider).length).equals(dividers)
     expect(stackedDividers()).equals(0)

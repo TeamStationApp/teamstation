@@ -93,8 +93,15 @@ function subscribe(view: () => void): () => void {
 /** Until this watch has heard the setting, a view assumes reduced motion. */
 const current = (): boolean =>
   watch?.settled === true ? (known ?? true) : true
-/** The last answer heard, even before this watch has heard one. */
-const remembered = (): boolean => known ?? true
+
+/**
+ * The last answer heard, or reduced motion before there is one: for a view
+ * that reads it as it starts to move, with no listener of its own.
+ */
+export function reducedMotionNow(): boolean {
+  return known ?? true
+}
+
 /** For a view that is handed the answer: it follows nothing of its own. */
 const watchNothing = (): (() => void) => () => undefined
 
@@ -120,8 +127,8 @@ export function useMotionPreference(rememberedAnswer = false): boolean {
   const shared = useContext(SharedMotionPreference)
   const own = useSyncExternalStore(
     shared == null ? subscribe : watchNothing,
-    rememberedAnswer ? remembered : current,
-    rememberedAnswer ? remembered : current
+    rememberedAnswer ? reducedMotionNow : current,
+    rememberedAnswer ? reducedMotionNow : current
   )
   return shared ?? own
 }

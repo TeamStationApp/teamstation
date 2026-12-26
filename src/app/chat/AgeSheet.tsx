@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
+import React, { useState } from 'react'
+import { ScrollView, Text } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { Button } from '../components/Button'
 import { CancelAction } from '../components/CancelAction'
-import { Modal } from '../components/Modal'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { Sheet } from '../components/Sheet'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings } from '../locales/strings'
-import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { AgeEntry } from './AgeEntry'
 import type { AgeAnswer } from './AgeGate'
@@ -19,6 +23,10 @@ import type { AppleAge } from './declaredAge'
  * close control or the dimmed page, declines for now.
  */
 export function AgeSheet(props: {
+  /** Whether it is up; on by default. Hidden, it slides away as it last was. */
+  visible?: boolean
+  /** Which opening this is: another one starts at the choice again. */
+  opening?: number
   mode: 'ask' | 'notice'
   apple: AppleAge
   busy?: boolean
@@ -27,6 +35,8 @@ export function AgeSheet(props: {
   onDecline: () => void
 }): React.ReactElement {
   const {
+    visible = true,
+    opening = 0,
     mode,
     apple,
     busy = false,
@@ -36,134 +46,188 @@ export function AgeSheet(props: {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  const insets = useInsets()
+  const gap = theme.rem(theme.spaceMdRem)
   const notice = mode === 'notice'
   const [entering, setEntering] = useState(false)
-  // The notice after an answer under 13 starts again from the choice.
-  useEffect(() => {
-    if (notice) setEntering(false)
-  }, [notice])
+  const [moves, setMoves] = useState(0)
+  const reduced = useMotionPreference(true)
+  const [opened, setOpened] = useState(opening)
+  /** Turns between the choice and the birth entry. */
+  const turnTo = (birth: boolean): void => {
+    setEntering(birth)
+    setMoves(count => count + 1)
+  }
+  if (opened !== opening) {
+    setOpened(opening)
+    if (entering) turnTo(false)
+  }
+  // Asked again after the notice, it starts at the choice too.
+  if (notice && entering) setEntering(false)
   const appleMinor = typeof apple !== 'string' && apple.kind === 'minor'
+  const step = notice ? 'notice' : entering ? 'birth' : 'choice'
+  // The sheet stands on the page's bottom, so all that comes and goes moves
+  // its words: with Reduce Motion they cross-fade to their new place.
+  const moved = useMovedTransition(JSON.stringify([step, failed, moves]))
+  // The scroller cuts off what fades outside it, so it moves whole, except
+  // when what it holds changes its height: then each part of it moves.
+  const scrollerMoved = useMovedTransition(String(moves))
+  const partMoved = useMovedTransition(JSON.stringify([notice, failed]))
+  /** The title or the body, the notice's taking the place of the question's. */
+  const words = (
+    layout: typeof moved,
+    draw: (text: string) => React.ReactNode,
+    asked: string,
+    told: string
+  ): React.ReactElement =>
+    reduced ? (
+      <>
+        <Reveal shown={!notice} layout={layout}>
+          {draw(asked)}
+        </Reveal>
+        <Reveal shown={notice} layout={layout}>
+          {draw(told)}
+        </Reveal>
+      </>
+    ) : (
+      <InPlaceFade id={notice ? told : asked} hold>
+        {draw(notice ? told : asked)}
+      </InPlaceFade>
+    )
+  /**
+   * One of its steps, growing in as the one before collapses out: gently, as
+   * a phone draws the birth step's wheels while it grows.
+   */
+  const stepped = (
+    name: typeof step,
+    content: React.ReactNode
+  ): React.ReactElement => (
+    <Reveal shown={step === name} gentle gapBefore={gap} style={styles.step}>
+      {content}
+    </Reveal>
+  )
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={onDecline}>
-      <View style={styles.scrim}>
-        <Pressable
-          accessibilityLabel={
-            notice ? lstrings.chat_age_under13_ok : lstrings.chat_age_close
-          }
-          style={styles.behind}
+    <Sheet
+      visible={visible}
+      onClose={onDecline}
+      closeLabel={
+        notice ? lstrings.chat_age_under13_ok : lstrings.chat_age_close
+      }
+      style={styles.sheet}
+      testID="chat-age-sheet"
+    >
+      {words(
+        moved,
+        text => (
+          <Text style={styles.title} accessibilityRole="header">
+            {text}
+          </Text>
+        ),
+        lstrings.chat_age_title,
+        lstrings.chat_age_under13_title
+      )}
+      {/* At large text sizes the words scroll; the buttons stay in reach. */}
+      <Animated.View layout={scrollerMoved} style={styles.scroller}>
+        <ScrollView style={styles.content}>
+          <Reveal resizes>
+            {words(
+              partMoved,
+              text => (
+                <Text style={styles.body}>{text}</Text>
+              ),
+              appleMinor
+                ? lstrings.chat_age_body_minor
+                : lstrings.chat_age_body,
+              lstrings.chat_age_under13_body
+            )}
+          </Reveal>
+          <Reveal
+            shown={failed}
+            gapBefore={0}
+            layout={partMoved}
+            style={styles.paragraph}
+          >
+            <Text style={styles.failed} accessibilityRole="alert">
+              {lstrings.chat_age_failed}
+            </Text>
+          </Reveal>
+        </ScrollView>
+      </Animated.View>
+      {stepped(
+        'notice',
+        <Button
+          label={lstrings.chat_age_under13_ok}
+          block
+          testID="chat-age-ok"
           onPress={onDecline}
         />
-        <View
-          style={[
-            styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, theme.rem(1.5)) }
-          ]}
-          testID="chat-age-sheet"
-          accessibilityViewIsModal
-        >
-          <Text style={styles.title} accessibilityRole="header">
-            {notice ? lstrings.chat_age_under13_title : lstrings.chat_age_title}
-          </Text>
-          {/* At large text sizes the words scroll; the buttons stay in reach. */}
-          <ScrollView style={styles.content}>
-            <Text style={styles.body}>
-              {notice
-                ? lstrings.chat_age_under13_body
-                : appleMinor
-                  ? lstrings.chat_age_body_minor
-                  : lstrings.chat_age_body}
-            </Text>
-            {failed && (
-              <Text
-                style={[styles.failed, styles.paragraph]}
-                accessibilityRole="alert"
-              >
-                {lstrings.chat_age_failed}
-              </Text>
-            )}
-          </ScrollView>
-          {notice ? (
+      )}
+      {stepped(
+        'birth',
+        <AgeEntry
+          apple={apple}
+          busy={busy}
+          onSave={birth => {
+            onAnswer(birth)
+          }}
+          onBack={() => {
+            turnTo(false)
+          }}
+          onMoves={() => {
+            setMoves(count => count + 1)
+          }}
+        />
+      )}
+      {stepped(
+        'choice',
+        <>
+          <Button
+            label={lstrings.chat_age_enter}
+            block
+            disabled={busy}
+            testID="chat-age-enter"
+            onPress={() => {
+              turnTo(true)
+            }}
+          />
+          {!appleMinor && (
             <Button
-              label={lstrings.chat_age_under13_ok}
+              label={lstrings.chat_age_adult}
+              kind="secondary"
               block
-              testID="chat-age-ok"
-              onPress={onDecline}
-            />
-          ) : entering ? (
-            <AgeEntry
-              apple={apple}
               busy={busy}
-              onSave={birth => {
-                onAnswer(birth)
-              }}
-              onBack={() => {
-                setEntering(false)
+              disabled={busy}
+              testID="chat-age-adult"
+              onPress={() => {
+                onAnswer({ adult: true })
               }}
             />
-          ) : (
-            <>
-              <Button
-                label={lstrings.chat_age_enter}
-                block
-                disabled={busy}
-                testID="chat-age-enter"
-                onPress={() => {
-                  setEntering(true)
-                }}
-              />
-              {!appleMinor && (
-                <Button
-                  label={lstrings.chat_age_adult}
-                  block
-                  busy={busy}
-                  disabled={busy}
-                  testID="chat-age-adult"
-                  onPress={() => {
-                    onAnswer({ adult: true })
-                  }}
-                />
-              )}
-              <Text style={styles.rules}>{lstrings.chat_age_rules}</Text>
-              {/* Never disabled: closing withdraws an answer still saving. */}
-              <CancelAction
-                label={lstrings.chat_age_close}
-                testID="chat-age-close"
-                onPress={onDecline}
-              />
-            </>
           )}
-        </View>
-      </View>
-    </Modal>
+          <Text style={styles.rules}>{lstrings.chat_age_rules}</Text>
+          {/* Never disabled: closing withdraws an answer still saving. */}
+          <CancelAction
+            label={lstrings.chat_age_close}
+            testID="chat-age-close"
+            onPress={onDecline}
+          />
+        </>
+      )}
+    </Sheet>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  scrim: { flex: 1, justifyContent: 'flex-end' },
-  behind: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: theme.overlayBackgroundColor
-  },
   sheet: {
-    width: '100%',
-    maxWidth: theme.rem(36),
-    alignSelf: 'center',
     backgroundColor: theme.cardBackgroundColor,
-    borderTopLeftRadius: theme.rem(theme.radiusLargeRem),
-    borderTopRightRadius: theme.rem(theme.radiusLargeRem),
     borderWidth: 1,
     borderColor: theme.defaultBorderColor,
     maxHeight: '85%',
     padding: theme.rem(theme.spaceLgRem),
     gap: theme.rem(theme.spaceMdRem)
   },
+  step: { gap: theme.rem(theme.spaceMdRem) },
+  scroller: { flexShrink: 1 },
   content: { flexGrow: 0 },
-  paragraph: { marginTop: theme.rem(theme.spaceMdRem) },
+  paragraph: { paddingTop: theme.rem(theme.spaceMdRem) },
   title: {
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.125),
