@@ -985,21 +985,17 @@ describe('a page’s side of Android’s keyboard', function () {
       await show(500)
       seen.splice(0, seen.length, colour())
       // The room's height is not sent again with them: that is a layout each.
-      const { style } = room()!
-      const { height } = style
-      let resized = 0
-      Object.defineProperty(style, 'height', {
-        configurable: true,
-        get: () => height,
-        set: () => {
-          resized++
-        }
-      })
+      // What the room was ever sent is kept on its node, by name.
+      const node = room() as unknown as {
+        previousStyle: { height?: number; borderTopColor?: string }
+      }
+      expect(node.previousStyle.height).equals(300)
+      delete node.previousStyle.height
       await scrolled(300)
       await scrolled(320)
       await scrolled(340)
-      Reflect.deleteProperty(style, 'height')
-      expect(resized).equals(0)
+      expect(node.previousStyle).has.property('borderTopColor')
+      expect(node.previousStyle).not.has.property('height')
       expect(seen).length(4)
       // Never a colour that shows.
       for (const one of seen) expect(one).matches(/, 0\)$/)
