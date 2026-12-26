@@ -63,13 +63,6 @@ export interface PillTabsProps<Id extends string = string> {
    * with the same tabs starts its pill in place.
    */
   handover?: string
-  /**
-   * For a strip whose tabs change while it shows, as a game's sections do: a
-   * tab that joins fades in, and each whose place changes slides there, the
-   * selected one and its pill in front. Without it they are drawn at once in
-   * their new places.
-   */
-  easesTabs?: boolean
 }
 
 /**

@@ -121,15 +121,13 @@ export function heroCoachSides(
   )
 }
 
-/**
- * Hero actions require an assigned role as well as the existing capability.
- * A finished game has none of them, whoever looks.
- */
+/** Hero actions require an assigned role as well as the existing capability. */
 export function gameActions(input: GameTabsInput): GameAction[] {
   const { game, onRecordGame, onCoachGame, onDjGame } = input
-  if (game.eventKind === 'event' || game.status === 'final') return []
+  if (game.eventKind === 'event') return []
   const actions: GameAction[] = []
   const assigned = [...game.assignedRoles.away, ...game.assignedRoles.home]
+  // Preserve Score's existing availability, including reopening our own games.
   const scoringAvailable =
     scoringEntry(game) != null || game.scoreboard?.open === true
   if (scoringAvailable && game.canScore && assigned.includes('scorekeeper'))

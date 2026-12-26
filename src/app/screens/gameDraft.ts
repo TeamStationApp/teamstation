@@ -7,8 +7,7 @@ import {
 import type {
   GameFieldSummary,
   GameIntent,
-  GameProposal,
-  ReopenOffer
+  GameProposal
 } from '../../common/gameApprovals'
 import type { PublicGroup } from '../../common/publicGroups'
 import type { SwapEffect } from '../../common/scoring/playsLost'
@@ -50,8 +49,6 @@ export interface LoadedGame {
   canPropose: boolean
   /** A scorekeeper may swap home and away at once. */
   canSwap?: boolean
-  /** What reopening the game does, when it is final and the caller may. */
-  reopen?: ReopenOffer
   /** What a swap's reset would delete, and the plays it confirms. */
   plays?: {
     atBats: number

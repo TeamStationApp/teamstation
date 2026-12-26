@@ -163,10 +163,6 @@ describe('tab pages', function () {
       await render(pages('stats', 3), true)
       expect(keys()).deep.equals(['stats'])
       expect(translationOf(frame('stats')!).x).equals(0)
-      // Nothing slides, so nothing that fades past its end is cut off.
-      expect(getComputedStyle(frame('stats')!.parentElement!).overflowY).equals(
-        'visible'
-      )
     })
 
     it('keeps the pages’ nodes in place when a pill is reversed mid-slide', async function () {

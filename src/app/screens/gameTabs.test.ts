@@ -105,7 +105,7 @@ describe('the pills across a game', function () {
   it('offers it while only the scoreboard is open', function () {
     const game = gameWith({
       canScore: true,
-      status: 'inProgress',
+      status: 'final',
       homeScore: 3,
       awayScore: 4,
       scoreboard: { open: true, mayOverride: true }
@@ -116,61 +116,12 @@ describe('the pills across a game', function () {
   it('offers it to take up a game TeamStation is scoring', function () {
     const game = gameWith({
       canScore: true,
-      status: 'inProgress',
+      status: 'final',
       homeScore: 3,
       awayScore: 4,
       scoringOwner: 'teamstation'
     })
     expect(ids(gameActions({ game }))).includes('score')
-  })
-
-  it('offers nothing on a final game, whoever looks and whatever the device can do', function () {
-    const everything = {
-      canScore: true,
-      canDj: true,
-      coachSides: ['away', 'home'] as GameDetail['coachSides'],
-      scoringOwner: 'teamstation' as const,
-      scoreboard: { open: true, mayOverride: true }
-    }
-    const device = {
-      onRecordGame,
-      onCoachGame: () => undefined,
-      onDjGame: () => undefined
-    }
-    const every = ['score', 'record', 'coach', 'dj']
-    for (const status of ['scheduled', 'inProgress'] as const)
-      expect(
-        ids(
-          gameActions({ ...device, game: gameWith({ ...everything, status }) })
-        ),
-        status
-      ).deep.equals(every)
-    // A cancelled one is as it was: whatever its scoreboard still allows.
-    expect(
-      ids(
-        gameActions({
-          ...device,
-          game: gameWith({ ...everything, status: 'cancelled' })
-        })
-      )
-    ).includes('record')
-    const final = gameWith({ ...everything, status: 'final' })
-    expect(gameActions({ ...device, game: final })).deep.equals([])
-    for (const roles of [
-      ['admin'],
-      ['coach'],
-      ['assistant'],
-      ['scorekeeper'],
-      ['songkeeper'],
-      ['videographer']
-    ] as Array<GameDetail['assignedRoles']['home']>)
-      expect(
-        gameActions({
-          ...device,
-          game: { ...final, assignedRoles: { away: [], home: roles } }
-        }),
-        roles.join()
-      ).deep.equals([])
   })
 
   it('leaves it out when there is nothing behind it', function () {

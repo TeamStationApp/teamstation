@@ -243,7 +243,7 @@ describe('the game Record button', function () {
     expect(opened).equals(1)
   })
 
-  it('shows until the game is final with a recording controller, independently of DJ permissions', async function () {
+  it('shows for any status with a recording controller, independently of DJ permissions', async function () {
     for (const status of ['scheduled', 'inProgress', 'final']) {
       await render(
         <GameScreen
@@ -253,7 +253,7 @@ describe('the game Record button', function () {
           recording={{ open: () => undefined }}
         />
       )
-      expect(labelled('Record') != null, status).equals(status !== 'final')
+      expect(labelled('Record'), status).not.equals(null)
       await act(async () => {
         root?.unmount()
       })

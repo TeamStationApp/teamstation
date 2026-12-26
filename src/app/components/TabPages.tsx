@@ -567,7 +567,6 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
       }
       style={[
         styles.container,
-        reduced && styles.open,
         fill && styles.fill,
         bleed && {
           marginLeft: -inset.left,
@@ -727,11 +726,6 @@ function PageFrame(props: {
 const styles = StyleSheet.create({
   container: {
     overflow: 'hidden'
-  },
-  // With nothing to slide there is nothing to cut off, and what fades out
-  // where it was as the page grows shorter is drawn past its new end.
-  open: {
-    overflow: 'visible'
   },
   fill: {
     flex: 1

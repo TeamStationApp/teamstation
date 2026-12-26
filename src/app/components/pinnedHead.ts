@@ -241,12 +241,6 @@ export interface PinnedHeadOptions {
    * opening) must not take it back down. Read in place of `followEnd`.
    */
   followsEnd?: () => boolean
-  /**
-   * Whether the content has just lost all there was to read, asked as
-   * `followsEnd` is. No room is then kept for where the page was, which would
-   * leave the viewer on an empty page: it comes back with the content's end.
-   */
-  letsGo?: () => boolean
 }
 
 interface Part {
@@ -256,11 +250,6 @@ interface Part {
 
 /** What `usePinnedHead` hands back: props for each part of the screen. */
 export interface PinnedHead {
-  /**
-   * Whether the page moves with a change of the card, so that what is below
-   * the pills stays where it is: once the card is out of sight, in a browser.
-   */
-  holds?: () => boolean
   /** For `Screen`. */
   screen: {
     onScroll: ScreenProps['onScroll']

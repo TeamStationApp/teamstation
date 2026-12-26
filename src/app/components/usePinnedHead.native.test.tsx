@@ -356,8 +356,6 @@ describe('native pinned schedule anchoring', () => {
      * `followsEnd` from it, which a report of a move up stops.
      */
     tail?: boolean
-    /** All there was to read has gone. */
-    letsGo?: () => boolean
   }): Promise<{
     head: () => PinnedHead
     /** How often the screen has rendered. */
@@ -367,17 +365,12 @@ describe('native pinned schedule anchoring', () => {
      * has it now: it moves with the head's y and collapse.
      */
     pills: () => number
-    /** The same of the card. */
-    card: () => number
     /** A scroll event of any kind, at `y`. */
     event: (eventName: string, y: number) => Promise<void>
     sent: Array<{ y: number; animated?: boolean }>
     positions: Array<{ y: number; end: number }>
     room: () => number
     end: () => number
-    /** The content laid out at another height, inside an `act`. */
-    grow: (height: number) => void
-    /** `grow`, and the frame its scroll command is sent in. */
     resize: (height: number) => Promise<void>
     scroll: (y: number) => Promise<void>
     /** `scrollToEnd`, and the frame its scroll command is sent in. */
@@ -412,8 +405,7 @@ describe('native pinned schedule anchoring', () => {
           if (options.tail === true) tail.onPosition(at)
         },
         followEnd: options.tail === true ? tail.followEnd : followEnd,
-        followsEnd: options.tail === true ? tail.followsEnd : undefined,
-        letsGo: options.letsGo
+        followsEnd: options.tail === true ? tail.followsEnd : undefined
       })
       pinned.current = head
       return <div />
@@ -429,14 +421,6 @@ describe('native pinned schedule anchoring', () => {
     }
     const room = (): number => (head.spacer.style as { height: number }).height
     const bottom = (): number => 72 + 260 + height + 30
-    const drawnBelow = (style: unknown): number =>
-      (
-        style as {
-          initial: {
-            updater: () => { transform: Array<{ translateY: number }> }
-          }
-        }
-      ).initial.updater().transform[0].translateY
     const wait = async (ms: number): Promise<void> => {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, ms))
@@ -457,10 +441,6 @@ describe('native pinned schedule anchoring', () => {
     }
     const scroll = async (y: number): Promise<void> => {
       await event('onScroll', y)
-    }
-    const grow = (next: number): void => {
-      height = next
-      head.content.handleLayout!(layout(260, height))
     }
     await act(async () => {
       root.render(<Harness />)
@@ -492,17 +472,23 @@ describe('native pinned schedule anchoring', () => {
     return {
       head: () => head,
       renders: () => renders,
-      pills: () => drawnBelow(head.pillBand.style),
-      card: () => drawnBelow(head.cardBand.style),
+      pills: () => {
+        const style = head.pillBand.style as unknown as {
+          initial: {
+            updater: () => { transform: Array<{ translateY: number }> }
+          }
+        }
+        return style.initial.updater().transform[0].translateY
+      },
       event,
       sent,
       positions,
       room,
       end: () => Math.max(200, bottom() - 600),
-      grow,
       resize: async next => {
+        height = next
         await act(async () => {
-          grow(next)
+          head.content.handleLayout!(layout(260, height))
         })
         await wait(20)
       },
@@ -528,113 +514,6 @@ describe('native pinned schedule anchoring', () => {
       }
     }
   }
-
-  /**
-   * The page of a game opened at its plays: they are laid out, its end is
-   * asked for in the same moment, and the screen is still only as long as
-   * before them, so every scroll is cut off at `cut`.
-   */
-  async function cutOff(tail: boolean): Promise<{
-    page: Awaited<ReturnType<typeof landAtTop>>
-    cut: number
-    /** Where each scroll sent since the page was cut off goes. */
-    sentTo: () => number[]
-  }> {
-    const page = await landAtTop({ followEnd: true, tail, height: 500 })
-    const cut = page.end()
-    await page.scroll(0)
-    const before = page.sent.length
-    await act(async () => {
-      page.grow(1500)
-      page.head().scrollToEnd(true)
-    })
-    await page.scroll(cut)
-    await page.wait(60)
-    return { page, cut, sentTo: () => page.sent.slice(before).map(at => at.y) }
-  }
-
-  it('sends the page to its end until it stands there, when the end is asked for before the content is on the screen', async () => {
-    const { page, sentTo } = await cutOff(false)
-    try {
-      const end = page.end()
-      const waiting = sentTo().length
-      expect(waiting).above(3)
-      expect(page.sent.at(-1)).deep.equals({ y: end, animated: false })
-      // The content is on the screen: the next one takes the page there.
-      await page.scroll(end)
-      const arrived = sentTo().length
-      await page.wait(40)
-      expect(sentTo().length - arrived).at.most(1)
-      expect(new Set(sentTo())).deep.equals(new Set([end]))
-      expect(page.pills()).equals(end - 200)
-      // There, it glides to its end again when it is asked to.
-      await page.wait(1000)
-      await page.toEnd(true)
-      expect(page.sent.at(-1)).deep.equals({ y: end, animated: true })
-    } finally {
-      await page.cleanup()
-    }
-  })
-
-  it('leaves the page to a finger that takes it on its way to the end', async () => {
-    const { page, cut, sentTo } = await cutOff(true)
-    try {
-      await page.event('onScrollBeginDrag', cut)
-      const taken = sentTo().length
-      for (const y of [cut - 20, cut - 60]) await page.scroll(y)
-      await page.event('onScrollEndDrag', cut - 60)
-      await page.wait(1000)
-      expect(sentTo().length).equals(taken)
-      // The plays go on, and the page stays where the reader has it.
-      await page.resize(1600)
-      await page.wait(100)
-      expect(sentTo().length).equals(taken)
-    } finally {
-      await page.cleanup()
-    }
-  })
-
-  it('sends the page only to the last end when that moves on its way there', async () => {
-    const { page, cut, sentTo } = await cutOff(false)
-    try {
-      const first = page.end()
-      await page.resize(1620)
-      const moved = sentTo().length
-      const end = page.end()
-      expect(end).equals(first + 120)
-      await page.scroll(cut)
-      await page.wait(60)
-      const after = sentTo().slice(moved)
-      expect(after.length).above(2)
-      expect(new Set(after)).deep.equals(new Set([end]))
-    } finally {
-      await page.cleanup()
-    }
-  })
-
-  it('draws the head where the page is when it never gets to the end it was sent to', async () => {
-    const { page, cut, sentTo } = await cutOff(false)
-    try {
-      await page.wait(600)
-      // Frame by frame no longer, but as ever while the room settles.
-      expect(sentTo().length).at.most(40)
-      await page.wait(500)
-      // The pills under the header, and the card gone up with the page.
-      expect(page.pills()).equals(cut - 200)
-      expect(page.card()).equals(0)
-      for (const [y, pills] of [
-        [cut + 40, cut - 160],
-        [100, 0],
-        [cut, cut - 200]
-      ]) {
-        await page.scroll(y)
-        expect(page.pills()).equals(pills)
-        expect(page.card()).equals(0)
-      }
-    } finally {
-      await page.cleanup()
-    }
-  })
 
   it('tells a screen where its page is only as it reaches its end or moves up from it', async () => {
     const page = await landAtTop({ followEnd: false })
@@ -736,59 +615,6 @@ describe('native pinned schedule anchoring', () => {
       expect(page.sent.slice(sent).every(({ y }) => y === page.end())).equals(
         true
       )
-    } finally {
-      await page.cleanup()
-    }
-  })
-
-  it('lets a page go to its new end as all there was to read goes, and leaves one that is not past it', async () => {
-    const page = await landAtTop({ followEnd: false, letsGo: () => true })
-    try {
-      const at = page.end() - 100
-      await page.scroll(at)
-      const sent = page.sent.length
-      await page.resize(1450)
-      expect(page.sent.slice(sent)).deep.equals([])
-      await page.resize(900)
-      expect(page.end()).lessThan(at)
-      expect(page.room()).equals(0)
-      expect(page.sent.at(-1)).deep.equals({ y: page.end(), animated: false })
-      expect(page.positions.at(-1)).deep.equals({
-        y: page.end(),
-        end: page.end()
-      })
-    } finally {
-      await page.cleanup()
-    }
-  })
-
-  it('does not put a page back that the scroll view pulls to its end as all there was to read goes', async () => {
-    const page = await landAtTop({ followEnd: false, letsGo: () => true })
-    try {
-      const at = page.end()
-      await page.scroll(at)
-      const sent = page.sent.length
-      // Pulled back before the shorter content is laid out.
-      await act(async () => {
-        const handler = page.head().screen.onScroll as unknown as {
-          workletEventHandler: { worklet: (event: unknown) => void }
-        }
-        handler.workletEventHandler.worklet({
-          eventName: 'onScroll',
-          contentOffset: { x: 0, y: at - 150 },
-          contentSize: { width: 390, height: at - 150 + 600 },
-          layoutMeasurement: { width: 390, height: 600 }
-        })
-      })
-      await page.wait(400)
-      expect(page.sent.length).greaterThan(sent)
-      expect(page.room()).equals(0)
-      // Shorter by as much, laid out: its end is where it was pulled to.
-      await page.resize(1350)
-      await page.wait(300)
-      expect(page.end()).equals(at - 150)
-      expect(page.sent.at(-1)).deep.equals({ y: at - 150, animated: false })
-      expect(page.room()).equals(0)
     } finally {
       await page.cleanup()
     }

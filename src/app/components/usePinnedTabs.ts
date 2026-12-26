@@ -56,9 +56,9 @@ export function usePinnedTabs(options: {
   followEnd?: boolean
   /** Whether it follows its end right now: `PinnedHeadOptions['followsEnd']`. */
   followsEnd?: PinnedHeadOptions['followsEnd']
-  letsGo?: PinnedHeadOptions['letsGo']
 }): { pinned: PinnedHead; selectTab: (tab: string) => void } {
-  const { head, ready, tab, anchorOnRow, onPosition, followEnd } = options
+  const { head, ready, tab, anchorOnRow, onPosition, followEnd, followsEnd } =
+    options
   const { headerHeight, handoff } = head
   const pinned = usePinnedHead({
     headerHeight,
@@ -72,8 +72,7 @@ export function usePinnedTabs(options: {
     cardRef: handoff.ref,
     onPosition,
     followEnd,
-    followsEnd: options.followsEnd,
-    letsGo: options.letsGo
+    followsEnd
   })
   const { select } = pinned
 

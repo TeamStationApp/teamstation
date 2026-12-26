@@ -12,13 +12,11 @@ export function EventSettingsScreen({
   client,
   gameId,
   onSaved,
-  onReopened,
   onCancel
 }: {
   client: TeamStationClient
   gameId: string
   onSaved: (result: GameSettingsResult) => void
-  onReopened?: (gameId: string) => void
   onCancel: () => void
 }): React.ReactElement {
   const [kind, setKind] = useState<'game' | 'event'>()
@@ -65,7 +63,6 @@ export function EventSettingsScreen({
         client={client}
         mode={{ kind: 'edit', gameId }}
         onSaved={onSaved}
-        onReopened={onReopened}
         onCancel={onCancel}
       />
     )

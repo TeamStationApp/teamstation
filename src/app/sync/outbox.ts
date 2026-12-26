@@ -1742,17 +1742,6 @@ export class Outbox {
       for (const listener of this.noticeListeners) listener(notice)
   }
 
-  /** Whether the phone holds a write of `chain`, one on its way included. */
-  async holds(chain: string): Promise<boolean> {
-    const store = await this.options.store()
-    return (
-      store != null &&
-      (await store.atomically(async tx => await tx.outbox())).some(
-        row => row.chain === chain
-      )
-    )
-  }
-
   /** The queue as it stands. */
   async summary(): Promise<OutboxSummary> {
     const store = await this.options.store()

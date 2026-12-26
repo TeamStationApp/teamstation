@@ -112,12 +112,7 @@ describe('the Score Game pill', function () {
     ['full scoring alone', { canScore: true, scoreboard: null }],
     [
       'an open scoreboard alone',
-      {
-        canScore: true,
-        ...finalGame,
-        status: 'inProgress' as const,
-        scoreboard: runnable
-      }
+      { canScore: true, ...finalGame, scoreboard: runnable }
     ],
     [
       'a game TeamStation is scoring',
@@ -136,10 +131,6 @@ describe('the Score Game pill', function () {
       { canScore: false, scoreboard: runnable }
     ],
     ['a server that does not say', silent],
-    [
-      'a final game whose scoreboard is still open',
-      { canScore: true, ...finalGame, scoreboard: runnable }
-    ],
     [
       'a final game whose scoreboard has closed',
       { canScore: true, ...finalGame, scoreboard: { ...runnable, open: false } }

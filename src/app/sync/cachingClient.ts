@@ -10,8 +10,6 @@ import {
   type GameDetail,
   IDEMPOTENCY_HEADER,
   type Page,
-  type ReopenAnswer,
-  type ReopenConfirmed,
   type RequestOptions,
   type RosterCandidate,
   type StoredChange,
@@ -44,14 +42,12 @@ import {
   candidatesQueryOf,
   candidatesTeamOf,
   documentKeyOf,
-  eventsKey,
   fallbackKeyOf,
   foundWords,
   gameKey,
   HOME_TEAMS,
   isProviderOutage,
   keepsPointThrough,
-  lineupsKey,
   OFFLINE_SET,
   PLACEHOLDER_TEAMS,
   PLACEHOLDERS_KEPT
@@ -145,10 +141,6 @@ export const REFRESH_TRIES = 4
  * leave the device: they are made on the server, and never queued.
  */
 export const OFFLINE_CREATE_MESSAGE = "Available when you're back online."
-
-/** What a reopen answers while the phone still holds writes of the game. */
-export const STILL_SENDING_MESSAGE =
-  'Changes on this device are still being sent. Try again in a moment.'
 
 /**
  * The list an earlier build read ahead every game it named from: its stored
@@ -630,43 +622,6 @@ export class CachingClient extends TeamStationClient {
       },
       { queue: 'swap' }
     )
-  }
-
-  /**
-   * Reopens a finished game on the server, and only there: with no signal,
-   * or while the phone still holds a write of the game, it is refused before
-   * anything is sent. The scoring screen opens on the phone's copies, so the
-   * game, its plays and its lineups are read again before this answers, and
-   * a copy that could not be read is dropped.
-   */
-  override async reopenGame(
-    gameId: string,
-    confirmed: ReopenConfirmed,
-    idempotencyKey?: string
-  ): Promise<ReopenAnswer> {
-    this.refuseOffline()
-    if (await this.outbox.holds(`game:${gameId}`))
-      throw new HttpError('conflict', STILL_SENDING_MESSAGE)
-    const opened = this.owned
-    const answer = await super.reopenGame(gameId, confirmed, idempotencyKey)
-    if (opened == null) return answer
-    const game = `/games/${encodeURIComponent(gameId)}`
-    await Promise.all(
-      [
-        { path: game, key: gameKey(gameId) },
-        { path: `${game}/events`, key: eventsKey(gameId) },
-        { path: `${game}/lineups`, key: lineupsKey(gameId) }
-      ].map(async ({ path, key }) => {
-        try {
-          await this.request('GET', path, asRaw, undefined, {
-            fromServer: true
-          })
-        } catch {
-          await this.forgetIn(opened.store, key)
-        }
-      })
-    )
-    return answer
   }
 
   /**

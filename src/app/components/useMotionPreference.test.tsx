@@ -133,41 +133,6 @@ describe('live motion preference and guidance shadow', () => {
       })
     }
   })
-  it('asks once and listens once for every view on screen, and tells one that joins what the others heard', async () => {
-    observe()
-    let asked = 0
-    let listening = 0
-    const listen = AccessibilityInfo.addEventListener
-    AccessibilityInfo.addEventListener = (...args) => {
-      listening++
-      return listen(...args)
-    }
-    AccessibilityInfo.isReduceMotionEnabled = async () => {
-      asked++
-      return false
-    }
-    const views = (count: number): React.ReactElement => (
-      <>
-        {Array.from({ length: count }, (unused, index) => (
-          <Probe key={index} />
-        ))}
-      </>
-    )
-    await mount(views(3))
-    expect(host.textContent).equals('falsefalsefalse')
-    await mount(views(4))
-    expect(host.textContent).equals('falsefalsefalsefalse')
-    expect([asked, listening]).deep.equals([1, 1])
-    await act(async () => {
-      changed(true)
-    })
-    expect(host.textContent).equals('truetruetruetrue')
-    // Listening ends with the last view.
-    await mount(views(1))
-    expect(removed).equals(0)
-    await mount(views(0))
-    expect(removed).equals(1)
-  })
   it('starts a remembered view from the last answer, and the others from reduced motion', async () => {
     observe()
     AccessibilityInfo.isReduceMotionEnabled = async () =>

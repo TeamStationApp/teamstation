@@ -4,7 +4,6 @@ import React, {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -12,13 +11,10 @@ import React, {
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
-  useWindowDimensions,
-  View,
-  type ViewStyle
+  View
 } from 'react-native'
 import Animated, {
   cancelAnimation,
@@ -39,15 +35,8 @@ import type { GameSocket } from '../../common/gameSocket'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { ContentEase } from '../components/contentEase'
-import { CrossFade } from '../components/CrossFade'
-import { SIZE } from '../components/easedSize'
 import { Emblem } from '../components/Emblem'
-import { fromFirstFrame } from '../components/fromFirstFrame'
-import { MovedReveal } from '../components/MovedReveal'
 import { PersonEmblem } from '../components/PersonEmblem'
-import { EASE_OUT, useSnaps } from '../components/presenceMotion'
-import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
-import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import { MembershipAccess } from '../screens/MembershipAccess'
 import { pillPadding } from '../theme/pill'
@@ -83,19 +72,13 @@ export interface PlaysTabProps {
   onToggleLine?: (atBatIndex: number) => void
   /** The game socket, to follow the plays as they are scored. */
   socket?: Pick<GameSocket, 'subscribe'>
-  /** The stream has nothing to show, or has something again. */
-  onEmpty?: (empty: boolean) => void
-  /** Nothing is all it shows: plays that went have faded out. */
-  onGone?: (gone: boolean) => void
 }
 
 /**
  * A game's Plays tab: one column of its at-bats, oldest first, grouped by
  * half-inning with a summary line closing each half that has ended. Each line
  * opens into the pitches of its at-bat; the at-bat in progress is always
- * open. On a game being scored the plays follow the game socket. What an Undo,
- * a reopen or an End Game takes out shrinks away where it stood, and words
- * that change cross-fade.
+ * open. On a game being scored the plays follow the game socket.
  *
  * A viewer who may not read the plays — signed out, or a member of neither
  * team — is shown how to become a member instead, and nothing is asked for.
@@ -151,12 +134,6 @@ export function PlaysTab(props: PlaysTabProps): React.ReactElement {
     [read, game.awayTeamName, game.homeTeamName, game.status]
   )
 
-  const { onEmpty } = props
-  const empty = drawn && halves.length === 0
-  useLayoutEffect(() => {
-    onEmpty?.(empty)
-  }, [empty, onEmpty])
-
   if (signedIn === null)
     return (
       <View style={styles.centre}>
@@ -206,151 +183,21 @@ export function PlaysTab(props: PlaysTabProps): React.ReactElement {
     )
 
   return (
-    <View style={styles.stream} testID="plays-stream" onLayout={props.onLayout}>
+    <View style={styles.column} testID="plays-stream" onLayout={props.onLayout}>
       <Settled.Provider value={settled}>
-        <Halves
-          halves={halves}
-          open={open}
-          photos={photos}
-          onToggle={toggle}
-          onGone={props.onGone}
-          styles={styles}
-          theme={theme}
-        />
+        {halves.map(half => (
+          <Half
+            key={half.key}
+            half={half}
+            open={open}
+            photos={photos}
+            onToggle={toggle}
+            styles={styles}
+            theme={theme}
+          />
+        ))}
       </Settled.Provider>
     </View>
-  )
-}
-
-type StreamLook = Pick<
-  HalfProps,
-  'open' | 'photos' | 'onToggle' | 'styles' | 'theme'
->
-
-const keyOfHalf = (half: HalfInning): string => half.key
-
-/**
- * The halves, and a word when there is none. When the last of them go
- * together the stream stands as it was and fades out, and only then gives
- * way: shrinking, it would carry the page under a reader of it up and down. On
- * the phones with Reduce Motion on it gives way at once (`useSnaps`).
- */
-function Halves(
-  props: StreamLook & {
-    halves: readonly HalfInning[]
-    onGone: PlaysTabProps['onGone']
-  }
-): React.ReactElement {
-  const { halves, onGone, ...look } = props
-  const none = halves.length === 0
-  const last = useRef(halves)
-  /** The stream has gone, or was never there. */
-  const [out, setOut] = useState(none)
-  const snaps = useSnaps()
-  if (!none && out) setOut(false)
-  if (none && !out && snaps) setOut(true)
-  const going = none && !out
-  useLayoutEffect(() => {
-    if (!none) last.current = halves
-  })
-  useLayoutEffect(() => {
-    onGone?.(out)
-    return () => {
-      if (out) onGone?.(false)
-    }
-  }, [out, onGone])
-  const opacity = useSharedValue(1)
-  useEffect(() => {
-    if (out) return
-    if (snaps) {
-      opacity.value = 1
-      return
-    }
-    opacity.value = fromFirstFrame(
-      withTiming(going ? 0 : 1, FADE_AWAY, done => {
-        if (done === true && going) scheduleOnRN(setOut, true)
-      })
-    )
-  }, [going, opacity, out, snaps])
-  const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
-  return (
-    <>
-      {!out && (
-        <Animated.View
-          testID="plays-halves"
-          aria-hidden={going}
-          style={[going && { pointerEvents: 'none' }, fading]}
-        >
-          <Stream halves={going ? last.current : halves} {...look} />
-        </Animated.View>
-      )}
-      <Reveal still snaps={snaps} shown={out} testID="plays-none">
-        <Text style={look.styles.none}>{lstrings.scoring_no_plays}</Text>
-      </Reveal>
-    </>
-  )
-}
-
-/** The halves, one that goes shrinking away in its place. */
-function Stream(
-  props: StreamLook & { halves: readonly HalfInning[] }
-): React.ReactElement {
-  const { halves, ...look } = props
-  const { entries, gone } = useLeaving(halves, keyOfHalf)
-  let above = ''
-  return (
-    <>
-      {entries.map(({ key, item, shown }) => {
-        const half = (
-          <Half
-            key={key}
-            {...look}
-            half={item}
-            shown={shown}
-            above={above}
-            onGone={gone}
-          />
-        )
-        if (shown)
-          above += `${key}:${item.lines.map(keyOfLine).join()}${item.summary == null ? '' : '.'} `
-        return half
-      })}
-    </>
-  )
-}
-
-/** As `FADE_OUT`. */
-const FADE_AWAY = {
-  duration: 120,
-  easing: EASE_OUT,
-  // It is the motion Reduce Motion asks for.
-  reduceMotion: ReduceMotion.Never
-}
-
-/**
- * One piece of the stream in its place. It arrives by its own motion, and one
- * no longer in the stream shrinks to nothing as it fades, moving what is
- * below. The pinned head is told of the shrink as it starts.
- */
-function Place(props: {
-  shown: boolean
-  /** What is above it in the stream, whose changes move it. */
-  above: string
-  onGone: () => void
-  children: React.ReactNode
-}): React.ReactElement {
-  const ease = useContext(ContentEase)
-  return (
-    <MovedReveal
-      shown={props.shown}
-      arrangement={props.above}
-      onGone={props.onGone}
-      onShrink={(height, ms) => {
-        if (ms > 0) ease?.(-height, ms)
-      }}
-    >
-      {props.children}
-    </MovedReveal>
   )
 }
 
@@ -366,29 +213,25 @@ const Settled = createContext<{ readonly current: boolean }>({ current: false })
 
 /**
  * How a new piece of the stream arrives: it fades in, over the time its
- * room opens (`Smooth`), or with Reduce Motion on, in a short cross-fade. On
- * the phones it is then there at once (`useSnaps`).
+ * room opens (`Smooth`), or with Reduce Motion on, in a short cross-fade.
  * Only opacity: a layout transition on the web scales a box from its old
  * size, which draws a growing line squashed.
  */
 interface StreamMotion {
-  entering: FadeIn | undefined
+  entering: FadeIn
   reduced: boolean
 }
 
 function useStreamMotion(): StreamMotion {
   const reduced = useReducedMotion()
-  const snaps = useSnaps()
   return useMemo(
     () => ({
-      entering: snaps
-        ? undefined
-        : reduced
-          ? FadeIn.duration(120).reduceMotion(ReduceMotion.Never)
-          : FadeIn.duration(OPEN_MS),
+      entering: reduced
+        ? FadeIn.duration(120).reduceMotion(ReduceMotion.Never)
+        : FadeIn.duration(OPEN_MS),
       reduced
     }),
-    [reduced, snaps]
+    [reduced]
   )
 }
 
@@ -460,21 +303,12 @@ function easeHeight(eased: EasedHeight, value: number): void {
   eased.from.value = heightOf(eased)
   eased.to.value = value
   eased.done.value = 0
-  eased.done.value = fromFirstFrame(
-    withTiming(1, {
-      duration: OPEN_MS,
-      easing: Easing.out(Easing.cubic),
-      reduceMotion: ReduceMotion.Never
-    })
-  )
+  eased.done.value = withTiming(1, {
+    duration: OPEN_MS,
+    easing: Easing.out(Easing.cubic),
+    reduceMotion: ReduceMotion.Never
+  })
 }
-
-/**
- * How a box cuts off what it is too short for. The phones measure what stands
- * in a box of no height as nothing, and it would never open; in one that
- * scrolls, which cuts just the same, they measure it at its own height.
- */
-const CUTS = Platform.OS === 'web' ? 'hidden' : 'scroll'
 
 /**
  * Content whose height eases to each size it takes, so what is below it
@@ -482,9 +316,7 @@ const CUTS = Platform.OS === 'web' ? 'hidden' : 'scroll'
  * inserted above the at-bat in progress. Drawn with the stream, it is simply
  * there; arriving later, it opens from nothing. A width change (the window
  * resized) is not a change of the content, and takes its new height at once;
- * so does every change with Reduce Motion on, where a new piece fades in. The
- * phones then leave it at the content's own height, in the layout of the
- * render that draws it (`useSnaps`).
+ * so does every change with Reduce Motion on, where a new piece fades in.
  *
  * Only what can still change is wrapped (`Live`): the half being played and
  * what arrives after the first draw. The content stays in the flow (views
@@ -500,12 +332,11 @@ function Smooth(props: {
   children: React.ReactNode
 }): React.ReactElement {
   const reduced = useReducedMotion()
-  const snaps = useSnaps()
   const ease = useContext(ContentEase)
   // Fixed at mount: drawn with the stream, it is there at its own height.
   const grows = useArrivedLive()
   const height = useEasedHeight(grows ? 0 : -1)
-  const fade = useSharedValue(grows && reduced && !snaps ? 0 : 1)
+  const fade = useSharedValue(grows && reduced ? 0 : 1)
   const still = useSharedValue(props.still)
   const width = useRef<number | undefined>(undefined)
   // The box needs its first measure even when it mounts still.
@@ -520,13 +351,12 @@ function Smooth(props: {
     if (!props.still) height.to.value = -1
   }, [props.still, still, height])
   const style = useAnimatedStyle(() =>
-    snaps ||
     height.to.value < 0 ||
     (still.value && height.to.value > 0 && height.done.value >= 1)
       ? { height: 'auto', overflow: 'visible', opacity: unit(fade.value) }
       : {
           height: heightOf(height),
-          overflow: CUTS,
+          overflow: 'hidden',
           opacity: unit(fade.value)
         }
   )
@@ -541,13 +371,11 @@ function Smooth(props: {
     const first = height.to.value <= 0
     if ((first && !grows) || reduced || turned || height.to.value < 0) {
       setHeight(height, layout.height)
-      if (first && grows && reduced && !snaps)
-        fade.value = fromFirstFrame(
-          withTiming(1, {
-            duration: 120,
-            reduceMotion: ReduceMotion.Never
-          })
-        )
+      if (first && grows && reduced)
+        fade.value = withTiming(1, {
+          duration: 120,
+          reduceMotion: ReduceMotion.Never
+        })
       return
     }
     ease?.(layout.height - heightOf(height), OPEN_MS)
@@ -627,127 +455,60 @@ function useRosterPhotos(
 
 type Styles = ReturnType<typeof getStyles>
 
-interface HalfProps {
+function Half(props: {
   half: HalfInning
   open: ReadonlySet<number>
   photos: ReadonlyMap<number, RosterFace>
   onToggle: (atBatIndex: number) => void
   styles: Styles
   theme: Theme
-  /** Still in the stream. */
-  shown: boolean
-  above: string
-  onGone: (key: string) => void
-}
-
-/** A line of a half, or the figures that close it. */
-type HalfPiece = PlayLine | { kind: 'summary'; key: string; text: string }
-
-const keyOfLine = (line: HalfPiece): string => `${line.kind}-${line.key}`
-
-/** Drawn again only when what it shows changed, as `Line` is. */
-const Half = memo(function Half(props: HalfProps): React.ReactElement {
-  const { half, styles, onGone } = props
+}): React.ReactElement {
+  const { half, styles } = props
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
   const { View: HalfView } = pieces(arrived)
   // The half being played, whose lines can still change in place.
   const playing = half.summary == null
-  const items = useMemo<HalfPiece[]>(
-    () =>
-      half.summary == null
-        ? half.lines
-        : [
-            ...half.lines,
-            { kind: 'summary', key: half.key, text: summaryText(half.summary) }
-          ],
-    [half]
-  )
-  const { entries, gone } = useLeaving(items, keyOfLine)
-  let above = ''
-  const piece = ({
-    key,
-    item,
-    shown
-  }: LeavingEntry<HalfPiece>): React.ReactElement => {
-    const place = (
-      <Place
-        key={key}
-        shown={shown}
-        above={above}
-        onGone={() => {
-          gone(key)
-        }}
-      >
-        {item.kind === 'summary' ? (
-          <Summary halfKey={item.key} text={item.text} styles={styles} />
-        ) : (
-          <Line
-            line={item}
-            // The at-bat in progress shows its pitches as they come; once
-            // stored it is an ordinary line, shut unless the viewer opened it.
-            open={
-              item.inProgress ||
-              (item.expandable && props.open.has(item.atBatIndex))
-            }
-            face={
-              item.batter.gumboId == null
-                ? undefined
-                : props.photos.get(item.batter.gumboId)
-            }
-            playing={playing}
-            onToggle={props.onToggle}
-            styles={styles}
-            theme={props.theme}
-          />
-        )}
-      </Place>
-    )
-    if (shown) above += `${key} `
-    return place
-  }
   return (
-    <Place
-      shown={props.shown}
-      above={props.above}
-      onGone={() => {
-        onGone(half.key)
-      }}
+    <HalfView
+      style={styles.half}
+      testID={`plays-half-${half.key}`}
+      entering={arrived ? motion.entering : undefined}
     >
-      <HalfView
-        style={styles.half}
-        testID={`plays-half-${half.key}`}
-        entering={arrived ? motion.entering : undefined}
-      >
-        <HalfHeader
-          label={half.label}
-          battingTeam={half.battingTeam}
+      <HalfHeader
+        label={half.label}
+        battingTeam={half.battingTeam}
+        styles={styles}
+      />
+      {half.lines.map(line => (
+        <Line
+          key={line.key}
+          line={line}
+          // The at-bat in progress shows its pitches as they come; once
+          // stored it is an ordinary line, shut unless the viewer opened it.
+          open={
+            line.inProgress ||
+            (line.expandable && props.open.has(line.atBatIndex))
+          }
+          face={
+            line.batter.gumboId == null
+              ? undefined
+              : props.photos.get(line.batter.gumboId)
+          }
+          playing={playing}
+          onToggle={props.onToggle}
+          styles={styles}
+          theme={props.theme}
+        />
+      ))}
+      {half.summary != null && (
+        <Summary
+          halfKey={half.key}
+          text={summaryText(half.summary)}
           styles={styles}
         />
-        {entries.map(piece)}
-      </HalfView>
-      {/* The gap under it, which opens with a half that arrives. */}
-      <Live live={arrived} still>
-        <View style={styles.halfGap} />
-      </Live>
-    </Place>
-  )
-}, sameHalfProps)
-
-function sameHalfProps(a: HalfProps, b: HalfProps): boolean {
-  return (
-    a.shown === b.shown &&
-    a.above === b.above &&
-    a.photos === b.photos &&
-    a.onToggle === b.onToggle &&
-    a.onGone === b.onGone &&
-    a.styles === b.styles &&
-    a.theme === b.theme &&
-    samePlain(a.half, b.half) &&
-    (a.open === b.open ||
-      b.half.lines.every(
-        ({ atBatIndex }) => a.open.has(atBatIndex) === b.open.has(atBatIndex)
-      ))
+      )}
+    </HalfView>
   )
 }
 
@@ -784,18 +545,16 @@ const Summary = memo(function Summary(props: {
 }): React.ReactElement {
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
-  const { View: SummaryView } = pieces(arrived)
+  const { Text: SummaryText } = pieces(arrived)
   return (
     <Live live={arrived} still>
-      <SummaryView
+      <SummaryText
         style={props.styles.summary}
         testID={`plays-summary-${props.halfKey}`}
         entering={arrived ? motion.entering : undefined}
       >
-        <CrossFade id={props.text}>
-          <Text style={props.styles.summaryText}>{props.text}</Text>
-        </CrossFade>
-      </SummaryView>
+        {props.text}
+      </SummaryText>
     </Live>
   )
 })
@@ -823,14 +582,7 @@ export const SHUT_MS = 200
  * height and the chevron's turn both follow it. With Reduce Motion on it
  * only cross-fades.
  */
-function useOpenness(
-  open: boolean,
-  /**
-   * It opens in the frame that draws it, as its line eases the room (`Place`)
-   * or nothing eases (`useSnaps`), and there it shuts so too.
-   */
-  atOnce: boolean
-): {
+function useOpenness(open: boolean): {
   /** Made the first time the line opens: a shut line holds none. */
   progress: SharedValue<number> | undefined
   shown: boolean
@@ -840,36 +592,23 @@ function useOpenness(
   const [progress, setProgress] = useState<SharedValue<number> | undefined>(
     () => (open ? makeMutable(1) : undefined)
   )
-  // The pitches stay drawn while they shut, then go.
-  const [shown, setShown] = useState(open)
-  // On the phones one opened at once is drawn open from its first frame: a
-  // value it kept would open it only some frames later.
-  const anew = Platform.OS !== 'web' && atOnce && !shown
-  if (open && (progress == null || anew))
-    setProgress(makeMutable(atOnce ? 1 : 0))
-  if (open && !shown) setShown(true)
-  if (!open && atOnce && shown) {
-    setShown(false)
-    setProgress(undefined)
-  }
+  if (open && progress == null) setProgress(makeMutable(0))
   useEffect(
     () => () => {
       if (progress != null) cancelAnimation(progress)
     },
     [progress]
   )
-  useLayoutEffect(() => {
-    if (open && atOnce && progress != null) progress.value = 1
-  }, [open, atOnce, progress])
+  // The pitches stay drawn while they shut, then go.
+  const [shown, setShown] = useState(open)
+  if (open && !shown) setShown(true)
   // The openness a line mounts with is already where it is: only a change
   // after that moves it.
   const was = useRef(open)
   useEffect(() => {
-    if (was.current === open) return
+    if (was.current === open || progress == null) return
     was.current = open
-    if (progress == null) return
     if (open) {
-      if (atOnce) return
       progress.value = withTiming(1, {
         duration: reduced ? 120 : OPEN_MS,
         easing: Easing.out(Easing.cubic),
@@ -889,12 +628,9 @@ function useOpenness(
         if (finished === true) scheduleOnRN(setShown, false)
       }
     )
-  }, [open, atOnce, reduced, progress])
+  }, [open, reduced, progress])
   return { progress, shown, reduced }
 }
-
-/** Out of the flow, so that they are measured whole however far they are open. */
-const APART: ViewStyle = { position: 'absolute', left: 0, right: 0, top: 0 }
 
 /**
  * The opened pitches of a line: their height grows from nothing to what
@@ -908,41 +644,23 @@ function Disclosure(props: {
   reduced: boolean
   /** The pitches arrive open (an at-bat in progress gets its first pitch). */
   arrivesOpen: boolean
-  /**
-   * They stand at their height from their first draw and only fade in: their
-   * line eases the room, and its words' change with it, as one.
-   */
-  there: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const { progress, reduced } = props
   const settled = useContext(Settled)
   const ease = useContext(ContentEase)
-  const snaps = useSnaps()
   // Fixed at mount: drawn with the stream, the pitches are simply there.
-  const [there] = useState(props.there)
-  const [grows] = useState(
-    () => settled.current && props.arrivesOpen && !props.there
-  )
+  const [grows] = useState(() => settled.current && props.arrivesOpen)
   const height = useEasedHeight(0)
-  // With Reduce Motion on, pitches arriving open fade in instead. On the phones
-  // they are there at once: they stand in the layout, at their own height.
-  const fade = useSharedValue(there || (grows && reduced && !snaps) ? 0 : 1)
+  // With Reduce Motion on, pitches arriving open fade in instead.
+  const fade = useSharedValue(grows && reduced ? 0 : 1)
   const style = useAnimatedStyle(() => {
     const open = unit(progress.value)
     const full = heightOf(height)
-    if (there && full === 0) return { height: 'auto', opacity: fade.value }
-    if (snaps) return { height: open > 0 ? 'auto' : 0, opacity: open }
     return reduced
       ? { height: open > 0 ? full : 0, opacity: open * unit(fade.value) }
-      : { height: full * open, opacity: unit(fade.value) }
+      : { height: full * open, opacity: 1 }
   })
-  useLayoutEffect(() => {
-    if (there)
-      fade.value = fromFirstFrame(
-        withTiming(1, { duration: 160, reduceMotion: ReduceMotion.Never })
-      )
-  }, [there, fade])
   // A shut, or an open of pitches already measured, is told as it starts.
   const wasOpen = useRef(props.open)
   useEffect(() => {
@@ -954,13 +672,10 @@ function Disclosure(props: {
     if (props.open) ease?.(full * (1 - now), OPEN_MS)
     else ease?.(-full * now, SHUT_MS)
   }, [props.open, reduced, progress, height, ease])
-  // With Reduce Motion on, it takes its height at once and the web cuts
-  // nothing: a pitch that goes fades where it stood, past its new end.
-  const cuts = !reduced || Platform.OS !== 'web'
   return (
-    <Animated.View style={[cuts && { overflow: 'hidden' }, style]}>
+    <Animated.View style={[{ overflow: 'hidden' }, style]}>
       <View
-        style={!there && !snaps && APART}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
         onLayout={event => {
           const measured = event.nativeEvent.layout.height
           if (measured === height.to.value) return
@@ -971,8 +686,7 @@ function Disclosure(props: {
           if (first && !grows) {
             setHeight(height, measured)
             const now = unit(progress.value)
-            if (there) ease?.(measured, SIZE.duration)
-            else if (!reduced && now < 1) ease?.(measured * (1 - now), OPEN_MS)
+            if (!reduced && now < 1) ease?.(measured * (1 - now), OPEN_MS)
             return
           }
           if (reduced) {
@@ -980,13 +694,11 @@ function Disclosure(props: {
             // arrive open fade in as a whole; a pitch added to a drawn list
             // fades in on its own (`Row`), and the pitches above stay still.
             setHeight(height, measured)
-            if (first && !snaps)
-              fade.value = fromFirstFrame(
-                withTiming(1, {
-                  duration: 120,
-                  reduceMotion: ReduceMotion.Never
-                })
-              )
+            if (first)
+              fade.value = withTiming(1, {
+                duration: 120,
+                reduceMotion: ReduceMotion.Never
+              })
             return
           }
           ease?.((measured - heightOf(height)) * unit(progress.value), OPEN_MS)
@@ -1010,7 +722,7 @@ function Chevron(props: {
   color: string
 }): React.ReactElement {
   const icon = (
-    <ButtonIcon name="chevron_right" size={CHEVRON_REM} color={props.color} />
+    <ButtonIcon name="chevron_right" size={1.25} color={props.color} />
   )
   return props.moving && props.progress != null ? (
     <TurningChevron progress={props.progress}>{icon}</TurningChevron>
@@ -1034,48 +746,31 @@ function TurningChevron(props: {
 function ScoreLine(props: {
   line: PlayLine
   styles: Styles
-}): React.ReactElement {
-  const { line, styles } = props
-  const sides = line.scoreSides
-  return (
-    <CrossFade id={line.score ?? null}>
-      <Text
-        style={styles.score}
-        testID="plays-scoring"
-        accessibilityLabel={`${lstrings.plays_scoring}: ${line.score}`}
-      >
-        {sides == null
-          ? line.score
-          : sides.map((side, index) => (
-              <Text
-                key={index}
-                style={side.scored ? styles.scoreScored : undefined}
-              >
-                {`${index === 0 ? '' : ', '}${side.name} ${side.runs}`}
-              </Text>
-            ))}
-      </Text>
-    </CrossFade>
-  )
-}
-
-/**
- * What a line says, whose words can change on any line: a reopened game's
- * plays are written again. A line that is not `Live` eases the height they
- * then take by its `Place` in a browser, and by a box of its own here on the
- * phones.
- */
-function Words(props: {
   live: boolean
-  children: React.ReactNode
-}): React.ReactElement {
-  const snaps = useSnaps()
-  return props.live || Platform.OS === 'web' ? (
-    <>{props.children}</>
-  ) : (
-    <Reveal resizes snaps={snaps}>
-      {props.children}
-    </Reveal>
+  entering: StreamMotion['entering'] | undefined
+}): React.ReactElement | null {
+  const { line, styles } = props
+  if (line.score == null) return null
+  const sides = line.scoreSides
+  const { Text: ScoreText } = pieces(props.live)
+  return (
+    <ScoreText
+      entering={props.entering}
+      style={styles.score}
+      testID="plays-scoring"
+      accessibilityLabel={`${lstrings.plays_scoring}: ${line.score}`}
+    >
+      {sides == null
+        ? line.score
+        : sides.map((side, index) => (
+            <Text
+              key={index}
+              style={side.scored ? styles.scoreScored : undefined}
+            >
+              {`${index === 0 ? '' : ', '}${side.name} ${side.runs}`}
+            </Text>
+          ))}
+    </ScoreText>
   )
 }
 
@@ -1142,7 +837,6 @@ function ChangeLine(
   props: Pick<LineProps, 'line' | 'playing' | 'styles'>
 ): React.ReactElement {
   const { line, styles } = props
-  const icon = line.icon ?? 'sports_baseball'
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
   const [live] = useState(() => arrived || props.playing)
@@ -1154,157 +848,107 @@ function ChangeLine(
       entering={arrived ? motion.entering : undefined}
     >
       <Live live={live} still={!props.playing}>
-        <Words live={live}>
-          <View style={styles.lineRow}>
-            <CrossFade id={icon} style={styles.lineFace}>
-              <Emblem
-                icon={icon}
-                fallback=""
-                shape="circle"
-                size={EMBLEM_REM}
-              />
-            </CrossFade>
-            <View style={styles.lineText}>
-              <CrossFade id={line.label ?? ''}>
-                <Text style={styles.changeLabel}>{line.label}</Text>
-              </CrossFade>
-              <CrossFade id={line.sentence}>
-                <Text style={[styles.sentence, styles.below]}>
-                  {line.sentence}
-                </Text>
-              </CrossFade>
-            </View>
+        <View style={styles.lineRow}>
+          <Emblem
+            icon={line.icon ?? 'sports_baseball'}
+            fallback=""
+            shape="circle"
+            size={EMBLEM_REM}
+          />
+          <View style={styles.lineText}>
+            <Text style={styles.changeLabel}>{line.label}</Text>
+            <Text style={styles.sentence}>{line.sentence}</Text>
           </View>
-        </Words>
+        </View>
       </Live>
     </LineView>
   )
 }
 
-/**
- * A live line's chevron: its room opens as the at-bat is stored, and can then
- * be opened. It is as large as `ButtonIcon` draws one at the phone's text size.
- */
-function ChevronRoom(props: {
-  open: boolean
-  theme: Theme
-  children: React.ReactNode
-}): React.ReactElement {
-  const { theme } = props
-  const size = theme.rem(CHEVRON_REM) * useWindowDimensions().fontScale
-  return (
-    <CrossFade
-      id={props.open ? 'chevron' : null}
-      pinned="end"
-      room={CHEVRON_ROOM_REM}
-      size={{
-        width: size + theme.rem(theme.cardContentInsetRem),
-        height: size
-      }}
-    >
-      {props.children}
-    </CrossFade>
-  )
-}
-
 function AtBatLine(props: LineProps): React.ReactElement {
   const { line, open, styles, theme } = props
+  const { progress, shown, reduced } = useOpenness(open)
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
   // Can still change in place: arrived live, in the half being played, or
-  // the at-bat in progress. Its height then eases as its pieces come (a pill
-  // when it is stored, an out, a score), each fading in.
+  // the at-bat in progress. Its pieces then fade in as they come (a pill
+  // when it is stored, an out, a score); a line that cannot change draws
+  // plain views.
   const [live] = useState(() => arrived || props.playing || line.inProgress)
-  // A stored at-bat a reopen puts back in progress: in a browser its line eases
-  // to the height its words and its pitches take together (`Place`), by the
-  // same setting.
-  const still = useMotionPreference()
-  const there = Platform.OS === 'web' && !live && line.inProgress && !still
-  // Stored, or put back in progress, it shuts or opens by no tap of the viewer:
-  // where nothing eases, at once with its words.
-  const snaps = useSnaps()
-  const wasInProgress = useRef(line.inProgress)
-  useLayoutEffect(() => {
-    wasInProgress.current = line.inProgress
-  }, [line.inProgress])
-  const { progress, shown, reduced } = useOpenness(
-    open,
-    there || (snaps && (line.inProgress || wasInProgress.current))
-  )
+  const { View: PieceView, Text: PieceText } = pieces(live)
   const { View: LineView } = pieces(arrived)
+  // A piece fades in only when it comes after its line was drawn: what the
+  // line is drawn with is simply there (or comes with the line's own fade).
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  const entering = live && drawn.current ? motion.entering : undefined
   const outs =
     line.newOuts == null
       ? null
       : plural(line.newOuts, lstrings.plays_outs_one, lstrings.plays_outs_other)
   const toggles = line.expandable && !line.inProgress
-  const lead =
-    line.lead != null && line.sentence.startsWith(line.lead) ? line.lead : ''
-  const sentence = (
-    <Text style={styles.sentence}>
-      {lead === '' ? (
-        line.sentence
-      ) : (
-        <>
-          <Text style={styles.lead}>{lead}</Text>
-          {line.sentence.slice(lead.length)}
-        </>
-      )}
-    </Text>
-  )
-  const chevron = (
-    <View style={styles.chevron}>
-      <Chevron
-        progress={progress}
-        moving={open || shown}
-        color={theme.secondaryTextColor}
-      />
-    </View>
-  )
-  // They stay while the last of them goes.
-  const pitches = useLingering(line.rows.length > 0, OPEN_MS)
   const body = (
     <View style={styles.lineRow}>
-      <View style={styles.lineFace}>
-        <PersonEmblem
-          // A batter the rosters do not know is the theme's untinted tile.
-          userId={props.face?.userId ?? ''}
-          name={line.batter.name}
-          size={EMBLEM_REM}
-          uri={props.face?.avatarUrl}
+      <PersonEmblem
+        // A batter the rosters do not know is the theme's untinted tile.
+        userId={props.face?.userId ?? ''}
+        name={line.batter.name}
+        size={EMBLEM_REM}
+        uri={props.face?.avatarUrl}
+      />
+      <View style={styles.lineText}>
+        {line.outcome != null && (
+          <PieceView
+            style={styles.outcome}
+            testID="plays-outcome"
+            entering={entering}
+          >
+            <Text style={styles.outcomeText}>{line.outcome}</Text>
+          </PieceView>
+        )}
+        <Text style={styles.sentence}>
+          {line.lead != null && line.sentence.startsWith(line.lead) ? (
+            <>
+              <Text style={styles.lead}>{line.lead}</Text>
+              {line.sentence.slice(line.lead.length)}
+            </>
+          ) : (
+            line.sentence
+          )}
+        </Text>
+        {outs != null && (
+          <PieceText
+            style={styles.outs}
+            testID="plays-outs"
+            entering={entering}
+          >
+            {outs}
+          </PieceText>
+        )}
+        {line.detail != null && (
+          <PieceText
+            style={styles.detail}
+            testID="plays-detail"
+            entering={entering}
+          >
+            {line.detail}
+          </PieceText>
+        )}
+        <ScoreLine
+          line={line}
+          styles={styles}
+          live={live}
+          entering={entering}
         />
       </View>
-      <View style={styles.lineText}>
-        {/* Who is batting stands where the result will, and fades there. */}
-        <CrossFade id={line.inProgress ? line.sentence : line.outcome}>
-          {line.inProgress ? (
-            sentence
-          ) : (
-            <View style={styles.outcome} testID="plays-outcome">
-              <Text style={styles.outcomeText}>{line.outcome}</Text>
-            </View>
-          )}
-        </CrossFade>
-        <CrossFade id={line.inProgress ? null : `${lead}|${line.sentence}`}>
-          {sentence}
-        </CrossFade>
-        <CrossFade id={outs}>
-          <Text style={[styles.outs, styles.below]} testID="plays-outs">
-            {outs}
-          </Text>
-        </CrossFade>
-        <CrossFade id={line.detail}>
-          <Text style={[styles.detail, styles.below]} testID="plays-detail">
-            {line.detail}
-          </Text>
-        </CrossFade>
-        <ScoreLine line={line} styles={styles} />
-      </View>
-      {live ? (
-        <ChevronRoom open={toggles} theme={theme}>
-          {chevron}
-        </ChevronRoom>
-      ) : (
-        toggles && chevron
+      {toggles && (
+        <Chevron
+          progress={progress}
+          moving={open || shown}
+          color={theme.secondaryTextColor}
+        />
       )}
     </View>
   )
@@ -1315,27 +959,22 @@ function AtBatLine(props: LineProps): React.ReactElement {
       entering={arrived ? motion.entering : undefined}
     >
       <Live live={live} still={!(props.playing || line.inProgress)}>
-        <Words live={live}>
-          {/* One parent, whether it opens or not: storing an at-bat keeps it. */}
+        {toggles ? (
           <Pressable
-            accessible={toggles}
-            focusable={toggles}
-            disabled={!toggles}
-            // The browser draws a button as another element, which would drop
-            // what fades in it as the at-bat is stored: one that will open is
-            // a button from the first, disabled until it can.
-            accessibilityRole={toggles || live ? 'button' : undefined}
-            accessibilityState={toggles ? { expanded: open } : undefined}
-            aria-expanded={toggles ? open : undefined}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            aria-expanded={open}
             onPress={() => {
               props.onToggle(line.atBatIndex)
             }}
           >
             {body}
           </Pressable>
-        </Words>
+        ) : (
+          body
+        )}
       </Live>
-      {pitches && shown && progress != null && (
+      {line.rows.length > 0 && shown && progress != null && (
         // The at-bat in progress is open in the same disclosure it keeps
         // once stored, so storing it never redraws its pitches.
         <Disclosure
@@ -1344,14 +983,13 @@ function AtBatLine(props: LineProps): React.ReactElement {
           reduced={reduced}
           // The at-bat in progress: its pitches are open from the moment they come.
           arrivesOpen={line.inProgress}
-          there={there}
         >
           <Rows
             rows={line.rows}
             atBatIndex={line.atBatIndex}
             styles={styles}
             // With Reduce Motion on, the list does not grow: a pitch added
-            // to it fades in, or on the phones is there.
+            // to it fades in.
             entering={reduced ? motion.entering : undefined}
           />
         </Disclosure>
@@ -1360,32 +998,9 @@ function AtBatLine(props: LineProps): React.ReactElement {
   )
 }
 
-/** On, and for `ms` after it turns off. */
-function useLingering(on: boolean, ms: number): boolean {
-  const [lingers, setLingers] = useState(on)
-  if (on && !lingers) setLingers(true)
-  useEffect(() => {
-    if (on) return
-    const timer = setTimeout(() => {
-      setLingers(false)
-    }, ms)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [on, ms])
-  return lingers
-}
-
-interface PlacedRow {
-  key: string
-  row: PlayRow
-}
-const keyOfRow = (placed: PlacedRow): string => placed.key
-
 /**
  * A line's pitches. Those it opens with are simply there (the disclosure
- * moves them as a whole); only a pitch added while open gets `entering`. One
- * taken back fades out while the disclosure takes its room.
+ * moves them as a whole); only a pitch added while open gets `entering`.
  */
 function Rows(props: {
   rows: readonly PlayRow[]
@@ -1395,35 +1010,15 @@ function Rows(props: {
 }): React.ReactElement {
   const { rows, styles } = props
   const [first] = useState(rows.length)
-  const items = useMemo(
-    () => rows.map((row, index) => ({ key: `${row.kind}-${index}`, row })),
-    [rows]
-  )
-  const { entries, gone } = useLeaving(items, keyOfRow)
-  const snaps = useSnaps()
   return (
-    <View
-      style={rows.length > 0 && styles.rows}
-      testID={`plays-rows-${props.atBatIndex}`}
-    >
-      {entries.map(({ key, item, shown }, index) => (
-        <Reveal
-          key={key}
-          still
-          snaps={snaps}
-          shown={shown}
-          onGone={() => {
-            gone(key)
-          }}
-        >
-          <View style={index > 0 && styles.rowBelow}>
-            <Row
-              row={item.row}
-              styles={styles}
-              entering={index >= first ? props.entering : undefined}
-            />
-          </View>
-        </Reveal>
+    <View style={styles.rows} testID={`plays-rows-${props.atBatIndex}`}>
+      {rows.map((row, index) => (
+        <Row
+          key={index}
+          row={row}
+          styles={styles}
+          entering={index >= first ? props.entering : undefined}
+        />
       ))}
     </View>
   )
@@ -1435,14 +1030,12 @@ function Row(props: {
   entering?: StreamMotion['entering']
 }): React.ReactElement {
   const { row, styles, entering } = props
-  const { View: RowView } = pieces(entering != null)
+  const { View: RowView, Text: RowText } = pieces(entering != null)
   if (row.kind === 'event')
     return (
-      <RowView entering={entering}>
-        <CrossFade id={row.description}>
-          <Text style={styles.eventRow}>{row.description}</Text>
-        </CrossFade>
-      </RowView>
+      <RowText style={styles.eventRow} entering={entering}>
+        {row.description}
+      </RowText>
     )
   const details = [
     row.balls == null || row.strikes == null
@@ -1462,12 +1055,8 @@ function Row(props: {
     <RowView style={styles.pitchRow} testID="plays-pitch" entering={entering}>
       <Text style={styles.pitchNumber}>{row.pitchNumber}</Text>
       <View style={styles.pitchText}>
-        <CrossFade id={row.call}>
-          <Text style={styles.pitchCall}>{row.call}</Text>
-        </CrossFade>
-        <CrossFade id={details}>
-          <Text style={styles.meta}>{details}</Text>
-        </CrossFade>
+        <Text style={styles.pitchCall}>{row.call}</Text>
+        <Text style={styles.meta}>{details}</Text>
       </View>
     </RowView>
   )
@@ -1475,10 +1064,6 @@ function Row(props: {
 
 /** The batter's tile and a change line's icon tile, in rem. */
 const EMBLEM_REM = 2.75
-
-/** A line's chevron, and the width its room has to draw it in. */
-const CHEVRON_REM = 1.25
-const CHEVRON_ROOM_REM = 3
 
 /** The height of a play's result pill, its outline included. */
 const OUTCOME_PILL_REM = 1.5
@@ -1508,25 +1093,6 @@ const getStyles = cacheStyles((theme: Theme) =>
       gap: theme.rem(theme.spaceMdRem),
       paddingBottom: theme.rem(1)
     },
-    // Each half brings the gap under it (`halfGap`), so that it comes
-    // and goes with it.
-    stream: {
-      width: '100%',
-      maxWidth: theme.rem(theme.maxContentWidthRem),
-      alignSelf: 'center',
-      paddingBottom: theme.rem(1 - theme.spaceMdRem)
-    },
-    halfGap: { height: theme.rem(theme.spaceMdRem) },
-    // As the page's other empty sections say it.
-    none: {
-      alignSelf: 'center',
-      color: theme.secondaryTextColor,
-      fontFamily: theme.regularTextFont,
-      fontSize: theme.rem(1),
-      maxWidth: theme.rem(22),
-      padding: theme.rem(0.75),
-      textAlign: 'center'
-    },
     failed: { padding: theme.rem(1), alignItems: 'center' },
     failedText: {
       color: theme.primaryTextColor,
@@ -1534,17 +1100,14 @@ const getStyles = cacheStyles((theme: Theme) =>
       fontSize: theme.rem(1),
       textAlign: 'center'
     },
-    // Nothing is cut: with Reduce Motion on a line that goes fades where it
-    // stood, past the card's new end. The header rounds its own corners.
     half: {
       borderWidth: 1,
       borderColor: theme.defaultBorderColor,
       borderRadius: theme.rem(theme.radiusRem),
-      backgroundColor: theme.cardBackgroundColor
+      backgroundColor: theme.cardBackgroundColor,
+      overflow: 'hidden'
     },
     halfHeader: {
-      borderTopLeftRadius: theme.rem(theme.radiusRem) - 1,
-      borderTopRightRadius: theme.rem(theme.radiusRem) - 1,
       paddingHorizontal: theme.rem(theme.cardContentInsetRem),
       paddingVertical: theme.rem(theme.spaceSmRem),
       backgroundColor: theme.playsHalfBackground
@@ -1569,19 +1132,14 @@ const getStyles = cacheStyles((theme: Theme) =>
     lineRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
+      gap: theme.rem(theme.cardContentInsetRem),
       paddingHorizontal: theme.rem(theme.cardContentInsetRem),
       paddingVertical: theme.rem(theme.spaceMdRem),
       minHeight: 48
     },
-    lineFace: { paddingRight: theme.rem(theme.cardContentInsetRem) },
-    // Each of its pieces, and the chevron beside it, brings its own gap, so
-    // that the gap comes and goes with it.
-    lineText: { flex: 1, minWidth: 0 },
-    below: { marginTop: theme.rem(theme.spaceSmRem) },
-    chevron: { paddingLeft: theme.rem(theme.cardContentInsetRem) },
+    lineText: { flex: 1, minWidth: 0, gap: theme.rem(theme.spaceSmRem) },
     outcome: {
       alignSelf: 'flex-start',
-      marginBottom: theme.rem(theme.spaceSmRem),
       // As thick as the bold words inside it: Space Grotesk Bold's stem,
       // in whole points, since a browser floors a fractional border.
       borderWidth: Math.max(
@@ -1631,7 +1189,7 @@ const getStyles = cacheStyles((theme: Theme) =>
       fontFamily: theme.boldTextFont,
       fontWeight: '700',
       fontSize: theme.rem(1.2),
-      marginTop: theme.rem(theme.spaceSmRem + theme.spaceXsRem)
+      marginTop: theme.rem(theme.spaceXsRem)
     },
     scoreScored: { color: theme.playsScoredColor },
     changeLabel: {
@@ -1643,9 +1201,9 @@ const getStyles = cacheStyles((theme: Theme) =>
       // Under the headline: past the inset, the batter's tile and the gap.
       paddingLeft: theme.rem(2 * theme.cardContentInsetRem + EMBLEM_REM),
       paddingRight: theme.rem(theme.cardContentInsetRem),
-      paddingBottom: theme.rem(theme.spaceSmRem)
+      paddingBottom: theme.rem(theme.spaceSmRem),
+      gap: theme.rem(theme.spaceXsRem)
     },
-    rowBelow: { paddingTop: theme.rem(theme.spaceXsRem) },
     pitchRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -1671,12 +1229,10 @@ const getStyles = cacheStyles((theme: Theme) =>
       fontSize: theme.rem(0.8),
       paddingLeft: theme.rem(1.75)
     },
-    summaryText: {
+    summary: {
       color: theme.secondaryTextColor,
       fontFamily: theme.semiBoldTextFont,
-      fontSize: theme.rem(0.8)
-    },
-    summary: {
+      fontSize: theme.rem(0.8),
       paddingHorizontal: theme.rem(theme.cardContentInsetRem),
       paddingVertical: theme.rem(theme.spaceSmRem),
       borderTopWidth: 1,

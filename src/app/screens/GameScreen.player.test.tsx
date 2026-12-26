@@ -12,11 +12,8 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import type { GameSocketEvent } from '../../common/gameSocket'
 import { wallTimelineOf } from '../../test/overlayFixtures'
 import { listProps } from '../../test/PagedListStandIn'
-import { movesOf } from '../../test/reanimatedMoves'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { SceneShownProvider } from '../components/sceneShown'
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
@@ -93,10 +90,6 @@ async function page(
   props: Partial<React.ComponentProps<typeof GameScreen>> = {},
   options: {
     nonMember?: boolean
-    /** The game's own state as it is read; final unless given. */
-    status?: 'inProgress' | 'final'
-    /** Its start; the fixture's unless given. */
-    startAt?: string
     highlight?: boolean
     /** Plays to list, by title, in place of the one `highlight` gives. */
     highlights?: string[]
@@ -112,8 +105,7 @@ async function page(
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   client.game = async () => ({
     ...gameFixture,
-    status: options.status ?? 'final',
-    startAt: options.startAt ?? gameFixture.startAt,
+    status: 'final',
     nonMemberView: options.nonMember === true,
     videos
   })
@@ -927,97 +919,6 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     await waitToLand()
     expect(video.currentTime).closeTo(55, 0.001)
   })
-
-  for (const [where, nonMember] of [
-    ['the player', false],
-    ['the preview a non-member sees', true]
-  ] as const) {
-    /** An open page of a game being played, its live pill, and its server. */
-    const playing = async (): Promise<{
-      pill: () => HTMLElement | null
-      refresh: (status: 'inProgress' | 'final') => Promise<void>
-    }> => {
-      const options: Parameters<typeof page>[2] = {
-        nonMember,
-        status: 'inProgress',
-        startAt: new Date(Date.now() - 60000).toISOString()
-      }
-      let hear: ((event: GameSocketEvent) => void) | undefined
-      const refresh = async (status: 'inProgress' | 'final'): Promise<void> => {
-        options.status = status
-        await act(async () => {
-          hear!({ type: 'resync', gameId: 'g1' })
-        })
-        await act(async () => {
-          await new Promise(resolve => setTimeout(resolve, 30))
-        })
-      }
-      // A camera that sends nothing just now is live while its game is.
-      await page(
-        [{ ...videoOf('v1', START), status: 'live', receiving: false }],
-        {
-          socket: {
-            subscribe: (_id, listener) => {
-              hear = listener
-              return () => undefined
-            }
-          }
-        },
-        options
-      )
-      const pill = (): HTMLElement | null =>
-        document.querySelector<HTMLElement>('[aria-label="Live now"]')
-      expect(pill()).not.equals(null)
-      return { pill, refresh }
-    }
-    /** What holds the pill and is not wholly seen. */
-    const faint = (pill: HTMLElement): HTMLElement | null => {
-      let node: HTMLElement | null = pill
-      while (
-        node != null &&
-        (node.style.opacity === '' || Number(node.style.opacity) === 1)
-      )
-        node = node.parentElement
-      return node
-    }
-
-    it(`fades the live pill over ${where} out at an End Game, and in at a reopen`, async function () {
-      const { pill, refresh } = await playing()
-      const block = (): HTMLElement | null =>
-        pill()?.closest<HTMLElement>('[aria-hidden="true"]') ?? null
-      expect(block()).equals(null)
-      const drawn = pill()!
-      await refresh('final')
-      // Out of the page, but for the copy Reanimated fades.
-      await fadedOut()
-      expect(pill()).equals(null)
-      expect(drawn.isConnected).equals(false)
-      await refresh('inProgress')
-      expect(pill()).not.equals(null)
-      expect(faint(pill()!), 'fades in').not.equals(null)
-    })
-
-    it(`on a phone with Reduce Motion on, takes the live pill over ${where} away and brings it back at once`, async function () {
-      asApp()
-      // eslint-disable-next-line @typescript-eslint/unbound-method -- restored below
-      const query = AccessibilityInfo.isReduceMotionEnabled
-      AccessibilityInfo.isReduceMotionEnabled = async () => true
-      try {
-        const { pill, refresh } = await playing()
-        const fades = (): unknown[] =>
-          movesOf(pill()!).filter(each => each === FADE_IN || each === FADE_OUT)
-        expect(fades()).deep.equals([])
-        await refresh('final')
-        expect(pill()).equals(null)
-        await refresh('inProgress')
-        expect(pill()).not.equals(null)
-        expect(faint(pill()!)).equals(null)
-        expect(fades()).deep.equals([])
-      } finally {
-        AccessibilityInfo.isReduceMotionEnabled = query
-      }
-    })
-  }
 
   it('in the app, holds the page’s live pill still under the angles, and pulses it once they close (issue 317)', async function () {
     asApp()
