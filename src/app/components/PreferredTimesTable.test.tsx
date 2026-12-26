@@ -233,9 +233,14 @@ describe('the preferred practice times', () => {
       entry().blur()
     })
     expect(why()).equals('Type a start and an end time, such as 4:30-7.')
-    await type('7-4')
+    await type('7-10')
+    await act(async () => {
+      entry().blur()
+    })
+    expect(why()).equals('Say AM or PM, such as 7-10 pm.')
+    await type('7 pm-4')
     entry().setSelectionRange(3, 3)
-    expect(entry().value).equals('7-4')
+    expect(entry().value).equals('7 pm-4')
     await act(async () => {
       entry().focus()
     })

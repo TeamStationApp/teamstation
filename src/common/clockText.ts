@@ -48,7 +48,7 @@ export function parseClock(
 
 /** A stored time range, or why typed text is not one. */
 export type TypedTimeRange =
-  { start: string; end: string } | 'notTime' | 'order'
+  { start: string; end: string } | 'notTime' | 'order' | 'unclear'
 
 /** A typed side's hour, and its `am` or `pm` when it says one. */
 const SIDE = /^(\d{1,2}?)(?::?\d{2})?(am|pm|a|p)?$/
@@ -58,7 +58,9 @@ const SIDE = /^(\d{1,2}?)(?::?\d{2})?(am|pm|a|p)?$/
  * 30-minute steps. An `am` or `pm` on one side alone is the other's too. With
  * none on either, an hour from 1 to 9 is an afternoon's: practices are; 10 and
  * 11 are morning and 12 is noon. A start whose mark was so given, and which
- * would then not come before the end, is a morning's: "9-11", "10-1 pm".
+ * would then not come before the end, is a morning's: "9-11", "10-1 pm". But
+ * "7-10" is as likely an evening's: a start before 9 with an end of 10 or 11,
+ * neither marked, is 'unclear'.
  */
 export function parseTimeRange(text: string): TypedTimeRange {
   const sides = text
@@ -81,7 +83,13 @@ export function parseTimeRange(text: string): TypedTimeRange {
     // To the 5 minutes: two times that only round to one are no morning.
     const first = parseClock(from, { role: 'start', minuteStep: 5 })
     const last = parseClock(until, { role: 'end', minuteStep: 5 })
-    if (first != null && last != null && last <= first) from = `${sides[0]}am`
+    if (first != null && last != null && last <= first) {
+      const lastHour = Number(read[1]?.[1])
+      const unmarked = marks[0] == null && marks[1] == null
+      if (unmarked && Number(read[0]?.[1]) < 9 && [10, 11].includes(lastHour))
+        return 'unclear'
+      from = `${sides[0]}am`
+    }
   }
   const start = parseClock(from, { role: 'start', minuteStep: 30 })
   const end = parseClock(until, { role: 'end', minuteStep: 30 })

@@ -53,7 +53,8 @@ function isAllDay({
 /** Why a typed time can't be kept. */
 const REFUSED = {
   notTime: 'Type a start and an end time, such as 4:30-7.',
-  order: 'End the time after it starts.'
+  order: 'End the time after it starts.',
+  unclear: 'Say AM or PM, such as 7-10 pm.'
 }
 
 /** A team's preferences with one day's set, in the order of the week. */

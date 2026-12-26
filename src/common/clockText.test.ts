@@ -138,7 +138,8 @@ describe('typed time ranges', () => {
     for (const [text, from, until] of [
       ['9-11', '09:00', '11:00'],
       ['9-12', '09:00', '12:00'],
-      ['8:30-10:30', '08:30', '10:30'],
+      ['8:30-10:30 am', '08:30', '10:30'],
+      ['7-12', '07:00', '12:00'],
       ['10-1pm', '10:00', '13:00'],
       ['11-12 pm', '11:00', '12:00'],
       ['7-4', '07:00', '16:00'],
@@ -150,6 +151,19 @@ describe('typed time ranges', () => {
         start: from,
         end: until
       })
+  })
+
+  it('asks for a mark where the morning and the evening are as likely', () => {
+    for (const text of ['7-10', '8:30-10:30', '5-11'])
+      expect(parseTimeRange(text), text).equals('unclear')
+    expect(parseTimeRange('7-10 pm')).deep.equals({
+      start: '19:00',
+      end: '22:00'
+    })
+    expect(parseTimeRange('7 am-10')).deep.equals({
+      start: '07:00',
+      end: '10:00'
+    })
   })
 
   it('reads midnight to midnight as all day, and its own text back', () => {
