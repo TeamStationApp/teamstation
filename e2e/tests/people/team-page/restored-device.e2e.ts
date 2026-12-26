@@ -380,7 +380,7 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
 /**
  * N2: management behind the gear, its rows divided, Back leaving a typed name
  * unsaved, a name saved on its own and the page back on its tab; a visitor's
- * sections; and the season's People, a badge on the middle of its row.
+ * sections; and the division's People, a badge on the middle of its row.
  */
 async function gearManagement(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
@@ -463,8 +463,8 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     { expect: [{ text: MEMBERS_ONLY }] },
     m
   )
-  // The league's administrator is one in its season too, and a badge says so.
-  await p.visit(`groups/season/${ids.seasonA}?tab=people`)
+  // The league's administrator is one in its division too, and a badge says so.
+  await p.visit(`groups/division/${ids.divisionA}?tab=people`)
   await p.show('ADMINS')
   await m.scrollUntilVisible({
     element: { text: '.*Babe Ruth.*' },
@@ -473,7 +473,7 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
   })
   await m.waitForAnimationToEnd()
   await ctx.checkpoint(
-    'season-people',
+    'division-people',
     {
       expect: [{ text: '.*Babe Ruth.*' }],
       readBack: async () => {
