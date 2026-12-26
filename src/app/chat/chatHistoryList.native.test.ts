@@ -106,6 +106,11 @@ describe('native virtualized chat history', function () {
         return to
       }
     })
+    stand('react-native-worklets', {
+      scheduleOnUI: (work: () => void) => {
+        work()
+      }
+    })
     stand('../components/useMotionPreference', {
       useMotionPreference: () => motion.reduced
     })
@@ -301,6 +306,44 @@ describe('native virtualized chat history', function () {
     state.keyboard.current!.onComposerLayout(layoutOf(350))
     expect(eased).deep.equals([])
     motion.reduced = false
+  })
+
+  it('keeps a sent draft’s room until it is given up, which scrolls nothing', async function () {
+    const frames: Array<() => void> = []
+    const { requestAnimationFrame: real } = globalThis
+    globalThis.requestAnimationFrame = work => frames.push(work as () => void)
+    try {
+      const { element, state } = harness()
+      await mount(element)
+      const keyboard = state.keyboard.current!
+      const frozen = (): boolean =>
+        (listProps.freeze as { value: boolean }).value
+      keyboard.onComposerLayout(layoutOf(400))
+      keyboard.onComposerLayout(layoutOf(185))
+      eased.length = 0
+      keyboard.holdRoom!()
+      for (const height of [120, 90, 60]) {
+        keyboard.onComposerLayout(layoutOf(height))
+        expect(endInset()).equals(285)
+      }
+      keyboard.giveUpRoom!()
+      expect([frozen(), endInset()], 'quiet first').deep.equals([true, 285])
+      frames.shift()!()
+      expect([frozen(), endInset()]).deep.equals([true, 160])
+      while (frames.length > 0) frames.shift()!()
+      expect(frozen()).equals(false)
+      expect(eased, 'by no motion of its own').deep.equals([])
+      keyboard.giveUpRoom!()
+      expect(frames, 'once').deep.equals([])
+      // A band that grows past it is followed as ever.
+      keyboard.holdRoom!()
+      keyboard.onComposerLayout(layoutOf(118))
+      expect(endInset()).equals(218)
+      keyboard.onComposerLayout(layoutOf(60))
+      expect(endInset()).equals(160)
+    } finally {
+      globalThis.requestAnimationFrame = real
+    }
   })
 
   it('releases an Android source-panel handoff after the controller delivers its last animation frame', async function () {
