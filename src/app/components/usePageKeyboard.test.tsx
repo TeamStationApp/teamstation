@@ -1303,6 +1303,19 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(follows()).equals(true)
     })
 
+    it('takes the page back from Android for a keyboard that comes late', async () => {
+      await mount({ low: { y: 1000, h: 48 }, next: { y: 1200, h: 48 } })
+      await focus('low', 800)
+      expect(follows()).equals(true)
+      await show(500)
+      expect(foot('low')).equals(500 - GAP)
+      expect(follows()).equals(false)
+      // By the keyboard's own Next: no touch on the page.
+      await focus('next')
+      expect(foot('next')).equals(500 - GAP)
+      expect(follows()).equals(false)
+    })
+
     it('leaves a field to the keyboard that comes for it, and drops one left before', async () => {
       await mount({ low: { y: 700, h: 48 }, far: { y: 1500, h: 48 } })
       await focus('low')

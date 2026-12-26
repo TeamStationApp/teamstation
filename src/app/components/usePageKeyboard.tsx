@@ -969,8 +969,9 @@ function pageKeys(parts: Parts): {
         }),
         () => held() === field
       )
-      // Only Android knows where the keyboard's arrows take a cursor.
-      if ((tall ?? 0) + gap > limit - under()) follow(true)
+      // Only Android knows where the keyboard's arrows take a cursor. In a
+      // field that fits, its own scroll would be against this one.
+      follow((tall ?? 0) + gap > limit - under())
     }
     stay()
   }
