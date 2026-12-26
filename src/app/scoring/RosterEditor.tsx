@@ -8,6 +8,8 @@ import React, {
   useState
 } from 'react'
 import {
+  type DimensionValue,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -174,6 +176,12 @@ export function rosterFooterSizes(
 export const ROSTER_SAVE_FIT = 0.75
 /** The compact buttons' padding, both sides: half their 36-point shell. */
 const ROSTER_FOOTER_INSET = 36
+/**
+ * A cell of the Defense grid on the web, half the grid less half the gap: a
+ * length the browser keeps to the grid's width as a scrollbar comes and
+ * goes. One measured is a frame late, and two then no longer fit in a row.
+ */
+const WEB_GRID_CELL = `calc(50% - ${ROSTER_CARD_GAP / 2}px)` as DimensionValue
 /**
  * How far the bottom bar lowers into the bottom safe area: ten points, or
  * the whole inset when it is smaller, so nothing moves on the web.
@@ -1399,13 +1407,15 @@ export function RosterEditor({
                           items={bench}
                           keyOf={String}
                           width={
-                            gridWidth > 0
-                              ? rosterGridColumns(
-                                  gridWidth,
-                                  0,
-                                  ROSTER_CARD_GAP
-                                )[0].width
-                              : undefined
+                            gridWidth === 0
+                              ? undefined
+                              : Platform.OS === 'web'
+                                ? WEB_GRID_CELL
+                                : rosterGridColumns(
+                                    gridWidth,
+                                    0,
+                                    ROSTER_CARD_GAP
+                                  )[0].width
                           }
                         >
                           {id => benchCard(id)}

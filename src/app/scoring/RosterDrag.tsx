@@ -146,6 +146,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     <DragCard
       {...(out ? rosterCardOut(props) : props)}
       shownId={props.playerId}
+      slides={props.onReorder != null}
     />
   )
 }
@@ -154,6 +155,12 @@ function DragCard(
   props: RosterDragProps & {
     /** The player drawn, whom a card on its way out still shows. */
     shownId?: number
+    /**
+     * Whether it is a reorderable card, drawn in the view that slides after a
+     * keyboard drop. One on its way out keeps that view: taken out of it, its
+     * content would be made anew and its slot lose the height it measured.
+     */
+    slides: boolean
   }
 ): React.ReactElement {
   const engine = useRosterGesture()
@@ -632,7 +639,7 @@ function DragCard(
     >
       {props.targetId === 'roster' ? (
         props.children
-      ) : reorders ? (
+      ) : props.slides ? (
         // Offset by `top`, not a transform, which would hold any fixed
         // view inside the card and stack it apart from its list.
         <Animated.View style={slid}>

@@ -650,7 +650,9 @@ describe('scoring shell and exit', function () {
       )
     })
     const row = document.querySelector('[data-testid="walk-up-row"]')!
-    const note = document.querySelector('[aria-label="Note"]')!
+    const note = document.querySelector<HTMLElement>('[aria-label="Note"]')!
+    // The row had gone, so the note comes in rather than pop.
+    expect(Number(note.parentElement!.style.opacity)).lessThan(1)
     const more = document.querySelector('[aria-label="More"]')!
     expect(row.contains(note)).equals(true)
     expect(row.contains(more)).equals(false)

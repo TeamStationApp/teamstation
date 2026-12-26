@@ -497,6 +497,7 @@ function SheetContent({
   const handleClose = useCallback((): void => {
     if (latest.current.visible) latest.current.onClose()
   }, [])
+  const { reducedMotion } = useStateMotion()
   const pulled = useSharedValue(0)
   const pulling = useAnimatedStyle(() => ({
     transform: [{ translateY: pulled.value }]
@@ -536,7 +537,7 @@ function SheetContent({
     <Modal
       visible={visible}
       transparent={!fullScreen}
-      animationType="slide"
+      animationType={reducedMotion ? 'fade' : 'slide'}
       supportedOrientations={MODAL_ORIENTATIONS}
       onShow={onShow}
       onRequestClose={handleClose}

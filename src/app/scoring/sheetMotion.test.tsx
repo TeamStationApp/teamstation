@@ -4,7 +4,9 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform, Text } from 'react-native'
 
+import { Modal } from '../components/Modal'
 import { DISMISS_MS } from '../components/modalPresence'
+import { SharedMotionPreference } from '../components/useMotionPreference'
 import { WarningSheet } from '../components/WarningSheet'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { createDevelopmentSession } from './developmentSession'
@@ -89,6 +91,47 @@ describe('how a sheet of the scoring screen closes', function () {
     expect(text()).includes('Careful: Hold a card')
     await wait(DISMISS_MS + 60)
     expect(text()).equals('')
+  })
+
+  it('slides, and under Reduce Motion fades in place', async function () {
+    /** The classes of the boxes a modal's own animation holds `testID` in. */
+    const animation = (testID: string): string => {
+      let at = document.querySelector(`[data-testid="${testID}"]`)!
+      while (at.getAttribute('aria-modal') == null) at = at.parentElement!
+      const boxes: string[] = []
+      while (at.parentElement !== document.body) {
+        at = at.parentElement!
+        boxes.push(at.className)
+      }
+      return boxes.join(' / ')
+    }
+    const drawn = new Set<string>()
+    for (const reduced of [false, true]) {
+      await draw(
+        <SharedMotionPreference.Provider value={reduced}>
+          <HelpSheet
+            key={String(reduced)}
+            visible
+            text="Hold"
+            onClose={() => undefined}
+          />
+          <Modal
+            key={`${reduced} modal`}
+            transparent
+            visible
+            animationType={reduced ? 'fade' : 'slide'}
+          >
+            <Text testID="modal">Modal</Text>
+          </Modal>
+        </SharedMotionPreference.Provider>
+      )
+      await wait(10)
+      expect(animation('Help sheet text'), String(reduced)).equals(
+        animation('modal')
+      )
+      drawn.add(animation('modal'))
+    }
+    expect([...drawn], 'one slides, one fades').has.length(2)
   })
 
   it('is kept on iOS until the sheet closed with it, over it, has gone first', async function () {

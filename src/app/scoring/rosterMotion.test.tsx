@@ -108,7 +108,11 @@ describe('the roster editor in motion', function () {
     const count = lineup().length
     const remove = all('[aria-label^="Remove "]')[0]
     const name = remove.getAttribute('aria-label')!.replace('Remove ', '')
+    const grip = all(`[aria-label="Drag ${name}"]`).at(-1)!
     await press(`Remove ${name}`)
+    // The card that leaves is the one that was there, not a new one.
+    expect(grip.isConnected).equals(true)
+    expect(stays(grip)).equals(false)
     // Out of the order already, though still drawn as it leaves.
     expect(lineup()).has.length(count - 1)
     expect(all(`[aria-label="Remove ${name}"]`)).has.length(1)

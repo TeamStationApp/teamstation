@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { REDUCED_MS } from '../components/stateMotion'
 import {
   RosterCardSlot,
   rosterSlotCardStyle,
@@ -102,9 +103,10 @@ describe('roster card slot', function () {
         marginBottom: 0
       })
     }
+    // As brief as a cross-fade under Reduce Motion, and never in one frame.
     expect(
       layout(lifted(), { source: 'held', player: 7 }, true).duration
-    ).equals(0)
+    ).equals(REDUCED_MS)
   })
 
   it('settles every slot at once at its measured height when there is no drag', function () {
@@ -227,6 +229,29 @@ describe('roster card slot', function () {
       (vacated.firstElementChild as HTMLElement).style.position
     ).not.equals('absolute')
     expect(vacated.textContent).equals('SS')
+  })
+
+  it('keeps the view of a place cleared without a drag, so its content can cross-fade', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const shortstop = async (player?: number): Promise<Element> => {
+      await act(async () => {
+        root!.render(
+          <RosterContext.Provider value={engine}>
+            <RosterCardSlot source="ss" target="defense-SS" player={player}>
+              <div>{player ?? 'Unassigned'}</div>
+            </RosterCardSlot>
+          </RosterContext.Provider>
+        )
+      })
+      return host.firstElementChild!
+    }
+    const filled = await shortstop(6)
+    expect(await shortstop()).equals(filled)
+    expect(filled.textContent).equals('Unassigned')
+    expect(await shortstop(8)).equals(filled)
   })
 
   it('reads only what it draws of a drag: a move past other rows draws none of them', function () {

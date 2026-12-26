@@ -627,6 +627,12 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const controlsShown =
     props.walkUpControl != null || props.dictationControl != null || showDone
   const controlRow = usePresence(controlsShown, EXIT_MS)
+  // The row goes once nothing is in it, so what brings it back is drawn anew:
+  // it comes in, but for what the screen opens with.
+  const opened = useRef(false)
+  useEffect(() => {
+    opened.current = true
+  }, [])
   // The microphone keeps its place in the row until it has gone.
   const microphone = usePresence(props.dictationControl != null, EXIT_MS)
   return (
@@ -833,7 +839,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                 <FieldMotion
                   open={props.walkUpControl != null}
                   from={FIELD_SCALE}
-                  appear={false}
+                  appear={opened.current}
                 >
                   {props.walkUpControl}
                 </FieldMotion>
@@ -862,7 +868,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
               <FieldMotion
                 open={props.dictationControl != null}
                 from={FIELD_SCALE}
-                appear={false}
+                appear={opened.current}
                 style={{ width: row.buttonWidth }}
               >
                 {props.dictationControl}

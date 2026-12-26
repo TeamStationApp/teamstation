@@ -1,4 +1,5 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
+import type { DimensionValue } from 'react-native'
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import { Expanding, useKept } from '../components/Expanding'
@@ -110,7 +111,7 @@ export function RosterGridCards<T>({
   items: readonly T[]
   keyOf: (item: T) => string
   /** A cell's width; nearly half the grid until that is measured. */
-  width: number | undefined
+  width: DimensionValue | undefined
   children: (item: T) => React.ReactElement | null
 }): React.ReactElement {
   const motion = useStateMotion()
