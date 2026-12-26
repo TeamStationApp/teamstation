@@ -200,9 +200,22 @@ export function selectAll(input: Input | null, length: number): void {
   else node?.setSelection?.(0, length)
 }
 
+/** The open cell, with its number as it was and as typed. */
 interface Edit extends GridCell {
   before: string
   value: string
+}
+
+/** Where an open cell's field puts what is typed in it. */
+interface NumberDraft {
+  /** What is typed so far. */
+  read: () => string
+  /** Takes a new text; false while what was typed is being saved. */
+  write: (text: string) => boolean
+}
+
+type EditingProps = React.ComponentProps<typeof TextInput> & {
+  ref: React.Ref<Input>
 }
 
 /**
@@ -238,6 +251,27 @@ export function useHeldOpenCell(
 }
 
 /**
+ * An open cell's field, which holds what it shows itself: a digit typed draws
+ * the field, and none of the grid it is in.
+ */
+function DraftInput({
+  draft,
+  ...props
+}: EditingProps & { draft: NumberDraft }): React.ReactElement {
+  const [text, setText] = useState(draft.read)
+  return (
+    <TextInput
+      {...props}
+      value={text}
+      onChangeText={typed => {
+        const digits = typed.replace(/\D/g, '')
+        if (draft.write(digits)) setText(digits)
+      }}
+    />
+  )
+}
+
+/**
  * One cell of the grid's number columns, like a spreadsheet's: a bare number
  * that turns into a text field with its whole number selected when tapped.
  * A `steady` one crosses to its field in the box it stands in, its number and
@@ -260,10 +294,11 @@ export function GridNumberCell({
   value: number
   style: StyleProp<ViewStyle>
   textStyle: StyleProp<TextStyle>
-  /** The text field's props while this cell is open. */
-  editing?: React.ComponentProps<typeof TextInput> & {
-    ref: React.Ref<Input>
-  }
+  /**
+   * The text field's props while this cell is open. With a `draft`, the field
+   * holds its own text, and its host reads it there.
+   */
+  editing?: EditingProps & { draft?: NumberDraft }
   /** A cell that cannot be opened, as its row is off. */
   disabled?: boolean
   /**
@@ -278,6 +313,22 @@ export function GridNumberCell({
   const { onLayout, openStyle } = useHeldOpenCell(open)
   const Hold = useHoldPressable()
   const inputID = testID.replace('grid-cell-', 'grid-cell-input-')
+  const field = (
+    { draft, ...props }: EditingProps & { draft?: NumberDraft },
+    fieldStyle: StyleProp<TextStyle>
+  ): React.ReactElement => {
+    const given = {
+      accessibilityLabel: `Edit ${label}`,
+      testID: inputID,
+      ...props,
+      style: fieldStyle
+    }
+    return draft == null ? (
+      <TextInput {...given} />
+    ) : (
+      <DraftInput {...given} draft={draft} />
+    )
+  }
   const shut = (Target: typeof Hold): React.ReactElement => (
     <Target
       accessibilityRole="button"
@@ -299,12 +350,7 @@ export function GridNumberCell({
       <CrossFade id={open ? 'open' : String(value)}>
         {editing != null ? (
           <View style={[style, styles.open]} onLayout={onLayout}>
-            <TextInput
-              accessibilityLabel={`Edit ${label}`}
-              testID={inputID}
-              {...editing}
-              style={[textStyle, styles.filling]}
-            />
+            {field(editing, [textStyle, styles.filling])}
           </View>
         ) : (
           shut(Hold)
@@ -314,22 +360,17 @@ export function GridNumberCell({
   if (editing != null)
     return (
       <View style={[style, openStyle]} onLayout={onLayout}>
-        <TextInput
-          accessibilityLabel={`Edit ${label}`}
-          testID={inputID}
-          {...editing}
-          style={[
-            textStyle,
-            {
-              width: '100%',
-              flex: 1,
-              paddingHorizontal: 4,
-              paddingVertical: 0,
-              borderWidth: 1,
-              borderColor: OPEN_BORDER
-            }
-          ]}
-        />
+        {field(editing, [
+          textStyle,
+          {
+            width: '100%',
+            flex: 1,
+            paddingHorizontal: 4,
+            paddingVertical: 0,
+            borderWidth: 1,
+            borderColor: OPEN_BORDER
+          }
+        ])}
       </View>
     )
   return shut(Pressable)
@@ -357,7 +398,9 @@ const styles = StyleSheet.create({
  * leaving the cell saves the open one first; a refused or failed save keeps
  * it open, with its text selected, and names why. `flush` saves the open
  * cell for a screen action, such as a native tap on a button, that leaves
- * the cell focused.
+ * the cell focused. What is typed is the open cell's own until then, read
+ * through a ref: its host draws as a cell opens or closes, not as one is
+ * typed in.
  */
 export function useGridNumberEditor({
   divisionIds,
@@ -396,7 +439,7 @@ export function useGridNumberEditor({
   /** Saves the open cell, if any: true once nothing is left unsaved. */
   flush: () => Promise<boolean>
 } {
-  const [edit, setEdit] = useState<Edit>()
+  const [edit, setEdit] = useState<GridCell>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   // Bumped by each refusal, so the same message twice still reselects.
@@ -517,6 +560,15 @@ export function useGridNumberEditor({
   const save = (): void => {
     finish().catch(() => undefined)
   }
+  const [draft] = useState<NumberDraft>(() => ({
+    read: () => active.current?.value ?? '',
+    write: value => {
+      if (pending.current != null || active.current == null) return false
+      active.current = { ...active.current, value }
+      setError('')
+      return true
+    }
+  }))
   return {
     error,
     flush: finish,
@@ -539,7 +591,7 @@ export function useGridNumberEditor({
               ? undefined
               : {
                   ref: input,
-                  value: edit.value,
+                  draft,
                   autoFocus: true,
                   selectTextOnFocus: true,
                   maxLength: 3,
@@ -555,15 +607,6 @@ export function useGridNumberEditor({
                     : {}),
                   returnKeyType: 'done',
                   submitBehavior: 'blurAndSubmit',
-                  onChangeText: text => {
-                    if (pending.current == null && active.current != null) {
-                      update({
-                        ...active.current,
-                        value: text.replace(/\D/g, '')
-                      })
-                      setError('')
-                    }
-                  },
                   // Selected a tick later too, so typing replaces the number
                   // on every platform.
                   onFocus: () => {

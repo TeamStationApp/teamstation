@@ -18,7 +18,11 @@ import { changeTextSize, rowHeights } from '../../test/textSize'
 import { hasLabel, tapLabel } from '../../test/venueDom'
 import { fakeWindowSize } from '../../test/windowSize'
 import { ControlsBusy } from '../components/RemoveText'
-import { DivisionScheduleGrid, type GridColumn } from './DivisionScheduleGrid'
+import {
+  DivisionScheduleGrid,
+  type DivisionScheduleGridHandle,
+  type GridColumn
+} from './DivisionScheduleGrid'
 
 const DIVISION: SetupDivision = {
   id: 'sea_a',
@@ -282,6 +286,44 @@ describe('the division schedule grid', () => {
         '[data-testid="division-schedule-grid"] [role="alert"]'
       )?.textContent
     ).equals('Choose a division of this league')
+  })
+
+  it('draws none of its rows for a digit typed, and saves what is typed as the screen asks', async () => {
+    const saved: unknown[] = []
+    const grid = React.createRef<DivisionScheduleGridHandle>()
+    await mount(
+      <DivisionScheduleGrid
+        ref={grid}
+        divisions={[DIVISION, { ...DIVISION, id: 'sea_b', name: 'Demo Fall' }]}
+        onEdit={() => undefined}
+        onSaveNumber={async (...args) => {
+          saved.push(args)
+          return null
+        }}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+    const label = 'Edit Demo Regular Game length in minutes'
+    await tapLabel('Demo Regular Game length in minutes: 120')
+    await settle(20)
+    const { drawn, stop } = gridDraws()
+    try {
+      for (const typed of ['1', '13', '135']) await fill(label, typed)
+      expect(document.querySelector('input')!.value).equals('135')
+      expect(drawn).deep.equals([])
+    } finally {
+      stop()
+    }
+    // A build or a move to another screen, with the cell still open.
+    let done: boolean | undefined
+    await act(async () => {
+      done = await grid.current!.flush()
+    })
+    expect(done).equals(true)
+    expect(saved).deep.equals([['sea_a', 'gameMinutes', 135]])
+    expect(document.querySelector('input')).equals(null)
   })
 
   it('locks its boxes and its toggles while the screen saves, without a draw of its rows', async () => {
