@@ -347,7 +347,10 @@ export async function snapshot(
         }
   if (run != null) run.groups = runGroups(run)
   const groups = run?.groups.filter(group => group.interleagueGames > 0) ?? []
-  for (const { name, divisionIds, interleagueGames } of groups)
+  // A build that places only its required games uses neither number.
+  for (const { name, divisionIds, interleagueGames } of request.required == null
+    ? groups
+    : [])
     for (const { id, name: division, league, settings } of divisions)
       if (
         divisionIds.includes(id) &&

@@ -587,7 +587,8 @@ export function AutoSchedulerScreen({
               }
             ]
       )
-      if (request !== 'practices') {
+      // A partial build places only its own games, whatever the grid asks for.
+      if (request !== 'practices' && request.mode === 'full') {
         const over = overTotal(
           groups,
           leagues.flatMap(({ name, divisions }) =>
@@ -605,7 +606,6 @@ export function AutoSchedulerScreen({
           return
         }
         if (
-          request.mode === 'full' &&
           !buildable(
             schedulingChecks(
               leagues.flatMap(({ divisions }) => divisions),

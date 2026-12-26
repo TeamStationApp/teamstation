@@ -1696,6 +1696,16 @@ describe('the Auto-Scheduler setup', () => {
       expect(overTotal([majors(3)], [division()])).equals(undefined)
     })
 
+    it('places canceled games again whatever a group’s interleague games come to', async () => {
+      const { fake } = run(undefined, [majors(4)])
+      fake.client.gamesToReschedule = async () => TO_RESCHEDULE
+      await open(fake.client, 'szn_now')
+      await tapText('Recalculate just these teams')
+      await settle(40)
+      expect(fake.builds.map(({ mode }) => mode)).deep.equals(['partial'])
+      expect(opened.at(-1)?.[0]).equals('preview')
+    })
+
     it('builds nothing until every league is read', async () => {
       const { fake, control } = run()
       control.fail = true

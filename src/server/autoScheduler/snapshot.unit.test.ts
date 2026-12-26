@@ -663,6 +663,19 @@ describe('the scheduler input of several leagues', () => {
     expect(String(refused)).includes(
       'sea_west · Westside League plays 4 games in all, fewer than the 5 interleague games of Majors.'
     )
+    // One that places only its required games is held back by neither number.
+    mock.restoreAll()
+    const { snap } = await multi({
+      existing: 'replace',
+      teamIds: WEST,
+      required: [],
+      requireReplaced: true,
+      run: {
+        ...RUN,
+        groups: [{ ...RUN.groups[0], interleagueGames: 5 }]
+      }
+    })
+    expect(snap.engine.required).deep.equals([])
   })
 
   it('drops from the groups what its league does not schedule', () => {
