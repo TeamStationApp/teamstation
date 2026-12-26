@@ -339,43 +339,41 @@ describe('a view a move has out of sight, anywhere in the app', () => {
     reads = 0
   })
 
-  it('gives a view on a `MoveScope`’s page its presses back too, by both its marks', async () => {
+  it('covers a view on a `MoveScope`’s page, which sets up no look of its own', async () => {
+    const ids = ['a', 'b']
     await act(async () => {
       root.render(
         <MoveScope arrangement="">
-          <View testID="a">
-            <Pressable testID="a button" style={{ pointerEvents: 'auto' }} />
-          </View>
+          {ids.map(id => (
+            <View key={id} testID={id}>
+              <Pressable
+                testID={`${id} button`}
+                style={{ pointerEvents: 'auto' }}
+              />
+            </View>
+          ))}
         </MoveScope>
       )
     })
-    // The page marks its views itself, by a look of its own at each.
-    const proto = HTMLElement.prototype
-    proto.getAnimations = function (this: HTMLElement) {
-      return played.filter(({ view }) => view === this).map(browsers)
-    }
-    undo.push(() => {
-      Reflect.deleteProperty(proto, 'getAnimations')
+    const all = ids.map(id => {
+      const name = `REA-LAYOUT-${id}`
+      find(id).style.animationName = name
+      return starts(id, name)
     })
-    const view = find('a')
-    view.style.animationName = 'REA-LAYOUT-1'
-    const move = starts('a', 'REA-LAYOUT-1')
-    const marks = (): string[] =>
-      [...view.attributes]
-        .map(({ name }) => name)
-        .filter(name => /^data-(unseen|out)/.test(name))
-        .sort()
-    for (const [progress, opacity, marked] of [
-      [0.3, '0', ['data-out-of-sight', 'data-unseen']],
-      [0.7, '0.25', []],
-      [0.3, '0', ['data-out-of-sight', 'data-unseen']],
-      [null, '', []]
+    expect(looks).length(1)
+    for (const [progress, pressable] of [
+      [0.1, true],
+      [0.3, false],
+      [0.7, true],
+      [0.3, false],
+      [null, true]
     ] as const) {
-      move.progress = progress
-      view.style.opacity = opacity
+      for (const move of all) move.progress = progress
       frame()
-      expect(marks(), String(progress)).deep.equals(marked)
-      expect(takes('a')).equals(marked.length === 0)
+      expect(ids.map(takes), String(progress)).deep.equals([
+        pressable,
+        pressable
+      ])
     }
     expect(looks).length(0)
   })
