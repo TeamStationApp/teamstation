@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -1418,6 +1420,28 @@ describe('a practice build on its device', () => {
     expect(asked.map(request => request.limitMs)).deep.equals([
       9000, 8000, 7000
     ])
+  })
+
+  it('writes each team’s slots by themselves, not a whole week in one turn', async () => {
+    const teams = Array.from({ length: 12 }, (_, i) => `team${i}`)
+    const { solve, asked } = solver([])
+    let longest = 0
+    let week = 0
+    const written = mock.method(JSON, 'stringify')
+    try {
+      await runPracticeBuild(setup({}, teams), request => {
+        week = request.length
+        longest = Math.max(
+          ...written.mock.calls.map(call => (call.result ?? '').length)
+        )
+        return solve(request)
+      })
+    } finally {
+      written.mock.restore()
+    }
+    expect(asked[0].demands).length(12)
+    expect(longest).greaterThan(0)
+    expect(longest).lessThan(week / 2)
   })
 
   it('asks once at the limit; continue goes on from what it had with a new limit', async () => {

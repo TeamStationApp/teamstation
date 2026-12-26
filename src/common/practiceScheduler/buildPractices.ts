@@ -472,7 +472,23 @@ export interface PracticeWeekStep {
   weeks: number
   /** The practices of the weeks before it. */
   placed: number
-  request: Omit<PracticeWeekRequest, 'limitMs'>
+  request: WeekParts
+}
+
+/** A week's request, each of its demands already written as its JSON. */
+interface WeekParts extends Pick<PracticeWeekRequest, 'slots' | 'levels'> {
+  demands: string[]
+}
+
+/**
+ * The JSON of a `PracticeWeekRequest`. A large league's demands are megabytes,
+ * so each was written in the turn it was made in and is only joined here.
+ */
+export function practiceWeekJson(
+  { demands, ...week }: WeekParts,
+  rest: Pick<PracticeWeekRequest, 'limitMs' | 'stage' | 'start'>
+): string {
+  return `{"demands":[${demands.join(',')}],${JSON.stringify({ ...week, ...rest }).slice(1)}`
 }
 
 /** A solved week, handed back to the build. */
@@ -668,7 +684,7 @@ function* weekRequest(
   const coachOf = numbered()
   const fieldOf = numbered()
   const dayOf = numbered()
-  const wire: WireDemand[] = []
+  const wire: string[] = []
   for (const demand of demands) {
     const { week, team, wanted } = demand
     const taken: number[] = []
@@ -694,7 +710,7 @@ function* weekRequest(
       demand.slots.push(slot)
     }
     const coach = input.headCoaches[team]
-    wire.push({
+    const made: WireDemand = {
       team: teamOf(team),
       coach: coach === undefined ? -1 : coachOf(coach),
       wanted,
@@ -714,7 +730,8 @@ function* weekRequest(
         ),
       preference: preferred(demand),
       habit: habits(demand)
-    })
+    }
+    wire.push(JSON.stringify(made))
   }
   return { slots, demands: wire, levels: levels.count }
 }
@@ -809,7 +826,7 @@ export async function runPracticeBuild(
       const given = left
       const started = now()
       const answer = readPracticeWeek(
-        await solve(JSON.stringify({ ...request, ...from, limitMs: left }))
+        await solve(practiceWeekJson(request, { ...from, limitMs: left }))
       )
       const took = now() - started
       left = Math.max(0, left - took)

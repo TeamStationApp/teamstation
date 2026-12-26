@@ -1,6 +1,7 @@
 import {
   buildPracticeSteps,
   type PracticeInput,
+  practiceWeekJson,
   type PracticeWeekDone
 } from '../common/practiceScheduler/buildPractices'
 import type { PracticeResult } from '../common/practiceScheduler/types'
@@ -31,7 +32,7 @@ export function buildPractices(
     if (typeof step.value !== 'object') continue
     const answer = readPracticeWeek(
       solvePracticeWeek(
-        JSON.stringify({ ...step.value.request, limitMs: 3_600_000 })
+        practiceWeekJson(step.value.request, { limitMs: 3_600_000 })
       )
     )
     solves.push(answer.solves)
