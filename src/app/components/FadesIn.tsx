@@ -1,16 +1,22 @@
-import React, { useCallback, useEffect } from 'react'
-import type { LayoutChangeEvent, View, ViewStyle } from 'react-native'
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import {
+  type LayoutChangeEvent,
+  Platform,
+  type View,
+  type ViewStyle
+} from 'react-native'
 import Animated, {
   type AnimatedStyle,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withTiming
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { fromFirstFrame } from './fromFirstFrame'
-import { EASE_OUT } from './presenceMotion'
+import { EASE_OUT, MOVE_IN, MOVE_OUT } from './presenceMotion'
 
 const ARRIVE = {
   duration: 160,
@@ -23,6 +29,20 @@ const ARRIVE = {
 const LEAVE = { ...ARRIVE, duration: 120 }
 
 /**
+ * Starts a view's fade, once, as it is first drawn: on the phones in the
+ * layout of that render, with all else that moves in it.
+ */
+export function useFadeStart(start: () => void): void {
+  const latest = useRef(start)
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') latest.current()
+  }, [])
+  useEffect(() => {
+    if (Platform.OS === 'web') latest.current()
+  }, [])
+}
+
+/**
  * Fades in as it is first drawn, as `FADE_IN` does, for what is drawn again
  * at once: on the web a view with an `entering` that is drawn a second time
  * before its first frame stands there whole until the fade starts.
@@ -30,16 +50,29 @@ const LEAVE = { ...ARRIVE, duration: 120 }
 export function FadesIn({
   ref,
   onLayout,
+  turns = false,
   children
 }: {
   ref?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void
+  /** Comes only once what it takes the place of has faded out. */
+  turns?: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const opacity = useSharedValue(0)
-  useEffect(() => {
-    opacity.value = fromFirstFrame(withTiming(1, ARRIVE))
-  }, [opacity])
+  const last = useRef(turns)
+  last.current = turns
+  useFadeStart(() => {
+    opacity.value = fromFirstFrame(
+      last.current
+        ? withDelay(
+            MOVE_OUT.duration,
+            withTiming(1, MOVE_IN),
+            ReduceMotion.Never
+          )
+        : withTiming(1, ARRIVE)
+    )
+  })
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
     <Animated.View ref={ref} onLayout={onLayout} style={style}>

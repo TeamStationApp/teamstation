@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, before, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Dimensions } from 'react-native'
+import { Dimensions, Platform } from 'react-native'
 
 import { type RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -18,6 +18,7 @@ import {
 } from '../../test/gameFormDom'
 import { laidOut } from '../../test/laidOut'
 import { editsBetween, LIVE_READ, liveGames } from '../../test/playsLive'
+import { movesOf } from '../../test/reanimatedMoves'
 import {
   finalGame,
   importedThenScoredGame,
@@ -1297,6 +1298,90 @@ describe('the Plays tab stream, reopened and ended', function () {
     observer.disconnect()
     expect(watched.length).greaterThan(0)
     expect(draws).equals(0)
+  })
+
+  describe('on a phone with Reduce Motion on', () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    afterEach(() => {
+      Object.defineProperty(Platform, 'OS', os)
+    })
+    /** Lays out what the test DOM never does, as it is first drawn. */
+    const laid = new WeakSet<Element>()
+    const layOut = async (): Promise<void> => {
+      await act(async () => {
+        for (const node of document.querySelectorAll('*')) {
+          const { __reactLayoutHandler: handler } = node as unknown as {
+            __reactLayoutHandler?: (event: unknown) => void
+          }
+          if (handler == null || laid.has(node)) continue
+          laid.add(node)
+          handler({
+            nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 40 } }
+          })
+        }
+      })
+    }
+    /** How much of a view is seen, in all that holds it. */
+    const seen = (view: HTMLElement): number => {
+      let all = 1
+      for (let at: HTMLElement | null = view; at != null; at = at.parentElement)
+        if (at.style.opacity !== '') all *= Number(at.style.opacity)
+      return all
+    }
+    const start = async (
+      first: StoredGame,
+      status = 'final'
+    ): Promise<Stream> => {
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+      const drawn = await stream(first, { reduced: true, status })
+      await layOut()
+      return drawn
+    }
+
+    it('fades the pitches of an opened line in where they stand, cut at their own end, and takes them away again', async () => {
+      await start(final)
+      const at = testIds('plays-line-')
+        .map(id => Number(id.slice(11)))
+        .find(index => lineButton(index) != null)!
+      await tap(at)
+      const [pitch] = pitchesOf(at)
+      let box: HTMLElement | null = pitch
+      while (box != null && getComputedStyle(box).overflowY !== 'hidden')
+        box = box.parentElement
+      // The box of the pitches alone, not the line's.
+      expect(box!.contains(lineButton(at))).equals(false)
+      expect(movesOf(line(at))).deep.equals([])
+      await layOut()
+      await settle(400)
+      expect(seen(pitch)).equals(1)
+      await tap(at)
+      await settle(400)
+      expect(pitchesOf(at)).deep.equals([])
+    })
+
+    it('has the figures of a half come over nothing, and go at once', async () => {
+      const { become } = await start(final)
+      const summary = `plays-summary-${testIds('plays-half-').at(-1)!.slice(11)}`
+      expect(byId(summary)).not.equals(null)
+      const standing = (): void => {
+        for (const id of [
+          ...testIds('plays-half-'),
+          ...testIds('plays-line-')
+        ]) {
+          expect(seen(byId(id)!), id).equals(1)
+          expect(movesOf(byId(id)!), id).deep.equals([])
+        }
+      }
+      await become(reopened(final), 'inProgress')
+      expect(byId(summary)).equals(null)
+      standing()
+      await become(final, 'final')
+      expect(byId(summary)).not.equals(null)
+      standing()
+      await layOut()
+      await settle(400)
+      expect(seen(byId(summary)!)).equals(1)
+    })
   })
 
   it('with Reduce Motion on only fades, telling the pinned head of no ease', async () => {

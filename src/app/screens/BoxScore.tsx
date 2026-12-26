@@ -19,6 +19,7 @@ import type {
 import type { Side } from '../../common/scoring/state'
 import { FrozenNameTable } from '../components/FrozenNameTable'
 import { MovedView } from '../components/MovedView'
+import { useSnaps } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
@@ -116,12 +117,13 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
   const gap = theme.rem(theme.spaceMdRem)
+  const snaps = useSnaps()
 
   const notStarted =
     first != null && game.linescore == null && !game.nonMemberView
   const lined = game.linescore != null || notStarted
   const lineScore = (
-    <Reveal shown={lined} gapAfter={gap}>
+    <Reveal snaps={snaps} shown={lined} gapAfter={gap}>
       {lined && <LineScore game={game} theme={theme} empty={notStarted} />}
     </Reveal>
   )
@@ -207,7 +209,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   return (
     <View style={styles.boxScore}>
       {lineScore}
-      <Reveal shown={notStarted} gapBefore={gap}>
+      <Reveal snaps={snaps} shown={notStarted} gapBefore={gap}>
         <Text style={styles.notice}>{lstrings.box_score_not_started}</Text>
       </Reveal>
 
@@ -233,8 +235,8 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
           </View>
         )}
       </MovedView>
-      <Reveal shown={keyed} gapBefore={gap}>
-        <MovedView arrangement={[over, ...drawn].join()} carried>
+      <Reveal snaps={snaps} shown={keyed} gapBefore={gap}>
+        <MovedView arrangement={[over, ...drawn].join()}>
           <StatsKey
             kind="box"
             columns={[
@@ -269,9 +271,10 @@ function SideTables({
 }): React.ReactElement {
   const { batting, pitching } = lines
   const both = batting.length > 0 && pitching.length > 0
+  const snaps = useSnaps()
   return (
     <View>
-      <Reveal shown={batting.length > 0}>
+      <Reveal snaps={snaps} shown={batting.length > 0}>
         {batting.length > 0 && (
           <BattingTable
             name={name}
@@ -282,12 +285,12 @@ function SideTables({
         )}
       </Reveal>
       {/* Between the two, whichever of them comes or goes. */}
-      <Reveal shown={both}>
+      <Reveal snaps={snaps} shown={both}>
         <View style={{ height: theme.rem(theme.spaceMdRem) }} />
       </Reveal>
-      <Reveal shown={pitching.length > 0}>
+      <Reveal snaps={snaps} shown={pitching.length > 0}>
         {pitching.length > 0 && (
-          <MovedView arrangement={String(batting.length > 0)} carried>
+          <MovedView arrangement={String(batting.length > 0)}>
             <PitchingTable
               name={name}
               rows={pitching}

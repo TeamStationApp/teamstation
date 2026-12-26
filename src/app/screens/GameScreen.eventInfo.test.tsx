@@ -21,6 +21,7 @@ import {
   heldTimers,
   testClock
 } from '../../test/fakeScreenScope'
+import { laidOut } from '../../test/laidOut'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
@@ -1513,6 +1514,10 @@ describe('the section a game’s page changes itself', () => {
     )
     while (node?.firstElementChild instanceof HTMLElement)
       node = node.firstElementChild
+    return drawnAt(node)
+  }
+  const drawnAt = (view: HTMLElement | null): number => {
+    let node = view
     let opacity = 1
     while (node != null) {
       if (node.style.opacity !== '') opacity *= Number(node.style.opacity)
@@ -1559,6 +1564,48 @@ describe('the section a game’s page changes itself', () => {
     expect(selected()).equals('Info')
     await wait(250)
     expect(strength()).equals(1)
+  })
+
+  it('with Reduce Motion on, fades the strip and the section out while a hero that gets shorter is held, and in again', async () => {
+    const change = await open(final, true)
+    await choose('Videos')
+    await wait(300)
+    const back = laidOut()
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const own = parseFloat(this.style.height)
+        if (!Number.isNaN(own)) return own
+        const stands = [...this.querySelectorAll('*')].some(
+          node =>
+            node.childElementCount === 0 &&
+            node.textContent === 'FINAL' &&
+            node.closest('[aria-hidden="true"]') == null
+        )
+        return stands ? 160 : 100
+      }
+    })
+    try {
+      await change({ awayScore: 4 })
+      const hero = document.querySelector<HTMLElement>(
+        '[data-testid="event-hero"]'
+      )!
+      const strip = document.querySelector<HTMLElement>(
+        '[aria-label="Game sections"]'
+      )
+      expect(drawnAt(strip)).equals(1)
+      await change(reopened)
+      expect(hero.style.height).equals('160px')
+      await wait(40)
+      expect(drawnAt(strip)).lessThan(1)
+      expect(strength()).lessThan(1)
+      await wait(400)
+      expect(hero.style.height).equals('auto')
+      expect(drawnAt(strip)).equals(1)
+      expect(strength()).equals(1)
+    } finally {
+      back()
+    }
   })
 
   it('leaves the choice to a tap made during that fade', async () => {
