@@ -4,7 +4,8 @@ import React, {
   useEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react'
 import {
   type NativeScrollEvent,
@@ -395,6 +396,115 @@ const LogLineText = memo(function LogLineText({
   )
 })
 
+/** A build as its window draws it. */
+interface BuildShown {
+  state: ScheduleBuildState
+  log: BuildLog
+  /** Closed, but still drawn, until iOS says that it has gone. */
+  closed?: boolean
+}
+
+/**
+ * What a screen's build window shows, kept apart from the screen: each line
+ * of the log draws the window alone, not every grid or game behind it.
+ */
+class BuildRecord {
+  private now: BuildShown | undefined
+  private readonly listeners = new Set<() => void>()
+  /** Called once the window has drawn what was shown before it was set. */
+  private painted: (() => void) | undefined
+
+  readonly read = (): BuildShown | undefined => this.now
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+      // A window that has gone draws nothing more.
+      if (this.listeners.size === 0) this.handleDrawn()
+    }
+  }
+
+  show(shown: BuildShown | undefined): void {
+    if (shown === this.now) return
+    this.now = shown
+    for (const listener of [...this.listeners]) listener()
+  }
+
+  /** The log after `action`, now; and the state, when given. */
+  log(
+    action: BuildLogAction,
+    state?: (current: ScheduleBuildState) => ScheduleBuildState
+  ): void {
+    const { now } = this
+    if (now == null || now.closed === true) return
+    this.show({
+      state: state == null ? now.state : state(now.state),
+      log: logReducer(now.log, action)
+    })
+  }
+
+  /** iOS says when the window has gone only while it is still drawn. */
+  close(): void {
+    this.show(
+      this.now != null && Platform.OS === 'ios'
+        ? { ...this.now, closed: true }
+        : undefined
+    )
+  }
+
+  /** The window has gone, unless another build has opened it again. */
+  handleGone(): void {
+    if (this.now?.closed === true) this.show(undefined)
+  }
+
+  /** The window has drawn what it was last shown. */
+  handleDrawn(): void {
+    const { painted } = this
+    this.painted = undefined
+    painted?.()
+  }
+
+  /**
+   * Waits until the window has drawn what is logged now: a finished build's
+   * last line, the upload's end, is put on screen (and so in the full log the
+   * drivers keep) before the window closes.
+   */
+  async drawn(): Promise<void> {
+    const { now } = this
+    if (now == null || this.listeners.size === 0) return
+    await new Promise<void>(resolve => {
+      this.painted = resolve
+      this.show({ ...now })
+    })
+  }
+}
+
+/** The window of a screen's builds: nothing until one runs. */
+function BuildWindow({
+  record,
+  ...answers
+}: Pick<BuildCardProps, 'onCancel' | 'onContinue' | 'onUse' | 'onClose'> & {
+  record: BuildRecord
+}): React.ReactElement | null {
+  const shown = useSyncExternalStore(record.subscribe, record.read, record.read)
+  useEffect(() => {
+    record.handleDrawn()
+  }, [record, shown])
+  if (shown == null) return null
+  return (
+    <ScheduleBuildModal
+      {...answers}
+      state={shown.state}
+      log={shown.log}
+      visible={shown.closed !== true}
+      onGone={() => {
+        record.handleGone()
+      }}
+    />
+  )
+}
+
 /**
  * Runs a league's schedule builds in the modal: `run` builds a preview on
  * this device and resolves it, or nothing when the build was canceled or
@@ -403,6 +513,7 @@ const LogLineText = memo(function LogLineText({
  * is then handed back; at the time limit the admin chooses to go on, use the
  * best schedule found, or cancel. A refusal with details for the screen,
  * such as divisions that already have games, is thrown for it to answer.
+ * `modal` stays the same element, and draws itself as the build goes on.
  */
 export function useScheduleBuild(
   client: TeamStationClient,
@@ -415,69 +526,30 @@ export function useScheduleBuild(
   ) => Promise<SchedulePreview | undefined>
   runPractices: (divisionIds: string[]) => Promise<PracticePreview | undefined>
   running: boolean
-  modal: React.ReactElement | null
+  modal: React.ReactElement
 } {
-  const [shown, setShown] = useState<{
-    state: ScheduleBuildState
-    log: BuildLog
-    /** Closed, but still drawn, until iOS says that it has gone. */
-    closed?: boolean
-  }>()
-  /** iOS says when the modal has gone only while it is still drawn. */
-  const close = useCallback((): void => {
-    setShown(current =>
-      current != null && Platform.OS === 'ios'
-        ? { ...current, closed: true }
-        : undefined
-    )
-  }, [])
+  const [record] = useState(() => new BuildRecord())
   const [running, setRunning] = useState(false)
   const controller = useRef<AbortController>(undefined)
   const decide = useRef<(decision: EngineDecision) => void>(undefined)
-  /** The log after `action`, now; and the state, when given. */
-  const logged = (
-    action: BuildLogAction,
-    state?: (current: ScheduleBuildState) => ScheduleBuildState
-  ): void => {
-    setShown(current =>
-      current == null || current.closed === true
-        ? current
-        : {
-            state: state == null ? current.state : state(current.state),
-            log: logReducer(current.log, action)
-          }
-    )
-  }
-  const answer = (decision: EngineDecision): void => {
+  const answer = useCallback((decision: EngineDecision): void => {
     const resolve = decide.current
     decide.current = undefined
     resolve?.(decision)
-  }
+  }, [])
   // A screen that goes away mid-build cancels it: the engine stops (a
   // pause at the time limit is answered `cancel`), its preparation is
   // discarded, and nothing it built is handed back.
   const mounted = useRef(true)
-  // Called once the modal has shown what was logged before it was set: a
-  // finished build's last line, the upload's end, is put on screen (and so
-  // in the full log the drivers keep) before the modal closes.
-  const painted = useRef<() => void>(undefined)
-  useEffect(() => {
-    const resolve = painted.current
-    painted.current = undefined
-    resolve?.()
-  }, [shown])
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
       controller.current?.abort()
-      const resolve = decide.current
-      decide.current = undefined
-      resolve?.('cancel')
-      painted.current?.()
-      painted.current = undefined
+      answer('cancel')
+      record.handleDrawn()
     }
-  }, [])
+  }, [answer, record])
   const runBuild = useCallback(
     async <T,>(
       invoke: (session: BuildSession) => Promise<T>,
@@ -490,14 +562,14 @@ export function useScheduleBuild(
       setRunning(true)
       const at = Date.now()
       const log = startLog(at)
-      setShown({
+      record.show({
         state: { kind: 'building' },
         log:
           note == null ? log : logReducer(log, { type: 'note', text: note, at })
       })
       const show = (state: ScheduleBuildState): void => {
         if (!abort.signal.aborted && mounted.current)
-          logged({ type: 'stop', at: Date.now() }, () => state)
+          record.log({ type: 'stop', at: Date.now() }, () => state)
       }
       try {
         const preview = await invoke({
@@ -508,7 +580,7 @@ export function useScheduleBuild(
             const found =
               event.kind === 'phase' ||
               (event.kind === 'progress' && event.incumbentGames > 0)
-            logged({ type: 'event', event, at: Date.now() }, state =>
+            record.log({ type: 'event', event, at: Date.now() }, state =>
               found && state.kind === 'building' && state.awaitingFirst === true
                 ? { kind: 'building' }
                 : state
@@ -518,7 +590,7 @@ export function useScheduleBuild(
             await new Promise<EngineDecision>(resolve => {
               decide.current = resolve
               if (abort.signal.aborted || !mounted.current) return
-              logged({ type: 'pause', at: Date.now() }, () => ({
+              record.log({ type: 'pause', at: Date.now() }, () => ({
                 kind: 'limit',
                 ...reachedAt(limit)
               }))
@@ -527,14 +599,10 @@ export function useScheduleBuild(
         // The upload's end is logged as the preview returns, so closing at
         // once would batch it away unseen: the modal closes a render later.
         // Only Cancel, which aborts, closes it before then.
-        if (mounted.current && !abort.signal.aborted)
-          await new Promise<void>(resolve => {
-            painted.current = resolve
-            setShown(current => (current == null ? current : { ...current }))
-          })
+        if (mounted.current && !abort.signal.aborted) await record.drawn()
         // The screen went away: nothing it built is handed back.
         if (!mounted.current) return undefined
-        close()
+        record.close()
         // A preview that comes back after Cancel was already stored, and the
         // server kept it, so it opens rather than lingering unseen.
         return preview
@@ -544,7 +612,7 @@ export function useScheduleBuild(
           (failure instanceof EngineFailureError &&
             failure.failure === 'canceled')
         ) {
-          if (mounted.current) close()
+          if (mounted.current) record.close()
           return undefined
         }
         if (
@@ -557,7 +625,7 @@ export function useScheduleBuild(
         if (failure instanceof HttpError && isRecord(failure.details)) {
           // A refusal the screen answers, such as divisions that already
           // have games.
-          close()
+          record.close()
           throw failure
         }
         show({
@@ -574,7 +642,7 @@ export function useScheduleBuild(
         if (mounted.current) setRunning(false)
       }
     },
-    [close]
+    [record]
   )
   const run = useCallback(
     async (
@@ -598,51 +666,44 @@ export function useScheduleBuild(
       ),
     [client, leagueId, runBuild]
   )
-  const modal =
-    shown == null ? null : (
-      <ScheduleBuildModal
-        state={shown.state}
-        log={shown.log}
-        visible={shown.closed !== true}
-        onGone={() => {
-          // Unless another build has opened it again.
-          setShown(current => (current?.closed === true ? undefined : current))
-        }}
+  const modal = useMemo(
+    () => (
+      <BuildWindow
+        record={record}
         onCancel={() => {
           controller.current?.abort()
           answer('cancel')
-          close()
+          record.close()
         }}
         onContinue={() => {
           answer('continue')
-          logged({ type: 'resume', at: Date.now() }, () => ({
+          record.log({ type: 'resume', at: Date.now() }, () => ({
             kind: 'building'
           }))
         }}
         onUse={() => {
           answer('use')
           const at = Date.now()
-          setShown(current => {
-            if (current == null || current.closed === true) return current
-            const log = logReducer(current.log, { type: 'resume', at })
-            // With no schedule found yet, the engine waits for its first.
-            if (
-              current.state.kind === 'limit' &&
-              'bestGames' in current.state &&
-              current.state.bestGames == null
-            )
-              return {
-                state: { kind: 'building', awaitingFirst: true },
-                log: logReducer(log, { type: 'note', text: USING_FIRST, at })
-              }
-            return { state: { kind: 'building' }, log }
-          })
+          const state = record.read()?.state
+          // With no schedule found yet, the engine waits for its first.
+          const waits =
+            state?.kind === 'limit' &&
+            'bestGames' in state &&
+            state.bestGames == null
+          record.log({ type: 'resume', at }, () =>
+            waits
+              ? { kind: 'building', awaitingFirst: true }
+              : { kind: 'building' }
+          )
+          if (waits) record.log({ type: 'note', text: USING_FIRST, at })
         }}
         onClose={() => {
-          close()
+          record.close()
         }}
       />
-    )
+    ),
+    [answer, record]
+  )
   return { run, runPractices, running, modal }
 }
 
