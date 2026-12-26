@@ -20,6 +20,7 @@ import {
 import { BUBBLE_GAP_REM, BubbleFrame, BubbleLane } from './BubbleFrame'
 import { ChatAside } from './ChatAside'
 import { ChatAvatar } from './ChatAvatar'
+import { useBenchRow } from './ChatBench'
 import { ChatCrossfade } from './ChatCrossfade'
 import { ChatFooterPart } from './ChatFooterPart'
 import { memberIdentity } from './chatIdentityModel'
@@ -148,6 +149,7 @@ function statusText(message: MessageView): string | undefined {
  */
 export function MessageBubble(props: MessageBubbleProps): React.ReactElement {
   const { message, conversation, members, onLongPress, onReply } = props
+  useBenchRow()
   const theme = useTheme()
   const styles = getStyles(theme)
   const gap = theme.rem(BUBBLE_GAP_REM)
