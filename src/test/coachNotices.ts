@@ -42,3 +42,101 @@ export function shownToast(): { text: string; error: boolean } | undefined {
       'rgba(23, 105, 210, 0.82)'
   }
 }
+
+/** What Coach Game draws under its header, one at a time but for a fade. */
+type CoachPart = 'editor' | 'spinner' | 'message'
+
+function coachPart(node: Element): CoachPart | undefined {
+  if (node.querySelector('[aria-label="Save Rosters"]') != null) return 'editor'
+  if (node.querySelector('[aria-label="Loading game"]') != null)
+    return 'spinner'
+  return node.getAttribute('role') === 'alert' ? 'message' : undefined
+}
+
+function coachPartNodes(): HTMLElement[] {
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-testid="Coach game"] > *, [data-testid="Coach header"] [role="heading"]'
+    )
+  ].filter(
+    node =>
+      node.getAttribute('role') === 'heading' || coachPart(node) !== undefined
+  )
+}
+
+/** What Coach Game draws under its header now, what is fading out included. */
+export function coachParts(): CoachPart[] {
+  return coachPartNodes().flatMap(node => coachPart(node) ?? [])
+}
+
+/** What fades in on Coach Game and what fades out, the team's name included. */
+export function coachFades(): { coming: string[]; going: string[] } {
+  const named = (animation: string): string[] =>
+    coachPartNodes()
+      .filter(node => node.style.animationName === animation)
+      .map(node => coachPart(node) ?? 'name')
+      .sort()
+  return { coming: named('FadeIn'), going: named('FadeOut') }
+}
+
+/** The browser ends every fade on Coach Game. */
+export async function endCoachFades(): Promise<void> {
+  await act(async () => {
+    for (const node of coachPartNodes()) {
+      if (node.style.animationName === '') continue
+      node.onanimationend?.(
+        new window.Event('animationend') as unknown as AnimationEvent
+      )
+      node.style.animationName = ''
+    }
+  })
+}
+
+/**
+ * Has Reanimated keep what fades out in the page, over what held it, as a
+ * browser does: JSDOM gives nothing an `offsetParent`. The function returned
+ * puts JSDOM's own back.
+ */
+export function drawCoachFades(): () => void {
+  const proto = window.HTMLElement.prototype
+  const own = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+  Object.defineProperty(proto, 'offsetParent', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.parentElement
+    }
+  })
+  return () => {
+    Object.defineProperty(proto, 'offsetParent', own)
+  }
+}
+
+/** Holds each read of the lineups, and so of the game, until let go. */
+export function holdReads(client: {
+  gameLineups: (...args: any[]) => Promise<any>
+}): { hold: () => void; release: (error?: Error) => Promise<void> } {
+  const read = client.gameLineups.bind(client)
+  let gate: Promise<void> | undefined
+  let open: (error?: Error) => void = () => undefined
+  client.gameLineups = async (...args) => {
+    await gate
+    return await read(...args)
+  }
+  return {
+    hold: () => {
+      gate = new Promise((resolve, reject) => {
+        open = error => {
+          if (error == null) resolve()
+          else reject(error)
+        }
+      })
+      gate.catch(() => undefined)
+    },
+    release: async error => {
+      await act(async () => {
+        open(error)
+      })
+      gate = undefined
+    }
+  }
+}

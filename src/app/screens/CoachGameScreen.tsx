@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   BoxScore as BoxScoreData,
@@ -44,6 +46,8 @@ import {
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal } from '../components/Modal'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useHardwareBack } from '../hooks/useHardwareBack'
@@ -52,6 +56,7 @@ import { lstrings, sprintf } from '../locales/strings'
 import type { Route } from '../navigation/routes'
 import { useInsets } from '../platform/safeArea'
 import { candidateNames } from '../scoring/candidateNames'
+import { dictationOn } from '../scoring/dictationPlatform'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
 import type { PlanContext } from '../scoring/plan/PlanTab'
 import { rosterPlayerBody } from '../scoring/playerDraft'
@@ -303,6 +308,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const fallback = useMemo(() => new ServerScoringSource(client), [client])
   const source = props.source ?? fallback
   const [opened, setOpened] = useState<Opened>()
+  /** His team's name as last read, which stays while the game is read again. */
+  const [teamName, setTeamName] = useState<string>()
   const [editingPlayer, setEditingPlayer] = useState<{
     userId: string
     name: string
@@ -684,6 +691,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       setSavedPlan(stored)
       setDetail(game)
       copyPending.current = false
+      setTeamName(of === 'home' ? game.homeTeamName : game.awayTeamName)
       setOpened({
         game,
         side: of,
@@ -813,7 +821,18 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       current = false
     }
   }, [props.userId])
-  const health = useCallback(async () => await client.health(), [client])
+  // Whether the server dictates, asked as the screen opens and as each editor
+  // is drawn: known by then, the editor comes with its microphone's place
+  // taken, and Cancel and Save Rosters do not move for it.
+  const [dictates, setDictates] = useState(false)
+  const health = useCallback(async () => {
+    const reply = await client.health()
+    setDictates(reply.dictation && dictationOn(Platform.OS))
+    return reply
+  }, [client])
+  useEffect(() => {
+    health().catch(() => undefined)
+  }, [health])
   const url = useMemo(() => dictationUrl(client.baseUrl), [client])
 
   // Leaving with changes not saved asks first; Discard leaves, Keep
@@ -1067,12 +1086,6 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     )
   }
 
-  const team =
-    side == null || opened == null
-      ? ''
-      : side === 'home'
-        ? opened.game.homeTeamName
-        : opened.game.awayTeamName
   const text = {
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont
@@ -1148,18 +1161,21 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
               )
             }}
           >
-            <Text
-              accessibilityRole="header"
-              numberOfLines={1}
-              style={{
-                ...text,
-                textAlign: 'right',
-                fontFamily: theme.boldTextFont,
-                fontSize: 20
-              }}
-            >
-              {team}
-            </Text>
+            {teamName != null && (
+              <Animated.Text
+                accessibilityRole="header"
+                numberOfLines={1}
+                entering={FADE_IN}
+                style={{
+                  ...text,
+                  textAlign: 'right',
+                  fontFamily: theme.boldTextFont,
+                  fontSize: 20
+                }}
+              >
+                {teamName}
+              </Animated.Text>
+            )}
           </View>
         </View>
         {/* Clipped at the band's foot, a notice sliding in never crosses the
@@ -1197,17 +1213,28 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           </View>
         )}
       </View>
-      {failed != null ? (
-        <Text accessibilityRole="alert" style={{ ...text, padding: 16 }}>
-          {failed}
-        </Text>
-      ) : opened == null || state == null || side == null ? (
+      {/* The spinner, the editor and what could not be read each fade where
+          they stand as one takes another's place. */}
+      <Reveal still appear shown={failed == null && !editing}>
         <ActivityIndicator
           accessibilityLabel="Loading game"
           color={theme.primaryTextColor}
         />
-      ) : (
-        <View
+      </Reveal>
+      {failed != null && (
+        <Animated.Text
+          accessibilityRole="alert"
+          entering={FADE_IN}
+          exiting={FADE_OUT}
+          style={{ ...text, padding: 16 }}
+        >
+          {failed}
+        </Animated.Text>
+      )}
+      {editing && (
+        <Animated.View
+          entering={FADE_IN}
+          exiting={FADE_OUT}
           style={{ flex: 1, minHeight: 0 }}
           onLayout={event => {
             setHeight(event.nativeEvent.layout.height)
@@ -1333,6 +1360,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                   />
                 </ScrollView>
               )}
+              dictationAvailable={dictates}
               dictate={{
                 health,
                 url,
@@ -1358,7 +1386,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
               onSave={save}
             />
           </ScoringSheetHeight.Provider>
-        </View>
+        </Animated.View>
       )}
       {editingPlayer != null && (
         <ScoringSheet
