@@ -9045,11 +9045,64 @@
       "file": "e2e/tests/app-shell/notifications/empty-list-phone.e2e.ts"
     },
     {
+      "id": "app-shell/notifications/error-words-phone#longer-refusal",
+      "title": "On a phone, an error that changes for a longer one shows all of it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/Expanding.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pending-history"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/notifications/error-words-phone",
+      "file": "e2e/tests/app-shell/notifications/error-words-phone.e2e.ts"
+    },
+    {
       "id": "app-shell/notifications/inbox-motion#change-while-scrolled",
       "title": "Everything on Notifications that changes on screen eases",
       "kind": "e2e",
       "covers": [
         "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/EasedButton.tsx",
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/EasingRow.tsx",
@@ -9083,6 +9136,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/EasedButton.tsx",
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/EasingRow.tsx",
@@ -9116,6 +9170,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/EasedButton.tsx",
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/EasingRow.tsx",
@@ -9149,6 +9204,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/EasedButton.tsx",
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/EasingRow.tsx",
