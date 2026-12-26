@@ -532,12 +532,14 @@ describe('a parent request that puts a division in a league season', function ()
       .set({ season_id: FALL })
       .where('id', '=', f.divisionA)
       .execute()
+    // The Hawks play in Demo Regular already, which manages them.
     await f.h.db
       .insertInto('division_teams')
-      .values([
-        { team_id: f.teamA, division_id: f.divisionA, active: true },
-        { team_id: f.teamA, division_id: f.standaloneDivision, active: true }
-      ])
+      .values({
+        team_id: f.teamA,
+        division_id: f.standaloneDivision,
+        active: true
+      })
       .execute()
     const id = await ask('season-link-conflict', FALL)
     const before = await standalone()

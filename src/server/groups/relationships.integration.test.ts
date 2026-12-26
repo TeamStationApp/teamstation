@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 
 import { asParentActions, type ParentAction } from '../../common/groupLinks'
 import { makeId } from '../../common/ids'
@@ -8,7 +8,8 @@ import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
   type GroupFixture,
-  groupFixture
+  groupFixture,
+  seasonOfLeagueA
 } from '../../test/groupFixtures'
 import { roleScopes, visibleScopes } from '../access'
 import { requirements } from '../umpires/admin'
@@ -760,5 +761,202 @@ describe('a division joining a season of its new league', function () {
     expect(
       await join('sea_relationships_same', 'szn_relationships_same', 'UTC')
     ).equals('pending')
+  })
+})
+
+describe('what a batch of parent changes does to who plays where', function () {
+  this.timeout(60000)
+  const UMPIRES =
+    'Changing a division’s league clears its umpire requirements, assignments, credits and custom umpire notes.'
+  const KEPT = 'Rosters, games and results are preserved.'
+  let f: GroupFixture
+  beforeEach(async () => {
+    f = await groupFixture()
+  })
+  afterEach(async () => {
+    await f?.h.close()
+  })
+  const team = (
+    operation: 'attach' | 'detach',
+    teamId: string,
+    divisionId: string
+  ): ParentAction => ({
+    operation,
+    child: { kind: 'team', id: teamId },
+    parent: { kind: 'division', id: divisionId }
+  })
+  const league = (
+    operation: 'attach' | 'detach',
+    divisionId: string,
+    seasonId?: string
+  ): ParentAction => ({
+    operation,
+    child: { kind: 'division', id: divisionId },
+    parent: { kind: 'league', id: f.leagueA },
+    ...(seasonId == null ? {} : { seasonId })
+  })
+  /** Applies the batch; answers what its review said after its effects. */
+  const save = async (actions: ParentAction[]): Promise<string[]> => {
+    const preview = await previewParents(f.h.db, actions)
+    await applyParents(f.h.db, [actor(101), actor(103)], preview)
+    return preview.explanation.slice(preview.effects.length)
+  }
+  /** Each division the team is in: whether it is managed, and plays, there. */
+  const places = async (teamId: string): Promise<Record<string, string>> => {
+    const found: Record<string, string> = {}
+    for (const row of await f.h.db
+      .selectFrom('division_team_parents')
+      .select('division_id')
+      .where('team_id', '=', teamId)
+      .execute())
+      found[row.division_id] = 'managed'
+    for (const row of await f.h.db
+      .selectFrom('division_teams')
+      .select(['division_id', 'active'])
+      .where('team_id', '=', teamId)
+      .execute())
+      found[row.division_id] = [
+        found[row.division_id],
+        row.active ? 'plays' : 'left'
+      ]
+        .filter(word => word != null)
+        .join(' ')
+    return found
+  }
+
+  it('says a team also plays in the division it joins, and keeps the time frames', async () => {
+    const said = await save([team('attach', f.teamA, f.playoffs)])
+    expect(said[0]).equals('Demo Hawks also plays in Demo Playoffs.')
+    expect(said[1]).equals(KEPT)
+    expect(
+      said.slice(2).map(line => line.split(' reference time frame: ')[0])
+    ).to.have.members(['Demo Regular', 'Demo Playoffs'])
+    expect(await places(f.teamA)).deep.equals({
+      [f.divisionA]: 'managed plays',
+      [f.playoffs]: 'managed plays'
+    })
+    // Attached once more, it changes nothing and says so as it always did.
+    expect((await save([team('attach', f.teamA, f.playoffs)]))[0]).equals(
+      'Only management permissions change. Competition memberships, rosters, games and results are preserved.'
+    )
+  })
+
+  it('keeps the umpire warning before it when the batch also changes a division’s league', async () => {
+    const said = await save([
+      league('attach', f.standaloneDivision),
+      team('attach', f.standaloneTeam, f.standaloneDivision)
+    ])
+    expect(said.slice(0, 3)).deep.equals([
+      UMPIRES,
+      'Demo Visitors also plays in Demo Standalone.',
+      KEPT
+    ])
+    expect(said[3]).matches(/^Demo Standalone reference time frame: /)
+    // A batch that changes only the league keeps its one line, word for word.
+    expect((await save([league('detach', f.standaloneDivision)]))[0]).equals(
+      `${UMPIRES} Competition memberships, rosters, games and results are preserved.`
+    )
+  })
+
+  it('moves a team between two divisions of a season: it stops in one and starts in the other', async () => {
+    await seasonOfLeagueA(f)
+    const said = await save([
+      team('detach', f.teamA, f.divisionA),
+      team('attach', f.teamA, f.playoffs)
+    ])
+    expect(said.slice(0, 3)).deep.equals([
+      'Demo Hawks stops playing in Demo Regular.',
+      'Demo Hawks also plays in Demo Playoffs.',
+      KEPT
+    ])
+    expect(await places(f.teamA)).deep.equals({
+      [f.divisionA]: 'left',
+      [f.playoffs]: 'managed plays'
+    })
+    // Back again, in the other order of the two actions.
+    expect(
+      (
+        await save([
+          team('attach', f.teamA, f.divisionA),
+          team('detach', f.teamA, f.playoffs)
+        ])
+      ).slice(0, 2)
+    ).deep.equals([
+      'Demo Hawks stops playing in Demo Playoffs.',
+      'Demo Hawks also plays in Demo Regular.'
+    ])
+  })
+
+  for (const played of [false, true])
+    it(`moves a team into a division that enters the season in the same batch${played ? ', where it played already' : ''}`, async () => {
+      const season = await seasonOfLeagueA(f)
+      if (played)
+        await f.h.db
+          .insertInto('division_teams')
+          .values({ team_id: f.teamA, division_id: f.standaloneDivision })
+          .execute()
+      const said = await save([
+        team('detach', f.teamA, f.divisionA),
+        league('attach', f.standaloneDivision, season),
+        team('attach', f.teamA, f.standaloneDivision)
+      ])
+      expect(said.slice(0, played ? 3 : 4)).deep.equals([
+        UMPIRES,
+        'Demo Hawks stops playing in Demo Regular.',
+        ...(played ? [] : ['Demo Hawks also plays in Demo Standalone.']),
+        KEPT
+      ])
+      expect(await places(f.teamA)).deep.equals({
+        [f.divisionA]: 'left',
+        [f.standaloneDivision]: 'managed plays'
+      })
+      expect(
+        await f.h.db
+          .selectFrom('divisions')
+          .select('season_id')
+          .where('id', '=', f.standaloneDivision)
+          .executeTakeFirstOrThrow()
+      ).property('season_id', season)
+    })
+
+  it('leaves participation where it was when management alone ends, or another season is joined', async () => {
+    await seasonOfLeagueA(f)
+    const only =
+      'Only management permissions change. Competition memberships, rosters, games and results are preserved.'
+    expect((await save([team('detach', f.teamA, f.divisionA)]))[0]).equals(only)
+    expect(await places(f.teamA)).deep.equals({ [f.divisionA]: 'plays' })
+    // Demo Playoffs in no season: leaving Demo Regular is no move into it.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: null })
+      .where('id', '=', f.playoffs)
+      .execute()
+    await save([team('attach', f.teamA, f.divisionA)])
+    const said = await save([
+      team('detach', f.teamA, f.divisionA),
+      team('attach', f.teamA, f.playoffs)
+    ])
+    expect(said.slice(0, 2)).deep.equals([
+      'Demo Hawks also plays in Demo Playoffs.',
+      KEPT
+    ])
+    expect(await places(f.teamA)).deep.equals({
+      [f.divisionA]: 'plays',
+      [f.playoffs]: 'managed plays'
+    })
+  })
+
+  it('writes nothing for an attach that a later action undoes', async () => {
+    const before = await places(f.teamA)
+    for (const undo of [
+      team('detach', f.teamA, f.playoffs),
+      // Out of its league, it stops managing the teams that stay in it.
+      league('detach', f.playoffs)
+    ]) {
+      const said = await save([team('attach', f.teamA, f.playoffs), undo])
+      expect(said.join(' ')).not.includes('plays in')
+      expect(said[0]).includes('Competition memberships, rosters')
+      expect(await places(f.teamA)).deep.equals(before)
+    }
   })
 })

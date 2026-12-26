@@ -225,7 +225,7 @@ async function team(ctx: HarnessContext): Promise<void> {
       {
         expect: [{ text: containing(name) }],
         readBack: async () => {
-          // Made in a division: the division manages it, and it competes nowhere yet.
+          // Made in a division: the division manages it, and it plays there.
           const [stored] = await rows(
             ctx,
             'SELECT id, league_id, picture_catalog_id FROM teams WHERE name = $1',
@@ -241,10 +241,12 @@ async function team(ctx: HarnessContext): Promise<void> {
             )
           ).deep.equals([{ division_id: made.division }])
           expect(
-            await rows(ctx, 'SELECT 1 FROM division_teams WHERE team_id = $1', [
-              stored.id
-            ])
-          ).length(0)
+            await rows(
+              ctx,
+              'SELECT division_id, active FROM division_teams WHERE team_id = $1',
+              [stored.id]
+            )
+          ).deep.equals([{ division_id: made.division, active: true }])
         }
       },
       page.m

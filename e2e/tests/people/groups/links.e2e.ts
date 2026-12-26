@@ -67,6 +67,16 @@ async function parentLink(ctx: HarnessContext): Promise<void> {
             ids.divisionA,
             ids.playoffs
           ])
+          // Managed by both, it plays in both: they are in no season.
+          const plays = await rows(
+            ctx,
+            'SELECT division_id FROM division_teams WHERE team_id = $1 AND active',
+            [ids.teamA]
+          )
+          expect(plays.map(row => row.division_id)).to.have.members([
+            ids.divisionA,
+            ids.playoffs
+          ])
         }
       },
       page.m

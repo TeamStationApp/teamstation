@@ -10,8 +10,10 @@ import {
 } from '../../../common/scoring/session'
 import type { GameTeam } from '../../../common/scoring/state'
 import { asGumboId } from '../../../common/userId'
+import { atomic } from '../../db/atomic'
 import type { Database } from '../../db/database'
 import { postGamePlays, readPlays } from '../../events/postPlays'
+import { addManagement } from '../../groups/participation'
 import { grantStartingCredits } from '../../sponsors/credits'
 import { ensureGumboId, insertUser } from '../../users/insertUser'
 import {
@@ -173,14 +175,13 @@ export async function runNamePrivacy(
       .execute()
   // Spring and Fall manage Demo Hawks; Demo Tournament manages Demo Eagles,
   // and Demo Hawks only competes in it, which must contribute nothing.
-  await db
-    .insertInto('division_team_parents')
-    .values([
-      { division_id: spring, team_id: hawks },
-      { division_id: fall, team_id: hawks },
-      { division_id: tournament, team_id: eagles }
+  await atomic(db, async trx => {
+    await addManagement(trx, [
+      { teamId: hawks, divisionId: spring },
+      { teamId: hawks, divisionId: fall },
+      { teamId: eagles, divisionId: tournament }
     ])
-    .execute()
+  })
   await db
     .insertInto('division_teams')
     .values({ division_id: tournament, team_id: hawks })

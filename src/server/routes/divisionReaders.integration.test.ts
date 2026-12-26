@@ -152,7 +152,7 @@ describe('division reader projections and privacy', function () {
       await f.h.db.deleteFrom('division_team_flags').execute()
     }
   })
-  it('preserves a newly created division-owned child as Unscheduled without competition membership or games', async () => {
+  it('lists a team just made in the division, which plays there, as Unscheduled until it has a game', async () => {
     const response = await f.h.request(
       'POST',
       '/teams',
@@ -177,7 +177,10 @@ describe('division reader projections and privacy', function () {
       .selectAll()
       .where('division_id', '=', f.divisionA)
       .execute()
-    expect(membershipBefore.some(row => row.team_id === id)).equals(false)
+    expect(membershipBefore.find(row => row.team_id === id)).property(
+      'active',
+      true
+    )
     expect(
       (await get(`/divisions/${f.divisionA}/teams`)).find(
         (team: any) => team.id === id
@@ -185,7 +188,7 @@ describe('division reader projections and privacy', function () {
     ).deep.include({ divisionCategory: 'unscheduled', record: null })
     const participants = await divisionParticipants(f.h.db, f.divisionA)
     expect(participants.teams.find(team => team.id === id)).deep.include({
-      activeMember: false,
+      activeMember: true,
       parentMember: true,
       divisionCategory: 'unscheduled',
       playsInDivision: false
