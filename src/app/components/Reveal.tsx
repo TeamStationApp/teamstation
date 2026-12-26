@@ -27,6 +27,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { ContentEase } from './contentEase'
 import { FADE_IN_MS } from './CrossFade'
 import { useLeavingCopy } from './leavingCopy'
 import {
@@ -84,6 +85,8 @@ const PHONE_SIZE = {
   easing: Easing.inOut(Easing.sin),
   reduceMotion: ReduceMotion.Never
 }
+/** How long a page is held for one that goes: its ease, on a phone slow to draw. */
+const PAGE_HELD_MS = PHONE_SIZE.duration + 180
 const PHONE_FADE = {
   duration: 160,
   easing: Easing.linear,
@@ -343,6 +346,13 @@ export interface RevealProps {
    */
   waits?: boolean
   /**
+   * On the phones, tells the pinned head it stands under how much it takes
+   * from the page as it goes (`ContentEase`), so that a page at its end has
+   * room for it at once: pulled back as the page shortens, it would be put
+   * back only later, in one step.
+   */
+  holdsPage?: boolean
+  /**
    * One of many a heavy render moves at once, as a table's rows: on the web,
    * its ease waits for the page to draw it (`withPacedTiming`).
    */
@@ -383,6 +393,7 @@ export function Reveal({
   resizes = false,
   swaps = false,
   waits = false,
+  holdsPage = false,
   paced = false,
   fadesOut = true,
   gapBefore = 0,
@@ -516,6 +527,7 @@ export function Reveal({
     [height, autoAtRest, paced, resizes, swaps, timing, waits]
   )
   const around = useContext(Around)
+  const contentEase = useContext(ContentEase)
   // Something in it has taken a new height: standing, it has taken it too.
   const retake = useCallback(() => {
     if (height.value !== AUTO) return
@@ -727,6 +739,7 @@ export function Reveal({
       'worklet'
       if (done === true) scheduleOnRN(gone)
     }
+    if (!web && holdsPage) contentEase?.(nothing - tall, PAGE_HELD_MS)
     height.value = web
       ? timing(0, SIZE, end)
       : withPace(nothing, PHONE_SIZE, end)

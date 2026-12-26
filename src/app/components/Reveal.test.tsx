@@ -20,6 +20,7 @@ import {
   installFrameClock,
   runFrames
 } from '../../test/frameClock'
+import { ContentEase } from './contentEase'
 import { CrossFade } from './CrossFade'
 import { FieldRowsCard } from './FieldRowsCard'
 import { Moved, MoveScope } from './Moved'
@@ -852,6 +853,38 @@ describe('Reveal, on the phones', () => {
         expect(least).within(none, none + 10)
       }
     })
+
+  it('asked to hold the page, tells it once how much shorter it gets as it goes, and nothing with Reduce Motion on', async () => {
+    const drawn = laidOutAsDrawn({ r: 100, plain: 60 })
+    const web = onPhone()
+    restore = () => {
+      web()
+      drawn()
+    }
+    for (const reduced of [false, true]) {
+      await prefer(reduced)
+      const told: number[] = []
+      const ease = (change: number): void => {
+        told.push(change)
+      }
+      const view = (shown: boolean): React.ReactElement => (
+        <ContentEase.Provider value={ease}>
+          <Reveal testID="r" shown={shown} holdsPage>
+            <Text>Publish this option</Text>
+          </Reveal>
+          <Reveal testID="plain" shown={shown}>
+            <Text>40 games scheduled.</Text>
+          </Reveal>
+        </ContentEase.Provider>
+      )
+      await render(view(true))
+      await frames(600)
+      expect(told).deep.equals([])
+      await render(view(false))
+      await frames(600)
+      expect(told).deep.equals(reduced ? [] : [-100])
+    }
+  })
 
   it('comes at its own height while it only fades, and at nothing once it moves again, however that changed while it was not in the page', async () => {
     const drawn = laidOutAsDrawn({ r: 100 })
