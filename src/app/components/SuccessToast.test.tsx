@@ -11,6 +11,7 @@ import { tsBallpark } from '../theme/tsBallpark'
 import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
 import {
   FIELD_HEIGHT_REM,
+  FIELD_ROOM_REM,
   KEYBOARD_GAP,
   noticeKeyboardGap
 } from './keyboardGap'
@@ -165,9 +166,16 @@ describe('where a notice is drawn', () => {
   })
 
   it('clears a field scrolled to the keyboard', () => {
-    const room = noticeKeyboardGap(tsBallpark)
+    const room = noticeKeyboardGap(tsBallpark, 'ios')
     expect(room).equals(80)
     expect(room - (KEYBOARD_GAP + tsBallpark.rem(FIELD_HEIGHT_REM))).equals(16)
+  })
+
+  it('clears a field an Android page has scrolled, which stands higher', () => {
+    const fieldTop = tsBallpark.rem(FIELD_ROOM_REM + FIELD_HEIGHT_REM)
+    expect(noticeKeyboardGap(tsBallpark, 'android') - fieldTop).equals(
+      KEYBOARD_GAP
+    )
   })
 
   it('rises and sinks about the lifted place, and only fades with Reduce Motion on', () => {

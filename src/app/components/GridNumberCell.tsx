@@ -5,7 +5,6 @@ import {
   type NativeSyntheticEvent,
   Platform,
   Pressable,
-  type ScrollView,
   type StyleProp,
   Text,
   TextInput,
@@ -19,7 +18,7 @@ import {
   GAME_MINUTES,
   MAX_GAMES
 } from '../../common/divisionScheduling'
-import { KEYBOARD_GAP } from './keyboardGap'
+import { revealAboveKeyboard } from './revealAboveKeyboard'
 import { useWideTableHold, type WideTableSpan } from './WideTable'
 
 /** A division setting the grid edits in place, as a bare number. */
@@ -118,65 +117,6 @@ export function nextGridCell(
 }
 
 type Input = React.ComponentRef<typeof TextInput>
-
-/** Which part of a field is to show, where that is more than the field. */
-export interface RevealAim {
-  /**
-   * How far below the field's top the part that must show ends: the field's
-   * height by default.
-   */
-  foot?: number
-  /**
-   * How far below the field's top that part begins, and the place in the
-   * window (`under`) it may not be above. If it is, the page goes back down
-   * to the same aim.
-   */
-  top?: number
-  under?: number
-}
-
-/**
- * Asks the screen to scroll an open cell `KEYBOARD_GAP` above the keyboard,
- * when the keyboard covers any of it, or of the part `aim` names. Android
- * draws the app under the keyboard, edge to edge, so nothing else moves a
- * cell low on the screen into view. iOS scrolls the field up to the keyboard's
- * edge itself as the keyboard rises, so there the cell is already clear and
- * this leaves the screen where it is.
- */
-export function revealAboveKeyboard(
-  input: Input | null,
-  scrollToKeyboard: (input: Input, gap: number) => void,
-  aim: RevealAim = {}
-): void {
-  const keyboardTop = Keyboard.metrics()?.screenY
-  if (input == null || keyboardTop == null) return
-  input.measureInWindow((_x, y, _width, height) => {
-    const { foot = height, top, under } = aim
-    // A point of rounding is not a cover.
-    const covered = y + foot > keyboardTop + 1
-    const gone = top != null && under != null && y + top < under - 1
-    // The scroll places the field's own foot, so what the aim has below it
-    // is added to the space.
-    if (covered || gone) scrollToKeyboard(input, KEYBOARD_GAP - (height - foot))
-  })
-}
-
-/**
- * A screen's `scrollToKeyboard`, built from its `Screen`'s `scrollRef`, as
- * the Auto-Scheduler's grid and every week of hours take it: scrolls the
- * page so `input` sits `gap` above the keyboard. React Native's sum takes the scroll view to start at
- * the window's top; the measured top keeps it right if not.
- */
-export function scrollPageToKeyboard(
-  page: React.RefObject<React.ComponentRef<typeof ScrollView> | null>
-): (input: Input, gap: number) => void {
-  return (input, gap) => {
-    const view = page.current
-    view?.measureInWindow((_x, top) => {
-      view.scrollResponderScrollNativeHandleToKeyboard(input, gap + top, true)
-    })
-  }
-}
 
 /** Selects the whole text of a focused input: the DOM's or the native one. */
 /**
@@ -362,15 +302,16 @@ export function useGridNumberEditor({
       selectAll(input.current, active.current.value.length)
     }
   }, [saving, error, refusals])
-  // A phone's keyboard covers the bottom of the screen; an open cell there
+  // An iPhone's keyboard covers the bottom of the screen; an open cell there
   // scrolls up above it once the keyboard is up, or at once when it already
-  // is, as when the next cell opens.
+  // is, as when the next cell opens. On Android the page does it for every
+  // field (`usePageKeyboard`).
   const openCell =
     edit == null ? undefined : `${edit.divisionId}:${edit.column}`
   const scroller = useRef(scrollToKeyboard)
   scroller.current = scrollToKeyboard
   useEffect(() => {
-    if (openCell == null || Platform.OS === 'web') return
+    if (openCell == null || Platform.OS !== 'ios') return
     const reveal = (): void => {
       if (scroller.current != null)
         revealAboveKeyboard(input.current, scroller.current)
