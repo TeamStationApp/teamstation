@@ -105,9 +105,16 @@ describe('a page’s side of Android’s keyboard', function () {
   let sent: string[]
   /** How often the phone had to put the page back at its end. */
   let clamps: number
-  /** Where each move of the page's own took it, and when it was last moved. */
+  /** Where each move of the page's own took it. */
   let asked: number[]
+  /**
+   * The frames drawn so far, and the one that last moved the page. What a move
+   * is goes by these and not by the time: a busy machine that stalls in a move
+   * draws no frame meanwhile, and the move is still one.
+   */
+  let drawn: number
   let moved: number
+  let beat: number
   let undoLayout: () => void
   /**
    * How far each band was moved at React's last commit. A phone measures by
@@ -163,7 +170,13 @@ describe('a page’s side of Android’s keyboard', function () {
     sent = []
     clamps = 0
     asked = []
-    moved = 0
+    drawn = 0
+    moved = -Infinity
+    const count = (): void => {
+      drawn++
+      beat = requestAnimationFrame(count)
+    }
+    beat = requestAnimationFrame(count)
     committed = {}
     commits = 0
     childRenders = 0
@@ -244,6 +257,7 @@ describe('a page’s side of Android’s keyboard', function () {
   })
 
   afterEach(async () => {
+    cancelAnimationFrame(beat)
     await act(async () => root?.unmount())
     root = undefined
     document.body.replaceChildren()
@@ -269,10 +283,9 @@ describe('a page’s side of Android’s keyboard', function () {
   /** Moves the page to each place it is given, and notes where each move went. */
   const standIn = (): void => {
     hearPlaces(scroller(), y => {
-      const now = performance.now()
-      if (now - moved > 60) asked.push(y)
+      if (drawn - moved > 3) asked.push(y)
       else asked[asked.length - 1] = y
-      moved = now
+      moved = drawn
       scrollTo(Math.min(y, pageEnd()))
     })
   }
@@ -282,6 +295,8 @@ describe('a page’s side of Android’s keyboard', function () {
       host = document.createElement('div')
       document.body.append(host)
       root = createRoot(host)
+      // A phone reports the layout of each new page's room.
+      laid = undefined
     }
     await act(async () => {
       root!.render(
@@ -362,8 +377,9 @@ describe('a page’s side of Android’s keyboard', function () {
   }
   /** `run`, for a move to have begun, then on until the page has stopped. */
   async function rest(ms = 0): Promise<void> {
+    const from = drawn
     await run(Math.max(ms, 150))
-    while (performance.now() - moved < 70) await run(8)
+    while (drawn - from < 9 || drawn - moved < 5) await run(8)
   }
 
   const tell = async (event: string): Promise<void> => {
@@ -1315,8 +1331,10 @@ describe('a page’s side of Android’s keyboard', function () {
       await tell('keyboardDidShow')
       for (let turn = 0; turn < 60 && scroller().scrollTop < 40; turn++)
         await run(4)
-      await show(500, 500)
-      expect(foot('low')).equals(500 - GAP)
+      // Shorter by little, so the rise is not past its new end however late the
+      // machine draws the frame it is ended at.
+      await show(420, 500)
+      expect(foot('low')).equals(420 - GAP)
       expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
     })
 
