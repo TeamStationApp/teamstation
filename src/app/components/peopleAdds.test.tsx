@@ -16,6 +16,7 @@ import {
   type GroupDetail
 } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { motionSettled } from '../../test/motionTesting'
 import { pageOfGames } from '../../test/pageOf'
 import { AddPeopleScreen } from '../screens/AddPeopleScreen'
 import { LevelPeopleTab } from '../screens/LevelPeopleTab'
@@ -48,6 +49,7 @@ async function mount(element: React.ReactElement): Promise<void> {
     root!.render(<ThemeProvider>{element}</ThemeProvider>)
     await delay(20)
   })
+  await motionSettled()
 }
 
 function button(label: string): HTMLElement | undefined {
@@ -63,6 +65,7 @@ async function press(label: string): Promise<void> {
     node!.click()
     await delay(10)
   })
+  await motionSettled()
 }
 
 function entry(
