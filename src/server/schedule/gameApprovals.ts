@@ -42,6 +42,7 @@ import {
   requestNeedsAttention
 } from '../autoScheduler/attention'
 import { lockKeys } from '../db/advisoryLocks'
+import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type {
   Database,
@@ -2002,14 +2003,38 @@ export async function hideDeclinedGame(
   })
 }
 
-/** A sender or a scheduler for a consenting team may withdraw the request. */
+/** The teams that approved each of these requests, by the request's id. */
+export async function approvingTeams(
+  db: Kysely<Database>,
+  requestIds: readonly string[]
+): Promise<Map<string, string[]>> {
+  const teams = new Map<string, string[]>()
+  const sides = await db
+    .selectFrom('group_request_sides')
+    .select(['request_id', 'scope_id'])
+    .where('request_id', '=', anyOf(requestIds))
+    .where('scope_type', '=', 'team')
+    .where('approved_by', 'is not', null)
+    .execute()
+  for (const { request_id: id, scope_id: team } of sides)
+    teams.set(id, [...(teams.get(id) ?? []), team])
+  return teams
+}
+
+/**
+ * A sender or a scheduler for a consenting team may withdraw the request.
+ * One who asks of many requests gives `approvals`, which reads the teams that
+ * approved them all at once; it is asked only where the sender is not theirs.
+ */
 export async function canWithdrawGameRequest(
   db: Kysely<Database>,
   actor: Actor,
   request: Pick<
     StoredRequest,
     'id' | 'kind' | 'sender_id' | 'sender_scope_type' | 'sender_scope_id'
-  >
+  >,
+  approvals: () => Promise<Map<string, string[]>> = async () =>
+    await approvingTeams(db, [request.id])
 ): Promise<boolean> {
   if (
     request.sender_id === actor.userId ||
@@ -2022,16 +2047,8 @@ export async function canWithdrawGameRequest(
   )
     return true
   if (request.kind !== 'game' && request.kind !== 'gameChange') return false
-  const approved = await db
-    .selectFrom('group_request_sides')
-    .select('scope_id')
-    .where('request_id', '=', request.id)
-    .where('scope_type', '=', 'team')
-    .where('approved_by', 'is not', null)
-    .execute()
-  for (const side of approved)
-    if (await canScheduleFor(db, actor, { kind: 'team', id: side.scope_id }))
-      return true
+  for (const id of (await approvals()).get(request.id) ?? [])
+    if (await canScheduleFor(db, actor, { kind: 'team', id })) return true
   return false
 }
 

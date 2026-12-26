@@ -204,12 +204,10 @@ describe('clearing a league schedule', () => {
         if (q.sql.includes('from "group_request_sides"')) {
           expect(q.sql).includes('"approved_by" is not null')
           expect(q.parameters).includes('team')
+          expect(q.parameters).deep.includes(['held', proposedMove, 'protected'])
           return [
-            {
-              scope_id: q.parameters.includes('protected')
-                ? 'visitor-one'
-                : 'away'
-            }
+            { request_id: proposedMove, scope_id: 'away' },
+            { request_id: 'protected', scope_id: 'visitor-one' }
           ]
         }
         if (
@@ -504,6 +502,8 @@ describe('clearing a league schedule', () => {
       changed: unknown[]
       reads: number
       gameReads: number
+      /** The requests whose approvals were read, for each read of them. */
+      asked: unknown[]
     }> => {
       mock.restoreAll()
       mock.method(previews, 'lockLeaguesForWrite', async () => undefined)
@@ -534,6 +534,7 @@ describe('clearing a league schedule', () => {
       )
       const changed: unknown[] = []
       let gameReads = 0
+      const asked: unknown[] = []
       let answer: Awaited<ReturnType<typeof clearSchedule>> | undefined
       let reads = 0
       await withQueryReplies(
@@ -558,10 +559,16 @@ describe('clearing a league schedule', () => {
           }
           if (q.sql.startsWith('select') && q.sql.includes('from "divisions"'))
             return [{ id: 'west majors', league_id: 'west', name: 'Westside' }]
-          if (q.sql.includes('from "group_request_sides"'))
-            return (accepted[q.parameters[0] as string] ?? []).map(id => ({
-              scope_id: id
-            }))
+          if (q.sql.includes('from "group_request_sides"')) {
+            const ids = q.parameters[0] as string[]
+            asked.push(ids)
+            return ids.flatMap(id =>
+              (accepted[id] ?? []).map(team => ({
+                request_id: id,
+                scope_id: team
+              }))
+            )
+          }
           if (q.sql.startsWith('update "group_requests"'))
             superseded.push(...q.parameters.filter(Array.isArray).flat())
           if (q.sql.startsWith('insert into "division_schedule_sends"'))
@@ -598,7 +605,8 @@ describe('clearing a league schedule', () => {
         superseded,
         changed,
         reads,
-        gameReads: gameReads / 2
+        gameReads: gameReads / 2,
+        asked: asked.slice(asked.length / 2)
       }
     }
 
@@ -652,6 +660,8 @@ describe('clearing a league schedule', () => {
         }
       }
       const filed = await clearing(['east'], false, [own], [])
+      // Its sender is theirs: nobody asks who accepted it.
+      expect(filed.asked).deep.equals([])
       expect(filed.superseded).deep.equals(['waiting'])
       expect([...filed.changed]).to.have.members(['east majors', 'west majors'])
     })
@@ -684,13 +694,15 @@ describe('clearing a league schedule', () => {
       const sent = { ...waiting, id: 'sent', sender_id: actor.userId }
       const agreed = { ...waiting, id: 'agreed' }
       const theirs = { ...waiting, id: 'theirs' }
-      const { review, superseded, changed } = await clearing(
+      const { review, superseded, changed, asked } = await clearing(
         ['east'],
         false,
         [sent, agreed, theirs],
         [],
         { agreed: ['west hawks', 'east gulls'], theirs: ['west hawks'] }
       )
+      // Who accepted them is read once, however many wait.
+      expect(asked).deep.equals([['sent', 'agreed', 'theirs']])
       expect(review.pendingRequests).equals(2)
       expect(superseded).deep.equals(['sent', 'agreed'])
       expect(review.interleagueLeft).deep.equals({

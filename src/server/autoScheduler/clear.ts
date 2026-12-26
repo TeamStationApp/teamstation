@@ -16,6 +16,7 @@ import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
 import { divisionGameConsent } from '../schedule/divisionGameConsent'
 import {
+  approvingTeams,
   canWithdrawGameRequest,
   noteProposalScheduleScopes
 } from '../schedule/gameApprovals'
@@ -222,12 +223,19 @@ async function selectedGames(
   )
   const leftGames = new Set(left.map(game => game.id))
   const leftRequests: Left[] = []
+  // Read once for them all, and only when one has to be asked about.
+  let approved: Promise<Map<string, string[]>> | undefined
+  const approvals = async (): Promise<Map<string, string[]>> =>
+    await (approved ??= approvingTeams(
+      trx,
+      candidates.filter(each => !clearsWithGame(each)).map(({ id }) => id)
+    ))
   const requests = await withRolesRead(trx, async () => {
     const allowed = []
     for (const request of candidates) {
       if (
         clearsWithGame(request) ||
-        (await canWithdrawGameRequest(trx, actor, request))
+        (await canWithdrawGameRequest(trx, actor, request, approvals))
       ) {
         allowed.push(request)
         continue
