@@ -2,12 +2,14 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { copyOf } from '../../test/fadingCopy'
 import {
   listProps,
   type PagedListProps,
@@ -27,7 +29,8 @@ import { b64 } from '../chat/keyRecord'
 import { EasingRow } from '../components/EasingRow'
 import { Expanding } from '../components/Expanding'
 import { HeaderSlotProvider } from '../components/headerSlot'
-import { ENTER_MS, STALL_MS } from '../components/stateMotion'
+import { SceneShownProvider } from '../components/sceneShown'
+import { easeInOutCubic, ENTER_MS, STALL_MS } from '../components/stateMotion'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
@@ -1881,6 +1884,7 @@ describe('motion on the Notifications list', function () {
       },
       decideRelationship: async (id: string) => {
         await this.gate
+        if (this.refusal != null) throw this.refusal
         return { id, status: 'accepted' }
       }
     } as unknown as TeamStationClient
@@ -2027,32 +2031,73 @@ describe('motion on the Notifications list', function () {
     expect(['0px', 'auto', ''], 'then no longer').includes(least())
   })
 
-  it('fades the pressed pill and the one left out and in, and keeps the focus on it', async function () {
+  it('eases the pressed pill and the one left to their new colours, both pressable, exposed and in place', async function () {
     const inbox = new Inbox()
     await mount(screen(inbox))
-    const [pending, sent, history] = ['Pending', 'Sent', 'History'].map(button)
+    const pills = ['Pending', 'Sent', 'History'].map(button)
+    const [pending, sent, history] = pills
     const fill = (node: Element): string =>
       getComputedStyle(node).backgroundColor
     const [selected, other] = [fill(pending), fill(history)]
     expect(selected).not.equals(other)
     history.focus()
+    const seen = new Set<string>()
+    // Whatever is wrong with a pill in any frame drawn.
+    const wrong = new Set<string>()
+    const watch = new window.MutationObserver(() => {
+      seen.add(fill(history))
+      if (pills.some(leaving)) wrong.add('hidden from a screen reader')
+      if (pills.some(node => getComputedStyle(node).pointerEvents === 'none'))
+        wrong.add('deaf to a press')
+      if (fill(sent) !== other) wrong.add('Sent changes colour')
+    })
+    watch.observe(document.body, { attributes: true, subtree: true })
     await tap('History')
-    // Still as they were, both on their way out; Sent does not move.
-    expect([pending, sent, history].map(leaving)).deep.equals([
-      true,
-      false,
-      true
-    ])
-    expect([pending, history].map(fill)).deep.equals([selected, other])
     await pageStill()
-    expect([pending, sent, history].map(leaving)).deep.equals([
-      false,
-      false,
-      false
-    ])
-    expect([pending, history].map(fill)).deep.equals([other, selected])
-    expect(button('History')).equals(history)
+    watch.disconnect()
+    expect([...wrong]).deep.equals([])
+    seen.delete(selected)
+    seen.delete(other)
+    expect(seen.size, 'colours on the way').above(0)
+    expect(pills.map(fill)).deep.equals([other, other, selected])
+    expect(['Pending', 'Sent', 'History'].map(button)).deep.equals(pills)
     expect(document.activeElement).equals(history)
+  })
+
+  it('takes a press on a pill that is still easing', async function () {
+    const inbox = new Inbox()
+    inbox.rows = { pending: rows('p', 1), sent: [], history: rows('h', 1) }
+    await mount(screen(inbox))
+    const [pending, history] = ['Pending', 'History'].map(button)
+    const fills = [pending, history].map(
+      node => getComputedStyle(node).backgroundColor
+    )
+    await tap('History')
+    await tap('Pending')
+    await pageStill()
+    expect(cards()).deep.equals(['p_0'])
+    expect(
+      [pending, history].map(node => getComputedStyle(node).backgroundColor)
+    ).deep.equals(fills)
+  })
+
+  it('takes no press on a card of a list that fades out, or of a page under another', async function () {
+    const inbox = new Inbox()
+    inbox.rows = { pending: rows('p', 1), sent: [], history: [] }
+    const under = (covered: boolean): React.ReactElement => (
+      <View style={covered && { pointerEvents: 'none' }}>{screen(inbox)}</View>
+    )
+    await mount(under(true))
+    const takes = (): boolean =>
+      getComputedStyle(card('p_0')!).pointerEvents !== 'none'
+    expect(takes(), 'under another page').equals(false)
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    await mount(under(false))
+    expect(takes(), 'at rest').equals(true)
+    await tap('History')
+    expect(leaving(card('p_0')!)).equals(true)
+    expect(takes(), 'fading out').equals(false)
   })
 
   it('fades the old list out, then Loading…, then the whole first page in', async function () {
@@ -2119,6 +2164,351 @@ describe('motion on the Notifications list', function () {
       'Somebody else dismissed it a moment ago'
     )
     expect(button('Retry notifications')).equals(retry)
+  })
+
+  it('keeps a refusal open while the next answer is out, and closes it with one that is taken', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p'), reminder('r')]
+    await mount(screen(inbox))
+    for (const label of ['Accept Title p.', 'Dismiss']) {
+      inbox.refusal = new Error('The request is busy')
+      await press(label)
+      layOut(drawn('error-words')!.firstElementChild!, 300, 20)
+      inbox.hold()
+      await tap(label)
+      expect(moving('notifications-error'), label).equals(false)
+      inbox.refusal = new Error('Not now')
+      await inbox.release()
+      expect(moving('notifications-error'), label).equals(false)
+      await wordsChange('The request is busy', 'Not now')
+      inbox.refusal = undefined
+      inbox.hold()
+      await tap(label)
+      expect(moving('notifications-error'), label).equals(false)
+      await inbox.release()
+      expect(moving('notifications-error'), label).equals(true)
+      await pageStill()
+      expect(drawn('notifications-error'), label).equals(null)
+    }
+    expect(cards()).deep.equals([])
+  })
+
+  for (const [first, second] of [
+    ['Accept Title p.', 'Dismiss'],
+    ['Dismiss', 'Accept Title p.']
+  ])
+    for (const words of ['Not now', 'The request is busy'])
+      it(`keeps “${words}”, refused to ${first} while ${second} is out, when that one is taken`, async function () {
+        const inbox = new Inbox()
+        inbox.rows.pending = [row('p'), reminder('r')]
+        await mount(screen(inbox))
+        /** The answer each action waits for, by the button that asked. */
+        const answers = new Map<string, (refusal?: Error) => void>()
+        const asked = async (label: string): Promise<void> => {
+          await new Promise<void>((resolve, reject) => {
+            answers.set(label, refusal => {
+              if (refusal == null) resolve()
+              else reject(refusal)
+            })
+          })
+        }
+        Object.assign(inbox.client, {
+          dismissNotification: async () => {
+            await asked('Dismiss')
+          },
+          decideRelationship: async (id: string) => {
+            await asked('Accept Title p.')
+            return { id, status: 'accepted' }
+          }
+        })
+        const answered = async (
+          label: string,
+          refusal?: Error
+        ): Promise<void> => {
+          await act(async () => {
+            answers.get(label)!(refusal)
+            await delay(20)
+          })
+        }
+        // An error is open as both are pressed.
+        await tap(first)
+        await answered(first, new Error('The request is busy'))
+        await pageStill()
+        await tap(second)
+        await tap(first)
+        await answered(first, new Error(words))
+        await pageStill()
+        await answered(second)
+        expect(moving('notifications-error')).equals(false)
+        await pageStill()
+        expect(cards()).has.length(1)
+        expect(drawn('error-words')?.textContent).equals(words)
+        // The bell says one was taken, and the list is read again.
+        const reads = inbox.reads
+        inbox.rows.pending = inbox.rows.pending.filter(
+          one => one.requestId === cards()[0]
+        )
+        await refresh()
+        expect(inbox.reads).above(reads)
+        expect(moving('notifications-error')).equals(false)
+        await pageStill()
+        expect(cards()).has.length(1)
+        expect(drawn('error-words')?.textContent).equals(words)
+        // Taken in its turn, it closes its own.
+        await tap(first)
+        await answered(first)
+        expect(moving('notifications-error')).equals(true)
+        await pageStill()
+        expect(drawn('notifications-error')).equals(null)
+        expect(cards()).deep.equals([])
+      })
+
+  /** An open refusal to accept the one card there is. */
+  async function refused(
+    inbox: Inbox,
+    element: React.ReactElement = screen(inbox)
+  ): Promise<void> {
+    inbox.rows.pending = [row('p')]
+    await mount(element)
+    inbox.refusal = new Error('The request is busy')
+    await press('Accept Title p.')
+    inbox.refusal = undefined
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+  }
+
+  it('keeps a refusal that opened while the list was being read', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    let answer: () => void = () => undefined
+    inbox.client.decideRelationship = async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      throw new Error('The request is busy')
+    }
+    await mount(screen(inbox))
+    await tap('Accept Title p.')
+    inbox.hold()
+    await refresh()
+    await act(async () => {
+      answer()
+      await delay(20)
+    })
+    await pageStill()
+    await inbox.release()
+    await pageStill()
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+  })
+
+  it('closes a refused read’s error with the next good read, whoever asked for it', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    await mount(screen(inbox))
+    for (const refusal of [
+      new Error('The inbox went away'),
+      new HttpError('forbidden', 'You were signed out')
+    ]) {
+      inbox.refusal = refusal
+      await refresh()
+      await pageStill()
+      expect(drawn('error-words')?.textContent).equals(refusal.message)
+      inbox.refusal = undefined
+      await refresh()
+      await pageStill()
+      expect(drawn('notifications-error'), refusal.message).equals(null)
+      expect(cards()).deep.equals(['p'])
+    }
+  })
+
+  it('keeps a refusal over a failed read’s error when the next read is good', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    await mount(screen(inbox))
+    inbox.refusal = new Error('The inbox went away')
+    await refresh()
+    inbox.refusal = new Error('The request is busy')
+    await press('Accept Title p.')
+    inbox.refusal = undefined
+    await refresh()
+    await pageStill()
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+  })
+
+  it('closes a refusal once Retry has read the list, not before', async function () {
+    const inbox = new Inbox()
+    await refused(inbox)
+    inbox.hold()
+    await press('Retry notifications')
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+    await inbox.release()
+    await pageStill()
+    expect(drawn('notifications-error')).equals(null)
+    expect(cards()).deep.equals(['p'])
+  })
+
+  it('closes a refusal on a change of list', async function () {
+    const inbox = new Inbox()
+    inbox.rows.sent = [row('s')]
+    await refused(inbox)
+    await press('Sent')
+    expect(drawn('notifications-error')).equals(null)
+    await press('Pending')
+    expect(drawn('notifications-error')).equals(null)
+    expect(cards()).deep.equals(['p'])
+  })
+
+  it('closes a refusal when the reader comes back to the screen', async function () {
+    const inbox = new Inbox()
+    let show: (shown: boolean) => void = () => undefined
+    function Scene(): React.ReactElement {
+      const [shown, setShown] = React.useState(true)
+      show = setShown
+      return (
+        <SceneShownProvider value={shown}>{screen(inbox)}</SceneShownProvider>
+      )
+    }
+    await refused(inbox, <Scene />)
+    for (const shown of [false, true]) {
+      expect(drawn('error-words')?.textContent).equals('The request is busy')
+      await act(async () => {
+        show(shown)
+        await delay(20)
+      })
+    }
+    await pageStill()
+    expect(drawn('notifications-error')).equals(null)
+  })
+
+  it('says why the last card went and that none is left, both before Retry', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    inbox.client.decideRelationship = async id => ({ id, status: 'declined' })
+    await mount(screen(inbox))
+    const list = drawn('notifications-shown')
+    const both = (): void => {
+      expect(drawn('error-words')?.textContent).equals(
+        'Somebody else already declined this.'
+      )
+      expect(drawn('notifications-none')?.textContent).equals(
+        'No approvals are waiting for you.'
+      )
+    }
+    await tap('Accept Title p.')
+    // The card collapses as any other does: the list is not swapped.
+    expect(cards()).deep.equals(['p'])
+    expect(expandings(card('p')!)).equals(1)
+    expect(leaving(card('p')!)).equals(false)
+    expect(moving('notifications-none')).equals(true)
+    expect(moving('notifications-error')).equals(true)
+    both()
+    await pageStill()
+    expect(cards()).deep.equals([])
+    both()
+    inbox.rows.pending = []
+    await refresh()
+    await pageStill()
+    both()
+    expect(drawn('notifications-shown')).equals(list)
+    await press('Retry notifications')
+    expect(drawn('notifications-error')).equals(null)
+    expect(drawn('notifications-none')).not.equals(null)
+    expect(drawn('notifications-shown')).equals(list)
+  })
+
+  it('says that none is left when a refresh takes a refused card, the last', async function () {
+    const inbox = new Inbox()
+    await refused(inbox)
+    inbox.rows.pending = []
+    await refresh()
+    expect(leaving(card('p')!)).equals(false)
+    expect(moving('notifications-none')).equals(true)
+    await pageStill()
+    expect(cards()).deep.equals([])
+    expect(drawn('error-words')?.textContent).equals('The request is busy')
+    expect(drawn('notifications-none')).not.equals(null)
+  })
+
+  it('does not say a list is empty that could not be read, whatever else was refused', async function () {
+    for (const refusal of [
+      new Error('The inbox went away'),
+      new HttpError('forbidden', 'You were signed out')
+    ]) {
+      const inbox = new Inbox()
+      inbox.rows.pending = [row('p')]
+      let answer: () => void = () => undefined
+      inbox.client.decideRelationship = async id => {
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        return { id, status: 'declined' }
+      }
+      await mount(screen(inbox))
+      await tap('Accept Title p.')
+      // The list cannot be read while the answer is out.
+      inbox.refusal = refusal
+      await refresh()
+      await act(async () => {
+        answer()
+        await delay(20)
+      })
+      await pageStill()
+      expect(cards(), refusal.message).deep.equals([])
+      expect(drawn('error-words')?.textContent, refusal.message).equals(
+        'Somebody else already declined this.'
+      )
+      expect(drawn('notifications-none'), refusal.message).equals(null)
+      // Read again, and empty: now it is known to be.
+      inbox.refusal = undefined
+      inbox.rows.pending = []
+      await refresh()
+      await pageStill()
+      expect(drawn('notifications-none'), refusal.message).not.equals(null)
+      await act(async () => root?.unmount())
+      document.body.replaceChildren()
+    }
+  })
+
+  it('shows a first read that failed alone, with no word of an empty list', async function () {
+    const inbox = new Inbox()
+    inbox.refusal = new Error('The inbox went away')
+    await mount(screen(inbox))
+    expect(drawn('error-words')?.textContent).equals('The inbox went away')
+    expect(drawn('notifications-none')).equals(null)
+    // The first page then comes whole: none of its cards grows in.
+    inbox.refusal = undefined
+    inbox.rows.pending = rows('p', 2)
+    await tap('Retry notifications')
+    expect(cards()).deep.equals([])
+    await pageStill()
+    expect(held().some(one => one.appear)).equals(false)
+    expect(drawn('notifications-error')).equals(null)
+    expect(cards()).deep.equals(['p_0', 'p_1'])
+  })
+
+  it('closes an error on an ease in and out, fading from the first frame', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('p')]
+    await mount(screen(inbox))
+    inbox.refusal = new Error('The request is busy')
+    await press('Accept Title p.')
+    const error = drawn('notifications-error')!
+    layOut(error.firstElementChild!, 300, 100)
+    inbox.refusal = undefined
+    const seen: Array<{ height: number; opacity: number }> = []
+    const watch = new window.MutationObserver(() => {
+      const [height, opacity] = [error.style.height, error.style.opacity]
+      if (height.endsWith('px'))
+        seen.push({ height: parseFloat(height), opacity: Number(opacity) })
+    })
+    watch.observe(error, { attributes: true })
+    await press('Accept Title p.')
+    watch.disconnect()
+    const midway = seen.filter(({ opacity }) => opacity > 0.01 && opacity < 1)
+    expect(midway.length, 'frames on the way').above(0)
+    // An ease out alone would leave its height no larger a share than its
+    // opacity, and cut Retry off while it still shows.
+    for (const { height, opacity } of midway)
+      expect(height, `at opacity ${opacity}`).above(opacity * 100)
   })
 
   it('collapses a dismissed card with its gap, its pressed pill at its width, and takes no second press', async function () {
@@ -2292,31 +2682,77 @@ describe('motion on the Notifications list', function () {
     expect(gaps().map(expandings)).deep.equals([0, 0, 0, 0, 0])
   })
 
-  it('grows its end open for the spinner and the failure, fades one into the other, and keeps the words as it collapses', async function () {
+  /** The list's end, and how high it is told its content is. */
+  const endOf = (): HTMLElement => drawn('notifications-end')!
+  const endIs = (height: number): void => {
+    layOut(endOf().firstElementChild!, 300, height)
+  }
+  const spins = (): boolean =>
+    endOf().querySelector('[aria-label="Loading"]') != null
+
+  it('keeps its end open and as high from page to page, and collapses it once, after the last', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 60)
+    await mount(screen(inbox))
+    expect(moving('notifications-end')).equals(false)
+    expect(spins()).equals(false)
+    // Empty, it is as high as it is with the spinner.
+    const rest = [...endOf().querySelectorAll<HTMLElement>('div')].map(
+      node => getComputedStyle(node).height
+    )
+    expect(rest).includes('48px')
+    endIs(64)
+    await pageStill()
+    const reading = async (): Promise<void> => {
+      inbox.hold()
+      await end()
+      expect(moving('notifications-end')).equals(false)
+      await pageStill()
+      expect(spins()).equals(true)
+      expect(endOf().style.height).equals('64px')
+      await inbox.release()
+    }
+    await reading()
+    expect(cards()).has.length(50)
+    expect(moving('notifications-end'), 'more to come').equals(false)
+    await pageStill()
+    expect(spins()).equals(false)
+    expect(endOf().style.height).equals('64px')
+    await reading()
+    expect(cards()).has.length(60)
+    expect(moving('notifications-end'), 'the last page').equals(true)
+    expect(spins(), 'what it last said').equals(true)
+    await pageStill()
+    expect(drawn('notifications-end')).equals(null)
+  })
+
+  it('grows its end for a failure, and keeps that height for the spinner Retry brings back', async function () {
     const inbox = new Inbox()
     inbox.rows.pending = rows('p', 40)
     await mount(screen(inbox))
-    expect(drawn('notifications-end')).equals(null)
+    endIs(64)
+    await pageStill()
     const reads = inbox.reads
     inbox.hold()
     await end()
-    expect(moving('notifications-end')).equals(true)
     await pageStill()
-    expect(moving('notifications-end')).equals(false)
     inbox.refusal = new Error('The inbox went away')
     await inbox.release()
     // Both are drawn while one fades into the other.
-    const spinner = drawn('notifications-end')!.querySelector(
-      '[aria-label="Loading"]'
-    )!
+    const spinner = endOf().querySelector('[aria-label="Loading"]')!
     expect(leaving(spinner)).equals(true)
     expect(leaving(drawn('paged-list-end-failed')!)).equals(false)
+    endIs(120)
+    await wait(20)
+    expect(moving('notifications-end')).equals(true)
+    expect(parseFloat(endOf().style.height)).within(64.01, 119.99)
     await pageStill()
+    expect(endOf().style.height).equals('120px')
     // Its own space below it, which the list has taken back from the cards.
     expect(
-      [
-        ...drawn('notifications-end')!.querySelectorAll<HTMLElement>('div')
-      ].filter(node => getComputedStyle(node).paddingBottom === '16px')
+      [...endOf().querySelectorAll<HTMLElement>('div')].filter(
+        node => getComputedStyle(node).paddingBottom === '16px'
+      )
     ).has.length(1)
     // It was asked for once, and its growing height asked for no more.
     expect(inbox.reads).equals(reads + 1)
@@ -2324,17 +2760,30 @@ describe('motion on the Notifications list', function () {
     expect(text()).not.includes('The inbox went away')
     inbox.refusal = undefined
     inbox.hold()
+    layOut(drawn('paged-list-end-failed')!, 300, 104)
     await tap('Retry')
     expect(leaving(drawn('paged-list-end-failed')!)).equals(true)
+    const again = [...endOf().querySelectorAll('[aria-label="Loading"]')].find(
+      node => !leaving(node)
+    )!
+    expect(copyOf(again).view.parentElement!.style.minHeight).equals('104px')
+    expect(moving('notifications-end')).equals(false)
     await pageStill()
     expect(drawn('paged-list-end-failed')).equals(null)
+    expect(endOf().style.height).equals('120px')
     await inbox.release()
     expect(cards()).has.length(40)
     expect(moving('notifications-end')).equals(true)
-    expect(
-      drawn('notifications-end')!.querySelector('[aria-label="Loading"]')
-    ).not.equals(null)
     await pageStill()
+    expect(drawn('notifications-end')).equals(null)
+  })
+
+  it('draws no end below a list of one page, or an empty one', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = rows('p', 25)
+    await mount(screen(inbox))
+    expect(drawn('notifications-end')).equals(null)
+    await press('Sent')
     expect(drawn('notifications-end')).equals(null)
   })
 
@@ -2423,6 +2872,136 @@ describe('motion on the Notifications list', function () {
     expect(expandings(card('link')!)).equals(0)
     expect(expandings(card('b')!)).equals(0)
   })
+
+  it('takes no answer to a device approval whose card is leaving', async function () {
+    const inbox = new Inbox()
+    inbox.rows.pending = [row('b'), row('link', { type: 'chatDeviceApproval' })]
+    const { controller, publish, pressed } = approvalsOf()
+    let decided = 0
+    await mount(
+      <DeviceApprovalContext.Provider value={controller}>
+        <NotificationsScreen
+          client={inbox.client}
+          onOpen={() => undefined}
+          onDecided={() => {
+            decided++
+          }}
+        />
+      </DeviceApprovalContext.Provider>
+    )
+    await publish(waiting('link'))
+    await pageStill()
+    inbox.rows.pending = [row('b')]
+    await refresh()
+    expect(held().map(one => one.open)).deep.equals([true, false])
+    // Drawn while it leaves, and in reach of the keyboard.
+    const buttons = card('link')!.querySelectorAll<HTMLElement>(
+      '[data-testid="notification-approval"] [role="button"]'
+    )
+    expect(buttons).has.length(2)
+    for (const node of buttons)
+      await act(async () => {
+        node.click()
+        await delay(5)
+      })
+    expect(pressed).deep.equals([])
+    expect(decided).equals(0)
+    await pageStill()
+    expect(cards()).deep.equals(['b'])
+  })
+})
+
+describe('words that can grow, on a phone', function () {
+  /** Whether the view with `id` lets a text in it be taller than itself. */
+  const roomy = (id: string): boolean =>
+    getComputedStyle(drawn(id)!).overflowY === 'scroll'
+  const approval = {
+    ...invitation,
+    requestId: 'link',
+    type: 'chatDeviceApproval'
+  }
+  const client = (refused: boolean): TeamStationClient =>
+    ({
+      notifications: async () => {
+        if (refused) throw new Error('The inbox went away')
+        return { items: [approval], hasPending: true, nextCursor: null }
+      },
+      notification: async () => approval,
+      viewNotification: async () => undefined
+    }) as unknown as TeamStationClient
+  const platform = Platform.OS
+  /** Has the screens draw as on `os` for `act`, which mounts one. */
+  async function drawnOn(
+    os: typeof Platform.OS,
+    act: () => Promise<void>
+  ): Promise<void> {
+    Platform.OS = os
+    try {
+      await act()
+    } finally {
+      Platform.OS = platform
+    }
+  }
+
+  for (const os of ['ios', 'android', 'web'] as const) {
+    const phone = os !== 'web'
+    it(`${phone ? 'are not bounded by' : 'need no room past'} the height they had, on ${os}`, async function () {
+      await drawnOn(os, async () => {
+        await mount(
+          <NotificationsScreen client={client(true)} onOpen={() => undefined} />
+        )
+        expect(text()).includes('The inbox went away')
+        expect(roomy('error-words')).equals(phone)
+      })
+    })
+
+    it(`have room in a device approval only while it shows no button, on ${os}`, async function () {
+      for (const [id, element] of [
+        [
+          'notification-approval',
+          <NotificationsScreen
+            key="list"
+            client={client(false)}
+            onOpen={() => undefined}
+          />
+        ],
+        [
+          'notice-approval',
+          <NotificationDetailScreen
+            key="notice"
+            id="link"
+            client={client(false)}
+            onChanged={() => undefined}
+          />
+        ]
+      ] as const)
+        await drawnOn(os, async () => {
+          const { controller, publish } = approvalsOf()
+          await mount(
+            <DeviceApprovalContext.Provider value={controller}>
+              {element}
+            </DeviceApprovalContext.Provider>
+          )
+          expect(roomy(id), `${id}, loading`).equals(phone)
+          // This device is not approved for chat: longer words.
+          await publish({ settled: true })
+          expect(drawn(id)!.textContent).equals(
+            'Open this request on a device already approved for chat.'
+          )
+          expect(roomy(id), `${id}, longer words`).equals(phone)
+          await publish({ settled: true, readError: 'No approvals now' })
+          await pageStill()
+          expect(roomy(id), `${id}, with Retry`).equals(false)
+          await publish({ ...waiting('link'), readError: undefined })
+          await pageStill()
+          expect(roomy(id), `${id}, with its buttons`).equals(false)
+          await publish({ links: [] })
+          expect(roomy(id), `${id}, decided`).equals(phone)
+          await act(async () => root?.unmount())
+          document.body.replaceChildren()
+        })
+    })
+  }
 })
 
 describe('the font on Notifications', function () {
@@ -2620,8 +3199,13 @@ describe('motion on a single notice', function () {
     expect(parts()).deep.equals(['notice-until', 'notice-answers'])
     layOut(drawn('notice')!.firstElementChild!, 300, 300)
     await wait(20)
-    expect(parseFloat(drawn('notice')!.style.height)).within(0.01, 299.99)
-    expect(Number(drawn('notice')!.style.opacity)).within(0.01, 0.99)
+    const share = parseFloat(drawn('notice')!.style.height) / 300
+    expect(share).within(0.00001, 0.99999)
+    // Under Reduce Motion, as here, it fades in on a straight line while its
+    // height eases in and out. jsdom gives the two a time each within a frame,
+    // where a browser gives them one, so they may be a moment apart.
+    const opacity = Number(drawn('notice')!.style.opacity)
+    expect(easeInOutCubic(opacity)).closeTo(share, 0.02)
     await pageStill()
     expect(text()).includes(invitation.title)
     expect(drawn('invitation-loading')).equals(null)
@@ -2648,24 +3232,24 @@ describe('motion on a single notice', function () {
     ])
     notice.refusal = undefined
     notice.hold()
-    await tap('Accept invitation')
+    await press('Accept invitation')
+    // The error stays until the answer.
     expect(parts()).deep.equals([
       'notice-until',
       'notice-answers',
-      'notice-error moving'
+      'notice-error'
     ])
-    // It keeps its words, and its Retry does nothing any more.
-    expect(drawn('notice-error')!.textContent).includes('The request is busy')
-    expect(deaf('notice-error')).equals(true)
-    await pageStill()
-    expect(drawn('notice-error')).equals(null)
     const decline = button('Decline invitation')
     await notice.release()
     expect(parts()).deep.equals([
       'notice-until moving',
-      'notice-answers moving'
+      'notice-answers moving',
+      'notice-error moving'
     ])
     expect(deaf('notice-answers')).equals(true)
+    // It keeps its words, and its Retry does nothing any more.
+    expect(drawn('notice-error')!.textContent).includes('The request is busy')
+    expect(deaf('notice-error')).equals(true)
     // The keyboard can still press what has the focus.
     act(() => {
       decline.click()
@@ -2682,6 +3266,25 @@ describe('motion on a single notice', function () {
     expect(parts()).deep.equals([])
     expect(word('Pending')).equals(undefined)
     expect(notice.changed).equals(1)
+  })
+
+  it('keeps a refusal open while the next answer is out, and only changes its words', async function () {
+    const notice = new Notice(invitation)
+    await notice.mount()
+    notice.refusal = new Error('The request is busy')
+    await press('Accept invitation')
+    layOut(drawn('error-words')!.firstElementChild!, 300, 20)
+    const retry = button('Retry invitation')
+    notice.refusal = new Error('Not now')
+    notice.hold()
+    await tap('Accept invitation')
+    const still = ['notice-until', 'notice-answers', 'notice-error']
+    expect(parts()).deep.equals(still)
+    expect(text()).includes('The request is busy')
+    await notice.release()
+    expect(parts()).deep.equals(still)
+    await wordsChange('The request is busy', 'Not now')
+    expect(button('Retry invitation')).equals(retry)
   })
 
   it('collapses Leave as it says what was left', async function () {
@@ -2770,13 +3373,22 @@ describe('motion on a single notice', function () {
     const notice = new Notice(invitation)
     await notice.mount()
     const accept = button('Accept invitation')
+    layOut(drawn('notice')!.firstElementChild!, 300, 400)
     notice.unread = new HttpError('forbidden', 'You were signed out')
     await refresh()
     expect(moving('notice')).equals(true)
     expect(moving('invitation-loading')).equals(true)
+    await wait(20)
+    // It fades well before it is short: its last button is not cut off whole.
+    const share = parseFloat(drawn('notice')!.style.height) / 400
+    const opacity = Number(drawn('notice')!.style.opacity)
+    expect(opacity).within(0.001, 0.95)
+    expect(share).above(opacity + 0.04)
     // It keeps its words, and takes no press.
     expect(text()).includes(invitation.title)
     expect(deaf('notice')).equals(true)
+    // Nor does a part of it that is still open.
+    expect(deaf('notice-answers')).equals(true)
     act(() => {
       accept.click()
     })
@@ -2815,6 +3427,16 @@ describe('motion on a single notice', function () {
       'notice-error moving'
     ])
     expect(deaf('notice-approval')).equals(true)
+    // The keyboard can still press what has the focus.
+    const buttons = block().querySelectorAll<HTMLElement>('[role="button"]')
+    expect(buttons).has.length(2)
+    for (const node of buttons)
+      await act(async () => {
+        node.click()
+        await delay(5)
+      })
+    expect(pressed).deep.equals([])
+    expect(notice.changed).equals(0)
     await pageStill()
     expect(parts()).deep.equals(['notice-error'])
     notice.unread = undefined

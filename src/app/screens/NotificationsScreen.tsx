@@ -1,12 +1,13 @@
 import React, {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
   useState
 } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View, type ViewStyle } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import type { Page, TeamStationClient } from '../../common/api'
@@ -24,9 +25,12 @@ import {
 } from '../../common/notifications'
 import {
   DeviceApprovalActions,
+  DeviceApprovalContext,
   useDeviceApprovals
 } from '../chat/DeviceApprovalPrompt'
+import type { ApprovalState, DeviceApprovals } from '../chat/deviceApprovals'
 import { Button, Card, Screen } from '../components'
+import { EasedButton } from '../components/EasedButton'
 import { EasingRow } from '../components/EasingRow'
 import { Expanding, type Kept, useKept } from '../components/Expanding'
 import { HeldWidth, HeldWidths } from '../components/HeldWidth'
@@ -34,7 +38,13 @@ import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { StateCrossFade } from '../components/StateCrossFade'
-import { ENTER_MS, STALL_MS } from '../components/stateMotion'
+import {
+  ENTER_MS,
+  MOVE_MS,
+  REDUCED_MS,
+  STALL_MS,
+  useStateMotion
+} from '../components/stateMotion'
 import { useHeldPage } from '../components/useHeldPage'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -101,6 +111,16 @@ const requestIdOf = (item: Notification): string => item.requestId
 const failureOf = (error: unknown, otherwise: string): string =>
   error instanceof Error ? error.message : otherwise
 
+/** An error the list says: its own each time, though the words be the same. */
+interface Said {
+  words: string
+  /**
+   * Whether a read that succeeds closes it: a failed read's error, or a
+   * refusal once the reader has asked for the list again.
+   */
+  untilRead: boolean
+}
+
 /** The approval being decided on its card, and how. */
 interface Deciding {
   id: string
@@ -140,7 +160,18 @@ export function NotificationsScreen({
   const [mode, setMode] = useState<Mode>('pending')
   // A change of list leaves the page where it was scrolled to.
   const page = useHeldPage(mode)
-  const [error, setError] = useState('')
+  const [said, setSaid] = useState<Said | undefined>()
+  const error = said?.words ?? ''
+  /** Says why an action was refused. */
+  const refuse = (words: string): void => {
+    setSaid({ words, untilRead: false })
+  }
+  /** Closes `open`, the error a press found, and none that opened since. */
+  const closeError = (open: Said | undefined): void => {
+    setSaid(now => (now === open ? undefined : now))
+  }
+  /** The last read was refused, and what every list held dropped with it. */
+  const [denied, setDenied] = useState(false)
   const [dismissing, setDismissing] = useState<string | undefined>()
   const [deciding, setDeciding] = useState<Deciding | undefined>()
   const read = async (
@@ -153,13 +184,20 @@ export function NotificationsScreen({
         sent: which === 'sent',
         ...(cursor == null ? {} : { cursor })
       })
-      setError('')
+      // The bell has the list read again within a second of any answer: a
+      // refusal is still to be read then.
+      setSaid(now => (now?.untilRead === true ? undefined : now))
+      setDenied(false)
       // An inbox page has only a next cursor, and nothing else a list's has.
       return { ...EMPTY_PAGE, items: page.items, nextCursor: page.nextCursor }
     } catch (caught) {
       // Whatever each list held is no longer theirs to see.
       if (accessRefused(caught)) {
-        setError(failureOf(caught, 'Notifications could not load. Retry.'))
+        setDenied(true)
+        setSaid({
+          words: failureOf(caught, 'Notifications could not load. Retry.'),
+          untilRead: true
+        })
         for (const list of Object.values(lists))
           list.apply(EMPTY_PAGE).catch(() => undefined)
       }
@@ -175,9 +213,20 @@ export function NotificationsScreen({
   const list = lists[mode]
   const { rows, refreshHeld: load, loadMore } = list
   /** Whether it is still listed: its card stays drawn while it collapses. */
-  const listed = (item: Notification): boolean =>
+  const listed = useStableCallback((item: Notification): boolean =>
     rows.some(row => row.requestId === item.requestId)
-  useNoticedRead(load)
+  )
+  /**
+   * Reads for the reader: on a change of list, on coming back to the screen
+   * and on Retry. Once it succeeds, an open refusal closes too.
+   */
+  const readAgain = useCallback(async (): Promise<void> => {
+    setSaid(now =>
+      now == null || now.untilRead ? now : { ...now, untilRead: true }
+    )
+    await load()
+  }, [load])
+  useNoticedRead(readAgain)
   // The person's bell says when what Notifications lists changed.
   useUserTopic('badge', load, undefined, { readNow: false })
   useEffect(() => {
@@ -187,20 +236,24 @@ export function NotificationsScreen({
   const settled = (item: Notification): void => {
     for (const held of Object.values(lists)) held.remove(item.requestId)
   }
-  /** Settles a reminder for good: it leaves Pending and moves to History. */
+  /**
+   * Settles a reminder for good: it leaves Pending and moves to History. An
+   * error that is open stays until the server answers, here and in `decide`:
+   * closed at the press, it would open again half-way for a second refusal.
+   * One that is taken closes that error alone: the other action can be out at
+   * the same time, and what it was refused for since is still to be read.
+   */
   const dismiss = useStableCallback(
     async (item: Notification): Promise<void> => {
       if (dismissing != null || !listed(item)) return
       setDismissing(item.requestId)
-      setError('')
       try {
         await client.dismissNotification(item.requestId)
+        closeError(said)
         settled(item)
         onDismissed?.()
       } catch (error) {
-        setError(
-          failureOf(error, 'The reminder could not be dismissed. Retry.')
-        )
+        refuse(failureOf(error, 'The reminder could not be dismissed. Retry.'))
       } finally {
         setDismissing(undefined)
       }
@@ -215,18 +268,18 @@ export function NotificationsScreen({
     async (item: Notification, action: Deciding['action']): Promise<void> => {
       if (deciding != null || !listed(item)) return
       setDeciding({ id: item.requestId, action })
-      setError('')
       try {
         const answer =
           item.type === 'game'
             ? await client.decideGameRequest(item.requestId, action)
             : await client.decideRelationship(item.requestId, action)
+        const stale = staleAnswer(item, action, answer.status)
+        if (stale == null) closeError(said)
+        else refuse(stale)
         settled(item)
         onDecided?.()
-        const stale = staleAnswer(item, action, answer.status)
-        if (stale != null) setError(stale)
       } catch (error) {
-        setError(failureOf(error, 'The request could not be decided. Retry.'))
+        refuse(failureOf(error, 'The request could not be decided. Retry.'))
       } finally {
         setDeciding(undefined)
       }
@@ -307,6 +360,7 @@ export function NotificationsScreen({
         onDecide={decide}
         onOpen={open}
         onOpenApproval={openApproval}
+        listed={listed}
         onApprovalDecided={approvalDecided}
       />
     ),
@@ -316,6 +370,7 @@ export function NotificationsScreen({
       deciding,
       dismiss,
       dismissing,
+      listed,
       mode,
       open,
       openApproval,
@@ -329,10 +384,11 @@ export function NotificationsScreen({
     error !== '' || list.error == null
       ? error
       : failureOf(list.error, 'Notifications could not load. Retry.')
-  // One of three: a page that fails, or a refresh that does, keeps the list.
+  // One of three: a page that fails, or a refresh that does, keeps the list,
+  // and so does an action that is refused, though it took the last card.
   const view = list.loading
     ? 'loading'
-    : rows.length === 0 && shownError !== ''
+    : rows.length === 0 && (denied || list.error != null)
       ? 'failed'
       : 'list'
   return (
@@ -357,22 +413,14 @@ export function NotificationsScreen({
         </View>
         <View style={styles.tabs}>
           {(['pending', 'sent', 'history'] as const).map(value => (
-            // Faded out and in again rather than one over the other: the pill
-            // stays the same view, so it keeps the focus.
-            <StateCrossFade
+            <EasedButton
               key={value}
-              sequential
-              id={mode === value ? 'selected' : 'other'}
-            >
-              <Button
-                compact
-                kind={mode === value ? 'primary' : 'secondary'}
-                label={value[0].toUpperCase() + value.slice(1)}
-                onPress={() => {
-                  setMode(value)
-                }}
-              />
-            </StateCrossFade>
+              kind={mode === value ? 'primary' : 'secondary'}
+              label={value[0].toUpperCase() + value.slice(1)}
+              onPress={() => {
+                setMode(value)
+              }}
+            />
           ))}
         </View>
         <Text style={styles.hint}>
@@ -381,6 +429,7 @@ export function NotificationsScreen({
         </Text>
         <Expanding
           testID="notifications-error"
+          gentleClose
           open={shownError !== ''}
           gap={theme.rem(1)}
         >
@@ -390,7 +439,7 @@ export function NotificationsScreen({
               label="Retry notifications"
               kind="secondary"
               onPress={() => {
-                load().catch(() => undefined)
+                readAgain().catch(() => undefined)
               }}
             />
           </View>
@@ -415,7 +464,6 @@ export function NotificationsScreen({
                   mode={mode}
                   list={list}
                   shown={shown}
-                  saysEmpty={list.empty && shownError === ''}
                   renderRow={renderRow}
                   onEndReached={readOn}
                 />
@@ -446,12 +494,11 @@ const InboxList = memo(function InboxList(props: {
   list: PagedRows<Notification>
   /** The list's rows, in the order they are drawn. */
   shown: Notification[]
-  saysEmpty: boolean
   /** Changes with whatever a card draws besides its notification. */
   renderRow: (item: Notification) => React.ReactElement
   onEndReached: () => void
 }): React.ReactElement {
-  const { mode, list, shown, saysEmpty, renderRow, onEndReached } = props
+  const { mode, list, shown, renderRow, onEndReached } = props
   const styles = getStyles(useTheme())
   const rows = useInboxRows(shown, list.loadingMore)
   const renderItem = useCallback(
@@ -462,7 +509,7 @@ const InboxList = memo(function InboxList(props: {
     // Each card brings the gap below it, so that nothing between two cards has
     // to be drawn when a page lands under the last: the page ends at its card.
     <View style={rows.length > 0 && styles.list}>
-      <Expanding testID="notifications-none" gentle open={saysEmpty}>
+      <Expanding testID="notifications-none" gentle open={list.empty}>
         <Text style={styles.hint}>{EMPTY[mode]}</Text>
       </Expanding>
       <PagedList
@@ -477,6 +524,13 @@ const InboxList = memo(function InboxList(props: {
     </View>
   )
 })
+
+/**
+ * What is on its way out takes no press. One that stays sets nothing: in a
+ * browser, `auto` would take the presses that a page under another, or a list
+ * that is fading out, has turned off for all it holds.
+ */
+const NO_PRESS = { pointerEvents: 'none' } as const
 
 /** One card as the list holds it. */
 type InboxRow = Kept<Notification>
@@ -564,7 +618,7 @@ function InboxCard(props: {
       <EasingRow open={row.open} appear={row.appear}>
         <View
           testID={`notification-row-${row.key}`}
-          style={{ pointerEvents: row.open ? 'auto' : 'none' }}
+          style={!row.open && NO_PRESS}
         >
           {drawn.current}
         </View>
@@ -575,24 +629,34 @@ function InboxCard(props: {
 }
 
 /**
- * The list's end, grown open for its spinner or its failure and collapsed
- * once neither shows: it keeps what it last said while it leaves.
+ * The list's end. While more pages remain it stands open at its spinner's
+ * height, so that a page read on as the reader scrolls lays nothing out again
+ * but its cards: only the spinner fades in and out. It grows for a failure,
+ * and collapses once, after the last page, still saying what it last said.
+ * The spinner and Retry are one `PagedListEnd`, which fades one into the other
+ * and keeps Retry's height for the spinner that Retry brings back.
  */
 function InboxEnd(props: {
   list: PagedRows<Notification>
 }): React.ReactElement {
   const { list } = props
   const styles = getStyles(useTheme())
+  const { ends, failed, loadingMore, rows } = list
+  const says = failed || loadingMore ? 'end' : 'nothing'
   return (
     <Expanding
       testID="notifications-end"
       gentle
       resize
-      open={list.failed || list.loadingMore}
+      open={says !== 'nothing' || (rows.length > 0 && !ends.end)}
     >
       <View style={styles.end}>
-        <StateCrossFade id={list.failed ? 'failed' : 'loading'}>
-          <PagedListEnd list={list} />
+        <StateCrossFade id={says}>
+          {says === 'nothing' ? (
+            <View style={styles.endAtRest} />
+          ) : (
+            <PagedListEnd list={list} />
+          )}
         </StateCrossFade>
       </View>
     </Expanding>
@@ -623,6 +687,8 @@ function NotificationRow(props: {
   onDecide: (item: Notification, action: Deciding['action']) => Promise<void>
   onOpen: (item: Notification) => void
   onOpenApproval: (item: Notification) => void
+  /** Whether it is still in the list, and not a card on its way out. */
+  listed: (item: Notification) => boolean
   onApprovalDecided: () => void
 }): React.ReactElement {
   const { item, mode, dismissing, deciding } = props
@@ -645,12 +711,11 @@ function NotificationRow(props: {
         </Pressable>
         <Text style={styles.status}>{statusLine(item, mode)}</Text>
         {item.canAct && (
-          <Expanding testID="notification-approval" open resize>
-            <DeviceApprovalActions
-              id={item.requestId}
-              onDecided={props.onApprovalDecided}
-            />
-          </Expanding>
+          <CardApproval
+            id={item.requestId}
+            allowed={() => props.listed(item)}
+            onDecided={props.onApprovalDecided}
+          />
         )}
       </Card>
     )
@@ -881,6 +946,79 @@ function NotificationRow(props: {
   )
 }
 
+/** A device approval's actions on its card, whose height follows theirs. */
+function CardApproval(props: {
+  id: string
+  allowed: () => boolean
+  onDecided: () => void
+}): React.ReactElement {
+  const { id, allowed, onDecided } = props
+  const { state } = useDeviceApprovals()
+  return (
+    <Expanding
+      testID="notification-approval"
+      open
+      resize
+      style={wordsAlone(state, id) && roomToGrow()}
+    >
+      <GuardedApproval id={id} allowed={allowed} onDecided={onDecided} />
+    </Expanding>
+  )
+}
+
+/**
+ * A device approval's actions where they can be on their way out. A button
+ * that leaves may still have the keyboard's focus, so Approve and Decline ask
+ * `allowed` as they are pressed, and without it do nothing.
+ */
+function GuardedApproval(props: {
+  id: string
+  allowed: () => boolean
+  onDecided: () => void
+}): React.ReactElement {
+  const { id, onDecided } = props
+  const allowed = useStableCallback(props.allowed)
+  const controller = useContext(DeviceApprovalContext)
+  const guarded = useMemo((): DeviceApprovals | undefined => {
+    if (controller == null) return undefined
+    const decide: DeviceApprovals['decide'] = async (which, decision) => {
+      // Rejected, not resolved: nothing was decided, so nobody is told.
+      if (!allowed()) throw new Error('No longer open to an answer')
+      await controller.decide(which, decision)
+    }
+    // The same controller in all else.
+    return Object.create(controller, {
+      decide: { value: decide }
+    }) as DeviceApprovals
+  }, [allowed, controller])
+  return (
+    <DeviceApprovalContext.Provider value={guarded}>
+      <DeviceApprovalActions id={id} onDecided={onDecided} />
+    </DeviceApprovalContext.Provider>
+  )
+}
+
+/** Whether `DeviceApprovalActions` shows words alone for `id`, and no button. */
+function wordsAlone(state: ApprovalState, id: string): boolean {
+  if (!state.settled) return true
+  return state.ready
+    ? !state.links.some(link => link.id === id)
+    : state.readError == null
+}
+
+/**
+ * For an `Expanding open resize` that holds words alone, whose line count can
+ * change. At rest it stands at the height its words had, and on a phone Yoga
+ * lays a text in a view of a set height out no taller than that, unless the
+ * view scrolls: longer words would be cut off there, and never ease to their
+ * own height. It clips, which would cut a button's shadow; a block with a
+ * button needs none of this, as the button makes it grow. A browser bounds no
+ * text.
+ */
+function roomToGrow(): ViewStyle | undefined {
+  return Platform.OS === 'web' ? undefined : { overflow: 'scroll' }
+}
+
 /**
  * What a notification's state is, in a word or two. Somebody being added to
  * a group needed nobody's approval: it is new until opened, then added.
@@ -930,6 +1068,7 @@ function NotificationDetail({
   onUpload
 }: DetailProps): React.ReactElement {
   const styles = getStyles(useTheme())
+  const ms = useNoticeMs()
   const { state: approvals } = useDeviceApprovals()
   const [item, setItem] = useState<Notification | undefined>()
   const [error, setError] = useState('')
@@ -974,12 +1113,13 @@ function NotificationDetail({
   useEffect(() => {
     client.viewNotification(id).catch(() => undefined)
   }, [client, id])
+  // An error that is open stays until the answer, as on the list; once one is
+  // taken, the read that follows it closes the error or changes its words.
   const decide = async (
     action: 'accept' | 'decline' | 'withdraw' | 'resend'
   ): Promise<void> => {
     if (busy || readUnavailable || item?.requestId !== id) return
     setBusy(true)
-    setError('')
     try {
       if (action === 'resend' && resendKey.current?.id !== id)
         resendKey.current = {
@@ -994,6 +1134,7 @@ function NotificationDetail({
       if (!mounted.current) return
       if (action === 'resend') {
         resendKey.current = undefined
+        setError('')
         onChanged(
           result.id,
           result.status !== 'accepted'
@@ -1028,7 +1169,6 @@ function NotificationDetail({
     const group = item?.leave
     if (busy || group == null) return
     setBusy(true)
-    setError('')
     try {
       await client.leaveGroup(group.kind, group.id)
       if (!mounted.current) return
@@ -1057,6 +1197,9 @@ function NotificationDetail({
       if (allowed === true) decide(action).catch(() => undefined)
     }
   )
+  const approvable = useStableCallback(
+    (): boolean => item?.canAct === true && !readUnavailable
+  )
   const retry = useStableCallback((): void => {
     if (error !== '') load().catch(() => undefined)
   })
@@ -1079,13 +1222,20 @@ function NotificationDetail({
         {/* No eased height around the notice: it would follow its parts a
             few frames late, and cut off its last button meanwhile. */}
         <View>
-          <Expanding testID="invitation-loading" open={item == null}>
+          <Expanding
+            testID="invitation-loading"
+            open={item == null}
+            ms={ms}
+            gentle
+          >
             <Text style={styles.hint}>Loading invitation…</Text>
           </Expanding>
           <Expanding
             testID="notice"
             open={item != null}
-            style={{ pointerEvents: item != null ? 'auto' : 'none' }}
+            ms={ms}
+            gentle
+            style={item == null && NO_PRESS}
           >
             {item == null ? null : item.type === CHAT_DEVICE_APPROVAL ? (
               <View style={styles.card}>
@@ -1096,10 +1246,12 @@ function NotificationDetail({
                 <NoticePart
                   testID="notice-approval"
                   resize
+                  wordsAlone={wordsAlone(approvals, item.requestId)}
                   open={item.canAct && !readUnavailable}
                 >
-                  <DeviceApprovalActions
+                  <GuardedApproval
                     id={item.requestId}
+                    allowed={approvable}
                     onDecided={() => {
                       load().catch(() => undefined)
                       onChanged()
@@ -1207,6 +1359,15 @@ function NotificationDetail({
 }
 
 /**
+ * How long anything on a single notice takes to open or to close: one time for
+ * all, eased in and out, so that what opens as something else closes moves
+ * what is below one way, and no button at a part's end is cut off at once.
+ */
+function useNoticeMs(): number {
+  return useStateMotion().reducedMotion ? REDUCED_MS : MOVE_MS
+}
+
+/**
  * A part of a single notice that comes and goes: it grows open and collapses
  * with the card's gap above it, shows what it last showed as it leaves, and
  * takes no press from then on.
@@ -1216,18 +1377,23 @@ function NoticePart(props: {
   open: boolean
   /** Whether a change of its own height eases too. */
   resize?: boolean
+  /** With `resize`, whether it holds no button now: see `roomToGrow`. */
+  wordsAlone?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const { testID, open, resize, children } = props
+  const { testID, open, resize, wordsAlone = false, children } = props
+  const ms = useNoticeMs()
   const theme = useTheme()
   const styles = getStyles(theme)
   return (
     <Expanding
       testID={testID}
       open={open}
+      ms={ms}
+      gentle
       resize={resize}
       gap={theme.rem(CARD_GAP_REM)}
-      style={{ pointerEvents: open ? 'auto' : 'none' }}
+      style={[!open && NO_PRESS, wordsAlone && roomToGrow()]}
     >
       <View style={styles.card}>{children}</View>
     </Expanding>
@@ -1236,13 +1402,14 @@ function NoticePart(props: {
 
 /**
  * What an error says. Other words fade in over the last ones, and the change
- * in their height eases, so the Retry below them moves with it.
+ * in their height eases, so the Retry below them moves with it: in and out, as
+ * a single notice's saved line above it opens.
  */
 function ErrorWords(props: { children: string }): React.ReactElement {
   const { children: words } = props
   const styles = getStyles(useTheme())
   return (
-    <Expanding testID="error-words" open resize>
+    <Expanding testID="error-words" open resize="gentle" style={roomToGrow()}>
       <StateCrossFade id={words}>
         <Text accessibilityRole="alert" style={styles.error}>
           {words}
@@ -1261,6 +1428,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
   list: { marginBottom: -theme.rem(1) },
   /** What `list` takes back, so that the end stands clear of the tab bar. */
   end: { paddingBottom: theme.rem(1) },
+  /** As high as `PagedListEnd` with its spinner, which is 20 points. */
+  endAtRest: { height: 20 + 2 * theme.rem(theme.spaceMdRem) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,
