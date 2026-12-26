@@ -74,6 +74,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   /** The head as a tab was selected, until that tab has been anchored. */
   const pending = useRef<HeadState | undefined>(AT_REST)
   const pinAt = useRef(0)
+  /** The pills that was read of. */
+  const read = useRef<Node>(null)
   const card = useRef<Node>(null)
   const pills = useRef<Node>(null)
   const content = useRef<Node>(null)
@@ -184,14 +186,15 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /**
    * Every distance the anchor needs, read with sticky lifted. `light` is for
-   * a resize of the content alone (a line below the pills growing, frame by
-   * frame as it eases): the pills cannot have moved, so where they pin is
-   * kept and nothing is lifted, and the reads cost no layout of their own.
+   * a resize of the content or the pills alone (a line below the pills or a
+   * row of them growing, frame by frame as it eases): the pills' top cannot
+   * have moved, so where they pin is kept and nothing is lifted, and the reads
+   * cost no layout of their own. Pills not read before are read in full.
    */
   const measure = useCallback(
     (light = false) => {
       const page = scroller()
-      if (light && pills.current != null) {
+      if (light && pills.current != null && pills.current === read.current) {
         const pageTop = page?.getBoundingClientRect().top ?? 0
         return {
           pinAt: pinAt.current,
@@ -225,6 +228,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           scrollTop,
         viewport: page?.clientHeight ?? 0
       }
+      read.current = pills.current
       paint()
       return measured
     },
@@ -355,8 +359,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   // A card, pills or tab that change height after the tab was anchored — a
   // window resized until the team's name wraps, a font arriving late, rows of
-  // pills that ease away — move where the pills pin and how much room the tab
-  // needs. Both are read again then.
+  // pills that ease away — move where the pills pin, all but their own rows,
+  // and how much room the tab needs. Both are read again then.
   //
   // A tab that shrinks where it is — a filter that leaves less to show —
   // under a page scrolled to its end has the page pulled back by the
@@ -412,12 +416,15 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     if (typeof ResizeObserver === 'undefined') return
     observer.current ??= new ResizeObserver(
       (entries: readonly ResizeObserverEntry[] | undefined) => {
-        // Only the content resized (not a band, the page or the window):
-        // the light read, with nothing lifted.
+        // Only the content or the pills resized (not the card above them, the
+        // page or the window): the light read, with nothing lifted.
         const resized = entries ?? []
         remeasureRef.current(
           resized.length > 0 &&
-            resized.every(entry => entry.target === content.current)
+            resized.every(
+              ({ target }) =>
+                target === content.current || target === pills.current
+            )
         )
       }
     )
