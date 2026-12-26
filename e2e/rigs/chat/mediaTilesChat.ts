@@ -15,7 +15,8 @@ import {
   tapImportedPhoto,
   until
 } from '../chat2Maestro'
-import type { MediaWorld } from './mediaTilesWorld'
+import { type MediaWorld, photo, textFile } from './mediaTilesWorld'
+import { seedPickerMedia } from './messageLinkFixture'
 import {
   chatAppKind,
   type ChatDevice,
@@ -589,6 +590,49 @@ export class MediaTilesChat {
     else await tapImportedPhoto(this.m, this.platform)
     if (await this.sees({ text: '^(Add|Done)$' }, 800))
       await this.m.tapOn({ text: '^(Add|Done)$' })
+  }
+
+  /** Picks a document through File, of the phone's Downloads there. */
+  async pickDocument(): Promise<void> {
+    const { bytes } = photo('beside.jpg', 192, 192, 90)
+    const beside = join(this.ctx.runDir, 'beside.jpg')
+    const path = join(this.ctx.runDir, 'practice-lineup.txt')
+    writeFileSync(beside, bytes)
+    writeFileSync(path, textFile('practice-lineup.txt').bytes)
+    if (this.web != null) {
+      await this.tapId(OPENERS.attach)
+      const [chooser] = await Promise.all([
+        this.web.page.waitForFileChooser(),
+        this.tap('File')
+      ])
+      await chooser.accept([path])
+      return
+    }
+    assert(this.platform !== 'web')
+    const { m } = this
+    const { documentFolders } = await seedPickerMedia(
+      m,
+      this.platform,
+      { path: beside, width: 192, height: 192 },
+      path
+    )
+    await this.tapId(OPENERS.attach)
+    await this.tap('File')
+    for (const folder of documentFolders) await m.tapOn({ text: folder })
+    if (this.platform === 'ios')
+      await m.tapOn({ id: 'practice-lineup, txt', point: '50%,24%' })
+    else await m.tapOn({ text: '^practice-lineup(?:\\.txt)?$' })
+    if (await this.sees({ text: '^Open$' }, 800))
+      await m.tapOn({ text: '^Open$' })
+  }
+
+  /** How far a message's foot stands over the composer's band, in points. */
+  async overTheBand(messageId: string): Promise<number> {
+    const all = await this.allBounds()
+    const row = all.get('chat-message-' + messageId)
+    const band = all.get('chat-composer-band')
+    assert(row != null && band != null, 'The newest message must be drawn')
+    return (band.y - (row.y + row.height)) / this.unit
   }
 
   /** The system picker's newest video, tapped where it has settled. */

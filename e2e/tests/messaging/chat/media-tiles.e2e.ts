@@ -9,6 +9,7 @@ import { MediaTilesChat, platformOf } from '../../../rigs/chat/mediaTilesChat'
 import { attachmentMotion } from '../../../rigs/chat/mediaTilesMotion'
 import {
   postedTiles,
+  tileSends,
   trayLimits,
   trayRoutes
 } from '../../../rigs/chat/mediaTilesTray'
@@ -285,6 +286,7 @@ export default defineHarness({
     'attachment-motion': motion,
     'attachment-motion-reduced': motionReduced,
     'tray-routes': everySize(trayRoutes),
+    'tile-sends': everySize(tileSends),
     'tray-limits': everySize(trayLimits),
     'posted-tiles': everySize(postedTiles)
   }

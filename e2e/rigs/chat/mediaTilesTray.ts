@@ -541,6 +541,92 @@ export async function trayRoutes(
   })
 }
 
+/**
+ * Tiles sent, one to ten of them: the reader stands at the newest message as
+ * each is staged, a phone's picker over the app meanwhile, and as they are sent
+ * the rows go one way.
+ */
+export async function tileSends(
+  ctx: HarnessContext,
+  options: Pass
+): Promise<void> {
+  await inChat(ctx, options, async (chat, world) => {
+    const { pass } = options
+    const room = await world.room(['B'])
+    const { engine } = await world.engine('B')
+    for (let n = 1; n <= 14; n++)
+      await engine.sendText(room, `Practice note ${n}`)
+    const mine = (await world.engine('A')).engine
+    const newest = async (): Promise<string> =>
+      (await mine.open(room)).messages.at(-1)!.id
+    const clip = await practiceClip(ctx)
+    const audit = new MotionAudit({
+      ctx,
+      m: chat.m,
+      web: chat.web,
+      reduced: false,
+      pass: `${platformOf(ctx) === 'web' ? '' : platformOf(ctx) + '-'}sends-${pass}`
+    })
+    const short: string[] = []
+    const send = async (
+      what: string,
+      stage: Array<() => Promise<void>>
+    ): Promise<void> => {
+      await audit.step(what, async () => {
+        await chat.open(room)
+        await chat.toEnd()
+        const last = await newest()
+        const stood = await chat.overTheBand(last)
+        for (const [at, one] of stage.entries()) {
+          await one()
+          await chat.stagedOrMore(1)
+          await delay(1500)
+          const stands = await chat.overTheBand(last)
+          if (Math.abs(stands - stood) > 3)
+            short.push(
+              `${what}, file ${at + 1}: the newest message stood ${stood.toFixed(1)} over the composer, and then ${stands.toFixed(1)}`
+            )
+        }
+        await chat.dismissAsk()
+        await audit.change(
+          what,
+          2,
+          async () => {
+            await chat.send()
+            await chat.gone({ id: 'chat-attachment-tray' }, 60000)
+            await delay(1500)
+          },
+          { oneWay: true }
+        )
+        const over = await chat.overTheBand(await newest())
+        if (Math.abs(over - stood) > 3)
+          short.push(`${what}: once sent it stands ${over.toFixed(1)} over`)
+      })
+    }
+    const pick = (file: OutgoingFile) => async (): Promise<void> => {
+      await chat.pick(file)
+    }
+    const some = (count: number): Array<() => Promise<void>> =>
+      Array.from({ length: count }, (_, n) =>
+        pick(
+          photo(`sent-${count}-${n}.jpg`, n % 2 === 0 ? 900 : 600, 700, n * 24)
+        )
+      )
+    await send('one-photo', some(1))
+    await send('two-photos', some(2))
+    await send('a-video', [pick(clip)])
+    await send('ten-photos', some(MAX))
+    await send('a-document', [
+      async () => {
+        await chat.pickDocument()
+      }
+    ])
+    writeFileSync(ctx.artifact(`sends-${pass}-short.txt`), short.join('\n'))
+    assert.deepEqual(short, [], 'The reader stands at the newest message')
+    audit.finish()
+  })
+}
+
 /** Ten files and 100 MB each, whichever way a file comes. */
 export async function trayLimits(
   ctx: HarnessContext,
