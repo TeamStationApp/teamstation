@@ -25,11 +25,12 @@ import { useHeaderSlot } from './headerSlot'
 import { useNavAnimatedScroll, useNavCompactScroll } from './navCompact'
 import { pageScroller } from './PageScrollView'
 import { isHandback, markPinned, usePinned } from './pinnedGlass'
-import { glassCarried, glassGrowth } from './pinnedHead'
+import { glassCarried, glassGrowth, IN_STEP, pinnedBandRef } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import { useScreenBottom } from './Screen'
 import type { StickySectionLayoutProps } from './stickySectionLayoutProps'
 import { useBreakpoint } from './useBreakpoint'
+import { usePageKeyboard } from './usePageKeyboard'
 
 /**
  * Native counterpart of CSS sticky, measured against the overlaid header.
@@ -46,6 +47,7 @@ export function StickySectionLayout({
   onScroll,
   wide,
   scrollRef,
+  fadeRef,
   contentStyle,
   pagedList
 }: StickySectionLayoutProps): React.ReactElement {
@@ -54,6 +56,8 @@ export function StickySectionLayout({
   const breakpoint = useBreakpoint()
   const insets = useInsets()
   const scrollY = useSharedValue(0)
+  /** Where the keyboard takes the page next (`usePageKeyboard`). */
+  const lead = useSharedValue<number | undefined>(undefined)
   const sectionTop = useSharedValue(0)
   const sectionHeight = useSharedValue(0)
   const contentHeight = useSharedValue(0)
@@ -76,10 +80,14 @@ export function StickySectionLayout({
   })
   const pageScroll = useComposedEventHandler([handleScroll, forNav])
   const pegStyle = useAnimatedStyle(() => ({
+    ...(lead.value == null ? undefined : IN_STEP),
     transform: [
       {
         translateY: Math.min(
-          Math.max(0, scrollY.value + headerHeight - sectionTop.value),
+          Math.max(
+            0,
+            (lead.value ?? scrollY.value) + headerHeight - sectionTop.value
+          ),
           Math.max(
             0,
             contentHeight.value - sectionTop.value - sectionHeight.value
@@ -131,7 +139,10 @@ export function StickySectionLayout({
   useAnimatedReaction(
     () =>
       glassCarried(
-        { y: scrollY.value, collapse: sectionTop.value - headerHeight },
+        {
+          y: lead.value ?? scrollY.value,
+          collapse: sectionTop.value - headerHeight
+        },
         sectionTop.value - headerHeight,
         sectionHeight.value
       ),
@@ -139,12 +150,13 @@ export function StickySectionLayout({
       if (now !== before) scheduleOnRN(reportGrown, now)
     }
   )
-  // The pane of the header's glass, frame by frame with the page.
+  // The pane of the header's glass, frame by frame with the page, as the
+  // section itself (`pegStyle`).
   const glassStyle = useAnimatedStyle(() => {
     const pinAt = sectionTop.value - headerHeight
     const height = sectionHeight.value
     const { reach, progress } = glassGrowth(
-      { y: scrollY.value, collapse: pinAt },
+      { y: lead.value ?? scrollY.value, collapse: pinAt },
       pinAt,
       height
     )
@@ -153,62 +165,75 @@ export function StickySectionLayout({
       height: headerHeight + progress * height
     }
   })
+  const keyboard = usePageKeyboard(
+    scrollRef,
+    { lead, bottom, pinned: sectionHeight },
+    fadeRef
+  )
   const Scroller = pageScroller(pagedList)
   return (
     <Scroller
-      ref={scrollRef}
+      ref={keyboard.scrollRef}
       style={{ flex: 1, backgroundColor: theme.backgroundColor }}
       onScroll={forNav == null ? handleScroll : pageScroll}
+      onScrollBeginDrag={keyboard.handleDrag}
       scrollEventThrottle={16}
+      scrollsChildToFocus={keyboard.scrollsChildToFocus}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      // iOS's answer to the keyboard; on Android the page makes the room
+      // itself (`usePageKeyboard`), which the section's pin counts as content.
       automaticallyAdjustKeyboardInsets
       onContentSizeChange={(_width, height) => {
         contentHeight.value = height
       }}
       contentContainerStyle={{ paddingTop: headerHeight, alignItems: 'center' }}
     >
-      <View
-        style={[
-          {
-            width: '100%',
-            maxWidth:
-              wide === true ? undefined : theme.rem(theme.maxContentWidthRem),
-            paddingTop: theme.rem(theme.spaceLgRem),
-            paddingBottom: bottom,
-            paddingLeft: side.left,
-            paddingRight: side.right,
-            gap: theme.rem(theme.spaceLgRem)
-          },
-          contentStyle
-        ]}
-      >
-        <ContentInsetContext.Provider value={side}>
-          {hero}
-          <Animated.View
-            testID="sticky-division-sections"
-            onLayout={event => {
-              sectionTop.value = headerHeight + event.nativeEvent.layout.y
-              sectionHeight.value = event.nativeEvent.layout.height
-            }}
-            style={[
-              {
-                zIndex: 3,
-                elevation: 3
-              },
-              pegStyle
-            ]}
-          >
-            <StickyGlass
-              glassKey={glassKey}
-              setTop={setTop}
-              glassStyle={glassStyle}
-            />
-            {sections}
-          </Animated.View>
-          {children}
-        </ContentInsetContext.Provider>
-      </View>
+      {keyboard.frame(
+        <View
+          style={[
+            {
+              width: '100%',
+              maxWidth:
+                wide === true ? undefined : theme.rem(theme.maxContentWidthRem),
+              paddingTop: theme.rem(theme.spaceLgRem),
+              paddingBottom: bottom,
+              paddingLeft: side.left,
+              paddingRight: side.right,
+              gap: theme.rem(theme.spaceLgRem)
+            },
+            contentStyle
+          ]}
+        >
+          <ContentInsetContext.Provider value={side}>
+            {hero}
+            <Animated.View
+              testID="sticky-division-sections"
+              ref={pinnedBandRef}
+              onLayout={event => {
+                sectionTop.value = headerHeight + event.nativeEvent.layout.y
+                sectionHeight.value = event.nativeEvent.layout.height
+              }}
+              style={[
+                {
+                  zIndex: 3,
+                  elevation: 3
+                },
+                pegStyle
+              ]}
+            >
+              <StickyGlass
+                glassKey={glassKey}
+                setTop={setTop}
+                glassStyle={glassStyle}
+              />
+              {sections}
+            </Animated.View>
+            {children}
+          </ContentInsetContext.Provider>
+        </View>
+      )}
+      {keyboard.room}
     </Scroller>
   )
 }

@@ -398,11 +398,13 @@ describe('Home Seasons section', () => {
     try {
       const divisions = sevenSeasons().slice(0, 3)
       const seasons = seasonsOf(divisions)
+      // Before the page is drawn: `Screen` holds its content otherwise there.
+      android = onAndroid()
       const page = await home({ divisions, seasons })
+      await android.frame()
       const was = seasons.map(({ id }) => id)
       page.answer({ divisions, seasons: [seasons[2], seasons[0], seasons[1]] })
       expect(page.moves()).deep.equals([])
-      android = onAndroid()
       await page.refresh()
       expect(page.moves()).deep.equals([was])
       await android.frame()
