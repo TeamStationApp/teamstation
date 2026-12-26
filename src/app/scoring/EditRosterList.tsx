@@ -21,6 +21,7 @@ import { Reveal, useLeaving } from '../components/Reveal'
 import { lstrings } from '../locales/strings'
 import { EasedMessage } from './EasedMessage'
 import { LineupQrGlyph } from './LineupQrGlyph'
+import { ROSTER_CARD_GAP } from './rosterLayout'
 import { ScoringPlayerCard } from './ScoringPlayerCard'
 import type { EditRosterRow, LineupQrOffer } from './scoringRosterEdit'
 import {
@@ -34,7 +35,7 @@ import { SettledList } from './SettledList'
 import { ShimmerText } from './ShimmerText'
 import { useSettledCards } from './useSettledCards'
 
-/** The gap between the list's cards, and between the messages above it. */
+/** The gap between the messages above the list, and to the list under them. */
 const GAP = 8
 /** Longer than a row takes to fade in. */
 const RESTORED_MS = 250
@@ -226,7 +227,9 @@ export function EditRosterList({
         }}
         testID="Edit roster players"
         style={{ flex: 1 }}
-        contentContainerStyle={{ gap: GAP, padding: 8 }}
+        // The cards stand a rem apart, as the Lineup tab's do, and a rem from
+        // the window's sides, which is the screen's own padding.
+        contentContainerStyle={{ gap: ROSTER_CARD_GAP, paddingVertical: 8 }}
         keyboardShouldPersistTaps="handled"
       >
         {onShareLineup != null && (
@@ -260,7 +263,10 @@ export function EditRosterList({
             {chevron}
           </ScoringPlayerCard>
         )}
-        <Reveal shown={rows.length === 0 && loading !== true} gapAfter={GAP}>
+        <Reveal
+          shown={rows.length === 0 && loading !== true}
+          gapAfter={ROSTER_CARD_GAP}
+        >
           <Text style={text}>{lstrings.scoring_roster_empty}</Text>
         </Reveal>
         <SettledList>
@@ -270,7 +276,7 @@ export function EditRosterList({
               shown={shown}
               appear={fresh}
               still={restoring != null}
-              gapAfter={GAP}
+              gapAfter={ROSTER_CARD_GAP}
               onGone={() => {
                 gone(key)
               }}
