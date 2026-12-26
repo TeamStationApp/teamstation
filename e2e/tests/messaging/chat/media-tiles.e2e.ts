@@ -7,6 +7,12 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { MediaTilesChat, platformOf } from '../../../rigs/chat/mediaTilesChat'
 import { attachmentMotion } from '../../../rigs/chat/mediaTilesMotion'
 import {
+  postedTiles,
+  tileSends,
+  trayLimits,
+  trayRoutes
+} from '../../../rigs/chat/mediaTilesTray'
+import {
   mediaWorld,
   photo,
   practiceClip,
@@ -54,7 +60,7 @@ async function captureAt(
     if (chat.web != null) {
       await chat.dragFile(
         'drop',
-        'a-very-long-file-name-for-the-season-schedule-final-v3.txt'
+        'a-very-long-file-name-for-the-spring-schedule-final-v3.txt'
       )
       await chat.stagedCount(++staged)
     }
@@ -68,7 +74,7 @@ async function captureAt(
     const sent = await engine.attach(
       room,
       [portrait, landscape, clip, textFile('practice-lineup.txt')],
-      'Tiles for the season album: the far field, the dugout and the warm up.'
+      'Tiles for the spring album: the far field, the dugout and the warm up.'
     )
     assert(sent != null, 'The posted files must be sent')
     const id = 'chat-message-' + sent.id
@@ -148,6 +154,34 @@ async function motion(ctx: HarnessContext): Promise<void> {
   ])
 }
 
+/** A phone, or a browser as one with a finger and as a desktop's with a mouse. */
+const everySize =
+  (
+    run: (
+      ctx: HarnessContext,
+      options: {
+        pass: string
+        size?: { width: number; height: number }
+        touch?: boolean
+      }
+    ) => Promise<unknown>
+  ) =>
+  async (ctx: HarnessContext): Promise<void> => {
+    const platform = platformOf(ctx)
+    if (platform !== 'web') {
+      await run(ctx, { pass: platform })
+      return
+    }
+    await bothSizes([
+      async () => {
+        await run(ctx, { pass: '390', size: PHONE, touch: true })
+      },
+      async () => {
+        await run(ctx, { pass: '1280', size: DESKTOP })
+      }
+    ])
+  }
+
 export default defineHarness({
   id: 'messaging/chat/media-tiles',
   title:
@@ -156,6 +190,12 @@ export default defineHarness({
   covers: [
     'src/app/chat/AttachmentView.tsx',
     'src/app/chat/MessageBubble.tsx',
+    'src/app/chat/ChatMediaTile.tsx',
+    'src/app/chat/AttachmentTray.tsx',
+    'src/app/chat/mediaTileLayout.ts',
+    'src/app/chat/useDraftPreview.ts',
+    'src/app/chat/usePreparations.ts',
+    'src/app/components/PlayDisc.tsx',
     'src/app/chat/Composer.tsx',
     'src/app/chat/ConversationScreen.tsx',
     'src/app/chat/ChatLinkPreviewCard.tsx',
@@ -203,6 +243,10 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     capture,
-    'attachment-motion': motion
+    'attachment-motion': motion,
+    'tray-routes': everySize(trayRoutes),
+    'tile-sends': everySize(tileSends),
+    'tray-limits': everySize(trayLimits),
+    'posted-tiles': everySize(postedTiles)
   }
 })

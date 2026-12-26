@@ -28,7 +28,7 @@ import {
   watch,
   watchUntil
 } from './chatMotion.test.helpers'
-import { chat, message } from './chatViews.test.helpers'
+import { chat, message, PHONE_ROOM } from './chatViews.test.helpers'
 import type { ConversationScreenProps } from './ConversationScreen'
 import type { MessageView } from './engine/apply'
 import type { MemberView } from './engine/engine'
@@ -612,6 +612,47 @@ describe('what a hold keeps out of sight', () => {
       expect(row(ids.quote)).equals(quoting)
       expect(says('An answer')).equals(true)
       expect(quoting.textContent).contains(lstrings.chat_quote_earlier)
+    })
+
+    it('the tiles of their photo and video and the row of their document', async () => {
+      const names = ['theirs.png', 'theirs.mp4', 'theirs.pdf']
+      const types = ['image/png', 'video/mp4', 'application/pdf']
+      const { f, ids, guard, slow, end, blockCasey, saved } = await stage({
+        before: (f, ids) => {
+          ids.files = f.say(CHAT, CASEY, 'Casey says look', {
+            attachments: names.map((fileName, at) =>
+              f.file(new Uint8Array([at + 1]), types[at], { fileName })
+            )
+          }).id
+        }
+      })
+      const theirs = row(ids.files)!
+      const tiles = (): string =>
+        `${theirs.textContent} ${[...theirs.querySelectorAll('[aria-label]')]
+          .map(node => node.getAttribute('aria-label'))
+          .join(' ')}`
+      for (const name of names) expect(tiles()).contains(name)
+      expect(theirs.querySelector('img')?.src).equals('blob:theirs.png')
+      expect(shownOf(names).length).greaterThan(2)
+      const clip = labelled(sprintf(lstrings.chat_open_attachment, names[1]))
+      const plan = labelled(sprintf(lstrings.chat_save_file, names[2]))
+      const list = slow()
+      f.log.length = 0
+      await blockCasey()
+      const seen = guard([...CASEYS, ...names])
+      expect(clip.closest('[inert]')).not.equals(null)
+      // As a key can on Android, where nothing is inert.
+      await press(clip)
+      await press(plan)
+      await step(50)
+      expect(f.log).not.includes('bytes')
+      expect(theirs.querySelector('video')).equals(null)
+      await watch(() => undefined, 120)
+      await end(list)
+      expect(seen()).deep.equals([])
+      expect(row(ids.files)).equals(undefined)
+      expect(saved).deep.equals([])
+      expect(shownOf(names)).deep.equals([])
     })
 
     it('the only pin: the band goes empty, and an open list slides away empty', async () => {
@@ -2215,6 +2256,7 @@ describe('what a hold keeps out of sight', () => {
                       saveFile: async () => {}
                     }}
                     maxWidth={273}
+                    media={PHONE_ROOM}
                     swipe={false}
                     onLongPress={() => {}}
                     onReply={() => {}}
