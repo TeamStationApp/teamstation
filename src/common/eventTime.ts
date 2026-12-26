@@ -6,13 +6,57 @@ export function viewerTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'
 }
 
+/** What of an instant is written, each in one way. */
+const PARTS = {
+  zone: { timeZoneName: 'short' },
+  wall: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' },
+  clock: { hour: 'numeric', minute: '2-digit' },
+  weekdayClock: { weekday: 'short', hour: 'numeric', minute: '2-digit' },
+  day: { weekday: 'long', month: 'long', day: 'numeric' },
+  dayClock: {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  }
+} satisfies Record<string, Intl.DateTimeFormatOptions>
+
+// A formatter costs far more to make than to use, and a schedule writes the
+// times of hundreds of games in the same few zones.
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+function formatterOf(
+  part: keyof typeof PARTS,
+  timezone: string
+): Intl.DateTimeFormat {
+  const key = `${part} ${timezone}`
+  let formatter = formatters.get(key)
+  if (formatter == null) {
+    formatter = new Intl.DateTimeFormat(part === 'zone' ? 'en-US' : 'en', {
+      timeZone: timezone,
+      ...PARTS[part]
+    })
+    formatters.set(key, formatter)
+  }
+  return formatter
+}
+
+/** An instant's time of day in a zone, "5:30 PM", or "Fri 5:30 PM". */
+export function eventClock(
+  instant: string,
+  timezone: string,
+  weekday = false
+): string {
+  return formatterOf(weekday ? 'weekdayClock' : 'clock', timezone).format(
+    new Date(instant)
+  )
+}
+
 /** A zone's short name at an instant, such as "EDT". */
 export function zoneName(instant: string, timezone: string): string {
   return (
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      timeZoneName: 'short'
-    })
+    formatterOf('zone', timezone)
       .formatToParts(new Date(instant))
       .find(part => part.type === 'timeZoneName')?.value ?? timezone
   )
@@ -41,12 +85,7 @@ export function effectiveEventEnd(
 }
 
 export function eventWallTime(instant: string, timezone: string): string {
-  return new Intl.DateTimeFormat('en', {
-    timeZone: timezone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23'
-  }).format(new Date(instant))
+  return formatterOf('wall', timezone).format(new Date(instant))
 }
 
 export function eventLocalFields(
@@ -73,17 +112,8 @@ export function eventLocalRange(
 ): string {
   const start = new Date(startAt)
   const end = new Date(effectiveEventEnd(startAt, endAt))
-  const day = new Intl.DateTimeFormat('en', {
-    timeZone: timezone,
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric'
-  })
-  const time = new Intl.DateTimeFormat('en', {
-    timeZone: timezone,
-    hour: 'numeric',
-    minute: '2-digit'
-  })
+  const day = formatterOf('day', timezone)
+  const time = formatterOf('clock', timezone)
   const sameDay =
     gameCalendarDay(startAt, timezone) ===
     gameCalendarDay(end.toISOString(), timezone)
@@ -100,18 +130,7 @@ export function eventArrivalTime(
   const sameDay =
     gameCalendarDay(startAt, timezone) ===
     gameCalendarDay(instant.toISOString(), timezone)
-  return new Intl.DateTimeFormat('en', {
-    timeZone: timezone,
-    ...(sameDay
-      ? {}
-      : {
-          weekday: 'long' as const,
-          month: 'long' as const,
-          day: 'numeric' as const
-        }),
-    hour: 'numeric',
-    minute: '2-digit'
-  }).format(instant)
+  return formatterOf(sameDay ? 'clock' : 'dayClock', timezone).format(instant)
 }
 
 export function eventHeroTime(
@@ -131,12 +150,7 @@ export function eventHeroLines(
   delta?: number | null,
   timezone = viewerTimezone()
 ): [string, string] {
-  const date = new Intl.DateTimeFormat('en', {
-    timeZone: timezone,
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric'
-  }).format(new Date(startAt))
+  const date = formatterOf('day', timezone).format(new Date(startAt))
   const time = eventHeroTime(startAt, endAt, delta, timezone).slice(
     date.length + 2
   )
