@@ -14,8 +14,10 @@ import {
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import { motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
+  CalendarPicker,
   EventScheduleFields,
   offsetFromWallClock,
   zoneDetail
@@ -280,6 +282,41 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     expect(column('2027-08-01')).equals(6)
     await pressSchedule('Cancel date picker')
   })
+  for (const eased of [false, true])
+    it(`marks the day chosen ${eased ? 'by easing both days, with `eased`' : 'at once without `eased`'}`, async () => {
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const chosen: string[] = []
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <CalendarPicker
+              value="2027-04-10"
+              eased={eased}
+              onChoose={date => {
+                chosen.push(date)
+              }}
+              onCancel={() => {}}
+            />
+          </ThemeProvider>
+        )
+      })
+      const cell = (day: number): HTMLElement =>
+        host.querySelector<HTMLElement>(`[aria-label="Choose 2027-04-${day}"]`)!
+      /** The number's colour, white on the day chosen. */
+      const ink = (day: number): string =>
+        getComputedStyle(cell(day).firstElementChild!).color
+      const [was, is] = [cell(10), cell(12)]
+      const [on, off] = [ink(10), ink(12)]
+      expect(on).not.equals(off)
+      await pressSchedule('Choose 2027-04-12')
+      if (eased) await motionSettled()
+      expect([cell(10), cell(12)]).deep.equals([was, is])
+      expect([ink(10), ink(12)]).deep.equals([off, on])
+      await pressSchedule('Use date')
+      expect(chosen).deep.equals(['2027-04-12'])
+    })
   it('chooses a month from a grid of plain cells', async () => {
     await render()
     await pressSchedule('[data-testid="event-schedule-date"]')

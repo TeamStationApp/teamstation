@@ -34,12 +34,17 @@ describe('signOutLogic', function () {
       capsule,
       { text: 'Sign out', bounds: box(400, 2180, 280, 60) }
     ]
-    expect(signOutStep(under, 2424)).deep.equals({ kind: 'lift' })
+    expect(signOutStep(under, 2424)).deep.equals({ kind: 'lift', far: false })
     // iOS names it in its label; without a tab bar the screen's foot bounds it.
     const ios: HierarchyNode[] = [
       { accessibilityText: 'Sign out', bounds: box(150, 830, 100, 22) }
     ]
-    expect(signOutStep(ios, 844)).deep.equals({ kind: 'lift' })
+    expect(signOutStep(ios, 844)).deep.equals({ kind: 'lift', far: false })
+    // An iPhone lists it well below the screen, on a page of many teams.
+    const below: HierarchyNode[] = [
+      { accessibilityText: 'Sign out', bounds: box(164, 1401, 66, 49) }
+    ]
+    expect(signOutStep(below, 852)).deep.equals({ kind: 'lift', far: true })
     expect(signOutStep([capsule], 2424)).deep.equals({ kind: 'scroll' })
   })
 })

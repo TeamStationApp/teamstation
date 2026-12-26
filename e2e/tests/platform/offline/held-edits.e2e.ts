@@ -16,6 +16,7 @@ import {
   openFullGameScoring,
   stackSql
 } from '../../../rigs/coach/coachApp'
+import { tapSection } from '../../../rigs/platform/existingPlayerNative'
 import { drop, whileShaped } from '../../../rigs/platform/phoneNetwork'
 import { leaveRosters } from '../../../rigs/scoring/rosterFooter'
 
@@ -219,7 +220,7 @@ async function openRoster(app: CoachApp, world: World): Promise<void> {
     visible: { id: 'team-hero-words' },
     timeout: 30000
   })
-  await app.m.tapOn({ text: 'Team' })
+  await tapSection(app.m, 'Team')
   // Read: the roster's players section is drawn.
   await app.m.extendedWaitUntil({
     visible: { text: 'PLAYERS|Players' },
@@ -233,7 +234,8 @@ async function rosterListsHeldPlayer(app: CoachApp): Promise<boolean> {
     await app.m.scrollUntilVisible({
       element: { text: 'Held P.*' },
       direction: 'DOWN',
-      maxScrolls: 8
+      maxScrolls: 12,
+      timeout: 60000
     })
     return true
   } catch {

@@ -22,6 +22,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { outOfReach, useLeavingCopy } from './leavingCopy'
 import {
   easeInOutCubic,
   easeOutCubic,
@@ -58,6 +59,8 @@ export function Expanding({
   gentleClose = false,
   gentle = false,
   solid = false,
+  quiet = false,
+  together = false,
   style,
   testID,
   ref,
@@ -122,6 +125,20 @@ export function Expanding({
    * opacity. Elsewhere it changes nothing.
    */
   solid?: boolean
+  /**
+   * Out of reach while it shuts: hidden from assistive tech, and it takes no
+   * touch, so a control that is going cannot be pressed. On the web it takes
+   * no focus either: a sheet that closes gives focus back to the button that
+   * opened it, and the browser would scroll the closing box to that button.
+   */
+  quiet?: boolean
+  /**
+   * Whether, first drawn growing in, it starts once its content has laid out
+   * and not as it is drawn: a sibling's `resize` in the same change starts
+   * then too, so the two heights add up on one clock and what sits below
+   * goes one way.
+   */
+  together?: boolean
   style?: StyleProp<ViewStyle>
   testID?: string
   /** Its outer view, and that view's layout: null while it is shut. */
@@ -163,6 +180,8 @@ export function Expanding({
   const settled = useRef(open && !appear)
   /** What `open` was when it last began to move, or was first drawn. */
   const movedTo = useRef<boolean | undefined>(undefined)
+  /** With `together`, what starts the opening once it has laid out. */
+  const waiting = useRef<(() => void) | undefined>(undefined)
   /** Which opening or collapse is running, so one replaced ends nothing. */
   const moving = useRef(0)
   const laidOut = useRef<number | undefined>(undefined)
@@ -258,37 +277,48 @@ export function Expanding({
         if (box != null) natural.value = box.height
       })
     const duration = open ? enterMs : exitMs
-    if (fades)
-      fade.value = steadyTiming(open ? 1 : 0, {
-        duration,
-        // Opening, `gentle` fades in with the height: a line it uncovers
-        // half-way shows half, never whole in one frame. Under Reduce Motion,
-        // where its short change reads as a cross-fade, it fades in on a
-        // straight line: a busy web page that drops a frame or two still
-        // draws it part-way, where an ease in and out would go from nothing
-        // to whole between two frames.
-        easing:
-          open && gentle
-            ? motion.reducedMotion
-              ? Easing.linear
-              : easeInOutCubic
-            : easeOutCubic
-      })
-    progress.value = steadyTiming(
-      open ? 1 : 0,
-      {
-        duration,
-        easing: (open ? gentle : fades) ? easeInOutCubic : easeOutCubic
-      },
-      finished => {
-        'worklet'
-        if (finished === true) scheduleOnRN(moved, which, open)
-      }
-    )
-    const timer = setTimeout(() => {
-      moved(which, open)
-    }, duration + STALL_MS)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const start = (): void => {
+      waiting.current = undefined
+      clearTimeout(timer)
+      if (fades)
+        fade.value = steadyTiming(open ? 1 : 0, {
+          duration,
+          // Opening, `gentle` fades in with the height: a line it uncovers
+          // half-way shows half, never whole in one frame. Under Reduce Motion,
+          // where its short change reads as a cross-fade, it fades in on a
+          // straight line: a busy web page that drops a frame or two still
+          // draws it part-way, where an ease in and out would go from nothing
+          // to whole between two frames.
+          easing:
+            open && gentle
+              ? motion.reducedMotion
+                ? Easing.linear
+                : easeInOutCubic
+              : easeOutCubic
+        })
+      progress.value = steadyTiming(
+        open ? 1 : 0,
+        {
+          duration,
+          easing: (open ? gentle : fades) ? easeInOutCubic : easeOutCubic
+        },
+        finished => {
+          'worklet'
+          if (finished === true) scheduleOnRN(moved, which, open)
+        }
+      )
+      timer = setTimeout(() => {
+        moved(which, open)
+      }, duration + STALL_MS)
+    }
+    if (together && open && appear && laidOut.current === undefined) {
+      waiting.current = start
+      // A content that never lays out opens all the same.
+      timer = setTimeout(start, STALL_MS)
+    } else start()
     return () => {
+      waiting.current = undefined
       clearTimeout(timer)
     }
     // Only a change of `open` moves it; `appear` counts at the first draw.
@@ -384,6 +414,11 @@ export function Expanding({
     opacity: opaque ? 1 : fades ? fade.value : progress.value,
     marginTop: -gap * (1 - progress.value)
   }))
+  // Not in a browser, which has no such view to keep tall.
+  const roomy = useAnimatedStyle(() =>
+    web ? {} : { minHeight: measuringHeight(held.value) }
+  )
+  const leaving = useLeavingCopy(quiet && !open)
   if (!open && shut) return null
   /**
    * Whether it listens for its content's layout. On a phone a layout event
@@ -392,66 +427,85 @@ export function Expanding({
    * It listens while it opens or shuts, or eases its own height.
    */
   const listens = web || resizes || clipped
+  const content = (
+    <Animated.View
+      ref={inner}
+      onLayout={
+        listens
+          ? event => {
+              const { width, height } = event.nativeEvent.layout
+              // Not drawn at all, as on a page hidden behind another: it
+              // has no height to ease from or to.
+              if (width === 0 && height === 0) return
+              const was = laidOut.current
+              laidOut.current = height
+              natural.value = height
+              waiting.current?.()
+              if (!resizes) return
+              if (byKey) {
+                if (was === height) return
+                if (pinned.current) pending.current = height
+                else if (settled.current && !fixed.current) return
+                else if (
+                  was !== undefined &&
+                  (easing.current ||
+                    settled.current ||
+                    easedOn.current !== keyed.current)
+                ) {
+                  if (!fixed.current) held.value = was
+                  fixed.current = true
+                  ease(height)
+                } else {
+                  // Opening or shutting, it takes a height of its own at once.
+                  easedOn.current = keyed.current
+                  fixed.current = true
+                  held.value = height
+                }
+                return
+              }
+              if (!settled.current || was === undefined) {
+                held.value = height
+                return
+              }
+              // It only moved: it is at this height, or on its way there.
+              if (was === height) return
+              // Open and settled: ease from the height it shows to the new one.
+              ease(height)
+            }
+          : undefined
+      }
+    >
+      {shown.current}
+    </Animated.View>
+  )
   return (
     <Animated.View
       ref={ref}
       testID={testID}
+      {...(quiet && outOfReach(!open))}
+      {...leaving}
       onLayout={onLayout}
       style={[
         style,
         (clipped || resizing || pin !== null) && clipping,
         pin !== null && pinnedAt(pin),
-        sized
+        sized,
+        quiet && !open && { pointerEvents: 'none' }
       ]}
     >
-      <Animated.View
-        ref={inner}
-        onLayout={
-          listens
-            ? event => {
-                const { width, height } = event.nativeEvent.layout
-                // Not drawn at all, as on a page hidden behind another: it
-                // has no height to ease from or to.
-                if (width === 0 && height === 0) return
-                const was = laidOut.current
-                laidOut.current = height
-                natural.value = height
-                if (!resizes) return
-                if (byKey) {
-                  if (was === height) return
-                  if (pinned.current) pending.current = height
-                  else if (settled.current && !fixed.current) return
-                  else if (
-                    was !== undefined &&
-                    (easing.current ||
-                      settled.current ||
-                      easedOn.current !== keyed.current)
-                  ) {
-                    if (!fixed.current) held.value = was
-                    fixed.current = true
-                    ease(height)
-                  } else {
-                    // Opening or shutting, it takes a height of its own at once.
-                    easedOn.current = keyed.current
-                    fixed.current = true
-                    held.value = height
-                  }
-                  return
-                }
-                if (!settled.current || was === undefined) {
-                  held.value = height
-                  return
-                }
-                // It only moved: it is at this height, or on its way there.
-                if (was === height) return
-                // Open and settled: ease from the height it shows to the new one.
-                ease(height)
-              }
-            : undefined
-        }
-      >
-        {shown.current}
-      </Animated.View>
+      {resizes && measuring != null ? (
+        <Animated.View
+          style={[
+            measuring,
+            pin !== null && { height: measuringHeight(pin) },
+            roomy
+          ]}
+        >
+          {content}
+        </Animated.View>
+      ) : (
+        content
+      )}
     </Animated.View>
   )
 }
@@ -496,6 +550,39 @@ export const clipping = clippingOn(Platform.OS)
 export const leastHeightOn = (os: typeof Platform.OS): number =>
   os === 'web' ? 0 : 0.1
 export const LEAST_HEIGHT = leastHeightOn(Platform.OS)
+
+/** How far past its content `measuringOn` clips: beyond any shadow. */
+const CLIP_ROOM = 48
+
+/**
+ * With `resize`, what stands between it and its content. It is drawn at a set
+ * height once settled as well, where a phone would lay a text out no taller
+ * (`clippingOn`): one that comes to need another line would lose it, and the
+ * height it needs would never be known. A view that scrolls lays its content
+ * out as tall as it is. That one clips too, so its edges are put well outside
+ * the content's, for a button in it to keep its shadow.
+ */
+export const measuringOn = (os: typeof Platform.OS): ViewStyle | undefined =>
+  os === 'web'
+    ? undefined
+    : {
+        overflow: 'scroll',
+        margin: -CLIP_ROOM,
+        padding: CLIP_ROOM,
+        pointerEvents: 'box-none'
+      }
+const measuring = measuringOn(Platform.OS)
+
+/**
+ * The least height of the view of `measuringOn`, which clips: that of what is
+ * drawn at `held`, with the room around it. It would otherwise be as low as a
+ * shorter new content at once, and cut off the old one, which a
+ * `StateCrossFade` lays over it, while that still fades.
+ */
+export function measuringHeight(held: number): number {
+  'worklet'
+  return Math.max(held, 0) + 2 * CLIP_ROOM
+}
 
 /** One item of `useKept`: shut while it collapses after it was taken away. */
 export interface Kept<T> {
