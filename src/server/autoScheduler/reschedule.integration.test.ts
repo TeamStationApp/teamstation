@@ -138,12 +138,12 @@ describe('rescheduling published games', function () {
     ).equals(200)
     expect((await listed()).map(game => game.reason)).deep.equals(['declined'])
     // Of one season alone where it is named, as the current app names it.
-    const { season_id: seasonId } = await w.fx.f.h.db
-      .selectFrom('divisions')
-      .select('season_id')
-      .where('id', '=', w.fx.f.divisionA)
-      .executeTakeFirstOrThrow()
-    expect(await listed(`?seasonId=${seasonId}`)).deep.equals(await listed())
+    // The division is in no season, until it is put in the league's.
+    expect(await listed('?seasonId=none')).deep.equals(await listed())
+    const divisions = w.fx.f.h.db.updateTable('divisions')
+    const inSeason = divisions.set({ season_id: 'szn_autoScheduler' })
+    await inSeason.where('id', '=', w.fx.f.divisionA).execute()
+    expect((await listed('?seasonId=szn_autoScheduler')).length).equals(1)
     for (const other of ['szn_other', 'none'])
       expect(await listed(`?seasonId=${other}`)).deep.equals([])
     expect(await attention()).equals(1)

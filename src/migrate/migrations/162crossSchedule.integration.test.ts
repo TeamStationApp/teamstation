@@ -41,12 +41,12 @@ describe('cross schedule migration', function () {
          values ('lea_a', '{div_a}')`
     )
     await pool.query(
-      `insert into users (id, "legacyId", display_name)
-         values ('usr_a', 'usr_a', 'A')`
+      `insert into users (id, display_name)
+         values ('usr_1111111111111111111112', 'A')`
     )
     await pool.query(
       `insert into schedule_previews (id, league_id, created_by, mode, input)
-         values ('spv_a', 'lea_a', 'usr_a', 'full', '{}')`
+         values ('spv_a', 'lea_a', 'usr_1111111111111111111112', 'full', '{}')`
     )
   })
   after(async () => {
