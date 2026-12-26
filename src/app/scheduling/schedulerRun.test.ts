@@ -339,7 +339,9 @@ describe('the run of a league’s next schedule', () => {
       const { client } = server()
       const sent: boolean[] = []
       const held: Array<(fails: boolean) => void> = []
-      client.saveCrossSchedule = async (_id, run) => {
+      client.saveCrossSchedule = async (_id, run, seasonId) => {
+        // The season on show, by which the server keeps the others' groups.
+        expect(seasonId).equals('szn_now')
         sent.push(run.countInBoth)
         await new Promise<void>((resolve, reject) => {
           held.push(fails => {

@@ -182,7 +182,9 @@ async function saveChanges(
     const { edits } = entry
     entry.dirty = false
     try {
-      await client.saveCrossSchedule(leagueId, savedRun(entry.state))
+      // With the season on show: the server keeps the groups of the others.
+      const { seasonId } = entry.state
+      await client.saveCrossSchedule(leagueId, savedRun(entry.state), seasonId)
     } catch {
       // Sent again with the next change, one made meanwhile included, or when
       // the run is next read.
