@@ -1174,6 +1174,11 @@ function AddGameSheet({
   const name = (id: string | undefined): string =>
     preview.teams.find(team => team.id === id)?.name ?? 'Choose'
   const field = preview.fields.find(item => item.id === fieldId)
+  // Only the fields a game's division selected take its games.
+  const offers = (id: string, inDivision: string): boolean =>
+    preview.divisions
+      .find(item => item.id === inDivision)
+      ?.fieldIds?.includes(id) ?? true
   const ready =
     division != null &&
     homeTeamId != null &&
@@ -1259,6 +1264,10 @@ function AddGameSheet({
               setDivisionId(id)
               setHomeTeamId(undefined)
               setAwayTeamId(undefined)
+              if (fieldId != null && !offers(fieldId, id)) {
+                setFieldId(undefined)
+                setSize(undefined)
+              }
             }
           }))}
           onClose={() => {
@@ -1288,14 +1297,8 @@ function AddGameSheet({
       {picking === 'field' && (
         <ChoiceSheet
           title="Field"
-          // Only the fields the game's division selected take its games.
           choices={preview.fields
-            .filter(
-              item =>
-                preview.divisions
-                  .find(each => each.id === divisionId)
-                  ?.fieldIds?.includes(item.id) ?? true
-            )
+            .filter(item => offers(item.id, divisionId))
             .map(item => ({
               label: placeLabel(item),
               onPress: () => {
