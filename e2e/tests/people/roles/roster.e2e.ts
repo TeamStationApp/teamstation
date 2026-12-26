@@ -171,7 +171,7 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
       await cardColumn(admin, size, ids.teamAName),
       `${size.width} wide`
     ).deep.equals({
-      parts: ['1st Place', 'settings'],
+      parts: ['1st Place', 'Team', 'settings'],
       overlaps: [],
       brokenWords: []
     })

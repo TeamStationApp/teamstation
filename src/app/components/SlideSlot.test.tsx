@@ -4,7 +4,13 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Text } from 'react-native'
+import { type SharedValue, useSharedValue } from 'react-native-reanimated'
 
+import {
+  type FrameClock,
+  installFrameClock,
+  realFramesDone
+} from '../../test/frameClock'
 import { SlideSlot } from './SlideSlot'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
@@ -159,5 +165,99 @@ describe('SlideSlot', function () {
       </SlideSlot>
     )
     expect(outer().style.alignSelf).equals('flex-start')
+  })
+
+  describe('with a height, an open margin and a progress of its host', function () {
+    let clock: FrameClock | undefined
+    let progress: SharedValue<number>
+    afterEach(() => {
+      clock?.restore()
+      clock = undefined
+    })
+    function Host({ shown }: { shown: boolean }): React.ReactElement {
+      progress = useSharedValue(shown ? 1 : 0)
+      return (
+        <SlideSlot
+          shown={shown}
+          width={48}
+          height={40}
+          openMargin={-8}
+          progress={progress}
+        >
+          <Text>box</Text>
+        </SlideSlot>
+      )
+    }
+    const height = (): number => parseFloat(outer().style.height)
+    const inReach = (): boolean =>
+      outer().getAttribute('aria-hidden') !== 'true' &&
+      !outer().hasAttribute('inert')
+    const step = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock!.advance(ms)
+      })
+    }
+    /** All three are one share of their open size, which the host reads. */
+    function together(): number {
+      const share = width() / 48
+      expect(share).within(0, 1)
+      expect(height()).closeTo(40 * share, 0.01)
+      expect(margin()).closeTo(-8 * share, 0.01)
+      expect(progress.value).closeTo(share, 0.0001)
+      return share
+    }
+
+    it('moves its height and margin with its width, from where it is, and its host with them', async function () {
+      await prefer(false)
+      await render(<Host shown={false} />)
+      expect(together()).equals(0)
+      expect(child()).equals(false)
+      await act(realFramesDone)
+      clock = installFrameClock(performance.now())
+      await render(<Host shown />)
+      expect(together()).equals(0)
+      const opening: number[] = []
+      for (let at = 0; at < 208; at += 16) {
+        await step(16)
+        opening.push(together())
+      }
+      expect(opening).deep.equals([...opening].sort((a, b) => a - b))
+      expect(opening[4]).greaterThan(0).and.lessThan(1)
+      await step(16)
+      expect(together()).equals(1)
+      // Closing, its child is out of reach at once, and turned on again it
+      // goes on from where it is.
+      await render(<Host shown={false} />)
+      expect(inReach()).equals(false)
+      await step(64)
+      const part = together()
+      expect(part).greaterThan(0).and.lessThan(1)
+      await render(<Host shown />)
+      expect(together()).equals(part)
+      expect(inReach()).equals(true)
+      await step(16)
+      expect(together()).within(part, 1)
+      await step(240)
+      expect(together()).equals(1)
+      await render(<Host shown={false} />)
+      await step(96)
+      expect(child()).equals(true)
+      await step(112)
+      expect(together()).equals(0)
+      await wait(0)
+      expect(child()).equals(false)
+    })
+
+    it('is whole at once under Reduce Motion, and only fades', async function () {
+      await prefer(true)
+      await render(<Host shown={false} />)
+      await render(<Host shown />)
+      await wait(20)
+      expect(together()).equals(1)
+      const fading = parseFloat(outer().style.opacity)
+      expect(fading).greaterThan(0).and.lessThan(1)
+      await wait(300)
+      expect(outer().style.opacity).equals('1')
+    })
   })
 })

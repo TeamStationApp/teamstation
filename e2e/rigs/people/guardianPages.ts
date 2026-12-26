@@ -458,8 +458,7 @@ export interface CardColumn {
 }
 
 /**
- * The team card's right-hand column at `size`: what it holds, top to
- * bottom; which of those, and the team's name, overlap; and which words of
+ * The team card's controls at `size`: what they hold, in the page's order; which of those, and the team's name, overlap; and which words of
  * the name are broken across lines. The session is left at `size`.
  */
 export async function cardColumn(
@@ -483,18 +482,22 @@ export async function cardColumn(
       ...(words === null ? scene : words).querySelectorAll('div')
     ].find(node => node.children.length === 0 && node.textContent === team)
     if (name === undefined) throw new Error('No team name')
-    // A manager's place badge sits just before the column, beside the gear.
-    const before = end.previousElementSibling
-    const badge =
-      before !== null && String(before.textContent).endsWith(' Place')
-        ? [before]
-        : []
+    // Each pill's own box, and the gear's disc: the box around a pill may be
+    // empty or reach over the name, and the gear's target lies over a pill.
+    const pieces = [
+      ...end.querySelectorAll(
+        '[data-testid="settings-pill-badge"], [role="button"]'
+      )
+    ]
     const boxes = [
       { label: 'name', rect: name.getBoundingClientRect() },
-      ...[...badge, ...end.children].map(child => ({
-        label: String(child.textContent),
-        rect: child.getBoundingClientRect()
-      }))
+      ...pieces.map(piece => {
+        const gear = piece.closest('[data-testid="team-card-gear"]') !== null
+        return {
+          label: String(piece.textContent),
+          rect: (gear ? piece.children[0] : piece).getBoundingClientRect()
+        }
+      })
     ]
     const overlaps: string[] = []
     boxes.forEach((a, i) => {
