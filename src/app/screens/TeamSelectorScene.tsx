@@ -1,14 +1,44 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ScrollView, Text, useWindowDimensions, View } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import { localityLabel } from '../../common/locality'
+import { OPEN_SIDE_NAME } from '../../common/openSides'
 import type { PublicGroup, SearchRow } from '../../common/publicGroups'
-import { Button, TextField } from '../components'
-import { ListRow } from '../components/ListRow'
+import { Button } from '../components'
+import { Fading, FadingReveal } from '../components/FadingText'
+import { GroupSearchCard } from '../components/GroupSearchCard'
+import { useKeyboardControllerHeld } from '../components/keyboardControllerOwner'
+import { ListRow, useRowsOnScreen } from '../components/ListRow'
 import { PickerScene } from '../components/PickerScene'
+import { useMovedTransition } from '../components/presenceMotion'
+import {
+  Reveal,
+  Settling,
+  SettlingView,
+  useLeaving
+} from '../components/Reveal'
+import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { PlaceholderTeamForm, type TeamChoice } from './PlaceholderTeamForm'
+import { type SideChoice, TBD } from './gameDraft'
+import { PlaceholderTeamForm } from './PlaceholderTeamForm'
+import { dismissKeyboard } from './SearchDock'
+import {
+  SEARCH_FIELD_GAP,
+  SearchFieldClearance,
+  SearchFieldDock,
+  searchFieldOnTop
+} from './SearchFieldDock'
+
+/** How long typing pauses before the search is asked. */
+const SEARCH_PAUSE_MS = 500
+/** The widest the scene's column is drawn, in rem. */
+const COLUMN_REM = 36
+
+const rowKey = (row: SearchRow): string => row.id
 
 export interface TeamSelectorAnchor {
   teamId?: string
@@ -29,9 +59,71 @@ export function teamRowContext(row: SearchRow): string {
 }
 
 /**
+ * One team of the list, in a card of its own. Memoized: a key typed in the
+ * search draws none of the cards on show again.
+ */
+const TeamResult = React.memo(function TeamResult({
+  row,
+  shown,
+  appear,
+  unseen,
+  selected,
+  disabled,
+  layout,
+  onChoose,
+  onGone
+}: {
+  row: SearchRow
+  shown: boolean
+  appear: boolean
+  /** Too far down to be seen as it goes, which it then does at once. */
+  unseen: boolean
+  selected: boolean
+  disabled: boolean
+  layout: BaseAnimationBuilder | undefined
+  onChoose: (row: SearchRow) => void
+  onGone: (key: string) => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <Reveal
+      shown={shown}
+      appear={appear}
+      leavesAtOnce={unseen}
+      layout={layout}
+      style={styles.result}
+      onGone={() => {
+        onGone(rowKey(row))
+      }}
+    >
+      <GroupSearchCard
+        testID={`team-result-${row.id}`}
+        accessibilityLabel={`Choose ${row.name}`}
+        selected={selected}
+        disabled={disabled}
+        group={row}
+        context={teamRowContext(row)}
+        detailTestID={`team-staff-${row.id}`}
+        detail={
+          row.staffNames == null || row.staffNames.length === 0
+            ? undefined
+            : row.staffNames.join(', ')
+        }
+        onPress={() => {
+          onChoose(row)
+        }}
+      />
+    </Reveal>
+  )
+})
+
+/**
  * Choose a team for one side of a game, in a scene of its own that slides up
- * over the game: suggestions before a search, any team after one, and a
- * placeholder last. Closing it changes nothing.
+ * over the game: TBD first where the side may be left open, suggestions
+ * before a search, any team after one, and a placeholder last. The search is
+ * Search's own field: under the title in a browser, docked at the bottom on a
+ * phone or tablet. Closing it changes nothing; hidden, it loads nothing and
+ * chooses nothing while it slides back down.
  */
 export function TeamSelectorScene({
   client,
@@ -39,8 +131,12 @@ export function TeamSelectorScene({
   anchor,
   excludeIds,
   currentId,
+  currentIsTbd = false,
   custodians,
   custodianNote,
+  allowTbd = false,
+  visible = true,
+  onDismiss,
   onChoose,
   onClose
 }: {
@@ -50,74 +146,90 @@ export function TeamSelectorScene({
   excludeIds: string[]
   /** The team this side holds now, marked where it is listed. */
   currentId?: string
+  /** The side is TBD now: its row is the one marked. */
+  currentIsTbd?: boolean
   /** Who may keep a new placeholder, best first; empty when nobody may. */
   custodians: PublicGroup[]
   /** Said in place of the placeholder row's detail while it cannot be used. */
   custodianNote?: string
-  onChoose: (choice: TeamChoice) => void
+  /** The side may be left TBD, its team chosen later. */
+  allowTbd?: boolean
+  /** Whether it is up; off, it leaves the way it came (`useKeptModal`). */
+  visible?: boolean
+  onDismiss?: () => void
+  onChoose: (choice: SideChoice) => void
   onClose: () => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const insets = useInsets()
+  const window = useWindowDimensions()
+  // On Android the keyboard controller must be on before the modal shows,
+  // or the dock cannot ride the keyboard there.
+  const held = useKeyboardControllerHeld()
   const [query, setQuery] = useState('')
-  const [rows, setRows] = useState<SearchRow[]>()
+  const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
+  // The teams last answered, and the search they answer: they stay on show
+  // until another answers.
+  const [answer, setAnswer] = useState<{ query: string; rows: SearchRow[] }>()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [placing, setPlacing] = useState(false)
   const [choosing, setChoosing] = useState(false)
   // A team that answers after the scene has closed was not chosen.
-  const open = useRef(true)
-  useEffect(() => {
-    open.current = true
-    return () => {
+  const open = useRef(visible)
+  open.current = visible
+  useEffect(
+    () => () => {
       open.current = false
-    }
-  }, [])
-  const searching = query.trim() !== ''
+    },
+    []
+  )
+  const asked = useDebouncedValue(query.trim(), SEARCH_PAUSE_MS)
   const { teamId, divisionId } = anchor
   const suggesting = teamId != null || divisionId != null
   useEffect(() => {
+    if (!visible) return
     let active = true
     setError('')
-    setRows(undefined)
-    if (!searching && !suggesting) {
-      setRows([])
+    if (asked === '' && !suggesting) {
+      setAnswer({ query: asked, rows: [] })
       return
     }
-    const load = async (): Promise<SearchRow[]> =>
-      searching
-        ? await client.discoverGroups('team', query.trim())
-        : await client.relatedTeams({
+    const load =
+      asked === ''
+        ? client.relatedTeams({
             ...(teamId == null ? {} : { teamId }),
             ...(divisionId == null ? {} : { divisionId })
           })
-    const timer = setTimeout(
-      () => {
-        load().then(
-          found => {
-            if (active) setRows(found)
-          },
-          () => {
-            if (active) setError('Teams could not load. Try searching again.')
-          }
-        )
+        : client.discoverGroups('team', asked)
+    load.then(
+      rows => {
+        if (active) setAnswer({ query: asked, rows })
       },
-      searching ? 250 : 0
+      () => {
+        if (active) setError('Teams could not load. Try searching again.')
+      }
     )
     return () => {
       active = false
-      clearTimeout(timer)
     }
-  }, [client, query, searching, suggesting, teamId, divisionId, retry])
-  const shown = [
-    ...new Map(
-      (rows ?? [])
-        .filter(row => row.kind === 'team' && !excludeIds.includes(row.id))
-        .map(row => [row.id, row])
-    ).values()
-  ]
+  }, [client, visible, asked, suggesting, teamId, divisionId, retry])
+  const shown = useMemo(
+    () => [
+      ...new Map(
+        (answer?.rows ?? [])
+          .filter(row => row.kind === 'team' && !excludeIds.includes(row.id))
+          .map(row => [row.id, row])
+      ).values()
+    ],
+    [answer, excludeIds]
+  )
+  const rows = useLeaving(shown, rowKey, false, useRowsOnScreen())
+  const handleGone = rows.gone
+  const listed = shown.length > 0
   const choose = async (row: SearchRow): Promise<void> => {
-    if (choosing) return
+    if (choosing || !open.current) return
     setChoosing(true)
     setError('')
     try {
@@ -125,7 +237,8 @@ export function TeamSelectorScene({
       if (open.current)
         onChoose({
           group: detail.group,
-          canManage: detail.canManage || detail.canManagePeople === true
+          canManage: detail.canManage || detail.canManagePeople === true,
+          custodian: detail.custodian
         })
     } catch (caught) {
       if (open.current)
@@ -136,119 +249,238 @@ export function TeamSelectorScene({
       if (open.current) setChoosing(false)
     }
   }
+  const chooseNow = useRef(choose)
+  chooseNow.current = choose
+  const chooseRow = useCallback((row: SearchRow): void => {
+    chooseNow.current(row).catch(() => undefined)
+  }, [])
+  const use = (choice: SideChoice): void => {
+    if (open.current) onChoose(choice)
+  }
   const custodian = custodians[0]
+  const answered = answer?.query ?? asked
+  const suggested = suggesting && answered === ''
+  const loading = answer == null && error === ''
+  const unmatched = answer != null && answered !== '' && !listed
+  const moved = useMovedTransition(
+    `${suggested} ${error} ${loading} ${unmatched} ${shown.map(rowKey).join(' ')}`
+  )
+  const arrangement = useMemo(
+    () => JSON.stringify([answer, error]),
+    [answer, error]
+  )
+  const gap = theme.rem(0.75)
+  const top = searchFieldOnTop()
+  const field = (
+    <SearchField
+      testID="team-selector-search"
+      placeholder="Search all teams"
+      value={query}
+      onChangeText={setQuery}
+      autoCapitalize="words"
+    />
+  )
+  // The dock is as wide as the app's content, the scene's column narrower:
+  // the field lines up with the rows.
+  const dockSide =
+    theme.rem(1) +
+    Math.max(
+      0,
+      (Math.min(window.width, theme.rem(theme.maxContentWidthRem)) -
+        theme.rem(COLUMN_REM)) /
+        2
+    )
+  const list = (
+    <Settling arrangement={arrangement}>
+      {top && <View style={styles.topField}>{field}</View>}
+      <ScrollView
+        style={styles.body}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        {...(top
+          ? {}
+          : {
+              onScrollBeginDrag: dismissKeyboard,
+              automaticallyAdjustKeyboardInsets: true
+            })}
+      >
+        {allowTbd && (
+          <ListRow
+            testID="team-tbd"
+            title={OPEN_SIDE_NAME}
+            subtitle="Choose the team later"
+            emblemIcon="groups"
+            selected={currentIsTbd}
+            disabled={choosing}
+            onPress={() => {
+              use(TBD)
+            }}
+          />
+        )}
+        <Reveal testID="team-suggested" shown={suggested} gapBefore={gap}>
+          <Text style={styles.section}>Suggested</Text>
+        </Reveal>
+        <FadingReveal
+          testID="team-error"
+          id={error}
+          shown={error !== ''}
+          gapBefore={gap}
+        >
+          <SettlingView style={styles.lines}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+            <Button
+              label="Retry"
+              kind="secondary"
+              onPress={() => {
+                setRetry(value => value + 1)
+              }}
+            />
+          </SettlingView>
+        </FadingReveal>
+        <Reveal testID="team-loading" shown={loading} gapBefore={gap}>
+          <Text style={styles.hint}>Loading teams…</Text>
+        </Reveal>
+        <FadingReveal
+          testID="team-unmatched"
+          id={answered}
+          shown={unmatched}
+          gapBefore={gap}
+        >
+          <Text style={styles.hint}>No teams match “{answered}”.</Text>
+        </FadingReveal>
+        <Reveal testID="team-results" shown={listed} gapBefore={gap}>
+          <SettlingView style={styles.results}>
+            {rows.entries.map(
+              ({ key, item: row, shown: kept, joined, unseen }) => (
+                <TeamResult
+                  key={key}
+                  row={row}
+                  shown={kept}
+                  appear={joined}
+                  unseen={unseen}
+                  selected={row.id === currentId}
+                  disabled={choosing}
+                  layout={moved}
+                  onChoose={chooseRow}
+                  onGone={handleGone}
+                />
+              )
+            )}
+          </SettlingView>
+        </Reveal>
+        <Animated.View layout={moved}>
+          <SettlingView>
+            <ListRow
+              testID="team-create-placeholder"
+              title="Create Placeholder Team"
+              subtitle={
+                custodianNote ??
+                (custodian == null
+                  ? 'You need to manage a team or division to create a placeholder.'
+                  : 'A team that is not on TeamStation yet')
+              }
+              subtitleNumberOfLines={2}
+              emblemIcon="groups"
+              fadesText
+              onPress={
+                custodian == null || custodianNote != null
+                  ? undefined
+                  : () => {
+                      // The search's keyboard goes with its own animation,
+                      // rather than standing over a form that has not asked
+                      // for it.
+                      dismissKeyboard()
+                      setPlacing(true)
+                    }
+              }
+            />
+          </SettlingView>
+        </Animated.View>
+        {!top && (
+          <SearchFieldClearance dockHeight={dockHeight} under={insets.bottom} />
+        )}
+      </ScrollView>
+      {!top && (
+        <SearchFieldDock
+          active={visible}
+          bottom={insets.bottom + SEARCH_FIELD_GAP}
+          side={{ left: dockSide, right: dockSide }}
+          field={field}
+          onHeight={setDockHeight}
+        />
+      )}
+    </Settling>
+  )
+  const form = placing && custodian != null
+  if (!held) return <></>
   return (
     <PickerScene
+      visible={visible}
       title={title}
       cancelLabel="Cancel team selector"
       testID="team-selector"
+      fills
+      onDismiss={onDismiss}
       onClose={onClose}
     >
-      {placing && custodian != null ? (
-        <PlaceholderTeamForm
-          client={client}
-          custodian={custodian}
-          onUse={onChoose}
-          onCancel={() => {
-            setPlacing(false)
-          }}
-        />
-      ) : (
-        <>
-          <TextField
-            label="Search all teams"
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Team name, city or state"
-          />
-          {!searching && suggesting && (
-            <Text style={styles.section}>Suggested</Text>
-          )}
-          {error !== '' && (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error}
-              </Text>
-              <Button
-                label="Retry"
-                kind="secondary"
-                onPress={() => {
-                  setRetry(value => value + 1)
-                }}
-              />
-            </>
-          )}
-          {rows == null && error === '' && (
-            <Text style={styles.hint}>Loading teams…</Text>
-          )}
-          {searching && rows != null && shown.length === 0 && (
-            <Text style={styles.hint}>No teams match “{query.trim()}”.</Text>
-          )}
-          <View style={styles.list}>
-            {shown.map((row, index) => (
-              <View key={row.id} style={index > 0 ? styles.divider : undefined}>
-                <ListRow
-                  testID={`team-result-${row.id}`}
-                  accessibilityLabel={`Choose ${row.name}`}
-                  selected={row.id === currentId}
-                  disabled={choosing}
-                  group={{
-                    kind: 'team',
-                    id: row.id,
-                    name: row.name,
-                    uri: row.imageUrl
-                  }}
-                  title={row.name}
-                  subtitle={
-                    teamRowContext(row) === '' ? undefined : teamRowContext(row)
-                  }
-                  subtitleNumberOfLines={2}
-                  detailTestID={`team-staff-${row.id}`}
-                  detail={
-                    row.staffNames == null || row.staffNames.length === 0
-                      ? undefined
-                      : row.staffNames.join(', ')
-                  }
-                  onPress={() => {
-                    choose(row).catch(() => undefined)
-                  }}
-                />
-              </View>
-            ))}
-          </View>
-          <ListRow
-            title="Create Placeholder Team"
-            subtitle={
-              custodianNote ??
-              (custodian == null
-                ? 'You need to manage a team or division to create a placeholder.'
-                : 'A team that is not on TeamStation yet')
-            }
-            subtitleNumberOfLines={2}
-            emblemIcon="groups"
-            onPress={
-              custodian == null || custodianNote != null
-                ? undefined
-                : () => {
-                    setPlacing(true)
-                  }
-            }
-          />
-        </>
-      )}
+      <Fading
+        testID={form ? 'team-selector-form' : 'team-selector-list'}
+        id={form ? 'form' : 'list'}
+        style={styles.body}
+      >
+        {form ? (
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+          >
+            <PlaceholderTeamForm
+              client={client}
+              custodian={custodian}
+              onUse={use}
+              onCancel={() => {
+                setPlacing(false)
+              }}
+            />
+            {!top && <View style={{ height: insets.bottom }} />}
+          </ScrollView>
+        ) : (
+          list
+        )}
+      </Fading>
     </PickerScene>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  body: { flex: 1 },
+  topField: {
+    width: '100%',
+    maxWidth: theme.rem(COLUMN_REM),
+    alignSelf: 'center',
+    paddingHorizontal: theme.rem(1),
+    paddingTop: theme.rem(1)
+  },
+  content: {
+    width: '100%',
+    maxWidth: theme.rem(COLUMN_REM),
+    alignSelf: 'center',
+    padding: theme.rem(1),
+    gap: theme.rem(0.75)
+  },
   section: {
     fontSize: theme.rem(0.875),
     color: theme.secondaryTextColor,
     fontFamily: theme.semiBoldTextFont,
     textTransform: 'uppercase'
   },
-  list: {},
-  divider: { borderTopWidth: 1, borderTopColor: theme.defaultBorderColor },
+  lines: { gap: theme.rem(0.75) },
+  // Each card brings the gap above it, which comes and goes with it; above
+  // the first is the column's own.
+  results: { marginTop: -theme.rem(1) },
+  result: { paddingTop: theme.rem(1) },
   hint: {
     fontSize: theme.rem(0.875),
     lineHeight: theme.rem(1.35),

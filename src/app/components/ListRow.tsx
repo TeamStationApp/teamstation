@@ -1,10 +1,17 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useLayoutEffect, useRef } from 'react'
+import {
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View
+} from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge, type BadgeTone } from './Badge'
 import { ButtonIcon } from './ButtonIcon'
 import { Emblem } from './Emblem'
+import { Fading, FadingText } from './FadingText'
 import { GroupEmblem, type GroupEmblemProps } from './GroupEmblem'
 import type { IconName } from './Icon'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
@@ -77,6 +84,13 @@ export interface ListRowProps {
   trailing?: string
   /** Sits where a badge would, ahead of the chevron. */
   end?: React.ReactNode
+  /**
+   * Its title and subtitle cross-fade in place when they change
+   * (`FadingText`), its height easing where the subtitle may wrap. It is then
+   * one element whether or not it opens anything, its chevron fading in and
+   * out.
+   */
+  fadesText?: boolean
   onPress?: () => void
   /** False for a row that opens on a tap but draws no chevron. */
   chevron?: boolean
@@ -104,10 +118,35 @@ export function ListRow(props: ListRowProps): React.ReactElement {
     badgeTone,
     trailing,
     end,
+    fadesText = false,
     onPress
   } = props
   const theme = useTheme()
   const styles = getListRowStyles(theme)
+  const titleProps = {
+    style: [
+      styles.title,
+      props.keepTitle === true && styles.keptTitle,
+      props.muted === true && styles.muted
+    ],
+    numberOfLines: props.titleNumberOfLines ?? 1
+  }
+  const subtitleProps = {
+    id: props.subtitleID,
+    style: [styles.subtitle, props.muted === true && styles.muted],
+    numberOfLines: subtitleNumberOfLines
+  }
+  const drawsChevron = onPress != null && props.chevron !== false
+  const chevron = (
+    <ButtonIcon
+      name="chevron_right"
+      color={
+        props.muted === true
+          ? theme.tertiaryTextColor
+          : theme.secondaryTextColor
+      }
+    />
+  )
 
   const content = (
     <>
@@ -127,25 +166,22 @@ export function ListRow(props: ListRowProps): React.ReactElement {
           )
         ))}
       <View style={props.keepTitle === true ? styles.keptText : styles.text}>
-        <Text
-          style={[
-            styles.title,
-            props.keepTitle === true && styles.keptTitle,
-            props.muted === true && styles.muted
-          ]}
-          numberOfLines={props.titleNumberOfLines ?? 1}
-        >
-          {title}
-        </Text>
-        {subtitle != null && (
-          <Text
-            id={props.subtitleID}
-            style={[styles.subtitle, props.muted === true && styles.muted]}
-            numberOfLines={subtitleNumberOfLines}
-          >
-            {subtitle}
-          </Text>
+        {fadesText ? (
+          <FadingText {...titleProps}>{title}</FadingText>
+        ) : (
+          <Text {...titleProps}>{title}</Text>
         )}
+        {subtitle != null &&
+          (fadesText ? (
+            <FadingText
+              {...subtitleProps}
+              resizes={subtitleNumberOfLines !== 1}
+            >
+              {subtitle}
+            </FadingText>
+          ) : (
+            <Text {...subtitleProps}>{subtitle}</Text>
+          ))}
         {props.detail != null && (
           <Text
             style={[styles.subtitle, props.muted === true && styles.muted]}
@@ -164,34 +200,47 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       )}
       {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
       {end}
-      {onPress != null && props.chevron !== false && (
-        <ButtonIcon
-          name="chevron_right"
-          color={
-            props.muted === true
-              ? theme.tertiaryTextColor
-              : theme.secondaryTextColor
-          }
-        />
+      {fadesText ? (
+        <Fading id={drawsChevron ? 'chevron' : null}>{chevron}</Fading>
+      ) : (
+        drawsChevron && chevron
       )}
     </>
   )
 
-  if (onPress == null) return <View style={styles.row}>{content}</View>
+  const opens = onPress != null
+  // A browser's button role draws a `<button>`, another element than the
+  // `<div>` of a row that opens nothing: its texts would be mounted again,
+  // and jump, as it comes to open something. So there a row that fades keeps
+  // its `<div>`, and is told its role here.
+  const attributed = fadesText && Platform.OS === 'web'
+  const root = useRef<React.ComponentRef<typeof View>>(null)
+  useLayoutEffect(() => {
+    if (!attributed) return
+    const node = root.current as unknown as HTMLElement
+    if (opens) node.setAttribute('role', 'button')
+    else node.removeAttribute('role')
+  }, [attributed, opens])
+
+  if (!opens && !fadesText) return <View style={styles.row}>{content}</View>
 
   return (
     <Pressable
+      ref={root}
       testID={props.testID}
-      accessibilityRole="button"
-      aria-selected={props.selected}
-      accessibilityState={{
-        disabled: props.disabled,
-        selected: props.selected
-      }}
-      disabled={props.disabled}
+      accessibilityRole={opens && !attributed ? 'button' : undefined}
+      aria-selected={opens ? props.selected : undefined}
+      accessibilityState={
+        opens
+          ? { disabled: props.disabled, selected: props.selected }
+          : undefined
+      }
+      disabled={!opens || props.disabled}
       accessibilityLabel={
-        props.accessibilityLabel ??
-        (subtitle == null ? title : `${title}, ${subtitle}`)
+        !opens
+          ? undefined
+          : (props.accessibilityLabel ??
+            (subtitle == null ? title : `${title}, ${subtitle}`))
       }
       accessibilityHint={props.accessibilityHint}
       aria-describedby={props.describedBy}
@@ -201,6 +250,21 @@ export function ListRow(props: ListRowProps): React.ReactElement {
       {content}
     </Pressable>
   )
+}
+
+/** The height of a row's tile, in rem. */
+const EMBLEM_REM = 2.5
+
+/**
+ * The most rows of a list that can be on screen at once: as many as the
+ * window is tall, each no shorter than its tile and its padding. A window
+ * whose height is not known yet bounds nothing.
+ */
+export function useRowsOnScreen(): number {
+  const theme = useTheme()
+  const { height } = useWindowDimensions()
+  const least = theme.rem(EMBLEM_REM + 2 * theme.cardContentInsetRem)
+  return height > 0 ? Math.ceil(height / least) : Infinity
 }
 
 /** A row's styles; exported for the kept title column's test. */
@@ -216,8 +280,8 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.highlightRowActiveBackground
   },
   emblem: {
-    width: theme.rem(2.5),
-    height: theme.rem(2.5),
+    width: theme.rem(EMBLEM_REM),
+    height: theme.rem(EMBLEM_REM),
     borderRadius: theme.rem(theme.radiusRem),
     backgroundColor: theme.containerBackgroundColor,
     alignItems: 'center',

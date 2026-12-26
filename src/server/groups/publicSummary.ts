@@ -9,6 +9,7 @@ import {
 } from '../../common/groupCreation'
 import { asLocality } from '../../common/locality'
 import { compareNames } from '../../common/nameOrder'
+import { OPEN_SIDE_NAME, wireSideId } from '../../common/openSides'
 import {
   asPlayingTimeRules,
   type PlayingTimeRules
@@ -33,6 +34,7 @@ import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
 import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
 import { gameIsLive } from '../games/gameLive'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
@@ -182,7 +184,15 @@ export async function discoverGroups(
     if (allowedIds.length === 0) return []
     lookup = lookup.where('id', 'in', allowedIds)
   }
-  if (kind === 'team') lookup = lookup.where('merged_into', 'is', null)
+  if (kind === 'team')
+    lookup = lookup
+      .where('merged_into', 'is', null)
+      // A person's own groups hold a division's placeholder, which is under the
+      // division for its roles alone, whatever it is named since. A search
+      // finds one once it is renamed.
+      .where(eb =>
+        eb.not(allowedIds == null ? isTbdPlaceholder() : isOpenSideTeam())
+      )
   if (query !== '') {
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%'
     lookup = lookup.where(eb =>
@@ -249,10 +259,11 @@ export async function publicGames(
   ref: GroupRef,
   actor?: Actor
 ): Promise<PublicGame[]> {
+  // An open side joins no team: it is TBD (`common/openSides.ts`).
   let query = db
     .selectFrom('games')
-    .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-    .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+    .leftJoin('teams as home', 'home.id', 'games.home_team_id')
+    .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .leftJoin(
       'teams as withdrawn',
       'withdrawn.id',
@@ -327,8 +338,14 @@ export async function publicGames(
     id: row.id,
     isUmpire: umpiring.has(row.id),
     videoCount: counts.get(row.id) ?? 0,
-    homeTeam: { id: row.home_team_id, name: row.homeName },
-    awayTeam: { id: row.away_team_id, name: row.awayName },
+    homeTeam: {
+      id: wireSideId(row.home_team_id),
+      name: row.homeName ?? OPEN_SIDE_NAME
+    },
+    awayTeam: {
+      id: wireSideId(row.away_team_id),
+      name: row.awayName ?? OPEN_SIDE_NAME
+    },
     divisionId: row.division_id,
     startAt: row.start_at.toISOString(),
     endAt: row.end_at?.toISOString() ?? null,
@@ -342,8 +359,8 @@ export async function publicGames(
     venue: row.venue,
     exhibition: row.exhibition,
     timezone: row.timezone,
-    homeTeamExternal: row.homeKind === 'external',
-    awayTeamExternal: row.awayKind === 'external',
+    homeTeamExternal: (row.homeKind ?? 'external') === 'external',
+    awayTeamExternal: (row.awayKind ?? 'external') === 'external',
     status: row.status,
     homeScore: row.home_score,
     awayScore: row.away_score,
@@ -575,8 +592,10 @@ export async function groupDetail(
       parentRefs.push({ kind: 'league', id: division.league_id })
     for (const row of await db
       .selectFrom('division_team_parents')
+      .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
       .select('team_id')
       .where('division_id', '=', ref.id)
+      .where(eb => eb.not(isOpenSideTeam()))
       .execute())
       childRefs.push({ kind: 'team', id: row.team_id })
     for (const row of await db

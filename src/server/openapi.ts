@@ -13,12 +13,14 @@ import {
   POSITION_CODES,
   STORED_EVENT_TYPES
 } from '../common/gumbo/reference'
+import { OPEN_SIDE_NAME } from '../common/openSides'
 import { MAX_LEGACY_CLIENT_HASHES } from '../common/passwordProtocol'
 import {
   JERSEY_MAX_LENGTH,
   PLAYER_NAME_MAX_LENGTH,
   PLAYER_POSITIONS
 } from '../common/playerSettings'
+import { OPEN_SIDES_FEATURE } from '../common/scoring/actions'
 import { PITCH_HEIGHTS, PITCH_SIDES } from '../common/scoring/pitchLocation'
 import { PITCH_TYPE_CODES } from '../common/scoring/pitchType'
 import {
@@ -1131,6 +1133,16 @@ const accountPaths = {
 }
 
 /**
+ * What every schedule and game answer says of a side whose team is not known
+ * yet (`common/openSides.ts`).
+ */
+const OPEN_SIDE_DOC =
+  "A game's side may be open: its team is not known yet. Every schedule and " +
+  "game answer gives an open side the team id `''` and the name `" +
+  OPEN_SIDE_NAME +
+  "` (an external team with no logo), and lists of a game's teams leave it out."
+
+/**
  * The API's own description, served at `/api/v1/openapi.json`.
  *
  * It is written by hand rather than generated, because the cleaners describe
@@ -1270,6 +1282,12 @@ const scoringCompatibility =
   ' ' +
   'A client missing a required capability receives 409 with an update message. ' +
   'The record version describes its format. Versions 4 and 5 retain their by-team envelopes on the wire.'
+
+/** What each write that fills a game's open side says of it. */
+const OPEN_SIDE_WRITE_DOC =
+  " On a game with an open side, this write first gives that side its placeholder team named TBD, unless it stores nothing; the side's team cannot be chosen after that. " +
+  "In this write's body a team id `''`, as the game's answers give the open side, means the team so given; with both sides open, on a play, it means neither. " +
+  `A person's app needs ${OPEN_SIDES_FEATURE} in x-teamstation-scoring for it: without it the write is refused with 503 and reason updateRequired, which sending it again does not change, and nothing is stored.`
 
 const scoringMutationSchema = {
   type: 'object',
@@ -2638,7 +2656,8 @@ export function openApiDocument(version: string): OpenApiDocument {
         'POST /games/{gameId}/lineups, PUT /games/{gameId}/unroster, ' +
         'POST /games/{gameId}/swap-sides, PUT and DELETE ' +
         '/games/{gameId}/tags/{targetId}, and GET /time. A request without ' +
-        'the header, as an API key or a script sends, is not held to it.'
+        'the header, as an API key or a script sends, is not held to it. ' +
+        OPEN_SIDE_DOC
     },
     servers: [{ url: '/api/v1' }],
     components: {
@@ -5283,7 +5302,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           responses: {
             200: {
               description:
-                '`Page` of the same rows with `paged`. Games, newest first, with a video count. Authorized team views also include playerRsvps {yes,unknown,no}, counting active current team players only; unknown combines Maybe and No reply. Pending proposals and non-member views omit playerRsvps.'
+                '`Page` of the same rows with `paged`. Games, newest first, with a video count. Authorized team views also include playerRsvps {yes,unknown,no}, counting active current team players only; unknown combines Maybe and No reply. Pending proposals and non-member views omit playerRsvps. ' +
+                OPEN_SIDE_DOC
             },
             400: errorResponse,
             401: errorResponse,
@@ -5970,6 +5990,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'One game and its videos',
           description:
+            `${OPEN_SIDE_DOC} ` +
             '`fenceDistanceFt` is the fence the game is played to, in feet: ' +
             "the game's own, else its division's, else that division's " +
             "league's, else 200. A game with plays keeps the fence it had " +
@@ -6402,7 +6423,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`superseded: true`, without changing it, even with `answer=edits`. ' +
             'Retries retain the original identity; reuse with different content ' +
             'is 409. Missing scoringBase is 400. Generation and team checks ' +
-            'still precede acceptance. A current-version deliberate Undo remains valid.',
+            'still precede acceptance. A current-version deliberate Undo remains valid.' +
+            OPEN_SIDE_WRITE_DOC,
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -6590,7 +6612,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             403: errorResponse,
             404: errorResponse,
-            409: errorResponse
+            409: errorResponse,
+            503: errorResponse
           }
         },
         get: {
@@ -6759,9 +6782,10 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: 'Change one roster player’s availability for this game',
           description:
-            'Only a coach or assistant of the selected side may toggle a team player. Off removes the player from lineup and defense options and current placements; on restores the option without placing the player. Guests cannot be toggled. The exclusion and lineup changes commit together, and a play awaiting its result refuses the change. Repeating the current value is idempotent.',
+            'Only a coach or assistant of the selected side may toggle a team player. Off removes the player from lineup and defense options and current placements; on restores the option without placing the player. Guests cannot be toggled. The exclusion and lineup changes commit together, and a play awaiting its result refuses the change. Repeating the current value is idempotent.' +
+            OPEN_SIDE_WRITE_DOC,
           security: [{ bearer: [] }],
-          parameters: [gameIdParam],
+          parameters: [gameIdParam, scoringFeaturesParam],
           requestBody: {
             required: true,
             content: {
@@ -6806,7 +6830,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             403: errorResponse,
             404: errorResponse,
-            409: errorResponse
+            409: errorResponse,
+            503: errorResponse
           }
         }
       },
@@ -6820,9 +6845,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             "side's roster, the player becomes a guest of that side. A final game takes them: no play " +
             'changes. A node administrator, a roster manager of the side or a scorekeeper of either ' +
             'team may call it; anybody else is 403. An entry for somebody who plays for the other side ' +
-            'is answered with `refused` and not seated.',
+            'is answered with `refused` and not seated.' +
+            OPEN_SIDE_WRITE_DOC,
           security: [{ bearer: [] }],
-          parameters: [gameIdParam],
+          parameters: [gameIdParam, scoringFeaturesParam],
           requestBody: {
             required: true,
             content: {
@@ -6889,7 +6915,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             '403': {
               description: 'The caller may not add players to that side'
             },
-            '404': { description: 'No such game' }
+            '404': { description: 'No such game' },
+            '503': errorResponse
           }
         }
       },
@@ -6908,9 +6935,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             'player or coaches) when their side was told, or ' +
             '202 `{ pending: { requestId } }` when their side must accept first. Any other key ' +
             'beside `userId` is 400; a player already on either team, a guest of either side, or ' +
-            'somebody who has played for the other team in this game is 409.',
+            'somebody who has played for the other team in this game is 409.' +
+            OPEN_SIDE_WRITE_DOC,
           security: [{ bearer: [] }],
-          parameters: [gameIdParam],
+          parameters: [gameIdParam, scoringFeaturesParam],
           requestBody: {
             required: true,
             content: {
@@ -6978,7 +7006,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             403: errorResponse,
             404: errorResponse,
-            409: errorResponse
+            409: errorResponse,
+            503: errorResponse
           }
         }
       },
@@ -6995,9 +7024,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             'who is no guest of this game, a merged account and a deleted ' +
             'one get 404. Save Rosters sends it for each game-only player ' +
             'whose name the roster editor corrected, before saving the ' +
-            'lineup; offline it waits in the outbox ahead of that save.',
+            'lineup; offline it waits in the outbox ahead of that save.' +
+            OPEN_SIDE_WRITE_DOC,
           security: [{ bearer: [] }],
-          parameters: [gameIdParam, userIdParam],
+          parameters: [gameIdParam, scoringFeaturesParam, userIdParam],
           requestBody: {
             required: true,
             content: {
@@ -7032,7 +7062,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             400: errorResponse,
             401: errorResponse,
             403: errorResponse,
-            404: errorResponse
+            404: errorResponse,
+            503: errorResponse
           }
         }
       },
@@ -7090,9 +7121,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             'cannot take at all, or an index past `players`, 400. A game ' +
             'that keeps changing while the save replays it answers 409 ' +
             'after three tries, with `details: { retry: true }`: the same ' +
-            'save sent again can go.',
+            'save sent again can go.' +
+            OPEN_SIDE_WRITE_DOC,
           security: [{ bearer: [] }],
-          parameters: [gameIdParam, idempotencyKeyParam],
+          parameters: [gameIdParam, scoringFeaturesParam, idempotencyKeyParam],
           requestBody: {
             required: true,
             content: {
@@ -7180,6 +7212,19 @@ export function openApiDocument(version: string): OpenApiDocument {
                         'stored with a later time refuses the save with 409 ' +
                         'and `details: { stale: true, newer: true }`: the ' +
                         'latest creation time wins.'
+                    },
+                    openSides: {
+                      type: 'array',
+                      items: { type: 'string', enum: ['away', 'home'] },
+                      description:
+                        'The sides the caller read open (TBD), for a save ' +
+                        'that is to give them their placeholder teams. ' +
+                        'Unless this save fills exactly those, it stores ' +
+                        'nothing and answers 409 with `details: { ' +
+                        'sidesSettled: true }`: another write filled one, ' +
+                        'or a team was chosen for it, and the caller reads ' +
+                        'the game again. Left out, the save goes whoever ' +
+                        'filled the game.'
                     }
                   }
                 }
@@ -7199,7 +7244,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             403: errorResponse,
             404: errorResponse,
-            409: errorResponse
+            409: errorResponse,
+            503: errorResponse
           }
         }
       },
@@ -7508,9 +7554,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`withdrawn` are refused with 409. The body names the ' +
             'sides the caller read: sent again once they are exchanged, the ' +
             'call answers them and changes nothing; on other sides it is ' +
-            'refused with 409.',
+            'refused with 409.' +
+            OPEN_SIDE_WRITE_DOC,
           security: [{ bearer: [] }],
-          parameters: [gameIdParam],
+          parameters: [gameIdParam, scoringFeaturesParam],
           requestBody: {
             required: true,
             content: {
@@ -7578,7 +7625,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             401: errorResponse,
             403: errorResponse,
             404: errorResponse,
-            409: errorResponse
+            409: errorResponse,
+            503: errorResponse
           }
         }
       },
@@ -12349,6 +12397,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'Games and team events, filtered by the query string',
           description:
+            `${OPEN_SIDE_DOC} ` +
             'The one list. `scope=visible` (the default) is every game you ' +
             'may see: your teams, and every game of a division opened to you. ' +
             'A site administrator sees every game. `scope=run` is every game ' +

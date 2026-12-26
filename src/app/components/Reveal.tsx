@@ -1,6 +1,8 @@
 import React, {
+  createContext,
   useCallback,
   useContext,
+  useEffect,
   useImperativeHandle,
   useInsertionEffect,
   useLayoutEffect,
@@ -28,7 +30,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { ContentEase } from './contentEase'
 import { START_FRAMES, useDrawnStart } from './drawnStart'
 import { clippingOn, leastHeightOn } from './Expanding'
-import { useLeavingCopy } from './leavingCopy'
+import { endFades, useLeavingCopy } from './leavingCopy'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
 import { FADE_EASE, FADE_IN, FADE_OUT, SIZE_EASE } from './presenceMotion'
 import { easeInOutCubic, steadyTiming } from './stateMotion'
@@ -173,20 +175,6 @@ function hideUntilFade(view: React.ComponentRef<typeof View> | null): void {
   requestAnimationFrame(() => {
     box.style.opacity = ''
   })
-}
-
-/**
- * On the web, puts an end to the fades and moves inside the box around a view:
- * Reanimated leaves each one's name on what it moved, and what it moves into
- * its copy of the box, as that goes, would start over.
- */
-function endInside(view: React.ComponentRef<typeof View> | null): void {
-  if (Platform.OS !== 'web') return
-  const box = (view as unknown as HTMLElement | null)?.parentElement
-  for (const node of box?.querySelectorAll<HTMLElement>(
-    '[style*="animation"]'
-  ) ?? [])
-    node.style.animationName = ''
 }
 
 /**
@@ -675,7 +663,8 @@ function MovingReveal({
     // from.
     const full = now ?? natural.current
     if (!moving || full == null) {
-      endInside(inner.current)
+      if (Platform.OS === 'web')
+        endFades(inner.current as unknown as HTMLElement | null)
       gone()
       return
     }
@@ -793,6 +782,70 @@ function MovingReveal({
   )
 }
 
+/**
+ * How long what a change moves takes to stand where it will stay: the size's
+ * own time, and the few frames in which it starts.
+ */
+const SETTLE_MS = SIZE.duration + 60
+
+/** Takes no finger and no pointer; a keyboard still presses it. */
+const NOT_YET: ViewStyle = { pointerEvents: 'none' }
+
+/**
+ * The style of rows that come, go or are pushed when `arrangement`, which
+ * names what is on show, changes: until they stand where they will stay they
+ * take no tap, which would press a row that has just come under the finger.
+ * It is on in the render that changes them, and time alone takes it off, so
+ * a motion cut short, or none (Reduce Motion), leaves nothing unpressable; a
+ * change on the way starts the time again. What was first drawn stands.
+ */
+export function useSettling(arrangement: string): ViewStyle | undefined {
+  const [last, setLast] = useState({ arrangement, settling: false })
+  const changed = last.arrangement !== arrangement
+  if (changed) setLast({ arrangement, settling: true })
+  useEffect(() => {
+    if (!last.settling) return
+    const timer = setTimeout(() => {
+      setLast(held => ({ ...held, settling: false }))
+    }, SETTLE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [last])
+  return changed || last.settling ? NOT_YET : undefined
+}
+
+const SettlingStyle = createContext<ViewStyle | undefined>(undefined)
+
+/**
+ * `useSettling` for a screen of many rows: only the `SettlingView`s among its
+ * children take no tap while `arrangement` settles, and the end of that time
+ * draws those views again and nothing they hold.
+ */
+export function Settling({
+  arrangement,
+  children
+}: {
+  arrangement: string
+  children: React.ReactNode
+}): React.ReactElement {
+  const style = useSettling(arrangement)
+  return (
+    <SettlingStyle.Provider value={style}>{children}</SettlingStyle.Provider>
+  )
+}
+
+/** What takes no tap while the `Settling` around it settles. */
+export function SettlingView({
+  style,
+  children
+}: {
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+}): React.ReactElement {
+  return <View style={[style, useContext(SettlingStyle)]}>{children}</View>
+}
+
 /** One of the items `useLeaving` draws. */
 export interface LeavingEntry<T> {
   key: string
@@ -801,6 +854,17 @@ export interface LeavingEntry<T> {
   shown: boolean
   /** Given after the first items: it comes, rather than standing at once. */
   fresh: boolean
+  /**
+   * It joined a list already on show, near enough its top to be seen, and so
+   * grows in on its own; the items a list comes with come as part of it. It
+   * says the same for as long as the item stays.
+   */
+  joined: boolean
+  /**
+   * It left from too far down the list to be seen: it goes at once
+   * (`Reveal`'s `leavesAtOnce`).
+   */
+  unseen: boolean
 }
 
 /**
@@ -808,16 +872,26 @@ export interface LeavingEntry<T> {
  * each one no longer given kept in its place, not shown, until its `Reveal`
  * has gone (`gone`). Items given `atOnce` stand there with none leaving: a
  * drop has already made room for them. The items are a list whose identity
- * changes only with what is in it.
+ * changes only with what is in it. `most` is how many of them can be on screen
+ * at once, for a list that can be longer: past it nothing is seen to join or
+ * leave.
  */
 export function useLeaving<T>(
   items: readonly T[],
   keyOf: (item: T) => string,
-  atOnce = false
+  atOnce = false,
+  most = Infinity
 ): { entries: Array<LeavingEntry<T>>; gone: (key: string) => void } {
   const [given, setGiven] = useState(items)
   const [drawn, setDrawn] = useState<Array<LeavingEntry<T>>>(() =>
-    items.map(item => ({ key: keyOf(item), item, shown: true, fresh: false }))
+    items.map(item => ({
+      key: keyOf(item),
+      item,
+      shown: true,
+      fresh: false,
+      joined: false,
+      unseen: false
+    }))
   )
   let entries = drawn
   if (items !== given) {
@@ -826,9 +900,11 @@ export function useLeaving<T>(
           key: keyOf(item),
           item,
           shown: true,
-          fresh: false
+          fresh: false,
+          joined: false,
+          unseen: false
         }))
-      : merged(drawn, items, keyOf)
+      : merged(drawn, items, keyOf, most)
     setGiven(items)
     setDrawn(entries)
   }
@@ -842,27 +918,44 @@ export function useLeaving<T>(
 function merged<T>(
   drawn: Array<LeavingEntry<T>>,
   items: readonly T[],
-  keyOf: (item: T) => string
+  keyOf: (item: T) => string,
+  most: number
 ): Array<LeavingEntry<T>> {
   const keys = new Set(items.map(keyOf))
   const before = new Map(drawn.map(entry => [entry.key, entry]))
-  const entry = (item: T): LeavingEntry<T> => {
+  const listed = drawn.some(entry => entry.shown)
+  const entry = (at: number): LeavingEntry<T> => {
+    const item = items[at]
     const key = keyOf(item)
-    return { key, item, shown: true, fresh: before.get(key) == null }
+    const held = before.get(key)
+    return {
+      key,
+      item,
+      shown: true,
+      fresh: held == null,
+      joined: held?.joined ?? (listed && at < most),
+      unseen: false
+    }
   }
   const result: Array<LeavingEntry<T>> = []
   let next = 0
+  // How many of those on show stand above the one looked at.
+  let above = 0
   for (const old of drawn) {
+    const at = above
+    if (old.shown) above += 1
     if (!keys.has(old.key)) {
-      result.push({ ...old, shown: false })
+      result.push(
+        old.shown ? { ...old, shown: false, unseen: at >= most } : old
+      )
       continue
     }
     while (next < items.length) {
-      const item = items[next++]
-      result.push(entry(item))
-      if (keyOf(item) === old.key) break
+      const now = entry(next++)
+      result.push(now)
+      if (now.key === old.key) break
     }
   }
-  for (; next < items.length; next++) result.push(entry(items[next]))
+  for (; next < items.length; next++) result.push(entry(next))
   return result
 }

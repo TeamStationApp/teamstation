@@ -3,17 +3,30 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
+import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import {
   type EventScheduleDraft,
   eventScheduleValue,
   newEventSchedule
 } from '../../common/eventSchedule'
+import { propsAround } from '../../test/drawnProps'
 import {
   chooseSchedule,
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import * as dom from '../../test/gameFormDom'
+import {
+  byId,
+  cameIn,
+  endModalMotion,
+  fadesOut,
+  modalMotion,
+  modalUp,
+  onPlatform,
+  shrinksAway
+} from '../../test/motionDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   EventScheduleFields,
@@ -446,5 +459,174 @@ describe('the Safari time wheel', () => {
       document.querySelector('[data-testid="event-time-hour-wheel"]')
     ).not.equals(null)
     await pressSchedule('Cancel time picker')
+  })
+})
+
+describe('the schedule fields as they change', () => {
+  let still: (() => void) | undefined
+  let web: (() => void) | undefined
+  afterEach(async () => {
+    await dom.unmount()
+    still?.()
+    web?.()
+    still = undefined
+    web = undefined
+  })
+  const leaf = (within: Element, words: string): Element =>
+    [...within.querySelectorAll('[dir]')].find(
+      node => node.textContent === words
+    )!
+  const tap = async (label: string): Promise<void> => {
+    await pressSchedule(label)
+  }
+
+  it('fades nothing when it is first drawn', async () => {
+    await dom.mount(<Harness />)
+    const texts = [...document.querySelectorAll<HTMLElement>('[dir]')]
+    expect(texts.length).greaterThan(0)
+    for (const node of texts) expect(node.style.animationName).equals('')
+  })
+
+  it('grows and shrinks the end rows, the hint and the error, and swaps the toggles', async () => {
+    still = dom.preferMotion(false)
+    await dom.mount(<Harness />)
+    await fadesOut(
+      [...document.querySelectorAll('[role="button"]')].find(
+        node => node.textContent === 'Set end time'
+      )!.parentElement,
+      async () => {
+        await shrinksAway('event-schedule-hint', async () => {
+          await tap('Set end time')
+        })
+      }
+    )
+    expect(cameIn(dom.find('Remove end time')!.parentElement)).equals(true)
+    await shrinksAway('event-schedule-end-time-row', async () => {
+      await tap('Remove end time')
+    })
+    await tap('Set end date')
+    await dom.settle(300)
+    await dom.fill('End date', '2027-04-01')
+    expect(byId('event-schedule-error')).not.equals(null)
+    await dom.settle(300)
+    await shrinksAway('event-schedule-error', async () => {
+      await dom.fill('End date', '2027-04-12')
+    })
+    await shrinksAway('event-schedule-end-date-row', async () => {
+      await tap('Remove end date')
+    })
+  })
+
+  it('fades a chosen time in, and draws the dialog until it has gone', async () => {
+    await dom.mount(<Harness />)
+    const row = byId('event-schedule-time')!
+    const said = [...row.querySelectorAll('[dir]')].find(node =>
+      / [AP]M$/.test(node.textContent ?? '')
+    )!
+    await fadesOut(said, async () => {
+      await dom.fill('Start time', '07:05')
+    })
+    expect(byId('event-schedule-time')).equals(row)
+    expect(cameIn(leaf(row, '7:05 AM'))).equals(true)
+    // The dialog leaves with nothing in it to tap, and then is gone.
+    await dom.settle(300)
+    expect(dom.find('Use time')).equals(undefined)
+    expect(draft.time).equals('07:05')
+  })
+
+  it('lets the zone picker go at once on Android, whose dialog plays its own way out', async () => {
+    await dom.mount(<Harness />)
+    web = onPlatform('android')
+    await tap('[data-testid="event-schedule-timezone"]')
+    expect(byId('timezone-picker')).not.equals(null)
+    await tap('Cancel time zone picker')
+    expect(byId('timezone-picker')).equals(null)
+  })
+
+  it('draws the zone picker until it has gone, its choice made once', async () => {
+    still = dom.preferMotion(false)
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-timezone"]')
+    expect(modalMotion(byId('timezone-picker'))).equals('slide')
+    await typeSchedule('Find time zone', 'Tokyo')
+    await tap('Use time zone Asia/Tokyo')
+    expect(draft.timezone).equals('Asia/Tokyo')
+    expect(modalUp(byId('timezone-picker'))).equals(false)
+    await typeSchedule('Find time zone', 'Paris')
+    await tap('Use time zone Europe/Paris')
+    expect(draft.timezone).equals('Asia/Tokyo')
+    await endModalMotion()
+    expect(byId('timezone-picker')).equals(null)
+    await dom.unmount()
+    still()
+
+    still = dom.preferMotion(true)
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-timezone"]')
+    expect(modalMotion(byId('timezone-picker'))).equals('fade')
+  })
+
+  it('fades the highlight from the old day to the new', async () => {
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-date"]')
+    const day = (date: string): HTMLElement => dom.find(`Choose ${date}`)!
+    const held = draft.date
+    // Its own number, and the highlight with that number in white over it.
+    const [number, mark] = day(held).children
+    expect(number.textContent).equals(String(Number(held.slice(8))))
+    expect(mark.textContent).equals(number.textContent)
+    expect(cameIn(mark)).equals(false)
+    expect(day('2027-04-20').children).length(1)
+    await fadesOut(mark, async () => {
+      await tap('Choose 2027-04-20')
+    })
+    expect([...day(held).children]).deep.equals([number])
+    expect(day('2027-04-20').children).length(2)
+    expect(cameIn(day('2027-04-20').children[1])).equals(true)
+    // Back again: the highlight fades in on a day that has had one.
+    await tap(`Choose ${held}`)
+    expect(cameIn(day(held).children[1])).equals(true)
+  })
+
+  it('draws only the day chosen and the one it leaves for a tap', async () => {
+    await dom.mount(<Harness />)
+    await tap('[data-testid="event-schedule-date"]')
+    const props = (date: string): unknown =>
+      propsAround(dom.find(`Choose ${date}`)!, 'accessibilityLabel')
+    const other = props('2027-04-21')
+    const chosen = props('2027-04-20')
+    await tap('Choose 2027-04-20')
+    expect(props('2027-04-21')).equals(other)
+    expect(props('2027-04-20')).not.equals(chosen)
+  })
+
+  it("plays no day's own fade as the dialog leaves, and only then", async () => {
+    const grid = LayoutAnimationConfig.prototype
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Put back below.
+    const skip = grid.setShouldAnimateExiting
+    let skipped = 0
+    grid.setShouldAnimateExiting = function () {
+      const view = this._childInstance as unknown as HTMLElement | null
+      if (
+        this.props.skipExiting === true &&
+        view?.querySelector('[aria-label="Choose 2027-04-20"]') != null
+      ) {
+        skipped++
+        // Else a phone draws no view of the grid to tell it to.
+        expect(propsAround(view, 'collapsable')).include({ collapsable: false })
+      }
+      skip.call(this)
+    }
+    try {
+      await dom.mount(<Harness />)
+      await tap('[data-testid="event-schedule-date"]')
+      await tap('Choose 2027-04-20')
+      expect(skipped, 'a day chosen').equals(0)
+      await tap('Use date')
+      await dom.settle(300)
+      expect(skipped, 'the dialog gone').equals(1)
+    } finally {
+      grid.setShouldAnimateExiting = skip
+    }
   })
 })

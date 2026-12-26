@@ -13,6 +13,7 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type {
   BoxScore as BoxScoreData,
@@ -31,6 +32,7 @@ import {
   inningDefense,
   planHasPositions
 } from '../../common/gamePlan'
+import { wireSideId } from '../../common/openSides'
 import { planDocumentInfo } from '../../common/planPdf'
 import { planWarnings, warningSummary } from '../../common/planWarnings'
 import { begun } from '../../common/scoring/lineup'
@@ -39,10 +41,12 @@ import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import type { ScoringSession } from '../../common/scoring/session'
 import {
   defaultPending,
-  shownWithDefault
+  shownWithDefault,
+  startingSetup
 } from '../../common/scoring/startingSetup'
 import {
   copyState,
+  type GameSetup,
   type GameState,
   POSITIONS,
   setupOf,
@@ -50,7 +54,9 @@ import {
 } from '../../common/scoring/state'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { Reveal, type ToLose } from '../components/Reveal'
+import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { Swapped } from '../components/Swapped'
 import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
@@ -64,6 +70,7 @@ import { EasedMessage } from '../scoring/EasedMessage'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
 import { HeldLayers } from '../scoring/HeldLayers'
+import { OpenSideGate } from '../scoring/OpenSideGate'
 import type { PlanContext } from '../scoring/plan/PlanTab'
 import { rosterPlayerBody } from '../scoring/playerDraft'
 import type { RosterDictationOptions } from '../scoring/rosterDictation'
@@ -87,11 +94,17 @@ import { withoutPrivateNames } from '../scoring/scoringRosterCache'
 import { ScoringSheet, ScoringSheetHeight } from '../scoring/ScoringSheet'
 import { useScoringSheetTheme } from '../scoring/scoringSheetTheme'
 import {
+  type NamedGameDetail,
+  namedSides,
   type ScoringSource,
   ServerScoringSource
 } from '../scoring/scoringSource'
 import type { ScoringState } from '../scoring/scoringTypes'
-import { type GameReplaced, useGameReplaced } from '../scoring/sidesSwapped'
+import {
+  type GameReplaced,
+  type GameSidesRead,
+  useGameReplaced
+} from '../scoring/sidesSwapped'
 import { dictationUrl } from '../scoring/useDictation'
 import { HeldSheet, HeldSheets } from '../scoring/useHeldSheet'
 import { useScoringExit } from '../scoring/useScoringExit'
@@ -138,6 +151,11 @@ export interface CoachGameScreenProps {
   boxScoreEveryMs?: number
   /** Leaves for the game's Box score tab. */
   onExit: () => void
+  /**
+   * Opens Game Settings for the game: offered when its opponent is still
+   * TBD, so the team can be chosen before a lineup is saved.
+   */
+  onOpenGameSettings?: () => void
 }
 
 /**
@@ -147,7 +165,10 @@ export interface CoachGameScreenProps {
  * or runner of the other side's is not this side's to save, and is left out.
  */
 export function lineupsBody(
-  draft: GameState,
+  draft: {
+    gameData: Pick<GameState['gameData'], 'players'>
+    liveData: { boxscore: { teams: GameSetup['sides'] } }
+  },
   side: Side,
   base: string,
   nextBatter?: number,
@@ -182,6 +203,53 @@ export function lineupsBody(
       : { nextBatter: index(nextBatter) }),
     ...(staged.length === 0 ? {} : { runners: staged })
   }
+}
+
+/**
+ * The lineup of a coach's own side that his editor would first save on a
+ * game with no record yet: everyone on his team's roster who plays,
+ * arranged as the team's default lineup, as `ScoringSource.open` starts a
+ * game (`startingSetup`, no made-up players). The server takes a side's
+ * lineup only with every available roster player and game guest of it, so
+ * this, not an empty lineup, is the write that fills a game's open side for
+ * a coach who does not score. The open side has no roster and fields
+ * nobody. It is saved with no look at it first, so a default lineup that
+ * cannot be read rejects: only the server's answer that there is none leaves
+ * the roster's order.
+ */
+export async function firstLineupBody(
+  client: TeamStationClient,
+  game: GameDetail,
+  side: Side,
+  base: string
+): Promise<SaveLineupsBody> {
+  const teamId = side === 'home' ? game.homeTeamId : game.awayTeamId
+  const [roster, kept] =
+    teamId == null
+      ? [[], null]
+      : await Promise.all([
+          client.roster(teamId),
+          client.defaultLineup(teamId).then(found => found.lineup)
+        ])
+  const setup = startingSetup(
+    {
+      ...game,
+      homeTeamId: wireSideId(game.homeTeamId),
+      awayTeamId: wireSideId(game.awayTeamId)
+    },
+    side === 'away' ? roster : [],
+    side === 'home' ? roster : [],
+    { [side]: kept },
+    false
+  )
+  return lineupsBody(
+    {
+      gameData: { players: setup.players },
+      liveData: { boxscore: { teams: setup.sides } }
+    },
+    side,
+    base
+  )
 }
 
 /**
@@ -301,8 +369,20 @@ interface Leaving {
   settle: (leave: boolean) => void
 }
 
+/** The side of the game a team plays on; none when it is not in it. */
+function sideOf(
+  game: Pick<GameDetail, 'homeTeamId' | 'awayTeamId'>,
+  teamId: string
+): Side | undefined {
+  return teamId === game.homeTeamId
+    ? 'home'
+    : teamId === game.awayTeamId
+      ? 'away'
+      : undefined
+}
+
 interface Opened {
-  game: GameDetail
+  game: NamedGameDetail
   side: Side
   session: ScoringSession
   rosters: Record<string, RosterEntry[]>
@@ -387,6 +467,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     teamId: string
   }>()
   const [failed, setFailed] = useState<string>()
+  /** The game read, when one of its sides is open: no lineup of it yet. */
+  const [openSide, setOpenSide] = useState<GameDetail>()
   const [state, setState] = useState<ScoringState>()
   // The editor is drawn again from the game when the game's lineups change
   // under a clean draft, after a save, and after Cancel takes another
@@ -576,7 +658,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     redraw?.()
   }, [])
   const readSides = useCallback(
-    async (): Promise<GameDetail> => await client.game(gameId),
+    async (): Promise<GameSidesRead> => await client.game(gameId),
     [client, gameId]
   )
   // Once for each opened game: the swap's notice, a resync's read and a
@@ -801,6 +883,16 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   })
   const { start: startLive, stop: stopLive } = live
 
+  // Back from Game Settings, opened over a game whose team is TBD: the game
+  // is read again as it was first. A lineup that is open is left alone.
+  const reveals = useSceneReveals()
+  const revealsRead = useRef(reveals)
+  useEffect(() => {
+    if (revealsRead.current === reveals) return
+    revealsRead.current = reveals
+    if (openedNow.current == null) setReopened(value => value + 1)
+  }, [reveals])
+
   // The game, both rosters and the lineups, read once as the screen opens.
   useEffect(() => {
     let current = true
@@ -810,20 +902,23 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     answer(false)
     onEditorState(undefined)
     setDirty(false)
+    setOpenSide(undefined)
     const load = async (): Promise<void> => {
       // With no signal known, each read answers what the phone stored at
       // once, rather than after its deadline.
-      const game = await client.game(gameId, OFFLINE_FIRST)
-      const of: Side | undefined =
-        teamId === game.homeTeamId
-          ? 'home'
-          : teamId === game.awayTeamId
-            ? 'away'
-            : undefined
-      if (of == null || !game.coachSides.includes(of)) {
+      const read = await client.game(gameId, OFFLINE_FIRST)
+      const of = sideOf(read, teamId)
+      if (of == null || !read.coachSides.includes(of)) {
         if (current) setFailed(lstrings.coach_not_coach)
         return
       }
+      // A game with an open side has no lineup to coach yet: the gate
+      // shows, and no roster is read (an open side has none).
+      if (!namedSides(read)) {
+        if (current) setOpenSide(read)
+        return
+      }
+      const game = read
       sideRef.current = of
       // Before the game is read, so a change saved meanwhile is heard.
       startLive()
@@ -1042,12 +1137,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     () => ({ name: 'game', gameId, tab: 'boxScore' }),
     [gameId]
   )
+  // Under Game Settings, the browser's Back is that screen's: it lands here.
+  const shown = useSceneShown()
   const exit = useScoringExit(
     gameId,
     unsaved,
     onExit,
     confirm,
-    true,
+    shown,
     undefined,
     undefined,
     returnTo
@@ -1367,7 +1464,10 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
             color={theme.primaryTextColor}
           />
         </Pressable>
-        <Text
+        <Animated.Text
+          key={team}
+          entering={FADE_IN}
+          exiting={FADE_OUT}
           accessibilityRole="header"
           numberOfLines={1}
           style={{
@@ -1379,7 +1479,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           }}
         >
           {team}
-        </Text>
+        </Animated.Text>
       </View>
       <EasedMessage message={problem} gapBefore={8} toLose={problemToLose} />
       <Reveal shown={replaced != null} gapBefore={8} toLose={replacedToLose}>
@@ -1430,15 +1530,17 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           {OFFLINE_BANNER}
         </Text>
       </Reveal>
-      {/* The game read again takes the editor away: the three fade into each
-          other in one place. */}
+      {/* The game read again takes the editor away: they fade into each other
+          in one place, and give way to the sheet over nothing. */}
       <HeldLayers
         layerKey={
           failed != null
             ? 'failed'
-            : opened == null || state == null || side == null
-              ? 'loading'
-              : `editor:${openings}`
+            : openSide != null
+              ? 'gate'
+              : opened == null || state == null || side == null
+                ? 'loading'
+                : `editor:${openings}`
         }
         style={{ flex: 1, minHeight: 0 }}
       >
@@ -1446,6 +1548,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           <Text accessibilityRole="alert" style={{ ...text, padding: 16 }}>
             {failed}
           </Text>
+        ) : openSide != null ? (
+          <></>
         ) : opened == null || state == null || side == null ? (
           <ActivityIndicator
             accessibilityLabel="Loading game"
@@ -1453,6 +1557,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           />
         ) : (
           <View
+            testID="Coach editor"
             style={{ flex: 1, minHeight: 0 }}
             onLayout={event => {
               // A notice above eases it: kept as it changes the editor.
@@ -1627,6 +1732,26 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           </View>
         )}
       </HeldLayers>
+      {openSide != null && (
+        <OpenSideGate
+          client={client}
+          game={openSide}
+          purpose="lineup"
+          socket={socket}
+          lineup={async (base, game) => {
+            // The side his team plays on now: it may have been swapped.
+            const of = sideOf(game, teamId)
+            return of == null
+              ? undefined
+              : await firstLineupBody(client, game, of, base)
+          }}
+          onChooseTeam={props.onOpenGameSettings}
+          onFilled={() => {
+            setReopened(value => value + 1)
+          }}
+          onCancel={onExit}
+        />
+      )}
       <HeldSheet>
         {editingPlayer != null && (
           <ScoringSheet

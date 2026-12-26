@@ -24,6 +24,7 @@ export const SEARCH_FIELD_HEIGHT = 48
 export function SearchField({
   testID,
   placeholder,
+  label = placeholder,
   value,
   onChangeText,
   place,
@@ -33,8 +34,9 @@ export function SearchField({
   inputRef
 }: {
   testID: string
-  /** Also the input's accessibility label. */
   placeholder: string
+  /** The input's accessibility label, when not the placeholder. */
+  label?: string
   value: string
   onChangeText: (text: string) => void
   /** A chosen place, drawn as a pill before the input, and how to take it out. */
@@ -62,7 +64,7 @@ export function SearchField({
       <TextInput
         ref={inputRef}
         testID="search-field-input"
-        accessibilityLabel={placeholder}
+        accessibilityLabel={label}
         placeholder={place == null ? placeholder : undefined}
         placeholderTextColor={theme.placeholderTextColor}
         value={value}

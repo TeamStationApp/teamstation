@@ -6,13 +6,17 @@ import { Platform } from 'react-native'
 
 import { DICTATION_MODELS, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { withNamedSides } from '../../common/openSides'
 import { ScoringSession } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { propsAround } from '../../test/drawnProps'
+import { cameIn, frame } from '../../test/motionDom'
 import { pageOf } from '../../test/pageOf'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
 import { App, stackFor } from '../App'
+import { Reveal } from '../components/Reveal'
 import { BaseballScreen, controlsAboveStyle } from '../field/BaseballScreen'
 import { compactToastBounds } from '../field/fieldSafeArea'
 import { StandaloneField } from '../field/StandaloneField'
@@ -370,6 +374,56 @@ describe('scoring shell and exit', function () {
     await click('Exit Current Game')
     expect(exits).equals(1)
   })
+  it('fades the spinner and a failed load into each other, Exit Current Game moving with their height (U7)', async function () {
+    const client = new TeamStationClient({ baseUrl: '/api/v1' })
+    let answer: (() => void) | undefined
+    client.game = async () => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      throw new Error('missing')
+    }
+    await render(
+      <ScoringScreen client={client} gameId="g1" onExit={() => undefined} />
+    )
+    const spinner = (): Element | null =>
+      document.querySelector('[aria-label="Loading game"]')
+    const retry = (): Element | null =>
+      document.querySelector('[aria-label="Retry loading scoring"]')
+    const exit = document.querySelector('[aria-label="Exit Current Game"]')!
+    const gives = async (
+      from: Element,
+      to: () => Element | null
+    ): Promise<void> => {
+      await frame()
+      expect(from.isConnected).equals(false)
+      expect(cameIn(to())).equals(true)
+      expect(propsAround(to()!, Reveal)).include({ resizes: true })
+    }
+    const fail = async (): Promise<void> => {
+      await act(async () => {
+        answer!()
+      })
+    }
+    const first = spinner()!
+    expect(retry()).equals(null)
+    expect(cameIn(first)).equals(false)
+    await fail()
+    expect(spinner()).equals(null)
+    expect(document.body.textContent).includes('Unable to load scoring.')
+    await gives(first, retry)
+    const failed = retry()!
+    await click('Retry loading scoring')
+    expect(retry()).equals(null)
+    await gives(failed, spinner)
+    await fail()
+    expect(retry()).not.equals(null)
+    // It stands below them, in the loading view itself, all along.
+    expect(document.querySelector('[aria-label="Exit Current Game"]')).equals(
+      exit
+    )
+    expect(propsAround(exit, Reveal)).equals(undefined)
+  })
   it('warns on dirty exit and document unload, while Undo clears the warning', async function () {
     const client = new TeamStationClient({ baseUrl: '/api/v1' })
     client.game = async () => gameFixture
@@ -448,8 +502,8 @@ describe('scoring shell and exit', function () {
           game.id,
           {
             gamePk: game.id,
-            teams: teamsOf(game),
-            setup: startingSetup(game, away, home)
+            teams: teamsOf(withNamedSides(game)),
+            setup: startingSetup(withNamedSides(game), away, home)
           }
         )
         return opened

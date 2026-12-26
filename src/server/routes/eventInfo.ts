@@ -140,11 +140,17 @@ export function eventInfoRoutes(
       }
       const address = info.address?.trim() ?? ''
       const location = address !== '' ? address : (info.venue?.trim() ?? '')
-      const team = await db
-        .selectFrom('teams')
-        .select('locality')
-        .where('id', '=', info.teamId)
-        .executeTakeFirst()
+      // The home team's, or the away team's while home is TBD (`teamIds` is
+      // the named teams, home first); with both sides open nobody's.
+      const localTeamId = info.teamIds[0]
+      const team =
+        localTeamId == null
+          ? undefined
+          : await db
+              .selectFrom('teams')
+              .select('locality')
+              .where('id', '=', localTeamId)
+              .executeTakeFirst()
       const locality = isRecord(team?.locality) ? team.locality : {}
       const locationParts = location
         .split(',')

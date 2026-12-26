@@ -7,6 +7,7 @@ import {
   type SqlBool
 } from 'kysely'
 
+import { namedTeamIds } from '../common/openSides'
 import { IMPLIED_ROLES, type Role, ROLES } from '../common/roles'
 import { onePeople, type OnePerson, onePerson } from './admin/people'
 import { anyOf } from './db/anyOf'
@@ -804,14 +805,27 @@ export function canCoach(scopes: RoleScopes, teamId: string): boolean {
  * scorekeeper of either team; otherwise each team they coach or assist.
  * Whoever may save a side's lineup is answered its players' first and last
  * names: he may correct a game-only player's, and his tools export the
- * lineup and match spoken names by them.
+ * lineup and match spoken names by them. A game with an open side lists its
+ * named teams; a scorekeeper of its division, who may start scoring it
+ * (`mayScoreOpenSide`), has them all, as its first scoring write gives each
+ * open side a team they score.
  */
 export function lineupTeams(
   scopes: RoleScopes,
-  game: { home_team_id: string; away_team_id: string }
+  game: {
+    home_team_id: string | null
+    away_team_id: string | null
+    division_id?: string | null
+  }
 ): string[] {
-  const teams = [game.away_team_id, game.home_team_id]
+  const teams = namedTeamIds(game.away_team_id, game.home_team_id)
   if (teams.some(teamId => canScore(scopes, teamId))) return teams
+  if (
+    teams.length < 2 &&
+    game.division_id != null &&
+    scopes.scorekeeper.divisionIds.has(game.division_id)
+  )
+    return teams
   return teams.filter(teamId => canCoach(scopes, teamId))
 }
 
@@ -829,7 +843,7 @@ export function lineupTeams(
 export async function planTeams(
   db: Kysely<Database>,
   userId: string,
-  game: { home_team_id: string; away_team_id: string }
+  game: { home_team_id: string | null; away_team_id: string | null }
 ): Promise<string[]> {
   const open = await db
     .selectFrom('users')
@@ -845,7 +859,7 @@ export async function planTeams(
     userId
   )!
   await inheritSets(db, [coach, assistant])
-  return [game.away_team_id, game.home_team_id].filter(
+  return namedTeamIds(game.away_team_id, game.home_team_id).filter(
     teamId => coach.teamIds.has(teamId) || assistant.teamIds.has(teamId)
   )
 }
@@ -1246,17 +1260,21 @@ export async function givenRoleLevelsAt(
   )
 }
 
+/** A game's sides and division; a null side is open (`common/openSides.ts`). */
 export interface GameScope {
-  homeTeamId: string
-  awayTeamId: string
+  homeTeamId: string | null
+  awayTeamId: string | null
   divisionId: string | null
 }
 
-/** Whether a game, and so its videos, events and stats, may be seen. */
+/**
+ * Whether a game, and so its videos, events and stats, may be seen. An open
+ * side grants nobody: the named team's people and the division's see it.
+ */
 export function canSeeGame(scopes: VisibleScopes, game: GameScope): boolean {
   if (scopes.isAdmin) return true
-  if (scopes.teamIds.has(game.homeTeamId)) return true
-  if (scopes.teamIds.has(game.awayTeamId)) return true
+  for (const teamId of namedTeamIds(game.homeTeamId, game.awayTeamId))
+    if (scopes.teamIds.has(teamId)) return true
   if (game.divisionId != null && scopes.divisionIds.has(game.divisionId))
     return true
   return false
@@ -2025,11 +2043,6 @@ export async function fullNameReach(
   const levels = [...leagues, ...divisions, ...teams]
   const reachQuery = sql<{ id: string }>`
     with recursive
-    parents as (
-      select division_id, team_id from division_teams
-      union
-      select division_id, team_id from division_team_parents
-    ),
     role_divisions as (
       select unnest(${divisions}::text[]) as id
       union
@@ -2038,7 +2051,10 @@ export async function fullNameReach(
     role_teams as (
       select unnest(${teams}::text[]) as id
       union
-      select team_id from parents
+      select team_id from division_teams
+        where division_id in (select id from role_divisions)
+      union
+      select team_id from division_team_parents
         where division_id in (select id from role_divisions)
       union
       select id from teams where league_id = any(${leagues}::text[])
@@ -2055,7 +2071,10 @@ export async function fullNameReach(
     level_divisions as (
       select id from role_divisions
       union
-      select division_id from parents
+      select division_id from division_teams
+        where team_id in (select id from level_teams)
+      union
+      select division_id from division_team_parents
         where team_id in (select id from level_teams)
     ),
     level_leagues as (

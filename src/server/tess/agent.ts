@@ -102,6 +102,8 @@ export interface TessUser {
    * turn's stream open: aborted when that stream closes.
    */
   chat?: AbortSignal
+  /** The scoring features their app names (`SCORING_FEATURE_HEADER`). */
+  features?: string
 }
 
 /**
@@ -330,7 +332,7 @@ export async function confirmTurn(
     async (signal, startedAt, owner) => {
       const chat = chatAppOf(user, owner, signal, onEvent)
       const { change, note } = await runChange(
-        { ...deps, chat },
+        { ...deps, chat, features: user.features },
         user.userId,
         user.credentials,
         changeId
@@ -389,7 +391,7 @@ export async function confirmAllTurn(
       // opens first, so its keep-alive covers them.
       await onEvent?.({ type: 'preparing' })
       const ran = await runChanges(
-        { ...deps, chat },
+        { ...deps, chat, features: user.features },
         user.userId,
         user.credentials,
         changeIds

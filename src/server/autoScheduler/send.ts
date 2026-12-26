@@ -8,14 +8,12 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
 import { frozenNamesOf } from '../notifications/requestInformation'
-import {
-  noteProposalScheduleScopes,
-  senderName,
-  sentNotice
-} from '../schedule/gameApprovals'
+import { senderName, sentNotice } from '../schedule/gameApprovals'
+import { noteProposalScheduleScopes } from '../schedule/supersedeGameRequests'
 import { divisionRows } from '../scheduler/setup'
 import { type Notice, recordNotices } from '../venues/venueNotices'
 import { lockScheduleForWrite } from './previews'
@@ -89,6 +87,7 @@ async function summaries(
       union
       select p.division_id, p.team_id from division_team_parents p
       join teams t on t.id = p.team_id and t.merged_into is null
+        and not ${isOpenSideTeam('t')}
       where p.division_id = any(${ids}::text[])
       union
       select division_id, team_id from pending_schedule_summary_teams
@@ -123,6 +122,7 @@ async function summaries(
     join divisions s on s.id = m.division_id
     left join shared sh on sh.team_id = m.team_id and sh.division_id = m.division_id
     left join calendar c on c.team_id = m.team_id and c.division_id = m.division_id
+    where not ${isTbdPlaceholder('t')}
     group by m.team_id, t.name, m.division_id, s.name, sh.shared_with
     order by t.name, m.team_id, m.division_id
   `.execute(db)

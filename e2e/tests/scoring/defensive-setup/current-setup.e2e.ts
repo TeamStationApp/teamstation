@@ -13,6 +13,7 @@ import {
 } from '../../../../src/app/scoring/scoringTypes'
 import { type RosterEntry, TeamStationClient } from '../../../../src/common/api'
 import { shortName } from '../../../../src/common/names'
+import { withNamedSides } from '../../../../src/common/openSides'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { ScoringSession } from '../../../../src/common/scoring/session'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -415,7 +416,7 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
   const peer = async (
     actions: ScoringAction[]
   ): Promise<ScoringSession['state']> => {
-    const detail = await api.game(gameId)
+    const detail = withNamedSides(await api.game(gameId))
     const [away, home] = await Promise.all([
       api.roster(detail.awayTeamId),
       api.roster(detail.homeTeamId)

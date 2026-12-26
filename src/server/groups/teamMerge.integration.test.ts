@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { makeId } from '../../common/ids'
+import { SCORING_FEATURES } from '../../common/scoring/actions'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   demoLocality,
@@ -9,6 +11,7 @@ import {
 } from '../../test/groupFixtures'
 import { actor } from '../../test/groupFixtures'
 import { mergeTeams } from '../admin/mergeTeams'
+import { fillOpenSides } from '../games/openSides'
 import { withdrawFromGame } from '../schedule/gameApprovals'
 import { mergeParents } from './teamMerge'
 
@@ -458,5 +461,54 @@ describe('parent-safe team identity merging', function () {
         .where('user_id', '=', userIdOfGumbo(102))
         .execute()
     ).length(0)
+  })
+
+  it('merges a TBD placeholder of a league’s division into a team with a division of its own', async () => {
+    await f.h.db
+      .insertInto('division_team_parents')
+      .values({ division_id: f.standaloneDivision, team_id: f.standaloneTeam })
+      .execute()
+    const gameId = makeId('game')
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: f.teamA,
+        away_team_id: null,
+        division_id: f.divisionA,
+        start_at: new Date(Date.now() + 86_400_000)
+      })
+      .execute()
+    const filled = await fillOpenSides(
+      f.h.db,
+      gameId,
+      actor(101),
+      undefined,
+      SCORING_FEATURES
+    )
+    const placeholder = filled!.after.away
+    await mergeTeams(f.h.db, {
+      fromTeamId: placeholder,
+      intoTeamId: f.standaloneTeam,
+      apply: true
+    })
+    expect(
+      await f.h.db
+        .selectFrom('division_team_parents')
+        .select(['division_id', 'team_id'])
+        .where('team_id', 'in', [placeholder, f.standaloneTeam])
+        .execute()
+    ).deep.equals([
+      { division_id: f.standaloneDivision, team_id: f.standaloneTeam }
+    ])
+    expect(
+      (
+        await f.h.db
+          .selectFrom('games')
+          .select('away_team_id')
+          .where('id', '=', gameId)
+          .executeTakeFirstOrThrow()
+      ).away_team_id
+    ).equals(f.standaloneTeam)
   })
 })

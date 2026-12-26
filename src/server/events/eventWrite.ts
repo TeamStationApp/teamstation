@@ -28,7 +28,7 @@ export function battingTeamForHalf(
 
 /**
  * A sender may name a credit's side `home` or `away`. Stored credits use the
- * game's team ids.
+ * game's team ids; `''`, the id every answer gives an open side, is none.
  */
 export function teamIdsOnCredits<T extends { teamId?: string | null }>(
   credits: T[],
@@ -41,7 +41,9 @@ export function teamIdsOnCredits<T extends { teamId?: string | null }>(
         ? teams.homeTeamId
         : credit.teamId === 'away'
           ? teams.awayTeamId
-          : (credit.teamId ?? null)
+          : credit.teamId === ''
+            ? null
+            : (credit.teamId ?? null)
   }))
 }
 

@@ -59,8 +59,8 @@ describe('U6 the sponsor sample video', function () {
   }
 
   const game = async (
-    home: string,
-    away: string,
+    home: string | null,
+    away: string | null,
     divisionId: string | null
   ): Promise<string> => {
     const id = makeId('game')
@@ -246,6 +246,25 @@ describe('U6 the sponsor sample video', function () {
       const answer = await sample(leagueId)
       expect(answer.kind, leagueId).equals('recording')
       expect((answer as { videoId: string }).videoId, leagueId).equals(own)
+    }
+  })
+
+  it('plays a division game’s recording whose side is open, for its division’s league only', async function () {
+    // Newer than each league's own "Home Plate"; no team gives its league.
+    const open = await video(
+      await game(null, f.standaloneTeam, f.divisionA),
+      'Home Plate',
+      { startAt: new Date(NOW - 1000) }
+    )
+    try {
+      expect(await sample(f.leagueA)).to.include({
+        kind: 'recording',
+        videoId: open
+      })
+      expect(await sample(f.leagueB)).to.include({ videoId: ids.outfield })
+      expect(await sample(ids.leagueC)).to.include({ videoId: ids.localHome })
+    } finally {
+      await f.h.db.deleteFrom('videos').where('id', '=', open).execute()
     }
   })
 

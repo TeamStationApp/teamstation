@@ -2,7 +2,9 @@ import type { Kysely } from 'kysely'
 
 import { eventLocalRange, zoneName } from '../../common/eventTime'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { wireSideId } from '../../common/openSides'
 import type { Database } from '../db/database'
+import { hasNamedSides } from '../games/namedSides'
 import { adminRecipients } from '../groups/rights'
 import { recordNotice } from '../venues/venueNotices'
 
@@ -86,7 +88,8 @@ export async function gameNeedsAttention(
     ])
     .where('id', '=', gameId)
     .executeTakeFirst()
-  if (game?.schedule_preview_id == null) return
+  // A published game names both its teams; one with an open side was not.
+  if (game?.schedule_preview_id == null || !hasNamedSides(game)) return
   await notice(
     db,
     {
@@ -121,8 +124,9 @@ export async function requestNeedsAttention(
     {
       previewId: terms.schedulePreviewId,
       gameId: request.game_id ?? terms.gameId,
-      homeTeamId: terms.game.homeTeamId,
-      awayTeamId: terms.game.awayTeamId,
+      // A scheduler proposal names both teams; `''` would name none.
+      homeTeamId: wireSideId(terms.game.homeTeamId),
+      awayTeamId: wireSideId(terms.game.awayTeamId),
       startAt: terms.game.startAt,
       endAt: terms.game.endAt ?? null,
       timezone: terms.game.timezone ?? null

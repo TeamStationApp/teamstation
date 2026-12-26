@@ -5,12 +5,14 @@ import type {
   DivisionTeam
 } from '../../common/divisionStandings'
 import type { Database } from '../db/database'
+import { isOpenSideTeam, isTbdPlaceholder } from '../games/namedSides'
 
 /**
  * Owned children, competition members and committed participants share one
  * read-only list. A team's `exhibition` flag is the one its division admin set.
  * A team's games are counted in one grouped read, so the list never reads the
- * division's game rows.
+ * division's game rows. The placeholder of a game scored against TBD is no
+ * team of the division; once renamed it is one its games are played against.
  */
 export async function divisionParticipants(
   db: Kysely<Database>,
@@ -36,8 +38,10 @@ export async function divisionParticipants(
     .execute()
   const parents = await db
     .selectFrom('division_team_parents')
+    .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
     .select('team_id')
     .where('division_id', '=', divisionId)
+    .where(eb => eb.not(isOpenSideTeam()))
     .execute()
   const flagged = new Set(
     (
@@ -88,6 +92,7 @@ export async function divisionParticipants(
           ])
           .where('id', 'in', ids)
           .where('merged_into', 'is', null)
+          .where(eb => eb.not(isTbdPlaceholder()))
           .orderBy('name')
           .orderBy('id')
           .execute()
@@ -137,6 +142,10 @@ export async function divisionResults(
     .where('status', '=', 'final')
     .where('home_score', 'is not', null)
     .where('away_score', 'is not', null)
+    // A game with an open side has no result: it was never scored.
+    .where('home_team_id', 'is not', null)
+    .where('away_team_id', 'is not', null)
+    .$narrowType<{ homeTeamId: string; awayTeamId: string }>()
     .orderBy('start_at')
     .orderBy('id')
     .execute()
@@ -157,22 +166,27 @@ export async function divisionParticipantCounts(
     .union(
       db
         .selectFrom('division_team_parents')
+        .innerJoin('teams', 'teams.id', 'division_team_parents.team_id')
         .select(['division_id as divisionId', 'team_id as teamId'])
         .where('division_id', 'in', divisionIds)
+        .where(eb => eb.not(isOpenSideTeam()))
     )
     .union(
       db
         .selectFrom('games')
         .select(['division_id as divisionId', 'home_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
-        .$narrowType<{ divisionId: string }>()
+        // An open side is no participant.
+        .where('home_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
     .union(
       db
         .selectFrom('games')
         .select(['division_id as divisionId', 'away_team_id as teamId'])
         .where('division_id', 'in', divisionIds)
-        .$narrowType<{ divisionId: string }>()
+        .where('away_team_id', 'is not', null)
+        .$narrowType<{ divisionId: string; teamId: string }>()
     )
   const rows = await db
     .selectFrom(participants.as('participants'))
@@ -180,6 +194,7 @@ export async function divisionParticipantCounts(
     .select('participants.divisionId')
     .select(eb => eb.fn.countAll().as('teams'))
     .where('teams.merged_into', 'is', null)
+    .where(eb => eb.not(isTbdPlaceholder()))
     .groupBy('participants.divisionId')
     .execute()
   return new Map(

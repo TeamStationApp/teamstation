@@ -9,6 +9,7 @@ import {
   unauthorized
 } from '../../common/errors'
 import type { PlayerAddTold } from '../../common/notifications'
+import { namedTeamIds } from '../../common/openSides'
 import { outcomeName } from '../../common/outcomes'
 import {
   asPersonSettings,
@@ -493,8 +494,9 @@ export function playerRoutes(
       const sees = (row: PlayRow): boolean =>
         scopes.isAdmin ||
         ownPlays ||
-        scopes.teamIds.has(row.homeTeamId) ||
-        scopes.teamIds.has(row.awayTeamId) ||
+        namedTeamIds(row.homeTeamId, row.awayTeamId).some(teamId =>
+          scopes.teamIds.has(teamId)
+        ) ||
         (row.divisionId != null && scopes.divisionIds.has(row.divisionId))
 
       const settings = await highlightSettings(db)
@@ -572,7 +574,7 @@ export function playerRoutes(
         )
         const names = await teamNames(
           db,
-          usable.flatMap(row => [row.homeTeamId, row.awayTeamId])
+          usable.flatMap(row => namedTeamIds(row.homeTeamId, row.awayTeamId))
         )
 
         for (const row of usable) {
@@ -1155,11 +1157,22 @@ export async function teamsOf(
   // and the teams of the four that were closed are still theirs.
   if (userIds.length === 0) return []
   // A team's divisions: those it competes in, and those it belongs to.
+  // Those of the teams these people play for alone: both tables grow with
+  // the site.
+  const theirTeams = db
+    .selectFrom('memberships')
+    .select('team_id')
+    .where('user_id', 'in', userIds)
+    .where('is_player', '=', true)
   const teamDivisions = db
     .selectFrom('division_teams')
     .select(['division_id', 'team_id'])
+    .where('team_id', 'in', theirTeams)
     .union(
-      db.selectFrom('division_team_parents').select(['division_id', 'team_id'])
+      db
+        .selectFrom('division_team_parents')
+        .select(['division_id', 'team_id'])
+        .where('team_id', 'in', theirTeams)
     )
     .as('team_divisions')
   const fromMemberships = await db

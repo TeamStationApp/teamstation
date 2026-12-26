@@ -4,6 +4,7 @@ import { type Kysely, type Selectable, sql } from 'kysely'
 
 import { badRequest, conflict } from '../../common/errors'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { namedTeamIds } from '../../common/openSides'
 import type { ClearReview, ClearSelection } from '../../common/scheduleClearing'
 import type { Actor } from '../auth/sessions'
 import { anyOf } from '../db/anyOf'
@@ -14,10 +15,8 @@ import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
 import { divisionGameConsent } from '../schedule/divisionGameConsent'
-import {
-  canWithdrawGameRequest,
-  noteProposalScheduleScopes
-} from '../schedule/gameApprovals'
+import { canWithdrawGameRequest } from '../schedule/gameApprovals'
+import { noteProposalScheduleScopes } from '../schedule/supersedeGameRequests'
 import { divisionRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -27,6 +26,17 @@ import { resolveListed } from './publish'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
+
+/** Whether the actor schedules for a named team of the game; an open side has none. */
+async function schedulesNamedTeam(
+  trx: Db,
+  actor: Actor,
+  game: { home_team_id: string | null; away_team_id: string | null }
+): Promise<boolean> {
+  for (const id of namedTeamIds(game.home_team_id, game.away_team_id))
+    if (await canScheduleFor(trx, actor, { kind: 'team', id })) return true
+  return false
+}
 
 async function selectedGames(
   trx: Db,
@@ -73,14 +83,7 @@ async function selectedGames(
       }
       if (
         (await divisionGameConsent(trx, actor, sides)) ||
-        (await canScheduleFor(trx, actor, {
-          kind: 'team',
-          id: sides.homeTeamId
-        })) ||
-        (await canScheduleFor(trx, actor, {
-          kind: 'team',
-          id: sides.awayTeamId
-        }))
+        (await schedulesNamedTeam(trx, actor, game))
       )
         ids.push(game.id)
     }
@@ -277,7 +280,10 @@ export async function clearSchedule(
               terms.game.status !== 'cancelled' &&
               terms.game.divisionId != null
             )
-              for (const id of [terms.game.homeTeamId, terms.game.awayTeamId])
+              for (const id of namedTeamIds(
+                terms.game.homeTeamId,
+                terms.game.awayTeamId
+              ))
                 tally(tallies, id, terms.game.divisionId)
           }
           if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)

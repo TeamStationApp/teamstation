@@ -14,13 +14,16 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   useWindowDimensions,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   type DictationModel,
+  type GameDetail,
   REQUEST_DEADLINE_MS,
   type RosterEntry,
   type SwapSidesAnswer,
@@ -60,8 +63,12 @@ import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
 import type { WalkUpSong } from '../../common/walkUpSong'
+import { Faded, FadingReveal, useFading } from '../components/FadingText'
+import { useEasedOpacity } from '../components/presenceMotion'
+import { usePresence } from '../components/stateMotion'
 import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { useUntilDrawn } from '../components/useUntilDrawn'
 import type { BallArcState } from '../field/ballArcModel'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
 import type { FieldPlayer } from '../field/fieldModel'
@@ -131,6 +138,7 @@ import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { guestRenames, sendGuestRenames } from './guestRenames'
 import { MoreMenu } from './MoreMenu'
+import { OpenSideGate } from './OpenSideGate'
 import { OutcomeControls } from './OutcomeControls'
 import { OverridesEditor } from './OverridesEditor'
 import { addPlaceholderPlayers } from './placeholderPlayers'
@@ -207,6 +215,9 @@ import {
   defaultsOf,
   DevelopmentScoringSource,
   type HeldOpening,
+  namedSides,
+  OpenSidesError,
+  scoredGame,
   type ScoringSource
 } from './scoringSource'
 import {
@@ -218,6 +229,7 @@ import {
 } from './scoringTypes'
 import {
   type GameReplaced,
+  type GameSidesRead,
   type OpenedGame,
   replacedReport,
   useGameReplaced
@@ -245,6 +257,11 @@ export interface ScoringScreenProps {
   gameId: string
   userId?: string | number
   onExit: () => void
+  /**
+   * Opens Game Settings for the game: offered when one of its sides is
+   * still open (TBD), so the team can be chosen before scoring.
+   */
+  onOpenGameSettings?: () => void
   source?: ScoringSource
   /**
    * The phone's music, for the batter's walk-up note. The web's has nothing
@@ -293,7 +310,6 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     rotation.allow()
     return rotation.restore
   }, [props.active])
-  const theme = useTheme()
   const [opened, setOpened] = useState<GameSession>()
   const [visibleDefaults, setVisibleDefaults] = useState<DefaultLineups>({})
   const [rosters, setRosters] = useState<WalkUpRosters>({})
@@ -344,6 +360,8 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     | undefined
   >(undefined)
   const [failed, setFailed] = useState(false)
+  /** The game read, when one of its sides is open: not scored here yet. */
+  const [openSide, setOpenSide] = useState<GameDetail>()
   const [retry, setRetry] = useState(0)
   /** The open `opened` came from: the scoring panel is that open's. */
   const [openedAttempt, setOpenedAttempt] = useState(0)
@@ -468,6 +486,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       setKeeperSide(undefined)
     }
     setFailed(false)
+    setOpenSide(undefined)
     const load = async (): Promise<void> => {
       // Every read the screen waits on as it opens is the stored one when
       // there is one (the queue's swapped documents after a swap), read from
@@ -478,7 +497,10 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       // on a working connection it comes first, so a new game starts from
       // its rosters and defaults; a stalled server costs no more than that.
       const alone = { gameId: props.gameId, waitMs: DEFAULT_LINEUP_WAIT_MS }
-      const game = await props.client.game(props.gameId, { storedFirst: true })
+      // A game with an open side is not scored here yet: the gate shows.
+      const game = scoredGame(
+        await props.client.game(props.gameId, { storedFirst: true })
+      )
       const roles = await props.client
         .myRoles({ storedOrNothing: alone })
         .catch(() => undefined)
@@ -575,12 +597,13 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         attempt
       )
     }
-    load().catch(() => {
+    load().catch((caught: unknown) => {
       if (!live) return
       // What was on screen is not this game any more: the failure shows.
       openedContext.current = undefined
       setOpened(undefined)
-      setFailed(true)
+      if (caught instanceof OpenSidesError) setOpenSide(caught.game)
+      else setFailed(true)
     })
     return () => {
       live = false
@@ -953,8 +976,10 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     swapped: QueuedSwap['swapped']
   ): SwappedOpening | undefined => {
     const shown = shownReads.current
+    const game = swapped?.game
+    // A swap names the sides of the game this screen opened: never open.
     const opening: { reads: OpenedReads; held: HeldOpening } | undefined =
-      swapped == null || shown == null
+      swapped == null || shown == null || game == null || !namedSides(game)
         ? undefined
         : (() => {
             const defaults = {
@@ -968,7 +993,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
             return {
               reads: {
                 ...shown,
-                game: swapped.game,
+                game,
                 rights: rightsRef.current,
                 // As the screen holds them now: a player added since is on.
                 rosters: Object.fromEntries(
@@ -986,7 +1011,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     return { ...opening, away, home }
   }
   const readSides = useCallback(
-    async (): Promise<OpenedGame> => await props.client.game(props.gameId),
+    async (): Promise<GameSidesRead> => await props.client.game(props.gameId),
     [props.client, props.gameId]
   )
   // While the queue still holds a swap of this game, the server's copy has
@@ -1060,143 +1085,211 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     if (outboxNotice.reread) setRetry(value => value + 1)
     outboxNotice.dismiss()
   }, [outboxNotice])
-  if (
+  // The game on screen, once it has opened for these props.
+  const shownGame =
     failed ||
-    opened == null ||
     openedContext.current?.client !== props.client ||
     openedContext.current.gameId !== props.gameId ||
     openedContext.current.userId !== props.userId ||
     openedContext.current.source !== source ||
     openedContext.current.session !== opened
-  )
-    return (
-      <View
-        style={[
-          surface.root,
-          {
-            backgroundColor: theme.backgroundColor,
-            justifyContent: 'center',
-            alignItems: 'center'
-          }
-        ]}
-      >
-        {failed ? (
-          <Text
-            style={{
-              color: theme.primaryTextColor,
-              fontFamily: theme.regularTextFont
-            }}
-          >
-            {copyPending ? SERVER_COPY_PENDING : 'Unable to load scoring.'}
-          </Text>
-        ) : (
-          <ActivityIndicator accessibilityLabel="Loading game" />
-        )}
-        {failed && (
-          <ScoringButton
-            label="Retry loading scoring"
-            onPress={() => {
+      ? undefined
+      : opened
+  return (
+    <View style={surface.root}>
+      {shownGame != null && (
+        // The field stays on screen while a game opened again replaces the
+        // panel: a swap's own exchanged sides are drawn on it in the next frame.
+        <FieldKeeper rootStyle={surface.root}>
+          <OnVanished relay={vanishing} onVanished={replaceVanished} />
+          <ScoringPanel
+            reducedMotion={reducedMotion}
+            eventNotice={swapNotice}
+            key={`${String(props.userId ?? 'local-scorer')}:${props.gameId}:${openedAttempt}`}
+            onReopen={arrived => {
+              setCopyPending(!arrived)
               setRetry(value => value + 1)
             }}
-          />
-        )}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Exit Current Game"
-          onPress={props.onExit}
-          style={{ padding: 20 }}
-        >
-          <Text
-            style={{
-              color: theme.primaryTextColor,
-              fontFamily: theme.regularTextFont
+            accepting={reopened && closedSession !== shownGame}
+            vanishing={vanishing}
+            onSwapped={async (answer, swapped) => {
+              return reopenReplaced(
+                {
+                  swapped: true,
+                  reset:
+                    answer.reset.atBats > 0 ||
+                    (openedSides?.generation != null &&
+                      answer.generation !== openedSides.generation)
+                },
+                true,
+                swappedOpening(swapped)
+              )
             }}
-          >
-            Exit Current Game
-          </Text>
-        </Pressable>
-      </View>
-    )
-  return (
-    // The field stays on screen while a game opened again replaces the
-    // panel: a swap's own exchanged sides are drawn on it in the next frame.
-    <FieldKeeper rootStyle={surface.root}>
-      <OnVanished relay={vanishing} onVanished={replaceVanished} />
-      <ScoringPanel
-        reducedMotion={reducedMotion}
-        eventNotice={swapNotice}
-        key={`${String(props.userId ?? 'local-scorer')}:${props.gameId}:${openedAttempt}`}
-        onReopen={arrived => {
-          setCopyPending(!arrived)
+            openedSides={openedSides}
+            game={shownGame}
+            visibleDefaults={visibleDefaults}
+            client={props.client}
+            gameId={props.gameId}
+            persistent={source.persistent === true}
+            source={source}
+            onBaseProjection={props.onBaseProjection}
+            onExit={props.onExit}
+            userId={String(props.userId ?? 'local-scorer')}
+            rosters={
+              returning || authorizationPending.current
+                ? Object.fromEntries(
+                    Object.entries(rosters).map(([id, rows]) => [
+                      id,
+                      withPublicNames(rows)
+                    ])
+                  )
+                : rosters
+            }
+            active={props.active !== false}
+            onEditPlayer={props.onEditPlayer}
+            onBeforeLeave={props.onBeforeLeave}
+            allowNavigation={props.allowNavigation}
+            onNavigationApproved={props.onNavigationApproved}
+            rosterRights={returning ? {} : rosterRights}
+            hiddenTeams={hiddenTeams}
+            guests={hiddenTeams.length === 0 ? guests : withPublicNames(guests)}
+            lookUpGuests={async () => {
+              const game = await props.client.game(props.gameId)
+              const now = [...game.guestPlayers.away, ...game.guestPlayers.home]
+              setGuests(now)
+              return now
+            }}
+            rosterDefaultSide={rosterDefaultSide}
+            scorekeeperSide={keeperSide}
+            detailsLoading={returning || detailsLoading}
+            detailsProblem={detailsProblem}
+            onRefreshDetails={quiet => {
+              refreshDetails(quiet).catch(() => undefined)
+            }}
+            music={music}
+            resolveSong={props.resolveSong}
+            fadeAppleMusic={props.fadeAppleMusic}
+            onOverlay={setOverlay}
+            walkUpOpen={readiness.covering}
+            socket={props.socket}
+          />
+          {props.active !== false && (
+            <WalkUpReadinessModals readiness={readiness} />
+          )}
+        </FieldKeeper>
+      )}
+      <ScoringLoading
+        shown={shownGame == null}
+        asking={openSide != null}
+        failure={
+          !failed
+            ? undefined
+            : copyPending
+              ? SERVER_COPY_PENDING
+              : 'Unable to load scoring.'
+        }
+        onRetry={() => {
           setRetry(value => value + 1)
         }}
-        accepting={reopened && closedSession !== opened}
-        vanishing={vanishing}
-        onSwapped={async (answer, swapped) => {
-          return reopenReplaced(
-            {
-              swapped: true,
-              reset:
-                answer.reset.atBats > 0 ||
-                (openedSides?.generation != null &&
-                  answer.generation !== openedSides.generation)
-            },
-            true,
-            swappedOpening(swapped)
-          )
-        }}
-        openedSides={openedSides}
-        game={opened}
-        visibleDefaults={visibleDefaults}
-        client={props.client}
-        gameId={props.gameId}
-        persistent={source.persistent === true}
-        source={source}
-        onBaseProjection={props.onBaseProjection}
         onExit={props.onExit}
-        userId={String(props.userId ?? 'local-scorer')}
-        rosters={
-          returning || authorizationPending.current
-            ? Object.fromEntries(
-                Object.entries(rosters).map(([id, rows]) => [
-                  id,
-                  withPublicNames(rows)
-                ])
-              )
-            : rosters
-        }
-        active={props.active !== false}
-        onEditPlayer={props.onEditPlayer}
-        onBeforeLeave={props.onBeforeLeave}
-        allowNavigation={props.allowNavigation}
-        onNavigationApproved={props.onNavigationApproved}
-        rosterRights={returning ? {} : rosterRights}
-        hiddenTeams={hiddenTeams}
-        guests={hiddenTeams.length === 0 ? guests : withPublicNames(guests)}
-        lookUpGuests={async () => {
-          const game = await props.client.game(props.gameId)
-          const now = [...game.guestPlayers.away, ...game.guestPlayers.home]
-          setGuests(now)
-          return now
-        }}
-        rosterDefaultSide={rosterDefaultSide}
-        scorekeeperSide={keeperSide}
-        detailsLoading={returning || detailsLoading}
-        detailsProblem={detailsProblem}
-        onRefreshDetails={quiet => {
-          refreshDetails(quiet).catch(() => undefined)
-        }}
-        music={music}
-        resolveSong={props.resolveSong}
-        fadeAppleMusic={props.fadeAppleMusic}
-        onOverlay={setOverlay}
-        walkUpOpen={readiness.covering}
-        socket={props.socket}
       />
-      {props.active !== false && (
-        <WalkUpReadinessModals readiness={readiness} />
+      {openSide != null && (
+        <OpenSideGate
+          client={props.client}
+          game={openSide}
+          purpose="score"
+          socket={props.socket}
+          onChooseTeam={props.onOpenGameSettings}
+          onFilled={() => {
+            setRetry(value => value + 1)
+          }}
+          onCancel={props.onExit}
+        />
       )}
-    </FieldKeeper>
+    </View>
+  )
+}
+
+/** What `ScoringLoading` holds while the game loads, beside its failures. */
+const LOADING = 'loading'
+
+/**
+ * What stands over scoring until the game has opened: the spinner, or why it
+ * could not be opened with Retry, above Exit Current Game. It fades out over
+ * the game, once that has been drawn beneath it. While the open side's sheet
+ * asks (`asking`), only its background stands.
+ */
+function ScoringLoading(props: {
+  shown: boolean
+  asking: boolean
+  failure?: string
+  onRetry: () => void
+  onExit: () => void
+}): React.ReactElement | null {
+  const { shown, asking, failure, onRetry, onExit } = props
+  const theme = useTheme()
+  const text = {
+    color: theme.primaryTextColor,
+    fontFamily: theme.regularTextFont
+  }
+  // Its strength is eased, with no fade of its own as it is mounted: an iPhone
+  // can draw a view that comes with one whole for some frames before it starts.
+  const seen = useEasedOpacity(asking ? 0 : 1)
+  const present = usePresence(!asking)
+  const stands = useUntilDrawn(shown)
+  // As the screen opens it stands; over a game that was on screen it fades in.
+  const fade = useFading(
+    stands ? LOADING : null,
+    <Animated.View
+      aria-hidden={asking}
+      style={[
+        { alignItems: 'center', pointerEvents: asking ? 'none' : 'auto' },
+        seen
+      ]}
+    >
+      {present && (
+        <>
+          <FadingReveal
+            id={failure ?? LOADING}
+            style={{ alignItems: 'center' }}
+          >
+            {failure == null ? (
+              <ActivityIndicator accessibilityLabel="Loading game" />
+            ) : (
+              <>
+                <Text style={text}>{failure}</Text>
+                <ScoringButton
+                  label="Retry loading scoring"
+                  onPress={onRetry}
+                />
+              </>
+            )}
+          </FadingReveal>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Exit Current Game"
+            onPress={onExit}
+            style={{ padding: 20 }}
+          >
+            <Text style={text}>Exit Current Game</Text>
+          </Pressable>
+        </>
+      )}
+    </Animated.View>
+  )
+  return (
+    <Faded
+      testID="scoring-loading"
+      fade={fade}
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          backgroundColor: theme.backgroundColor,
+          justifyContent: 'center',
+          alignItems: 'center'
+        }
+      ]}
+    />
   )
 }
 

@@ -12,6 +12,7 @@ import {
 } from '../../common/errors'
 import { asFenceDistanceBody } from '../../common/fenceDistance'
 import { systemCancelled } from '../../common/gameApprovals'
+import { namedTeamIds } from '../../common/openSides'
 import { asScheduleGamesBody } from '../../common/scheduleGames'
 import { WITHDRAWN_GAME } from '../../common/scoring/playsLost'
 import { canSeeGame, canSeeTeam, visibleScopes } from '../access'
@@ -20,6 +21,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { gameHasPlays, resolvedFenceDistance } from '../games/fenceDistance'
+import { movePlaceholders } from '../games/openSides'
 import { maySwapSides } from '../games/swapSides'
 import { canAdminister, canScheduleFor, currentActor } from '../groups/rights'
 import { cleanBody } from '../jsonBody'
@@ -329,6 +331,7 @@ export function scheduleRoutes(
           .set({ division_id: divisionId, updated_at: movedAt })
           .where('id', '=', gameId)
           .execute()
+        await movePlaceholders(trx, locked, locked.division_id)
         // A game the Auto-Scheduler published counts in its new division on
         // the rescheduling list too, and is placed again there.
         await trx
@@ -388,8 +391,9 @@ const DIVISION_GAME_COLUMNS = [
 
 interface DivisionGame {
   id: string
-  home_team_id: string
-  away_team_id: string
+  /** Null for an open side: it has no team, so no division of its own. */
+  home_team_id: string | null
+  away_team_id: string | null
   division_id: string | null
   status: string
   currentPlay: unknown
@@ -452,7 +456,7 @@ async function divisionOptions(
   game: DivisionGame
 ): Promise<DivisionOption[]> {
   const options: DivisionOption[] = []
-  for (const teamId of [game.home_team_id, game.away_team_id]) {
+  for (const teamId of namedTeamIds(game.home_team_id, game.away_team_id)) {
     const divisionId = await teamDivisionForGame(db, game.division_id, teamId)
     if (divisionId == null) continue
     const { name } = await db

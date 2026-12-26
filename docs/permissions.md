@@ -114,7 +114,7 @@ What each level can do. Staff and admins also see everything a member sees. "Chi
 | Add and remove people, give and take away roles (Coach or Assistant: every role but Admin)      |     ✓      |   ✓   |         ✓          |             |            |              |          |        |           |        |
 | Leave a group, or step down from one of your roles                                              |     ✓      |   ✓   |         ✓          |      ✓      |     ✓      |      ✓       |    ✓     |   ✓    |           |        |
 | Create divisions, teams, placeholder teams                                                      |     ✓      |   ✓   |                    |             |            |              |          |        |           |        |
-| Schedule and approve games (Scorekeeper: only swap home and away)                               |     ✓      |   ✓   |                    |    swap     |            |              |          |        |           |        |
+| Schedule and approve games (Scorekeeper: only swap home and away, unless a side is TBD)         |     ✓      |   ✓   |                    |    swap     |            |              |          |        |           |        |
 | Add or break parent links                                                                       |     ✓      |   ✓   |                    |             |            |              |          |        |           |        |
 | Manage site admins, suspend accounts                                                            |     ✓      |       |                    |             |            |              |          |        |           |        |
 
@@ -447,7 +447,7 @@ flowchart LR
 | League           | —                         | A league never has a parent.                                                                                                                                                                                   |
 | Division         | A league                  | At most **one**. To move a division, break the old link first.                                                                                                                                                 |
 | Team             | A league and/or divisions | At most **one league**. Any number of divisions, as long as they're **all in that league** (for example, a regular-season division and its playoffs). A team with no league can have only one parent division. |
-| Placeholder team | —                         | Never has a parent. It has a custodian instead ([section 9](#9-placeholder-teams-and-their-custodians)).                                                                                                       |
+| Placeholder team | —                         | Never has a parent, but for a TBD placeholder. It has a custodian instead ([section 9](#9-placeholder-teams-and-their-custodians)).                                                                            |
 
 A team can never be a parent, so links can't form a loop.
 
@@ -536,6 +536,16 @@ In the app: "A stand-in for a team without its own administrator, kept by ‹nam
 - invite members or give anyone roles on it
 - join it to a division as a competing team
 - give it a parent link
+
+### A TBD placeholder
+
+Scoring a game whose team is still TBD creates a placeholder named **TBD** for each open side, kept by the game's division, or by its named team when the game has no division (when that team is itself a placeholder, by whoever keeps it). It is the one placeholder with a parent: the division the game was scored in. That link is for the division's roles alone. The division's and its league's scorekeepers score the game, and its players' names follow the division's setting.
+
+From then on the placeholder answers for its side as any other does: a change of the game's settings needs the approval of an administrator of whoever keeps it. A coach of the named team, who until then changed the game alone, now asks one. A change of the game that was still waiting for approval, such as another team asked to take the open side, is closed as superseded when the placeholder is made: the side it would have filled is taken.
+
+It is in no list until it is renamed: not among the division's or league's teams, in the standings, in a team picker, in a search or in a count. Renaming it says who the opponent was, and from then on it is listed as any other placeholder the division's games are played against, and may be chosen for other games.
+
+Moving the game it was made for to another division (**Counts in**) moves the placeholder's keeper and its parent there with the game, and with them who scores that side and who approves for it. It stays where it is while it plays another game of the division being left that is not cancelled. When the last such game leaves, whichever it is, the placeholder goes to the division of the game it was made for, so the order the games move in makes no difference. Its promotion ends the link with the division as well as the custodian's: the new team has no parent until its admin agrees to one.
 
 ### Custodian vs parent
 
@@ -677,7 +687,7 @@ Until the game is approved, it shows **Pending approval** where the score would 
 
 Other game rules:
 
-- **Swapping home and away.** A scorekeeper of either team, which every admin of it is, may swap home and away with no approval, from the scoring menu or from Game Settings, where it is the only setting a scorekeeper who administers neither team can change. Before the first pitch only the sides change. Once the game has plays, the swap resets them: the scorer is told how many at-bats and innings will be lost and confirms with **Reset and Swap**, and the game goes back to its lineups at the first pitch. A withdrawn game cannot be swapped.
+- **Swapping home and away.** A scorekeeper of either team, which every admin of it is, may swap home and away with no approval, from the scoring menu or from Game Settings, where it is the only setting a scorekeeper who administers neither team can change. Before the first pitch only the sides change. Once the game has plays, the swap resets them: the scorer is told how many at-bats and innings will be lost and confirms with **Reset and Swap**, and the game goes back to its lineups at the first pitch. A withdrawn game cannot be swapped. A game with a TBD side is the exception in Game Settings: until its team is named, its swap needs approval like any other change, so a scorekeeper who may not schedule the game cannot swap it there.
 - **Withdrawing.** Any admin of either team can withdraw their team without approval. The game stays on the schedule as cancelled, with the reason.
 - **Changing an opponent you don't administer.** The original game is cancelled, still visible to that opponent, and a new game is proposed.
 - **A coaching plan stays with the team's coaches and assistants.** Only a coach or assistant of the team, given the coach or the assistant flag on the team, a division it belongs to or its league, head coach or not, reads or saves its per-inning game plan. Admins of every level do not, including a site admin, and neither do scorekeepers of either team. An admin who wants the plan is given the coach or the assistant flag, which the team's people list shows. A scorer reads only the defensive positions of the inning in play, from the time the game was set to start until it is over, and only while online: the scoring screen downloads them each time the inning changes on it.
