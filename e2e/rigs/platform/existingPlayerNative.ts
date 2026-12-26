@@ -124,7 +124,7 @@ export async function tap(m: any, text: string): Promise<void> {
  * Taps a page's own section tab. A team's header has a pill that reads Team
  * as the tab does, and by its text alone the pill, listed first, is tapped.
  */
-async function tapSection(m: any, name: string): Promise<void> {
+export async function tapSection(m: any, name: string): Promise<void> {
   const tab = flat((await m.hierarchy()) as Node).find(
     node =>
       (node.id ?? '').endsWith('pill-slot') &&
@@ -157,13 +157,11 @@ export function boundsOf(
 }
 
 /**
- * Taps the row reading `text` (a whole-text pattern, as `tap` takes it)
- * once it is clear of the floating tab bar, dragging the page up first
- * while it is not: `scrollUntilVisible` can stop with the row under the
- * bar, and a tap there opens the bar's tab instead (the Schedule tab, the
- * cloud iPhone, 2026-12-03).
+ * Drags the page up while the row reading `text` (a whole-text pattern, as
+ * `tap` takes it) is under the floating tab bar: `scrollUntilVisible` can
+ * stop with the row there, and a touch on it is the bar's.
  */
-export async function tapAboveTabBar(m: any, text: string): Promise<void> {
+export async function clearOfTabBar(m: any, text: string): Promise<void> {
   const pattern = new RegExp(`^(?:${text})$`, 's')
   for (let drag = 0; drag < 3; drag++) {
     const root = (await m.hierarchy()) as Node
@@ -183,6 +181,15 @@ export async function tapAboveTabBar(m: any, text: string): Promise<void> {
     })
     await settle(m)
   }
+}
+
+/**
+ * Taps the row reading `text` once it is clear of the floating tab bar: a tap
+ * under it opens the bar's tab instead (the Schedule tab, the cloud iPhone,
+ * 2026-12-03).
+ */
+export async function tapAboveTabBar(m: any, text: string): Promise<void> {
+  await clearOfTabBar(m, text)
   await tap(m, text)
 }
 

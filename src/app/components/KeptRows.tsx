@@ -1,7 +1,13 @@
 import React, { useRef } from 'react'
 import { View } from 'react-native'
 
-import { Expanding, useBulkChanges, useKeptChildren } from './Expanding'
+import {
+  Expanding,
+  useBulkChanges,
+  useKeptChildren,
+  useReorders
+} from './Expanding'
+import { outOfReach } from './leavingCopy'
 import { StateCrossFade } from './StateCrossFade'
 
 /**
@@ -13,12 +19,17 @@ import { StateCrossFade } from './StateCrossFade'
  * once.
  *
  * Rows that stay in another order, and more that come or go at once than
- * `MOST_EASED`, cross-fade the whole list, its height easing.
+ * `MOST_EASED`, fade the whole list out and in again, its height easing. Its
+ * rows stay mounted through that: those in both lists are updated while
+ * unseen, so an answer to a search builds only the rows it brings.
  *
  * Its parent's `gap` is `gap`, which each row takes with it, so an empty list
- * leaves none. A list that can grow past a few screens is a `FlatList`.
+ * leaves none. Past its first `EASED_ROWS`, out of sight until the page is
+ * scrolled far down, a row comes and goes at once. Drawn again with the same
+ * children it draws no row again: hold them in a `useMemo` where its screen
+ * is drawn for each letter typed.
  */
-export function KeptRows({
+export const KeptRows = React.memo(function KeptRows({
   gap = 0,
   testID,
   children
@@ -37,13 +48,16 @@ export function KeptRows({
   // Only the list opening, closing or cross-fading eases its height: rows
   // that come and go move it themselves, on every frame, and an ease after
   // them would cut off the last ones.
-  const whole = `${open} ${bulk} ${reorders}`
+  const swap = `${bulk} ${reorders}`
+  const whole = `${open} ${swap}`
   const last = useRef({ keys: keys.join('\n'), whole, eased: true })
+  /** The swap its rows show: an older one until they have faded out. */
+  const shown = useRef(swap)
   if (last.current.keys !== keys.join('\n'))
     last.current = {
       keys: keys.join('\n'),
       whole,
-      eased: whole !== last.current.whole
+      eased: whole !== last.current.whole || swap !== shown.current
     }
   return (
     <View
@@ -57,62 +71,58 @@ export function KeptRows({
         gentleClose
         ms={last.current.eased ? undefined : FOLLOW_MS}
       >
-        <StateCrossFade id={`${bulk} ${reorders}`}>
-          <Rows gap={gap}>{children}</Rows>
+        <StateCrossFade
+          id={swap}
+          sequential
+          onShown={id => {
+            shown.current = id
+          }}
+        >
+          <Rows gap={gap} swap={swap}>
+            {children}
+          </Rows>
         </StateCrossFade>
       </Expanding>
     </View>
   )
-}
+})
+
+/** How many rows ease: no answer to a search has more. */
+export const EASED_ROWS = 50
 
 /** Too short to see: the list is as tall as its rows, a frame after them. */
 const FOLLOW_MS = 1
 
-/** One order of the rows: a cross-fade draws the old and the new, each its own. */
 function Rows({
   gap,
+  swap,
   children
 }: {
   gap: number
+  /** Another one comes with rows that are swapped whole, while unseen. */
+  swap: string
   children?: React.ReactNode
 }): React.ReactElement {
-  const kept = useKeptChildren(children)
+  const kept = useKeptChildren(children, swap)
   return (
     <>
-      {kept.map(({ key, item, open, appear }) => (
-        <View
-          key={key}
-          {...outOfReach(!open)}
-          style={!open && { pointerEvents: 'none' }}
-        >
-          <Expanding open={open} appear={appear} gentleClose>
-            <View style={{ paddingTop: gap }}>{item}</View>
-          </Expanding>
-        </View>
-      ))}
+      {kept.map(({ key, item, open, appear }, at) => {
+        const row =
+          gap === 0 ? item : <View style={{ paddingTop: gap }}>{item}</View>
+        if (at >= EASED_ROWS)
+          return open && <React.Fragment key={key}>{row}</React.Fragment>
+        return (
+          <View
+            key={key}
+            {...outOfReach(!open)}
+            style={!open && { pointerEvents: 'none' }}
+          >
+            <Expanding open={open} appear={appear} gentleClose>
+              {row}
+            </Expanding>
+          </View>
+        )
+      })}
     </>
   )
-}
-
-/** Hidden from assistive tech, for what is still drawn while it leaves. */
-export function outOfReach(hidden: boolean): React.ComponentProps<typeof View> {
-  return {
-    'aria-hidden': hidden,
-    accessibilityElementsHidden: hidden,
-    importantForAccessibility: hidden ? 'no-hide-descendants' : 'auto'
-  }
-}
-
-/** Counts the changes that put the keys that stay in another order. */
-function useReorders(keys: readonly string[]): number {
-  const held = useRef({ keys, times: 0 })
-  const { keys: was, times } = held.current
-  const now = new Set(keys)
-  const before = new Set(was)
-  const stayed = was.filter(key => now.has(key))
-  const moved = keys
-    .filter(key => before.has(key))
-    .some((key, index) => key !== stayed[index])
-  held.current = { keys, times: moved ? times + 1 : times }
-  return held.current.times
 }
