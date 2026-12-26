@@ -4,7 +4,7 @@ import { placeLabel, type PlaceName } from './venues'
 /**
  * A field as its pill names it: the venue shortened the way a team's name
  * is for its roster placeholders, then the field, with no spaces around the
- * slash. `Morley Field Sports Complex` and `TB1` read `MFS/TB1`.
+ * slash. `Meadow Fern Sports Complex` and `TB1` read `MFS/TB1`.
  * A venue's only Main field reads the shortened venue alone: `MFS`.
  */
 export function fieldPillLabel(field: PlaceName): string {
