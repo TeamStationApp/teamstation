@@ -353,7 +353,13 @@ export function LeagueFieldTimesScreen({
             </ListCard>
           </CardThemeScope>
         </Reveal>
-        <Reveal shown={record!.windows == null} gapBefore={gap} layout={moved}>
+        {/* The sentence and the week take each other's place. */}
+        <Reveal
+          shown={record!.windows == null}
+          gapBefore={gap}
+          layout={moved}
+          gentle
+        >
           <Text style={styles.sentence}>{leagueWindowsEmpty(null)}</Text>
         </Reveal>
         <Reveal
@@ -361,6 +367,7 @@ export function LeagueFieldTimesScreen({
           gapBefore={gap}
           layout={moved}
           resizes
+          gentle
         >
           {record!.windows != null && (
             <DateWindowsEditor

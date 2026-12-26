@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react'
-import { Pressable, Text, type TextInput, View } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import { Platform, Pressable, Text, TextInput, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -8,8 +9,15 @@ import {
   type PlayerFormValue
 } from '../../common/playerForm'
 import { Button, Card, Screen } from '../components'
+import { useModalPresence } from '../components/modalPresence'
 import { PlayerForm } from '../components/PlayerForm'
+import { useMovedTransition } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
+import { useSceneTop } from '../components/sceneTop'
+import { useTessOverlay } from '../tess/TessOverlay'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+
+type FocusedInput = ReturnType<typeof TextInput.State.currentlyFocusedInput>
 
 /**
  * Team settings' Create Player: a new player on the team's roster, on the
@@ -21,10 +29,13 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 export function CreatePlayerScreen({
   client,
   teamId,
+  covered = false,
   onCreated
 }: {
   client: TeamStationClient
   teamId: string
+  /** The shell draws something over it that is not a `Modal`: Tess, a menu. */
+  covered?: boolean
   /** Each player made, by name, and whether the form is staying for another. */
   onCreated: (name: string, another: boolean) => void
 }): React.ReactElement {
@@ -37,12 +48,46 @@ export function CreatePlayerScreen({
   const saving = useRef(false)
   const first = useRef<React.ComponentRef<typeof TextInput>>(null)
   const problem = playerFormError(value, { nameRequired: true })
+  // First name takes focus again once the form can be typed in: a phone refuses
+  // focus to a field that is still disabled. A frame after the commit that
+  // enables it, as Android runs a focus sent in that commit's own turn before
+  // the field is enabled. Not once the coach has gone on: the screen stays
+  // mounted under the next one, Tess, a table she opened at full size, a menu
+  // or a dialog, and its keyboard would rise over them. Nor when they have gone
+  // to another field since the press, as in Tess's column on a wide iPad; a
+  // field that had the focus before it gives way.
+  const refocus = useRef(false)
+  const top = useSceneTop()
+  const modals = useModalPresence()
+  const overlay = useTessOverlay()
+  const onShow = useRef(true)
+  const pressedFrom = useRef<FocusedInput>(null)
+  onShow.current = top && !covered
+  useEffect(() => {
+    if (busy || !refocus.current) return
+    refocus.current = false
+    const frame = requestAnimationFrame(() => {
+      if (!onShow.current || modals.open() > 0 || modals.claimed()) return
+      if (overlay?.isOpen() === true) return
+      const typing = TextInput.State.currentlyFocusedInput()
+      if (typing != null && typing !== pressedFrom.current) return
+      // Android keeps the focus on a field it disables, its keyboard gone,
+      // and React Native sends no focus to a field it thinks has it.
+      first.current?.blur()
+      first.current?.focus()
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+    }
+  }, [busy, modals, overlay])
 
   const create = async (another: boolean): Promise<void> => {
     if (saving.current) return
     setSubmitted(true)
     if (problem != null) return
     saving.current = true
+    if (Platform.OS !== 'web')
+      pressedFrom.current = TextInput.State.currentlyFocusedInput()
     setBusy(true)
     setError(undefined)
     const body = bodyOf(value)
@@ -52,7 +97,9 @@ export function CreatePlayerScreen({
       if (another) {
         setValue(emptyPlayerForm())
         setSubmitted(false)
-        first.current?.focus()
+        // A browser's field takes focus while it is read-only.
+        if (Platform.OS === 'web') first.current?.focus()
+        else refocus.current = true
       }
       onCreated(name, another)
     } catch (caught) {
@@ -68,6 +115,7 @@ export function CreatePlayerScreen({
   }
 
   const shown = error ?? (submitted ? problem : undefined)
+  const moved = useMovedTransition(shown == null ? 'form' : 'refused')
   return (
     <Screen>
       <View style={styles.page}>
@@ -88,31 +136,39 @@ export function CreatePlayerScreen({
             }}
           />
         </Card>
-        {shown != null && (
+        <Reveal
+          shown={shown != null}
+          resizes
+          gapBefore={theme.rem(PAGE_GAP_REM)}
+        >
           <Text accessibilityRole="alert" style={styles.error}>
             {shown}
           </Text>
-        )}
-        <Button
-          label="Create Player"
-          accessibilityLabel="Create Player"
-          busy={busy}
-          disabled={busy}
-          onPress={() => {
-            create(false).catch(() => undefined)
-          }}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Create Player and Add Another"
-          disabled={busy}
-          onPress={() => {
-            create(true).catch(() => undefined)
-          }}
-          style={styles.another}
-        >
-          <Text style={styles.anotherText}>Create Player and Add Another</Text>
-        </Pressable>
+        </Reveal>
+        <Animated.View layout={moved} style={styles.page}>
+          <Button
+            label="Create Player"
+            accessibilityLabel="Create Player"
+            busy={busy}
+            disabled={busy}
+            onPress={() => {
+              create(false).catch(() => undefined)
+            }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create Player and Add Another"
+            disabled={busy}
+            onPress={() => {
+              create(true).catch(() => undefined)
+            }}
+            style={styles.another}
+          >
+            <Text style={styles.anotherText}>
+              Create Player and Add Another
+            </Text>
+          </Pressable>
+        </Animated.View>
       </View>
     </Screen>
   )
@@ -138,8 +194,11 @@ export function bodyOf(value: PlayerFormValue): {
   }
 }
 
+/** The page's gap, which the refusal line brings and takes with it. */
+const PAGE_GAP_REM = 1.25
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
+  page: { gap: theme.rem(PAGE_GAP_REM) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,

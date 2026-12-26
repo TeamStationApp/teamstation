@@ -6,7 +6,7 @@ import React, {
   useState,
   useSyncExternalStore
 } from 'react'
-import { Platform, Text, View } from 'react-native'
+import { Platform, Text, useWindowDimensions, View } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -18,9 +18,12 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { GlassView } from './GlassView'
+import { noticeKeyboardGap } from './keyboardGap'
+import { type NoticeKeyboard, useNoticeKeyboard } from './noticeKeyboard'
 import { EASE_OUT } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { floatingBarTop } from './Screen'
+import { steadyTiming } from './stateMotion'
 import { useBreakpoint } from './useBreakpoint'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -40,6 +43,40 @@ const SINK = {
 }
 /** How far below its place a notice starts and ends. */
 const DROP = 24
+// With Reduce Motion on, a notice whose place moves goes there unseen.
+const FADE_OUT = { ...SINK, duration: 120 }
+const FADE_IN = { ...SINK, duration: 160 }
+
+/**
+ * How far a notice is drawn from the `bottom` it mounted with; negative is
+ * up. Its foot stands `gap` above an open keyboard, wherever it rests, and a
+ * keyboard shorter than its resting place moves nothing. In a window too short
+ * for that it stops under the window's top.
+ */
+export function noticeShift(at: {
+  /** The notice's own rise, 0 to 1. */
+  entered: number
+  reduced: boolean
+  /** How far its resting place has moved since it mounted; negative is up. */
+  rest: number
+  /** The `bottom` it mounted with. */
+  mounted: number
+  /** The room it keeps over the keyboard. */
+  gap: number
+  /** The keyboard, as `useNoticeKeyboard` gives it. */
+  height: number
+  open: number
+  /** The shift that puts its head at the window's top. */
+  highest: number
+}): number {
+  'worklet'
+  const lift = Math.min(
+    0,
+    at.height + (at.mounted - at.gap - at.rest) * at.open
+  )
+  const place = Math.max(at.rest + lift, Math.min(at.rest, at.highest))
+  return place + (at.reduced ? 0 : (1 - at.entered) * DROP)
+}
 
 const noticeKey = (notice: SuccessNotice): string => String(notice.id)
 
@@ -101,6 +138,8 @@ export function ChannelToast({
  * It carries confirmations on the blue tint, and failures, when the notice's
  * `tone` is `'error'`, in the same pill on the theme's danger colour. Each
  * notice rises in, and sinks away after five seconds or as the next rises.
+ * It stands above the on-screen keyboard while one is up, clear of a field
+ * scrolled to the keyboard.
  */
 export function SuccessToast({
   notice,
@@ -113,10 +152,10 @@ export function SuccessToast({
   bannerHeight?: number
 }): React.ReactElement | null {
   const theme = useTheme()
-  const styles = getStyles(theme)
   const insets = useInsets()
   const phone = useBreakpoint() === 'phone'
   const reduced = useMotionPreference(true)
+  const keyboard = useNoticeKeyboard(insets.bottom)
   // The notice whose five seconds are up.
   const [ended, setEnded] = useState<number>()
   useEffect(() => {
@@ -154,7 +193,9 @@ export function SuccessToast({
           notice={entry.item}
           shown={entry.shown}
           reduced={reduced}
-          style={[styles.position, { bottom }]}
+          bottom={bottom}
+          gap={noticeKeyboardGap(theme)}
+          keyboard={keyboard}
           onGone={() => {
             gone(entry.key)
           }}
@@ -169,13 +210,19 @@ function ToastPill({
   notice,
   shown,
   reduced,
-  style,
+  bottom,
+  gap,
+  keyboard,
   onGone
 }: {
   notice: SuccessNotice
   shown: boolean
   reduced: boolean
-  style: React.ComponentProps<typeof Animated.View>['style']
+  /** Its resting place, above the window's foot. */
+  bottom: number
+  /** The room it keeps over the keyboard. */
+  gap: number
+  keyboard: NoticeKeyboard
   onGone: () => void
 }): React.ReactElement {
   const theme = useTheme()
@@ -187,25 +234,67 @@ function ToastPill({
     ended.current()
   }, [])
   useEffect(() => {
-    if (shown) progress.value = withTiming(1, RISE)
+    // On a steady clock: it often comes as a phone's keyboard does, which
+    // holds the app.
+    if (shown) progress.value = steadyTiming(1, RISE)
     else
       progress.value = withTiming(0, SINK, done => {
         if (done === true) scheduleOnRN(gone)
       })
   }, [shown, progress, gone])
+  // The offline banner moves the resting place. The `bottom` drawn stays as
+  // it mounted, and the pill is moved from there.
+  const [mounted] = useState(bottom)
+  const rest = useSharedValue(0)
+  const seen = useSharedValue(1)
+  const moved = useRef(0)
+  useEffect(() => {
+    const to = mounted - bottom
+    if (to === moved.current) return
+    moved.current = to
+    if (!reduced) {
+      rest.value = withTiming(to, RISE)
+      return
+    }
+    seen.value = withTiming(0, FADE_OUT, done => {
+      if (done !== true) return
+      rest.value = to
+      seen.value = withTiming(1, FADE_IN)
+    })
+  }, [bottom, mounted, reduced, rest, seen])
+  const { height, open } = keyboard
+  const windowHeight = useWindowDimensions().height
+  const top = useInsets().top
+  const tall = useSharedValue(0)
   const motion = useAnimatedStyle(
     () => ({
-      opacity: progress.value,
-      transform: [{ translateY: reduced ? 0 : (1 - progress.value) * DROP }]
+      opacity: progress.value * seen.value,
+      transform: [
+        {
+          translateY: noticeShift({
+            entered: progress.value,
+            reduced,
+            rest: rest.value,
+            mounted,
+            gap,
+            height: height.value,
+            open: open.value,
+            highest: mounted + tall.value + top - windowHeight
+          })
+        }
+      ]
     }),
-    [reduced]
+    [reduced, mounted, gap, top, windowHeight]
   )
   return (
     <Animated.View
       pointerEvents="none"
       testID="notice-toast"
       aria-hidden={!shown}
-      style={[style, motion]}
+      onLayout={event => {
+        tall.value = event.nativeEvent.layout.height
+      }}
+      style={[styles.position, { bottom: mounted }, motion]}
     >
       <GlassView radius={theme.rem(2)} androidBlur style={styles.glass}>
         <View

@@ -5,10 +5,21 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
-import { ChannelToast, noticeChannel, SuccessToast } from './SuccessToast'
+import {
+  FIELD_HEIGHT_REM,
+  KEYBOARD_GAP,
+  noticeKeyboardGap
+} from './keyboardGap'
+import {
+  ChannelToast,
+  noticeChannel,
+  noticeShift,
+  SuccessToast
+} from './SuccessToast'
 
 let root: Root | undefined
 let restoreTimers: (() => void) | undefined
@@ -112,7 +123,128 @@ async function waitFor(ms: number): Promise<void> {
   })
 }
 
+describe('where a notice is drawn', () => {
+  // As on an iPhone: resting 99 up, 80 of room over a 336-point keyboard.
+  const resting = {
+    entered: 1,
+    reduced: false,
+    rest: 0,
+    mounted: 99,
+    gap: 80,
+    height: 0,
+    open: 0,
+    // A 46-point notice in an 852-point window, 59 under its top.
+    highest: 99 + 46 + 59 - 852
+  }
+  const up = { ...resting, height: -336, open: 1 }
+
+  it('rests with no keyboard, and stands its gap above an open one', () => {
+    expect(noticeShift(resting)).equals(0)
+    // Its foot: 99 and the shift up from the window's own.
+    expect(99 - noticeShift(up)).equals(336 + 80)
+    expect(noticeShift({ ...resting, height: -168, open: 0.5 })).equals(
+      noticeShift(up) / 2
+    )
+    // Its room and all, a low enough bar is under the notice already.
+    expect(noticeShift({ ...resting, height: -19, open: 1 })).equals(0)
+    // A hardware keyboard's bar is not: the notice keeps its room over it.
+    expect(99 - noticeShift({ ...resting, height: -55, open: 1 })).equals(135)
+  })
+
+  it('stops under the top of a window too short for the lift', () => {
+    // An iPad window 500 points tall, under a 420-point keyboard.
+    const highest = 99 + 46 + 24 - 500
+    const short = { ...resting, height: -420, open: 1, highest }
+    expect(99 - noticeShift(short) + 46).equals(500 - 24)
+    // Partway up it is not held yet.
+    expect(noticeShift({ ...short, height: -210, open: 0.5 })).equals(
+      (-420 + 19) / 2
+    )
+    // Too short for its resting place too: it stays there.
+    expect(noticeShift({ ...short, highest: 10 })).equals(0)
+  })
+
+  it('clears a field scrolled to the keyboard', () => {
+    const room = noticeKeyboardGap(tsBallpark)
+    expect(room).equals(80)
+    expect(room - (KEYBOARD_GAP + tsBallpark.rem(FIELD_HEIGHT_REM))).equals(16)
+  })
+
+  it('rises and sinks about the lifted place, and only fades with Reduce Motion on', () => {
+    expect(noticeShift({ ...up, entered: 0.25 })).equals(noticeShift(up) + 18)
+    expect(noticeShift({ ...up, entered: 0.25, reduced: true })).equals(
+      noticeShift(up)
+    )
+  })
+
+  it('stands in the same place over the keyboard whatever the banner does', () => {
+    expect(noticeShift({ ...resting, rest: -40 })).equals(-40)
+    expect(noticeShift({ ...up, rest: -40 })).equals(noticeShift(up))
+  })
+})
+
 describe('success confirmation toast', () => {
+  /** A notice on show, then the offline banner under it, `height` tall. */
+  async function overBanner(): Promise<(height: number) => Promise<void>> {
+    controlledDismissals()
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const banner = async (height: number): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SuccessToast
+              notice={{ id: 1, message: 'Game changes saved' }}
+              bannerHeight={height}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await banner(0)
+    await waitFor(320)
+    return banner
+  }
+  const foot = (): string =>
+    getComputedStyle(document.querySelector('[data-testid="notice-toast"]')!)
+      .bottom
+
+  it('eases up as the offline banner comes, and back down as it goes', async () => {
+    await prefer(false)
+    const banner = await overBanner()
+    const before = foot()
+    await banner(40)
+    await waitFor(40)
+    expect(foot()).equals(before)
+    expect(pills()[0].drop).lessThan(0).and.greaterThan(-40)
+    await waitFor(320)
+    expect(pills()[0].drop).equals(-40)
+    await banner(0)
+    await waitFor(40)
+    expect(pills()[0].drop).lessThan(0).and.greaterThan(-40)
+    await waitFor(320)
+    expect(pills()[0]).deep.include({ opacity: 1, drop: 0 })
+    expect(foot()).equals(before)
+  })
+
+  it('fades out and in at its new place with Reduce Motion on', async () => {
+    await prefer(true)
+    const banner = await overBanner()
+    await banner(40)
+    const seen: Array<{ opacity: number; drop: number }> = []
+    for (let n = 0; n < 24; n++) {
+      await waitFor(16)
+      const [{ opacity, drop }] = pills()
+      seen.push({ opacity, drop })
+    }
+    expect(new Set(seen.map(({ drop }) => drop))).deep.equals(new Set([0, -40]))
+    // Fading in both places, and moved only while all but unseen.
+    expect(seen.some(at => at.drop === 0 && at.opacity < 1)).equals(true)
+    expect(seen.find(at => at.drop === -40)!.opacity).lessThan(0.6)
+    expect(seen.at(-1)).deep.equals({ opacity: 1, drop: -40 })
+  })
+
   it('rises into place as it fades in, and sinks away as it fades out', async () => {
     const timers = controlledDismissals()
     await prefer(false)
@@ -146,6 +278,41 @@ describe('success confirmation toast', () => {
     expect(sinking.drop).greaterThan(0)
     await waitFor(300)
     expect(pills()).deep.equals([])
+  })
+
+  it('is seen to rise where the phone draws nothing for longer than that takes', async () => {
+    controlledDismissals()
+    await prefer(false)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const clock: FrameClock = installFrameClock(performance.now())
+    const pass = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock.advance(ms)
+      })
+    }
+    try {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SuccessToast notice={{ id: 1, message: 'Game changes saved' }} />
+          </ThemeProvider>
+        )
+      })
+      await pass(16)
+      clock.stall(400)
+      await pass(16)
+      const [rising] = pills()
+      expect(rising.opacity).lessThan(1)
+      expect(rising.drop).greaterThan(0)
+      await pass(320)
+      expect(pills()).deep.equals([
+        { text: 'Game changes saved', read: true, opacity: 1, drop: 0 }
+      ])
+    } finally {
+      clock.restore()
+    }
   })
 
   it('sinks the notice on show as the next rises, reading out only the next', async () => {

@@ -6,7 +6,7 @@ import { Keyboard, Platform, StyleSheet } from 'react-native'
 
 import type { WeekdayHours } from '../../common/weeklyHours'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
-import { KEYBOARD_GAP } from './GridNumberCell'
+import { KEYBOARD_GAP } from './keyboardGap'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps

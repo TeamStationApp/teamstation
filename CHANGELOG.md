@@ -168,6 +168,10 @@
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
+- changed: On Create Player, the line that says why a player was not made opens into place and closes again, moving the buttons with it; with Reduce Motion on it only fades
+- fixed: On the phone app, Create Player and Add Another puts the cursor back in First name with the keyboard up, ready for the next player
+- fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
+- fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
 
 ## 1.6.2 (2026-12-18)
 

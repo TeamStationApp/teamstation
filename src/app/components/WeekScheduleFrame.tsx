@@ -4,6 +4,7 @@ import { Dimensions, Text, View } from 'react-native'
 import { compactClockLabel } from '../../common/clockText'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardThemeScope } from './ActionRow'
+import { FIELD_HEIGHT_REM } from './keyboardGap'
 import { ListCard } from './ListCard'
 import { WEEK_COLUMNS, type WeekColumnSize } from './weekScheduleDays'
 import {
@@ -44,9 +45,6 @@ const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
 
 /** Until measured: the day button's 36-point shell. */
 const DAY_BUTTON_HEIGHT = 36
-
-/** Until measured: a time field's 3 rem. */
-const FIELD_HEIGHT_REM = 3
 
 /**
  * The week's card and layout: the time axis at the left, outside the sideways

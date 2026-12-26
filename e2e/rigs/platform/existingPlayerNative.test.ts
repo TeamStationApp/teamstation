@@ -7,7 +7,8 @@ import {
   headerBottom,
   openFalcons,
   openRosters,
-  phoneScreen
+  phoneScreen,
+  screenOf
 } from './existingPlayerNative'
 
 const SCREEN = { width: 1080, height: 2340 }
@@ -74,6 +75,40 @@ describe('the existing-player rig', function () {
     it('finds none when every match is lower than the top third', function () {
       const nodes = [{ accessibilityText: 'Back', bounds: at(2196, 144) }]
       expect(headerBottom(nodes, [/^(?:Back)$/s], SCREEN)).equals(0)
+    })
+  })
+
+  describe('screenOf', function () {
+    const list = { bounds: { x: 16, y: 123, width: 361, height: 3406 } }
+
+    const app = {
+      type: 'Application',
+      bounds: { x: 0, y: 0, width: 393, height: 852 },
+      children: [list]
+    }
+
+    it('answers the Application, not a list taller than the screen', function () {
+      expect(screenOf(app)).deep.equals({ width: 393, height: 852 })
+    })
+
+    it('answers the Application under a root that has no bounds', function () {
+      // A cloud iPhone's tree starts at an unbounded AppiumAUT.
+      expect(screenOf({ type: 'AppiumAUT', children: [app] })).deep.equals({
+        width: 393,
+        height: 852
+      })
+    })
+
+    it('answers the largest bounds where there is no Application', function () {
+      const window = { bounds: { x: 0, y: 0, width: 412, height: 915 } }
+      const size = { width: 412, height: 915 }
+      expect(screenOf({ children: [window] })).deep.equals(size)
+      const empty = { x: 0, y: 0, width: 0, height: 0 }
+      expect(screenOf({ bounds: empty, children: [window] })).deep.equals(size)
+    })
+
+    it('answers no size for a tree that has no bounds', function () {
+      expect(screenOf({ type: 'Root' })).deep.equals({ width: 0, height: 0 })
     })
   })
 

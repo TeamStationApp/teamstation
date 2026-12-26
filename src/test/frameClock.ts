@@ -10,6 +10,8 @@
 export interface FrameClock {
   /** Steps `ms` in 16 ms frames, running what each frame has queued. */
   advance: (ms: number) => void
+  /** Passes `ms` with no frame drawn, as a phone kept busy does. */
+  stall: (ms: number) => void
   now: () => number
   /** The timestamps of every frame run so far. */
   frames: number[]
@@ -59,6 +61,9 @@ export function installFrameClock(start = 1000): FrameClock {
         queue = new Map()
         for (const callback of due.values()) callback(time)
       }
+    },
+    stall(ms: number): void {
+      time += ms
     },
     restore(): void {
       scope.requestAnimationFrame = saved.request

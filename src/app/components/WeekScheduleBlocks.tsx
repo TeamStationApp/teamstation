@@ -15,6 +15,7 @@ import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardContent } from './Card'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
+import { FIELD_HEIGHT_REM } from './keyboardGap'
 import {
   WEEK_COLUMNS,
   type WeekColumnDay,
@@ -764,7 +765,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   dayLabelOn: { color: theme.scoreActionColor },
   dayLabelOff: { color: theme.dayOffTextColor },
   field: {
-    minHeight: theme.rem(3),
+    minHeight: theme.rem(FIELD_HEIGHT_REM),
     paddingHorizontal: theme.rem(theme.spaceXsRem),
     borderRadius: theme.rem(theme.radiusRem),
     borderWidth: 1,
