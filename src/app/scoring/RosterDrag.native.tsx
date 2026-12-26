@@ -227,12 +227,13 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     engine.sources.set(source, {
       measure: async () => await measureRosterView(ref.current),
       clip,
-      content: props.children
+      content: props.children,
+      target: props.targetId
     })
     return () => {
       engine.sources.delete(source)
     }
-  }, [engine, source, clip, props.playerId, props.children])
+  }, [engine, source, clip, props.playerId, props.children, props.targetId])
   const swappedOut = useSwappedOut()
   const going = useContext(RosterGoingContext) || swappedOut
   const token = going ? undefined : props.targetId
@@ -249,7 +250,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       drop: (id, edge) => {
         // Gone with the drop, not drawn on for a moment where the row moves to.
         setHover(false)
-        latest.current.onDropPlayer?.(id, edge)
+        return latest.current.onDropPlayer?.(id, edge)
       }
     }
     engine.targets.set(token, target)

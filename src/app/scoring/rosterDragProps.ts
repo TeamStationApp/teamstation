@@ -32,7 +32,8 @@ export interface RosterDragProps {
    * insertion point".
    */
   insertionLabel?: string
-  onDropPlayer?: (id: number, edge?: 'before' | 'after') => void
+  /** Takes a dropped card; `false` when it did not, so the card goes back. */
+  onDropPlayer?: (id: number, edge?: 'before' | 'after') => unknown
   children: React.ReactNode
 }
 

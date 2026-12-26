@@ -504,6 +504,7 @@
 - fixed: Tests: the league Teams card test in Safari on the iPhone sets its league up without a desktop browser it never declared, so it can run
 - fixed: Tests: phone tests bring a row clear of the tab bar and the system bars before they tap it, follow the docked search field by its look, and tell a recording that began late from a wrong screen
 - fixed: Tests: the sign-up funnel test waits for its search to be counted, and the sponsor reel test's recording carries its game's sponsor logos, as an upload does
+- fixed: A player, team or division card dragged and let go where it cannot land, or refused by a locked lineup, travels back to its place instead of vanishing from under the finger. Picked up again on the way it is held at once, and a card dropped on a valid place still lands at once
 
 ## 1.6.2 (2026-12-18)
 

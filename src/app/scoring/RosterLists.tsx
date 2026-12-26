@@ -343,6 +343,8 @@ export function RosterLists({
                   ? undefined
                   : id => {
                       moves.remove(id, true)
+                      // One of the bench is only put back.
+                      return team.battingOrder.includes(id)
                     }
               }
             >
@@ -474,12 +476,16 @@ function BattingOrder({
                   targetId={`lineup-${index}`}
                   insertion={locked ? undefined : 'row'}
                   onDropPlayer={(player, edge) => {
-                    if (locked) moves.replace(player, index)
-                    else
-                      moves.place(player, index + (edge === 'after' ? 1 : 0), {
-                        boundary: true,
-                        dropped: true
-                      })
+                    if (locked) {
+                      moves.replace(player, index)
+                      // Dropped on his own slot, he goes back to it.
+                      return order[index] !== player
+                    }
+                    moves.place(player, index + (edge === 'after' ? 1 : 0), {
+                      boundary: true,
+                      dropped: true
+                    })
+                    return true
                   }}
                   onReorder={delta => {
                     moves.place(id, index + delta)

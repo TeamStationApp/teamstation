@@ -301,12 +301,13 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
       },
       clip,
-      content: props.children
+      content: props.children,
+      target: props.targetId
     })
     return () => {
       engine.sources.delete(source)
     }
-  }, [engine, source, clip, props.playerId, props.children])
+  }, [engine, source, clip, props.playerId, props.children, props.targetId])
   const reorders = props.onReorder != null
   useEffect(() => {
     if (!reorders) return
@@ -409,7 +410,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         // The line goes in the render that puts the rows in their new order,
         // rather than moving with this one until the next look below.
         setHover(false)
-        latest.current.onDropPlayer?.(id, edge)
+        return latest.current.onDropPlayer?.(id, edge)
       }
     }
     engine.targets.set(token, target)
