@@ -24,39 +24,40 @@ import {
 } from './runLeagues'
 
 /*
- * The world `npll-practices` (`runNpllPractices`): one league sized like
- * NPLL, for practice and game builds with real load, and a second league
+ * The world `pilot-practices` (`runPilotPractices`): one league of forty
+ * teams, for practice and game builds with real load, and a second league
  * that owns one of its fields.
  *
- * - `admin` administers NPLL `<nonce>`, whose season Spring holds Juniors,
- *   Majors, AAA, AA and A, each with 8 teams (`<Division> <n>`, n 1–8).
- * - Fields: Mor1 and Mor2 at Moraga Park `<nonce>`, which Westside Owners
- *   `<nonce>` claims and NPLL adds to its setup; F1 and F2 at NPLL Park
- *   `<nonce>`, which NPLL claims. Every field is 46/60, open weekdays 5–9
- *   PM and Saturdays 9 AM–5 PM, and NPLL keeps those times as its league
- *   field times on all four.
+ * - `admin` administers Pilot League `<nonce>`, whose season Spring
+ *   holds Juniors, Majors, AAA, AA and A, each with 8 teams (`<Division>
+ *   <n>`, n 1–8).
+ * - Fields: Lent1 and Lent2 at Lent Park `<nonce>`, which Westside Owners
+ *   `<nonce>` claims and Pilot League adds to its setup; F1 and F2 at Pilot
+ *   Park `<nonce>`, which Pilot League claims. Every field is 46/60, open
+ *   weekdays 5–9 PM and Saturdays 9 AM–5 PM, and Pilot League keeps
+ *   those times as its league field times on all four.
  * - Practices: each division's settings use the four fields, 60-minute
  *   practices any two teams may share, and one date window of 12 weeks from
  *   `windowStartsOn` (a Monday at least a week away), weekdays 5–9 PM, 2
  *   weekday practices a team a week: 40 × 2 × 12 = 960 wanted practices.
  * - Games: each division's settings ask 12 regular games at 46/60, 90
  *   minutes with 15 between, one Saturday 9 AM–5 PM game window over the
- *   same 12 weeks, on F1, F2, Mor1 and Mor2: ⌈8 × 12 ÷ 2⌉ = 48 games a
- *   division, 240 to place. NPLL's setup chooses the five divisions and the
- *   four fields.
- * - Westside Owners (`ownersAdmin`), owner of Moraga Park, books Mor2 at
- *   owner priority, so NPLL's builds may only book over it: its Owners
- *   division's games fill Mor2 9 AM–5 PM on the first four Saturdays of the
+ *   same 12 weeks, on F1, F2, Lent1 and Lent2: ⌈8 × 12 ÷ 2⌉ = 48 games a
+ *   division, 240 to place. Pilot League's setup chooses the five
+ *   divisions and the four fields.
+ * - Westside Owners (`ownersAdmin`), owner of Lent Park, books Lent2 at
+ *   owner priority, so Pilot League's builds may only book over it: its Owners
+ *   division's games fill Lent2 9 AM–5 PM on the first four Saturdays of the
  *   window (four two-hour games each), and its Owners Blue team practices
- *   on Mor2 Tuesdays and Thursdays 5–7 PM all 12 weeks.
+ *   on Lent2 Tuesdays and Thursdays 5–7 PM all 12 weeks.
  *
  * Manifest ids: `league`, `season`, `ownersLeague`, `ownersDivision`,
- * `morVenue`, `mor1`, `mor2`, `npllVenue`, `f1`, `f2`, a division id by its
+ * `lentVenue`, `lent1`, `lent2`, `pilotVenue`, `f1`, `f2`, a division id by its
  * name (`Juniors`, `Majors`, `AAA`, `AA`, `A`), and `windowStartsOn`'s
  * Monday as `practiceStartsOn` on the manifest.
  */
 
-export const WORLD = 'npll-practices'
+export const WORLD = 'pilot-practices'
 
 export const DIVISIONS = ['Juniors', 'Majors', 'AAA', 'AA', 'A']
 export const TEAMS_PER_DIVISION = 8
@@ -82,7 +83,7 @@ export const GAME_SETTINGS = {
   regularGames: 12
 } as const
 
-/** The Saturdays of the window Westside Owners' games fill on Mor2. */
+/** The Saturdays of the window Westside Owners' games fill on Lent2. */
 export const OWNER_SATURDAYS = 4
 
 /** Owners' games on each of those Saturdays, two hours each from 9 AM. */
@@ -102,7 +103,7 @@ const PEOPLE = {
   ownersAdmin: { first: 'Trevor', last: 'Hoffman' }
 }
 
-export async function runNpllPractices(
+export async function runPilotPractices(
   context: WorldContext,
   now = new Date()
 ): Promise<FixtureManifest> {
@@ -121,38 +122,38 @@ export async function runNpllPractices(
     now
   )
   ids.ownersLeague = owners
-  const mor = await insertVenue(
+  const lent = await insertVenue(
     db,
     {
-      placeId: `fixture:${WORLD}:moraga:${nonce}`,
-      name: `Moraga Park ${nonce}`,
+      placeId: `fixture:${WORLD}:lent:${nonce}`,
+      name: `Lent Park ${nonce}`,
       league: owners,
       admin: accounts.ownersAdmin.userId,
       fields: [
-        { name: 'Mor1', sizes: [GAME_SETTINGS.fieldSize] },
-        { name: 'Mor2', sizes: [GAME_SETTINGS.fieldSize] }
+        { name: 'Lent1', sizes: [GAME_SETTINGS.fieldSize] },
+        { name: 'Lent2', sizes: [GAME_SETTINGS.fieldSize] }
       ],
       hours: FIELD_HOURS,
-      latitude: 32.84,
-      longitude: -117.12
+      latitude: 40.02,
+      longitude: -75.22
     },
     now
   )
-  ids.morVenue = mor.venue
-  ;[ids.mor1, ids.mor2] = mor.fields
+  ids.lentVenue = lent.venue
+  ;[ids.lent1, ids.lent2] = lent.fields
 
   const league = await insertLeague(
     db,
-    `NPLL ${nonce}`,
+    `Pilot League ${nonce}`,
     accounts.admin.userId,
     now
   )
   ids.league = league
-  const npll = await insertVenue(
+  const pilot = await insertVenue(
     db,
     {
-      placeId: `fixture:${WORLD}:npll:${nonce}`,
-      name: `NPLL Park ${nonce}`,
+      placeId: `fixture:${WORLD}:pilot:${nonce}`,
+      name: `Pilot Park ${nonce}`,
       league,
       admin: accounts.admin.userId,
       fields: [
@@ -160,14 +161,14 @@ export async function runNpllPractices(
         { name: 'F2', sizes: [GAME_SETTINGS.fieldSize] }
       ],
       hours: FIELD_HOURS,
-      latitude: 32.86,
-      longitude: -117.14
+      latitude: 40.04,
+      longitude: -75.24
     },
     now
   )
-  ids.npllVenue = npll.venue
-  ;[ids.f1, ids.f2] = npll.fields
-  const fields = [ids.f1, ids.f2, ids.mor1, ids.mor2]
+  ids.pilotVenue = pilot.venue
+  ;[ids.f1, ids.f2] = pilot.fields
+  const fields = [ids.f1, ids.f2, ids.lent1, ids.lent2]
   await insertLeagueFieldTimes(db, league, fields, FIELD_HOURS)
 
   const season = await insertSeason(db, league, {
@@ -227,11 +228,11 @@ export async function runNpllPractices(
       league_id: league,
       division_ids: divisionIds,
       field_ids: fields,
-      added_field_ids: [ids.mor1, ids.mor2]
+      added_field_ids: [ids.lent1, ids.lent2]
     })
     .execute()
 
-  // Westside Owners' bookings on Mor2.
+  // Westside Owners' bookings on Lent2.
   const ownersDivision = await insertDivision(db, {
     league: owners,
     season: null,
@@ -250,7 +251,7 @@ export async function runNpllPractices(
         divisions: [ownersDivision]
       })
     )
-  const mor2 = { id: ids.mor2, venue: `Moraga Park ${nonce}`, size: '46/60' }
+  const lent2 = { id: ids.lent2, venue: `Lent Park ${nonce}`, size: '46/60' }
   for (let week = 0; week < OWNER_SATURDAYS; week++) {
     const saturday = addDays(startsOn, week * 7 + 5)
     for (const game of OWNER_GAMES)
@@ -263,7 +264,7 @@ export async function runNpllPractices(
           date: saturday,
           start: game.start,
           end: game.end,
-          field: mor2
+          field: lent2
         },
         now
       )
@@ -276,13 +277,13 @@ export async function runNpllPractices(
         id: makeId('teamEvent'),
         team_id: ownerTeams[0],
         division_id: ownersDivision,
-        field_id: ids.mor2,
+        field_id: ids.lent2,
         title: 'Practice',
         event_type: 'practice' as const,
         start_at: new Date(wallInstant(date, '17:00', TIMEZONE)),
         end_at: new Date(wallInstant(date, '19:00', TIMEZONE)),
         timezone: TIMEZONE,
-        venue: `Moraga Park ${nonce}`,
+        venue: `Lent Park ${nonce}`,
         status: 'scheduled' as const
       })
     }

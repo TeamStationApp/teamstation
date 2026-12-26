@@ -54,7 +54,7 @@ import { runMapVenue } from './mapVenue'
 import { runMessaging, runMessagingDated } from './messaging'
 import { runNamePrivacy } from './namePrivacy'
 import { runNativeChat } from './nativeChat'
-import { runNpllPractices } from './npllPractices'
+import { runPilotPractices } from './pilotPractices'
 import { runObservabilityFunnel } from './observabilityFunnel'
 import { runOfflineCache } from './offlineCache'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
@@ -165,7 +165,7 @@ export const WORLDS: Record<
   'roster-edit': runRosterEdit,
   'auto-scheduler-division': runAutoSchedulerDivision,
   'run-leagues': runRunLeagues,
-  'npll-practices': runNpllPractices,
+  'pilot-practices': runPilotPractices,
   'division-refinements': runDivisionRefinements,
   'settings-league': runSettingsLeague,
   'seasonless-league': runSeasonlessLeague,

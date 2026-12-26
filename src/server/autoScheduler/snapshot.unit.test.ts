@@ -517,8 +517,12 @@ describe('the scheduler input of several leagues', () => {
         sql.push(query.sql)
         if (query.sql.includes('from "games"')) return games
         if (query.sql.includes('from "group_requests"')) return proposals
+        if (query.sql.includes('from "divisions" where "id" in'))
+          return ['sea_west', 'sea_east']
+            .filter(id => query.parameters.includes(id))
+            .map(id => ({ id }))
         if (query.sql.includes('from "leagues"'))
-          return [{ name: 'Westside Little League' }]
+          return [{ name: 'Westside League' }]
         if (query.sql.includes('from "division_team_parents"')) return []
         if (
           query.sql.includes('from "teams"') &&
@@ -693,10 +697,6 @@ describe('the scheduler input of several leagues', () => {
     }
   })
 
-  it('counts a game between two divisions of the run that no group joins under each of them, and once under a group', async () => {
-    const games = [crossover('gam_cross', 'sea_west')]
-    const filedIn = async (groups: PreviewRun['groups']): Promise<unknown> => {
-      const { snap } = await multi({ run: { ...RUN, groups } }, games)
   it('remembers how the games between divisions it places again were filed, and tells the device nothing of it', async () => {
     const moved = { ...crossover('gam_cross', 'sea_west'), counts_in_both: true }
     const filing = { crossDivisionId: 'sea_east', countsInBoth: true }
@@ -726,6 +726,10 @@ describe('the scheduler input of several leagues', () => {
     expect((await multi()).snap).not.property('crossings')
   })
 
+  it('counts a game between two divisions of the run that no group joins under each of them, and once under a group', async () => {
+    const games = [crossover('gam_cross', 'sea_west')]
+    const filedIn = async (groups: PreviewRun['groups']): Promise<unknown> => {
+      const { snap } = await multi({ run: { ...RUN, groups } }, games)
       mock.restoreAll()
       return snap.engine.fixed.map(({ key, divisionId, exhibition }) => [
         key,
@@ -837,7 +841,7 @@ describe('the scheduler input of several leagues', () => {
     })
     expect(refused).includes({ status: 400 })
     expect(String(refused)).includes(
-      'sea_west · Westside Little League plays 4 games in all, fewer than the 5 interleague games of Majors.'
+      'sea_west · Westside League plays 4 games in all, fewer than the 5 interleague games of Majors.'
     )
   })
 

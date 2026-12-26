@@ -978,18 +978,18 @@ const watchWeeks = (limitMs?: number): string => `
   }
 `
 
-interface NpllWorld extends Session {
+interface PilotWorld extends Session {
   ids: Record<string, string>
   /** The league's Auto-Scheduler, loaded. */
   open: () => Promise<void>
 }
 
 /** The league of forty teams on four fields, at its Auto-Scheduler. */
-async function openNpll(
+async function openPilot(
   ctx: HarnessContext,
   { limitMs, reduced = false }: { limitMs?: number; reduced?: boolean } = {}
-): Promise<NpllWorld> {
-  const { ids } = await ctx.fixture('npll-practices')
+): Promise<PilotWorld> {
+  const { ids } = await ctx.fixture('pilot-practices')
   const web = await ctx.browser(PROOF_SIZE, {
     beforeLoad: WATCH_PAGE + watchWeeks(limitMs),
     ...(reduced ? { reducedMotion: true } : {})
@@ -1092,7 +1092,7 @@ async function solvedWeeks(
 async function weekProgress(ctx: HarnessContext): Promise<void> {
   const sessions: Session[] = []
   for (const reduced of [false, true]) {
-    const world = await openNpll(ctx, { reduced })
+    const world = await openPilot(ctx, { reduced })
     const { web } = world
     sessions.push(world)
     await tapText(web, 'Build practices')
@@ -1143,8 +1143,8 @@ async function weekProgress(ctx: HarnessContext): Promise<void> {
 }
 
 /** Every division's own number on every field: twenty, in six levels. */
-async function rankFields({ web, ids }: NpllWorld): Promise<void> {
-  const fields = [ids.f1, ids.f2, ids.mor1, ids.mor2]
+async function rankFields({ web, ids }: PilotWorld): Promise<void> {
+  const fields = [ids.f1, ids.f2, ids.lent1, ids.lent2]
   for (const [d, name] of ['Juniors', 'Majors', 'AAA', 'AA', 'A'].entries()) {
     const path = `/divisions/${encodeURIComponent(ids[name])}/practice-settings`
     const saved = await api<PracticeSettings>(web, 'GET', path)
@@ -1192,7 +1192,7 @@ async function limitShown(web: WebSession): Promise<Reached> {
  * Builds to the limit, goes on until a later week stops, and uses that: the
  * preview it opens.
  */
-async function pauseAndUse(world: NpllWorld): Promise<{
+async function pauseAndUse(world: PilotWorld): Promise<{
   preview: PracticePreview
   reached: Reached[]
 }> {
@@ -1245,7 +1245,7 @@ async function pauseAndUse(world: NpllWorld): Promise<{
 async function limitPause(ctx: HarnessContext): Promise<void> {
   const sessions: Session[] = []
   for (const reduced of [false, true]) {
-    const world = await openNpll(ctx, { limitMs: LIMIT_MS, reduced })
+    const world = await openPilot(ctx, { limitMs: LIMIT_MS, reduced })
     const { web } = world
     sessions.push(world)
     await rankFields(world)
@@ -1315,7 +1315,7 @@ export default defineHarness({
     'Build and publish division practices around games, other practices and head coaches',
   kind: 'e2e',
   stack: 'isolated',
-  fixtures: ['auto-scheduler-division', 'npll-practices'],
+  fixtures: ['auto-scheduler-division', 'pilot-practices'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

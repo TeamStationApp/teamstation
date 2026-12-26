@@ -20,15 +20,15 @@ import { scheduleSetup } from '../../scheduler/setup'
 import {
   DIVISIONS,
   OWNER_SATURDAYS,
-  runNpllPractices,
+  runPilotPractices,
   TEAMS_PER_DIVISION,
   WEEKS
-} from './npllPractices'
+} from './pilotPractices'
 import { FIELD_HOURS, TIMEZONE } from './runLeagues'
 
 const MAILBOX = 'testmailbox@example.test'
 const adminUrl = testDatabaseUrl
-const scratchName = `teamstation_npll_practices_${Date.now()}`
+const scratchName = `teamstation_pilot_practices_${Date.now()}`
 const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
 /** The local date and time of an instant in the world's zone. */
@@ -54,7 +54,7 @@ function local(at: Date): { date: string; time: string; weekday: number } {
   }
 }
 
-describe('npll-practices world', function () {
+describe('pilot-practices world', function () {
   this.timeout(240000)
 
   let adminPool: Pool | undefined
@@ -90,7 +90,7 @@ describe('npll-practices world', function () {
   })
 
   it('seeds 960 wanted practices, 240 games to place and the owner’s bookings', async () => {
-    const manifest = await runNpllPractices({
+    const manifest = await runPilotPractices({
       db: the(),
       mailbox: MAILBOX,
       nonce: 'cccc3333'
@@ -98,7 +98,7 @@ describe('npll-practices world', function () {
     const { ids } = manifest
     const startsOn = manifest.practiceStartsOn!
     const endsOn = addDays(startsOn, WEEKS * 7 - 1)
-    const fields = [ids.f1, ids.f2, ids.mor1, ids.mor2]
+    const fields = [ids.f1, ids.f2, ids.lent1, ids.lent2]
 
     // Practices: every team's wanted practices over every window.
     const practiceRows = await the()
@@ -152,7 +152,7 @@ describe('npll-practices world', function () {
     expect(setup.divisionIds).deep.equals(DIVISIONS.map(name => ids[name]))
     expect([...setup.fieldIds].sort()).deep.equals([...fields].sort())
     expect([...setup.addedFieldIds].sort()).deep.equals(
-      [ids.mor1, ids.mor2].sort()
+      [ids.lent1, ids.lent2].sort()
     )
     let gamesToPlace = 0
     for (const name of DIVISIONS) {
@@ -205,7 +205,7 @@ describe('npll-practices world', function () {
     const owned = setup.fields.filter(row => row.ours).map(row => row.id)
     expect(owned.sort()).deep.equals([ids.f1, ids.f2].sort())
 
-    // NPLL's own times on all four fields.
+    // Pilot League's own times on all four fields.
     const times = await the()
       .selectFrom('league_field_windows')
       .select(['field_id', 'windows'])
@@ -219,11 +219,11 @@ describe('npll-practices world', function () {
         { from: '0001-01-01', hours: FIELD_HOURS }
       ])
 
-    // Westside Owners owns Moraga Park and books Mor2.
+    // Westside Owners owns Lent Park and books Lent2.
     const claims = await the()
       .selectFrom('venue_claims')
       .select(['league_id', 'status'])
-      .where('venue_id', '=', ids.morVenue)
+      .where('venue_id', '=', ids.lentVenue)
       .execute()
     expect(claims).deep.equals([
       { league_id: ids.ownersLeague, status: 'approved' }
@@ -231,7 +231,7 @@ describe('npll-practices world', function () {
     const games = await the()
       .selectFrom('games')
       .select(['start_at', 'end_at', 'field_id', 'division_id'])
-      .where('field_id', '=', ids.mor2)
+      .where('field_id', '=', ids.lent2)
       .execute()
     expect(games).length(OWNER_SATURDAYS * 4)
     const saturdays = new Set<string>()
@@ -252,7 +252,7 @@ describe('npll-practices world', function () {
     const practices = await the()
       .selectFrom('team_events')
       .select(['start_at', 'end_at', 'division_id', 'event_type'])
-      .where('field_id', '=', ids.mor2)
+      .where('field_id', '=', ids.lent2)
       .execute()
     expect(practices).length(WEEKS * 2)
     for (const practice of practices) {
