@@ -13,6 +13,7 @@ import type { ScoringMutation } from '../../common/scoring/scoringMutation'
 import { ScoringSession } from '../../common/scoring/session'
 import type { Side } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import {
   fieldServer,
   memoryStorage,
@@ -1016,6 +1017,76 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       expect(status()).equals(TOLD)
       expect(opens.count).equals(before)
     })
+
+    for (const leaving of [true, false])
+      it(`comes ${leaving ? 'as the offline line still leaves, turning its bar back' : 'once the offline line has gone, in a bar of its own'}`, async function () {
+        const phone = await preparedPhone()
+        const { client, net } = phone
+        await open(client)
+        await addOffline(phone)
+        const bar = document.querySelector<HTMLElement>(
+          '[data-testid="scoringNotice"]'
+        )!
+        expect(bar.textContent).equals(OFFLINE_BANNER)
+        // The test page prefers reduced motion: the bar fades where it is.
+        const solid = (node: HTMLElement): number => Number(node.style.opacity)
+        await settle(300)
+        expect(solid(bar)).equals(1)
+        const clock: FrameClock = installFrameClock(performance.now())
+        const pass = async (ms: number): Promise<void> => {
+          await act(async () => {
+            clock.advance(ms)
+          })
+          await settle()
+        }
+        try {
+          // The answer starts to arrive, which says the phone is back online.
+          let arrive: () => void = () => undefined
+          net.holdAddBody = new Promise<void>(resolve => {
+            arrive = resolve
+          })
+          net.offline = false
+          client.wakeOutbox(true)
+          let draining: Promise<unknown> = Promise.resolve()
+          await act(async () => {
+            draining = client.drainOutbox()
+          })
+          await settle(50)
+          await pass(48)
+          expect(client.offline).equals(false)
+          expect(status()).equals(undefined)
+          expect(bar.isConnected).equals(true)
+          expect(bar.textContent).equals(OFFLINE_BANNER)
+          const from = solid(bar)
+          expect(from).greaterThan(0).and.lessThan(1)
+          if (!leaving) {
+            await pass(320)
+            expect(bar.isConnected).equals(false)
+          }
+          expect(document.body.textContent).not.includes('Saving…')
+          expect(document.body.textContent).not.includes('was added')
+
+          // The rest of it arrives, and the add lands.
+          arrive()
+          await act(async () => {
+            await draining
+          })
+          await settle(50)
+          expect(status()).equals(TOLD)
+          const told = document.querySelector<HTMLElement>(
+            '[data-testid="scoringNotice"]'
+          )!
+          expect(told === bar).equals(leaving)
+          expect(solid(told)).equals(leaving ? from : 0)
+          await pass(48)
+          expect(solid(told)).greaterThan(leaving ? from : 0)
+          await pass(320)
+          expect(solid(told)).equals(1)
+          expect(status()).equals(TOLD)
+        } finally {
+          clock.restore()
+        }
+      })
 
     it('is a confirmation on Coach Game, and leaves a staged lineup alone', async function () {
       const phone = await preparedPhone()

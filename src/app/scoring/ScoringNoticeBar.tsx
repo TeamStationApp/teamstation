@@ -1,6 +1,22 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import React, {
+  useCallback,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState
+} from 'react'
+import { Platform, Text, View } from 'react-native'
+import Animated, {
+  LayoutAnimationConfig,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
+import { CrossFade } from '../components/CrossFade'
+import { EASE_OUT } from '../components/presenceMotion'
 import type { ScoringFrame } from '../field/scoringFrame'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
@@ -163,11 +179,35 @@ function NoticeText({
   )
 }
 
-interface Display {
-  notice: ScoringNotice
-  compact?: string
+// It slides up into its place and back down, a little faster; with Reduce
+// Motion on it fades where it stands, in the same times. `reducedMotion`
+// chose, so Reanimated's own reading of the setting must not skip it.
+const ENTER = {
+  duration: 200,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const EXIT = {
+  duration: 150,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
 }
 
+type NoticeFrame = Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
+
+/** What the bar draws. */
+interface Line {
+  notice: ScoringNotice
+  compact?: string
+  /** What a press on a held game's line opens; no other line has it. */
+  held?: HeldGameControl
+}
+
+/**
+ * The scoring screen's one line of notice, over everything at its foot. It
+ * slides in with its first notice and out with its last, drawn as it last
+ * was; from one notice to the next it stands still, and the words cross-fade.
+ */
 export function ScoringNoticeBar({
   frame,
   reducedMotion,
@@ -176,94 +216,136 @@ export function ScoringNoticeBar({
   held,
   onSettled
 }: {
-  frame: Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
+  frame: NoticeFrame
   reducedMotion: boolean
   notice: ScoringNotice | null
   compact?: string
   held?: HeldGameControl
   onSettled: (arrived: boolean) => void
 }): React.ReactElement | null {
+  const live: Line | undefined =
+    notice == null
+      ? undefined
+      : { notice, compact, held: notice.kind === 'held' ? held : undefined }
+  // The line last on show, which a leaving bar keeps until it has gone.
+  const last = useRef<Line | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (live != null) last.current = live
+  })
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const gone = useCallback(() => {
+    last.current = undefined
+    redraw()
+  }, [])
+  const line = live ?? last.current
+  if (line == null) return null
+  return (
+    <SlidingBar
+      frame={frame}
+      reducedMotion={reducedMotion}
+      line={line}
+      shown={live != null}
+      onSettled={onSettled}
+      onGone={gone}
+    />
+  )
+}
+
+/** The bar from when it slides in until it has slid out. */
+function SlidingBar({
+  frame,
+  reducedMotion,
+  line,
+  shown,
+  onSettled,
+  onGone
+}: {
+  frame: NoticeFrame
+  reducedMotion: boolean
+  line: Line
+  shown: boolean
+  onSettled: (arrived: boolean) => void
+  /** Once it has slid out. Stable. */
+  onGone: () => void
+}): React.ReactElement {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
-  // Progress, rather than pixels, keeps an in-flight slide flush on rotation.
-  const [progress] = useState(() => new Animated.Value(1))
-  const [exiting, setExiting] = useState<Display>()
-  const shown = notice != null
-  const last = useRef<Display | undefined>(undefined)
+  // How far out it is, as a part of its height rather than in pixels, so
+  // that a slide stays flush on rotation.
+  const out = useSharedValue(1)
   useLayoutEffect(() => {
-    if (notice != null) last.current = { notice, compact }
-  }, [notice, compact])
-  useLayoutEffect(() => {
-    if (!shown && !reducedMotion) setExiting(last.current)
-    if (reducedMotion || (!shown && last.current == null)) {
-      progress.setValue(shown ? 0 : 1)
-      setExiting(undefined)
-      if (!shown) last.current = undefined
-      return
-    }
-    const slide = Animated.timing(progress, {
-      toValue: shown ? 0 : 1,
-      duration: 200,
-      useNativeDriver: Platform.OS !== 'web'
-    })
-    slide.start(({ finished }) => {
-      if (finished && !shown) {
-        last.current = undefined
-        setExiting(undefined)
-      }
-    })
-    return () => {
-      slide.stop()
-    }
-  }, [progress, reducedMotion, shown])
-  const current = notice != null ? { notice, compact } : exiting
-  if (current == null) return null
-  const button = notice?.kind === 'held' && held != null
-  const label = (
+    out.value = shown
+      ? withTiming(0, ENTER)
+      : withTiming(1, EXIT, done => {
+          if (done === true) scheduleOnRN(onGone)
+        })
+  }, [shown, out, onGone])
+  const motion = useAnimatedStyle(
+    () => ({
+      opacity: reducedMotion ? 1 - out.value : 1,
+      transform: [{ translateY: reducedMotion ? 0 : out.value * stripHeight }]
+    }),
+    [reducedMotion, stripHeight]
+  )
+  const { notice, compact, held } = line
+  const report = shown && notice.kind === 'report'
+  const words = compact ?? notice.text
+  const text = (
     <NoticeText
-      key={`${fieldWidth}:${current.compact ?? current.notice.text}`}
-      {...current}
+      key={fieldWidth}
+      notice={notice}
+      compact={compact}
       width={fieldWidth}
     />
   )
   return (
-    <Animated.View
-      testID={notice?.kind === 'report' ? 'scoringNotice' : undefined}
-      pointerEvents={button ? 'box-none' : 'none'}
-      accessibilityLiveRegion={notice?.kind === 'report' ? 'polite' : undefined}
-      accessibilityElementsHidden={!shown}
-      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={{
-        position: 'absolute',
-        left: 0,
-        width: fieldWidth,
-        top: stripTop,
-        height: stripHeight,
-        zIndex: 150,
-        overflow: 'hidden',
-        backgroundColor: theme.scoringNoticeFill,
-        transform: [
+    // Taken away, by itself or with the sheet that holds it, it takes its
+    // words with it: they do not stay behind to fade.
+    <LayoutAnimationConfig skipExiting>
+      <Animated.View
+        testID={report ? 'scoringNotice' : undefined}
+        pointerEvents={shown && held != null ? 'box-none' : 'none'}
+        accessibilityLiveRegion={report ? 'polite' : undefined}
+        accessibilityElementsHidden={!shown}
+        importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+        style={[
           {
-            translateY: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, stripHeight]
-            })
-          }
-        ]
-      }}
-    >
-      {button ? (
-        <HeldGameNotice
-          fill
-          held={held}
-          onSettled={onSettled}
-          testID="heldGameMessage"
+            position: 'absolute',
+            left: 0,
+            width: fieldWidth,
+            top: stripTop,
+            height: stripHeight,
+            zIndex: 150,
+            overflow: 'hidden',
+            backgroundColor: theme.scoringNoticeFill
+          },
+          motion
+        ]}
+      >
+        {/* A held game's button stays, and its open sheet, as its words change. */}
+        <CrossFade
+          of={held != null ? 'held' : `report:${words}`}
+          style={{ height: stripHeight }}
         >
-          {label}
-        </HeldGameNotice>
-      ) : (
-        label
-      )}
-    </Animated.View>
+          {held != null ? (
+            // The words go with a button that goes, not by a fade of their own.
+            <LayoutAnimationConfig skipExiting>
+              <View collapsable={false} style={{ flex: 1 }}>
+                <HeldGameNotice
+                  fill
+                  held={held}
+                  onSettled={onSettled}
+                  testID="heldGameMessage"
+                >
+                  <CrossFade of={words}>{text}</CrossFade>
+                </HeldGameNotice>
+              </View>
+            </LayoutAnimationConfig>
+          ) : (
+            text
+          )}
+        </CrossFade>
+      </Animated.View>
+    </LayoutAnimationConfig>
   )
 }

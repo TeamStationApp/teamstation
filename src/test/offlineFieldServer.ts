@@ -82,6 +82,8 @@ export function fieldServer(stored: {
    * who the server told of it.
    */
   playerAddNotice?: { requestId: string; told?: string }
+  /** While set, a roster player's add is answered at once, its body only then. */
+  holdAddBody?: Promise<void>
 } {
   const plays = new Map(stored.plays.map(play => [play.about.atBatIndex, play]))
   let currentPlay = stored.currentPlay
@@ -268,6 +270,7 @@ export function fieldServer(stored: {
     external: false,
     playerAddNotice: undefined as
       { requestId: string; told?: string } | undefined,
+    holdAddBody: undefined as Promise<void> | undefined,
     fetch: (async (url: unknown, init?: RequestInit) => {
       const read: Read | undefined =
         init?.method == null || init.method === 'GET'
@@ -375,12 +378,24 @@ export function fieldServer(stored: {
             inheritedFrom: null
           }
           made.push({ teamId: team, entry })
-          return json(201, {
+          const answer = {
             ...entry,
             ...(state.playerAddNotice == null
               ? {}
               : { notice: state.playerAddNotice })
-          })
+          }
+          const held = state.holdAddBody
+          if (held == null) return json(201, answer)
+          return new Response(
+            new ReadableStream({
+              async start(body) {
+                await held
+                body.enqueue(new TextEncoder().encode(JSON.stringify(answer)))
+                body.close()
+              }
+            }),
+            { status: 201 }
+          )
         }
         if (path === '/games/g1/lineups' && state.newer)
           return json(409, {

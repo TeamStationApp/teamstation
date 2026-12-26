@@ -90,7 +90,9 @@ const appSuites = [
   { path: 'src/app/scoring/rosterDictation.test.tsx' },
   { path: 'src/app/scoring/visibleLineup.test.tsx' },
   { path: 'src/app/scoring/scoringScreenField.test.tsx' },
-  { path: 'src/app/scoring/fielderGrab.test.tsx' }
+  { path: 'src/app/scoring/fielderGrab.test.tsx' },
+  // The bar that says what the queue is doing.
+  { path: 'src/app/scoring/ScoringNoticeBar.test.tsx' }
 ]
 const only = process.env.TS_COVERAGE_GREP
 

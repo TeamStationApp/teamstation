@@ -2,8 +2,13 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Animated, Platform, Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 
+import {
+  type FrameClock,
+  installFrameClock,
+  translationOf
+} from '../../test/frameClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -92,6 +97,10 @@ describe('the scoring notice bar', function () {
       expect(label().dataset.testid).equals('scoringSaveStatus')
       expect(box.querySelector('[role="button"]')).equals(null)
       await draw(null)
+      for (let n = 0; n < 100 && host.textContent !== ''; n++)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
       expect(host.textContent).equals('')
     })
   it('has AA contrast in both themes', () => {
@@ -101,36 +110,215 @@ describe('the scoring notice bar', function () {
           (luminance(theme.scoringNoticeText) + 0.05)
       ).at.least(4.5)
   })
-  it('keeps the report still when the text changes and slides only on entry and exit', async () => {
-    reduced = false
-    const timing = Animated.timing
-    const moves: number[] = []
-    const observedTiming: typeof Animated.timing = (value, config) => {
-      moves.push(Number(config.toValue))
-      expect(config.duration).equals(200)
-      return timing(value, { ...config, duration: 1 })
-    }
-    Object.defineProperty(Animated, 'timing', {
-      configurable: true,
-      value: observedTiming
-    })
-    try {
-      await draw(null)
-      await draw(report('First report'))
-      await draw(report('Second report'))
-      expect(label().textContent).equals('Second report')
-      await draw(null)
-      expect(moves).deep.equals([0, 1])
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 60))
-      })
-      expect(host.textContent).equals('')
-    } finally {
-      Object.defineProperty(Animated, 'timing', {
+  describe('in motion, on a clock turned by hand', function () {
+    let clock: FrameClock
+    let offsetParent: PropertyDescriptor
+    beforeEach(() => {
+      reduced = false
+      clock = installFrameClock(performance.now())
+      // JSDOM lays nothing out, and Reanimated draws what fades out only in
+      // a parent that is.
+      const proto = window.HTMLElement.prototype
+      offsetParent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+      Object.defineProperty(proto, 'offsetParent', {
         configurable: true,
-        value: timing
+        get(this: HTMLElement) {
+          return this.parentElement
+        }
+      })
+    })
+    afterEach(() => {
+      clock.restore()
+      Object.defineProperty(
+        window.HTMLElement.prototype,
+        'offsetParent',
+        offsetParent
+      )
+    })
+    const pass = async (ms: number): Promise<void> => {
+      await act(async () => {
+        clock.advance(ms)
+        await new Promise(resolve => setTimeout(resolve, 0))
       })
     }
+    /** The bar, also while it leaves. */
+    const strip = (): HTMLElement | undefined =>
+      [...host.querySelectorAll<HTMLElement>('div')].find(
+        node => node.style.zIndex === '150'
+      )
+    const drop = (): number => translationOf(strip()!).y
+    const solid = (): number => Number(strip()!.style.opacity)
+    /** What fades in the bar as `name` says, by Reanimated's own fades. */
+    const fading = (name: 'FadeIn' | 'FadeOut'): HTMLElement[] =>
+      [...host.querySelectorAll<HTMLElement>('div')].filter(
+        node => node.style.animationName === name
+      )
+    /** The browser ends the fade of what is going. */
+    const faded = async (node: HTMLElement): Promise<void> => {
+      await act(async () => {
+        node.onanimationend!(
+          new window.Event('animationend') as unknown as AnimationEvent
+        )
+      })
+    }
+
+    it('slides up into its place, and back down a little faster, and has then gone', async () => {
+      await draw(null)
+      expect(strip()).equals(undefined)
+      await draw(report('First report'))
+      expect(drop()).equals(40)
+      let last = 40
+      for (let ms = 0; ms < 176; ms += 16) {
+        await pass(16)
+        expect(drop()).at.most(last)
+        expect(solid()).equals(1)
+        last = drop()
+      }
+      expect(last, 'still on its way').greaterThan(0).and.lessThan(4)
+      await pass(64)
+      expect(drop()).equals(0)
+      await draw(null)
+      await pass(48)
+      expect(drop()).greaterThan(0).and.lessThan(40)
+      expect(strip()!.textContent).equals('First report')
+      expect(strip()!.getAttribute('data-testid')).equals(null)
+      expect(getComputedStyle(strip()!).pointerEvents).equals('none')
+      // Out in less than the 200 ms it took to come.
+      await pass(128)
+      expect(strip()).equals(undefined)
+      expect(host.textContent).equals('')
+    })
+
+    it('only fades with Reduce Motion on', async () => {
+      reduced = true
+      await draw(report('First report'))
+      expect(solid()).equals(0)
+      await pass(48)
+      expect(solid()).greaterThan(0).and.lessThan(1)
+      expect(drop()).equals(0)
+      await pass(192)
+      expect(solid()).equals(1)
+      await draw(null)
+      await pass(48)
+      expect(solid()).greaterThan(0).and.lessThan(1)
+      expect(drop()).equals(0)
+      await pass(128)
+      expect(strip()).equals(undefined)
+    })
+
+    it('stands still as its text changes, the old words fading out where the new fade in', async () => {
+      await draw(report('First report'))
+      await pass(320)
+      const standing = strip()
+      expect(fading('FadeIn'), 'the first words come with the bar').length(0)
+      await draw(report('Second report'))
+      await pass(16)
+      expect(strip()).equals(standing)
+      expect(drop()).equals(0)
+      const [going, ...others] = fading('FadeOut')
+      expect(others).length(0)
+      expect(going.textContent).equals('First report')
+      expect(going.getAttribute('aria-hidden')).equals('true')
+      expect(going.style.animationDuration).equals('0.12s')
+      const [coming, ...more] = fading('FadeIn')
+      expect(more).length(0)
+      expect(coming.textContent).equals('Second report')
+      expect(coming.style.animationDuration).equals('0.16s')
+      expect(standing!.contains(going) && standing!.contains(coming)).equals(
+        true
+      )
+      await faded(going)
+      expect(standing!.textContent).equals('Second report')
+      expect(drop()).equals(0)
+    })
+
+    it('turns back from where it is for a notice that comes as it leaves', async () => {
+      await draw(report('First report'))
+      await pass(320)
+      const leaving = strip()
+      await draw(null)
+      await pass(48)
+      const from = drop()
+      expect(from).greaterThan(0).and.lessThan(40)
+      await draw(report('Second report'))
+      expect(strip()).equals(leaving)
+      expect(drop()).equals(from)
+      await pass(48)
+      expect(drop()).lessThan(from)
+      expect(fading('FadeOut').map(node => node.textContent)).deep.equals([
+        'First report'
+      ])
+      await faded(fading('FadeOut')[0])
+      await pass(320)
+      expect(strip()).equals(leaving)
+      expect(drop()).equals(0)
+      expect(bar()!.textContent).equals('Second report')
+    })
+
+    it('leaves with a held line’s button and words as they were, taking no press', async () => {
+      await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
+      await pass(320)
+      const button = host.querySelector('[data-testid="heldGameMessage"]')!
+      expect(getComputedStyle(strip()!.children[0]).pointerEvents).equals(
+        'auto'
+      )
+      await draw(null)
+      await pass(48)
+      expect(drop()).greaterThan(0)
+      expect(host.querySelector('[data-testid="heldGameMessage"]')).equals(
+        button
+      )
+      expect(button.textContent).equals('Not sent: Refused lineup')
+      expect(fading('FadeOut')).length(0)
+      for (const node of [strip()!, strip()!.children[0], button])
+        expect(getComputedStyle(node).pointerEvents).equals('none')
+      await pass(128)
+      expect(host.textContent).equals('')
+    })
+
+    it('keeps a held line’s sheet open as its words change', async () => {
+      await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
+      await pass(320)
+      const button = host.querySelector<HTMLElement>(
+        '[data-testid="heldGameMessage"]'
+      )!
+      await act(async () => {
+        button.click()
+      })
+      const modal = document.querySelector('[aria-modal="true"]')!
+      expect(modal.textContent).includes('Not sent: Refused lineup')
+      await draw({ kind: 'held', text: 'Not sent: Refused play' })
+      expect(document.querySelector('[aria-modal="true"]')).equals(modal)
+      expect(modal.textContent).includes('Not sent: Refused play')
+      expect(host.querySelector('[data-testid="heldGameMessage"]')).equals(
+        button
+      )
+      const [going, ...others] = fading('FadeOut')
+      expect(others).length(0)
+      expect(going.textContent).equals('Not sent: Refused lineup')
+      expect(button.contains(going)).equals(true)
+      await faded(going)
+      expect(button.textContent).equals('Not sent: Refused play')
+    })
+
+    it('fades a held line’s button out with its words when a report takes its place', async () => {
+      await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
+      await pass(320)
+      const standing = strip()
+      await draw(report('Second report'))
+      await pass(16)
+      expect(strip()).equals(standing)
+      expect(drop()).equals(0)
+      const [going, ...others] = fading('FadeOut')
+      expect(others).length(0)
+      expect(going.querySelector('[role="button"]')?.textContent).equals(
+        'Not sent: Refused lineup'
+      )
+      expect(getComputedStyle(standing!).pointerEvents).equals('none')
+      await faded(going)
+      expect(standing!.textContent).equals('Second report')
+      expect(standing!.querySelector('[role="button"]')).equals(null)
+    })
   })
   it('shows full details and the discard and retry choices from the held button', async () => {
     await draw({ kind: 'held', text: 'Not sent: Refused lineup' })
