@@ -730,4 +730,48 @@ describe('the run of a league’s next schedule', () => {
     // Asked before its seasons are read, it is on its current one.
     expect(await runSeasonOf(client, WEST, NORTH, 'szn_now')).equals('szn_now')
   })
+
+  it('waits, for a screen opened by its address, for the read that took the place of its own', async () => {
+    const stored = {
+      leagues: [{ leagueId: EAST, seasonId: 'szn_past' }],
+      groups: [],
+      countInBoth: true
+    }
+    // The screen under it reads the run too, in the same season or another.
+    for (const under of ['szn_now', undefined]) {
+      const { client, reads } = server(stored)
+      const opened = openSchedulerRun(client, WEST, 'szn_now')
+      await readSchedulerRun(client, WEST, under)
+      const { loaded, leagues } = await opened
+      expect(loaded).equals(true)
+      expect(leagues.map(league => league.leagueId)).deep.equals([EAST])
+      expect(reads).deep.equals([`${WEST} szn_now`, `${WEST} ${String(under)}`])
+    }
+    // That read fails before its own is answered: it reads the run again.
+    const { client, control, reads } = server(stored)
+    const opened = openSchedulerRun(client, WEST, 'szn_now')
+    // The first read is on its way once it has been asked for.
+    await Promise.resolve()
+    control.failSetup = true
+    let failed = false
+    await readSchedulerRun(client, WEST, 'szn_now').catch(() => {
+      failed = true
+    })
+    control.failSetup = false
+    expect(failed).equals(true)
+    expect((await opened).leagues.map(league => league.leagueId)).deep.equals([
+      EAST
+    ])
+    expect(reads).length(3)
+    // And one that keeps failing is said, not waited for.
+    const down = server(stored)
+    down.control.failSetup = true
+    let said = ''
+    await openSchedulerRun(down.client, WEST, 'szn_now').catch(
+      (failure: unknown) => {
+        said = String(failure)
+      }
+    )
+    expect(said).equals('Error: down')
+  })
 })

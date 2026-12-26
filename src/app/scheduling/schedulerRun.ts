@@ -365,6 +365,10 @@ export async function openSchedulerRun(
   const opening = entry.opening
   if (opening?.seasonId === seasonId && opening != null) await opening.read
   if (!entry.state.loaded) await readSchedulerRun(client, leagueId, seasonId)
+  // The screen under this one may have read it too meanwhile: the answer of
+  // the later read alone is taken in.
+  while (!entry.state.loaded)
+    await (entry.opening?.read ?? readSchedulerRun(client, leagueId, seasonId))
   return entry.state
 }
 
