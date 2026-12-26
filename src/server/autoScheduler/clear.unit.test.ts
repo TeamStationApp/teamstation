@@ -204,7 +204,11 @@ describe('clearing a league schedule', () => {
         if (q.sql.includes('from "group_request_sides"')) {
           expect(q.sql).includes('"approved_by" is not null')
           expect(q.parameters).includes('team')
-          expect(q.parameters).deep.includes(['held', proposedMove, 'protected'])
+          expect(q.parameters).deep.includes([
+            'held',
+            proposedMove,
+            'protected'
+          ])
           return [
             { request_id: proposedMove, scope_id: 'away' },
             { request_id: 'protected', scope_id: 'visitor-one' }

@@ -317,6 +317,8 @@ describe('sending schedule changes', () => {
 
     it('has the visitors’ division sent again once a crossover held until now is let go, unless it is sent too', async () => {
       setUp(['west', 'east'])
+      // Asked for Westside alone, when its division is the only one sent.
+      mock.method(rights, 'requireGroupAdmin', async () => undefined)
       mock.method(sync, 'noteScopeChange', () => undefined)
       mock.method(approvals, 'senderName', async () => 'Westside')
       mock.method(information, 'frozenNamesOf', async () => ({}))
