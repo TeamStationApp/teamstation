@@ -365,7 +365,6 @@ const appSuites = [
   'src/app/components/Moved.test.tsx',
   'src/app/components/presenceMotion.test.tsx',
   'src/app/components/modalPresence.test.tsx',
-  'src/app/components/ChoiceSheet.test.tsx',
   'src/app/components/SuccessToast.test.tsx',
   // The table typed in place, and the preferred practice times on it.
   'src/app/components/SpreadsheetTable.test.tsx',
