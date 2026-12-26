@@ -243,6 +243,7 @@
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
 - fixed: Add game in a schedule preview: choosing another division clears the field and size when that division does not play on the field
+- fixed: On the web, a tap on a tab strip slides the pill and fades the tabs' names on a page that is slow to draw too, instead of changing them all at once
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - changed: The on/off rows of the Auto-Scheduler's Other constraints, Node administration's Account emails, and Umpire Management flip with a tap anywhere on the row, or with Space on the web, and a screen reader reads each as one switch.

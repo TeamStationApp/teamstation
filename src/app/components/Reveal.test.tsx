@@ -42,6 +42,7 @@ import {
   useMovedTransition,
   useMovedTransitions,
   useReorderedRows,
+  withGentleTiming,
   withPacedTiming
 } from './presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from './Reveal'
@@ -3493,5 +3494,31 @@ describe('withPacedTiming', () => {
     ])
     ease.callback?.(true)
     expect(ended).equals(true)
+  })
+
+  it('starts shorter still where it is steep at its start, and counts no frame drawn again at the same time', () => {
+    const ease = withGentleTiming(1, {
+      duration: 100,
+      easing: progress => progress,
+      reduceMotion: ReduceMotion.Never
+    }) as unknown as AnimationObject<number>
+    ease.onStart(ease, 0, 1000, undefined)
+    const drawn = [1000, 1250, 1250, 1500, 1750, 2000, 2250, 2500, 2750].map(
+      now => {
+        const done = ease.onFrame(ease, now)
+        return [Math.round(ease.current! * 100), done]
+      }
+    )
+    expect(drawn).deep.equals([
+      [0, false],
+      [5, false],
+      [5, false],
+      [15, false],
+      [32, false],
+      [49, false],
+      [66, false],
+      [90, false],
+      [100, true]
+    ])
   })
 })
