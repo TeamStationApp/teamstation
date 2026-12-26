@@ -127,7 +127,7 @@ interface GroupSteps {
     text: string,
     move: CellMove
   ) => string | undefined
-  cancel: () => void
+  handleCancel: () => void
 }
 
 /**
@@ -194,7 +194,7 @@ const GroupCell = React.memo(function GroupCell({
           onCommit={(typed, move) =>
             steps.commit(groupId, columnId, title, typed, move)
           }
-          onCancel={steps.cancel}
+          onCancel={steps.handleCancel}
         />
       ) : (
         <SpreadsheetCell
@@ -290,7 +290,7 @@ export function GroupScheduleTable({
       cursor.move({ rowId: groupId, columnId: column }, move)
       return undefined
     },
-    cancel: () => {
+    handleCancel: () => {
       latest.current.cursor.close()
     }
   }))
