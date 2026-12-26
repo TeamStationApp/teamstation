@@ -250,8 +250,10 @@ const tsSuites = [
   // cleared across its leagues.
   'src/server/groups/publicSummary.unit.test.ts',
   'src/migrate/migrations/163crossDivisionGames.integration.test.ts',
+  'src/migrate/migrations/164scheduleIndexes.integration.test.ts',
   'src/server/autoScheduler/send.integration.test.ts',
   'src/server/autoScheduler/placementChecks.unit.test.ts',
+  'src/server/autoScheduler/propose.unit.test.ts',
   'src/server/seasons/crossDivision.unit.test.ts',
   'src/server/seasons/teamDivision.unit.test.ts',
   'src/server/stats/records.unit.test.ts',
