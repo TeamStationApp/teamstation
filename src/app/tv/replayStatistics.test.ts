@@ -193,6 +193,8 @@ describe('TV replay statistics source', () => {
     expect(box.home.pitching[0]).includes({
       name: pitcher.name,
       pc: 0,
+      // No batter faced: no count at one's first pitch.
+      lbfp: null,
       ip: '0.0'
     })
     expect(lineup.away.current!.batters[0].gumboId).equals(null)

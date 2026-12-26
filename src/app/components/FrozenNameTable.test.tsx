@@ -1,9 +1,11 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 import { Text } from 'react-native'
 
-import { render, unmount, windowSize } from '../../test/tessTestKit'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
+import { statesSeen } from '../../test/statesSeen'
+import { render, rerender, unmount, windowSize } from '../../test/tessTestKit'
 import type { StatColumn } from '../screens/statColumns'
 import { FrozenNameTable, scaledSize } from './FrozenNameTable'
 import { StatisticsTable } from './StatisticsTable'
@@ -43,6 +45,152 @@ async function namesWidth(frame?: PaneFrame): Promise<number> {
   return Number.parseFloat(column.style.width)
 }
 
+describe('a table’s later rows', () => {
+  afterEach(async () => {
+    await unmount()
+    await restoreMotion()
+  })
+
+  const many: Row[] = [
+    ...rows,
+    { name: 'Demo Owls', runs: 7 },
+    { name: 'Demo Terns', runs: 12345 }
+  ]
+  const GROUND = 'rgb(255, 254, 253)'
+  const all = (id: string): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)
+  ]
+  const covers = (): HTMLElement[] => all('later-cover')
+  const gone = async (): Promise<void> => {
+    for (let tries = 0; tries < 200 && covers().length > 0; tries++)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    expect(covers()).deep.equals([])
+  }
+
+  for (const reduced of [false, true])
+    it(`are held back in room of their own height, its columns as wide, then come in in its place from under one fading cover a half, and are rows like any other${reduced ? ', with Reduce Motion on' : ''}`, async () => {
+      await preferMotion(reduced)
+      const table = (drawn: boolean, of = many): React.ReactElement => (
+        <FrozenNameTable
+          compact
+          rows={of}
+          columns={[{ label: 'R', value: row => String(row.runs) }]}
+          rowKey={row => row.name}
+          name={row => <Text>{row.name}</Text>}
+          total={{ row: { name: '', runs: 1 }, name: <Text>Total</Text> }}
+          later={{ from: 2, drawn, ground: GROUND }}
+        />
+      )
+      const shape = (): string[] =>
+        all('later-rows').map(room => room.style.height)
+      const wide = (): string =>
+        [...document.querySelectorAll<HTMLElement>('div')].find(
+          node => node.childElementCount === 0 && node.textContent === '31'
+        )!.style.width
+      const text = (): string => document.body.textContent ?? ''
+      /** Each half's rows, between its head and its total, by what they say. */
+      const drawnRows = (): Array<Map<string, HTMLElement>> =>
+        [
+          document.querySelector('[data-testid="frozen-names"]')!,
+          document.querySelector('[data-testid="frozen-figures"]')!
+            .firstElementChild!.firstElementChild!
+        ].map(
+          half =>
+            new Map(
+              ([...half.children] as HTMLElement[])
+                .slice(1, -1)
+                .filter(row => row.dataset.testid !== 'later-cover')
+                .map(row => [row.textContent!, row])
+            )
+        )
+      /** None of the rows is animated, whatever comes and goes over them. */
+      const plain = (): void => {
+        for (const half of drawnRows())
+          for (const row of half.values()) expect(row.style.opacity).equals('')
+      }
+      await render(table(false))
+      const [rooms, width, first] = [shape(), wide(), drawnRows()]
+      const tall = Number.parseFloat(first[0].get('Demo Hawks')!.style.height)
+      expect(rooms).deep.equals(Array(2).fill(`${2 * tall}px`))
+      expect(text()).includes('Demo Eagles').and.includes('Total')
+      expect(text()).not.includes('Demo Owls').and.not.includes('12345')
+      expect(covers()).deep.equals([])
+      const seen = statesSeen(document.body, () =>
+        covers()
+          .map(cover => cover.style.opacity)
+          .join(' ')
+      )
+      await rerender(table(true))
+      // Each takes its own part of the room, beside the first ones, unseen yet.
+      expect([shape(), wide()]).deep.equals([[], width])
+      const drawn = drawnRows()
+      expect([...drawn[0].keys()]).deep.equals(many.map(row => row.name))
+      expect([...drawn[1].keys()]).deep.equals(['31', '24', '7', '12345'])
+      for (const [at, half] of drawn.entries())
+        for (const [words, row] of half) {
+          expect(row.style.height).equals(`${tall}px`)
+          const was = first[at].get(words)
+          if (was != null) expect(row).equals(was)
+        }
+      // A busy machine may answer once they have faded, so these are read as drawn.
+      expect(seen[0]).equals('1 1')
+      for (const cover of covers()) {
+        expect([
+          cover.style.top,
+          cover.style.height,
+          getComputedStyle(cover).backgroundColor,
+          getComputedStyle(cover).pointerEvents
+        ]).deep.equals([`${3 * tall}px`, `${2 * tall}px`, GROUND, 'none'])
+        expect(cover.nextElementSibling!.textContent).matches(/^(Total|1)$/)
+      }
+      plain()
+      await gone()
+      // Both halves' at once, in step, and then neither is there.
+      const pairs = seen
+        .map(state => state.split(' '))
+        .filter(state => state.length === 2)
+      for (const [names, figures] of pairs) expect(names).equals(figures)
+      const steps = pairs.map(([names]) => Number(names))
+      expect(steps.some(opacity => opacity > 0 && opacity < 1)).equals(true)
+      expect(steps).deep.equals([...steps].sort((one, next) => next - one))
+      expect(seen.at(-1)).equals('')
+      plain()
+      // Two rows join at the top: those there are kept as they cross the line,
+      // either way, and those that join stand.
+      const joined = [
+        { name: 'Demo Larks', runs: 3 },
+        { name: 'Demo Wrens', runs: 4 }
+      ]
+      await rerender(table(true, [...joined, ...many]))
+      for (const [at, half] of drawnRows().entries())
+        for (const [words, row] of drawn[at])
+          expect(half.get(words), words).equals(row)
+      await rerender(table(true, many.slice(2)))
+      for (const [at, half] of drawnRows().entries())
+        for (const [words, row] of half)
+          expect(row).equals(drawn[at].get(words))
+      await rerender(table(true, [...many.slice(2), ...joined]))
+      plain()
+      expect(covers()).deep.equals([])
+    })
+
+  it('come in under no cover in a table first drawn with them', async () => {
+    await render(
+      <FrozenNameTable
+        rows={many}
+        columns={[{ label: 'R', value: row => String(row.runs) }]}
+        rowKey={row => row.name}
+        name={row => <Text>{row.name}</Text>}
+        later={{ from: 2, drawn: true, ground: GROUND }}
+      />
+    )
+    expect(document.body.textContent).includes('Demo Terns')
+    expect(covers()).deep.equals([])
+  })
+})
+
 describe('the frozen names column', () => {
   let restore: (() => Promise<void>) | undefined
   afterEach(async () => {
@@ -70,6 +218,74 @@ describe('the frozen names column', () => {
     expect(await namesWidth({ x: 400, y: 0, width: 880, height: 900 })).equals(
       wide
     )
+  })
+})
+
+describe('a table that keeps how far across it is scrolled', () => {
+  afterEach(async () => {
+    await unmount()
+  })
+
+  const table = (
+    key: string,
+    sideways?: { current: number }
+  ): React.ReactElement => (
+    <FrozenNameTable
+      key={key}
+      rows={rows}
+      columns={[{ label: 'R', value: row => String(row.runs) }]}
+      rowKey={row => row.name}
+      name={row => <Text>{row.name}</Text>}
+      sideways={sideways}
+    />
+  )
+  type Measured = HTMLElement & {
+    __reactLayoutHandler?: (event: unknown) => void
+  }
+  const figures = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="frozen-figures"]')!
+  /** Lays its figures out, as a browser would. */
+  async function layOut(): Promise<void> {
+    await act(async () => {
+      ;(figures().firstElementChild as Measured).__reactLayoutHandler?.({
+        nativeEvent: { layout: { x: 0, y: 0, width: 900, height: 80 } }
+      })
+    })
+  }
+  async function scrollTo(x: number): Promise<void> {
+    await act(async () => {
+      figures().scrollLeft = x
+      figures().dispatchEvent(new window.Event('scroll'))
+      await new Promise(resolve => setTimeout(resolve, 150))
+    })
+  }
+
+  it('opens another where this one stood, and lets it be scrolled on from there', async () => {
+    const sideways = { current: 0 }
+    await render(table('six innings', sideways))
+    await layOut()
+    expect(figures().scrollLeft).equals(0)
+    await scrollTo(140)
+    expect(sideways.current).equals(140)
+    const old = figures()
+    await rerender(table('seven innings', sideways))
+    expect(figures()).not.equals(old)
+    await layOut()
+    expect(figures().scrollLeft).equals(140)
+    // Only as it is first laid out: a figure that grows moves nothing.
+    await scrollTo(60)
+    figures().scrollLeft = 0
+    await layOut()
+    expect(figures().scrollLeft).equals(0)
+  })
+
+  it('never scrolls a table given nowhere to keep it', async () => {
+    await render(table('six innings'))
+    await layOut()
+    await scrollTo(140)
+    await rerender(table('seven innings'))
+    await layOut()
+    expect(figures().scrollLeft).equals(0)
   })
 })
 

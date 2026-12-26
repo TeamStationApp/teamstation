@@ -26,8 +26,11 @@ import type { Reader } from '../users/readerNames'
 /**
  * Stats split by anything a plate appearance records, worked out in one SQL
  * query over `plate_appearances`: by player, team, opponent, division or game,
- * home or away, the outs and the runners each began with, and how its first
- * pitch went, from the batter's side or the pitcher's.
+ * home or away, the outs and the runners just before its result, and how its
+ * first pitch went, from the batter's side or the pitcher's. A pitcher's
+ * pitches are split by the outs and the runners as each was thrown, and his
+ * outs on the bases as each was made; a batter's pitches go with his plate
+ * appearance.
  *
  * A line counts only games the caller may open, by the same rule as the
  * stats routes (`visibleGamesWhere`): a site administrator's covers every
@@ -61,7 +64,7 @@ export interface SplitFilter {
   from?: Date
   to?: Date
   side?: 'home' | 'away'
-  /** Outs when the plate appearance began, any of these. */
+  /** Outs just before the plate appearance's result, any of these. */
   outs?: number[]
   /** `any` is anybody on; `scoringPosition` anybody on second or third. */
   runners?: 'empty' | 'any' | 'scoringPosition' | 'loaded'
@@ -348,6 +351,13 @@ export async function statSplits(
   const firstPitchColumn = pitching
     ? sql.ref('plate_appearances.first_pitch_thrown')
     : sql.ref('plate_appearances.first_pitch')
+  // What a line is split and filtered by: a row of a pitcher's pitches or
+  // outs from before the runners moved goes with the first pitch it followed.
+  const firstPitchKey = pitching
+    ? sql<
+        SplitKey['firstPitch']
+      >`coalesce(plate_appearances.first_pitch_thrown, case when not plate_appearances.is_pa then plate_appearances.first_pitch end)`
+    : firstPitchColumn
   const pitchesColumn = pitching
     ? sql.ref('plate_appearances.pitches_thrown')
     : sql.ref('plate_appearances.pitches')
@@ -434,8 +444,8 @@ export async function statSplits(
     grouped.push(runners)
   }
   if (groups.has('firstPitch')) {
-    q = q.select(firstPitchColumn.as('firstPitch'))
-    grouped.push(firstPitchColumn)
+    q = q.select(firstPitchKey.as('firstPitch'))
+    grouped.push(firstPitchKey)
   }
 
   if (allowed != null) q = q.where(allowed)
@@ -514,7 +524,7 @@ export async function statSplits(
       sql<SqlBool>`(plate_appearances.on_first and plate_appearances.on_second and plate_appearances.on_third)`
     )
   if (filter.firstPitch != null)
-    q = q.where(sql<SqlBool>`${firstPitchColumn} = ${filter.firstPitch}`)
+    q = q.where(sql<SqlBool>`${firstPitchKey} = ${filter.firstPitch}`)
   // A line for nobody TeamStation knows is no one's: grouped by player, it
   // is left out rather than shown as a blank name.
   if (groups.has('player')) q = q.where('gumbo_ids.user_id', 'is not', null)

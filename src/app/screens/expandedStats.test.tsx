@@ -284,7 +284,10 @@ describe('expanded statistics screens', function () {
           />
         </ThemeProvider>
       )
-      await wait()
+    })
+    // With Reduce Motion on, said once the page has faded out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
     })
     expect(text()).includes('Synthetic failure')
   })

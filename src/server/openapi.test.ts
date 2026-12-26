@@ -3,6 +3,12 @@ import { describe, it } from 'mocha'
 import type Provider from 'oidc-provider'
 
 import {
+  ADVANCED_BATTING_RATES,
+  advancedBattingLine,
+  advancedPitchingLine,
+  emptyAdvancedStats
+} from '../common/advancedStats'
+import {
   HIT_TRAJECTORIES,
   MOVEMENT_REASONS,
   PITCH_CODES,
@@ -754,6 +760,14 @@ describe('the API document', function () {
     expect(fields.seasonId.description).includes('naming the team')
     // No division renames a season of its own any more.
     expect(edit.description).not.includes('season of its own')
+    // A division's hard-hit speed: whole, in its range, or null for the default.
+    expect(fields.hardHitMph).deep.include({
+      type: ['integer', 'null'],
+      minimum: 30,
+      maximum: 120
+    })
+    expect(fields.hardHitMph.description).includes('the default, 50')
+    expect(fields.hardHitChoice).deep.include({ required: ['page', 'nth'] })
     // The group read says who may move a division between seasons.
     const groupRead = paths['/divisions/{id}'].get
     expect(groupRead.description).includes('`canChangeSeason`')
@@ -1042,6 +1056,57 @@ describe('the API document', function () {
     expect(description).includes('`splits`, last in the answer')
     expect(description).includes('`by` `team` for a career')
     expect(description).includes('`by` `game` under a division, team or year')
+  })
+
+  it('describes the advanced lines as the server answers them, and LBFP', function () {
+    const document = openApiDocument('0.0.0') as Record<string, any>
+    for (const path of ['/players/{userId}/stats', '/teams/{teamId}/stats'])
+      expect(
+        document.paths[path].get.parameters.filter(
+          (parameter: any) => parameter.name === 'advanced'
+        ),
+        path
+      ).to.have.length(1)
+    const { BattingRow, PitchingRow, HistoricalBox } =
+      document.components.schemas
+    const { batting, pitching } = emptyAdvancedStats()
+    const simple = {
+      pa: 0,
+      ab: 0,
+      h: 0,
+      singles: 0,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 0,
+      sf: 0,
+      ci: 0
+    }
+    const pitched = { pitches: 0, strikes: 0, outs: 0, bf: 0, bb: 0, k: 0 }
+    for (const [schema, line] of [
+      [BattingRow, advancedBattingLine(simple, batting)],
+      [PitchingRow, advancedPitchingLine(pitched, pitching)]
+    ] as const) {
+      const { properties, type } = schema.properties.advanced
+      expect(type).deep.equals(['object', 'null'])
+      expect(properties).to.have.all.keys(Object.keys(line))
+      expect(properties.risp.properties).to.have.all.keys(
+        Object.keys(line.risp)
+      )
+    }
+    expect(
+      Object.keys(BattingRow.properties.advanced.properties.rates.properties)
+    ).deep.equals([...ADVANCED_BATTING_RATES])
+    expect(
+      PitchingRow.properties.advanced.properties.risp.properties.pitches.type
+    ).deep.equals(['integer', 'null'])
+    for (const owner of [
+      PitchingRow,
+      HistoricalBox.properties.away.properties.pitching.items,
+      HistoricalBox.properties.home.properties.pitching.items
+    ])
+      expect(owner.properties.lbfp.type).deep.equals(['integer', 'null'])
   })
 
   it('describes the box-score stats field and the events play contract', function () {

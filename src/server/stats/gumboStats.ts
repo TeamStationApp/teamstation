@@ -354,7 +354,11 @@ function resolveId(
 function pitchingChanges(
   play: GumboPlay,
   knownGumboIds: ReadonlySet<number>
-): Array<{ index: number; pitcherId: number | null }> {
+): Array<{
+  index: number
+  pitcherId: number | null
+  replacedId: number | null
+}> {
   const events: unknown = (play as Record<string, unknown>).playEvents
   if (!Array.isArray(events)) return []
   return events.flatMap((event: unknown) => {
@@ -365,14 +369,40 @@ function pitchingChanges(
       event.details.eventType !== 'pitching_substitution'
     )
       return []
-    const id = isRecord(event.player) ? event.player.id : null
     return [
       {
         index: event.index,
-        pitcherId: isSafeUserId(id) && knownGumboIds.has(id) ? id : null
+        pitcherId: knownId(event.player, knownGumboIds),
+        replacedId: knownId(event.replacedPlayer, knownGumboIds)
       }
     ]
   })
+}
+
+/** A stored player's id, when he is a known user. */
+function knownId(
+  player: unknown,
+  knownGumboIds: ReadonlySet<number>
+): number | null {
+  const id = isRecord(player) ? player.id : undefined
+  return isSafeUserId(id) && knownGumboIds.has(id) ? id : null
+}
+
+/** Whom a play's first pitch names as its pitcher, when it came before `change`. */
+function openingPitcher(
+  play: GumboPlay,
+  change: number | undefined,
+  knownGumboIds: ReadonlySet<number>
+): number | null {
+  const events: unknown = (play as Record<string, unknown>).playEvents
+  if (!Array.isArray(events)) return null
+  const first: unknown = events.find(
+    (event: unknown) => isRecord(event) && event.isPitch === true
+  )
+  if (!isRecord(first)) return null
+  const came =
+    change == null || (typeof first.index === 'number' && first.index < change)
+  return came ? knownId(first.player, knownGumboIds) : null
 }
 
 /**
@@ -632,10 +662,18 @@ export function gameStatLines(
     // An out made before a pitching change in the middle of a plate
     // appearance is the pitcher's who was on the mound at its event: the one
     // the last change before it brought in, or the one who began the play.
+    // With no change in the play, its own pitcher began it, though nothing
+    // recorded him taking over since the play before.
     const changes = pitchingChanges(play, knownGumboIds)
-    const began = lastPitcher.has(halfInning)
-      ? (lastPitcher.get(halfInning) ?? null)
-      : matchupPitcherId
+    const opener = openingPitcher(play, changes[0]?.index, knownGumboIds)
+    const began =
+      changes.length === 0
+        ? (opener ?? matchupPitcherId)
+        : (changes[0].replacedId ??
+          opener ??
+          (lastPitcher.has(halfInning)
+            ? (lastPitcher.get(halfInning) ?? null)
+            : matchupPitcherId))
     lastPitcher.set(halfInning, matchupPitcherId)
     const moundAt = (index: number): number | null =>
       changes.reduce(
@@ -872,10 +910,8 @@ export function gameStatLines(
       pitcherId: isPa ? walkOwnerId : null,
       outs: outsCharged,
       rbi,
-      pitcherAt: (index, player) => {
-        const id = isRecord(player) ? player.id : undefined
-        return isSafeUserId(id) && knownGumboIds.has(id) ? id : moundAt(index)
-      }
+      pitcherAt: (index, player) =>
+        knownId(player, knownGumboIds) ?? moundAt(index)
     })
   }
 

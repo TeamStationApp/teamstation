@@ -1,3 +1,5 @@
+import { act } from 'react'
+
 /**
  * A clock a test turns by hand, for animations measured frame by frame.
  *
@@ -69,6 +71,22 @@ export function installFrameClock(start = 1000): FrameClock {
       delete (performance as { now?: () => number }).now
     }
   }
+}
+
+/**
+ * Turns the clock a frame at a time until `met`, or for two seconds of it.
+ * What each frame draws is seen before the next (`statesSeen`): a machine
+ * that stalls takes longer over a fade, and never draws less of it.
+ */
+export async function framesUntil(
+  clock: FrameClock,
+  met: () => boolean
+): Promise<void> {
+  for (let ran = 0; ran < 2000 && !met(); ran += FRAME_MS)
+    await act(async () => {
+      clock.advance(FRAME_MS)
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
 }
 
 /** The x and y offsets of an element's inline `transform`, in px. */

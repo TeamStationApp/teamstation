@@ -1,14 +1,17 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { FadeOut } from 'react-native-reanimated'
 
 import {
   asBattingRow,
   asPitchingRow,
   type BattingRow,
+  type BoxScore as BoxScoreData,
+  type GameDetail,
   type LineScoreSide,
   type PitchingRow,
   type TeamLine,
@@ -16,8 +19,18 @@ import {
 } from '../../common/api'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
-import { drawnFade } from '../../test/drawnFade'
+import { drawnFade, fadeDone } from '../../test/drawnFade'
+import {
+  layoutAbove,
+  motionAbove,
+  propsAbove,
+  propsOf
+} from '../../test/fiberProps'
+import { ComesIn } from '../components/ComesIn'
+import { ContentEase } from '../components/contentEase'
+import { FADE_IN } from '../components/presenceMotion'
 import { ReducedCrossFade } from '../components/ReducedCrossFade'
+import { Reveal } from '../components/Reveal'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -584,6 +597,7 @@ describe('the box score module (U24)', function () {
         'BF - Batters faced',
         'ER - Earned runs',
         '#P - Number of pitches',
+        'LBFP - Pitch count at the first pitch to the last batter faced',
         'S - Strikes',
         'E - Errors'
       ]) {
@@ -1095,7 +1109,7 @@ describe('box score totals', function () {
         stats: undefined
       }
     })
-    // IP BF H R ER BB K HR HBP
+    // IP BF H R ER BB K HR HBP #P LBFP S
     expect(rowAcross(host!, 'Totals')).deep.equals([
       'Totals',
       '3.0',
@@ -1107,6 +1121,7 @@ describe('box score totals', function () {
       '4',
       '0',
       '0',
+      '—',
       '—',
       '—'
     ])
@@ -1163,6 +1178,358 @@ describe('box score totals', function () {
     expect(
       errors.filter(error => String(error).includes('same key'))
     ).deep.equals([])
+  })
+})
+
+describe('the box score as the game moves on', function () {
+  const line = (runs: number[]): LineScoreSide => ({
+    runs,
+    r: runs.reduce((sum, each) => sum + each, 0),
+    h: 1,
+    e: 0,
+    bb: 0,
+    k: 0,
+    hr: 0,
+    hbp: 0
+  })
+  const gameWith = (away: number[], home: number[]): GameDetail => ({
+    ...gameFixture,
+    linescore: { away: line(away), home: line(home) }
+  })
+  const before: GameDetail = { ...gameFixture, linescore: null }
+  const NOTHING: BoxScoreData = { batting: [], pitching: [], stats: undefined }
+  const full: BoxScoreData = {
+    batting: [batter(1, 'Alex L', 'away', 2), batter(3, 'Casey M', 'home', 1)],
+    pitching: [{ ...BLAIR, lbfp: 61 }],
+    stats: undefined
+  }
+
+  /** Draws the box, running `probe` in the commit that does, before paint. */
+  async function draw(
+    props: Partial<React.ComponentProps<typeof BoxScore>>,
+    probe?: () => void
+  ): Promise<void> {
+    if (root == null) {
+      host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <BoxScore
+            game={gameWith([1], [0])}
+            box={full}
+            theme={tsBallpark}
+            sideBySide={false}
+            {...props}
+          />
+          <Probe run={probe} />
+        </ThemeProvider>
+      )
+    })
+  }
+  function Probe({ run }: { run?: () => void }): null {
+    useLayoutEffect(() => {
+      run?.()
+    })
+    return null
+  }
+  const at = (id: string): HTMLElement | null =>
+    host!.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+  /** The line score's own table, which its frozen names stand in. */
+  const lineScore = (): HTMLElement =>
+    at('box-line-score')!.querySelector('[data-testid="frozen-names"]')!
+      .parentElement!
+  /** Whether the box `node` is in was drawn to fade in as it came. */
+  const comes = (node: HTMLElement): boolean =>
+    propsAbove<{ comes: boolean }>(node, ComesIn)[0].comes
+  /** The opacity of the nearest view above `node` that has one of its own. */
+  const opacityAround = (node: HTMLElement): number => {
+    let at = node.parentElement
+    while (at?.style.opacity === '') at = at.parentElement
+    return at == null ? 1 : opacityOf(at)
+  }
+  const wait = async (milliseconds: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, milliseconds))
+    })
+  }
+  type Measured = Element & { __reactLayoutHandler?: (event: unknown) => void }
+  /** Tells what `outer` holds how large it laid out, as a browser would. */
+  async function layOut(outer: Element | null, height: number): Promise<void> {
+    await act(async () => {
+      ;(outer!.firstElementChild as Measured).__reactLayoutHandler?.({
+        nativeEvent: { layout: { x: 0, y: 0, width: 900, height } }
+      })
+    })
+  }
+
+  it('draws each pitcher’s LBFP after his pitch count, a dash in the totals', async function () {
+    await draw({})
+    const head = rowAcross(host!, 'Blair', 0)
+    expect(head.slice(-3)).deep.equals(['#P', 'LBFP', 'S'])
+    expect(rowAcross(host!, 'Blair').at(-2)).equals('61')
+    const { names } = tableOf(frozen(host!, 'Blair')[0])
+    expect(rowAcross(host!, 'Blair', names.length - 1).at(-2)).equals('—')
+    // One whose pitches are not all known.
+    await draw({ box: { ...full, pitching: [{ ...BLAIR, lbfp: null }] } })
+    expect(rowAcross(host!, 'Blair').at(-2)).equals('—')
+  })
+
+  for (const first of [undefined, 'home' as const])
+    it(`fades a first read’s spinner out as the box fades in in its place (${first ?? 'game page'})`, async function () {
+      await prefer(false)
+      await draw({ first, box: undefined })
+      const spinner = at('box-reading')!
+      expect(spinner.querySelector('[role="progressbar"]')).not.equals(null)
+      expect(at('box-score')).equals(null)
+      let crossed = false
+      await draw({ first }, () => {
+        const box = at('box-score')
+        if (box == null || crossed) return
+        crossed = true
+        // Still drawn where it stood, going, as the box comes.
+        expect(at('box-reading')).equals(spinner)
+        expect(spinner.getAttribute('aria-hidden')).equals('true')
+        expect(comes(box)).equals(true)
+        // Hidden from its first frame, however often the page draws it.
+        expect(opacityAround(box)).equals(0)
+      })
+      expect(crossed).equals(true)
+      expect(at('box-reading')).equals(null)
+    })
+
+  it('grows a side’s batting in above its pitching when it first bats, neither’s rows moving by themselves, and takes it back', async function () {
+    await prefer(false)
+    const home = [batter(3, 'Casey M', 'home', 1)]
+    const pitching = [{ ...BLAIR, teamId: 'home' }]
+    await draw({ box: { ...full, batting: [], pitching } })
+    expect(at('box-batting-home')).equals(null)
+    const table = at('box-pitching-home')!
+    const [blair] = frozen(host!, 'Blair')
+    await draw({ box: { ...full, batting: home, pitching } })
+    const batted = at('box-batting-home')!
+    expect(batted.nextElementSibling).equals(table)
+    expect(batted.style.height).equals('0px')
+    expect(opacityOf(batted)).equals(0)
+    expect(frozen(batted, 'Casey M')).has.length(1)
+    // The pitching table is moved by the one above it, through the layout.
+    expect(at('box-pitching-home')).equals(table)
+    expect(frozen(host!, 'Blair')[0]).equals(blair)
+    expect(table.style.height).not.equals('0px')
+    await layOut(batted, 90)
+    await wait(400)
+    expect(batted.style.height).equals('auto')
+    // His at-bat is undone.
+    await draw({ box: { ...full, batting: [], pitching } })
+    expect(at('box-batting-home')).equals(batted)
+    expect(batted.getAttribute('aria-hidden')).equals('true')
+    expect(frozen(batted, 'Casey M')).has.length(1)
+    await wait(400)
+    expect(at('box-batting-home')).equals(null)
+    expect(at('box-pitching-home')).equals(table)
+  })
+
+  it('stands a box it was given at once, with no spinner and no fade', async function () {
+    await prefer(false)
+    await draw({}, () => {
+      expect(at('box-reading')).equals(null)
+    })
+    expect(comes(at('box-score')!)).equals(false)
+    expect(opacityAround(at('box-score')!)).equals(1)
+  })
+
+  it('brings the line score and the key in with the first play, each in its Reveal, and takes them back with it', async function () {
+    await prefer(false)
+    await draw({ game: before, box: NOTHING })
+    expect(host!.textContent).equals('')
+    const box = at('box-score')
+    await draw({})
+    expect(at('box-score')).equals(box)
+    for (const id of ['box-line-score', 'box-key-reveal']) {
+      const reveal = at(id)!
+      expect(reveal.style.height, id).equals('0px')
+      expect(opacityOf(reveal), id).equals(0)
+      await layOut(reveal, 90)
+    }
+    await wait(400)
+    for (const id of ['box-line-score', 'box-key-reveal'])
+      expect(at(id)!.style.height, id).equals('auto')
+    // The play is undone.
+    await draw({ game: before, box: NOTHING })
+    for (const [id, words] of [
+      ['box-line-score', 'Owls'],
+      ['box-key-reveal', 'LBFP - ']
+    ]) {
+      expect(at(id)!.getAttribute('aria-hidden'), id).equals('true')
+      expect(at(id)!.textContent, id).includes(words)
+    }
+    await wait(400)
+    expect(at('box-line-score')).equals(null)
+    expect(at('box-key-reveal')).equals(null)
+    expect(at('box-score')).equals(box)
+  })
+
+  it('takes “not started” away through its Reveal when the first play lands', async function () {
+    await prefer(false)
+    await draw({ game: before, box: NOTHING, first: 'home' })
+    const sentence = at('box-not-started')!
+    const line = at('box-line-score')
+    expect(sentence.textContent).equals('The game has not started')
+    await layOut(sentence, 40)
+    await draw({ first: 'home' })
+    expect(at('box-not-started')).equals(sentence)
+    expect(sentence.getAttribute('aria-hidden')).equals('true')
+    expect(sentence.textContent).equals('The game has not started')
+    // The empty line score was there already.
+    expect(at('box-line-score')).equals(line)
+    await wait(400)
+    expect(at('box-not-started')).equals(null)
+  })
+
+  for (const first of [undefined, 'home' as const])
+    it(`cross-fades the line score as an inning begins, and only then, over tables that stay (${first ?? 'game page'})`, async function () {
+      await prefer(false)
+      await draw({ first })
+      const old = lineScore()
+      const tables = at('box-tables')
+      const away = at('box-side-away')
+      const batting = frozen(host!, 'Alex L')[0]
+      expect(motionAbove(old).props.entering).equals(undefined)
+      // A run in the inning under way changes its figure alone.
+      await draw({ first, game: gameWith([3], [0]) })
+      expect(lineScore()).equals(old)
+      expect(rowAcross(host!, 'Owls')[1]).equals('3')
+      let crossed = false
+      await draw({ first, game: gameWith([3, 0], [0]) }, () => {
+        const tables = [
+          ...at('box-line-score')!.querySelectorAll<HTMLElement>(
+            '[data-testid="frozen-names"]'
+          )
+        ].map(names => names.parentElement!)
+        if (crossed || tables.length !== 2) return
+        crossed = true
+        expect(tables).includes(old)
+        const going = motionAbove(old).props
+        expect(going.exiting).not.equals(undefined)
+        expect(going.style).deep.include({ position: 'absolute' })
+      })
+      expect(crossed).equals(true)
+      const next = lineScore()
+      expect(next).not.equals(old)
+      expect(old.isConnected).equals(false)
+      expect(motionAbove(next).props.entering).equals(FADE_IN)
+      expect(rowAcross(host!, 'Owls').slice(0, 3)).deep.equals([
+        'Owls',
+        '3',
+        '0'
+      ])
+      expect(at('box-tables')).equals(tables)
+      expect(at('box-side-away')).equals(away)
+      expect(frozen(host!, 'Alex L')[0]).equals(batting)
+    })
+
+  it('scrolls a new inning’s line score to where the old one stood, and one just opened to its start', async function () {
+    await prefer(false)
+    const innings = (): HTMLElement =>
+      lineScore().querySelector<HTMLElement>('[data-testid="frozen-figures"]')!
+    await draw({})
+    await layOut(innings(), 80)
+    expect(innings().scrollLeft).equals(0)
+    await act(async () => {
+      innings().scrollLeft = 120
+      innings().dispatchEvent(new window.Event('scroll'))
+      await new Promise(resolve => setTimeout(resolve, 150))
+    })
+    await draw({ game: gameWith([1, 0], [0]) })
+    await layOut(innings(), 80)
+    expect(innings().scrollLeft).equals(120)
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    host!.remove()
+    await draw({ game: gameWith([1, 0], [0]) })
+    await layOut(innings(), 80)
+    expect(innings().scrollLeft).equals(0)
+  })
+
+  it('keeps a non-member’s line score when he becomes a member, his message fading once the box is there', async function () {
+    await prefer(false)
+    const outside = { ...gameWith([1], [0]), nonMemberView: true }
+    await draw({ game: outside, box: undefined })
+    const [box, line, message] = [
+      at('box-score'),
+      lineScore(),
+      at('box-members-only')!
+    ]
+    // A member now, his box still being read: nothing goes.
+    await draw({ box: undefined })
+    expect(lineScore()).equals(line)
+    expect(at('box-members-only')).equals(message)
+    expect(at('box-reading')).equals(null)
+    let crossed = false
+    await draw({}, () => {
+      if (crossed || at('box-tables') == null) return
+      crossed = true
+      expect(at('box-members-only')).equals(message)
+      expect(message.getAttribute('aria-hidden')).equals('true')
+      expect(message.textContent).includes('You need to be a member')
+    })
+    expect(crossed).equals(true)
+    expect(at('box-members-only')).equals(null)
+    expect(lineScore()).equals(line)
+    expect(at('box-score')).equals(box)
+    expect(frozen(host!, 'Blair')).has.length(1)
+  })
+
+  it('with Reduce Motion on, draws the first play’s box as one new block that fades in, and no new one for an inning or a row', async function () {
+    await prefer(true)
+    await draw({ game: before, box: NOTHING })
+    const empty = at('box-score')!
+    await draw({})
+    const played = at('box-score')!
+    expect(played).not.equals(empty)
+    expect(drawnFade(played)).deep.include({ from: 0, to: 1 })
+    expect(empty.getAttribute('aria-hidden')).equals('true')
+    // What it holds comes with it, not on its own.
+    expect(opacityOf(at('box-line-score')!)).equals(1)
+    await fadeDone()
+    expect(empty.isConnected).equals(false)
+    expect(opacityOf(at('box-score')!)).equals(1)
+    // An inning, then a reliever: the block stands.
+    await draw({ game: gameWith([1, 0], [0]) })
+    expect(at('box-score')).equals(played)
+    const line = lineScore()
+    const tables = at('box-tables')
+    await draw({
+      game: gameWith([1, 0], [0]),
+      box: {
+        ...full,
+        pitching: [
+          ...full.pitching,
+          asPitchingRow({
+            ...BLAIR,
+            userId: userIdOfGumbo(5),
+            gumboId: 5,
+            shortName: 'Remy'
+          })
+        ]
+      }
+    })
+    expect(at('box-score')).equals(played)
+    expect(lineScore()).equals(line)
+    // The tables alone are drawn anew.
+    expect(at('box-tables')).not.equals(tables)
+    await fadeDone()
+    // The play undone goes the same way it came.
+    await draw({ game: before, box: NOTHING })
+    expect(at('box-score')).not.equals(played)
+    expect(played.getAttribute('aria-hidden')).equals('true')
+    await fadeDone()
+    expect(played.isConnected).equals(false)
+    expect(host!.textContent).equals('')
   })
 })
 
@@ -1278,7 +1645,18 @@ describe('the box score by the game’s rules', function () {
     const at = (label: string): string => team[labels.indexOf(label)]
     expect(team[0]).equals('Team')
     expect([at('R'), at('ER')]).deep.equals(['2', '1'])
-    for (const label of ['IP', 'BF', 'H', 'BB', 'SO', 'HR', 'ILP', '#P', 'S'])
+    for (const label of [
+      'IP',
+      'BF',
+      'H',
+      'BB',
+      'SO',
+      'HR',
+      'ILP',
+      '#P',
+      'LBFP',
+      'S'
+    ])
       expect(at(label), label).equals('—')
     const { names } = tableOf(frozen(host!, 'Team')[0])
     expect(names.at(-2)!.textContent).equals('Team')
@@ -1353,7 +1731,8 @@ describe('the box score by the game’s rules', function () {
     const home = side('home')
     const away = side('away')
     const awayBefore = away.textContent
-    expect(home.contains(frozen(host!, 'Pat V')[0])).equals(true)
+    const [pitcherBefore] = frozen(host!, 'Pat V')
+    expect(home.contains(pitcherBefore)).equals(true)
     expect(frozen(host!, 'Team')).has.length(0)
     // Coach Game reads the box again as a play charges a run to the team.
     await draw([{ teamId: 'home', r: 1, er: 1, autoOuts: 0 }])
@@ -1364,8 +1743,101 @@ describe('the box score by the game’s rules', function () {
     const [team] = frozen(host!, 'Team')
     expect(team, 'the Team row').not.equals(undefined)
     expect(home.contains(team)).equals(true)
+    // It fades in where it joins, and the rows below it slide.
+    const joined = motionAbove(team).props
+    expect(joined.entering).equals(FADE_IN)
+    expect(joined.exiting).instanceOf(FadeOut)
+    expect(frozen(host!, 'Pat V')[0]).equals(pitcherBefore)
+    const totals = frozen(home, 'Totals')
+    expect(layoutAbove(totals.at(-1)!)).not.equals(undefined)
+    // At rest none slides, whatever its figures.
+    await draw([{ teamId: 'home', r: 2, er: 1, autoOuts: 0 }])
+    expect(layoutAbove(totals.at(-1)!)).equals(undefined)
     // The side without a Team line draws as before.
     expect(side('away').textContent).equals(awayBefore)
+  })
+  it('tells the page’s pinned head as any of its boxes eases', async function () {
+    const ease = (): void => undefined
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <ContentEase.Provider value={ease}>
+            <BoxScore
+              game={gameFixture}
+              box={{ batting, pitching, stats: undefined, statFlags: IPRIDE }}
+              theme={tsBallpark}
+              sideBySide={false}
+            />
+          </ContentEase.Provider>
+        </ThemeProvider>
+      )
+    })
+    const boxes = propsOf<{ still?: boolean; onEase?: unknown }>(Reveal)
+    // The line score, “not started”, each side's two tables and the key ease;
+    // the spinner, the members' words and the tables as one only fade.
+    expect(boxes.filter(box => box.still === true)).length(3)
+    expect(
+      boxes.filter(box => box.still !== true).map(box => box.onEase)
+    ).deep.equals(Array(7).fill(ease))
+  })
+
+  it('leaves no row fading over the page once its table, or the box, has gone', async function () {
+    await prefer(false)
+    // jsdom lays out nothing; the web's fading copies go in the parent.
+    const proto = window.HTMLElement.prototype
+    const old = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+    Object.defineProperty(proto, 'offsetParent', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.parentElement
+      }
+    })
+    const draw = async (pitchers: PitchingRow[] | null): Promise<void> => {
+      if (root == null) {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+      }
+      await act(async () => {
+        root!.render(
+          pitchers == null ? null : (
+            <ThemeProvider>
+              <BoxScore
+                game={gameFixture}
+                box={{
+                  batting,
+                  pitching: pitchers,
+                  stats: undefined,
+                  statFlags: IPRIDE
+                }}
+                theme={tsBallpark}
+                sideBySide={false}
+                first="home"
+              />
+            </ThemeProvider>
+          )
+        )
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+    }
+    try {
+      const visitor = pitcher(24, 'Lee A', 'away', 0)
+      await draw([...pitching, visitor])
+      expect(frozen(host!, 'Lee A')).has.length(1)
+      // The play that brought him in is taken back: his table goes.
+      await draw(pitching)
+      expect(frozen(host!, 'Lee A')).has.length(0)
+      expect(host!.textContent).not.includes('Lee A')
+      await draw(null)
+      expect(host!.textContent).equals('')
+    } finally {
+      Object.defineProperty(proto, 'offsetParent', old)
+    }
   })
   it('with Reduce Motion on, fades the box out where it stood as the box with a joining Team line fades in, so nothing below a side moves at full opacity', async function () {
     await prefer(true)

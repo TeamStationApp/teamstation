@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
@@ -19,6 +19,7 @@ import type { GroupRef } from '../../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
+import { preferMotion, restoreMotion } from '../../test/motionPreference'
 import { pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -37,6 +38,15 @@ const notices = new ScreenNotices()
  * highlights without playback, nor a player box with nothing in it.
  */
 let root: Root | undefined
+
+// What a read changes stands at once, as nothing here is laid out: with
+// Reduce Motion on, the page's own answer, it would wait for a fade.
+beforeEach(async () => {
+  await preferMotion(false)
+})
+afterEach(async () => {
+  await restoreMotion()
+})
 
 const VIDEOS_MEMBERS_ONLY =
   "You need to be a member of one of the teams to watch this game's videos."
@@ -703,6 +713,7 @@ describe('a non-member’s game page', function () {
   })
 
   it('waits for confirmed sign-in before reading a cached member game media', async () => {
+    await preferMotion(true)
     const client = new TeamStationClient({ baseUrl: '/api/v1' })
     const asked: string[] = []
     client.game = async () => ({

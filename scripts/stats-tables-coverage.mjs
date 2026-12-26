@@ -40,6 +40,8 @@ import { build } from 'esbuild'
 import ts from 'typescript'
 
 import { ASSET_LOADER } from '../src/esbuildLoaders.mjs'
+import { pagedListStandInPlugin } from './pagedListStandInPlugin.mjs'
+import { tvRemoteRuntimePlugin } from './tvRemoteRuntimePlugin.mjs'
 import { webSettings } from './web-build-settings.mjs'
 
 const unitOnly = process.argv.includes('--unit')
@@ -60,11 +62,37 @@ const tsSuites = [
   'src/server/dev/userIdApiCapture.test.ts',
   // The column formats every table shares, and the fixture (M2).
   'src/app/screens/statColumns.test.ts',
+  'src/app/screens/statsView.test.ts',
   'src/server/dev/statsTablesSeed.integration.test.ts',
   // The box score's totals (M4).
   'src/app/screens/boxScoreTotals.test.ts',
   // The replay's totals (M5).
-  'src/common/replay/replayBoxScore.test.ts'
+  'src/common/replay/replayBoxScore.test.ts',
+  // The advanced counts, LBFP, and what builds and reads them.
+  'src/common/advancedStats.test.ts',
+  'src/common/battedBall.test.ts',
+  'src/common/pitchStrike.test.ts',
+  'src/common/statExtras.test.ts',
+  'src/server/stats/advancedStats.test.ts',
+  'src/server/stats/replayBoxScoreParity.test.ts',
+  'src/server/stats.test.ts',
+  'src/server/scoring/gameStatistics.test.ts',
+  'src/app/tv/replayStatistics.test.ts',
+  'src/server/routes/teams.integration.test.ts',
+  'src/server/routes/expandedStats.integration.test.ts',
+  'src/server/routes/boxScore.integration.test.ts',
+  'src/server/stats/expandedStats.test.ts',
+  'src/server/stats/plateAppearances.test.ts',
+  'src/server/stats/rows.integration.test.ts',
+  'src/server/statsBuilder/builder.integration.test.ts',
+  'src/server/statsBuilder/request.integration.test.ts',
+  'src/server/statsBuilder/main.integration.test.ts',
+  'src/server/events/radarSpeeds.integration.test.ts',
+  'src/app/field/fieldModel.test.ts',
+  'src/common/hardHit.test.ts',
+  'src/server/groups/hardHitSpeed.integration.test.ts',
+  'src/server/groups/publicSummary.integration.test.ts',
+  'src/server/routes/seasons.integration.test.ts'
 ]
 
 /** The `.test.tsx` suites, each bundled alone. */
@@ -83,7 +111,46 @@ const appSuites = [
   'src/app/replay/ReplayBoxScore.test.tsx',
   'src/app/replay/GameReplayScreen.test.tsx',
   // A player's stats tables (M6).
-  'src/app/screens/PlayerScreen.test.tsx'
+  'src/app/screens/PlayerScreen.test.tsx',
+  // LBFP, and the boxes that stay on show as a game is played.
+  'src/app/screens/StatsKey.test.tsx',
+  'src/app/screens/GameScreen.eventInfo.test.tsx',
+  'src/app/components/GameHeroCard.test.tsx',
+  'src/app/components/PillTabs.test.tsx',
+  'src/app/screens/DivisionPresentation.test.tsx',
+  'src/app/scoring/ScoringSidePanel.test.tsx',
+  'src/app/tv/TvPlayer.test.tsx',
+  // The advanced view, and what comes and goes on the pages that have it.
+  'src/app/components/ComesIn.test.tsx',
+  'src/app/components/HeaderPill.test.tsx',
+  'src/app/components/SectionHeader.test.tsx',
+  'src/app/components/Reveal.test.tsx',
+  'src/app/components/CrossFade.test.tsx',
+  'src/app/components/SlidingRow.test.tsx',
+  'src/app/components/StatFilterModal.test.tsx',
+  'src/app/components/useFadedChange.test.tsx',
+  'src/app/chat/IncludeAdultSheet.test.tsx',
+  'src/app/chat/chatUi.test.tsx',
+  'src/app/components/Checkbox.test.tsx',
+  'src/app/components/RadioMark.test.tsx',
+  'src/app/components/usePinnedHead.test.tsx',
+  'src/app/components/usePinnedHead.native.test.tsx',
+  'src/app/components/StatisticsTable.test.tsx',
+  'src/app/screens/PersonProfileScreen.test.tsx',
+  'src/app/screens/TeamScreen.advanced.test.tsx',
+  'src/app/screens/TeamScreen.held.test.tsx',
+  'src/app/screens/teamNonMember.test.tsx',
+  'src/app/screens/teamRoster.test.tsx',
+  'src/app/screens/PlayerScreen.advanced.test.tsx',
+  'src/app/chat/GuardianPickerModal.test.tsx',
+  'src/app/chat/PersonMessageButton.test.tsx',
+  // A division's hard-hit speed, and what comes and goes on its settings.
+  'src/app/screens/GroupSettingsScreen.test.tsx',
+  'src/app/screens/GroupSettingsScreen.hardHit.test.tsx',
+  'src/app/screens/settingsPeople.test.tsx',
+  'src/app/screens/relationshipAccess.test.tsx',
+  'src/app/screens/DivisionPracticesScreen.test.tsx',
+  'src/app/screens/PlayingTimeRulesScreen.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE
@@ -162,7 +229,13 @@ for (const [index, suite] of appSuites.entries()) {
         'react-native-web/dist/modules/AssetRegistry'
     },
     stdin: {
-      contents: `import './${suite}'`,
+      // In a suite of its own, as `npm test` bundles it: a hook the file
+      // declares outside its describe blocks then runs before the page is
+      // cleared (`scoringDomSetup.cjs`).
+      contents: [
+        "import { describe } from 'mocha'",
+        `describe('', () => {\n  require('./${suite}')\n})`
+      ].join('\n'),
       resolveDir: process.cwd(),
       sourcefile: `stats-tables-test-${index}.ts`
     },
@@ -188,6 +261,11 @@ for (const [index, suite] of appSuites.entries()) {
       'process.env.TS_SENTRY_DSN': JSON.stringify(''),
       'process.env.NODE_ENV': JSON.stringify('test')
     },
+    plugins: [
+      ...webSettings.plugins,
+      pagedListStandInPlugin(),
+      tvRemoteRuntimePlugin()
+    ],
     loader: ASSET_LOADER
   })
 }
