@@ -232,6 +232,22 @@ describe('the API document', function () {
       associations: { type: 'string' }
     })
     expect(players.properties.players.items.properties).deep.eq(person)
+    // The divisions draft setup adds teams from.
+    const divisions = answer(
+      paths['/leagues/{leagueId}/drafts/{draftId}/divisions'].get
+    )
+    const division = divisions.properties.divisions.items.properties
+    expect(Object.keys(division)).deep.eq([
+      'id',
+      'name',
+      'logoUrl',
+      'leaguePictureUrl',
+      'teams'
+    ])
+    expect(division.teams.items.properties).deep.eq({
+      id: { type: 'string' },
+      name: { type: 'string' }
+    })
   })
 
   it('publishes the optional retry interval for Tess confirmations and history', () => {

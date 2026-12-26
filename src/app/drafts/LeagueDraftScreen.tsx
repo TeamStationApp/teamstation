@@ -88,6 +88,7 @@ import { randomUuid } from '../stream/randomUuid'
 import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { DraftDivisionPicker } from './DraftDivisionPicker'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
 import { DraftPool, DraftSourceSummary } from './DraftPool'
@@ -146,6 +147,23 @@ export const sameBoard = (a: DraftBoard | null, b: DraftBoard): boolean =>
   a != null &&
   JSON.stringify({ ...a, token: null }) ===
     JSON.stringify({ ...b, token: null })
+
+/** What a `teams` write sends: the order, and who may pick by proxy. */
+const teamsData = (
+  teams: DraftTeam[]
+): { teamIds: string[]; proxyTeamIds: string[] } => ({
+  teamIds: teams.map(t => t.teamId),
+  proxyTeamIds: teams.filter(t => t.allowProxy).map(t => t.teamId)
+})
+
+/** A team just added to a draft, before the board that has it is read. */
+const addedTeam = ({ id, name }: { id: string; name: string }): DraftTeam => ({
+  teamId: id,
+  name,
+  managerId: null,
+  managerName: null,
+  allowProxy: false
+})
 
 export interface LeagueDraftProps {
   client: TeamStationClient
@@ -212,6 +230,7 @@ export function LeagueDraftScreen({
   } | null>(null)
   const [section, setSection] = useState<
     | 'teams'
+    | 'division'
     | 'players'
     | 'season'
     | 'import'
@@ -424,10 +443,7 @@ export function LeagueDraftScreen({
     })
   }
   const saveTeams = async (teams: DraftTeam[]): Promise<void> => {
-    await setup('teams', {
-      teamIds: teams.map(t => t.teamId),
-      proxyTeamIds: teams.filter(t => t.allowProxy).map(t => t.teamId)
-    })
+    await setup('teams', teamsData(teams))
   }
   /** A dropped or moved row, or a proxy switch: one `teams` write. */
   const changeTeams = (teams: DraftTeam[]): void => {
@@ -709,13 +725,7 @@ export function LeagueDraftScreen({
             // One write: those kept in their places, those added last.
             await saveTeams([
               ...board.teams.filter(t => !gone.has(t.teamId)),
-              ...added.map(p => ({
-                name: p.name,
-                teamId: p.id,
-                managerId: null,
-                managerName: null,
-                allowProxy: false
-              }))
+              ...added.map(addedTeam)
             ])
             return
           }
@@ -777,6 +787,45 @@ export function LeagueDraftScreen({
           }
         }}
         onCreate={team ? undefined : addManualPlayer}
+      />
+    )
+  } else if (
+    section === 'division' &&
+    board.canAdmin &&
+    board.state === 'setup'
+  ) {
+    body = section
+    content = (
+      <DraftDivisionPicker
+        key={JSON.stringify([userId, leagueId, recordId])}
+        client={client}
+        leagueId={leagueId}
+        board={board}
+        onAdd={async division => {
+          const held = new Set(board.teams.map(t => t.teamId))
+          try {
+            await api.setup(
+              leagueId,
+              board.id,
+              board.version,
+              'teams',
+              // Those in the draft keep their places.
+              teamsData([
+                ...board.teams,
+                ...division.teams.filter(t => !held.has(t.id)).map(addedTeam)
+              ])
+            )
+          } catch (e) {
+            // Somebody else changed it: the next press has its new version.
+            await load().catch(() => undefined)
+            throw e
+          }
+          // They are added: a read that fails now is the page's own error.
+          await load().catch(fail)
+        }}
+        onBack={() => {
+          setSection(null)
+        }}
       />
     )
   } else if (
@@ -1110,6 +1159,13 @@ export function LeagueDraftScreen({
               {board.canAdmin && (
                 <ListCard>
                   <ListRow
+                    title="Add teams from division"
+                    titleNumberOfLines={2}
+                    onPress={() => {
+                      setSection('division')
+                    }}
+                  />
+                  <ListRow
                     title="Add teams"
                     onPress={() => {
                       setSection('teams')
@@ -1147,12 +1203,7 @@ export function LeagueDraftScreen({
                           board.id,
                           board.version,
                           'teams',
-                          {
-                            teamIds: remaining.map(v => v.teamId),
-                            proxyTeamIds: remaining
-                              .filter(v => v.allowProxy)
-                              .map(v => v.teamId)
-                          }
+                          teamsData(remaining)
                         )
                         if (current()) await load()
                       }

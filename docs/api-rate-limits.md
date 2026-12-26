@@ -260,6 +260,7 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{leagueId}/drafts/{draftId}/announcements/preview` | POST | — | — |
 | `/leagues/{leagueId}/drafts/{draftId}/announcements/send` | POST | — | — |
 | `/leagues/{leagueId}/drafts/{draftId}/choices` | GET | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/divisions` | GET | — | — |
 | `/leagues/{leagueId}/drafts/{draftId}/import-preview` | POST | — | — |
 | `/leagues/{leagueId}/drafts/{draftId}/picks` | POST | — | — |
 | `/leagues/{leagueId}/drafts/{draftId}/publication/commit` | POST | — | — |

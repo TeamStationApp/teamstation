@@ -2110,6 +2110,12 @@ describe('draft setup lists', () => {
       await new Promise(resolve => setTimeout(resolve, ms))
     })
   }
+  /** A team named for its id: `owls` is Owls. */
+  const team = (id: string): { id: string; name: string } => ({
+    id,
+    name: id[0].toUpperCase() + id.slice(1)
+  })
+  const division = { logoUrl: null, leaguePictureUrl: null }
   interface Write {
     version: number
     action: string
@@ -2131,6 +2137,19 @@ describe('draft setup lists', () => {
     const choices: string[] = []
     let boards = 0
     const names = new Map(b.teams.map(t => [t.teamId, t.name]))
+    /** What a `teams` or a pool write waits for before it answers. */
+    const held: { write?: Promise<void> } = {}
+    /** The season's divisions, and how many of their first reads fail. */
+    const divisions = {
+      reads: 0,
+      refuse: 0,
+      hold: undefined as Promise<void> | undefined,
+      listed: [
+        { ...division, ...team('majors'), teams: ['owls', 'comets', 'kites'] },
+        { ...division, ...team('minors'), teams: ['foxes'] },
+        { ...division, ...team('rookies'), teams: [] }
+      ].map(each => ({ ...each, teams: each.teams.map(team) }))
+    }
     const client = {
       group: async () => ({ children: [] }),
       assessments: {
@@ -2167,6 +2186,12 @@ describe('draft setup lists', () => {
                 }))
               }
         },
+        divisions: async () => {
+          await divisions.hold
+          if (divisions.reads++ < divisions.refuse)
+            throw new Error('The divisions did not answer')
+          return { divisions: divisions.listed }
+        },
         teams: async () => ({
           items: [
             {
@@ -2196,6 +2221,7 @@ describe('draft setup lists', () => {
           data: Record<string, unknown>
         ) => {
           writes.push({ version, action, data })
+          await held.write
           if (version !== b.version) throw conflict('The draft changed.')
           if (action === 'teams') {
             const ids = data.teamIds as string[]
@@ -2206,7 +2232,7 @@ describe('draft setup lists', () => {
                 managerId: null,
                 managerName: null
               }),
-              name: names.get(teamId) ?? 'Owls',
+              name: names.get(teamId) ?? team(teamId).name,
               allowProxy: proxies.includes(teamId)
             }))
           } else if (action === 'addPlayer')
@@ -2241,7 +2267,16 @@ describe('draft setup lists', () => {
         />
       )
     }
-    return { b, writes, client, mount, choices, boards: () => boards }
+    return {
+      b,
+      writes,
+      client,
+      mount,
+      choices,
+      held,
+      divisions,
+      boards: () => boards
+    }
   }
   /** The switch labelled so, as React Native Web draws it. */
   const switchOf = (label: string): HTMLInputElement => {
@@ -2838,6 +2873,122 @@ describe('draft setup lists', () => {
     expect(order()).deep.eq(['comets', 'owls'])
   })
 
+  const divisionRow = (id: string): HTMLElement =>
+    document.querySelector<HTMLElement>(
+      `[data-testid="draft-division-row-${id}"]`
+    )!
+  const picking = (): boolean =>
+    document.querySelector('[data-testid="draft-division-picker"]') != null
+
+  it('adds a division’s missing teams after those in the draft with one press, and offers none that has no team to add', async () => {
+    const f = setupDraft()
+    let answer = (): void => {}
+    f.held.write = new Promise(resolve => {
+      answer = resolve
+    })
+    await f.mount()
+    // Directly above Add teams, in one card.
+    expectInOrder('Add teams from division', 'Add teams', 'Team order')
+    await click('Add teams from division')
+    await faded()
+    expectInOrder(
+      'Add teams from division',
+      'Cancel',
+      'Majors',
+      'Owls · Comets · Kites',
+      'Minors',
+      'Foxes',
+      'In draft',
+      'Rookies',
+      'No teams'
+    )
+    // The one team of Minors is in the draft, and Rookies has none.
+    for (const [id, off] of [
+      ['majors', false],
+      ['minors', true],
+      ['rookies', true]
+    ] as const) {
+      expect(divisionRow(id).getAttribute('aria-disabled') === 'true', id).eq(
+        off
+      )
+      if (off) await press(divisionRow(id))
+    }
+    expect(f.writes).length(0)
+    // A second press while the first is saved writes nothing, and the page
+    // stays as it was pressed until it leaves.
+    await press(divisionRow('majors'))
+    await press(divisionRow('majors'))
+    expect(button('Cancel').getAttribute('aria-disabled')).eq('true')
+    await act(async () => {
+      answer()
+    })
+    expect(f.writes).deep.eq([
+      {
+        version: 3,
+        action: 'teams',
+        data: {
+          teamIds: ['comets', 'foxes', 'owls', 'kites'],
+          proxyTeamIds: []
+        }
+      }
+    ])
+    await faded()
+    expect(picking()).eq(false)
+    expect(order()).deep.eq(['comets', 'foxes', 'owls', 'kites'])
+    // Opened again, it has nothing left to add.
+    await click('Add teams from division')
+    await faded()
+    expect(divisionRow('majors').getAttribute('aria-disabled')).eq('true')
+    await click('Cancel')
+    await faded()
+    expect(picking()).eq(false)
+    expect(f.writes).length(1)
+  })
+
+  it('stays on the divisions when their teams cannot be added, with why, and adds them at the draft’s new version on the next press', async () => {
+    const f = setupDraft()
+    await f.mount()
+    await click('Add teams from division')
+    await faded()
+    // Somebody else changed the draft since its board was read.
+    f.b.version = 8
+    const reads = f.boards()
+    await press(divisionRow('majors'))
+    await faded()
+    expect(picking()).eq(true)
+    expect(text()).contains('The draft changed.')
+    expect(f.boards()).eq(reads + 1)
+    await press(divisionRow('majors'))
+    await faded()
+    expect(picking()).eq(false)
+    expect(f.writes.map(write => write.version)).deep.eq([3, 8])
+    expect(order()).deep.eq(['comets', 'foxes', 'owls', 'kites'])
+  })
+
+  it('says that a season’s divisions are loading, could not be read, or are none', async () => {
+    const f = setupDraft()
+    let answer = (): void => {}
+    f.divisions.refuse = 1
+    f.divisions.listed = []
+    f.divisions.hold = new Promise(resolve => {
+      answer = resolve
+    })
+    await f.mount()
+    await click('Add teams from division')
+    await faded()
+    expect(text()).contains('Loading divisions…')
+    await act(async () => {
+      answer()
+    })
+    await faded()
+    expect(text()).contains('The divisions did not answer')
+    expect(text()).not.contains('Loading divisions…')
+    await click('Retry')
+    await faded()
+    expect(text()).contains('This season has no divisions yet.')
+    expect(text()).not.contains('The divisions did not answer')
+  })
+
   it('D1: shows the draft’s teams with their emblems and lines from choices, read once however often the board refreshes, and Save only once changed', async () => {
     const realInterval = globalThis.setInterval
     const refreshes: Array<() => void> = []
@@ -3399,6 +3550,7 @@ describe('the Draft3 setup and started board', () => {
       'Manual additions',
       '1 assessment · 2 distinct players · 1 unrated',
       'Step 3: Select teams and order',
+      'Add teams from division',
       'Add teams',
       'Team order',
       'Step 4: Select pick order',

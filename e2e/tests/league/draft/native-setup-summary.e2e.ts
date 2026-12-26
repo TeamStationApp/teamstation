@@ -140,8 +140,8 @@ async function clearOfSearch(m: Phone, pattern: string): Promise<void> {
  * A league administrator's draft in setup reads as numbered steps, top to
  * bottom: Step 1 the league age cutoff, Step 2 the players (one card of
  * Add players from assessments, Add player manually, the sources and the
- * manual additions, the counts under it), Step 3 Add teams and the team
- * order, Step 4 the pick order, then Start draft, and the pool below. Two
+ * manual additions, the counts under it), Step 3 Add teams from division, Add
+ * teams and the team order, Step 4 the pick order, then Start draft, and the pool below. Two
  * pictures show each pair, Steps 1 and 2 and Steps 3 and 4: its top under
  * the header, and its last row clear of the search field.
  */
@@ -182,7 +182,8 @@ async function numberedSetup(ctx: HarnessContext): Promise<void> {
             '^Manual additions',
             '^1 assessment · 6 distinct players · \\d+ unrated$',
             '^Step 3: Select teams and order$',
-            '^Add teams',
+            '^Add teams from division$',
+            '^Add teams$',
             '^Team order$',
             '^(1\\. |Open |Reorder )Demo Hawks$',
             '^(2\\. |Open |Reorder )Draft Eagles$',

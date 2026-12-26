@@ -15461,6 +15461,74 @@
       "file": "e2e/tests/league/draft/dialogs.e2e.ts"
     },
     {
+      "id": "league/draft/division-teams#add-from-division",
+      "title": "A league administrator adds every team of one division to a draft in setup with one press",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftDivisionPicker.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/common/leagueDraftClient.ts",
+        "src/server/drafts/divisions.ts",
+        "src/server/drafts/setup.ts",
+        "src/server/assessments/candidates.ts",
+        "src/server/seasons/seasons.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "season-players"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data",
+        "hidden-element"
+      ],
+      "manual": false,
+      "spec": "league/draft/division-teams",
+      "file": "e2e/tests/league/draft/division-teams.e2e.ts"
+    },
+    {
       "id": "league/draft/large-pool-motion#pick-and-toggle",
       "title": "A pick, a pool toggle and a search keystroke on a 300-player live draft on an Android phone, recorded, their repeated frames counted for a comparison with the base on the same phone",
       "kind": "e2e",
