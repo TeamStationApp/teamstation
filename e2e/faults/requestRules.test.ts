@@ -168,6 +168,8 @@ describe('a rule', function () {
     expect(
       ruleProblem({ class: 'socket', action: 'fail', person: 'usr_a' })
     ).equals(null)
+    for (const action of ['defer', 'hold-then-release', 'hold-then-fail'])
+      expect(ruleProblem({ class: 'socket', action }), action).equals(null)
     expect(ruleProblem({ ...ok, code: 'forbidden' })).equals(null)
     expect(ruleProblem({ ...ok, code: 'unavailable' })).equals(null)
     expect(
@@ -185,8 +187,7 @@ describe('a rule', function () {
       { ...ok, code: '' },
       { ...ok, code: 42 },
       { ...ok, code: 'serviceUnavailable' },
-      { class: 'socket', action: 'defer' },
-      { class: 'socket', action: 'hold-then-fail' },
+      { class: 'socket', action: 'empty' },
       { ...ok, times: 0 },
       { ...ok, times: 101 },
       { ...ok, holdMs: 0 },
@@ -466,6 +467,112 @@ describe('a rule', function () {
     rules.refuseUpgrade(odd, second)
     expect(other.split('\r\n')[0]).equals('HTTP/1.1 418 Error')
   })
+
+  /** Claims and acts on a socket upgrade as the proxy does; its raw socket, what was written on it and how often it was forwarded. */
+  function upgrade(rules: RequestRules): {
+    socket: PassThrough
+    written: () => string
+    forwarded: () => number
+  } {
+    const request = classed('GET', '/socket')
+    const socket = new PassThrough()
+    let written = ''
+    let count = 0
+    socket.on('data', chunk => {
+      written += String(chunk)
+    })
+    const rule = rules.claim(request, 'usr_a')
+    if (rule == null) throw new Error('no rule took the upgrade')
+    rules.actUpgrade(rule, request, 'usr_a', socket, () => {
+      count++
+    })
+    return { socket, written: () => written, forwarded: () => count }
+  }
+
+  const settlements = (events: RuleEvent[]): unknown[] =>
+    events.flatMap(event =>
+      event.type === 'rule-settled'
+        ? [[event.rule, event.class, event.by, event.outcome, event.status]]
+        : []
+    )
+
+  it('holds a socket upgrade until it is released, cleared or timed out, then forwards it once', function () {
+    const { rules, events, clock } = rulesWith()
+    rules.install({ class: 'socket', action: 'defer' })
+    const released = upgrade(rules)
+    expect([released.forwarded(), rules.list()[0].held]).deep.equals([0, 1])
+    expect(rules.release('r1')).equals(1)
+    expect([released.forwarded(), rules.list()[0].held]).deep.equals([1, 0])
+    const cleared = upgrade(rules)
+    expect(rules.clear('r1')).deep.equals({ cleared: ['r1'], settled: 1 })
+    expect(cleared.forwarded()).equals(1)
+
+    rules.install({ class: 'socket', action: 'hold-then-release', holdMs: 500 })
+    const timed = upgrade(rules)
+    clock.tick(499)
+    expect(timed.forwarded()).equals(0)
+    clock.tick(1)
+    expect(timed.forwarded()).equals(1)
+
+    // Once forwarded, the client's leaving is no longer the rule's concern.
+    for (const one of [released, cleared, timed]) {
+      one.socket.emit('close')
+      expect([one.forwarded(), one.written()]).deep.equals([1, ''])
+    }
+    expect(settlements(events)).deep.equals([
+      ['r1', 'socket', 'release', 'forwarded', null],
+      ['r1', 'socket', 'clear', 'forwarded', null],
+      ['r2', 'socket', 'hold', 'forwarded', null]
+    ])
+    expect(clock.pending).equals(0)
+  })
+
+  it('refuses a hold-then-fail upgrade on the raw socket when its hold ends, and a fail at once', function () {
+    const { rules, events, clock } = rulesWith()
+    rules.install({
+      class: 'socket',
+      action: 'hold-then-fail',
+      holdMs: 500,
+      status: 502,
+      times: 1
+    })
+    const held = upgrade(rules)
+    clock.tick(499)
+    expect(held.written()).equals('')
+    clock.tick(1)
+    const body = JSON.stringify({ code: 'internal', message: FAIL_MESSAGE })
+    expect(held.written()).equals(
+      'HTTP/1.1 502 Bad Gateway\r\ncontent-type: application/json\r\n' +
+        `content-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`
+    )
+    expect(settlements(events)).deep.equals([
+      ['r1', 'socket', 'hold', 'failed', 502]
+    ])
+
+    rules.install({ class: 'socket', action: 'fail' })
+    const refused = upgrade(rules)
+    expect(refused.written().split('\r\n')[0]).equals(
+      'HTTP/1.1 503 Service Unavailable'
+    )
+    expect(rules.list()[1].held).equals(0)
+    expect([held.forwarded(), refused.forwarded()]).deep.equals([0, 0])
+  })
+
+  for (const leaving of ['end', 'close'])
+    it(`drops a held upgrade whose client leaves by ${leaving}, once, and never forwards it`, function () {
+      const { rules, events, clock } = rulesWith()
+      rules.install({ class: 'socket', action: 'defer' })
+      const x = upgrade(rules)
+      x.socket.emit(leaving)
+      x.socket.emit('close')
+      expect([rules.list()[0].held, clock.pending]).deep.equals([0, 0])
+      expect(rules.release('r1')).equals(0)
+      clock.tick(HOLD_CAP_MS)
+      expect([x.forwarded(), x.written()]).deep.equals([0, ''])
+      expect(settlements(events)).deep.equals([
+        ['r1', 'socket', 'closed', 'dropped', null]
+      ])
+    })
 
   it('works with real timers by default', async function () {
     const rules = new RequestRules()

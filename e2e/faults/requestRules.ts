@@ -57,7 +57,12 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     method: 'GET',
     path: /^\/api\/v1\/chat\/attachments\/[^/]+$/
   },
-  { name: 'socket', method: 'GET', path: /^\/socket$/, actions: ['fail'] }
+  {
+    name: 'socket',
+    method: 'GET',
+    path: /^\/socket$/,
+    actions: ['fail', 'defer', 'hold-then-release', 'hold-then-fail']
+  }
 ]
 
 export const RULE_ACTIONS = [
@@ -266,6 +271,14 @@ interface Held {
   settle: (by: 'release' | 'clear' | 'hold') => void
 }
 
+/** What a hold does with the client it holds: a request's or an upgrade's. */
+interface HeldClient {
+  /** Calls `left` when the client goes; returns how to stop watching for it. */
+  watch: (left: () => void) => () => void
+  fail: () => void
+  forward: () => void
+}
+
 interface Rule extends RuleSpec {
   id: string
   matched: number
@@ -390,13 +403,57 @@ export class RequestRules {
       res.end(JSON.stringify(row?.empty ?? []))
       return
     }
-    this.hold(rule, request, person, res, forward)
+    this.hold(rule, request, person, {
+      watch: left => {
+        res.once('close', left)
+        return () => res.off('close', left)
+      },
+      fail: () => {
+        this.fail(rule, res)
+      },
+      forward
+    })
   }
 
-  /** Refuses a socket upgrade a claimed `fail` rule took, on the raw socket. */
-  refuseUpgrade(claimed: RuleView, socket: Duplex): void {
-    const status = claimed.status ?? 503
-    const body = failBody(claimed)
+  /**
+   * Does what a claimed rule says to a socket upgrade: refuses a `fail` now,
+   * and holds the others until they settle, when `forward` sends the upgrade
+   * on or it is refused. The caller keeps reading `socket` while it is held,
+   * which is how a client that leaves is seen.
+   */
+  actUpgrade(
+    claimed: RuleView,
+    request: ClassedRequest,
+    person: string | null,
+    socket: Duplex,
+    forward: () => void
+  ): void {
+    const rule = this.byId(claimed.id)!
+    const fail = (): void => {
+      this.refuseUpgrade(rule, socket)
+    }
+    if (rule.action === 'fail') {
+      fail()
+      return
+    }
+    this.hold(rule, request, person, {
+      watch: left => {
+        socket.once('end', left)
+        socket.once('close', left)
+        return () => {
+          socket.off('end', left)
+          socket.off('close', left)
+        }
+      },
+      fail,
+      forward
+    })
+  }
+
+  /** Refuses a socket upgrade as a rule says, on the raw socket. */
+  refuseUpgrade(rule: RuleSpec, socket: Duplex): void {
+    const status = rule.status ?? 503
+    const body = failBody(rule)
     socket.end(
       `HTTP/1.1 ${status} ${REASONS[status] ?? 'Error'}\r\n` +
         'content-type: application/json\r\n' +
@@ -429,8 +486,7 @@ export class RequestRules {
     rule: Rule,
     request: ClassedRequest,
     person: string | null,
-    res: ServerResponse,
-    forward: () => void
+    client: HeldClient
   ): void {
     const entry: Held = {
       rule,
@@ -440,20 +496,21 @@ export class RequestRules {
       settle: by => {
         this.timers.clear(entry.timer)
         rule.held.delete(entry)
-        res.off('close', dropped)
+        unwatch()
         const fails = rule.action === 'hold-then-fail'
         this.settled(entry, by, fails ? 'failed' : 'forwarded')
-        if (fails) this.fail(rule, res)
-        else forward()
+        if (fails) client.fail()
+        else client.forward()
       }
     }
     const dropped = (): void => {
       this.timers.clear(entry.timer)
       rule.held.delete(entry)
+      unwatch()
       this.settled(entry, 'closed', 'dropped')
     }
     rule.held.add(entry)
-    res.once('close', dropped)
+    const unwatch = client.watch(dropped)
     entry.timer = this.timers.set(() => {
       entry.settle('hold')
     }, rule.holdMs ?? HOLD_CAP_MS)
