@@ -206,15 +206,30 @@ describe('sending a run of two leagues', function () {
         [w.ids.eastsideCurrentMajors],
         w.clock
       )
+    /** Whether Eastside's division has a change to send. */
+    const toSend = async (): Promise<boolean> => {
+      const row = await db
+        .selectFrom('division_schedule_sends')
+        .select(['changed_at', 'sent_at'])
+        .where('division_id', '=', w.ids.eastsideCurrentMajors)
+        .executeTakeFirstOrThrow()
+      return (
+        row.changed_at != null &&
+        (row.sent_at == null || row.sent_at < row.changed_at)
+      )
+    }
     expect(await eastside()).includes({ released: 0 })
     expect(await told()).includes('Majors: 4 games, 0 practices')
+    expect(await toSend()).equals(false)
     await sendSchedules(
       db,
       w.actor,
       w.ids.westsideLeague,
       [w.ids.westsideCurrentMajors],
-      w.clock
+      { now: () => new Date(w.clock.now().getTime() + 60_000) }
     )
+    // Its teams were told a total without the game now let go.
+    expect(await toSend()).equals(true)
     await eastside()
     expect(await told()).includes('Majors: 5 games (1 awaiting approval)')
   })

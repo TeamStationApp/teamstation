@@ -19,6 +19,7 @@ import {
 import { divisionRows } from '../scheduler/setup'
 import { type Notice, recordNotices } from '../venues/venueNotices'
 import { lockLeaguesForWrite } from './previews'
+import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
 interface TeamDivisionSummary {
@@ -162,6 +163,11 @@ function describeSummary(row: TeamDivisionSummary): string {
       : ` (shared with ${row.shared_with.join(', ')})`
   return `${row.division_name}: ${row.games} game${row.games === 1 ? '' : 's'}${waiting}, ${row.practices} practice${row.practices === 1 ? '' : 's'}${shared}${dates}`
 }
+/**
+ * Lets the divisions' held proposals go to those who approve them. A
+ * crossover's visitors count it from now on (`summaries`): their division has
+ * a change to send, unless it is sent here as well.
+ */
 async function release(
   trx: Transaction<Database>,
   ids: string[],
@@ -181,6 +187,16 @@ async function release(
     .where('sender_scope_id', 'in', ids)
     .returningAll()
     .execute()
+  await markSchedulesChanged(
+    trx,
+    rows.flatMap(row => {
+      const { crossDivisionId } = row.terms as GameRequestTerms
+      return crossDivisionId == null || ids.includes(crossDivisionId)
+        ? []
+        : [crossDivisionId]
+    }),
+    now
+  )
   await withRolesRead(trx, async () => {
     const notices: Array<Insertable<Database['notification_events']>> = []
     for (const row of rows) {

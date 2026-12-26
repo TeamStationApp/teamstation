@@ -315,6 +315,49 @@ describe('sending schedule changes', () => {
       expect(stamped).deep.equals([['east majors', 'west majors']])
     })
 
+    it('has the visitors’ division sent again once a crossover held until now is let go, unless it is sent too', async () => {
+      setUp(['west', 'east'])
+      mock.method(sync, 'noteScopeChange', () => undefined)
+      mock.method(approvals, 'senderName', async () => 'Westside')
+      mock.method(information, 'frozenNamesOf', async () => ({}))
+      const held = (id: string, crossDivisionId?: string): object => ({
+        id,
+        sender_id: 'original',
+        sender_scope_type: 'division',
+        sender_scope_id: 'west majors',
+        terms: {
+          game: {
+            divisionId: 'west majors',
+            homeTeamId: 'hawks',
+            awayTeamId: id
+          },
+          crossDivisionId
+        }
+      })
+      const send = async (ids: string[]): Promise<unknown[]> => {
+        const changed: unknown[] = []
+        await withQueryReplies(
+          q => {
+            if (q.sql.startsWith('update "group_requests"'))
+              return [
+                held('one', 'east majors'),
+                held('two', 'east majors'),
+                held('own')
+              ]
+            if (q.sql.includes('do update set "changed_at"'))
+              changed.push(...q.parameters)
+            return []
+          },
+          async db => {
+            await sendSchedules(db, actor, 'west', ids, clock, ['east'])
+          }
+        )
+        return changed
+      }
+      expect(await send(['west majors'])).deep.equals(['east majors', now, now])
+      expect(await send(['west majors', 'east majors'])).deep.equals([])
+    })
+
     it('refuses a division of a league outside the run, and a league the person does not administer', async () => {
       setUp(['west', 'east'])
       // Westside alone, once no other league's division is sent.
