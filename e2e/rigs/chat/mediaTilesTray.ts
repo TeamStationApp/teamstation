@@ -6,9 +6,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import type { OutgoingFile } from '../../../src/app/chat/engine/send'
 import { mediaGrid, mediaTileSide } from '../../../src/app/chat/mediaTileLayout'
+import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { flattenPublicHierarchy, until } from '../chat2Maestro'
 import { MediaTilesChat, platformOf } from './mediaTilesChat'
+import { ONE_GLYPH } from './mediaTilesMotion'
 import {
   type MediaWorld,
   mediaWorld,
@@ -596,7 +598,7 @@ export async function tileSends(
             await chat.gone({ id: 'chat-attachment-tray' }, 60000)
             await delay(1500)
           },
-          { oneWay: true }
+          { oneWay: true, turns: ONE_GLYPH }
         )
         const over = await chat.overTheBand(await newest())
         if (Math.abs(over - stood) > 3)
@@ -616,14 +618,20 @@ export async function tileSends(
     await send('two-photos', some(2))
     await send('a-video', [pick(clip)])
     await send('ten-photos', some(MAX))
+    // Last, for a phone's Files may not be given a document.
+    let unsent: BlockedError | undefined
     await send('a-document', [
       async () => {
         await chat.pickDocument()
       }
-    ])
+    ]).catch((error: unknown) => {
+      if (!(error instanceof BlockedError)) throw error
+      unsent = error
+    })
     writeFileSync(ctx.artifact(`sends-${pass}-short.txt`), short.join('\n'))
     assert.deepEqual(short, [], 'The reader stands at the newest message')
     audit.finish()
+    if (unsent != null) ctx.degrade(`no document sent: ${unsent.message}`)
   })
 }
 

@@ -826,6 +826,7 @@ export function ConversationScreen(
       if (change.how !== 'arrive') return
       const until = Date.now() + ARRIVAL_MS
       ridesUntil.current = until
+      letGo.current?.()
       // One's own comes a moment before its draft clears.
       if (
         draftOwner.isSending(conversationId) &&
@@ -1205,6 +1206,7 @@ export function ConversationScreen(
       Math.max(0, composerHeight() - least) +
       (previewNode.current?.getBoundingClientRect().height ?? 0)
     if (goes < 1) return
+    letGo.current?.()
     room.current = { to: contentBottom - goes, there: false }
     setHeldEnd(contentBottom)
     keyboard.holdRoom?.()
@@ -1468,9 +1470,13 @@ export function ConversationScreen(
   // last seen says nothing about whether they follow. Theirs to end: a drag, a
   // wheel, a key or a jump clears it at once.
   const growing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const { letGoOfEnd } = keyboard
+  const letGo = useRef(letGoOfEnd)
+  letGo.current = letGoOfEnd
   const endGrowth = useCallback((): void => {
     clearTimeout(growing.current)
     growing.current = undefined
+    letGo.current?.()
   }, [])
   useEffect(() => endGrowth, [conversationId, endGrowth])
   /** Holds a following reader at the end of the history: its one owner. */
@@ -1548,6 +1554,7 @@ export function ConversationScreen(
       return
     }
     if (readerEase.current?.to === to) return
+    letGo.current?.()
     readerEase.current = {
       at: from,
       to,
@@ -1600,10 +1607,28 @@ export function ConversationScreen(
   }, [])
   useLayoutEffect(syncLiveEdge)
   const readsAtEndNow = useRef<() => boolean>(() => false)
-  // Android's list answers each step of its end inset by a scroll a frame
-  // later, and loses those that come while another app, such as the photo
-  // picker, is over this one. So a follower whom the steps have left short is
-  // taken the rest of the way once they are over.
+  // Before each step of the band: Android's list then goes with it by its own
+  // end, not by the step. A message on its way is ridden to instead.
+  const holdForBand = useRef<() => void>(() => {})
+  holdForBand.current = () => {
+    if (
+      keyboard.holdAtEnd == null ||
+      !paneActive.current ||
+      room.current != null ||
+      readerEase.current != null ||
+      Date.now() < ridesUntil.current ||
+      restoreAnchor.current != null ||
+      measuringJump.current != null ||
+      prepend.current != null ||
+      !readsAtEndNow.current()
+    )
+      return
+    const list = scroller.current?.getNativeScrollRef()
+    if (list != null) keyboard.holdAtEnd(list)
+  }
+  // Steps that come while another app, such as the photo picker, is over this
+  // one can be lost all the same: whom they have left short is taken the rest
+  // of the way once they are over.
   const landFollower = useRef<() => void>(() => {})
   landFollower.current = () => {
     if (
@@ -1635,6 +1660,7 @@ export function ConversationScreen(
     clearTimeout(growing.current)
     growing.current = setTimeout(() => {
       growing.current = undefined
+      letGo.current?.()
       if (!mounted.current) return
       landFollower.current()
       syncLiveEdge()
@@ -3086,7 +3112,10 @@ export function ConversationScreen(
           Math.max(0, contentBottom - previous.bottom) -
           actual.geometry.height -
           actual.offset
-    if (previous.bottom !== contentBottom && readsAtEnd()) holdGrowth()
+    if (previous.bottom !== contentBottom && readsAtEnd()) {
+      holdForBand.current()
+      holdGrowth()
+    }
     if (
       previous.top === viewport.readableTop &&
       (previous.bottom === contentBottom || managesEndInset)
@@ -4343,8 +4372,11 @@ export function ConversationScreen(
       height: scrolled.current.height,
       content: scrolled.current.content
     }
+    // On Android a report can be of a step the end has already gone past, so
+    // there only their own scroll says so, which ends it by itself.
     if (
       growing.current != null &&
+      Platform.OS !== 'android' &&
       scrolled.current.offset < previousOffset - 1 &&
       scrolled.current.offset + extent.height <
         extent.content - FOLLOW_THRESHOLD
@@ -5414,6 +5446,7 @@ export function ConversationScreen(
                 ? previous
                 : { height, drawer }
             )
+            holdForBand.current()
             keyboard.onComposerLayout(event)
             const written =
               text !== '' ||
