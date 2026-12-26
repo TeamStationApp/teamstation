@@ -408,6 +408,7 @@ describe("team management's player rows", () => {
       })
       return await saved(ref, body)
     }
+    const notices: string[] = []
     const opened: string[] = []
     const open = (row: string) => () => {
       opened.push(row)
@@ -420,6 +421,9 @@ describe("team management's player rows", () => {
         onInvites={open('invites')}
         onAddPlayer={open('add')}
         onCreatePlayer={open('create')}
+        onNotice={message => {
+          notices.push(message)
+        }}
       />
     )
     await settle()
@@ -450,7 +454,7 @@ describe("team management's player rows", () => {
       finish!()
     })
     await settle()
-    expect(text()).includes('Name saved')
+    expect(notices).deep.equals(['Name saved'])
     expect(rows()).deep.equals(titles.map(() => [true, false]))
     for (const title of titles) await press(title)
     expect(opened).deep.equals(['people', 'invites', 'add', 'create'])
