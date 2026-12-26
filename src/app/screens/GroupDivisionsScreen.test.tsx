@@ -107,7 +107,7 @@ function server(groups: CrossGroup[] = []): {
       ],
       more: false
     }),
-    group: async ({ id }: { id: string }) => ({
+    leagueBrief: async (id: string) => ({
       group: { name: NAMES[id], imageUrl: null, locality: null }
     }),
     saveCrossSchedule: async (_id: string, value: CrossSchedule) => value,

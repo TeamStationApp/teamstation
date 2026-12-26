@@ -5945,6 +5945,19 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * A league alone, for its name and picture: `group`'s whole detail reads
+   * each of its divisions and teams, of every year, and all their games. A
+   * server that does not know the view answers that, which holds the same.
+   */
+  async leagueBrief(id: string): Promise<GroupBrief> {
+    return await this.request(
+      'GET',
+      `${groupPath({ kind: 'league', id })}?view=brief`,
+      asGroupBrief
+    )
+  }
+
   async createGroup(body: CreateGroup): Promise<{
     id: string
     kind: GroupKind

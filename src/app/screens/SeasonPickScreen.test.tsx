@@ -55,7 +55,7 @@ function fake(
       fields: [],
       crossSchedule: run
     }),
-    group: async () => ({
+    leagueBrief: async () => ({
       group: { name: 'Eastside', imageUrl: null, locality: null }
     }),
     saveCrossSchedule: async (_id: string, value: CrossSchedule) => value
@@ -149,12 +149,12 @@ describe('the season of an added league', () => {
   it('fades what is under the league’s name to where a long one puts it, with Reduce Motion on', async () => {
     const client = fake(async () => SEASONS)
     let answer: () => void = () => undefined
-    client.group = (async () => {
+    client.leagueBrief = (async () => {
       await new Promise<void>(resolve => {
         answer = resolve
       })
       return { group: { name: 'Eastside', imageUrl: null, locality: null } }
-    }) as unknown as TeamStationClient['group']
+    }) as unknown as TeamStationClient['leagueBrief']
     await show(client)
     const back = movingEverything()
     try {

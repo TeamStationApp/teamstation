@@ -69,7 +69,7 @@ function fake(
       ],
       more: false
     }),
-    group: async ({ id }: { id: string }) => ({
+    leagueBrief: async (id: string) => ({
       group: {
         name: LEAGUES.find(item => item.id === id)!.name,
         imageUrl: null,

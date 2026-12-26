@@ -131,23 +131,26 @@ export function FieldRanksScreen({
       })
       .then(async inRun => {
         if (!inRun) return null
-        return await Promise.all([
-          client.scheduleSetup(leagueId, { seasonId: season.current }),
+        client.leagueBrief(leagueId).then(
+          ({ group }) => {
+            if (active) setLeagueName(group.name)
+          },
           // Without it the page still works, unnamed.
-          client.group({ kind: 'league', id: leagueId }).catch(() => null)
-        ])
+          () => undefined
+        )
+        return await client.scheduleSetup(leagueId, {
+          seasonId: season.current
+        })
       })
       .then(
-        answer => {
+        found => {
           if (!active) return
-          if (answer == null) {
+          if (found == null) {
             setError('This league is no longer in the schedule.')
             return
           }
-          const [found, league] = answer
           stored.current = shown.current = ranksOf(found.divisions, kind)
           setRanks(shown.current)
-          setLeagueName(league?.group.name ?? '')
           setSetup(found)
         },
         () => {

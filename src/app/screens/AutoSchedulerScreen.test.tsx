@@ -61,7 +61,7 @@ import {
 import { MoveScope } from '../components/Moved'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { StepHeader } from '../components/StepHeader'
-import { markLeagueChanged } from '../scheduling/schedulerRun'
+import { markLeagueChanged, schedulerRun } from '../scheduling/schedulerRun'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import {
@@ -277,7 +277,7 @@ function fakeClient(
       return { id: 'spv_one' }
     },
     seasons: async () => ({ seasons: [SPRING], more: false }),
-    group: async () => ({
+    leagueBrief: async () => ({
       group: { name: 'Demo League A', imageUrl: null, locality: null }
     }),
     scheduleSetup: async () => {
@@ -977,10 +977,10 @@ describe('the Auto-Scheduler setup', () => {
       })
     )
     const refs: unknown[] = []
-    fake.client.group = (async (ref: unknown) => {
-      refs.push(ref)
+    fake.client.leagueBrief = (async (id: unknown) => {
+      refs.push(id)
       return { group: { name: 'Demo League A', imageUrl: null } }
-    }) as unknown as TeamStationClient['group']
+    }) as unknown as TeamStationClient['leagueBrief']
     const calls = {
       fieldManager: 0,
       divisions: [],
@@ -988,7 +988,7 @@ describe('the Auto-Scheduler setup', () => {
       ranks: [] as string[][]
     }
     await show(fake.client, calls)
-    expect(refs).deep.equals([{ kind: 'league', id: 'lea_a' }])
+    expect(refs).deep.equals(['lea_a'])
     for (const kind of ['games', 'practices']) {
       const rows = document.querySelectorAll<HTMLElement>(
         `[data-testid="rank-${kind}-lea_a"] [role="button"]`
@@ -1067,7 +1067,7 @@ describe('the Auto-Scheduler setup', () => {
                 ],
           more: false
         }),
-        group: async ({ id }: { id: string }) => ({
+        leagueBrief: async (id: string) => ({
           group: {
             name: id === EAST ? 'Eastside' : 'Demo League A',
             imageUrl: null,
@@ -1205,7 +1205,10 @@ describe('the Auto-Scheduler setup', () => {
         await open(fake.client, seasonId)
         expect(text()).includes('This league needs a season first.')
         expect(text()).not.includes('Step 1')
-        expect(asked).deep.equals([])
+        // One it was opened on was asked for beside the seasons, for nothing.
+        expect(asked).deep.equals(seasonId == null ? [] : ['lea_a szn_now'])
+        expect(schedulerRun(fake.client, 'lea_a').loaded).equals(false)
+        asked.length = 0
         await press('Back')
         expect(opened.at(-1)?.[0]).equals('back')
         // Made meanwhile, on the league's page.
@@ -1287,6 +1290,66 @@ describe('the Auto-Scheduler setup', () => {
       await unmount()
       await open(fake.client)
       expect(text()).includes('The Auto-Scheduler could not load.')
+    })
+
+    it('reads the season it was given beside the league’s seasons, and shows it once they have answered', async () => {
+      const { fake, asked } = run([])
+      const seasons = fake.client.seasons.bind(fake.client)
+      let answer: () => void = () => undefined
+      const answered = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      fake.client.seasons = async (...args) => {
+        await answered
+        return await seasons(...args)
+      }
+      await open(fake.client, 'szn_now')
+      expect(asked).deep.equals(['lea_a szn_now'])
+      expect(text()).not.includes('Step 1')
+      // Not taken in yet: the league may have no season.
+      expect(schedulerRun(fake.client, 'lea_a').loaded).equals(false)
+      answer()
+      await settle(50)
+      expect(text()).includes('Step 1')
+      expect(row('run-season', 'lea_a').textContent).includes(
+        'Now · 2 divisions'
+      )
+      expect(asked).deep.equals(['lea_a szn_now'])
+      expect(schedulerRun(fake.client, 'lea_a').loaded).equals(true)
+    })
+
+    it('says that a league needs a season though the setup of the one it was given cannot be read', async () => {
+      const { fake } = run([])
+      fake.client.seasons = async () => ({ seasons: [], more: false })
+      fake.client.scheduleSetup = async () => {
+        throw new Error('No such season')
+      }
+      await open(fake.client, 'szn_old')
+      expect(text()).includes('This league needs a season first.')
+      expect(text()).not.includes('could not load')
+    })
+
+    it('waits for no league’s name, and names each as it is read', async () => {
+      const { fake } = run()
+      const brief = fake.client.leagueBrief.bind(fake.client)
+      const land: Array<() => void> = []
+      fake.client.leagueBrief = async id => {
+        await new Promise<void>(resolve => {
+          land.push(resolve)
+        })
+        return await brief(id)
+      }
+      await open(fake.client, 'szn_now')
+      expect(row('run-season', 'lea_a').textContent).includes(
+        'Your leagueNow · 2 divisions'
+      )
+      expect(row('run-fields', EAST).textContent).includes('1 field')
+      expect(row('run-fields', EAST).textContent).not.includes('Eastside')
+      expect(land).length(2)
+      for (const one of land) one()
+      await settle(50)
+      expect(row('run-season', 'lea_a').textContent).includes('Demo League A')
+      expect(row('run-fields', EAST).textContent).includes('Eastside')
     })
 
     it('reads an added league again only once another screen has saved its settings', async () => {

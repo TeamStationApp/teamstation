@@ -498,37 +498,60 @@ export function AutoSchedulerScreen({
         if (seasonsRead.current === everySeason) seasonsRead.current = undefined
       }
     )
+    // Nothing waits for it: without it the league is still scheduled, unnamed.
+    client.leagueBrief(leagueId).then(
+      ({ group: { name, imageUrl } }) => {
+        if (current())
+          setLeague(was =>
+            was.name === name && was.imageUrl === imageUrl
+              ? was
+              : { name, imageUrl }
+          )
+      },
+      () => undefined
+    )
+    /** The season to schedule, once the league is known to have one. */
+    const toSchedule = async (): Promise<string | undefined> => {
+      // One it was opened on is scheduled though its name can't be read.
+      const found = await everySeason.catch((failure: unknown) => {
+        if (seasonId == null) throw failure
+      })
+      const scheduled =
+        found == null || found.length > 0
+          ? (seasonId ?? seasonToRun(found ?? []))
+          : undefined
+      if (current()) {
+        setSeason(scheduled)
+        setNeedsSeason(scheduled == null)
+      }
+      // Made since, it is found as this is shown again.
+      if (scheduled == null) seasonsRead.current = undefined
+      return scheduled
+    }
     reading.current = Promise.all([
       // A number just typed on a priority table is in what this reads.
       fieldRanksSettled(client).then(async () => {
-        // One it was opened on is scheduled though its name can't be read.
-        const found = await everySeason.catch((failure: unknown) => {
-          if (seasonId == null) throw failure
-        })
-        const scheduled =
-          found == null || found.length > 0
-            ? (seasonId ?? seasonToRun(found ?? []))
-            : undefined
-        if (current()) {
-          setSeason(scheduled)
-          setNeedsSeason(scheduled == null)
-        }
-        // Made since, it is found as this is shown again.
-        if (scheduled == null) seasonsRead.current = undefined
-        return scheduled == null
-          ? null
-          : await readSchedulerRun(client, leagueId, scheduled)
+        const scheduled = toSchedule()
+        // One it was opened on is read beside the seasons.
+        if (seasonId != null)
+          return await readSchedulerRun(
+            client,
+            leagueId,
+            seasonId,
+            scheduled.then(id => id != null)
+          )
+        const id = await scheduled
+        return id == null
+          ? undefined
+          : await readSchedulerRun(client, leagueId, id)
       }),
       client.gamesToReschedule(leagueId),
       // Without it the screen still works; there is just no button.
       Promise.resolve()
         .then(async () => await client.latestSchedulePreview(leagueId))
-        .catch(() => null),
-      Promise.resolve()
-        .then(async () => await client.group({ kind: 'league', id: leagueId }))
         .catch(() => null)
     ]).then(
-      ([found, listed, last, page]) => {
+      ([found, listed, last]) => {
         if (!current()) return true
         if (found == null) return false
         const merged = {
@@ -542,8 +565,6 @@ export function AutoSchedulerScreen({
         setSetup(merged)
         setToReschedule(listed)
         setLatest(last)
-        if (page != null)
-          setLeague({ name: page.group.name, imageUrl: page.group.imageUrl })
         return true
       },
       () => {

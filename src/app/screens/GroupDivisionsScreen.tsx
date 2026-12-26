@@ -243,7 +243,7 @@ export function GroupDivisionsScreen({
         readRunLeagues(client, leagueId)
       }),
       // Without it the league's column is still there, unnamed.
-      client.group({ kind: 'league', id: leagueId }).then(
+      client.leagueBrief(leagueId).then(
         ({ group }) => {
           if (active) setLeague({ name: group.name, imageUrl: group.imageUrl })
         },

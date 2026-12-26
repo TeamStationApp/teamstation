@@ -331,23 +331,29 @@ function adopt(
 
 /**
  * Reads the setup of the run's own league in its season, and the run saved
- * with it. A change still to be saved goes first, so the answer holds it.
+ * with it. A change still to be saved goes first, so the answer holds it. The
+ * read does not wait for `seasoned`, whether the league has a season, but its
+ * answer does: with none it is not taken in, and this resolves undefined.
  */
 export async function readSchedulerRun(
   client: TeamStationClient,
   leagueId: string,
-  seasonId: string | undefined
-): Promise<ScheduleSetup> {
+  seasonId: string | undefined,
+  seasoned: Promise<boolean> = Promise.resolve(true)
+): Promise<ScheduleSetup | undefined> {
   const entry = entryOf(client, leagueId)
   if (entry.dirty || entry.writing != null) await write(client, leagueId, entry)
   await entry.settling
   const since = entry.edits
-  const read = client.scheduleSetup(leagueId, { seasonId })
+  const answer = client.scheduleSetup(leagueId, { seasonId })
+  // Its failure counts only in a league that has a season.
+  answer.catch(() => undefined)
+  const read = seasoned.then(async has => (has ? await answer : undefined))
   const opening = { seasonId, read }
   entry.opening = opening
   try {
     const setup = await read
-    if (entry.opening === opening)
+    if (setup != null && entry.opening === opening)
       adopt(client, leagueId, seasonId, setup, since)
     return setup
   } finally {
@@ -388,6 +394,24 @@ export function seasonToRun(
     : currentSeason(seasons, today())?.id
 }
 
+/** Names an added league, by a read of its own. */
+async function nameLeague(
+  client: TeamStationClient,
+  entry: Entry,
+  leagueId: string
+): Promise<void> {
+  try {
+    const { group } = await client.leagueBrief(leagueId)
+    showLeague(entry, leagueId, {
+      name: group.name,
+      imageUrl: group.imageUrl,
+      detail: group.locality == null ? '' : localityLabel(group.locality)
+    })
+  } catch {
+    // Read again with the league.
+  }
+}
+
 /**
  * Reads a league of the run: its name, its seasons and its season's setup. One
  * left with no season leaves the run.
@@ -412,38 +436,27 @@ async function readLeague(
         ? undefined
         : client.scheduleSetup(id, { seasonId: asked })
     early?.catch(() => undefined)
-    const [seasons, page] = await Promise.all([
-      league.seasons ?? readEverySeason(client, id),
-      // Without it the league is still scheduled, unnamed.
-      league.name === ''
-        ? client.group({ kind: 'league', id }).catch(() => null)
-        : null
-    ])
+    // Nothing but what is said of it waits for its name: without one it is
+    // still scheduled.
+    const named =
+      league.name === '' ? nameLeague(client, entry, id) : Promise.resolve()
+    const seasons = league.seasons ?? (await readEverySeason(client, id))
     if (!current()) return
     // One it no longer has gives way to its current one.
     const seasonId = seasonToRun(seasons, asked)
     if (seasonId == null) {
+      await named
+      if (!current()) return
+      const name =
+        entry.state.leagues.find(item => item.leagueId === id)?.name ?? ''
       removeRunLeague(client, leagueId, id)
-      const name = page?.group.name ?? league.name
       tellLeft(
         entry,
         `${name === '' ? 'A league' : name} left this schedule: it has no season.`
       )
       return
     }
-    showLeague(entry, id, {
-      seasons,
-      ...(page == null
-        ? {}
-        : {
-            name: page.group.name,
-            imageUrl: page.group.imageUrl,
-            detail:
-              page.group.locality == null
-                ? ''
-                : localityLabel(page.group.locality)
-          })
-    })
+    showLeague(entry, id, { seasons })
     if (seasonId !== asked) {
       change(client, leagueId, {})
       showLeague(entry, id, { seasonId })

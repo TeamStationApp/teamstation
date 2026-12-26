@@ -127,7 +127,7 @@ function server(stored?: CrossSchedule): {
       seasons: leagueId === control.none ? [] : SEASONS,
       more: false
     }),
-    group: async ({ id }: { id: string }) => ({
+    leagueBrief: async (id: string) => ({
       group: {
         name: `Named ${id}`,
         imageUrl: 'https://media.example/logo.png',
@@ -245,6 +245,62 @@ describe('the run of a league’s next schedule', () => {
       groups: [],
       countInBoth: true
     })
+  })
+
+  it('shows an added league’s setup without waiting for its name, and names it as that is read', async () => {
+    const { client } = server({
+      leagues: [{ leagueId: EAST, seasonId: 'szn_now' }],
+      groups: [],
+      countInBoth: true
+    })
+    let answer = (): void => undefined
+    const brief = client.leagueBrief.bind(client)
+    client.leagueBrief = async id => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return await brief(id)
+    }
+    await readSchedulerRun(client, WEST, 'szn_now')
+    readRunLeagues(client, WEST)
+    await pause(20)
+    const league = (): unknown => {
+      const [{ name, detail, setup }] = schedulerRun(client, WEST).leagues
+      return { name, detail, read: setup != null }
+    }
+    expect(league()).deep.equals({ name: '', detail: '', read: true })
+    answer()
+    await pause()
+    expect(league()).deep.equals({
+      name: `Named ${EAST}`,
+      detail: 'Demo City, OH',
+      read: true
+    })
+  })
+
+  it('takes in the setup it read beside the seasons only once the league is known to have one', async () => {
+    for (const has of [true, false]) {
+      const { client, reads } = server()
+      let say: (has: boolean) => void = () => undefined
+      const read = readSchedulerRun(
+        client,
+        WEST,
+        'szn_now',
+        new Promise(resolve => {
+          say = resolve
+        })
+      )
+      // A screen of the run opened meanwhile waits for the same read.
+      const opened = has ? openSchedulerRun(client, WEST, 'szn_now') : undefined
+      await pause(20)
+      expect(reads).deep.equals([`${WEST} szn_now`])
+      expect(schedulerRun(client, WEST).loaded).equals(false)
+      say(has)
+      expect((await read)?.leagueId).equals(has ? WEST : undefined)
+      await opened
+      expect(schedulerRun(client, WEST).loaded).equals(has)
+      expect(reads).length(1)
+    }
   })
 
   it('saves one change at a time, the latest state after the one on its way', async () => {

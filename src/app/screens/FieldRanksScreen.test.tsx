@@ -139,7 +139,7 @@ function fake(
       asked.push([leagueId, seasonId])
       return leagueId === 'lea_w' ? { ...setup, crossSchedule: RUN } : setup
     },
-    group: async () => ({ group: { name: 'Demo League A' } }),
+    leagueBrief: async () => ({ group: { name: 'Demo League A' } }),
     seasons: async () => ({
       seasons: ['szn_now', 'szn_last'].map(id => ({ id })),
       more: false
@@ -370,12 +370,12 @@ describe('a league’s field priorities', () => {
   it('fades the league’s name in where its line stood empty', async () => {
     const { client } = fake()
     let answer: () => void = () => undefined
-    client.group = (async () => {
+    client.leagueBrief = (async () => {
       await new Promise<void>(resolve => {
         answer = resolve
       })
       return { group: { name: 'Demo League A' } }
-    }) as unknown as TeamStationClient['group']
+    }) as unknown as TeamStationClient['leagueBrief']
     await show(client)
     const named = (): string[] =>
       propsOf<{ name: string }>(NameLine).map(({ name }) => name)

@@ -174,7 +174,7 @@ describe('one league’s Field Manager', () => {
     const asked: unknown[] = []
     const control = { fail: false }
     const client = {
-      group: async () => ({ group: { name: 'Eastside' } }),
+      leagueBrief: async () => ({ group: { name: 'Eastside' } }),
       venues: async (options: { query?: string }) => {
         asked.push(options)
         if (control.fail) throw new Error('down')
@@ -282,12 +282,12 @@ describe('one league’s Field Manager', () => {
   it('fades the league’s name in where its line stood empty, and over its venues', async () => {
     const { client } = fake()
     let answer: () => void = () => undefined
-    client.group = (async () => {
+    client.leagueBrief = (async () => {
       await new Promise<void>(resolve => {
         answer = resolve
       })
       return { group: { name: 'Eastside' } }
-    }) as unknown as TeamStationClient['group']
+    }) as unknown as TeamStationClient['leagueBrief']
     await show(client)
     const named = (): string[] =>
       propsOf<{ name: string }>(NameLine).map(({ name }) => name)
@@ -321,12 +321,12 @@ describe('one league’s Field Manager', () => {
   it('fades the old heading out where it stood, with Reduce Motion on, as the league’s name takes two lines above it', async () => {
     const { client } = fake()
     let answer: () => void = () => undefined
-    client.group = (async () => {
+    client.leagueBrief = (async () => {
       await new Promise<void>(resolve => {
         answer = resolve
       })
       return { group: { name: 'Greater Eastside' } }
-    }) as unknown as TeamStationClient['group']
+    }) as unknown as TeamStationClient['leagueBrief']
     await show(client)
     const heading = (words: string): Element =>
       [...document.querySelectorAll('[role="heading"]')].find(

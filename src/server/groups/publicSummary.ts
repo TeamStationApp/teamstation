@@ -504,17 +504,17 @@ async function playingTimeRulesOf(
 }
 
 /**
- * A division alone, for a page that already has the rest: its group, its
- * league, and whether the viewer reads its people, each as `groupDetail` has
- * it. Its teams and games are not read, so its queries do not grow with them.
+ * A division or a league alone, for a page that already has the rest or needs
+ * none of it: its group, the league a division is in, and whether the viewer
+ * reads its people, each as `groupDetail` has it. Its divisions, teams and
+ * games are not read, so its queries do not grow with them.
  */
-export async function divisionBrief(
+export async function groupBrief(
   db: Kysely<Database>,
-  id: string,
+  ref: GroupRef & { kind: 'division' | 'league' },
   space: SpaceSettings,
   actor?: Actor
 ): Promise<GroupBrief> {
-  const ref: GroupRef = { kind: 'division', id }
   const group = await publicGroup(db, ref, space)
   return {
     group,

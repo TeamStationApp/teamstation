@@ -92,7 +92,7 @@ export function FieldManagerScreen({
   useEffect(() => {
     if (leagueId == null) return
     let active = true
-    client.group({ kind: 'league', id: leagueId }).then(
+    client.leagueBrief(leagueId).then(
       ({ group }) => {
         if (active) setLeagueName(group.name)
       },
