@@ -257,6 +257,7 @@ describe('roster card slot', function () {
     })
     engine.targets.set('lineup-1', {
       measure: async () => ({ x: 0, y: 200, width: 100, height: 48 }),
+      insertion: 'row',
       drop: () => undefined
     })
     const letGo = async (y: number): Promise<number> => {

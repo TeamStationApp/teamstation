@@ -90,13 +90,13 @@ function KeptCard({
   const closed = useSharedValue(0)
   const wasLifted = useRef(false)
   // The gap closes and opens with the slot of the card in it
-  // (`RosterCardSlot`), at once only where the card was dropped.
+  // (`RosterCardSlot`), at once only where a dropped card took a new place.
   useLayoutEffect(() => {
     if (wasLifted.current === lifted) return
     wasLifted.current = lifted
     const to = lifted ? -gap : 0
     closed.value =
-      lifted || engine?.returned === true
+      lifted || engine?.restores === true
         ? withTiming(to, {
             duration: rosterSlotMs(reduced),
             reduceMotion: ReduceMotion.Never

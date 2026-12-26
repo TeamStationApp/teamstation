@@ -153,17 +153,18 @@ export class RosterGesture {
   }
 
   /**
-   * Whether the last drag ended with no drop, so its card goes back to the
-   * place it was lifted from, which has closed since.
+   * Whether the last drag left its list's places as they were, so the place
+   * it closed opens again: it ended with no drop, or on a target that takes
+   * the card without making a place for it, as a locked lineup's slot does.
    */
-  returned = false
+  restores = false
 
   cancel(): void {
     this.end(true)
   }
 
-  private end(returned: boolean): void {
-    if (this.active != null) this.returned = returned
+  private end(restores: boolean): void {
+    if (this.active != null) this.restores = restores
     this.revision++
     this.active = null
     this.geometry = null
@@ -318,7 +319,7 @@ export class RosterGesture {
     await this.geometryReady
     const target = drag.moved ? await this.targetAt(point) : undefined
     if (revision !== this.revision) return true
-    this.end(target == null)
+    this.end(target?.edge == null)
     if (target != null) this.targets.get(target.key)?.drop(drag.id, target.edge)
     return drag.moved
   }

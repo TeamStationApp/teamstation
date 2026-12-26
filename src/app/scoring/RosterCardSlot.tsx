@@ -120,9 +120,9 @@ export const rosterSlotMs = (reduced: boolean): number =>
  * a drag is live the slots move over 160 ms, or as briefly as a cross-fade
  * under Reduce Motion. With no drag, at rest or after a
  * drop, every slot settles at once: the dropped card lands in the space the
- * drag held open for it, so nothing around it moves. A card let go with no
- * drop has no such space, so its slot opens again as it closed
- * (`RosterGesture.returned`).
+ * drag held open for it, so nothing around it moves. Where the list's places
+ * stay as they were (`RosterGesture.restores`), as for a card let go with no
+ * drop, the slots go back as they came.
  */
 export function rosterSlotLayout({
   preview,
@@ -191,8 +191,8 @@ export function RosterCardSlot({
   const cleared = useRef(false)
   if (player != null) cleared.current = !drag.collapsed
   const layout = { ...headed, animated: headed.animated || cleared.current }
-  /** Whether a drag has just ended with its card going back to its place. */
-  const returning = useRef(false)
+  /** Whether a drag has just ended that left the list's places as they were. */
+  const restoring = useRef(false)
   const slotHeight = useSharedValue(layout.height)
   const top = useSharedValue(0)
   const bottom = useSharedValue(0)
@@ -202,7 +202,7 @@ export function RosterCardSlot({
     const listen = (preview: RosterPreview | null): void => {
       const next = rosterSlotDrag(preview, source, target)
       if (sameRosterSlotDrag(next, shown.current)) return
-      returning.current = !next.live && engine.returned
+      restoring.current = !next.live && engine.restores
       shown.current = next
       setDrag(next)
     }
@@ -215,8 +215,8 @@ export function RosterCardSlot({
   // Before the commit is shown, so a dropped card's new place and its slot's
   // height arrive in the same frame.
   useLayoutEffect(() => {
-    const duration = returning.current ? rosterSlotMs(reduced) : layout.duration
-    returning.current = false
+    const duration = restoring.current ? rosterSlotMs(reduced) : layout.duration
+    restoring.current = false
     const move = (value: number): number =>
       duration === 0
         ? value

@@ -69,26 +69,29 @@ describe('shared roster dragging', function () {
     expect(measures).equals(1)
     expect(engine.preview).equals(null)
   })
-  it('says whether a drag ended with its card going back to its place', async function () {
+  it('says whether a drag left the places of its list as they were', async function () {
     const engine = new RosterGesture(() => undefined)
-    engine.targets.set('row', {
-      measure: async () => box,
-      drop: () => undefined
-    })
+    const row = { measure: async () => box, drop: () => undefined }
+    engine.targets.set('row', { ...row, insertion: 'row' })
     const letGo = async (point: { x: number; y: number }): Promise<boolean> => {
       engine.begin(1, 'One', { x: 0, y: 0 })
       await engine.move(point)
       await engine.release(point)
-      return engine.returned
+      return engine.restores
     }
     expect(await letGo({ x: 900, y: 900 })).equals(true)
     expect(await letGo({ x: 120, y: 120 })).equals(false)
-    // A cancel with nothing held changes nothing; one of a held card returns it.
+    // A locked slot takes the card without making a place for it.
+    engine.targets.set('row', row)
+    expect(await letGo({ x: 120, y: 120 })).equals(true)
+    engine.targets.set('row', { ...row, insertion: 'row' })
+    await letGo({ x: 120, y: 120 })
+    // A cancel with nothing held changes nothing; one of a held card counts.
     engine.cancel()
-    expect(engine.returned).equals(false)
+    expect(engine.restores).equals(false)
     engine.begin(1, 'One', { x: 0, y: 0 })
     engine.cancel()
-    expect(engine.returned).equals(true)
+    expect(engine.restores).equals(true)
   })
   it('chooses the smallest nested target and uses fresh bounds on release', async function () {
     const drops: string[] = []
