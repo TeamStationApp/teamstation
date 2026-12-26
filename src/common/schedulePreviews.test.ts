@@ -104,6 +104,23 @@ describe('a schedule preview on the wire', function () {
     ).deep.equals([plain])
     expect(asSchedulePreview(stored([plain])).options).deep.equals([plain])
   })
+
+  it('leaves out each optional key that was not sent, and only those', function () {
+    const some: ScheduleOption = {
+      ...plain,
+      fairness: [
+        { ...row, interleague: 0 },
+        { ...row, crossAway: 0 }
+      ]
+    }
+    const [option] = asPreviewResult({
+      options: [some],
+      blocking: null
+    }).options
+    expect(option).deep.equals(some)
+    expect(option.games[0]).not.to.have.any.keys('groupId')
+    expect(option.fairness[1]).not.to.have.any.keys('interleague', 'crossHome')
+  })
 })
 
 describe('the run a build asks for', function () {
