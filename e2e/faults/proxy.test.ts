@@ -677,6 +677,145 @@ describe("the fault proxy's request rules", function () {
       api.close()
     }
   }).timeout(10000)
+
+  /** Sends a socket upgrade without waiting for its answer. */
+  async function ask(
+    port: number,
+    token: string,
+    after = ''
+  ): Promise<{ client: Socket; text: () => string }> {
+    const client = connect(port, '127.0.0.1')
+    await new Promise<void>(resolve => client.once('connect', resolve))
+    let text = ''
+    client.on('data', data => {
+      text += String(data)
+    })
+    client.write(
+      `GET /socket HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n${after}`
+    )
+    return { client, text: () => text }
+  }
+
+  it('holds an upgrade from the upstream until its rule is released, then sends what the client sent meanwhile in order', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    const clients: Socket[] = []
+    try {
+      // One rule names nobody, so no lookup comes before its hold; one does.
+      for (const person of [undefined, 'usr_a']) {
+        api.upgrades.length = 0
+        const { id } = rules.install({
+          class: 'socket',
+          action: 'defer',
+          ...(person == null ? {} : { person })
+        })
+        const held = await ask(proxy.port, 'a', 'early')
+        clients.push(held.client)
+        const isHeld = (): boolean =>
+          rules.list().some(rule => rule.id === id && rule.held === 1)
+        await waitFor(isHeld)
+        expect(isHeld()).equals(true)
+        held.client.write('-mid')
+        await new Promise(resolve => setTimeout(resolve, 100))
+        expect([api.upgrades, held.text()]).deep.equals([[], ''])
+        expect(rules.release(id)).equals(1)
+        await waitFor(() => held.text().includes('101'))
+        held.client.write('-later')
+        await waitFor(() => api.upgrades[0]?.data === 'early-mid-later')
+        expect(api.upgrades.map(row => row.data)).deep.equals([
+          'early-mid-later'
+        ])
+        rules.clear(id)
+      }
+    } finally {
+      for (const client of clients) client.destroy()
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it("holds only the named person's upgrade, and with times 1 lets their next one straight through", async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    const clients: Socket[] = []
+    try {
+      rules.install({
+        class: 'socket',
+        action: 'defer',
+        person: 'usr_a',
+        times: 1
+      })
+      const held = await ask(proxy.port, 'a')
+      clients.push(held.client)
+      await waitFor(() => rules.list()[0].held === 1)
+      const other = await upgrade(proxy.port, 'b')
+      const next = await upgrade(proxy.port, 'a')
+      clients.push(other.client, next.client)
+      expect(other.text).includes('101')
+      expect(next.text).includes('101')
+      expect(held.text()).equals('')
+      expect(rules.list()[0]).includes({ matched: 1, held: 1 })
+      expect(api.upgrades.map(row => row.auth)).deep.equals([
+        'Bearer b',
+        'Bearer a'
+      ])
+    } finally {
+      for (const client of clients) client.destroy()
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  for (const leaving of ['end', 'destroy'] as const)
+    it(`never connects a held upgrade whose client leaves by ${leaving}, and records it closed`, async function () {
+      const api = await upstream()
+      const recording = new ChatRecording()
+      const rules = new RequestRules({
+        onEvent: event => {
+          recording.rule(event)
+        }
+      })
+      const proxy = await startFaultProxy({
+        target: `http://127.0.0.1:${api.port}`,
+        rules,
+        recording
+      })
+      let client: Socket | undefined
+      try {
+        rules.install({ class: 'socket', action: 'defer', person: 'usr_a' })
+        const held = await ask(proxy.port, 'a')
+        client = held.client
+        await waitFor(() => rules.list()[0].held === 1)
+        expect(rules.list()[0].held).equals(1)
+        const closed = new Promise(resolve => client!.once('close', resolve))
+        client[leaving]()
+        // The proxy closes its side too, or an ended client would stay open.
+        await closed
+        await waitFor(() => rules.list()[0].held === 0)
+        expect(rules.release('r1')).equals(0)
+        await new Promise(resolve => setTimeout(resolve, 50))
+        expect(api.upgrades).deep.equals([])
+        expect(recording.sockets()).deep.equals([])
+        const events = recording.events().events
+        expect(events.map(event => [event.type, event.actorId])).deep.equals([
+          ['rule-matched', 'usr_a'],
+          ['rule-settled', 'usr_a']
+        ])
+        expect(events[1]).includes({ by: 'closed', outcome: 'closed' })
+      } finally {
+        client?.destroy()
+        await proxy.close()
+        api.close()
+      }
+    }).timeout(10000)
 })
 
 describe("the fault proxy's recording", function () {
