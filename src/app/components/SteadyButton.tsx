@@ -107,6 +107,7 @@ export function useWidestLabel(
               compact={look.compact}
               small={look.small}
               icon={look.icon}
+              style={look.style}
               labelStyle={look.labelStyle}
               disabled
               onPress={nothing}

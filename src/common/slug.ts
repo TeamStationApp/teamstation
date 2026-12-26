@@ -1,5 +1,5 @@
 /**
- * The shape of a team's or person's slug: a base of `a-z0-9`, one dash, and
+ * The shape of a person's or a group's slug: a base of `a-z0-9`, one dash, and
  * a suffix of the 34 characters the database draws from (no `l` or `o`).
  */
 const SHAPE = /^([a-z0-9]{1,30})-([a-kmnp-z0-9]+)$/

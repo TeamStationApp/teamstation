@@ -762,7 +762,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
           <Expanding open={nameBelowControls} gap={cardGap}>
             {identityWords}
           </Expanding>
-          <HeroSlug of="team" name={team.name} slug={slug} gap={cardGap} />
+          <HeroSlug of="group" name={team.name} slug={slug} gap={cardGap} />
         </Card>
       </CardBand>
 
