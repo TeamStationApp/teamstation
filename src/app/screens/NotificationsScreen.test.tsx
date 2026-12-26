@@ -2024,32 +2024,50 @@ describe('motion on the Notifications list', function () {
     expect(['0px', 'auto', ''], 'then no longer').includes(least())
   })
 
-  it('fades the pressed pill and the one left out and in, and keeps the focus on it', async function () {
+  it('eases the pressed pill and the one left to their new colours, both pressable, exposed and in place', async function () {
     const inbox = new Inbox()
     await mount(screen(inbox))
-    const [pending, sent, history] = ['Pending', 'Sent', 'History'].map(button)
+    const pills = ['Pending', 'Sent', 'History'].map(button)
+    const [pending, sent, history] = pills
     const fill = (node: Element): string =>
       getComputedStyle(node).backgroundColor
     const [selected, other] = [fill(pending), fill(history)]
     expect(selected).not.equals(other)
     history.focus()
+    const seen = new Set<string>()
+    const watch = setInterval(() => {
+      seen.add(fill(history))
+      // Neither is ever hidden from a screen reader, or deaf to a press.
+      expect(pills.map(leaving)).deep.equals([false, false, false])
+      expect(
+        pills.map(node => getComputedStyle(node).pointerEvents)
+      ).not.includes('none')
+      expect(fill(sent)).equals(other)
+    }, 4)
     await tap('History')
-    // Still as they were, both on their way out; Sent does not move.
-    expect([pending, sent, history].map(leaving)).deep.equals([
-      true,
-      false,
-      true
-    ])
-    expect([pending, history].map(fill)).deep.equals([selected, other])
     await pageStill()
-    expect([pending, sent, history].map(leaving)).deep.equals([
-      false,
-      false,
-      false
-    ])
-    expect([pending, history].map(fill)).deep.equals([other, selected])
-    expect(button('History')).equals(history)
+    clearInterval(watch)
+    expect(seen.size, 'colours on the way').above(3)
+    expect(pills.map(fill)).deep.equals([other, other, selected])
+    expect(['Pending', 'Sent', 'History'].map(button)).deep.equals(pills)
     expect(document.activeElement).equals(history)
+  })
+
+  it('takes a press on a pill that is still easing', async function () {
+    const inbox = new Inbox()
+    inbox.rows = { pending: rows('p', 1), sent: [], history: rows('h', 1) }
+    await mount(screen(inbox))
+    const [pending, history] = ['Pending', 'History'].map(button)
+    const fills = [pending, history].map(
+      node => getComputedStyle(node).backgroundColor
+    )
+    await tap('History')
+    await tap('Pending')
+    await pageStill()
+    expect(cards()).deep.equals(['p_0'])
+    expect(
+      [pending, history].map(node => getComputedStyle(node).backgroundColor)
+    ).deep.equals(fills)
   })
 
   it('fades the old list out, then Loading…, then the whole first page in', async function () {

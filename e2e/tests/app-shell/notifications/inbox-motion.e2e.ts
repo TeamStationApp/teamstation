@@ -1205,6 +1205,19 @@ async function changesWhileScrolled(
     ).equals(3)
     stayed(three, down, 'three lists, fast')
 
+    // Taken back at once, while both pills still ease: the second press
+    // counts, and the page never goes on to History. Only Pending dismisses.
+    const back = await during('there-and-back', async () => {
+      await pressFast('History', 'Pending')
+      await says('Dismiss')
+    })
+    expect(
+      back.reduce((sum, { presses }) => sum + presses, 0),
+      'the presses that landed'
+    ).equals(2)
+    stayed(back, down, 'History, taken back')
+    await says('Dismiss')
+
     // And ending on the empty one: it eases once, to its top.
     easedToTop(
       await during('three-fast-to-sent', async () => {
@@ -1238,6 +1251,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/NotificationsScreen.tsx',
+    'src/app/components/EasedButton.tsx',
     'src/app/components/HeldWidth.tsx',
     'src/app/components/useHeldPage.ts',
     'src/app/components/EasingRow.tsx',

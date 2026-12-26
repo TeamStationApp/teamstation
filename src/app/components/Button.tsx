@@ -91,7 +91,7 @@ export function Button(props: ButtonProps): React.ReactElement {
     fit
   } = props
   const theme = useTheme()
-  const styles = getStyles(theme)
+  const styles = getButtonStyles(theme)
   const inert = disabled || busy
   /** The icon and the spinner read on the same fill the label does. */
   const markColor =
@@ -104,7 +104,7 @@ export function Button(props: ButtonProps): React.ReactElement {
   const labelStyles: StyleProp<TextStyle> = [
     styles.label,
     styles[`${kind}Label`],
-    compact && { fontSize: 14 },
+    compact && styles.compactLabel,
     small && styles.smallLabel,
     textColor != null && { color: textColor },
     labelStyle
@@ -133,12 +133,7 @@ export function Button(props: ButtonProps): React.ReactElement {
         pressed && !inert && kind !== 'text' && styles.lowered,
         inert && styles.inert,
         shape === 'rounded' && { borderRadius: theme.rem(theme.radiusRem) },
-        compact && {
-          height: 36,
-          minHeight: 36,
-          borderRadius: 18,
-          paddingHorizontal: pillPadding(36)
-        },
+        compact && styles.compact,
         style
       ]}
     >
@@ -166,7 +161,8 @@ export function Button(props: ButtonProps): React.ReactElement {
   )
 }
 
-const getStyles = cacheStyles((theme: Theme) => ({
+/** What a `Button` draws, for `EasedButton`, which draws the same. */
+export const getButtonStyles = cacheStyles((theme: Theme) => ({
   base: {
     flexDirection: 'row',
     gap: theme.rem(theme.spaceXsRem),
@@ -202,6 +198,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
   smallLabel: {
     fontSize: theme.rem(0.875)
   },
+  compact: {
+    height: 36,
+    minHeight: 36,
+    borderRadius: 18,
+    paddingHorizontal: pillPadding(36)
+  },
+  compactLabel: { fontSize: 14 },
 
   primary: { backgroundColor: theme.primaryButtonColor },
   primaryPressed: { backgroundColor: theme.primaryButtonPressedColor },
