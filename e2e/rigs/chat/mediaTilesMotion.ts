@@ -1093,6 +1093,8 @@ async function motionSteps(
     )
     for (const id of [other.id, words.id])
       await a.pinChatMessage(s.main, id, false)
+    // A row far below a reader further up is not drawn.
+    await chat.toLatest()
     const theirNote = await postAs(world, 'B', s.main, 'One more note')
     await chat.shown(bubble(theirNote))
     await chat.menu(theirNote)
