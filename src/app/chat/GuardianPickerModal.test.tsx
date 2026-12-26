@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { DmProxies, TeamStationClient } from '../../common/api'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GuardianPickerModal } from './GuardianPickerModal'
 
@@ -135,6 +136,32 @@ describe('the picker of whom to message for a player who cannot sign in', functi
     await settle(() => {
       finish(answer('guardians'))
     })
+  })
+
+  it('fades from what it waits with to the list, and from the name to why', async function () {
+    let finish!: (value: DmProxies) => void
+    await render(
+      async () =>
+        await new Promise<DmProxies>(resolve => {
+          finish = resolve
+        }),
+      { chose: [], closed: 0 }
+    )
+    const reading = (text: string): Element[] =>
+      [...document.querySelectorAll('*')].filter(
+        node => node.childElementCount === 0 && node.textContent === text
+      )
+    expect(reading('Loading…')).length(1)
+    await act(async () => {
+      finish(answer('guardians'))
+    })
+    // Both leave while the new ones come, and then are gone.
+    for (const left of ['Loading…', 'Riley R'])
+      expect(reading(left).map(isLeaving), left).deep.equals([true])
+    expect(isLeaving(byId('dm-proxy-usr_nora'))).equals(false)
+    await motionSettled()
+    expect(reading('Loading…')).length(0)
+    expect(reading('Riley R')).length(0)
   })
 
   it('says when the list cannot be read, still offering Cancel', async function () {

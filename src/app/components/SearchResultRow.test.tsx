@@ -10,8 +10,8 @@ import type {
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { clearOf } from './easedToggle'
 import {
-  clearOf,
   FOLLOW_HEIGHT_REM,
   FOLLOW_SLOP,
   kindLabel,
@@ -252,7 +252,9 @@ describe('a search result row', function () {
       expect(name.getAttribute('style')).includes('-webkit-line-clamp: 2')
       expect(getComputedStyle(name).textOverflow).equals('ellipsis')
       expect(getComputedStyle(name.parentElement!).flexGrow).equals('1')
-      expect(getComputedStyle(name.parentElement!).minWidth).equals('0px')
+      // Never less than a short word's: the pills go beneath it instead.
+      expect(getComputedStyle(name.parentElement!).minWidth).equals('56px')
+      expect(getComputedStyle(top).flexWrap).equals('wrap')
       expect(getComputedStyle(pills).flexShrink).equals('0')
       // The city and association lines are beneath the name's line, outside
       // the pills' container, one line each: the city cut off, the
@@ -718,10 +720,10 @@ describe('a search result row', function () {
     type Laid = HTMLElement & {
       __reactLayoutHandler: (event: object) => void
     }
-    const lay = async (node: Element, width: number): Promise<void> => {
+    const lay = async (node: Element, width: number, y = 0): Promise<void> => {
       await act(async () => {
         ;(node as Laid).__reactLayoutHandler({
-          nativeEvent: { layout: { x: 0, y: 0, width, height: 20 } }
+          nativeEvent: { layout: { x: 0, y, width, height: 20 } }
         })
       })
     }
@@ -748,6 +750,12 @@ describe('a search result row', function () {
       document.querySelector('[data-testid="search-result-name-rest"]')!
         .textContent
     ).equals('2024 0ecc1009')
+    // With the pills beneath it, it breaks where it likes, above them.
+    const pills = document.querySelector('[data-testid="search-result-pills"]')!
+    await lay(pills, 140, 24)
+    expect(top.textContent).equals(`${division.name}DivisionFollow`)
+    await lay(pills, 140)
+    expect(top.textContent).equals('Hawks SpringDivisionFollow')
     // Wide enough for the whole name: one block again.
     await lay(name, 300)
     expect(top.textContent).equals(`${division.name}DivisionFollow`)
