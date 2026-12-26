@@ -16,6 +16,7 @@ import type {
   ScheduleOption
 } from '../../common/autoScheduler/types'
 import { asTimedBlackouts } from '../../common/blackouts'
+import { boundedDivisionWindows } from '../../common/divisionScheduling'
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
@@ -29,6 +30,7 @@ import {
   type PreviewRun,
   type SchedulePreview
 } from '../../common/schedulePreviews'
+import { asWindowPeriods, type WindowPeriod } from '../../common/windowPeriods'
 import { adminScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
@@ -971,6 +973,7 @@ export async function currentHoldings(
       'max_games_on_weekend',
       'starts_on',
       'ends_on',
+      'windows',
       'blackouts',
       'timed_blackouts'
     ])
@@ -988,11 +991,24 @@ export async function currentHoldings(
     for (const fieldId of division.settings.fieldIds ?? [])
       users.set(fieldId, (users.get(fieldId) ?? new Set()).add(league))
     const current = settingsNow.get(division.id)
+    const startsOn =
+      calendarDateText(current?.starts_on) ?? division.settings.startsOn
+    const endsOn =
+      calendarDateText(current?.ends_on) ?? division.settings.endsOn
+    // A preview stored without windows is held to its first and last dates.
+    const built = division.settings.windows as WindowPeriod[] | undefined
     division.settings = {
       ...division.settings,
-      startsOn:
-        calendarDateText(current?.starts_on) ?? division.settings.startsOn,
-      endsOn: calendarDateText(current?.ends_on) ?? division.settings.endsOn,
+      startsOn,
+      endsOn,
+      ...(built != null &&
+        current?.windows != null && {
+          windows: boundedDivisionWindows(
+            asWindowPeriods(current.windows),
+            startsOn,
+            endsOn
+          )
+        }),
       blackouts: datesOf(current?.blackouts),
       timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,

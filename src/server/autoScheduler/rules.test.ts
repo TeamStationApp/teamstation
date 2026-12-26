@@ -559,7 +559,15 @@ describe('the hard rules of a run of several divisions', () => {
     for (const closed of [
       { blackouts: new Set([day]) },
       { startsOn: '2027-03-07' },
-      { endsOn: '2027-03-05' }
+      { endsOn: '2027-03-05' },
+      // Between two of its date windows, and with none at all.
+      {
+        windows: [
+          { from: '2027-03-01', until: '2027-03-05', hours: [] },
+          { from: '2027-03-07', until: '2027-03-31', hours: [] }
+        ]
+      },
+      { windows: [] }
     ]) {
       const problems = (id: string, name: string): Array<string | null> => {
         const rules = run([])
@@ -576,7 +584,12 @@ describe('the hard rules of a run of several divisions', () => {
     }
     const rules = run([])
     for (const division of rules.divisions.values())
-      Object.assign(division, { startsOn: day, endsOn: day })
+      Object.assign(division, {
+        startsOn: day,
+        endsOn: day,
+        // Its days alone count: a game added by hand may be outside its hours.
+        windows: [{ from: day, until: day, hours: [] }]
+      })
     expect(ruleProblem(theirs, rules)).equals(null)
   })
 

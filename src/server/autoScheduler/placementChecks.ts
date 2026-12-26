@@ -181,6 +181,7 @@ export function ruleContext(
           name: division.name,
           startsOn: division.settings.startsOn,
           endsOn: division.settings.endsOn,
+          windows: division.settings.windows,
           ...(snap.engine.leagues != null &&
             role != null && {
               leagueId: snap.engine.leagues[division.league ?? 0]
@@ -242,8 +243,9 @@ export function checkedOf(snap: Snapshot): (game: PlannedGame) => CheckedGame {
 /**
  * Checks an added game against the hard rules the engine places games by,
  * among the given other games, and says what is wrong with it: it is still
- * to come, within its division's dates on its field's local calendar, and
- * for a crossover the visitors' division's too, in the division's field
+ * to come, on a day of its division's date windows on its field's local
+ * calendar, and for a crossover of the visitors' division's too, whatever
+ * the windows' hours, in the division's field
  * size, and between two of the division's teams, or for a crossover one of
  * them and a visitor from another division of its group.
  */

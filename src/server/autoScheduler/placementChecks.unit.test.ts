@@ -189,6 +189,20 @@ describe('the checks of a run of several leagues', () => {
       expect(
         refusal(game(), [], changed(index, { blackouts: ['2027-03-06'] }))
       ).equals(closed)
+      // A day between two of its date windows, and any day once it has none.
+      const [{ hours }] = run().engine.divisions[index].settings.windows
+      for (const windows of [
+        [
+          { from: '2027-03-01', until: '2027-03-05', hours },
+          { from: '2027-03-07', until: '2027-06-13', hours }
+        ],
+        []
+      ])
+        expect(refusal(game(), [], changed(index, { windows }))).equals(closed)
+      // Stored without windows, its first and last dates alone are its days.
+      const older = run()
+      Reflect.deleteProperty(older.engine.divisions[index].settings, 'windows')
+      expect(refusal(game(), [], older)).equals(null)
     }
     // Another division's days are not theirs.
     expect(
