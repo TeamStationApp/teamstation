@@ -18,6 +18,13 @@ import { insertUser } from '../users/insertUser'
 import { findSlug, slugFor, slugMissLimit, type SlugRef } from './slugs'
 
 const EITHER = ['team', 'user'] as const
+const COLUMN = {
+  user: 'user_id',
+  team: 'team_id',
+  league: 'league_id',
+  division: 'division_id',
+  season: 'season_id'
+} as const
 
 describe('slugs', function () {
   this.timeout(120000)
@@ -57,6 +64,40 @@ describe('slugs', function () {
     await on.insertInto('teams').values({ id, name: called }).execute()
     return { kind: 'team', id }
   }
+  /** A league, a season of it and a division in that season. */
+  const groups = async (): Promise<SlugRef[]> => {
+    const n = ++teams
+    const [league, season, division] = [`lge_${n}`, `szn_${n}`, `div_${n}`]
+    const dates = {
+      starts_on: '2027-03-01',
+      ends_on: '2027-06-01',
+      timezone: 'America/Los_Angeles'
+    }
+    await db
+      .insertInto('leagues')
+      .values({ id: league, name: 'Las Vegas Softball' })
+      .execute()
+    await db
+      .insertInto('seasons')
+      .values({ id: season, league_id: league, name: 'Spring 2027', ...dates })
+      .execute()
+    await db
+      .insertInto('divisions')
+      .values({
+        id: division,
+        league_id: league,
+        season_id: season,
+        name: '12U Majors',
+        year: 2027,
+        ...dates
+      })
+      .execute()
+    return [
+      { kind: 'league', id: league },
+      { kind: 'season', id: season },
+      { kind: 'division', id: division }
+    ]
+  }
   const held = async (ref: SlugRef): Promise<string> => {
     const slug = await slugFor(db, ref)
     expect(slug, ref.id).not.equals(undefined)
@@ -94,7 +135,7 @@ describe('slugs', function () {
       await db
         .selectFrom('slugs')
         .select('slug')
-        .where(ref.kind === 'team' ? 'team_id' : 'user_id', '=', ref.id)
+        .where(COLUMN[ref.kind], '=', ref.id)
         .execute()
     ).length
   const reader = async (): Promise<Actor> => ({
@@ -150,10 +191,11 @@ describe('slugs', function () {
       })
   })
 
-  it('refuses a slug that names both a team and a person, or neither', async () => {
+  it('refuses a slug that names two owners, or none', async () => {
     const [who, what] = [await person('Aaron', 'Judge'), await team('Cubs')]
     for (const values of [
       { slug: 'both-7k2q9xwd', user_id: who.id, team_id: what.id },
+      { slug: 'pair-7k2q9xwd', team_id: what.id, league_id: what.id },
       { slug: 'none-7k2q9xwd', user_id: null, team_id: null }
     ]) {
       const refused = await db
@@ -228,6 +270,38 @@ describe('slugs', function () {
       pastLimit: false
     })
     expect(await findSlug(db, null, person_, EITHER)).equals(undefined)
+  })
+
+  it('finds a league, a season and a division, each only where it is looked for, signed out too', async () => {
+    const actor = await reader()
+    const found = await groups()
+    for (const [index, ref] of found.entries()) {
+      const slug = await held(ref)
+      expect(slug.split('-')[0]).equals(
+        ['lasvegas', 'spring2027', '12umajors'][index]
+      )
+      for (const as of [actor, null]) {
+        expect(await findSlug(db, as, slug, [ref.kind])).deep.equals({
+          ...ref,
+          pastLimit: false
+        })
+        const others = found
+          .filter(other => other !== ref)
+          .map(other => other.kind)
+        expect(await findSlug(db, as, slug, [...others, ...EITHER])).equals(
+          undefined
+        )
+      }
+    }
+    for (const [index, table] of [
+      [2, 'divisions'],
+      [1, 'seasons'],
+      [0, 'leagues']
+    ] as const) {
+      await db.deleteFrom(table).where('id', '=', found[index].id).execute()
+      expect(await rows(found[index])).equals(0)
+      expect(await slugFor(db, found[index])).equals(undefined)
+    }
   })
 
   it('leads from a merged row to the one it became', async () => {

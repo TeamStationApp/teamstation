@@ -24,7 +24,8 @@ describe('a cross-fade', function () {
       hold = false,
       anchor,
       appear,
-      fill
+      fill,
+      glass
     }: Partial<React.ComponentProps<typeof InPlaceFade>> = {}
   ): Promise<void> {
     if (root == null) {
@@ -40,6 +41,7 @@ describe('a cross-fade', function () {
           anchor={anchor}
           appear={appear}
           fill={fill}
+          glass={glass}
         >
           <Text>{words}</Text>
         </InPlaceFade>
@@ -107,6 +109,9 @@ describe('a cross-fade', function () {
       host.remove()
       await render('page', 'Page', { fill: true, appear: true })
       expect(copyOf(node('Page')!).opacity).equals(1)
+      // So does one that holds glass, as tall as what it draws.
+      await render('pills', 'Pills', { glass: true })
+      expect(copyOf(node('Pills')!).opacity).equals(1)
       // What does not fill its box still fades in.
       await render('words', 'Words')
       expect(copyOf(node('Words')!).opacity).lessThan(0.5)

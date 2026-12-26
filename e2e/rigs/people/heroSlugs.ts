@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { PNG } from 'pngjs'
 
 import type { HarnessContext } from '../../core/spec'
 import type { Web } from '../../core/webReads'
@@ -110,13 +111,13 @@ const apart = (a: Box, b: Box): boolean =>
   b.bottom <= a.top + 0.5
 
 /**
- * Checks a card's last line: a team's slug ends at the right with its button
+ * Checks a card's last line: a group's slug ends at the right with its button
  * after it, a person's starts at the left with the button before it, whole,
  * in a fixed-width font, over nothing else.
  */
 export function expectPlaced(
   found: SlugCard,
-  of: 'team' | 'person',
+  of: 'group' | 'person',
   slug: string,
   where: string
 ): void {
@@ -124,7 +125,7 @@ export function expectPlaced(
   expect(found.slug, where).equals(slug)
   expect(found.font, `${where}: a fixed-width font`).matches(/mono|menlo/i)
   expect(found.cut, `${where}: the slug is whole`).equals(false)
-  if (of === 'team') {
+  if (of === 'group') {
     expect(copy.right, `${where}: the button is at the right`).closeTo(
       card.right - INSET + OVERHANG,
       2
@@ -168,7 +169,7 @@ export function expectPlaced(
 /** Waits for the page's card to show `slug`, in its place. */
 export async function showsSlug(
   web: Web,
-  of: 'team' | 'person',
+  of: 'group' | 'person',
   slug: string,
   where: string
 ): Promise<SlugCard> {
@@ -316,14 +317,18 @@ export async function keepsItsCorner(
 export async function rule(
   ctx: HarnessContext,
   person: string,
-  kind: 'player' | 'dm-reach' | 'dm-start',
-  action: 'defer' | 'fail'
+  kind:
+    'player' | 'dm-reach' | 'dm-start' | 'group-read' | 'follow' | 'unfollow',
+  action: 'defer' | 'fail',
+  /** The one group whose reads it takes, for `group-read`. */
+  group?: string
 ): Promise<{ held: () => Promise<number>; clear: () => Promise<void> }> {
   const control = ctx.stack.control!
   const { rule: made } = (await control.call('PUT', 'rules', {
     class: kind,
     person,
-    action
+    action,
+    ...(group === undefined ? {} : { conversation: group })
   })) as { rule: { id: string } }
   let on = true
   return {
@@ -427,7 +432,7 @@ export async function phoneBoxes(
 /** Waits for the card on a phone to show `slug` in its place. */
 export async function phoneShows(
   m: any,
-  of: 'team' | 'person',
+  of: 'group' | 'person',
   slug: string,
   where: string
 ): Promise<{ words: Box; copy: Box; pill: Box | null }> {
@@ -437,7 +442,7 @@ export async function phoneShows(
     const [words, copy] = [box('hero-slug'), box('hero-slug-copy')]
     expect(words?.text, where).equals(slug)
     expect(copy, `${where}: the button`).not.equals(null)
-    if (of === 'team')
+    if (of === 'group')
       expect(words!.right, `${where}: before its button`).most(copy!.left + 2)
     else
       expect(words!.left, `${where}: after its button`).least(copy!.right - 2)
@@ -452,6 +457,58 @@ export async function phoneShows(
           `${where}: the ${what} is clear of the pill`
         ).equals(true)
     return { words: words!, copy: copy!, pill }
+  })
+}
+
+/** The middle brightness, 0 to 255, of what `png` shows in part of itself. */
+export function middleLight(
+  png: Buffer,
+  part: { left: number; top: number; right: number; bottom: number }
+): number {
+  const { data, width } = PNG.sync.read(png)
+  const seen: number[] = []
+  for (let y = Math.round(part.top); y < part.bottom; y++)
+    for (let x = Math.round(part.left); x < part.right; x++) {
+      const at = (y * width + x) * 4
+      seen.push((data[at] + data[at + 1] + data[at + 2]) / 3)
+    }
+  return seen.sort((a, b) => a - b)[Math.floor(seen.length / 2)]
+}
+
+/**
+ * Waits for the chosen tab `label`, the highest of that name on the phone, to
+ * stand on its dark pill. An iPhone never draws glass made under a transparent
+ * parent, and the tab's white words are then lost on the page: only its
+ * screen's own pixels tell.
+ */
+export async function pillDrawn(
+  m: any,
+  label: string,
+  where: string
+): Promise<void> {
+  await within(WAIT, async () => {
+    const nodes = flat((await m.hierarchy()) as PhoneNode)
+    const [tab] = nodes
+      .filter(
+        node =>
+          [node.text, node.accessibilityText].includes(label) &&
+          (node.bounds?.height ?? 0) > 0
+      )
+      .map(node => node.bounds!)
+      .sort((a, b) => a.y - b.y)
+    expect(tab, `${where}: the ${label} tab`).not.equals(undefined)
+    const png: Buffer = await m.screenshot()
+    // An iPhone's hierarchy is in points, its picture in pixels.
+    const scale =
+      PNG.sync.read(png).width /
+      Math.max(...nodes.map(node => node.bounds?.width ?? 0))
+    const light = middleLight(png, {
+      left: tab.x * scale,
+      top: tab.y * scale,
+      right: (tab.x + tab.width) * scale,
+      bottom: (tab.y + tab.height) * scale
+    })
+    expect(light, `${where}: the pill under ${label}`).lessThan(200)
   })
 }
 
