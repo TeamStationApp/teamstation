@@ -2469,10 +2469,15 @@ describe('motion on the Notifications list', function () {
     await mount(screen(inbox))
     expect(drawn('error-words')?.textContent).equals('The inbox went away')
     expect(drawn('notifications-none')).equals(null)
+    // The first page then comes whole: none of its cards grows in.
     inbox.refusal = undefined
-    await press('Retry notifications')
+    inbox.rows.pending = rows('p', 2)
+    await tap('Retry notifications')
+    expect(cards()).deep.equals([])
+    await pageStill()
+    expect(held().some(one => one.appear)).equals(false)
     expect(drawn('notifications-error')).equals(null)
-    expect(drawn('notifications-none')).not.equals(null)
+    expect(cards()).deep.equals(['p_0', 'p_1'])
   })
 
   it('closes an error on an ease in and out, fading from the first frame', async function () {
