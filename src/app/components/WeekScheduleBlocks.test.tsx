@@ -8,6 +8,7 @@ import type { WeekdayHours } from '../../common/weeklyHours'
 import { installFrameClock } from '../../test/frameClock'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { KEYBOARD_GAP } from './keyboardGap'
+import { ShowWithField } from './usePageKeyboard'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
@@ -1787,7 +1788,7 @@ describe('the week of schedule blocks', () => {
     expect(busy()).equals('false')
   })
 
-  describe('on a phone, with its keyboard', () => {
+  describe('on an iPhone, with its keyboard', () => {
     type Listener = () => void
     const was = Platform.OS
     const real = Object.getOwnPropertyDescriptors(Keyboard)
@@ -1804,7 +1805,7 @@ describe('the week of schedule blocks', () => {
     /** How tall the message is: one line, at the standard text size. */
     let messageHeight: number
     beforeEach(() => {
-      Platform.OS = 'android'
+      Platform.OS = 'ios'
       listeners = []
       visible = false
       scrolled = []
@@ -1935,18 +1936,16 @@ describe('the week of schedule blocks', () => {
       }
     })
 
-    for (const os of ['ios', 'android'] as const)
-      it(`brings up a message already standing when the keyboard comes, on ${os}`, async () => {
-        Platform.OS = os
-        await mountScrolling()
-        await typeInto('end', 'mon', '25')
-        await submit('end', 'mon')
-        expect(scrolled).deep.equals([])
-        await keyboardUp()
-        expect(scrolled).deep.equals([
-          [field('end', 'mon'), KEYBOARD_GAP + BELOW]
-        ])
-      })
+    it('brings up a message already standing when the keyboard comes', async () => {
+      await mountScrolling()
+      await typeInto('end', 'mon', '25')
+      await submit('end', 'mon')
+      expect(scrolled).deep.equals([])
+      await keyboardUp()
+      expect(scrolled).deep.equals([
+        [field('end', 'mon'), KEYBOARD_GAP + BELOW]
+      ])
+    })
 
     for (const [scale, height, gap] of [
       [1.3, 60, 80],
@@ -2057,6 +2056,82 @@ describe('the week of schedule blocks', () => {
       await typeInto('end', 'mon', '25')
       await key(field('end', 'mon'), 'Enter')
       expect(alert()).not.equals(null)
+      expect(listeners).deep.equals([])
+      expect(scrolled).deep.equals([])
+    })
+
+    it('leaves the keyboard to the page on Android', async () => {
+      Platform.OS = 'android'
+      visible = true
+      await mount({
+        scrollToKeyboard: (input, gap) => {
+          scrolled.push([input, gap])
+        }
+      })
+      await focus(field('end', 'mon'))
+      expect(listeners).deep.equals([])
+      expect(scrolled).deep.equals([])
+    })
+
+    it('tells an Android page of a refused time’s message, each time and for as long as it stands', async () => {
+      Platform.OS = 'android'
+      visible = true
+      interface Told {
+        field: unknown
+        message: () => unknown
+      }
+      /** What the page has been told of and not to forget, and how often. */
+      let told: Told[] = []
+      let times = 0
+      await render(
+        <ShowWithField.Provider
+          value={(input, message) => {
+            const one = { field: input, message }
+            told.push(one)
+            times++
+            return () => {
+              told = told.filter(other => other !== one)
+            }
+          }}
+        >
+          <Host
+            value={[MONDAY, WEDNESDAY]}
+            scrollToKeyboard={(input, gap) => {
+              scrolled.push([input, gap])
+            }}
+          />
+        </ShowWithField.Provider>
+      )
+      /** It has been told of one: `role`’s, with the message on show. */
+      const tells = (role: 'start' | 'end'): void => {
+        expect(told).length(1)
+        expect(told[0].field).equals(field(role, 'mon'))
+        expect(told[0].message()).equals(alert()!.parentElement)
+      }
+      await typeInto('start', 'mon', '25')
+      expect(times).equals(0)
+      await submit('start', 'mon')
+      tells('start')
+      await submit('start', 'mon')
+      tells('start')
+      expect(times).equals(2)
+      // Drawn in another place at a new width, by another view.
+      await wait(400)
+      const first = alert()
+      await layWidth(359)
+      await wait(600)
+      expect(leavingMessages()).deep.equals([])
+      expect(alert()).not.equals(first)
+      tells('start')
+      // Other words, and then with the focus to the other row.
+      await fill(field('start', 'mon'), '6pm')
+      expect(told).deep.equals([])
+      await submit('start', 'mon')
+      tells('start')
+      await focus(field('end', 'mon'))
+      tells('end')
+      await fill(field('end', 'mon'), '5pm')
+      expect(told).deep.equals([])
       expect(listeners).deep.equals([])
       expect(scrolled).deep.equals([])
     })

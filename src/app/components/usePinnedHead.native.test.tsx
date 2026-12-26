@@ -378,9 +378,15 @@ describe('native pinned schedule anchoring', () => {
     /** Rendered again, following its end or not. */
     follow: (followEnd: boolean) => Promise<void>
     wait: (ms: number) => Promise<void>
+    /** Android's keyboard room: its height on the page, and what the head is told. */
+    keyboard: (
+      height: number,
+      told: { held: number; shrinking: boolean; lead?: number }
+    ) => Promise<void>
     cleanup: () => Promise<void>
   }> {
     let head!: PinnedHead
+    let keys = 0
     let height = options.height ?? 1500
     let renders = 0
     let followEnd = options.followEnd
@@ -434,7 +440,7 @@ describe('native pinned schedule anchoring', () => {
         handler.workletEventHandler.worklet({
           eventName,
           contentOffset: { x: 0, y },
-          contentSize: { width: 390, height: bottom() + room() },
+          contentSize: { width: 390, height: bottom() + room() + keys },
           layoutMeasurement: { width: 390, height: 600 }
         })
       })
@@ -506,6 +512,16 @@ describe('native pinned schedule anchoring', () => {
       },
       scroll,
       wait,
+      keyboard: async (next, told) => {
+        keys = next
+        const { held, shrinking, lead } = head.screen.keyboardRoom!
+        await act(async () => {
+          held.value = told.held
+          shrinking.value = told.shrinking
+          lead.value = told.lead
+        })
+        await wait(40)
+      },
       cleanup: async () => {
         await act(async () => {
           root.unmount()
@@ -618,6 +634,113 @@ describe('native pinned schedule anchoring', () => {
     } finally {
       await page.cleanup()
     }
+  })
+
+  describe('with room kept for Android’s keyboard', () => {
+    const PIN = 200
+    it('lets the page come down as that room closes, its head in step, and puts back the same clamp otherwise', async () => {
+      const page = await landAtTop({ followEnd: false })
+      try {
+        const end = page.end()
+        await page.keyboard(300, { held: 300, shrinking: false })
+        await page.scroll(end + 300)
+        const sent = page.sent.length
+        for (const left of [200, 100, 0]) {
+          await page.keyboard(left, { held: 300, shrinking: true })
+          await page.scroll(end + left)
+          expect(page.pills()).equals(end + left - PIN)
+        }
+        await page.keyboard(0, { held: 0, shrinking: false })
+        await page.wait(400)
+        expect(page.sent).length(sent)
+        expect(page.room()).equals(0)
+        expect(page.pills()).equals(end - PIN)
+
+        await page.keyboard(300, { held: 300, shrinking: false })
+        await page.scroll(end + 300)
+        await page.keyboard(100, { held: 300, shrinking: false })
+        await page.scroll(end + 100)
+        await page.wait(400)
+        expect(page.sent.at(-1)!.y).equals(end + 300)
+        expect(page.pills()).equals(end + 300 - PIN)
+      } finally {
+        await page.cleanup()
+      }
+    })
+
+    it('stands where that room takes the page next, before its scroll is heard', async () => {
+      const page = await landAtTop({ followEnd: false })
+      try {
+        const end = page.end()
+        await page.keyboard(300, { held: 300, shrinking: false })
+        await page.scroll(end + 300)
+        const told = { held: 300, shrinking: true }
+        await page.keyboard(200, { ...told, lead: end + 200 })
+        expect(page.pills()).equals(end + 200 - PIN)
+        await page.scroll(end + 200)
+        expect(page.pills()).equals(end + 200 - PIN)
+        await page.keyboard(200, told)
+        expect(page.pills()).equals(end + 200 - PIN)
+      } finally {
+        await page.cleanup()
+      }
+    })
+
+    it('keeps no space of its own for that room as the content changes height', async () => {
+      const page = await landAtTop({ followEnd: false })
+      try {
+        await page.keyboard(300, { held: 300, shrinking: false })
+        await page.scroll(page.end() + 300)
+        await page.resize(1550)
+        expect(page.room()).equals(0)
+      } finally {
+        await page.cleanup()
+      }
+    })
+
+    it('keeps no space of its own for that room under a tab taken in hand before it was anchored', async () => {
+      const page = await landAtTop({ followEnd: false })
+      try {
+        const at = page.end() + 300
+        await page.keyboard(300, { held: 300, shrinking: false })
+        await page.scroll(at)
+        await act(async () => {
+          page.head().select('stats')
+        })
+        await page.event('onScrollBeginDrag', at)
+        await page.resize(1500)
+        await page.event('onMomentumScrollEnd', at)
+        await page.wait(20)
+        expect(page.room()).equals(0)
+      } finally {
+        await page.cleanup()
+      }
+    })
+
+    it('ends a jump still being kept as that room opens', async () => {
+      const page = await landAtTop({ followEnd: false })
+      try {
+        const end = page.end()
+        // Put back after a shrink, and kept there.
+        await page.keyboard(300, { held: 0, shrinking: false })
+        await page.scroll(end + 300)
+        await page.keyboard(100, { held: 0, shrinking: false })
+        await page.scroll(end + 100)
+        // No layout tells of the room here, so the jump is a timer's, 250 ms
+        // on: later on a busy machine, and kept for 900 ms from then.
+        for (let turn = 0; turn < 30 && page.sent.at(-1)!.y === 0; turn++)
+          await page.wait(20)
+        expect(page.sent.at(-1)!.y).equals(end + 300)
+        await page.keyboard(400, { held: 400, shrinking: false })
+        const sent = page.sent.length
+        await page.scroll(end + 350)
+        expect(page.pills()).equals(end + 350 - PIN)
+        await page.wait(900)
+        expect(page.sent).length(sent)
+      } finally {
+        await page.cleanup()
+      }
+    })
   })
 
   it('keeps no room below a page that follows its end as its content shrinks', async () => {
