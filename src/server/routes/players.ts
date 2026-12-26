@@ -18,8 +18,10 @@ import {
 import { asUserId } from '../../common/userId'
 import {
   canManageRoster,
+  canSeeGame,
   canSeePerson,
   canSeePlayedFor,
+  crossDivisionScope,
   guardsPerson,
   heldByOpenAdd,
   mayEditName,
@@ -400,6 +402,7 @@ export function playerRoutes(
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
           'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId'),
           'games.ingest_status as ingestStatus'
         ])
         // One array parameter: a person's plays can outnumber a statement's 65535.
@@ -494,11 +497,7 @@ export function playerRoutes(
           .execute()
 
       const sees = (row: PlayRow): boolean =>
-        scopes.isAdmin ||
-        ownPlays ||
-        scopes.teamIds.has(row.homeTeamId) ||
-        scopes.teamIds.has(row.awayTeamId) ||
-        (row.divisionId != null && scopes.divisionIds.has(row.divisionId))
+        ownPlays || canSeeGame(scopes, row)
 
       const settings = await highlightSettings(db)
       const standings = await teamStandings(db)

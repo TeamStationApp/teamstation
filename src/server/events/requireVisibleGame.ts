@@ -1,7 +1,12 @@
 import type { Kysely } from 'kysely'
 
 import { notFound } from '../../common/errors'
-import { canSeeGame, visibleScopes } from '../access'
+import {
+  canSeeGame,
+  GAME_SCOPE_COLUMNS,
+  gameScope,
+  visibleScopes
+} from '../access'
 import type { Database } from '../db/database'
 
 /**
@@ -19,18 +24,10 @@ export async function requireVisibleGame(
 ): Promise<void> {
   const game = await db
     .selectFrom('games')
-    .select(['home_team_id', 'away_team_id', 'division_id'])
+    .select(GAME_SCOPE_COLUMNS)
     .where('id', '=', gameId)
     .executeTakeFirst()
   if (game == null) throw notFound()
   const scopes = await visibleScopes(db, userId, isAdmin)
-  if (
-    !canSeeGame(scopes, {
-      homeTeamId: game.home_team_id,
-      awayTeamId: game.away_team_id,
-      divisionId: game.division_id
-    })
-  ) {
-    throw notFound()
-  }
+  if (!canSeeGame(scopes, gameScope(game))) throw notFound()
 }

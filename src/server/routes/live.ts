@@ -17,7 +17,13 @@ import {
 } from '../../common/api'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
-import { canFilm, canSeeGame, roleScopes, visibleScopes } from '../access'
+import {
+  canFilm,
+  canSeeGame,
+  crossDivisionScope,
+  roleScopes,
+  visibleScopes
+} from '../access'
 import { lockKeys } from '../db/advisoryLocks'
 import type { Database } from '../db/database'
 import { discardStream } from '../director/discard'
@@ -128,6 +134,7 @@ interface GameRow {
   homeTeamId: string
   awayTeamId: string
   divisionId: string | null
+  crossDivisionId: string | null
   startAt: Date
   /** Its own zone, in which it has a calendar day. */
   timezone: string
@@ -867,6 +874,7 @@ export function liveRoutes(
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
           'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId'),
           'games.start_at as gameStartAt',
           'home.name as homeTeamName',
           'away.name as awayTeamName'
@@ -1223,6 +1231,7 @@ async function loadGame(
       'games.home_team_id as homeTeamId',
       'games.away_team_id as awayTeamId',
       'games.division_id as divisionId',
+      crossDivisionScope.as('crossDivisionId'),
       'games.start_at as startAt',
       'games.timezone as timezone',
       'home.name as homeTeamName',

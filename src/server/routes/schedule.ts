@@ -14,7 +14,13 @@ import { asFenceDistanceBody } from '../../common/fenceDistance'
 import { systemCancelled } from '../../common/gameApprovals'
 import { asScheduleGamesBody } from '../../common/scheduleGames'
 import { WITHDRAWN_GAME } from '../../common/scoring/playsLost'
-import { canSeeGame, canSeeTeam, visibleScopes } from '../access'
+import {
+  canSeeGame,
+  canSeeTeam,
+  GAME_SCOPE_COLUMNS,
+  gameScope,
+  visibleScopes
+} from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -134,12 +140,7 @@ export function scheduleRoutes(
 
       const game = await db
         .selectFrom('games')
-        .select([
-          'home_team_id',
-          'away_team_id',
-          'division_id',
-          'fence_distance_ft'
-        ])
+        .select([...GAME_SCOPE_COLUMNS, 'fence_distance_ft'])
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
@@ -150,11 +151,7 @@ export function scheduleRoutes(
         !mayScheduleIn(rights, game.away_team_id, game.division_id)
       ) {
         const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-        const seen = canSeeGame(scopes, {
-          homeTeamId: game.home_team_id,
-          awayTeamId: game.away_team_id,
-          divisionId: game.division_id
-        })
+        const seen = canSeeGame(scopes, gameScope(game))
         if (!seen) throw notFound()
         throw forbidden(
           'Only an admin of its teams, its division or its league may set a game’s field'
@@ -444,11 +441,7 @@ async function seenGame(
     .executeTakeFirst()
   if (game == null) throw notFound()
   const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-  const seen = canSeeGame(scopes, {
-    homeTeamId: game.home_team_id,
-    awayTeamId: game.away_team_id,
-    divisionId: game.division_id
-  })
+  const seen = canSeeGame(scopes, gameScope(game))
   if (!seen) throw notFound()
   return game
 }

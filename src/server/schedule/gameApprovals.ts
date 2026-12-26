@@ -96,6 +96,7 @@ import {
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { byVenueSql } from '../venues/mainFields'
 import { divisionGameConsent } from './divisionGameConsent'
+import { proposalDivisions } from './pendingProjection'
 
 type GameRow = Selectable<GamesTable>
 
@@ -450,7 +451,7 @@ export function noteProposalScheduleScopes(
   for (const teamId of teams) noteScopeChange(db, { teamId })
   const divisions = new Set([
     ...(terms.game.divisionId == null ? [] : [terms.game.divisionId]),
-    ...(terms.hostDivisionIds ?? [])
+    ...proposalDivisions(terms)
   ])
   for (const divisionId of divisions)
     noteScopeChange(db, { divisionId, ofGames: true })
@@ -2276,7 +2277,7 @@ export async function scheduleProposals(
       (ref.kind === 'team' && request.initiating_team_id === ref.id)
     const relevant =
       ref.kind === 'division'
-        ? terms.hostDivisionIds.includes(ref.id)
+        ? proposalDivisions(terms).includes(ref.id)
         : ref.kind === 'team'
           ? terms.affectedTeamIds.includes(ref.id)
           : false

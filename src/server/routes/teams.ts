@@ -28,6 +28,8 @@ import {
   canScore,
   canSeeGame,
   canSeeTeam,
+  crossDivisionScope,
+  gameScope,
   givenRolesOnTeams,
   guardedPlayers,
   nonMemberTeam,
@@ -612,11 +614,7 @@ export function teamRoutes(
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
-      const scope = {
-        homeTeamId: game.home_team_id,
-        awayTeamId: game.away_team_id,
-        divisionId: game.division_id
-      }
+      const scope = gameScope(game)
       // Games are public: members of either side or its division get the
       // full detail, and everybody else gets the non-member view.
       const nonMemberView = scopes == null || !canSeeGame(scopes, scope)
@@ -891,7 +889,8 @@ export function teamRoutes(
           'games.ingest_status as ingestStatus',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.division_id as divisionId'
+          'games.division_id as divisionId',
+          crossDivisionScope.as('crossDivisionId')
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()
@@ -1180,11 +1179,7 @@ export function teamRoutes(
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
-      const scope = {
-        homeTeamId: game.home_team_id,
-        awayTeamId: game.away_team_id,
-        divisionId: game.division_id
-      }
+      const scope = gameScope(game)
       // Anybody signed in reads the game, so it is no secret: the lines are
       // for members.
       if (!canSeeGame(scopes, scope)) throw membersOnly()
