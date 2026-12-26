@@ -25,6 +25,7 @@ import { Badge } from './Badge'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
+import { clearOf } from './easedToggle'
 import { GroupEmblem } from './GroupEmblem'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { PersonEmblem } from './PersonEmblem'
@@ -32,26 +33,6 @@ import { RemoveBadge } from './RemoveBadge'
 import { useStateMotion } from './stateMotion'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
-
-/**
- * `color` with no alpha, so a fill fading in from nothing stays its own hue
- * rather than passing through a grey. A colour it cannot read is
- * `transparent`.
- */
-export function clearOf(color: string): string {
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1]
-  if (hex != null) {
-    const full =
-      hex.length === 3
-        ? hex.replace(/./g, digit => digit + digit)
-        : hex.slice(0, 6)
-    const [r, g, b] = [0, 2, 4].map(at => parseInt(full.slice(at, at + 2), 16))
-    return `rgba(${r}, ${g}, ${b}, 0)`
-  }
-  const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(color)
-  if (rgb != null) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)`
-  return 'transparent'
-}
 
 const KIND_LABELS = {
   league: 'League',
@@ -124,7 +105,9 @@ export function nameLines(
  * run the full width up to the chevron: a group's city on one line, cut
  * off at its end, then the associations on one line that pans, as a ticker,
  * when it overflows (`PersonAffiliationLine`). So a row is never taller than
- * its name and one line each for the city and the associations.
+ * its name and one line each for the city and the associations. On a card so
+ * narrow, or with a text so large, that the pills would leave the name less
+ * than a short word's width, they stand on a line of their own beneath it.
  *
  * The kind pill shows only where the search can answer more than one kind
  * (`kindPill`, `searchShowsKinds`); without it the name's first line takes
@@ -216,7 +199,11 @@ export const SearchResultRow = memo(function SearchResultRow({
     []
   )
   const words = nameWords(result.name)
-  const split = nameLines(result.name, prefixWidths, firstLine)
+  /** Whether the pills had to go beneath the name, which has the line alone. */
+  const [pillsBelow, setPillsBelow] = useState(false)
+  const split = pillsBelow
+    ? null
+    : nameLines(result.name, prefixWidths, firstLine)
   const measured =
     (at: number) =>
     (event: LayoutChangeEvent): void => {
@@ -298,6 +285,9 @@ export const SearchResultRow = memo(function SearchResultRow({
               <View
                 style={[styles.pills, styles.through]}
                 testID="search-result-pills"
+                onLayout={event => {
+                  setPillsBelow(event.nativeEvent.layout.y > 0)
+                }}
               >
                 {/* Badge sits at its parent's start; held here, it centres
                     on Follow, and a tap on it opens the row. */}
@@ -508,13 +498,16 @@ const getStyles = cacheStyles((theme: Theme) => ({
     padding: theme.rem(theme.cardContentInsetRem)
   },
   text: { flex: 1, minWidth: 0, gap: theme.rem(0.125) },
-  // The pills keep their width at the top of the name's first line.
+  // The pills keep their width at the top of the name's first line, or
+  // beneath the name where they would leave it too little to be read.
   top: {
     flexDirection: 'row' as const,
+    flexWrap: 'wrap' as const,
     alignItems: 'flex-start' as const,
-    gap: theme.rem(0.5)
+    columnGap: theme.rem(0.5),
+    rowGap: theme.rem(0.25)
   },
-  name: { flex: 1, minWidth: 0 },
+  name: { flex: 1, minWidth: theme.rem(3.5) },
   title: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1),

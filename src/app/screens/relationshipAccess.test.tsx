@@ -10,6 +10,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { Role } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
 import { propsAbove } from '../../test/fiberProps'
 import {
@@ -19,6 +20,7 @@ import {
   settle,
   text
 } from '../../test/gameFormDom'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { type AppModalProps, Modal } from '../components/Modal'
 import {
   createModalPresence,
@@ -146,6 +148,7 @@ describe('relationship list access regression', () => {
         )
         await press(player ? 'Coach' : 'Member')
         await press('Confirm removal')
+        await motionSettled()
         expect(writes).equals(1)
         expect(reads).equals(2)
         expect(notices).equals(1)
@@ -158,6 +161,7 @@ describe('relationship list access regression', () => {
         } else {
           expect(text()).includes('Read unavailable')
           await press('Retry')
+          await motionSettled()
           expect(reads).equals(3)
           expect(writes).equals(1)
           expect(text()).not.includes('Read unavailable')
@@ -215,7 +219,9 @@ describe('relationship list access regression', () => {
       await press(player ? 'Coach' : 'Member')
       const button = find('Confirm removal')!
       await press('Confirm removal')
-      expect(document.querySelector('[role="switch"]')).equals(null)
+      expect(
+        [...document.querySelectorAll('[role="switch"]')].every(isLeaving)
+      ).equals(true)
       // The same sheet, on its way out.
       expect(document.contains(button.closest('[aria-modal="true"]'))).equals(
         true
@@ -336,6 +342,11 @@ describe('relationship list access regression', () => {
     await press('Confirm withdrawal')
     await settle(0)
     expect(changes).equals(1)
+    // The section closes with its last row still in it, out of reach.
+    const row = find('Withdraw invitation to pending@example.com')
+    expect(row).not.equals(undefined)
+    expect(isLeaving(row)).equals(true)
+    await motionSettled()
     expect(find('Withdraw invitation to pending@example.com')).equals(undefined)
   })
   it('retries a failed Resend under the same key and ignores late writes from the previous scope', async () => {
@@ -422,5 +433,39 @@ describe('relationship list access regression', () => {
     fail = false
     await press('Confirm removal')
     expect(removals).equals(1)
+  })
+  it('keeps one mounted switch as a role is given, and fades it into words when the right to change it goes', async () => {
+    const rows = (roles: Role[], manages: boolean): React.ReactElement => (
+      <RoleRows
+        section={{
+          level: 'team' as const,
+          groups: [{ id: 'team', name: 'Demo Team' }],
+          roles,
+          member: true,
+          follower: false,
+          editable: true,
+          player: false
+        }}
+        viewer={{ manages, admin: false }}
+        canHoldRoles
+        onAdd={() => {}}
+        onRemove={() => {}}
+      />
+    )
+    const toggle = (): Element | null =>
+      document.querySelector('[data-testid="role-team-coach-switch"]')
+    const side = (): Element =>
+      document.querySelector('[data-testid="role-team-coach"]')!
+    await render(rows([], true))
+    const mounted = toggle()
+    expect(mounted?.getAttribute('aria-checked')).equals('false')
+    await render(rows(['coach'], true))
+    expect(toggle()).equals(mounted)
+    expect(mounted?.getAttribute('aria-checked')).equals('true')
+    await render(rows(['coach'], false))
+    expect(isLeaving(mounted)).equals(true)
+    await motionSettled()
+    expect(toggle()).equals(null)
+    expect(side().textContent).equals('CoachYes')
   })
 })

@@ -2534,6 +2534,21 @@ describe('Reveal, with Reduce Motion on', () => {
     expect(inside.style.animationName).equals('')
   })
 
+  it('stays unseen until the frame its fade starts in, then leaves the fade alone', async () => {
+    await prefer(true)
+    holdTime()
+    const view = (shown: boolean): React.ReactElement => (
+      <Reveal testID="r" shown={shown}>
+        <Text>Field 1</Text>
+      </Reveal>
+    )
+    await render(view(false))
+    await render(view(true))
+    expect(outer()!.style.opacity).equals('0')
+    await pass(20)
+    expect(outer()!.style.opacity).equals('')
+  })
+
   it('stands at its height as it fades in, and goes at once, fading over the page', async () => {
     await prefer(true)
     let gone = 0

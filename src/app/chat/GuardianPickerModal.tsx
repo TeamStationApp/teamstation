@@ -4,6 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import type { DmProxies, TeamStationClient } from '../../common/api'
 import { PersonEmblem } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { EasedSwap } from '../components/EasedSwap'
 import { Modal } from '../components/Modal'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -57,6 +58,16 @@ export function GuardianPickerModal(
     proxies == null || proxies.player.shortName === ''
       ? props.name
       : proxies.player.shortName
+  // Why they need somebody else only once the server says.
+  const title =
+    proxies == null
+      ? name
+      : sprintf(
+          proxies.why === 'tooYoung'
+            ? lstrings.chat_proxy_too_young
+            : lstrings.chat_proxy_no_account,
+          name
+        )
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
       <View style={shared.scrim}>
@@ -71,64 +82,70 @@ export function GuardianPickerModal(
           contentContainerStyle={shared.sheet}
           testID="dm-proxy-picker"
         >
-          <Text style={shared.title} accessibilityRole="header">
-            {
-              // Why they need somebody else only once the server says.
-              proxies == null
-                ? name
-                : sprintf(
-                    proxies.why === 'tooYoung'
-                      ? lstrings.chat_proxy_too_young
-                      : lstrings.chat_proxy_no_account,
-                    name
-                  )
-            }
-          </Text>
-          {failed ? (
-            <Text accessibilityRole="alert" style={shared.error}>
-              {lstrings.chat_new_failed}
+          <EasedSwap id={title}>
+            <Text style={shared.title} accessibilityRole="header">
+              {title}
             </Text>
-          ) : proxies == null ? (
-            <Text style={shared.muted}>{lstrings.common_loading}</Text>
-          ) : (
-            <>
-              <Text style={shared.muted}>
-                {proxies.kind === 'guardians'
-                  ? lstrings.chat_proxy_choose_guardian
-                  : lstrings.chat_proxy_choose_coach}
+          </EasedSwap>
+          <EasedSwap
+            id={
+              failed
+                ? 'failed'
+                : proxies == null
+                  ? 'loading'
+                  : proxies.people.length === 0
+                    ? 'none'
+                    : 'listed'
+            }
+          >
+            {failed ? (
+              <Text accessibilityRole="alert" style={shared.error}>
+                {lstrings.chat_new_failed}
               </Text>
-              <View>
-                {proxies.people.map(person => (
-                  <Pressable
-                    key={person.userId}
-                    testID={`dm-proxy-${person.userId}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={sprintf(
-                      lstrings.chat_proxy_choose_person,
-                      person.shortName
-                    )}
-                    onPress={() => {
-                      onChoose(person.userId)
-                    }}
-                    style={shared.row}
-                  >
-                    <PersonEmblem
-                      userId={person.userId}
-                      name={person.shortName}
-                      uri={person.avatarUrl}
-                      size={2}
-                    />
-                    <View style={shared.rowText}>
-                      <Text style={shared.name}>{person.shortName}</Text>
-                      {person.affiliations !== '' && (
-                        <Text style={shared.small}>{person.affiliations}</Text>
+            ) : proxies == null ? (
+              <Text style={shared.muted}>{lstrings.common_loading}</Text>
+            ) : (
+              <View style={{ gap: theme.rem(theme.spaceSmRem) }}>
+                <Text style={shared.muted}>
+                  {proxies.kind === 'guardians'
+                    ? lstrings.chat_proxy_choose_guardian
+                    : lstrings.chat_proxy_choose_coach}
+                </Text>
+                <View>
+                  {proxies.people.map(person => (
+                    <Pressable
+                      key={person.userId}
+                      testID={`dm-proxy-${person.userId}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={sprintf(
+                        lstrings.chat_proxy_choose_person,
+                        person.shortName
                       )}
-                    </View>
-                  </Pressable>
-                ))}
+                      onPress={() => {
+                        onChoose(person.userId)
+                      }}
+                      style={shared.row}
+                    >
+                      <PersonEmblem
+                        userId={person.userId}
+                        name={person.shortName}
+                        uri={person.avatarUrl}
+                        size={2}
+                      />
+                      <View style={shared.rowText}>
+                        <Text style={shared.name}>{person.shortName}</Text>
+                        {person.affiliations !== '' && (
+                          <Text style={shared.small}>
+                            {person.affiliations}
+                          </Text>
+                        )}
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
-            </>
-          )}
+            )}
+          </EasedSwap>
           <CancelAction
             label={lstrings.chat_cancel}
             onPress={onClose}

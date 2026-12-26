@@ -30,22 +30,20 @@ const PHONE = {
 /** N1–N3 and N10: the row, the wheel, Cancel, Use, and a flick. */
 async function wheel(ctx: HarnessContext): Promise<void> {
   await withPrivacyPhone(ctx, 'admin', async app => {
-    const { open, show, tap, spin, shot, choose, phone, paths } = app
+    const { open, show, tap, openWheel, spin, shot, choose, phone, paths } = app
     // N1: the row on a real phone.
     await open(paths.team, 'Player Name Privacy')
     await show('Default')
     await shot('settings-default', [{ text: 'Default' }])
 
     // N2: the wheel, spun by touch, and Cancel.
-    await tap('Player Name Privacy.*')
-    await show('Show players as')
+    await openWheel()
     await shot('wheel', [{ text: 'Show players as' }])
     await tap('Cancel')
     await show('Default')
 
     // N3: spun to the fourth stop, one row at a time, and Use.
-    await tap('Player Name Privacy.*')
-    await show('Show players as')
+    await openWheel()
     for (const stop of [1, 2, 3]) {
       await spin(stop)
       await shot(`wheel-stop-${stop}`, [{ text: 'Show players as' }])
@@ -58,9 +56,8 @@ async function wheel(ctx: HarnessContext): Promise<void> {
     // name, a flick carries it to the last stop, and it snaps there.
     await choose('First initial, last initial', [2], 'First initial, last name')
     await open(paths.team, 'First initial, last name')
-    await tap('Player Name Privacy.*')
-    await show('Show players as')
-    await phone.swipe({ start: '50%,50%', end: '50%,44%', duration: 500 })
+    await openWheel()
+    await phone.swipe({ start: '50%,50%', end: '50%,38%', duration: 500 })
     await new Promise(resolve => setTimeout(resolve, 1500))
     await shot('wheel-swiped', [{ text: 'Show players as' }])
     await tap('Use')

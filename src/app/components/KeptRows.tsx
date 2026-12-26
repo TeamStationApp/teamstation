@@ -1,7 +1,13 @@
 import React, { useRef } from 'react'
 import { View } from 'react-native'
 
-import { Expanding, useBulkChanges, useKeptChildren } from './Expanding'
+import {
+  Expanding,
+  useBulkChanges,
+  useKeptChildren,
+  useReorders
+} from './Expanding'
+import { outOfReach } from './leavingCopy'
 import { StateCrossFade } from './StateCrossFade'
 
 /**
@@ -92,27 +98,4 @@ function Rows({
       ))}
     </>
   )
-}
-
-/** Hidden from assistive tech, for what is still drawn while it leaves. */
-export function outOfReach(hidden: boolean): React.ComponentProps<typeof View> {
-  return {
-    'aria-hidden': hidden,
-    accessibilityElementsHidden: hidden,
-    importantForAccessibility: hidden ? 'no-hide-descendants' : 'auto'
-  }
-}
-
-/** Counts the changes that put the keys that stay in another order. */
-function useReorders(keys: readonly string[]): number {
-  const held = useRef({ keys, times: 0 })
-  const { keys: was, times } = held.current
-  const now = new Set(keys)
-  const before = new Set(was)
-  const stayed = was.filter(key => now.has(key))
-  const moved = keys
-    .filter(key => before.has(key))
-    .some((key, index) => key !== stayed[index])
-  held.current = { keys, times: moved ? times + 1 : times }
-  return held.current.times
 }
