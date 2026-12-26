@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Color, type Group, type Material, Mesh, type Texture } from 'three'
+import { type Group, type Material, Mesh, type Texture } from 'three'
 
 import { AthleteRig } from './AthleteRig'
 import { BattingPose, DroppedBat } from './BattingPose'
@@ -17,6 +17,7 @@ import {
   type FieldPlayer
 } from './fieldModel'
 import { fieldPalette as p } from './fieldPalette'
+import type { FigureMotion } from './figureMotion'
 import { makePlayerLabel } from './playerLabels'
 import { PLAYER_SCALE } from './playerPresentation'
 import { uniformColor } from './teamUniform'
@@ -47,6 +48,43 @@ function Part({
   )
 }
 
+interface Painted {
+  opacity: number
+  transparent: boolean
+}
+/** A figure's strength once it has turned translucent. */
+const DIMMED = 0.5
+
+/**
+ * Draws everything under `root` at `strength` of its own opacity, and his
+ * number, which a translucent figure does not wear, at `number` of it.
+ * `own` keeps what each material was before, until it is whole again.
+ */
+function paint(
+  root: Group,
+  own: Map<Material, Painted>,
+  strength: number,
+  number: number
+): void {
+  root.traverse(object => {
+    if (!(object instanceof Mesh)) return
+    const share = object.name === 'jersey-number' ? number : strength
+    for (const material of [object.material].flat() as Material[]) {
+      const was = own.get(material) ?? {
+        opacity: material.opacity,
+        transparent: material.transparent
+      }
+      if (share < 1) own.set(material, was)
+      else own.delete(material)
+      material.opacity = was.opacity * share
+      const transparent = share < 1 || was.transparent
+      if (material.transparent === transparent) continue
+      material.transparent = transparent
+      material.needsUpdate = true
+    }
+  })
+}
+
 /** Procedural articulated players: all geometry and animation also work in R3F/native. */
 export function Player({
   player,
@@ -54,9 +92,18 @@ export function Player({
   fabric,
   onMovementComplete,
   paused = false,
-  activeMotionTime = false
+  activeMotionTime = false,
+  motion: figureMotion,
+  figure = player.id,
+  leaving = false
 }: {
   player: FieldPlayer
+  /** Draws him on his way when he comes, goes or changes places at once. */
+  motion?: FigureMotion
+  /** The key `motion` knows this figure by. */
+  figure?: string
+  /** Off the field and fading out: nothing finds him by name. */
+  leaving?: boolean
   selected: boolean
   paused?: boolean
   /** Let a continuing commanded movement use the whole elapsed frame time. */
@@ -71,7 +118,9 @@ export function Player({
   // keying on the flag itself made every player's number again, with its
   // upload and its shader, on every pitch.
   const shownJersey =
-    player.jersey === '' || player.suppressed === true ? null : player.jersey
+    player.jersey === '' || (player.suppressed === true && figureMotion == null)
+      ? null
+      : player.jersey
   const labels = useMemo(
     () => ({
       jersey: shownJersey == null ? null : makePlayerLabel(shownJersey)
@@ -102,46 +151,14 @@ export function Player({
     rightLeg,
     target
   }))
+  const [own] = useState(() => new Map<Material, Painted>())
+  const painted = useRef('')
+  // Without a motion to ease it, he is as he is asked to be at once.
   useEffect(() => {
-    if (player.suppressed !== true) return
-    const originals = new Map<
-      Material,
-      { opacity: number; transparent: boolean; color?: Color }
-    >()
-    root.current?.traverse(object => {
-      if (!(object instanceof Mesh)) return
-      for (const material of Array.isArray(object.material)
-        ? object.material
-        : [object.material]) {
-        const color =
-          'color' in material && material.color instanceof Color
-            ? material.color
-            : undefined
-        originals.set(material, {
-          opacity: material.opacity,
-          transparent: material.transparent,
-          color: color?.clone()
-        })
-        material.opacity = 0.5
-        material.transparent = true
-        material.needsUpdate = true
-      }
-    })
+    if (root.current != null && figureMotion == null)
+      paint(root.current, own, player.suppressed === true ? DIMMED : 1, 1)
     invalidate()
-    return () => {
-      for (const [material, before] of originals) {
-        material.opacity = before.opacity
-        material.transparent = before.transparent
-        if (
-          before.color != null &&
-          'color' in material &&
-          material.color instanceof Color
-        )
-          material.color.copy(before.color)
-        material.needsUpdate = true
-      }
-    }
-  }, [player.suppressed, invalidate])
+  }, [player.suppressed, figureMotion, own, invalidate])
   const shirt = uniformColor(player)
   const moving = useRef(false)
   const motionId = player.motion?.id
@@ -164,11 +181,21 @@ export function Player({
     // Only a frame that leaves the command unfinished continues it.
     moving.current = activeMotionTime && motion != null && !arrived
     if (root.current == null || body.current == null) return
+    const look = figureMotion?.look(figure, player)
     root.current.position.set(
-      player.position.x,
+      look?.x ?? player.position.x,
       TERRAIN.players,
-      player.position.z
+      look?.z ?? player.position.z
     )
+    if (look != null) {
+      const strength = look.shown * (1 - (1 - DIMMED) * look.dimmed)
+      const number = look.shown * (1 - look.dimmed)
+      const key = `${strength} ${number}`
+      // While he is not whole, a part he has just been given is painted too.
+      if (key !== painted.current || strength < 1)
+        paint(root.current, own, strength, number)
+      painted.current = key
+    }
     body.current.visible = player.pose?.athlete == null
     body.current.rotation.y = player.heading
     const running = player.pose?.run ?? Math.min(1, player.speed / 5)
@@ -235,7 +262,7 @@ export function Player({
   }, [x, z, invalidate])
   return (
     <PlayerBody
-      id={player.id}
+      name={leaving ? `leaving-${player.id}` : `player-${player.id}`}
       start={placed.current}
       shirt={shirt}
       fabric={fabric}
@@ -267,7 +294,7 @@ interface PlayerParts {
 }
 
 interface PlayerBodyProps {
-  id: string
+  name: string
   /** Where he stood when first drawn; `Player` moves him from there. */
   start: { x: number; z: number }
   shirt: string
@@ -294,7 +321,7 @@ function samePlayerBody(a: PlayerBodyProps, b: PlayerBodyProps): boolean {
 }
 
 const PlayerBody = React.memo(function PlayerBody({
-  id,
+  name,
   start,
   shirt,
   fabric,
@@ -320,7 +347,7 @@ const PlayerBody = React.memo(function PlayerBody({
   return (
     <>
       <group
-        name={`player-${id}`}
+        name={name}
         ref={root}
         position={[start.x, TERRAIN.players, start.z]}
       >

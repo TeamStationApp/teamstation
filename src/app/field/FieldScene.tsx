@@ -41,6 +41,7 @@ import {
 } from './fieldModel'
 import { fieldPalette as p } from './fieldPalette'
 import type { FieldCanvasProps } from './fieldTypes'
+import { FigureMotion } from './figureMotion'
 import { frameThrottle } from './frameThrottle'
 import {
   inArcGrabArea,
@@ -57,12 +58,7 @@ import {
 } from './movePreview'
 import { BallWarmup, PlayAnimation } from './PlayAnimation'
 import { Player } from './Player'
-import {
-  figureKeys,
-  hasPlayerLabel,
-  nameplateContains,
-  projectPlayerLabel
-} from './playerPresentation'
+import { nameplateContains, projectPlayerLabel } from './playerPresentation'
 import { PlayerShadows } from './PlayerShadows'
 import { relativeLandingPointer } from './relativeLanding'
 import { scoreboardBounds } from './scoreboardBounds'
@@ -79,6 +75,8 @@ export type FieldSceneProps = FieldCanvasProps & {
    * keeps the bounded step of every frame.
    */
   activeMotionTime?: boolean
+  /** Figures and plates that change places fade there instead of travelling. */
+  reducedMotion?: boolean
 }
 
 /** Scene is renderer-independent. Only the canvas adapter owns browser APIs. */
@@ -111,26 +109,36 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
   const boundsKey = useRef('')
   const catcherRect = useRef<ScreenRect | null>(null)
   const baseKey = useRef('')
+  const [motion] = useState(() => new FigureMotion())
+  /** Counts the figures that have faded out, each to be drawn no more. */
+  const [left, setLeft] = useState(0)
+  // After a presentation has placed its players, and before they walk.
+  useFrame((_, dt) => {
+    const gone = motion.step(dt, {
+      reducedMotion: callbacks.current.reducedMotion === true,
+      follows: id =>
+        drag.current?.id === id ||
+        runnerDrag.current?.chain?.some(pushed => pushed.id === id) === true
+    })
+    if (gone) setLeft(count => count + 1)
+  }, -0.5)
   useFrame(() => {
     const report = callbacks.current.onNameplates
     if (report != null && camera instanceof PerspectiveCamera)
       report(
-        callbacks.current.players
-          .filter(
-            player => player.suppressed !== true && hasPlayerLabel(player)
+        motion.plates(callbacks.current.players, player =>
+          projectPlayerLabel(
+            player,
+            camera,
+            size.width,
+            size.height,
+            cardBottom.current,
+            undefined,
+            callbacks.current.frame?.cardInterval
           )
-          .map(player =>
-            projectPlayerLabel(
-              player,
-              camera,
-              size.width,
-              size.height,
-              cardBottom.current,
-              undefined,
-              callbacks.current.frame?.cardInterval
-            )
-          )
+        )
       )
+    if (motion.active()) invalidate()
     if (callbacks.current.onBaseProjection != null) {
       const value = projectBases(camera, size.width, size.height)
       const key = JSON.stringify(value)
@@ -391,6 +399,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
       const hit = runnerTargetAt(runner.view, pointer)
       if (hit == null) {
         if (event.ray.intersectPlane(ground, point) == null) return
+        const retreated = runner.view.to < runner.view.from
         runner.view = runnerDragView(
           runner.id,
           runner.view.from,
@@ -402,6 +411,9 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
           props.interaction?.advanceIds == null ||
             props.interaction.advanceIds.includes(runner.id)
         )
+        // A retreat starts, and ends, halfway between the bases.
+        if (runner.view.to < runner.view.from !== retreated)
+          motion.leap(runner.id)
       }
       runner.view.safeDisabled = props.runnerSafeError?.(
         runner.id,
@@ -472,11 +484,12 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
   useFrame(() => {
     if (drag.current != null) invalidate()
   })
-  const figures = useMemo(() => {
-    const drawn = players.filter(player => player.emptyPosition !== true)
-    const keys = figureKeys(drawn)
-    return drawn.map((player, index) => ({ player, key: keys[index] }))
-  }, [players])
+  const figures = useMemo(
+    () => motion.figures(players),
+    // `left` says a figure has finished leaving.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [motion, players, left]
+  )
   const eligible = players.filter(player =>
     props.interaction != null
       ? props.interaction.gestures.includes('place') &&
@@ -509,17 +522,34 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     event.stopPropagation()
     picker.ray.copy(event.ray)
     picker.camera = camera
-    const roots = eligible
-      .map(player => scene.getObjectByName(`player-${player.id}`))
-      .filter((object): object is Object3D => object != null)
-    scene.updateMatrixWorld(true)
-    const hits = picker.intersectObjects(roots, true)
-    let object: Object3D | undefined = hits[0]?.object
-    while (
-      object != null &&
-      !eligible.some(player => object?.name === `player-${player.id}`)
-    )
-      object = object.parent ?? undefined
+    const bodies = eligible.flatMap(player => {
+      const root = scene.getObjectByName(`player-${player.id}`)
+      return root == null
+        ? []
+        : [{ player, root, x: root.position.x, z: root.position.z }]
+    })
+    const bodyHit = (): FieldPlayer | undefined => {
+      scene.updateMatrixWorld(true)
+      const hits = picker.intersectObjects(
+        bodies.map(body => body.root),
+        true
+      )
+      let object: Object3D | null = hits[0]?.object ?? null
+      while (object != null) {
+        const root = object
+        const body = bodies.find(one => one.root === root)
+        if (body != null) return body.player
+        object = object.parent
+      }
+      return undefined
+    }
+    // A body is pressed where the game has its player, though he may still be
+    // drawn on his way there. The next frame draws him on his way again.
+    for (const { player, root } of bodies) {
+      root.position.x = player.position.x
+      root.position.z = player.position.z
+    }
+    const pressed = bodyHit()
     let nearest: FieldPlayer | undefined =
       camera instanceof PerspectiveCamera
         ? eligible.find(
@@ -537,7 +567,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
               )
           )
         : undefined
-    nearest ??= eligible.find(player => object?.name === `player-${player.id}`)
+    nearest ??= pressed
     if (nearest == null && camera instanceof PerspectiveCamera) {
       const pointerX = (event.pointer.x * 0.5 + 0.5) * size.width
       const pointerY = (0.5 - event.pointer.y * 0.5) * size.height
@@ -569,6 +599,12 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
         }
       }
     }
+    for (const { root, x, z } of bodies) {
+      root.position.x = x
+      root.position.z = z
+    }
+    // Nobody is there: whoever is drawn there, on his way elsewhere.
+    if (nearest == null && motion.active()) nearest = bodyHit()
     const player = nearest
     if (player == null) return
     if (props.tapIds?.includes(player.id) === true) {
@@ -1024,9 +1060,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
         scoreboard={props.scoreboard}
         teams={props.teams}
       />
-      <PlayerShadows
-        players={players.filter(player => player.emptyPosition !== true)}
-      />
+      <PlayerShadows figures={figures} motion={motion} />
       <BallWarmup
         onDrawn={() => {
           // After that frame's render, which follows its frame callbacks.
@@ -1116,15 +1150,19 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
         <planeGeometry />
         <meshBasicMaterial visible={false} />
       </mesh>
-      {figures.map(({ player, key }) => (
+      {figures.map(({ player, key, leaving }) => (
         <Player
           key={key}
+          figure={key}
+          motion={motion}
+          leaving={leaving}
           player={player}
           fabric={textures.cloth}
           onMovementComplete={props.onMovementComplete}
           activeMotionTime={props.activeMotionTime}
-          paused={props.presentationPaused}
+          paused={props.presentationPaused === true || leaving}
           selected={
+            !leaving &&
             preview?.id === player.id &&
             eligible.some(item => item.id === player.id)
           }

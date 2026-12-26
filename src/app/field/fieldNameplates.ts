@@ -32,27 +32,32 @@ function plateLine(
   line.style.fontWeight = '400'
   return line
 }
-/** DOM nameplates sit over the canvas in CSS pixels, so the type is the display's own. */
+/**
+ * DOM nameplates sit over the canvas in CSS pixels, so the type is the display's own.
+ * Each is found by its plate's key (`data-plate`). `data-nameplate` names the
+ * player on his plate alone, never on one that is fading out.
+ */
 export function syncFieldNameplates(
   host: HTMLElement,
   plates: NameplatePlacement[]
 ): void {
-  const live = new Set(plates.map(plate => plate.id))
+  const keyOf = (plate: NameplatePlacement): string => plate.key ?? plate.id
+  const drawn = new Set(plates.map(keyOf))
   for (const child of Array.from(host.children)) {
-    const id = child.getAttribute('data-nameplate')
-    if (id == null || !live.has(id)) child.remove()
+    const key = child.getAttribute('data-plate')
+    if (key == null || !drawn.has(key)) child.remove()
   }
   for (const plate of plates) {
     let node: HTMLElement | null = null
     for (const child of Array.from(host.children)) {
-      if (child.getAttribute('data-nameplate') === plate.id) {
+      if (child.getAttribute('data-plate') === keyOf(plate)) {
         node = child as HTMLElement
         break
       }
     }
     if (node == null) {
       node = document.createElement('div')
-      node.setAttribute('data-nameplate', plate.id)
+      node.setAttribute('data-plate', keyOf(plate))
       node.style.position = 'absolute'
       node.style.pointerEvents = 'none'
       node.style.boxSizing = 'border-box'
@@ -90,8 +95,17 @@ export function syncFieldNameplates(
     node.style.width = `${plate.width}px`
     node.style.height = `${plate.height}px`
     node.style.transform = `translate(${-plate.anchorX * 100}%, ${-plate.anchorY * 100}%)`
-    if (plate.position == null) node.removeAttribute('data-position')
+    if (plate.leaving === true) {
+      node.removeAttribute('data-nameplate')
+      node.setAttribute('aria-hidden', 'true')
+    } else {
+      node.setAttribute('data-nameplate', plate.id)
+      node.removeAttribute('aria-hidden')
+    }
+    if (plate.position == null || plate.leaving === true)
+      node.removeAttribute('data-position')
     else node.setAttribute('data-position', plate.position)
+    node.style.opacity = plate.opacity == null ? '' : String(plate.opacity)
     node.style.visibility = plate.visible ? 'visible' : 'hidden'
     node.style.backgroundColor = nameplateColor(plate)
     node.style.border = plate.emptyPosition === true ? '2px dashed #d65454' : ''

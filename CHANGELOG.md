@@ -65,6 +65,7 @@
 - changed: Scoring screen: sheets, menus, questions and the roster editor's cards slide, grow, fade and make room as they open, change and close, instead of appearing and vanishing at once; with Reduce Motion on they cross-fade
 - changed: Home: More and Less, a refresh, and a game that starts or ends open and close their rows and cards smoothly, and what is below moves with them, instead of the page jumping; with Reduce Motion on they only fade
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
+- changed: Scoring field: a runner who is put back or sent back travels to his base, players and name plates fade as they come and go, and Safe and Out fade from one base to the next as a runner is dragged, instead of jumping; with Reduce Motion on they only fade. A new touch still answers at once
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups

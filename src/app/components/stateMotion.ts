@@ -15,33 +15,27 @@ import {
   ZoomOut
 } from 'react-native-reanimated'
 
+import {
+  easeOutCubic,
+  ENTER_MS,
+  EXIT_MS,
+  FRAME_CAP_MS,
+  MOVE_MS,
+  REDUCED_MS,
+  SHEET_ENTER_MS
+} from './motionTokens'
 import { useMotionPreference } from './useMotionPreference'
 
-/** How long a view takes to grow or fade in. */
-export const ENTER_MS = 220
-/** How long a view takes to leave: shorter than it took to come. */
-export const EXIT_MS = 160
-/** How long a sheet takes to slide up, as a modal's slide did. */
-export const SHEET_ENTER_MS = 250
-/** How long siblings take to move to their new places. */
-export const MOVE_MS = 220
-/** The cross-fade that stands in for spatial motion under Reduce Motion. */
-export const REDUCED_MS = 120
+export {
+  easeOutCubic,
+  ENTER_MS,
+  EXIT_MS,
+  MOVE_MS,
+  REDUCED_MS,
+  SHEET_ENTER_MS
+} from './motionTokens'
 
 const easeOut = Easing.out(Easing.cubic)
-
-/**
- * Cubic ease out for `withTiming`, held at its ends. On the web a timing
- * started late in a busy frame takes its start from the clock, and the next
- * frame's time can come before it: Reanimated then eases at a negative
- * time, and an ease out of a negative time runs backwards, so a view moved
- * the wrong way for a frame before easing where it was going.
- */
-export function easeOutCubic(t: number): number {
-  'worklet'
-  const x = t < 0 ? 0 : t > 1 ? 1 : t
-  return 1 - (1 - x) * (1 - x) * (1 - x)
-}
 
 /** Cubic ease in and out for `withTiming`, held at its ends likewise. */
 export function easeInOutCubic(t: number): number {
@@ -52,8 +46,6 @@ export function easeInOutCubic(t: number): number {
 
 /** One frame of a page or screen that keeps up, in milliseconds. */
 const FRAME_MS = 1000 / 60
-/** The most of an animation one frame may use up: 30 frames a second. */
-const FRAME_CAP_MS = 34
 
 /** What `steadyTiming` keeps between frames. */
 interface SteadyAnimation extends AnimationObject {

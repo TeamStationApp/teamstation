@@ -21,6 +21,9 @@ export function nameplateColor(plate: {
 export interface NameplateFace {
   fittedSize?: { width: number; height: number }
   emptyPosition?: boolean
+  /** Fading out, so out of assistive technology's reach. */
+  leaving?: boolean
+  /** The plate's key: its player's id, but for a second plate of his. */
   id: string
   name: string
   /** `#` plus the jersey, or empty. */
@@ -35,11 +38,13 @@ export interface NameplateSpot {
   x: number
   y: number
   visible: boolean
+  /** How much of the plate shows as it comes or goes; whole if unset. */
+  opacity?: number
 }
 
 export function nameplateFaces(plates: NameplatePlacement[]): NameplateFace[] {
   return plates.map(plate => ({
-    id: plate.id,
+    id: plate.key ?? plate.id,
     ...(plate.fitted === true
       ? { fittedSize: { width: plate.width, height: plate.height } }
       : {}),
@@ -47,6 +52,7 @@ export function nameplateFaces(plates: NameplatePlacement[]): NameplateFace[] {
     number: plate.number,
     color: nameplateColor(plate),
     ...(plate.emptyPosition === true ? { emptyPosition: true } : {}),
+    ...(plate.leaving === true ? { leaving: true } : {}),
     anchorX: plate.anchorX,
     anchorY: plate.anchorY
   }))
@@ -62,7 +68,12 @@ export function nameplateSpots(
 ): Record<string, NameplateSpot> {
   const spots: Record<string, NameplateSpot> = {}
   for (const plate of plates)
-    spots[plate.id] = { x: plate.x, y: plate.y, visible: plate.visible }
+    spots[plate.key ?? plate.id] = {
+      x: plate.x,
+      y: plate.y,
+      visible: plate.visible,
+      ...(plate.opacity == null ? {} : { opacity: plate.opacity })
+    }
   return spots
 }
 
@@ -81,6 +92,7 @@ export function sameSpots(
     const now = b[id]
     return (
       was?.visible === now.visible &&
+      was.opacity === now.opacity &&
       Math.abs(was.x - now.x) < 0.5 &&
       Math.abs(was.y - now.y) < 0.5
     )

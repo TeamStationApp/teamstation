@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { useBreakpoint } from '../components'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { fieldActivity } from './fieldActivity'
 import { syncFieldNameplates } from './fieldNameplates'
@@ -102,6 +103,7 @@ class RenderBoundary extends React.Component<
 }
 export function FieldCanvas(props: FieldCanvasProps): React.ReactElement {
   const phone = useBreakpoint() === 'phone'
+  const reducedMotion = useMotionPreference(true)
   // Retain the event host across asynchronous renderer startup and route exit.
   const [eventHost, setEventHost] = useState<HTMLDivElement | null>(null)
   const [mobileInput] = useState(
@@ -249,6 +251,7 @@ export function FieldCanvas(props: FieldCanvasProps): React.ReactElement {
             <FieldScene
               {...props}
               activeMotionTime
+              reducedMotion={reducedMotion}
               onNameplates={onNameplates}
               presentationPaused={props.presentationPaused === true || hidden}
               registerInterruption={registerInterruption}

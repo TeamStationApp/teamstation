@@ -3,14 +3,16 @@ import { useFrame } from '@react-three/fiber'
 import React, { useEffect, useMemo, useRef } from 'react'
 import { DataTexture, type InstancedMesh, LinearFilter, Object3D } from 'three'
 
-import type { FieldPlayer } from './fieldModel'
+import type { Figure, FigureMotion } from './figureMotion'
 import { TERRAIN } from './terrain'
 
 /** Moving contact shadows in one draw call; the stadium shadow map stays static. */
 export function PlayerShadows({
-  players
+  figures,
+  motion
 }: {
-  players: FieldPlayer[]
+  figures: readonly Figure[]
+  motion: FigureMotion
 }): React.ReactElement {
   const mesh = useRef<InstancedMesh>(null)
   const transform = useMemo(() => new Object3D(), [])
@@ -34,14 +36,12 @@ export function PlayerShadows({
   )
   useFrame(() => {
     if (mesh.current == null) return
-    players.forEach((player, i) => {
-      transform.position.set(
-        player.position.x + 0.5,
-        TERRAIN.players - 0.01,
-        player.position.z + 0.4
-      )
+    figures.forEach(({ key, player }, i) => {
+      const { x, z, shown } = motion.look(key, player)
+      transform.position.set(x + 0.5, TERRAIN.players - 0.01, z + 0.4)
       transform.rotation.set(-Math.PI / 2, 0, -0.35)
-      transform.scale.set(9, 6, 1)
+      // One texture draws them all, so one comes and goes by its size.
+      transform.scale.set(9 * shown, 6 * shown, 1)
       transform.updateMatrix()
       mesh.current?.setMatrixAt(i, transform.matrix)
     })
@@ -50,7 +50,7 @@ export function PlayerShadows({
   return (
     <instancedMesh
       ref={mesh}
-      args={[undefined, undefined, players.length]}
+      args={[undefined, undefined, figures.length]}
       frustumCulled={false}
       renderOrder={1}
     >

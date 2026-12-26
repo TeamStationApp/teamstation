@@ -10,6 +10,7 @@ import React, {
 import { PanResponder, PixelRatio, StyleSheet, View } from 'react-native'
 
 import { useBreakpoint } from '../components'
+import { useMotionPreference } from '../components/useMotionPreference'
 import {
   createRelay,
   frameSetter,
@@ -18,7 +19,7 @@ import {
 } from './fieldPropsRelay'
 import { FieldRenderScale } from './FieldRenderScale'
 import { fieldRenderBox } from './fieldResolution'
-import { FieldScene } from './FieldScene'
+import { FieldScene, type FieldSceneProps } from './FieldScene'
 import { fieldTouchHandlers, type FieldTouchTarget } from './fieldTouches'
 import type { FieldCanvasProps } from './fieldTypes'
 import { FieldNameplates, useFieldNameplates } from './NativeNameplates'
@@ -58,12 +59,15 @@ export function FieldCanvas(props: FieldCanvasProps): React.ReactElement {
   }, [presentation, onPresentationDone])
   const phone = useBreakpoint() === 'phone'
   const [layout, setLayout] = useState<{ width: number; height: number }>()
-  const [relay] = useState(() => createRelay(props))
+  const reducedMotion = useMotionPreference(true)
+  const [relay] = useState(() =>
+    createRelay<FieldSceneProps>({ ...props, reducedMotion })
+  )
   // The scene takes the screen's props on the frame after, not in the task
   // that rendered the screen (`frameSetter`).
   const [setter] = useState(() => frameSetter(relay))
   useLayoutEffect(() => {
-    setter.set(props)
+    setter.set({ ...props, reducedMotion })
   })
   useEffect(
     () => () => {
@@ -151,7 +155,7 @@ function RelayedScene({
   relay,
   onNameplates
 }: {
-  relay: Relay<FieldCanvasProps>
+  relay: Relay<FieldSceneProps>
   onNameplates: (plates: NameplatePlacement[]) => void
 }): React.ReactElement {
   const relayed = useRelay(relay)
