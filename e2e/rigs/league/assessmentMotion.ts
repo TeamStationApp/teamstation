@@ -231,8 +231,9 @@ export async function boxOf(
 
 /**
  * Holds every request whose URL `pattern` matches (a CDP Fetch pattern)
- * until `release` lets them go on, or `fail` answers them with a 500. With
- * `method`, only requests of it: a write shares its URL with the page's poll.
+ * until `release` lets them go on, `answer` answers them with a 200, or `fail`
+ * with a 500. With `method`, only requests of it: a write shares its URL with
+ * the page's poll.
  */
 export async function holdRequests(
   web: WebSession,
@@ -242,6 +243,7 @@ export async function holdRequests(
   /** Waits until at least one request is held. */
   caught: () => Promise<void>
   release: () => Promise<void>
+  answer: (body: unknown) => Promise<void>
   fail: (message: string) => Promise<void>
   stop: () => Promise<void>
 }> {
@@ -260,6 +262,15 @@ export async function holdRequests(
   await cdp.send('Fetch.enable', {
     patterns: [{ urlPattern: pattern, requestStage: 'Request' }]
   })
+  const fulfil = async (responseCode: number, body: unknown): Promise<void> => {
+    for (const requestId of held.splice(0))
+      await cdp.send('Fetch.fulfillRequest', {
+        requestId,
+        responseCode,
+        responseHeaders: [{ name: 'content-type', value: 'application/json' }],
+        body: Buffer.from(JSON.stringify(body)).toString('base64')
+      })
+  }
   return {
     caught: async () => {
       for (let wait = 0; held.length === 0; wait++) {
@@ -271,19 +282,11 @@ export async function holdRequests(
       for (const requestId of held.splice(0))
         await cdp.send('Fetch.continueRequest', { requestId })
     },
+    answer: async (body: unknown) => {
+      await fulfil(200, body)
+    },
     fail: async (message: string) => {
-      const body = Buffer.from(
-        JSON.stringify({ error: { code: 'internal', message } })
-      ).toString('base64')
-      for (const requestId of held.splice(0))
-        await cdp.send('Fetch.fulfillRequest', {
-          requestId,
-          responseCode: 500,
-          responseHeaders: [
-            { name: 'content-type', value: 'application/json' }
-          ],
-          body
-        })
+      await fulfil(500, { error: { code: 'internal', message } })
     },
     stop: async () => {
       for (const requestId of held.splice(0))

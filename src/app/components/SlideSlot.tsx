@@ -16,6 +16,8 @@ import { useMotionPreference } from './useMotionPreference'
 /** How long the slot takes to open, and the shorter way closed. */
 const SHOW_MS = 200
 const HIDE_MS = 160
+/** How long a held height takes to change: as long as a `Reveal`'s box. */
+const HELD_MS = 220
 
 export interface SlideSlotProps {
   /** On, it slides open; off, it slides closed. */
@@ -37,6 +39,13 @@ export interface SlideSlotProps {
    * child, open or closed.
    */
   height?: number
+  /**
+   * The height it has while this is given, open or closed, and only its width
+   * slides: for a row whose height something else keeps up, or soon will. At
+   * least the child's own at once, it eases to any other, and left out again,
+   * the height goes as it does with the width.
+   */
+  heldHeight?: number
   /** Its left margin once open: below 0, it lies over what is before it. */
   openMargin?: number
   /**
@@ -46,6 +55,11 @@ export interface SlideSlotProps {
   progress?: SharedValue<number>
   /** Where it sits across its row, for a child that sits at the row's top. */
   alignSelf?: 'flex-start' | 'center'
+  /**
+   * It is the last in its row: with Reduce Motion on, its child fades out
+   * where it stood, over what takes its place, rather than going at once.
+   */
+  atRowEnd?: boolean
   children: React.ReactNode
 }
 
@@ -62,9 +76,11 @@ export function SlideSlot({
   width,
   gapBefore = 0,
   height,
+  heldHeight,
   openMargin = 0,
   progress: hostProgress,
   alignSelf,
+  atRowEnd = false,
   children
 }: SlideSlotProps): React.ReactElement {
   const reduced = useMotionPreference(true)
@@ -72,6 +88,8 @@ export function SlideSlot({
   const ownProgress = useSharedValue(shown ? 1 : 0)
   const progress = hostProgress ?? ownProgress
   const opacity = useSharedValue(shown ? 1 : 0)
+  const goal = heldHeight ?? (shown ? (height ?? 0) : 0)
+  const tall = useSharedValue(goal)
   const [drawn, setDrawn] = useState(shown)
   if (shown && !drawn) setDrawn(true)
   useEffect(() => {
@@ -93,14 +111,28 @@ export function SlideSlot({
     progress.value = withTiming(target, timing, done)
     opacity.value = withTiming(target, timing)
   }, [shown, reduced, progress, opacity])
+  const held = heldHeight != null
+  useEffect(() => {
+    if (reduced) {
+      tall.value = goal
+      return
+    }
+    if (held && height != null && tall.value < height) tall.value = height
+    tall.value = withTiming(goal, {
+      duration: held ? HELD_MS : shown ? SHOW_MS : HIDE_MS,
+      easing: SIZE_EASE,
+      reduceMotion: ReduceMotion.Never
+    })
+  }, [goal, held, height, shown, reduced, tall])
   const outOfReach = useLeavingCopy(!shown)
+  const fadesInPlace = reduced && atRowEnd
   const style = useAnimatedStyle(() => ({
     width: width == null ? 'auto' : width * progress.value,
-    height: height == null ? 'auto' : height * progress.value,
+    height: height == null ? 'auto' : tall.value,
     marginLeft: openMargin * progress.value - gapBefore * (1 - progress.value),
     opacity: opacity.value,
     // Open and at rest it clips nothing, such as the child's focus ring.
-    overflow: progress.value === 1 ? 'visible' : 'hidden'
+    overflow: progress.value === 1 || fadesInPlace ? 'visible' : 'hidden'
   }))
   return (
     <Animated.View
@@ -110,9 +142,25 @@ export function SlideSlot({
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
-      style={[{ alignSelf }, style]}
+      style={[
+        { alignSelf },
+        style,
+        // At its new size in the frame that shows or hides it.
+        reduced && {
+          width: width == null ? undefined : shown ? width : 0,
+          height: height == null ? undefined : goal,
+          marginLeft: shown ? openMargin : -gapBefore
+        }
+      ]}
     >
-      <View style={{ width, height }}>{drawn && children}</View>
+      <View
+        style={[
+          { width, height },
+          fadesInPlace && !shown && width != null && { marginLeft: -width }
+        ]}
+      >
+        {drawn && children}
+      </View>
     </Animated.View>
   )
 }
