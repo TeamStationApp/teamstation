@@ -45,6 +45,7 @@ import {
   openRun
 } from '../../test/leagueRunWorld'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
+import { lockPlayerEdits } from '../admin/people'
 import * as advisoryLocks from '../db/advisoryLocks'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -52,6 +53,7 @@ import { type Database, makePool } from '../db/database'
 import { makeNonce } from '../dev/fixtures/accounts'
 import { NODE_SETTINGS } from '../dev/fixtures/nodeSettings'
 import { runPackedLeague } from '../dev/fixtures/packedLeague'
+import { swapGameSides } from '../games/swapSides'
 import { decideGameRequest } from '../schedule/gameApprovals'
 import { createTeam } from '../teams/createTeam'
 import { insertUser } from '../users/insertUser'
@@ -3052,6 +3054,95 @@ describe('publishing a run of several leagues', function () {
       expect(each.counts_in_both).equals(true)
     }
     expect(await listed(w, 'westside')).deep.equals([])
+  })
+
+  it('lists a published game with the sides it was last given, and places one between two leagues again in both their divisions', async () => {
+    const w = await world('swapped', { leagues: ['Westside', 'Eastside'] })
+    const { ids, db } = w
+    await publishPreview(db, w.actor, w.previewId, 0, w.clock)
+    const swapped = async (
+      divisionId: string,
+      crossDivisionId: string | null
+    ): Promise<{ home: string; away: string }> => {
+      const game = await db
+        .selectFrom('games')
+        .selectAll()
+        .where('division_id', '=', divisionId)
+        .where(
+          'cross_division_id',
+          crossDivisionId == null ? 'is' : '=',
+          crossDivisionId
+        )
+        .orderBy('id')
+        .executeTakeFirstOrThrow()
+      await atomic(db, async trx => {
+        await lockPlayerEdits(trx)
+        await swapGameSides(trx, game.id)
+      })
+      await db
+        .updateTable('games')
+        .set({ status: 'cancelled', cancellation_reason: 'rainout' })
+        .where('id', '=', game.id)
+        .execute()
+      return { home: game.away_team_id, away: game.home_team_id }
+    }
+    // A division's own game changes sides within it.
+    const own = await swapped(ids.westsideCurrentMinors, null)
+    const [westside] = await gamesToReschedule(
+      db,
+      [ids.westsideLeague],
+      w.clock
+    )
+    expect(westside).deep.include({
+      divisionId: ids.westsideCurrentMinors,
+      homeTeamId: own.home,
+      awayTeamId: own.away,
+      crossover: null
+    })
+    // A crossover goes to its new home team's division, in the other league.
+    const across = await swapped(
+      ids.westsideCurrentMajors,
+      ids.eastsideCurrentMajors
+    )
+    expect(await listed(w, 'westside')).deep.equals([ids.westsideCurrentMinors])
+    const [eastside] = await gamesToReschedule(
+      db,
+      [ids.eastsideLeague],
+      w.clock
+    )
+    expect(eastside).deep.include({
+      divisionId: ids.eastsideCurrentMajors,
+      homeTeamId: across.home,
+      awayTeamId: across.away,
+      crossover: {
+        crossDivisionId: ids.westsideCurrentMajors,
+        countsInBoth: true
+      }
+    })
+    const previewId = await build(w, 'eastside', {
+      mode: 'partial',
+      existing: 'replace',
+      teamIds: [across.home, across.away],
+      run: runOf(ids, ['eastside', 'westside'])
+    })
+    await publishPreview(db, w.actor, previewId, 0, w.clock)
+    const placed = await publishedGames(db, previewId)
+    expect(placed.length).greaterThan(0)
+    for (const each of placed)
+      expect(each).includes(
+        each.home_team_id === across.home
+          ? {
+              division_id: ids.eastsideCurrentMajors,
+              cross_division_id: ids.westsideCurrentMajors,
+              counts_in_both: true
+            }
+          : {
+              division_id: ids.westsideCurrentMajors,
+              cross_division_id: ids.eastsideCurrentMajors,
+              counts_in_both: true
+            }
+      )
+    expect(await listed(w, 'eastside')).deep.equals([])
   })
 
   it('settles only the games it places again when it recalculates just some teams of another league', async () => {
