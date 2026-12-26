@@ -192,10 +192,11 @@ export function attachHls(
   // it is stopped again by the player it replaces, whose last word is that it
   // has stopped. It counts as failed until then, so the live watch loads again
   // a load that says nothing; one that fails is the ladder's, which can be a
-  // second load when no picture follows the error within its wait.
+  // second load when no picture follows the error within its wait. One that
+  // came back paused is loaded again as it stands, and nothing plays it.
   if (singleLive) {
-    handle.onUnseen = () => {
-      if (!intent.wantsToPlay()) return
+    handle.onUnseen = stands => {
+      if (!stands && !intent.wantsToPlay()) return
       session?.recovery('stall_reload')
       restartedAt = Date.now()
       failedAt = handle.currentTime

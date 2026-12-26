@@ -7,6 +7,7 @@ import Video, {
 } from 'react-native-video'
 
 import { nativeSource } from './nativeSource'
+import { handleState, sendProbe } from './returnProbe'
 import { NativeVideoHandle } from './nativeVideoHandle'
 import { SLOW_RATE } from './slowMotion'
 import {
@@ -116,6 +117,27 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
       watching.remove()
     }
   }, [handle])
+
+  const sourceRef = useRef(source)
+  sourceRef.current = source
+  const probe = (kind: string, data: Record<string, unknown> = {}): void => {
+    sendProbe(sourceRef.current, kind, { ...data, lv: live, pr: primary })
+  }
+  const probeRef = useRef(probe)
+  probeRef.current = probe
+  useEffect(() => {
+    const tick = setInterval(() => {
+      probeRef.current('state', handleState(handle))
+    }, 1000)
+    const app = AppState.addEventListener('change', state => {
+      probeRef.current(`app-${state}`, handleState(handle))
+    })
+    return () => {
+      clearInterval(tick)
+      app.remove()
+    }
+  }, [handle])
+  const lastProgress = useRef(0)
 
   // Handed up once, and taken back when this goes. `onHandle` is the same
   // callback the web file calls with the `<video>` element, so the screens
@@ -229,15 +251,40 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
       // player, and the handle plays it on the return (`appReturned`).
       playWhenInactive
       onExternalPlaybackChange={event => {
+        probe('external', { is: event.isExternalPlaybackActive })
         handle.external = event.isExternalPlaybackActive
       }}
       viewType={Platform.OS === 'android' ? ViewType.TEXTURE : undefined}
-      onLoadStart={handle.handleLoadStart}
-      onLoad={handle.handleLoad}
-      onProgress={handle.handleProgress}
-      onSeek={handle.handleSeek}
-      onPlaybackStateChanged={handle.handlePlaybackState}
-      onBuffer={handle.handleBuffer}
+      onLoadStart={(event: any) => {
+        probe('loadStart', {  })
+        ;(handle.handleLoadStart as any)(event)
+      }}
+      onLoad={(event: any) => {
+        probe('load', { dur: event?.duration, at: event?.currentTime })
+        ;(handle.handleLoad as any)(event)
+      }}
+      onProgress={event => {
+        if (Date.now() - lastProgress.current >= 1000) {
+          lastProgress.current = Date.now()
+          probe('progress', {
+            at: event.currentTime,
+            pl: event.playableDuration
+          })
+        }
+        handle.handleProgress(event)
+      }}
+      onSeek={(event: any) => {
+        probe('seek', { at: event?.currentTime, to: event?.seekTime })
+        ;(handle.handleSeek as any)(event)
+      }}
+      onPlaybackStateChanged={(event: any) => {
+        probe('playing', { is: event?.isPlaying, sk: event?.isSeeking })
+        ;(handle.handlePlaybackState as any)(event)
+      }}
+      onBuffer={(event: any) => {
+        probe('buffer', { is: event?.isBuffering })
+        ;(handle.handleBuffer as any)(event)
+      }}
       // For the playback telemetry's heartbeat: ExoPlayer's line throughput
       // estimate, or AVPlayer's declared bitrate of the variant it plays.
       reportBandwidth
@@ -249,11 +296,20 @@ export function VideoViewNative(props: VideoViewProps): React.ReactElement {
       }
       // iOS's half of `buffer`; AVPlayer decides for itself when to start.
       preferredForwardBufferDuration={forwardBufferSec(buffer)}
-      onReadyForDisplay={handle.handleReadyForDisplay}
+      onReadyForDisplay={(event: any) => {
+        probe('readyForDisplay', {  })
+        ;(handle.handleReadyForDisplay as any)(event)
+      }}
       onVideoTracks={handle.handleVideoTracks}
       onAspectRatio={handle.handleAspectRatio}
-      onEnd={handle.handleEnd}
-      onError={handle.handleError}
+      onEnd={(event: any) => {
+        probe('end', {  })
+        ;(handle.handleEnd as any)(event)
+      }}
+      onError={(event: any) => {
+        probe('error', { code: event?.error?.code, dom: event?.error?.domain })
+        ;(handle.handleError as any)(event)
+      }}
     />
   )
 }

@@ -123,6 +123,21 @@ export const RUN_ON_MS = 3000
  */
 export const UNSEEN_MS = 1000
 
+/**
+ * How long a paused live picture may be back in front before AVPlayer says
+ * that it has a picture to show. A healthy one said so within 1.3 s; one that
+ * came back black never did, and a paused player reports no time to tell by.
+ */
+export const PAUSED_UNSEEN_MS = 3000
+
+/**
+ * How long after the app went out of sight AVPlayer's first word that it has a
+ * picture is still about the leaving. It says so once on the way out, about
+ * 0.1 s after, and again on the way back: on a quick return within 30 ms of
+ * the first, so the two are told apart by their order, not by their times.
+ */
+export const LEAVE_READY_MS = 500
+
 /** How far past what it could have played a report still carries on. */
 const RUN_SLACK_SEC = 1
 
@@ -203,10 +218,11 @@ export class NativeVideoHandle implements VideoHandle {
   /** Handed to `attachHls.native.ts`, which decides what to do about it. */
   onError: ((error: OnVideoErrorData) => void) | null = null
   /**
-   * It plays on after the app's return and has shown nothing: told once a
+   * It is back after the app's return and has shown nothing: told once a
    * return at most, with `currentTime` put back to where it came back.
+   * `stands`: it was left paused, and stays so.
    */
-  onUnseen: (() => void) | null = null
+  onUnseen: ((stands: boolean) => void) | null = null
   /** Which phone player this is, for the playback telemetry. */
   engine: 'avplayer' | 'exoplayer' = 'avplayer'
   /** The player's last error, for the playback telemetry to bucket. */
@@ -368,6 +384,15 @@ export class NativeVideoHandle implements VideoHandle {
   /** Back from the background unstopped: due after all if the stop yet comes. */
   private pictureDueIfStopped = false
 
+  /** The wait for a picture that came back paused, until it is settled. */
+  private pausedUnseen: ReturnType<typeof setTimeout> | undefined
+
+  /** When the app went out of sight, until AVPlayer's word about that. */
+  private hiddenAt: number | null = null
+
+  /** When AVPlayer last said it had a picture, its word on leaving aside. */
+  private readyAt: number | null = null
+
   /** When and where it was first seen playing with its picture still due. */
   private unseen: { at: number; sec: number } | null = null
 
@@ -411,6 +436,7 @@ export class NativeVideoHandle implements VideoHandle {
     // inheriting a stale position or a stale `readyState` would let a seek be
     // issued against a player that has not loaded anything.
     if (player == null) {
+      this.dropPausedWait()
       this.onOtherScreen = false
       this.reset()
     }
@@ -465,7 +491,11 @@ export class NativeVideoHandle implements VideoHandle {
     }
     this.leftAt ??= this.clock()
     this.expectPicture(null)
-    if (background) this.outOfSight = true
+    if (background && !this.outOfSight) {
+      this.outOfSight = true
+      this.hiddenAt = this.clock()
+      this.readyAt = null
+    }
     if (this.onOtherScreen) return
     this.markIfPlaying()
     if (this.props.paused && !this.interrupted) this.keepPausedPlace()
@@ -502,16 +532,15 @@ export class NativeVideoHandle implements VideoHandle {
   appReturned(): void {
     if (this.leftAt == null) return
     this.leftAt = null
-    // Only AVPlayer comes back black, and a grid owns its tiles. A paused
-    // picture is not waited for, now or when it is played.
+    // Only AVPlayer comes back black, and a grid owns its tiles.
     if (
       this.outOfSight &&
       this.engine === 'avplayer' &&
       this.playsOnReturn &&
-      !this.onOtherScreen &&
-      (this.interrupted || !this.paused)
+      !this.onOtherScreen
     ) {
-      if (this.stoppedSinceLeft) this.expectPictureHere()
+      if (!this.interrupted && this.paused) this.waitForPausedPicture()
+      else if (this.stoppedSinceLeft) this.expectPictureHere()
       else this.pictureDueIfStopped = true
     }
     this.outOfSight = false
@@ -529,9 +558,34 @@ export class NativeVideoHandle implements VideoHandle {
 
   /** A picture is due from `sec` on, or, for null, none is any more. */
   private expectPicture(sec: number | null): void {
+    this.dropPausedWait()
     this.pictureDueSec = sec
     this.pictureDueIfStopped = false
     this.unseen = null
+  }
+
+  /**
+   * Back paused: a paused player reports nothing as time goes by, so the wait
+   * for its picture is a timer. AVPlayer can say it has one just before the
+   * app is told that it is back.
+   */
+  private waitForPausedPicture(): void {
+    if (this.onUnseen == null || !this.hasLoaded || this.failed) return
+    if (
+      this.readyAt != null &&
+      this.clock() - this.readyAt <= RETURN_REPORT_MS
+    ) {
+      return
+    }
+    this.pausedUnseen = setTimeout(() => {
+      this.pausedUnseen = undefined
+      if (this.props.paused) this.onUnseen?.(true)
+    }, PAUSED_UNSEEN_MS)
+  }
+
+  private dropPausedWait(): void {
+    if (this.pausedUnseen != null) clearTimeout(this.pausedUnseen)
+    this.pausedUnseen = undefined
   }
 
   /** A progress report at `sec`: is it playing on with its picture still due? */
@@ -551,7 +605,7 @@ export class NativeVideoHandle implements VideoHandle {
     this.time = place
     this.timeAt = now
     this.placeMark(this.absence, place)
-    this.onUnseen()
+    this.onUnseen(false)
     this.heldForPicture = this.props.paused
   }
 
@@ -686,6 +740,7 @@ export class NativeVideoHandle implements VideoHandle {
     this.time = next
     this.timeAt = this.clock()
     this.strayed = false
+    this.dropPausedWait()
     if (this.pictureDueSec != null) this.expectPicture(next)
     // Where it is put is the place now. Before the first load there is none.
     if (this.hasLoaded) {
@@ -818,6 +873,7 @@ export class NativeVideoHandle implements VideoHandle {
       this.markInterrupted()
       return
     }
+    this.dropPausedWait()
     this.playerStop = null
     this.stoppedItselfAt = null
     const { strayed } = this
@@ -907,6 +963,7 @@ export class NativeVideoHandle implements VideoHandle {
    * one it holds opens nothing and says nothing, and changes nothing here.
    */
   handleLoadStart = (): void => {
+    this.dropPausedWait()
     this.advance('loadStart')
   }
 
@@ -1138,6 +1195,11 @@ export class NativeVideoHandle implements VideoHandle {
   }
 
   handleReadyForDisplay = (): void => {
+    const now = this.clock()
+    const leaving =
+      this.hiddenAt != null && now - this.hiddenAt <= LEAVE_READY_MS
+    this.hiddenAt = null
+    if (!leaving) this.readyAt = now
     this.expectPicture(null)
     this.rebase()
     this.failed = false

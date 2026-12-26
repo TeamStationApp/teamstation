@@ -1,11 +1,13 @@
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import type { OnSeekData, VideoRef } from 'react-native-video'
 
 import {
+  LEAVE_READY_MS,
   LEAVE_REPORT_MS,
   MAX_INTERPOLATION_MS,
   NativeVideoHandle,
+  PAUSED_UNSEEN_MS,
   RETURN_REPORT_MS,
   RUN_ON_MS,
   SEEKABLE_QUIET_MS,
@@ -2025,6 +2027,218 @@ describe('NativeVideoHandle when the app leaves and comes back', function () {
     handle.currentTime = 50
     handle.handleBuffer({ isBuffering: true })
     expect(handle.leftOffSec).equals(50)
+  })
+
+  describe('and a paused picture has none (U41)', function () {
+    const real = { setTimeout, clearTimeout }
+    let timers: Array<{ run: () => void; ms: number }> = []
+
+    beforeEach(function () {
+      timers = []
+      globalThis.setTimeout = ((run: () => void, ms: number) => {
+        const timer = { run, ms }
+        timers.push(timer)
+        return timer
+      }) as unknown as typeof setTimeout
+      globalThis.clearTimeout = (timer: unknown) => {
+        timers = timers.filter(one => one !== timer)
+      }
+    })
+
+    afterEach(function () {
+      Object.assign(globalThis, real)
+    })
+
+    /** Its timer runs, if it is still there. */
+    const waited = (): void => {
+      for (const { run, ms } of timers.splice(0)) {
+        expect(ms).equals(PAUSED_UNSEEN_MS)
+        run()
+      }
+    }
+
+    /** Paused at 15 s with somebody to tell. */
+    async function paused(): Promise<Away & { told: boolean[] }> {
+      const away = await playing()
+      const told: boolean[] = []
+      away.handle.onUnseen = stands => {
+        told.push(stands)
+      }
+      away.handle.pause()
+      away.says(false)
+      away.heard.length = 0
+      return { ...away, told }
+    }
+
+    it('says so once, with the place it stands at, and stays paused', async function () {
+      const { handle, told, heard, turn } = await paused()
+      handle.appLeft(false)
+      handle.appLeft(true)
+      handle.handleReadyForDisplay()
+      turn(90_000)
+      handle.appReturned()
+      expect(timers).has.length(1)
+      waited()
+      waited()
+      expect(told).deep.equals([true])
+      expect(handle.paused).equals(true)
+      expect(handle.currentTime).equals(15)
+      expect(heard).does.not.include('play')
+    })
+
+    it('waits afresh after another absence', async function () {
+      const { handle, told, turn } = await paused()
+      for (let time = 0; time < 2; time++) {
+        handle.appLeft(true)
+        turn(90_000)
+        handle.appReturned()
+      }
+      expect(timers).has.length(1)
+      waited()
+      expect(told).deep.equals([true])
+    })
+
+    it('is settled by a picture, a play, a seek, an error, a load, another absence, another screen or the player’s end', async function () {
+      const settles: Record<string, (handle: NativeVideoHandle) => void> = {
+        picture: handle => {
+          handle.handleReadyForDisplay()
+        },
+        play: handle => {
+          handle.play().catch(() => undefined)
+        },
+        seek: handle => {
+          handle.currentTime = 5
+        },
+        error: handle => {
+          handle.handleError(failure)
+        },
+        load: handle => {
+          handle.handleLoadStart()
+        },
+        reload: handle => {
+          handle.source = 'https://media.example.test/live.m3u8'
+          handle.reload()
+        },
+        absence: handle => {
+          handle.appLeft(false)
+        },
+        screen: handle => {
+          handle.external = true
+        },
+        end: handle => {
+          handle.attach(null)
+        }
+      }
+      for (const [name, settle] of Object.entries(settles)) {
+        const { handle, told, turn } = await paused()
+        handle.appLeft(true)
+        turn(90_000)
+        handle.appReturned()
+        expect(timers, name).has.length(1)
+        settle(handle)
+        expect(timers, name).has.length(0)
+        expect(told, name).deep.equals([])
+      }
+    })
+
+    it('is not waited for when AVPlayer says it has one just before the app is back', async function () {
+      const { handle, turn } = await paused()
+      handle.appLeft(true)
+      turn(90_000)
+      handle.handleReadyForDisplay()
+      turn(200)
+      handle.appReturned()
+      expect(timers).has.length(0)
+    })
+
+    it('tells AVPlayer’s word on a quick return from its word on the leaving before it', async function () {
+      // Measured: out of sight, ready for the leaving, ready again, active.
+      const measured = [
+        [116, 132, 491],
+        [123, 150, 503],
+        [96, 120, 491],
+        [121, 138, 505],
+        [113, 134, 494],
+        [109, 1180, 1583],
+        [91, 1181, 1583],
+        [93, 1190, 1588]
+      ]
+      for (const [left, back, active] of measured) {
+        for (const black of [false, true]) {
+          const { handle, told, turn } = await paused()
+          handle.appLeft(false)
+          turn(630)
+          handle.appLeft(true)
+          turn(left)
+          handle.handleReadyForDisplay()
+          turn(back - left)
+          if (!black) handle.handleReadyForDisplay()
+          turn(active - back)
+          handle.appReturned()
+          expect(timers, `${active} ms, black ${black}`).has.length(
+            black ? 1 : 0
+          )
+          waited()
+          expect(told).deep.equals(black ? [true] : [])
+        }
+      }
+    })
+
+    it('takes a first word long after the leaving as the return’s, and one from the absence before as neither', async function () {
+      const { handle, turn } = await paused()
+      handle.appLeft(true)
+      turn(LEAVE_READY_MS + 1)
+      handle.handleReadyForDisplay()
+      turn(100)
+      handle.appReturned()
+      expect(timers).has.length(0)
+      turn(100)
+      handle.appLeft(true)
+      turn(400)
+      handle.appReturned()
+      expect(timers).has.length(1)
+    })
+
+    it('is not waited for on Android, in a grid, on another screen, after Control Center, once failed, before its load or with nobody to tell', async function () {
+      const setups: Record<string, (handle: NativeVideoHandle) => void> = {
+        android: handle => {
+          handle.engine = 'exoplayer'
+        },
+        grid: handle => {
+          handle.playsOnReturn = false
+        },
+        screen: handle => {
+          handle.external = true
+        },
+        failed: handle => {
+          handle.handleError(failure)
+        },
+        recording: handle => {
+          handle.onUnseen = null
+        }
+      }
+      for (const [name, setup] of Object.entries(setups)) {
+        const { handle, turn } = await paused()
+        setup(handle)
+        handle.appLeft(true)
+        turn(90_000)
+        handle.appReturned()
+        expect(timers, name).has.length(0)
+      }
+
+      const covered = await paused()
+      covered.handle.appLeft(false)
+      covered.turn(5000)
+      covered.handle.appReturned()
+      expect(timers, 'control center').has.length(0)
+
+      const early = opening()
+      early.handle.onUnseen = () => undefined
+      early.handle.appLeft(true)
+      early.turn(5000)
+      early.handle.appReturned()
+      expect(timers, 'before its load').has.length(0)
+    })
   })
 
   describe('and the player plays on with no picture', function () {

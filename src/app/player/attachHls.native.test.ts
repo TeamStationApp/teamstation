@@ -645,6 +645,43 @@ describe('a phone watching a live game whose camera is away', function () {
       expect(player.seeks[0]).closeTo(85, 1)
     })
 
+    describe('and a paused picture has none (U41)', function () {
+      it('is loaded again once where it was paused, and stays paused until it is played', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        handle.pause()
+        handle.handlePlaybackState({ isPlaying: false, isSeeking: false })
+        handle.appLeft(true)
+        now += 90_000
+        handle.appReturned()
+        second()
+        expect(player.loads()).equals(1)
+        load(handle, 40)
+        handle.handleReadyForDisplay()
+        expect(sought(player)).deep.equals([15])
+        expect(handle.paused).equals(true)
+        for (let looks = 0; looks < 40; looks++) second()
+        expect(player.loads()).equals(1)
+        expect(handle.paused).equals(true)
+        await handle.play()
+        expect(handle.paused).equals(false)
+      })
+
+      it('leaves one that fails to the ladder, which loads it once', async function () {
+        const { handle, player } = await playingAt15(() => now)
+        handle.pause()
+        handle.appLeft(true)
+        now += 90_000
+        returnAndFail(handle)
+        second()
+        expect(player.loads()).equals(1)
+        load(handle, 40)
+        handle.handleReadyForDisplay()
+        second()
+        expect(player.loads()).equals(1)
+        expect(handle.paused).equals(true)
+      })
+    })
+
     describe('and it plays on with no picture', function () {
       /** The return's black run: playing from 15 s, or from `sec`, unseen. */
       function black(handle: NativeVideoHandle, sec = 15): void {
