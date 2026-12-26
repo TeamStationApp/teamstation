@@ -221,7 +221,9 @@ export function* divisionSlotsSteps(
   const gameMs = settings.gameMinutes * MINUTE
   const stride = gameMs + settings.bufferMinutes * MINUTE
   const fields = divisionFields(input.fields, settings)
-  const windows = open ?? (yield* divisionWindowsSteps(input, division))
+  // Not `??`: Sucrase puts its right side in a function, where no yield may be.
+  const windows =
+    open == null ? yield* divisionWindowsSteps(input, division) : open
 
   const slots: Slot[] = []
   const supply: Supply = {
