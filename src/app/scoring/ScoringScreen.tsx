@@ -60,6 +60,11 @@ import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
 import type { WalkUpSong } from '../../common/walkUpSong'
+import {
+  type ModalPresence,
+  useModalPresence
+} from '../components/modalPresence'
+import { type NoticeCovers, noticeCovers } from '../components/noticeCovers'
 import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import type { BallArcState } from '../field/ballArcModel'
@@ -158,7 +163,7 @@ import {
   useRosterEditorState
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
-import { RotateToPortrait } from './RotateToPortrait'
+import { RotateToPortrait, usePhoneLandscape } from './RotateToPortrait'
 import { chainAllowed, chainDropError } from './runnerChain'
 import { RunnerControls } from './RunnerControls'
 import type { RunnerDragView } from './runnerDrag'
@@ -183,6 +188,7 @@ import {
 import { SCORING_MENU, ScoringMenuButton } from './ScoringMenuAppearance'
 import { scoringFieldPlayers } from './scoringMotion'
 import {
+  outranksEvent,
   type SaveStatus,
   scoringNotice,
   useReconnectSaving
@@ -270,6 +276,41 @@ export interface ScoringScreenProps {
 }
 /** How long the notice that home and away were swapped stays up. */
 const SWAP_NOTICE_MS = 8000
+
+/**
+ * Where the notice bar stands: on the field, in front of Set Team Rosters, or
+ * where an add's line would not be seen, the whole screen or the bar itself
+ * being taken.
+ */
+type BarPlace = 'field' | 'rosters' | 'taken'
+
+/**
+ * What keeps the notice bar from showing an add's line: `noticeCovers`, Set
+ * Team Rosters let off while the bar is in front of it, and the bar being
+ * taken, as it is until the panel says where it stands.
+ */
+function barCovers(
+  modals: ModalPresence
+): NoticeCovers & { handleBarPlace: (place: BarPlace) => void } {
+  let place: BarPlace = 'taken'
+  const listeners = new Set<() => void>()
+  const covers = noticeCovers(modals, () => (place === 'rosters' ? 1 : 0))
+  return {
+    covered: () => place === 'taken' || covers.covered(),
+    subscribe: listener => {
+      listeners.add(listener)
+      const stop = covers.subscribe(listener)
+      return () => {
+        listeners.delete(listener)
+        stop()
+      }
+    },
+    handleBarPlace: next => {
+      place = next
+      for (const listener of [...listeners]) listener()
+    }
+  }
+}
 /** What a swap of the screen's own opens the game again on, read from nothing. */
 interface SwappedOpening {
   reads: OpenedReads
@@ -1047,18 +1088,25 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   // What a write queued behind this screen came to once it was sent (a
   // lineup another device changed later, an add waiting on approval) shows
   // as the swap notice does.
+  const modals = useModalPresence()
+  const covers = useMemo(() => barCovers(modals), [modals])
   const outboxNotice = useOutboxNotice(
     props.client,
     props.gameId,
-    openedSides == null ? [] : [openedSides.awayTeamId, openedSides.homeTeamId]
+    openedSides == null || !reopened
+      ? undefined
+      : [openedSides.awayTeamId, openedSides.homeTeamId],
+    covers,
+    swapNotice
   )
   useEffect(() => {
     if (outboxNotice == null) return
-    setSwapNotice({ text: outboxNotice.text })
+    const put = { text: outboxNotice.text }
+    setSwapNotice(put)
     // Writes naming a player the server did not take were dropped and the
     // game read again: the session that still holds him opens it again.
     if (outboxNotice.reread) setRetry(value => value + 1)
-    outboxNotice.dismiss()
+    outboxNotice.dismiss(put)
   }, [outboxNotice])
   if (
     failed ||
@@ -1125,6 +1173,8 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       <ScoringPanel
         reducedMotion={reducedMotion}
         eventNotice={swapNotice}
+        onBarPlace={covers.handleBarPlace}
+        heldHere={heldHere}
         key={`${String(props.userId ?? 'local-scorer')}:${props.gameId}:${openedAttempt}`}
         onReopen={arrived => {
           setCopyPending(!arrived)
@@ -1302,6 +1352,10 @@ function reduceVisible(
 function ScoringPanel(props: {
   reducedMotion: boolean
   eventNotice?: ReturnType<typeof replacedReport>
+  /** The game was held as the panel was drawn: its own `held` is read later. */
+  heldHere?: boolean
+  /** Where the notice bar stands, as it changes. */
+  onBarPlace?: (place: BarPlace) => void
   onBaseProjection?: ScoringScreenProps['onBaseProjection']
   active: boolean
   onEditPlayer?: ScoringScreenProps['onEditPlayer']
@@ -3647,14 +3701,33 @@ function ScoringPanel(props: {
     dispatch({ type: 'END_GAME' })
     closeSheet()
   }
+  const rosterConflict =
+    sheet === 'rosters' && rosterChanged && rosterLive.conflict
   const notice = scoringNotice({
     held,
     status,
-    rosterConflict: sheet === 'rosters' && rosterChanged && rosterLive.conflict,
+    rosterConflict,
     event: props.eventNotice?.text,
     phoneOffline,
     reconnecting
   })
+  const sideways = usePhoneLandscape()
+  const barPlace: BarPlace =
+    !props.active ||
+    sideways ||
+    props.heldHere === true ||
+    outranksEvent({ held, status, rosterConflict })
+      ? 'taken'
+      : sheet === 'rosters'
+        ? 'rosters'
+        : 'field'
+  const { onBarPlace } = props
+  useLayoutEffect(() => {
+    onBarPlace?.(barPlace)
+    return () => {
+      onBarPlace?.('taken')
+    }
+  }, [barPlace, onBarPlace])
   // In front of the roster sheet while that is drawn, and on the field
   // otherwise: the field's slides out as the sheet opens, and in once it has
   // gone.

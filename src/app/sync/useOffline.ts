@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { NoticeCovers } from '../components/noticeCovers'
 import { CachingClient, OFFLINE_CREATE_MESSAGE } from './cachingClient'
 import { EDITS_PLACE } from './editsPlace'
 import type { HeldChain, OutboxNotice, OutboxSummary } from './outbox'
@@ -208,36 +215,153 @@ export function useUnsentEditsWarning(
   }, [waiting])
 }
 
+/** How long a notice stands before an add's may take its place. */
+const ADDED_WAIT_MS = 3000
+
+/** How long what is in the screen's place could be seen. */
+interface PlaceClock {
+  place: object
+  /** Until it was last covered. */
+  seen: number
+  /** When it could last be seen from; undefined while it is covered. */
+  since?: number
+}
+const seenFor = ({ seen, since }: PlaceClock): number =>
+  seen + (since == null ? 0 : Date.now() - since)
+
+const NO_NOTICES: readonly OutboxNotice[] = []
+const nothingToHear = (): (() => void) => () => undefined
+const notCovered = (): boolean => false
+
 /**
- * The last notice a queued write of `gameId`, or of one of its `teamIds`,
- * came to on the phone, until `dismiss`; nothing on the web.
+ * What a queued write of `gameId`, or of one of its `teamIds`, came to, until
+ * `dismiss`; nothing where no queue is kept. The last one is given at once,
+ * unless it is `added`: it confirms an add that landed as asked. Those are
+ * given one by one, each once it can be seen: the game is open (`teamIds` is
+ * undefined while it is not), nothing covers the screen's notices (`covers`),
+ * and `place`, what the screen shows where it shows them, has been seen a
+ * while. `dismiss` takes what the screen put there for the notice: an add's is
+ * given again when that is replaced before it has been seen its while.
  */
 export function useOutboxNotice(
   client: TeamStationClient,
   gameId: string,
-  teamIds: readonly string[] = []
-): { text: string; reread: boolean; dismiss: () => void } | undefined {
-  const [notice, setNotice] = useState<OutboxNotice>()
-  const teams = teamIds.join('\u0000')
+  teamIds: readonly string[] | undefined,
+  covers: NoticeCovers,
+  place: object | undefined
+):
+  | {
+      text: string
+      reread: boolean
+      added: boolean
+      dismiss: (place: object) => void
+    }
+  | undefined {
+  const [held, setHeld] = useState(NO_NOTICES)
+  /** What has stood its while in the screen's place. */
+  const [stood, setStood] = useState<object>()
+  const clock = useRef<PlaceClock>(undefined)
+  /** The add's notice in the place, and what the screen put there for it. */
+  const given = useRef<{ notice: OutboxNotice; place: object }>(undefined)
+  /** Its teams, kept while the game opens again. */
+  const teams = useRef(teamIds)
+  if (teamIds != null) teams.current = teamIds
   useEffect(() => {
-    setNotice(undefined)
+    setHeld(NO_NOTICES)
+    given.current = undefined
     if (!(client instanceof CachingClient)) return
-    const own = new Set(teams === '' ? [] : teams.split('\u0000'))
     return client.subscribeOutboxNotices(next => {
       if (next.reconcileScoring === true) return
+      const own = teams.current
       if (
         next.gameId === gameId ||
-        (next.teamId != null && own.has(next.teamId))
+        // An add that lands while the game opens waits to know its teams.
+        (next.teamId != null &&
+          (own?.includes(next.teamId) ?? next.added === true))
       )
-        setNotice(next)
+        setHeld(last => [
+          ...(next.added === true
+            ? last
+            : last.filter(({ added }) => added === true)),
+          next
+        ])
     })
-  }, [client, gameId, teams])
-  const dismiss = useCallback(() => {
-    setNotice(undefined)
-  }, [])
+  }, [client, gameId])
+  const opened = teamIds != null
+  const adds = opened
+    ? held.filter(
+        ({ added, gameId: game, teamId }) =>
+          added === true &&
+          (game === gameId || (teamId != null && teamIds.includes(teamId)))
+      )
+    : NO_NOTICES
+  const waits = adds.length > 0
+  const standing = place != null && place !== stood
+  useEffect(() => {
+    const before = given.current
+    if (before != null && before.place !== place) {
+      const last = clock.current
+      // Its place cleared is its end.
+      if (
+        place != null &&
+        (last?.place !== before.place || seenFor(last) < ADDED_WAIT_MS)
+      )
+        setHeld(held => [before.notice, ...held])
+      given.current = undefined
+    }
+    clock.current = undefined
+    if (place == null || !opened) return
+    const own: PlaceClock = { place, seen: 0 }
+    clock.current = own
+    const heard = (): void => {
+      if (!covers.covered()) {
+        own.since ??= Date.now()
+        return
+      }
+      own.seen = seenFor(own)
+      own.since = undefined
+    }
+    heard()
+    return covers.subscribe(heard)
+  }, [place, opened, covers])
+  const covered = useSyncExternalStore(
+    waits ? covers.subscribe : nothingToHear,
+    waits ? covers.covered : notCovered
+  )
+  // Timed, and heard here, only while an add's notice waits: nothing is drawn
+  // again for a notice, or a modal, that keeps none back.
+  useEffect(() => {
+    const own = clock.current
+    if (!waits || !standing || covered || own == null) return
+    const timer = setTimeout(
+      () => {
+        setStood(own.place)
+      },
+      ADDED_WAIT_MS - seenFor(own)
+    )
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [waits, standing, covered, place, opened])
+  const notice =
+    held.find(({ added }) => added !== true) ??
+    (covered || standing ? undefined : adds[0])
+  const dismiss = useCallback(
+    (put: object) => {
+      if (notice == null) return
+      setHeld(last => last.filter(other => other !== notice))
+      if (notice.added === true) given.current = { notice, place: put }
+    },
+    [notice]
+  )
   return notice == null
     ? undefined
-    : { text: notice.message, reread: notice.reread === true, dismiss }
+    : {
+        text: notice.message,
+        reread: notice.reread === true,
+        added: notice.added === true,
+        dismiss
+      }
 }
 
 /**

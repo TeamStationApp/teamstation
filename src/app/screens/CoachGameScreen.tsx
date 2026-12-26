@@ -50,10 +50,13 @@ import {
 } from '../../common/scoring/state'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { useModalPresence } from '../components/modalPresence'
+import { noticeCovers } from '../components/noticeCovers'
 import { Reveal, type ToLose } from '../components/Reveal'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { Swapped } from '../components/Swapped'
 import { UnsavedChangesModal } from '../components/UnsavedChangesModal'
+import { useBreakpoint } from '../components/useBreakpoint'
 import { useHardwareBack } from '../hooks/useHardwareBack'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
@@ -77,6 +80,7 @@ import {
   RosterEditor,
   type RosterEditorDraft,
   type RosterEditorHandle,
+  rosterFooterSizes,
   sameRosterRoom,
   useRosterEditorState
 } from '../scoring/RosterEditor'
@@ -111,6 +115,11 @@ import { PlayerSettingsTab } from './PlayerSettingsTab'
 
 /** The screen's opening reads: from the phone at once while no signal is known. */
 const OFFLINE_FIRST = { offlineFirst: true } as const
+
+/** What the screen keeps under its last row, over the safe area. */
+const EDGE = 8
+/** The line the editor says things on over its buttons, and the gap there. */
+const FOOTER_WORDS = 23
 
 /** How often, at most, the box score is read again as plays arrive. */
 export const BOX_SCORE_EVERY_MS = 5000
@@ -377,6 +386,7 @@ function replacedBanner(change: GameReplaced): string {
 function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const { client, gameId, teamId, socket, onExit } = props
   const theme = useTheme()
+  const phone = useBreakpoint() === 'phone'
   const insets = useInsets()
   const fallback = useMemo(() => new ServerScoringSource(client), [client])
   const source = props.source ?? fallback
@@ -490,18 +500,28 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const rosteredRequests = useRef(0)
   // A save already shown that the server would not take once it was sent
   // (another device changed that lineup later), or an add that waits on
-  // approval: said here, and the game read again to show the server's.
+  // approval: said here, and the game read again to show the server's. An
+  // add that landed is a confirmation, and reads nothing again: what the
+  // coach has staged stays.
   const teams = state?.session.gameData.teams
+  const modals = useModalPresence()
+  const covers = useMemo(() => noticeCovers(modals), [modals])
   const outboxNotice = useOutboxNotice(
     client,
     gameId,
-    teams == null ? [] : [teams.away.id, teams.home.id]
+    teams == null ? undefined : [teams.away.id, teams.home.id],
+    covers,
+    planNotice
   )
   useEffect(() => {
     if (outboxNotice == null) return
-    setProblem(outboxNotice.text)
-    setReopened(value => value + 1)
-    outboxNotice.dismiss()
+    const put = { id: Date.now(), message: outboxNotice.text }
+    if (outboxNotice.added) setPlanNotice(put)
+    else {
+      setProblem(outboxNotice.text)
+      setReopened(value => value + 1)
+    }
+    outboxNotice.dismiss(put)
   }, [outboxNotice])
 
   /**
@@ -1338,7 +1358,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         flex: 1,
         backgroundColor: theme.backgroundColor,
         paddingTop: insets.top + 8,
-        paddingBottom: insets.bottom + 8,
+        paddingBottom: insets.bottom + EDGE,
         paddingLeft: insets.left + 16,
         paddingRight: insets.right + 16,
         gap: 8
@@ -1662,7 +1682,15 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
           </ScoringSheet>
         )}
       </HeldSheet>
-      <SuccessToast notice={planNotice} />
+      <SuccessToast
+        notice={planNotice}
+        // A phone's stands clear of the editor's footer as it is.
+        clear={
+          phone
+            ? undefined
+            : EDGE + rosterFooterSizes(false, false).mic + FOOTER_WORDS
+        }
+      />
       <UnsavedChangesModal
         visible={asking}
         {...editorQuestion}
