@@ -125,6 +125,8 @@ describe('sending schedule changes', () => {
           expect(q.sql).includes("status <> 'cancelled'")
           expect(q.sql).includes("e.event_type = 'practice'")
           expect(q.sql).includes('from group_requests')
+          // Another division's held proposals are not told of yet.
+          expect(q.sql).includes("r.status = 'pending' and not r.held")
           // Shared practice slots come from the same query: the division's
           // practices joined to each other on field and start.
           expect(q.sql).includes('shared as')

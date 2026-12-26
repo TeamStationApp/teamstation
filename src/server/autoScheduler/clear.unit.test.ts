@@ -469,13 +469,36 @@ describe('clearing a league schedule', () => {
       games: true,
       practices: false
     }
+    /** A crossover filed in Westside Majors, sent and waiting for approval. */
+    const waiting = {
+      id: 'waiting',
+      sender_id: 'someone',
+      sender_scope_type: 'division',
+      sender_scope_id: 'west majors',
+      kind: 'game',
+      held: false,
+      game_id: null,
+      proposal_division_id: 'west majors',
+      terms: {
+        game: {
+          divisionId: 'west majors',
+          homeTeamId: 'hawks',
+          awayTeamId: 'gulls',
+          status: 'scheduled'
+        },
+        crossDivisionId: 'east majors'
+      }
+    }
     /** Clears Eastside's games as an administrator of these leagues. */
     const clearing = async (
       administered: string[],
-      isAdmin = false
+      isAdmin = false,
+      proposals: object[] = [],
+      games: object[] = GAMES
     ): Promise<{
       review: Awaited<ReturnType<typeof clearSchedule>>
       cancelled: unknown
+      superseded: unknown[]
       changed: unknown[]
       reads: number
       gameReads: number
@@ -489,6 +512,13 @@ describe('clearing a league schedule', () => {
       mock.method(notices, 'recordNotices', async () => undefined)
       mock.method(publication, 'resolveListed', async () => undefined)
       mock.method(consent, 'divisionGameConsent', async () => true)
+      mock.method(
+        rights,
+        'canScheduleFor',
+        async (_db: unknown, _actor: unknown, ref: { id: string }) =>
+          isAdmin || administered.includes(ref.id.split(' ')[0])
+      )
+      const superseded: unknown[] = []
       const read = mock.method(access, 'adminScopes', async () => ({
         isAdmin,
         leagueIds: new Set(administered),
@@ -514,8 +544,20 @@ describe('clearing a league schedule', () => {
               '("games"."division_id" in ($2) or "games"."cross_division_id" in ($3))'
             )
             expect(q.sql).includes('"other_league"."name"')
-            return GAMES
+            return games
           }
+          if (
+            q.sql.startsWith('select') &&
+            q.sql.includes('from "group_requests"')
+          ) {
+            // By either of its divisions, as a game is.
+            expect(q.sql).includes("terms->>'crossDivisionId' in (")
+            return proposals
+          }
+          if (q.sql.startsWith('select') && q.sql.includes('from "divisions"'))
+            return [{ id: 'west majors', league_id: 'west', name: 'Westside' }]
+          if (q.sql.startsWith('update "group_requests"'))
+            superseded.push(...q.parameters.filter(Array.isArray).flat())
           if (q.sql.startsWith('insert into "division_schedule_sends"'))
             changed.push(
               ...q.parameters.filter(value => typeof value === 'string')
@@ -547,6 +589,7 @@ describe('clearing a league schedule', () => {
       return {
         review: answer!,
         cancelled: cancel.mock.calls[0]?.arguments[1],
+        superseded,
         changed,
         reads,
         gameReads: gameReads / 2
@@ -584,6 +627,51 @@ describe('clearing a league schedule', () => {
       )
       const site = await clearing([], true)
       expect(site.review.games.cleared).equals(3)
+    })
+
+    it('clears one still waiting that another division filed, and marks both divisions changed', async () => {
+      const both = await clearing(['east', 'west'], false, [waiting], [])
+      expect(both.review.pendingRequests).equals(1)
+      expect(both.review.interleagueLeft.games).equals(0)
+      expect(both.superseded).deep.equals(['waiting'])
+      expect([...both.changed]).to.have.members(['east majors', 'west majors'])
+      // One it filed itself marks the visitors' division as well.
+      const own = {
+        ...waiting,
+        proposal_division_id: 'east majors',
+        sender_scope_id: 'east majors',
+        terms: {
+          game: { ...waiting.terms.game, divisionId: 'east majors' },
+          crossDivisionId: 'west majors'
+        }
+      }
+      const filed = await clearing(['east'], false, [own], [])
+      expect(filed.superseded).deep.equals(['waiting'])
+      expect([...filed.changed]).to.have.members(['east majors', 'west majors'])
+    })
+
+    it('leaves and counts one still waiting that a league the person does not administer filed', async () => {
+      const { review, superseded, changed, reads } = await clearing(
+        ['east'],
+        false,
+        [waiting],
+        []
+      )
+      expect(review.pendingRequests).equals(0)
+      expect(review.games).deep.equals({ cleared: 0, kept: 0 })
+      expect(review.interleagueLeft).deep.equals({
+        games: 1,
+        leagueNames: ['Westside']
+      })
+      expect(superseded).deep.equals([])
+      expect(changed).deep.equals([])
+      expect(reads).equals(1)
+      // A change waiting on a game that is left is counted with the game.
+      const change = { ...waiting, id: 'change', game_id: 'away' }
+      const withGame = await clearing(['east'], false, [change])
+      expect(withGame.review.pendingRequests).equals(0)
+      expect(withGame.review.interleagueLeft.games).equals(2)
+      expect(withGame.review.games.kept).equals(0)
     })
   })
 })
