@@ -11,7 +11,9 @@ import type { JobPage, MotionJob, MotionStep } from '../core/motionCli'
  * slug on a hero card, at a phone's width and a desktop's. On the Player page
  * it arrives with the Message pill, is copied, fails to be, and stands under
  * the line a refused conversation opens; on the Team page its line opens when
- * the detail shown had no slug, and closes when a read brings none. It
+ * the detail shown had no slug, and closes when a read brings none; on the
+ * Division page it comes with the People pill, in one row and, at 320 points,
+ * in the two that the longest slug takes. It
  * bundles the screens over fake clients (`slugScreens.tsx`) as it loads and
  * opens them from the disk, so it needs no stack, and removes the bundle as
  * the process ends.
@@ -92,6 +94,20 @@ const TEAM: MotionStep[] = [
   teamRead('a read brings none, and the line closes', false)
 ]
 
+/** A slug's most: a base of 30 characters, a hyphen and a random part. */
+const LONGEST = 'silverbrookthunderbirdsofnorth-4f8m'
+const divisionRead = (slug: string): MotionStep[] => [
+  {
+    label: 'the slug comes to the card, and People joins the pills',
+    act: async tab => {
+      await tab.evaluate((given: string) => {
+        window.divisionAnswers(given)
+      }, slug)
+      await tab.waitForSelector('[role="tab"][aria-label="People"]')
+    }
+  }
+]
+
 /** A screen's steps at one width, the first of which opens it. */
 const at = (
   screen: string,
@@ -122,7 +138,9 @@ const job: MotionJob = {
     [1440, 900]
   ].flatMap(([width, height]) => [
     ...at('player', PLAYER, width, height),
-    ...at('team', TEAM, width, height)
+    ...at('team', TEAM, width, height),
+    ...at('division', divisionRead('spring-4f8m'), width, height),
+    ...(width === 402 ? at('division', divisionRead(LONGEST), 320, 693) : [])
   ])
 }
 

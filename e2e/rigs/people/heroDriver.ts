@@ -203,6 +203,15 @@ export abstract class HeroDriver implements HeroStage {
     await this.press(at!)
   }
 
+  async tapUnless(label: string, text: string): Promise<void> {
+    let at: Point | null = null
+    await this.until(`pressing "${label}"`, async () => {
+      at = await this.still(label)
+      return at != null || (await this.evaluate(shows, text))
+    })
+    if (at != null) await this.press(at)
+  }
+
   async near(label: string, role?: string): Promise<void> {
     await this.until(`finding "${label}"`, async () => {
       // What is still to come above it may move it on: look again until not.

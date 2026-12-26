@@ -15,6 +15,7 @@ import {
   asTeamSummary
 } from '../../common/api'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
+import { motionSettled } from '../../test/motionTesting'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
 import { LeagueAssessmentsScreen } from '../assessments/LeagueAssessmentsScreen'
@@ -359,6 +360,7 @@ describe('a division the phone read before it lost signal', function () {
         expect(phone.client.offline).equals(true)
         expect(text()).includes('12U')
         expect(text()).not.includes('Retry group')
+        await motionSettled()
         expect(tabs()).include.members(['Schedule', 'People', 'Orgs'])
       } finally {
         await phone.done()

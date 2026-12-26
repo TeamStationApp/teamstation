@@ -6,10 +6,14 @@ import { AccessibilityInfo, Switch } from 'react-native'
 
 import type {
   SearchGroupResult,
-  SearchPersonResult
+  SearchPersonResult,
+  SearchSeasonResult
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
+import { propsOf } from '../../test/fiberProps'
+import { motionSettled } from '../../test/motionTesting'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { GroupEmblem } from './GroupEmblem'
 import {
   clearOf,
   FOLLOW_HEIGHT_REM,
@@ -21,6 +25,7 @@ import {
   SearchResultRow
 } from './SearchResultRow'
 import { REDUCED_MS } from './stateMotion'
+import { SteadyButton } from './SteadyButton'
 import { resetMotionPreference } from './useMotionPreference'
 
 let root: Root | undefined
@@ -70,7 +75,83 @@ const person: SearchPersonResult = {
   associations: 'Demo Hawks'
 }
 
+const season: SearchSeasonResult = {
+  kind: 'season',
+  id: 'szn_spring',
+  name: 'Spring 2027',
+  league: { id: 'lea_demo', name: 'Demo League' },
+  imageUrl: null,
+  associations: 'Demo League'
+}
+
 describe('a search result row', function () {
+  it('draws a season as one: its league’s tile and name, no Follow, and its press opens it', async function () {
+    let opened = 0
+    await mount(
+      <SearchResultRow
+        result={season}
+        accessibilityLabel="Open Spring 2027"
+        onPress={() => opened++}
+      />
+    )
+    expect(kindLabel(season)).equals('Season')
+    expect(resultLines(season)).deep.equals(['Demo League'])
+    expect(
+      document.querySelector('[data-testid="search-result-top"]')!.textContent
+    ).equals('Spring 2027Season')
+    expect(
+      document.querySelector('[data-testid="search-result-lines"]')!.textContent
+    ).equals('Demo League')
+    expect(propsOf<object>(GroupEmblem)[0]).deep.include({
+      kind: 'league',
+      id: 'lea_demo',
+      name: 'Demo League'
+    })
+    expect(propsOf(SteadyButton)).deep.equals([])
+    await act(async () => {
+      control('Open Spring 2027')!.click()
+    })
+    expect(opened).equals(1)
+  })
+
+  it('keeps Follow one mounted button of one width as it is pressed, waits and is answered', async function () {
+    const row = (
+      follow: 'follow' | 'following',
+      busy: boolean
+    ): React.ReactElement => (
+      <ThemeProvider>
+        <SearchResultRow
+          result={team}
+          accessibilityLabel="Open Demo Hawks"
+          onPress={() => {}}
+          follow={follow}
+          followBusy={busy}
+          onToggleFollow={() => {}}
+        />
+      </ThemeProvider>
+    )
+    await mount(<SearchResultRow result={league} accessibilityLabel="L" />)
+    await act(async () => {
+      root!.render(row('follow', false))
+    })
+    const button = control('Follow Demo Hawks')
+    expect(button).not.equals(undefined)
+    for (const [follow, busy, label] of [
+      ['following', true, 'Unfollow Demo Hawks'],
+      ['following', false, 'Unfollow Demo Hawks'],
+      ['follow', false, 'Follow Demo Hawks']
+    ] as const) {
+      await act(async () => {
+        root!.render(row(follow, busy))
+      })
+      await motionSettled()
+      expect(control(label), `${follow} ${String(busy)}`).equals(button)
+      expect(propsOf<{ labels: string[] }>(SteadyButton)[0].labels).deep.equals(
+        ['Follow', 'Following']
+      )
+    }
+  })
+
   it('names each kind and writes its city and associations beneath the name', function () {
     expect([team, league, person].map(kindLabel)).deep.equals([
       'Team',
