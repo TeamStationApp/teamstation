@@ -62,12 +62,8 @@ describe('the cross-fade that stands in for a page’s motion', function () {
 
   it('makes every move of one fade while the page is out, under the header’s own glass', async () => {
     await tell(() => {
-      await tell(() => {
-        fader.fade(move)
-      })
-      await tell(() => {
-        fader.fade(move)
-      })
+      fader.fade(move)
+      fader.fade(move)
     })
     expect(carried).equals(false)
     await until(() => made.length > 0)
