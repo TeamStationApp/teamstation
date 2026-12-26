@@ -42,6 +42,11 @@ import {
   tapText
 } from '../../test/venueDom'
 import {
+  addRunLeague,
+  removeRunLeague,
+  schedulerRun
+} from '../scheduling/schedulerRun'
+import {
   boxTimeLabel,
   fairnessLine,
   gameTimeLabel,
@@ -1601,6 +1606,29 @@ describe('a schedule preview', () => {
       await tapText('All teams')
       expect(leaves(none)).equals(true)
       expect(shown()).not.equals(undefined)
+    })
+
+    it('marks the league of a one-league preview changed for a run it is in', async () => {
+      for (const several of [false, true]) {
+        const { client } = fakeClient(several ? together() : previewOf())
+        const run = (): number => schedulerRun(client, 'lea_x').marks
+        addRunLeague(client, 'lea_x', {
+          leagueId: 'lea_a',
+          name: 'Westside',
+          imageUrl: null,
+          detail: ''
+        })
+        try {
+          await show(client)
+          expect(run()).equals(0)
+          await tapText('Publish this option')
+          await settle(20)
+          expect(run()).equals(1)
+        } finally {
+          removeRunLeague(client, 'lea_x', 'lea_a')
+          await unmount()
+        }
+      }
     })
 
     it('adds a game against a team of a grouped division', async () => {

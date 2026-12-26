@@ -567,7 +567,9 @@ export function SchedulePreviewScreen({
     : [...divisions.keys()][0]
   /** What it scheduled is read again by the Auto-Schedulers that show it. */
   const markChanged = (): void => {
-    for (const { id } of preview.leagues ?? []) markLeagueChanged(client, id)
+    // A preview of one league names no others.
+    for (const { id } of preview.leagues ?? [{ id: preview.leagueId }])
+      markLeagueChanged(client, id)
   }
   const choose = (next: Tab): void => {
     selectTab(next)
