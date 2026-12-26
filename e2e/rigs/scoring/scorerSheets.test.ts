@@ -889,6 +889,44 @@ describe('scorerSheets', function () {
     expect(safariChromeTop([...page, address], page, window)).equals(undefined)
   })
 
+  it("keeps a phone browser's control clear of the panel Safari draws its bottom toolbar in", function () {
+    // Safari 27 with Tabs set to Bottom, as an iPhone 15 draws it: the panel
+    // from 694, its glass from 710, the address capsule at 726 (its field at
+    // 740) and the toolbar row at 778. A tap at 690 was lost to the panel.
+    const window = box(0, 0, 393, 852)!
+    const save: Node = {
+      text: 'Save and Create Another Player',
+      type: 'Button',
+      bounds: box(17, 668, 359, 45)
+    }
+    const page: Node[] = [save]
+    const panel: Node = { type: 'Other', bounds: box(0, 694, 393, 158) }
+    const glass: Node = { type: 'Other', bounds: box(14, 710, 365, 128) }
+    const capsule: Node = { type: 'Other', bounds: box(30, 726, 333, 48) }
+    const address: Node = {
+      id: 'TabBarItemTitle',
+      type: 'TextField',
+      bounds: box(104, 740, 186, 21)
+    }
+    const back: Node = {
+      id: 'BackButton',
+      text: 'Back',
+      type: 'Button',
+      bounds: box(30, 778, 48, 48)
+    }
+    const all = [...page, panel, glass, capsule, address, back]
+    const chrome = safariChromeTop(all, page, window)
+    expect(chrome).equals(694)
+    // So the button, ending at 713, is not yet clear: reach scrolls it on.
+    const limit = clearFoot(page, window, save.text!, false, undefined, chrome)
+    expect(limit).equals(688)
+    expect(save.bounds!.y + save.bounds!.height <= limit).equals(false)
+    // A panel that holds no toolbar button (the collapsed pill) is not it.
+    expect(safariChromeTop([...page, panel, address], page, window)).equals(
+      undefined
+    )
+  })
+
   it('holds a control above the pinned footer whose button it names', function () {
     const apply: Node = {
       text: 'Apply Override',

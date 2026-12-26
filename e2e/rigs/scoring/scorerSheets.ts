@@ -244,11 +244,24 @@ export const SAFARI_COLLAPSED_FOOT = 60
 /** A field only the player form has: open, it covers the roster footer. */
 const PLAYER_FORM = 'First Name'
 
+/** Whether `outer` holds the whole of `inner`. */
+const holds = (
+  outer: NonNullable<Node['bounds']>,
+  inner: NonNullable<Node['bounds']>
+): boolean =>
+  outer.x <= inner.x &&
+  outer.y <= inner.y &&
+  outer.x + outer.width >= inner.x + inner.width &&
+  outer.y + outer.height >= inner.y + inner.height
+
 /**
  * The top of what Safari draws along the bottom of the screen: its own Back,
- * Share, Tabs… buttons, and its address field when that sits above them,
- * outside the page, in the window's lower half. Undefined where the buttons
- * do not show.
+ * Share, Tabs… buttons, its address field when that sits above them, and the
+ * panel that holds them, outside the page, in the window's lower half.
+ * Undefined where the buttons do not show. The panel is measured, not just
+ * the controls in it: with the address field above the toolbar (Tabs set to
+ * Bottom) Safari's panel starts about 46 above the field, and it takes a tap
+ * there.
  * Safari 26 and 27 draw it at different heights (27 can move the address bar
  * to the top and leave a toolbar of its own at the foot, or keep the address
  * field above that toolbar), so a fixed allowance either hides a control
@@ -272,7 +285,12 @@ export function safariChromeTop(
   const field = low.filter(node =>
     ADDRESS_FIELD.some(id => id.test(node.id ?? ''))
   )
-  return Math.min(...[...toolbar, ...field].map(node => node.bounds!.y))
+  const panel = low.filter(node =>
+    toolbar.some(button => holds(node.bounds!, button.bounds!))
+  )
+  return Math.min(
+    ...[...toolbar, ...field, ...panel].map(node => node.bounds!.y)
+  )
 }
 
 /**
