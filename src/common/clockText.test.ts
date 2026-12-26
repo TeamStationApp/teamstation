@@ -132,8 +132,24 @@ describe('typed time ranges', () => {
       start: '19:00',
       end: '22:00'
     })
-    // 9 PM to 11 AM.
-    expect(parseTimeRange('9-11')).equals('order')
+  })
+
+  it('takes a start with no mark of its own as a morning’s when the afternoon would come after the end', () => {
+    for (const [text, from, until] of [
+      ['9-11', '09:00', '11:00'],
+      ['9-12', '09:00', '12:00'],
+      ['8:30-10:30', '08:30', '10:30'],
+      ['10-1pm', '10:00', '13:00'],
+      ['11-12 pm', '11:00', '12:00'],
+      ['7-4', '07:00', '16:00'],
+      // One that is an evening's stays one.
+      ['5-7', '17:00', '19:00'],
+      ['5-7 pm', '17:00', '19:00']
+    ])
+      expect(parseTimeRange(text), text).deep.equals({
+        start: from,
+        end: until
+      })
   })
 
   it('reads midnight to midnight as all day, and its own text back', () => {
@@ -145,7 +161,13 @@ describe('typed time ranges', () => {
   })
 
   it('says whether text is no range or one that ends before it starts', () => {
-    for (const text of ['7-4', '4-4:10', '5 pm - 5 pm'])
+    for (const text of [
+      '7 pm - 4',
+      '9 pm - 11 am',
+      '4-4:10',
+      '12-12 pm',
+      '5 pm - 5 pm'
+    ])
       expect(parseTimeRange(text), text).equals('order')
     for (const text of ['', 'abc', '4', '4-5-6', '4-x', '13 pm - 2', '4\n'])
       expect(parseTimeRange(text), text).equals('notTime')

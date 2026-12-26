@@ -57,7 +57,8 @@ const SIDE = /^(\d{1,2}?)(?::?\d{2})?(am|pm|a|p)?$/
  * A typed range of times ("4:30-7", "4 pm to 7 pm", or a line each) on
  * 30-minute steps. An `am` or `pm` on one side alone is the other's too. With
  * none on either, an hour from 1 to 9 is an afternoon's: practices are; 10 and
- * 11 are morning and 12 is noon.
+ * 11 are morning and 12 is noon. A start whose mark was so given, and which
+ * would then not come before the end, is a morning's: "9-11", "10-1 pm".
  */
 export function parseTimeRange(text: string): TypedTimeRange {
   const sides = text
@@ -68,13 +69,22 @@ export function parseTimeRange(text: string): TypedTimeRange {
   if (sides.length !== 2) return 'notTime'
   const read = sides.map(side => SIDE.exec(side))
   const marks = read.map(match => match?.[2])
-  const marked = (index: 0 | 1): string => {
+  /** The mark a side with none of its own is given. */
+  const given = (index: 0 | 1): string => {
     const hour = Number(read[index]?.[1])
-    if (marks[index] != null || !(hour >= 1 && hour <= 12)) return sides[index]
-    return `${sides[index]}${marks[1 - index] ?? (hour <= 9 ? 'pm' : '')}`
+    if (marks[index] != null || !(hour >= 1 && hour <= 12)) return ''
+    return marks[1 - index] ?? (hour <= 9 ? 'pm' : '')
   }
-  const start = parseClock(marked(0), { role: 'start', minuteStep: 30 })
-  const end = parseClock(marked(1), { role: 'end', minuteStep: 30 })
+  const until = `${sides[1]}${given(1)}`
+  let from = `${sides[0]}${given(0)}`
+  if (given(0).startsWith('p') && Number(read[0]?.[1]) !== 12) {
+    // To the 5 minutes: two times that only round to one are no morning.
+    const first = parseClock(from, { role: 'start', minuteStep: 5 })
+    const last = parseClock(until, { role: 'end', minuteStep: 5 })
+    if (first != null && last != null && last <= first) from = `${sides[0]}am`
+  }
+  const start = parseClock(from, { role: 'start', minuteStep: 30 })
+  const end = parseClock(until, { role: 'end', minuteStep: 30 })
   if (start == null || end == null) return 'notTime'
   return end > start ? { start, end } : 'order'
 }
