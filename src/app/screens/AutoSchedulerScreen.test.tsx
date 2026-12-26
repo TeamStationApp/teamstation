@@ -44,7 +44,7 @@ import {
 } from '../../test/gameFormDom'
 import { gridDraws } from '../../test/gridDraws'
 import { movedViews, movingEverything, standStill } from '../../test/movedViews'
-import { onPhone } from '../../test/revealDom'
+import { layOutEach, onPhone } from '../../test/revealDom'
 import {
   hasLabel,
   tapLabel,
@@ -3256,7 +3256,8 @@ describe('the Auto-Scheduler setup', () => {
       draw = setChecks
       return <EarlyWarnings checks={checks} gap={16} />
     }
-    const undo = [preferMotion(false), onPhone()]
+    // Laid out, for the card to have a height to shrink from.
+    const undo = [preferMotion(false), onPhone(), layOutEach(() => 40)]
     try {
       await mount(<Host />)
       const boxes = (): RevealProps[] => propsOf<RevealProps>(Reveal)
