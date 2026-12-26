@@ -11,6 +11,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import {
   DateRangePicker,
   type DateRangePickerProps,
@@ -269,5 +270,132 @@ describe('the four seasons above the calendar', function () {
     expect(timeFrameYears(2025, 2026).at(-1)).equals(2076)
     expect(timeFrameYears(1910, 2026)[0]).equals(1900)
     expect(timeFrameYears(9990, 2026).at(-1)).equals(9999)
+  })
+})
+
+/** What the picker draws of one day. */
+const day = (date: string): HTMLElement => find(date)!
+const fill = (node: Element): string =>
+  /rgba?\((\d+), (\d+), (\d+)(?:, 0(?:\.0+)?)\)|transparent|^$/.test(
+    getComputedStyle(node).backgroundColor
+  )
+    ? 'none'
+    : getComputedStyle(node).backgroundColor
+
+describe('the date range calendar’s motion', function () {
+  afterEach(unmount)
+
+  it('draws every change at once without `eased`', async function () {
+    await open({ seasons: true })
+    await press('Next month')
+    expect(text()).includes('November 2026').and.not.includes('October 2026')
+    await press('2026-11-10')
+    expect(text()).not.includes('Choose the first day')
+    expect(fill(day('2026-11-10'))).equals('rgb(23, 105, 210)')
+    await press('Year 2026')
+    expect(text()).not.includes('November')
+    await press('Done')
+    expect(find('2026-11-10')).not.equals(undefined)
+    expect(document.querySelectorAll('[aria-hidden="true"]')).length(0)
+  })
+
+  it('cross-fades the month and its days, and keeps Previous and Next', async function () {
+    await open({ eased: true })
+    const [previous, next] = [find('Previous month'), find('Next month')]
+    await press('Next month')
+    expect(text()).includes('October 2026').and.includes('November 2026')
+    expect(isLeaving(day('2026-10-15'))).equals(true)
+    expect(isLeaving(day('2026-11-15'))).equals(false)
+    await motionSettled()
+    expect(text()).not.includes('October 2026')
+    expect(find('2026-10-15')).equals(undefined)
+    expect(find('Previous month')).equals(previous)
+    expect(find('Next month')).equals(next)
+  })
+
+  it('says a day is chosen at the press, and settles in the look it has without `eased`', async function () {
+    const looks = async (eased: boolean): Promise<string[]> => {
+      await open({ eased })
+      const first = day('2026-10-05')
+      await press('2026-10-05')
+      expect(day('2026-10-05').getAttribute('aria-selected')).equals(
+        first.getAttribute('aria-selected')
+      )
+      expect(text()).includes('Choose the last day')
+      await press('2026-10-07')
+      await motionSettled()
+      expect(day('2026-10-05')).equals(first)
+      const seen = ['05', '06', '07', '08'].map(date => {
+        const node = day(`2026-10-${date}`)
+        const style = getComputedStyle(node)
+        return [
+          fill(node),
+          getComputedStyle(node.firstElementChild!).color,
+          parseFloat(`0${style.borderTopLeftRadius}`) > 0,
+          parseFloat(`0${style.borderTopRightRadius}`) > 0
+        ].join(' ')
+      })
+      await unmount()
+      return seen
+    }
+    const plain = await looks(false)
+    expect(new Set(plain).size).equals(4)
+    expect(await looks(true)).deep.equals(plain)
+  })
+
+  it('cross-fades its title from one text to the next', async function () {
+    await open({ eased: true })
+    await press('2026-10-05')
+    expect(text())
+      .includes('Choose the first day')
+      .and.includes('Choose the last day')
+    await motionSettled()
+    expect(text()).not.includes('Choose the first day')
+    await press('2026-10-07')
+    await motionSettled()
+    expect(text()).includes(formatDateRange('2026-10-05', '2026-10-07'))
+    expect(text()).not.includes('Choose the last day')
+  })
+
+  it('keeps each season one mounted tab with one label', async function () {
+    await open({ seasons: true, eased: true })
+    const spring = tabs()[1]
+    await pressTab('Spring 2026')
+    expect(selected()).deep.equals(['Spring 2026'])
+    expect(tabNames()).deep.equals([
+      'Winter 2026',
+      'Spring 2026',
+      'Summer 2026',
+      'Fall 2026'
+    ])
+    await motionSettled()
+    expect(tabs()[1]).equals(spring)
+    // The chosen look lies over the plain one, unheard.
+    const [plain, over] = [...spring.children] as HTMLElement[]
+    expect(over.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(over).opacity).equals('1')
+    expect(getComputedStyle(plain).opacity).equals('0')
+    expect(parseFloat(getComputedStyle(spring).minHeight)).at.least(48)
+    await pressTab('Fall 2026')
+    await motionSettled()
+    expect(getComputedStyle(over).opacity).equals('0')
+    expect(getComputedStyle(plain).opacity).equals('1')
+  })
+
+  it('cross-fades the calendar and the year step, keeping what was chosen', async function () {
+    await open({ seasons: true, eased: true })
+    await pressTab('Fall 2026')
+    await press('Year 2026')
+    expect(isLeaving(find('Use this range'))).equals(true)
+    await motionSettled()
+    expect(find('Use this range')).equals(undefined)
+    await turnTo(2028)
+    await press('Done')
+    await motionSettled()
+    expect(find('Done')).equals(undefined)
+    expect(selected()).deep.equals(['Fall 2028'])
+    await press('Use this range')
+    expect(chosen).length(1)
+    expect(chosen[0].startsOn.slice(0, 4)).equals('2028')
   })
 })

@@ -12,9 +12,11 @@ import {
 import { HttpError } from '../../common/errors'
 import { chatAgeRecord, TestChatAge } from '../../test/chatAgeTesting'
 import { heroSlugLines } from '../../test/heroSlugTesting'
+import { isLeaving, motionSettled } from '../../test/motionTesting'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { chat } from './chatViews.test.helpers'
+import { IncludeAdultSheet } from './IncludeAdultSheet'
 import { PersonMessageButton } from './PersonMessageButton'
 
 let root: Root | undefined
@@ -454,6 +456,63 @@ describe('the person Message hero action', function () {
     })
     expect(calls.at(-1)).deep.equals([person.userId, 'usr_adult'])
     expect(opened).equals(true)
+  })
+
+  it('puts an adult taken back out of reach at once, and leaves the others and the rows as they were', async function () {
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const players = [person.userId]
+    const client: Pick<TeamStationClient, 'includedAdults'> = {
+      includedAdults: async (_players, asked) =>
+        asked === ''
+          ? [
+              { userId: 'usr_one', shortName: 'Aaron J', label: 'Guardian' },
+              { userId: 'usr_two', shortName: 'Yogi B', label: 'Coach' }
+            ]
+          : []
+    }
+    await settle(() => {
+      root!.render(
+        <ThemeProvider>
+          <IncludeAdultSheet
+            client={client}
+            playerIds={players}
+            onSubmit={() => undefined}
+            onClose={() => undefined}
+          />
+        </ThemeProvider>
+      )
+    })
+    await settle()
+    const buttons = (label: string): HTMLElement[] => [
+      ...document.querySelectorAll<HTMLElement>(
+        `[role="button"][aria-label="${label}"]`
+      )
+    ]
+    const [aaron] = buttons('Include Aaron J')
+    const [yogi] = buttons('Include Yogi B')
+    expect([aaron, yogi]).not.includes(undefined)
+    await settle(() => {
+      aaron.click()
+      yogi.click()
+    })
+    await motionSettled()
+    // The rows are the ones that were pressed; each pick has a chip as well.
+    expect(aaron.isConnected).equals(true)
+    expect(aaron.getAttribute('aria-label')).equals('Do not include Aaron J')
+    const chip = buttons('Do not include Aaron J').find(node => node !== aaron)!
+    await settle(() => {
+      chip.click()
+    })
+    const inReach = (label: string): HTMLElement[] =>
+      buttons(label).filter(node => !isLeaving(node))
+    expect(inReach('Do not include Aaron J')).not.includes(chip)
+    expect(inReach('Do not include Yogi B')).length(2)
+    await motionSettled()
+    expect(chip.isConnected).equals(false)
+    expect(inReach('Include Aaron J')).deep.equals([aaron])
+    expect(inReach('Do not include Yogi B')).includes(yogi)
   })
 
   for (const blocked of [false, true])

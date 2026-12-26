@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import {
   formatDateRange,
@@ -11,7 +12,13 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
-import { PillButton } from './PillTabs'
+import { EasedChoice } from './EasedChoice'
+import { EasedSwap } from './EasedSwap'
+import { useEasedToggle } from './easedToggle'
+import { Expanding } from './Expanding'
+import { PillButton, PillFace } from './PillTabs'
+import { StateCrossFade } from './StateCrossFade'
+import { MOVE_MS, REDUCED_MS, useStateMotion } from './stateMotion'
 import { Wheel } from './Wheel'
 
 /** How far either side of the years in play the year wheel reaches. */
@@ -51,6 +58,12 @@ export interface DateRangePickerProps {
   }>
   onChoose: (range: { startsOn: string; endsOn: string }) => void
   onCancel: () => void
+  /**
+   * Eases what a choice changes (`ui-state-animation`): the year step, the
+   * month, the title, the days and the seasons, and with them the height of
+   * the dialog that holds it. Left out, it draws each at once.
+   */
+  eased?: boolean
 }
 
 const monthOf = (date: Date): Date =>
@@ -66,9 +79,11 @@ export function DateRangePicker({
   children,
   other = [],
   onChoose,
-  onCancel
+  onCancel,
+  eased = false
 }: DateRangePickerProps): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const anchor = initial == null ? now : noonOf(initial.startsOn)
   const [month, setMonth] = useState(() => monthOf(anchor))
   const [start, setStart] = useState<string | undefined>(initial?.startsOn)
@@ -98,47 +113,113 @@ export function DateRangePicker({
   const seasonProps = (
     name: SeasonName
   ): Pick<
-    React.ComponentProps<typeof PillButton>,
-    'accessibilityLabel' | 'selected' | 'onPress' | 'role'
+    SeasonPillProps,
+    'eased' | 'accessibilityLabel' | 'selected' | 'onPress'
   > => ({
-    // A tab: the one season chosen reads as selected.
-    role: 'tab',
+    eased,
     accessibilityLabel: `${name} ${year}`,
     selected: season === name,
     onPress: () => {
       chooseSeason(year, name)
     }
   })
-  if (wheelYear != null)
-    return (
-      <View style={styles.yearStep}>
-        <Text accessibilityRole="header" style={styles.yearTitle}>
-          Year
+  const title = singleDay
+    ? 'Choose the day'
+    : end == null
+      ? start == null
+        ? 'Choose the first day'
+        : 'Choose the last day'
+      : formatDateRange(start!, end)
+  const monthName = month.toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric'
+  })
+  const grid = (
+    <View style={styles.grid}>
+      {WEEKDAY_LETTERS.map(day => (
+        <Text key={day} style={styles.weekday}>
+          {day}
         </Text>
-        <Wheel
-          label="Year"
-          labelHidden
-          testID="time-frame-year"
-          options={timeFrameYears(year, now.getFullYear())}
-          value={wheelYear}
-          onChange={setWheelYear}
-        />
-        <Button
-          label="Done"
-          onPress={() => {
-            setYear(wheelYear)
-            if (season != null) chooseSeason(wheelYear, season)
-            setWheelYear(null)
-          }}
-        />
-        <CancelAction
-          onPress={() => {
-            setWheelYear(null)
-          }}
-        />
-      </View>
-    )
-  return (
+      ))}
+      {Array.from({ length: blanks }, (_, index) => (
+        <View key={`blank-${index}`} style={styles.day} />
+      ))}
+      {Array.from({ length: days }, (_, index) => {
+        const day = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
+        const selected =
+          day === start ||
+          day === end ||
+          (start != null && end != null && day > start && day < end)
+        const starts = day === start
+        const ends = day === end || (day === start && end == null)
+        const press = (): void => {
+          choose(day)
+        }
+        if (eased)
+          return (
+            <EasedDay
+              key={day}
+              day={day}
+              label={String(index + 1)}
+              selected={selected}
+              starts={starts}
+              ends={ends}
+              onPress={press}
+            />
+          )
+        return (
+          <Pressable
+            key={day}
+            accessibilityRole="button"
+            accessibilityLabel={day}
+            accessibilityState={{ selected }}
+            onPress={press}
+            style={[
+              styles.day,
+              selected && styles.selected,
+              starts && styles.rangeStart,
+              ends && styles.rangeEnd
+            ]}
+          >
+            <Text style={[styles.dayText, selected && styles.selectedText]}>
+              {index + 1}
+            </Text>
+          </Pressable>
+        )
+      })}
+    </View>
+  )
+  const monthKey = `${month.getFullYear()}-${month.getMonth()}`
+  const yearStep = wheelYear != null && (
+    <View style={styles.yearStep}>
+      <Text accessibilityRole="header" style={styles.yearTitle}>
+        Year
+      </Text>
+      <Wheel
+        label="Year"
+        labelHidden
+        testID="time-frame-year"
+        options={timeFrameYears(year, now.getFullYear())}
+        value={wheelYear}
+        onChange={setWheelYear}
+      />
+      <Button
+        label="Done"
+        onPress={() => {
+          setYear(wheelYear)
+          if (season != null) chooseSeason(wheelYear, season)
+          setWheelYear(null)
+        }}
+      />
+      <CancelAction
+        onPress={() => {
+          setWheelYear(null)
+        }}
+      />
+    </View>
+  )
+  if (!eased && yearStep !== false) return yearStep
+  const calendar = (
     <View style={styles.calendar}>
       {children}
       {seasons && (
@@ -156,31 +237,29 @@ export function DateRangePicker({
           {/* Two by two: Winter and Spring, then Summer and Fall. */}
           <View style={styles.seasonRow}>
             <View style={styles.season}>
-              <PillButton label="Winter" {...seasonProps('Winter')} />
+              <SeasonPill label="Winter" {...seasonProps('Winter')} />
             </View>
             <View style={styles.season}>
-              <PillButton label="Spring" {...seasonProps('Spring')} />
+              <SeasonPill label="Spring" {...seasonProps('Spring')} />
             </View>
           </View>
           <View style={styles.seasonRow}>
             <View style={styles.season}>
-              <PillButton label="Summer" {...seasonProps('Summer')} />
+              <SeasonPill label="Summer" {...seasonProps('Summer')} />
             </View>
             <View style={styles.season}>
-              <PillButton label="Fall" {...seasonProps('Fall')} />
+              <SeasonPill label="Fall" {...seasonProps('Fall')} />
             </View>
           </View>
         </View>
       )}
-      <Text style={styles.title}>
-        {singleDay
-          ? 'Choose the day'
-          : end == null
-            ? start == null
-              ? 'Choose the first day'
-              : 'Choose the last day'
-            : formatDateRange(start!, end)}
-      </Text>
+      {eased ? (
+        <EasedSwap id={title}>
+          <Text style={styles.title}>{title}</Text>
+        </EasedSwap>
+      ) : (
+        <Text style={styles.title}>{title}</Text>
+      )}
       <View style={styles.controls}>
         <Button
           label="Previous"
@@ -191,12 +270,14 @@ export function DateRangePicker({
             setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))
           }}
         />
-        <Text style={styles.month}>
-          {month.toLocaleDateString(undefined, {
-            month: 'long',
-            year: 'numeric'
-          })}
-        </Text>
+        {eased ? (
+          // Across the free width: the buttons beside it stay where they are.
+          <StateCrossFade id={monthKey} style={styles.monthRoom}>
+            <Text style={[styles.month, styles.monthCentred]}>{monthName}</Text>
+          </StateCrossFade>
+        ) : (
+          <Text style={styles.month}>{monthName}</Text>
+        )}
         <Button
           label="Next"
           accessibilityLabel="Next month"
@@ -207,45 +288,7 @@ export function DateRangePicker({
           }}
         />
       </View>
-      <View style={styles.grid}>
-        {WEEKDAY_LETTERS.map(day => (
-          <Text key={day} style={styles.weekday}>
-            {day}
-          </Text>
-        ))}
-        {Array.from({ length: blanks }, (_, index) => (
-          <View key={`blank-${index}`} style={styles.day} />
-        ))}
-        {Array.from({ length: days }, (_, index) => {
-          const day = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
-          const selected =
-            day === start ||
-            day === end ||
-            (start != null && end != null && day > start && day < end)
-          return (
-            <Pressable
-              key={day}
-              accessibilityRole="button"
-              accessibilityLabel={day}
-              accessibilityState={{ selected }}
-              onPress={() => {
-                choose(day)
-              }}
-              style={[
-                styles.day,
-                selected && styles.selected,
-                day === start && styles.rangeStart,
-                (day === end || (day === start && end == null)) &&
-                  styles.rangeEnd
-              ]}
-            >
-              <Text style={[styles.dayText, selected && styles.selectedText]}>
-                {index + 1}
-              </Text>
-            </Pressable>
-          )
-        })}
-      </View>
+      {eased ? <EasedSwap id={monthKey}>{grid}</EasedSwap> : grid}
       {!singleDay && (
         <Text style={styles.hint}>
           Both the first and last day are included.
@@ -273,7 +316,144 @@ export function DateRangePicker({
       <CancelAction label="Cancel" onPress={onCancel} />
     </View>
   )
+  if (!eased) return calendar
+  return (
+    <EasedSteps id={yearStep === false ? 'calendar' : 'year'}>
+      {yearStep === false ? calendar : yearStep}
+    </EasedSteps>
+  )
 }
+
+/**
+ * The calendar and the year step, one in the other's place: they cross-fade
+ * as the height goes from one's to the other's, clipped meanwhile.
+ */
+function EasedSteps({
+  id,
+  children
+}: {
+  id: string
+  children: React.ReactNode
+}): React.ReactElement {
+  const { reducedMotion } = useStateMotion()
+  return (
+    <Expanding
+      open
+      resize
+      ms={reducedMotion ? REDUCED_MS : MOVE_MS}
+      style={{ overflow: 'hidden' }}
+    >
+      <StateCrossFade id={id}>{children}</StateCrossFade>
+    </Expanding>
+  )
+}
+
+/** Half a day's height and more: its end is as round as a pill's. */
+const END_RADIUS = 32
+
+/** A day whose fill, number and rounded ends ease as the range changes. */
+function EasedDay({
+  day,
+  label,
+  selected,
+  starts,
+  ends,
+  onPress
+}: {
+  day: string
+  label: string
+  selected: boolean
+  /** Whether it is the range's first day, and its last. */
+  starts: boolean
+  ends: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const first = useEasedToggle(starts)
+  const last = useEasedToggle(ends)
+  const rounded = useAnimatedStyle(() => ({
+    borderTopLeftRadius: first.value * END_RADIUS,
+    borderBottomLeftRadius: first.value * END_RADIUS,
+    borderTopRightRadius: last.value * END_RADIUS,
+    borderBottomRightRadius: last.value * END_RADIUS
+  }))
+  return (
+    <EasedChoice
+      accessibilityRole="button"
+      accessibilityLabel={day}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      on={selected}
+      fill={['transparent', RANGE_COLOR]}
+      ink={[theme.primaryTextColor, RANGE_TEXT_COLOR]}
+      label={label}
+      labelStyle={styles.dayText}
+      style={[styles.day, rounded]}
+    />
+  )
+}
+
+interface SeasonPillProps {
+  eased: boolean
+  label: SeasonName
+  accessibilityLabel: string
+  selected: boolean
+  onPress: () => void
+}
+
+/** A tab: the one season chosen reads as selected. */
+function SeasonPill({ eased, ...season }: SeasonPillProps): React.ReactElement {
+  return eased ? (
+    <EasedSeason {...season} />
+  ) : (
+    <PillButton {...season} role="tab" />
+  )
+}
+
+/**
+ * A season's `PillButton`, whose chosen look fades in over its plain one: the
+ * same target, the same pressed look, and one label for a screen reader.
+ */
+function EasedSeason({
+  label,
+  accessibilityLabel,
+  selected,
+  onPress
+}: Omit<SeasonPillProps, 'eased'>): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const chosen = useEasedToggle(selected)
+  const plain = useAnimatedStyle(() => ({ opacity: 1 - chosen.value }))
+  const over = useAnimatedStyle(() => ({ opacity: chosen.value }))
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected, disabled: false }}
+      aria-selected={selected}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.seasonTarget,
+        pressed && !selected && styles.seasonPressed
+      ]}
+    >
+      <Animated.View style={plain}>
+        <PillFace label={label} selected={false} />
+      </Animated.View>
+      <Animated.View
+        aria-hidden
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[styles.seasonChosen, over]}
+      >
+        <PillFace label={label} />
+      </Animated.View>
+    </Pressable>
+  )
+}
+
+const RANGE_COLOR = '#1769d2'
+const RANGE_TEXT_COLOR = '#ffffff'
 
 const getStyles = cacheStyles((theme: Theme) => ({
   calendar: {
@@ -287,6 +467,21 @@ const getStyles = cacheStyles((theme: Theme) => ({
   year: { alignItems: 'center' as const },
   seasonRow: { flexDirection: 'row' as const, gap: theme.rem(0.75) },
   season: { flex: 1 },
+  // `PillButton`'s target.
+  seasonTarget: {
+    minHeight: theme.rem(3),
+    justifyContent: 'center' as const
+  },
+  seasonPressed: { opacity: 0.85 },
+  seasonChosen: {
+    position: 'absolute' as const,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    justifyContent: 'center' as const,
+    pointerEvents: 'none' as const
+  },
   yearStep: { gap: theme.rem(0.75), alignItems: 'stretch' as const },
   yearTitle: {
     color: theme.primaryTextColor,
@@ -301,6 +496,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(0.5)
   },
   month: { fontSize: theme.rem(1), color: theme.primaryTextColor },
+  monthRoom: { flex: 1 },
+  monthCentred: { textAlign: 'center' as const },
   title: {
     fontSize: theme.rem(1.25),
     color: theme.primaryTextColor,
@@ -321,7 +518,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     marginVertical: theme.rem(0.125)
   },
   selected: {
-    backgroundColor: '#1769d2'
+    backgroundColor: RANGE_COLOR
   },
   rangeStart: {
     borderTopLeftRadius: theme.radiusPill,
@@ -331,7 +528,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderTopRightRadius: theme.radiusPill,
     borderBottomRightRadius: theme.radiusPill
   },
-  selectedText: { color: '#ffffff' },
+  selectedText: { color: RANGE_TEXT_COLOR },
   dayText: { fontSize: theme.rem(1), color: theme.primaryTextColor },
   hint: { fontSize: theme.rem(0.875), color: theme.secondaryTextColor }
 }))

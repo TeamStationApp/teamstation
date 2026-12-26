@@ -34,10 +34,17 @@ import {
   TextField
 } from '../components'
 import { AffiliationList } from '../components/AffiliationList'
+import { EasedSwap } from '../components/EasedSwap'
+import { Expanding } from '../components/Expanding'
+import { MotionListCard } from '../components/MotionListCard'
 import { NewPasswordFields } from '../components/NewPasswordFields'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
+import { columnSpace } from '../components/Screen'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { sportsPicturesEnabled } from '../components/sportsPictures'
+import { StateCrossFade } from '../components/StateCrossFade'
+import { SteadyButton } from '../components/SteadyButton'
 import { useForegroundEntry } from '../hooks/useForegroundEntry'
 import { lstrings } from '../locales/strings'
 import {
@@ -72,6 +79,8 @@ export interface AccountScreenProps {
   client: TeamStationClient
   socket?: Pick<GameSocket, 'onChat'>
   onAccountChanged?: (user: SessionUser) => void
+  /** Says over the page that a change was saved, or a code sent. */
+  onNotice?: (message: string) => void
   /** This device's chat key store; the platform's own by default. */
   chatStore?: ChatKeyStore
   /** Opens Chat devices. */
@@ -127,6 +136,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
     onSignOutRequest,
     onAccountDeleted = onSignOut,
     onAccountChanged,
+    onNotice,
     pickPhoto = pickAccountPhoto,
     readiness = walkUpReadiness,
     target,
@@ -137,6 +147,9 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
   const api: AccountApi = target?.api ?? client
   const theme = useTheme()
   const styles = getStyles(theme)
+  const pageGap = columnSpace(theme)
+  const sectionGap = theme.rem(theme.spaceMdRem)
+  const cardGap = theme.rem(theme.spaceSmRem)
   const chatStore = props.chatStore ?? keyStore
   const [walkUp, setWalkUp] = useWalkUpPreferences()
   const [appleMusicSetup, setAppleMusicSetup] = useState(false)
@@ -154,7 +167,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
   )
   const [busy, setBusy] = useState('')
   const working = useRef(false)
-  const [notice, setNotice] = useState<{ section: string; message: string }>()
+  const [failure, setFailure] = useState<{ section: string; message: string }>()
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [photoOpen, setPhotoOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -309,23 +322,30 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
   }, [me, own, readStoredSwitches])
 
   const accept = (value: AccountSettings): void => {
-    setAccount(value)
+    setAccount(held => ({
+      ...value,
+      emails: inHeldOrder(value.emails, held?.emails ?? [])
+    }))
     // The signed-in person's own, whichever page changed it.
     if (target == null || target.userId === session.user.id)
       onAccountChanged?.(value.user)
   }
+  /**
+   * Makes one change. `busyAction` names the button that asked, which alone
+   * shows that it is busy.
+   */
   const run = (
     section: string,
     operation: () => Promise<void>,
-    busyAction = section
+    busyAction: string
   ): void => {
     if (working.current) return
     working.current = true
     setBusy(busyAction)
-    setNotice(undefined)
+    setFailure(undefined)
     operation()
       .catch((error: unknown) => {
-        setNotice({
+        setFailure({
           section,
           message:
             error instanceof Error
@@ -338,28 +358,48 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
         setBusy('')
       })
   }
-  const feedback = (section: string): React.ReactNode =>
-    notice?.section === section ? (
-      <Text accessibilityLiveRegion="polite" style={styles.feedback}>
-        {notice.message}
-      </Text>
-    ) : null
+  /** A section's error, which opens under what it is about. */
+  const failed = (section: string): React.ReactElement => {
+    const message = failure?.section === section ? failure.message : ''
+    return (
+      <EasedSwap id={message} open={message !== ''} gap={cardGap}>
+        <Text accessibilityLiveRegion="polite" style={styles.feedback}>
+          {message}
+        </Text>
+      </EasedSwap>
+    )
+  }
   const closeEmail = (): void => {
     setEmailEdit(undefined)
     setPending(undefined)
     setEmail('')
     setCode('')
   }
-  const sendCode = (): void => {
+  const sendCode = (busyAction: string): void => {
     const address = pending?.email ?? email.trim().toLowerCase()
     const replacing = pending?.replaceEmailId ?? emailEdit?.replaceEmailId
-    run('email', async () => {
-      const requested = await client.requestAccountEmail(address, replacing)
-      setPending({ ...requested, email: address, replaceEmailId: replacing })
-      setCode('')
-      setNotice({ section: 'email', message: `A code was sent to ${address}` })
-    })
+    run(
+      'email',
+      async () => {
+        const requested = await client.requestAccountEmail(address, replacing)
+        setPending({ ...requested, email: address, replaceEmailId: replacing })
+        setCode('')
+        onNotice?.(`A code was sent to ${address}`)
+      },
+      busyAction
+    )
   }
+  const cancelEmail = (
+    <Button
+      label="Cancel email change"
+      kind="text"
+      disabled={busy !== ''}
+      onPress={() => {
+        closeEmail()
+        setFailure(undefined)
+      }}
+    />
+  )
   const [signingOut, setSigningOut] = useState(false)
 
   /**
@@ -422,664 +462,750 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
       .catch(() => undefined)
   }
 
-  if (user == null)
-    return (
-      <Screen>
-        <Card style={styles.setting}>
-          <Text
-            accessibilityRole={loadError === '' ? undefined : 'alert'}
-            style={styles.email}
-          >
-            {loadError !== '' ? loadError : 'Loading account settings…'}
-          </Text>
-          {loadError !== '' && (
-            <Button
-              label="Retry"
-              onPress={() => {
-                setReload(value => value + 1)
-              }}
-            />
-          )}
-        </Card>
-      </Screen>
-    )
-
-  return (
-    <Screen>
-      {target != null && (
-        <Text accessibilityRole="header" style={styles.targetTitle}>
-          {`Account · ${user.displayName}`}
-        </Text>
-      )}
-      <HeroCard
-        // The account's id, so its tile is the colour its rows are.
-        person={{ userId: user.id }}
-        name={user.displayName}
-        secondary={user.email}
-        uri={user.avatarUrl}
-        slug={account?.slug}
-        // The card is drawn before the read that brings it.
-        slugRoom={account == null}
-        disabled={account == null || busy !== ''}
-        onEdit={() => {
-          setPhotoOpen(true)
-        }}
-      />
-      {feedback('photo')}
-      {photoOpen && (
-        <PictureSheet
-          client={client}
-          name={user.displayName}
-          person={{ userId: user.id }}
-          allowCatalog={sportsPicturesEnabled}
-          pickPhoto={pickPhoto}
-          onClose={() => {
-            setPhotoOpen(false)
-          }}
-          onSave={async choice => {
-            if (working.current)
-              throw new Error('Another change is being saved')
-            working.current = true
-            setBusy('photo')
-            setNotice(undefined)
-            try {
-              if (choice.image != null)
-                accept(await api.setAccountPhoto(choice.image))
-              else if (choice.catalogId != null) {
-                await api.chooseCatalogPicture(choice.catalogId)
-                accept(await api.accountSettings())
-              } else accept(await api.clearAccountPhoto())
-              setNotice({ section: 'photo', message: 'Photo saved' })
-            } finally {
-              working.current = false
-              setBusy('')
-            }
+  const loading = (
+    <Card style={styles.setting}>
+      <Text
+        accessibilityRole={loadError === '' ? undefined : 'alert'}
+        style={styles.email}
+      >
+        {loadError !== '' ? loadError : 'Loading account settings…'}
+      </Text>
+      {loadError !== '' && (
+        <Button
+          label="Retry"
+          onPress={() => {
+            setReload(value => value + 1)
           }}
         />
       )}
-      {account == null ? (
-        <Card style={styles.setting}>
-          <Text style={styles.email}>
-            {loadError !== '' ? loadError : 'Loading account settings…'}
+    </Card>
+  )
+  const unread = loadError === '' ? 'loading' : 'failed'
+  const page =
+    user == null ? (
+      <Screen>{loading}</Screen>
+    ) : (
+      <Screen>
+        {target != null && (
+          <Text accessibilityRole="header" style={styles.targetTitle}>
+            {`Account · ${user.displayName}`}
           </Text>
-          {loadError !== '' && (
-            <Button
-              label="Retry"
-              onPress={() => {
-                setReload(value => value + 1)
-              }}
-            />
-          )}
-        </Card>
-      ) : (
-        <>
-          <View style={styles.section}>
-            <SectionHeader title="Name" />
-            <Card style={styles.setting}>
-              <TextField label="Name" value={name} onChangeText={setName} />
-              <Button
-                label="Save name"
-                style={{ alignSelf: 'flex-start' }}
-                disabled={
-                  busy !== '' ||
-                  name.trim() === '' ||
-                  name.trim() === user.displayName
-                }
-                onPress={() => {
-                  run('profile', async () => {
-                    const value = await api.setAccountName(name)
-                    accept(value)
-                    setName(value.user.displayName)
-                    setNotice({ section: 'profile', message: 'Name saved' })
-                  })
-                }}
-              />
-              {feedback('profile')}
-            </Card>
-          </View>
-          {target != null ? (
-            <View style={styles.section}>
-              <SectionHeader title="Email addresses" />
-              <ListCard>
-                {account.emails.map(address => (
-                  <CardContent key={address.id} style={styles.setting}>
-                    <Text style={styles.settingLabel}>
-                      {address.email}
-                      {address.isPrimary ? ' · Primary' : ''}
-                      {address.isVerified === false ? ' · Unverified' : ''}
-                    </Text>
-                  </CardContent>
-                ))}
-              </ListCard>
-            </View>
+        )}
+        <HeroCard
+          // The account's id, so its tile is the colour its rows are.
+          person={{ userId: user.id }}
+          name={user.displayName}
+          secondary={user.email}
+          uri={user.avatarUrl}
+          slug={account?.slug}
+          // The card is drawn before the read that brings it.
+          slugRoom={account == null}
+          disabled={account == null || busy !== ''}
+          onEdit={() => {
+            setPhotoOpen(true)
+          }}
+        />
+        {photoOpen && (
+          <PictureSheet
+            client={client}
+            name={user.displayName}
+            person={{ userId: user.id }}
+            allowCatalog={sportsPicturesEnabled}
+            pickPhoto={pickPhoto}
+            onClose={() => {
+              setPhotoOpen(false)
+            }}
+            onSave={async choice => {
+              if (working.current)
+                throw new Error('Another change is being saved')
+              working.current = true
+              setBusy('photo')
+              setFailure(undefined)
+              try {
+                if (choice.image != null)
+                  accept(await api.setAccountPhoto(choice.image))
+                else if (choice.catalogId != null) {
+                  await api.chooseCatalogPicture(choice.catalogId)
+                  accept(await api.accountSettings())
+                } else accept(await api.clearAccountPhoto())
+                onNotice?.('Photo saved')
+              } finally {
+                working.current = false
+                setBusy('')
+              }
+            }}
+          />
+        )}
+        <EasedSwap id={account == null ? unread : 'sections'}>
+          {account == null ? (
+            loading
           ) : (
-            <>
+            <View style={{ gap: pageGap }}>
               <View style={styles.section}>
-                <SectionHeader title="Password" />
+                <SectionHeader title="Name" />
                 <Card style={styles.setting}>
-                  <Text style={styles.email}>
-                    You can always sign in with an email code.
-                  </Text>
-                  {!passwordOpen ? (
-                    <Button
-                      label={
-                        account.passwordNeedsUpgrade
-                          ? 'Verify email and set password'
-                          : account.hasPassword
-                            ? 'Change password'
-                            : 'Set password'
-                      }
-                      kind="secondary"
-                      disabled={busy !== ''}
-                      onPress={() => {
-                        if (account.passwordNeedsUpgrade) {
-                          run('password', async () => {
-                            setReset(await client.requestPasswordReset())
-                            setResetCode('')
-                            setPasswordOpen(true)
-                          })
-                        } else {
-                          setPasswordOpen(true)
-                          setNotice(undefined)
-                        }
-                      }}
-                    />
-                  ) : (
-                    <>
-                      {reset != null ? (
-                        <>
-                          <Text style={styles.email}>
-                            Enter the code sent to {reset.email} to set a new
-                            password.
-                          </Text>
-                          <TextField
-                            label="Password reset code"
-                            value={resetCode}
-                            onChangeText={setResetCode}
-                            keyboardType="number-pad"
-                            autoComplete="one-time-code"
-                          />
-                          <Button
-                            label="Resend password code"
-                            kind="text"
-                            disabled={busy !== ''}
-                            onPress={() => {
-                              run('password', async () => {
-                                setReset(await client.requestPasswordReset())
-                                setResetCode('')
-                              })
-                            }}
-                          />
-                        </>
-                      ) : (
-                        account.hasPassword && (
-                          <TextField
-                            label="Current password"
-                            value={currentPassword}
-                            onChangeText={setCurrentPassword}
-                            secure
-                            autoComplete="current-password"
-                          />
-                        )
-                      )}
-                      {reset == null && account.hasPassword && (
-                        <Button
-                          label="Reset with an email code"
-                          kind="text"
-                          disabled={busy !== ''}
-                          onPress={() => {
-                            run('password', async () => {
-                              setReset(await client.requestPasswordReset())
-                              setResetCode('')
-                              setCurrentPassword('')
-                            })
-                          }}
-                        />
-                      )}
-                      <NewPasswordFields
-                        password={password}
-                        confirmation={confirmation}
-                        onPassword={setPassword}
-                        onConfirmation={setConfirmation}
-                      />
-                      {preparing && (
-                        <Text
-                          accessibilityLiveRegion="polite"
-                          style={styles.email}
-                        >
-                          Preparing password security… You can keep typing.
-                        </Text>
-                      )}
-                      {preparationError !== '' && (
-                        <>
-                          <Text
-                            accessibilityLiveRegion="polite"
-                            style={styles.feedback}
-                          >
-                            {preparationError}
-                          </Text>
-                          <Button
-                            label="Retry password preparation"
-                            kind="text"
-                            disabled={busy !== ''}
-                            onPress={() => {
-                              setPreparationAttempt(value => value + 1)
-                            }}
-                          />
-                        </>
-                      )}
-                      <View style={styles.actions}>
-                        <Button
-                          label="Save password"
-                          busy={busy === 'savePassword'}
-                          busyLabel="Saving password"
-                          disabled={
-                            busy !== '' ||
-                            !newPasswordRequirements(password).valid ||
-                            !samePassword(password, confirmation) ||
-                            preparationError !== '' ||
-                            (reset != null && resetCode.trim() === '')
-                          }
-                          onPress={() => {
-                            run(
-                              'password',
-                              async () => {
-                                if (!samePassword(password, confirmation))
-                                  throw new Error(
-                                    'The new passwords do not match'
-                                  )
-                                const signal = passwordLifetime.current?.signal
-                                const value = await client.setAccountPassword(
-                                  password,
-                                  currentPassword,
-                                  reset == null
-                                    ? undefined
-                                    : {
-                                        requestId: reset.requestId,
-                                        code: resetCode
-                                      },
-                                  preparation.current,
-                                  signal
-                                )
-                                if (signal?.aborted === true) return
-                                accept(value)
-                                setReset(undefined)
-                                setResetCode('')
-                                setCurrentPassword('')
-                                setPassword('')
-                                setConfirmation('')
-                                setPasswordOpen(false)
-                                setNotice({
-                                  section: 'password',
-                                  message: 'Password saved'
-                                })
-                              },
-                              'savePassword'
-                            )
-                          }}
-                        />
-                        <Button
-                          label="Cancel password change"
-                          kind="text"
-                          disabled={busy !== ''}
-                          onPress={() => {
-                            setReset(undefined)
-                            setResetCode('')
-                            setCurrentPassword('')
-                            setPassword('')
-                            setConfirmation('')
-                            setPasswordOpen(false)
-                            setNotice(undefined)
-                          }}
-                        />
-                      </View>
-                    </>
-                  )}
-                  {feedback('password')}
+                  <TextField label="Name" value={name} onChangeText={setName} />
+                  <SteadyButton
+                    label="Save name"
+                    labels={['Save name']}
+                    place={{ alignSelf: 'flex-start' }}
+                    busy={busy === 'saveName'}
+                    disabled={
+                      busy !== '' ||
+                      name.trim() === '' ||
+                      name.trim() === user.displayName
+                    }
+                    onPress={() => {
+                      run(
+                        'profile',
+                        async () => {
+                          const value = await api.setAccountName(name)
+                          accept(value)
+                          setName(value.user.displayName)
+                          onNotice?.('Name saved')
+                        },
+                        'saveName'
+                      )
+                    }}
+                  />
+                  {failed('profile')}
                 </Card>
               </View>
-              <View style={styles.section}>
-                <SectionHeader title="Email addresses" />
-                <ListCard>
-                  <CardContent>
-                    <Text style={styles.email}>
-                      Sign in with any confirmed address. Your primary address
-                      appears on your account.
-                    </Text>
-                  </CardContent>
-                  {account.emails.map(address => (
-                    <CardContent key={address.id} style={styles.setting}>
-                      <Text style={styles.settingLabel}>
-                        {address.email}
-                        {address.isPrimary ? ' · Primary' : ''}
-                      </Text>
-                      <View style={styles.actions}>
-                        <Button
-                          label="Change"
-                          accessibilityLabel={`Change ${address.email}`}
-                          kind="text"
-                          disabled={busy !== '' || emailEdit != null}
-                          onPress={() => {
-                            setEmailEdit({
-                              replaceEmailId: address.id,
-                              previous: address.email
-                            })
-                            setEmail('')
-                            setNotice(undefined)
-                          }}
-                        />
-                        {!address.isPrimary && (
-                          <Button
-                            label="Make primary"
-                            accessibilityLabel={`Make ${address.email} primary`}
-                            kind="text"
-                            disabled={busy !== '' || emailEdit != null}
-                            onPress={() => {
-                              run('email', async () => {
-                                accept(
-                                  await client.setAccountPrimaryEmail(
-                                    address.id
-                                  )
-                                )
-                                setNotice({
-                                  section: 'email',
-                                  message: 'Primary email updated'
-                                })
-                              })
-                            }}
-                          />
-                        )}
-                      </View>
-                    </CardContent>
-                  ))}
-                  <CardContent style={styles.setting}>
-                    {emailEdit == null ? (
-                      <Button
-                        label="Add email address"
-                        kind="secondary"
-                        disabled={busy !== ''}
-                        onPress={() => {
-                          setEmailEdit({})
-                          setNotice(undefined)
-                        }}
-                      />
-                    ) : pending == null ? (
-                      <>
-                        {emailEdit.previous != null && (
-                          <Text style={styles.email}>
-                            Replacing {emailEdit.previous}. It stays active
-                            until you confirm the new address.
-                          </Text>
-                        )}
-                        <TextField
-                          label="New email address"
-                          value={email}
-                          onChangeText={setEmail}
-                          keyboardType="email-address"
-                          autoComplete="email"
-                        />
-                        <Button
-                          label="Send confirmation code"
-                          disabled={busy !== '' || email.trim() === ''}
-                          onPress={sendCode}
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <Text style={styles.email}>
-                          Enter the code sent to {pending.email}. The address is
-                          not active yet.
+              {target != null ? (
+                <View style={styles.section}>
+                  <SectionHeader title="Email addresses" />
+                  <ListCard>
+                    {account.emails.map(address => (
+                      <CardContent key={address.id} style={styles.setting}>
+                        <Text style={styles.settingLabel}>
+                          {address.email}
+                          {address.isPrimary ? ' · Primary' : ''}
+                          {address.isVerified === false ? ' · Unverified' : ''}
                         </Text>
-                        <TextField
-                          label="Confirmation code"
-                          value={code}
-                          onChangeText={setCode}
-                          keyboardType="number-pad"
-                          autoComplete="one-time-code"
-                        />
-                        <View style={styles.actions}>
-                          <Button
-                            label="Confirm email"
-                            disabled={busy !== '' || code.trim() === ''}
+                      </CardContent>
+                    ))}
+                  </ListCard>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.section}>
+                    <SectionHeader title="Password" />
+                    <Card style={styles.setting}>
+                      <Text style={styles.email}>
+                        You can always sign in with an email code.
+                      </Text>
+                      <EasedSwap id={passwordOpen ? 'form' : 'button'}>
+                        {!passwordOpen ? (
+                          <SteadyButton
+                            busy={busy === 'openPassword'}
+                            label={
+                              account.passwordNeedsUpgrade
+                                ? 'Verify email and set password'
+                                : account.hasPassword
+                                  ? 'Change password'
+                                  : 'Set password'
+                            }
+                            kind="secondary"
+                            disabled={busy !== ''}
                             onPress={() => {
-                              run('email', async () => {
-                                accept(
-                                  await client.confirmAccountEmail(
-                                    pending.requestId,
-                                    code
-                                  )
+                              if (account.passwordNeedsUpgrade) {
+                                run(
+                                  'password',
+                                  async () => {
+                                    setReset(
+                                      await client.requestPasswordReset()
+                                    )
+                                    setResetCode('')
+                                    setPasswordOpen(true)
+                                  },
+                                  'openPassword'
                                 )
-                                closeEmail()
-                                setNotice({
-                                  section: 'email',
-                                  message: 'Email address confirmed'
-                                })
-                              })
+                              } else {
+                                setPasswordOpen(true)
+                                setFailure(undefined)
+                              }
                             }}
                           />
-                          <Button
-                            label="Resend code"
-                            kind="text"
-                            disabled={busy !== ''}
-                            onPress={sendCode}
-                          />
-                        </View>
-                      </>
-                    )}
-                    {emailEdit != null && (
-                      <Button
-                        label="Cancel email change"
-                        kind="text"
-                        disabled={busy !== ''}
-                        onPress={() => {
-                          closeEmail()
-                          setNotice(undefined)
-                        }}
-                      />
-                    )}
-                    {feedback('email')}
-                  </CardContent>
-                </ListCard>
-              </View>
-              <AffiliationList
-                client={client}
-                onOpenGroup={props.onOpenGroup}
-                onOpenPlayer={props.onOpenPlayer}
-              />
-            </>
-          )}
-        </>
-      )}
-      {busy !== '' && (
-        <Text accessibilityLiveRegion="polite" style={styles.email}>
-          Saving…
-        </Text>
-      )}
-
-      {target == null && (
-        <>
-          {props.onTeamStationTv != null && (
-            <ListCard>
-              <ListRow
-                title="TeamStation TV"
-                emblemIcon="smart_display"
-                onPress={props.onTeamStationTv}
-              />
-            </ListCard>
-          )}
-          <View style={styles.section}>
-            <SectionHeader title={lstrings.account_chat} />
-            <ListCard>
-              {onChatDevices != null && (
-                <ListRow
-                  title={lstrings.account_chat_devices}
-                  subtitle={lstrings.account_chat_devices_detail}
-                  emblemIcon="settings"
-                  onPress={onChatDevices}
-                />
-              )}
-              <ListRow
-                title={lstrings.chat_blocked_people}
-                subtitle={lstrings.chat_blocked_people_detail}
-                emblemIcon="settings"
-                onPress={() => {
-                  setBlockedPeople(true)
-                }}
-              />
-              {onChatReports != null && user.isAdmin && (
-                <>
-                  <ListRow
-                    title={lstrings.chat_reports_title}
-                    subtitle={lstrings.account_chat_reports_detail}
-                    emblemIcon="star"
-                    onPress={onChatReports}
+                        ) : (
+                          <View style={styles.setting}>
+                            <EasedSwap
+                              id={reset != null ? 'code' : 'current'}
+                              open={reset != null || account.hasPassword}
+                              gap={cardGap}
+                            >
+                              {reset != null ? (
+                                <View style={styles.setting}>
+                                  <Text style={styles.email}>
+                                    Enter the code sent to {reset.email} to set
+                                    a new password.
+                                  </Text>
+                                  <TextField
+                                    label="Password reset code"
+                                    value={resetCode}
+                                    onChangeText={setResetCode}
+                                    keyboardType="number-pad"
+                                    autoComplete="one-time-code"
+                                  />
+                                  <SteadyButton
+                                    label="Resend password code"
+                                    kind="text"
+                                    busy={busy === 'resendPasswordCode'}
+                                    disabled={busy !== ''}
+                                    onPress={() => {
+                                      run(
+                                        'password',
+                                        async () => {
+                                          setReset(
+                                            await client.requestPasswordReset()
+                                          )
+                                          setResetCode('')
+                                        },
+                                        'resendPasswordCode'
+                                      )
+                                    }}
+                                  />
+                                </View>
+                              ) : (
+                                <View style={styles.setting}>
+                                  <TextField
+                                    label="Current password"
+                                    value={currentPassword}
+                                    onChangeText={setCurrentPassword}
+                                    secure
+                                    autoComplete="current-password"
+                                  />
+                                  <SteadyButton
+                                    label="Reset with an email code"
+                                    kind="text"
+                                    busy={busy === 'resetPassword'}
+                                    disabled={busy !== ''}
+                                    onPress={() => {
+                                      run(
+                                        'password',
+                                        async () => {
+                                          setReset(
+                                            await client.requestPasswordReset()
+                                          )
+                                          setResetCode('')
+                                          setCurrentPassword('')
+                                        },
+                                        'resetPassword'
+                                      )
+                                    }}
+                                  />
+                                </View>
+                              )}
+                            </EasedSwap>
+                            <NewPasswordFields
+                              gap={cardGap}
+                              password={password}
+                              confirmation={confirmation}
+                              onPassword={setPassword}
+                              onConfirmation={setConfirmation}
+                            />
+                            <EasedSwap
+                              id="preparing"
+                              open={preparing}
+                              gap={cardGap}
+                            >
+                              <Text
+                                accessibilityLiveRegion="polite"
+                                style={styles.email}
+                              >
+                                Preparing password security… You can keep
+                                typing.
+                              </Text>
+                            </EasedSwap>
+                            <EasedSwap
+                              id={preparationError}
+                              open={preparationError !== ''}
+                              gap={cardGap}
+                            >
+                              <View style={styles.setting}>
+                                <Text
+                                  accessibilityLiveRegion="polite"
+                                  style={styles.feedback}
+                                >
+                                  {preparationError}
+                                </Text>
+                                <Button
+                                  label="Retry password preparation"
+                                  kind="text"
+                                  disabled={busy !== ''}
+                                  onPress={() => {
+                                    setPreparationAttempt(value => value + 1)
+                                  }}
+                                />
+                              </View>
+                            </EasedSwap>
+                            <View style={styles.actions}>
+                              <SteadyButton
+                                label="Save password"
+                                labels={['Save password']}
+                                busy={busy === 'savePassword'}
+                                accessibilityLabel={
+                                  busy === 'savePassword'
+                                    ? 'Saving password'
+                                    : undefined
+                                }
+                                disabled={
+                                  busy !== '' ||
+                                  !newPasswordRequirements(password).valid ||
+                                  !samePassword(password, confirmation) ||
+                                  preparationError !== '' ||
+                                  (reset != null && resetCode.trim() === '')
+                                }
+                                onPress={() => {
+                                  run(
+                                    'password',
+                                    async () => {
+                                      if (!samePassword(password, confirmation))
+                                        throw new Error(
+                                          'The new passwords do not match'
+                                        )
+                                      const signal =
+                                        passwordLifetime.current?.signal
+                                      const value =
+                                        await client.setAccountPassword(
+                                          password,
+                                          currentPassword,
+                                          reset == null
+                                            ? undefined
+                                            : {
+                                                requestId: reset.requestId,
+                                                code: resetCode
+                                              },
+                                          preparation.current,
+                                          signal
+                                        )
+                                      if (signal?.aborted === true) return
+                                      accept(value)
+                                      setReset(undefined)
+                                      setResetCode('')
+                                      setCurrentPassword('')
+                                      setPassword('')
+                                      setConfirmation('')
+                                      setPasswordOpen(false)
+                                      onNotice?.('Password saved')
+                                    },
+                                    'savePassword'
+                                  )
+                                }}
+                              />
+                              <Button
+                                label="Cancel password change"
+                                kind="text"
+                                disabled={busy !== ''}
+                                onPress={() => {
+                                  setReset(undefined)
+                                  setResetCode('')
+                                  setCurrentPassword('')
+                                  setPassword('')
+                                  setConfirmation('')
+                                  setPasswordOpen(false)
+                                  setFailure(undefined)
+                                }}
+                              />
+                            </View>
+                          </View>
+                        )}
+                      </EasedSwap>
+                      {failed('password')}
+                    </Card>
+                  </View>
+                  <View style={styles.section}>
+                    <SectionHeader title="Email addresses" />
+                    <MotionListCard quiet together>
+                      <CardContent key="about">
+                        <Text style={styles.email}>
+                          Sign in with any confirmed address. Your primary
+                          address appears on your account.
+                        </Text>
+                      </CardContent>
+                      {account.emails.map(address => (
+                        <CardContent key={address.id} style={styles.setting}>
+                          <EasedSwap
+                            id={`${address.email} ${address.isPrimary}`}
+                          >
+                            <Text style={styles.settingLabel}>
+                              {address.email}
+                              {address.isPrimary ? ' · Primary' : ''}
+                            </Text>
+                          </EasedSwap>
+                          <View style={styles.actions}>
+                            <Button
+                              label="Change"
+                              accessibilityLabel={`Change ${address.email}`}
+                              kind="text"
+                              disabled={busy !== '' || emailEdit != null}
+                              onPress={() => {
+                                setEmailEdit({
+                                  replaceEmailId: address.id,
+                                  previous: address.email
+                                })
+                                setEmail('')
+                                setFailure(undefined)
+                              }}
+                            />
+                            <Reveal shown={!address.isPrimary} still>
+                              <SteadyButton
+                                label="Make primary"
+                                labels={['Make primary']}
+                                busy={busy === `primary ${address.id}`}
+                                accessibilityLabel={`Make ${address.email} primary`}
+                                kind="text"
+                                disabled={busy !== '' || emailEdit != null}
+                                onPress={() => {
+                                  run(
+                                    'email',
+                                    async () => {
+                                      accept(
+                                        await client.setAccountPrimaryEmail(
+                                          address.id
+                                        )
+                                      )
+                                      onNotice?.('Primary email updated')
+                                    },
+                                    `primary ${address.id}`
+                                  )
+                                }}
+                              />
+                            </Reveal>
+                          </View>
+                        </CardContent>
+                      ))}
+                      <CardContent key="edit" style={styles.setting}>
+                        <EasedSwap
+                          id={
+                            emailEdit == null
+                              ? 'add'
+                              : pending == null
+                                ? 'address'
+                                : 'code'
+                          }
+                        >
+                          {emailEdit == null ? (
+                            <Button
+                              label="Add email address"
+                              kind="secondary"
+                              disabled={busy !== ''}
+                              onPress={() => {
+                                setEmailEdit({})
+                                setFailure(undefined)
+                              }}
+                            />
+                          ) : pending == null ? (
+                            <View style={styles.setting}>
+                              {emailEdit.previous != null && (
+                                <Text style={styles.email}>
+                                  Replacing {emailEdit.previous}. It stays
+                                  active until you confirm the new address.
+                                </Text>
+                              )}
+                              <TextField
+                                label="New email address"
+                                value={email}
+                                onChangeText={setEmail}
+                                keyboardType="email-address"
+                                autoComplete="email"
+                              />
+                              <SteadyButton
+                                label="Send confirmation code"
+                                busy={busy === 'sendCode'}
+                                disabled={busy !== '' || email.trim() === ''}
+                                onPress={() => {
+                                  sendCode('sendCode')
+                                }}
+                              />
+                              {cancelEmail}
+                            </View>
+                          ) : (
+                            <View style={styles.setting}>
+                              <Text style={styles.email}>
+                                Enter the code sent to {pending.email}. The
+                                address is not active yet.
+                              </Text>
+                              <TextField
+                                label="Confirmation code"
+                                value={code}
+                                onChangeText={setCode}
+                                keyboardType="number-pad"
+                                autoComplete="one-time-code"
+                              />
+                              <View style={styles.actions}>
+                                <SteadyButton
+                                  label="Confirm email"
+                                  labels={['Confirm email']}
+                                  busy={busy === 'confirmEmail'}
+                                  disabled={busy !== '' || code.trim() === ''}
+                                  onPress={() => {
+                                    run(
+                                      'email',
+                                      async () => {
+                                        accept(
+                                          await client.confirmAccountEmail(
+                                            pending.requestId,
+                                            code
+                                          )
+                                        )
+                                        closeEmail()
+                                        onNotice?.('Email address confirmed')
+                                      },
+                                      'confirmEmail'
+                                    )
+                                  }}
+                                />
+                                <SteadyButton
+                                  label="Resend code"
+                                  labels={['Resend code']}
+                                  kind="text"
+                                  busy={busy === 'resendCode'}
+                                  disabled={busy !== ''}
+                                  onPress={() => {
+                                    sendCode('resendCode')
+                                  }}
+                                />
+                              </View>
+                              {cancelEmail}
+                            </View>
+                          )}
+                        </EasedSwap>
+                        {failed('email')}
+                      </CardContent>
+                    </MotionListCard>
+                  </View>
+                  <AffiliationList
+                    client={client}
+                    onOpenGroup={props.onOpenGroup}
+                    onOpenPlayer={props.onOpenPlayer}
                   />
                 </>
               )}
-            </ListCard>
-          </View>
-          {switches != null && (
-            <View style={styles.section}>
-              <SectionHeader title={lstrings.account_notifications} />
-              <ListCard>
-                <SettingToggleRow
-                  label={lstrings.account_notifications_messages}
-                  value={switches.messages}
-                  onChange={messages => {
-                    notify({ messages }, messages)
-                  }}
-                />
-                <SettingToggleRow
-                  label={lstrings.account_notifications_rsvp_events}
-                  value={switches.rsvpEvents}
-                  onChange={rsvpEvents => {
-                    notify({ rsvpEvents }, rsvpEvents)
-                  }}
-                />
-                <SettingToggleRow
-                  label={lstrings.account_notifications_league_management}
-                  value={switches.leagueManagement}
-                  onChange={leagueManagement => {
-                    notify({ leagueManagement }, leagueManagement)
-                  }}
-                />
-              </ListCard>
-              {wanted && permission === 'denied' && (
-                <Text accessibilityLiveRegion="polite" style={styles.email}>
-                  {lstrings.account_notifications_blocked}
-                </Text>
-              )}
-              {/* A phone asks by itself (App's askWhenWanted); a browser asks
-                  only from a tap. */}
-              {wanted && permission === 'prompt' && Platform.OS === 'web' && (
-                <Button
-                  label={lstrings.account_notifications_allow}
-                  kind="secondary"
-                  style={{ alignSelf: 'flex-start' }}
-                  onPress={() => {
-                    decided()
-                    ask()
-                  }}
-                />
-              )}
             </View>
           )}
-          {blockedPeople && (
-            <BlockedPeople
-              key={session.user.id}
-              client={client}
-              socket={props.socket}
-              onClose={() => {
-                setBlockedPeople(false)
-              }}
-            />
-          )}
-          {Platform.OS === 'ios' && (
-            <View style={styles.section}>
-              <SectionHeader title={lstrings.account_walkup} />
+        </EasedSwap>
+
+        {target == null && (
+          <>
+            {props.onTeamStationTv != null && (
               <ListCard>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={lstrings.account_walkup_apple_music}
-                  onPress={() => {
-                    setAppleMusicSetupUsed(true)
-                    setAppleMusicSetup(true)
-                  }}
-                  style={[styles.settingRow, styles.paddedRow]}
-                >
-                  <Text style={styles.settingLabel}>
-                    {lstrings.account_walkup_apple_music}
-                  </Text>
-                  <ButtonIcon
-                    name="chevron_right"
-                    size={1.25}
-                    color={theme.secondaryTextColor}
+                <ListRow
+                  title="TeamStation TV"
+                  emblemIcon="smart_display"
+                  onPress={props.onTeamStationTv}
+                />
+              </ListCard>
+            )}
+            <View style={styles.section}>
+              <SectionHeader title={lstrings.account_chat} />
+              <ListCard>
+                {onChatDevices != null && (
+                  <ListRow
+                    title={lstrings.account_chat_devices}
+                    subtitle={lstrings.account_chat_devices_detail}
+                    emblemIcon="settings"
+                    onPress={onChatDevices}
                   />
-                </Pressable>
-                <CardContent style={styles.setting}>
-                  <View style={styles.settingRow}>
-                    <Text style={styles.settingLabel}>
-                      {lstrings.account_walkup_fade}
-                    </Text>
-                    <Switch
-                      accessibilityLabel={lstrings.account_walkup_fade}
-                      value={walkUp.fadeAppleMusic}
-                      onValueChange={fadeAppleMusic => {
-                        setWalkUp({ ...walkUp, fadeAppleMusic })
+                )}
+                <ListRow
+                  title={lstrings.chat_blocked_people}
+                  subtitle={lstrings.chat_blocked_people_detail}
+                  emblemIcon="settings"
+                  onPress={() => {
+                    setBlockedPeople(true)
+                  }}
+                />
+                {onChatReports != null && user.isAdmin && (
+                  <>
+                    <ListRow
+                      title={lstrings.chat_reports_title}
+                      subtitle={lstrings.account_chat_reports_detail}
+                      emblemIcon="star"
+                      onPress={onChatReports}
+                    />
+                  </>
+                )}
+              </ListCard>
+            </View>
+            <Expanding quiet open={switches != null} gap={pageGap}>
+              {switches != null && (
+                <View style={styles.section}>
+                  <SectionHeader title={lstrings.account_notifications} />
+                  <ListCard>
+                    <SettingToggleRow
+                      label={lstrings.account_notifications_messages}
+                      value={switches.messages}
+                      onChange={messages => {
+                        notify({ messages }, messages)
                       }}
                     />
-                  </View>
-                  <Text style={styles.email}>
-                    {lstrings.account_walkup_fade_detail}
-                  </Text>
-                </CardContent>
-              </ListCard>
-              {appleMusicSetupUsed && (
-                <AppleMusicSetup
-                  visible={appleMusicSetup}
-                  onClose={() => {
-                    setAppleMusicSetup(false)
-                    markOnboarded(readiness).catch(() => undefined)
-                  }}
-                />
+                    <SettingToggleRow
+                      label={lstrings.account_notifications_rsvp_events}
+                      value={switches.rsvpEvents}
+                      onChange={rsvpEvents => {
+                        notify({ rsvpEvents }, rsvpEvents)
+                      }}
+                    />
+                    <SettingToggleRow
+                      label={lstrings.account_notifications_league_management}
+                      value={switches.leagueManagement}
+                      onChange={leagueManagement => {
+                        notify({ leagueManagement }, leagueManagement)
+                      }}
+                    />
+                  </ListCard>
+                  <Expanding
+                    quiet
+                    open={wanted && permission === 'denied'}
+                    gap={sectionGap}
+                  >
+                    <Text accessibilityLiveRegion="polite" style={styles.email}>
+                      {lstrings.account_notifications_blocked}
+                    </Text>
+                  </Expanding>
+                  {/* A phone asks by itself (App's askWhenWanted); a browser asks
+                  only from a tap. */}
+                  <Expanding
+                    quiet
+                    open={
+                      wanted && permission === 'prompt' && Platform.OS === 'web'
+                    }
+                    gap={sectionGap}
+                  >
+                    <Button
+                      label={lstrings.account_notifications_allow}
+                      kind="secondary"
+                      style={{ alignSelf: 'flex-start' }}
+                      onPress={() => {
+                        decided()
+                        ask()
+                      }}
+                    />
+                  </Expanding>
+                </View>
               )}
-            </View>
-          )}
-          <ApiKeysSection client={client} onCreate={onCreateApiKey} />
-          <DangerText
-            label={lstrings.account_sign_out}
-            bold
-            disabled={busy !== '' || signingOut}
-            style={styles.centered}
-            onPress={signOut}
-          />
-          <DangerText
-            label={lstrings.account_delete}
-            bold
-            disabled={busy !== ''}
-            style={styles.centered}
-            onPress={() => {
-              setDeleteOpen(true)
-            }}
-          />
-          {deleteOpen && (
-            <DeleteAccountSheet
-              client={client}
-              userId={session.user.id}
-              store={chatStore}
-              onCancel={() => {
-                setDeleteOpen(false)
-              }}
-              onLeave={() => {
-                setDeleteOpen(false)
-                onAccountDeleted()
+            </Expanding>
+            {blockedPeople && (
+              <BlockedPeople
+                key={session.user.id}
+                client={client}
+                socket={props.socket}
+                onClose={() => {
+                  setBlockedPeople(false)
+                }}
+              />
+            )}
+            {Platform.OS === 'ios' && (
+              <View style={styles.section}>
+                <SectionHeader title={lstrings.account_walkup} />
+                <ListCard>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={lstrings.account_walkup_apple_music}
+                    onPress={() => {
+                      setAppleMusicSetupUsed(true)
+                      setAppleMusicSetup(true)
+                    }}
+                    style={[styles.settingRow, styles.paddedRow]}
+                  >
+                    <Text style={styles.settingLabel}>
+                      {lstrings.account_walkup_apple_music}
+                    </Text>
+                    <ButtonIcon
+                      name="chevron_right"
+                      size={1.25}
+                      color={theme.secondaryTextColor}
+                    />
+                  </Pressable>
+                  <CardContent style={styles.setting}>
+                    <View style={styles.settingRow}>
+                      <Text style={styles.settingLabel}>
+                        {lstrings.account_walkup_fade}
+                      </Text>
+                      <Switch
+                        accessibilityLabel={lstrings.account_walkup_fade}
+                        value={walkUp.fadeAppleMusic}
+                        onValueChange={fadeAppleMusic => {
+                          setWalkUp({ ...walkUp, fadeAppleMusic })
+                        }}
+                      />
+                    </View>
+                    <Text style={styles.email}>
+                      {lstrings.account_walkup_fade_detail}
+                    </Text>
+                  </CardContent>
+                </ListCard>
+                {appleMusicSetupUsed && (
+                  <AppleMusicSetup
+                    visible={appleMusicSetup}
+                    onClose={() => {
+                      setAppleMusicSetup(false)
+                      markOnboarded(readiness).catch(() => undefined)
+                    }}
+                  />
+                )}
+              </View>
+            )}
+            <ApiKeysSection client={client} onCreate={onCreateApiKey} />
+            <DangerText
+              label={lstrings.account_sign_out}
+              bold
+              disabled={busy !== '' || signingOut}
+              style={styles.centered}
+              onPress={signOut}
+            />
+            <DangerText
+              label={lstrings.account_delete}
+              bold
+              disabled={busy !== ''}
+              style={styles.centered}
+              onPress={() => {
+                setDeleteOpen(true)
               }}
             />
-          )}
-        </>
-      )}
-    </Screen>
+            {deleteOpen && (
+              <DeleteAccountSheet
+                client={client}
+                userId={session.user.id}
+                store={chatStore}
+                onCancel={() => {
+                  setDeleteOpen(false)
+                }}
+                onLeave={() => {
+                  setDeleteOpen(false)
+                  onAccountDeleted()
+                }}
+              />
+            )}
+          </>
+        )}
+      </Screen>
+    )
+  // Another person's page waits whole for its read, and comes over what it
+  // showed meanwhile.
+  if (target == null) return page
+  return (
+    <StateCrossFade fill id={user == null ? unread : 'page'}>
+      {page}
+    </StateCrossFade>
   )
+}
+
+type Address = AccountSettings['emails'][number]
+
+/**
+ * The addresses in the order the page already shows them, each new one where
+ * the server put it: the server lists the primary first, so making another
+ * primary would swap two rows at once under the finger that pressed.
+ */
+function inHeldOrder(emails: Address[], held: Address[]): Address[] {
+  const at = (address: Address): number =>
+    held.findIndex(one => one.id === address.id)
+  const rows = emails.filter(one => at(one) >= 0).sort((a, b) => at(a) - at(b))
+  emails.forEach((one, index) => {
+    if (at(one) < 0) rows.splice(index, 0, one)
+  })
+  return rows
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
